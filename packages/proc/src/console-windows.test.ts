@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -17,8 +26,10 @@ const root = path.resolve(import.meta.dirname, '../../..')
 
 const SOURCE = /\.[cm]?tsx?$/
 const NOT_SHIPPED = /\.(?:test|test-support|bench|d)\.[cm]?tsx?$/
-const START =
-  /(?<![.\w]|function )(?:promisify\(execFile\)|spawn|spawnSync|exec|execSync|execFile|execFileSync|execFileAsync|fork)\(/g
+const MODULE = `['"](?:node:)?child_process['"]`
+const STARTS = '(?:spawn|exec|execFile)(?:Sync)?|fork'
+/** `promisify(execFile)`, or with the module's own name before it. */
+const PROMISED = `(?:\\w+\\.)?promisify\\(\\s*(?:\\w+\\.)?(?:${STARTS})\\s*,?\\s*\\)`
 
 /** Starts that say nothing about a window: `file: program`, and why that is right. */
 const SHOWN_OR_NOT_WINDOWS = [
@@ -32,6 +43,7 @@ const SHOWN_OR_NOT_WINDOWS = [
   "apps/desktop/src/dmg-update.ts: '/usr/bin/hdiutil'",
   "apps/desktop/src/host/panel.ts: systemProgram('open')",
   "apps/desktop/src/host/panel.ts: systemProgram('xcrun')",
+  "apps/desktop/src/host/sim-input.ts: systemProgram('xcode-select')",
   "apps/desktop/src/host/sim-input.ts: systemProgram('xcrun')",
   'apps/desktop/src/host/sim-input.ts: HELPER',
   'apps/desktop/src/host/tools.ts: shell',
@@ -55,12 +67,35 @@ function upTo(text: string, open: number, comma: boolean): string {
   return text.slice(open + 1)
 }
 
+/** Everything that starts a program in this source, also under a name of its own there. */
+function startsIn(code: string): RegExp {
+  const names = (pattern: string) =>
+    [...code.matchAll(new RegExp(pattern, 'g'))].map((match) => match[1]!)
+  const loaded = `(?:(?:await\\s+)?import|require)\\(\\s*${MODULE}\\s*\\)`
+  const own = [
+    ...names(`\\b(?:const|let|var)\\s+(\\w+)(?:\\s*:[^=;\\n]*)?\\s*=\\s*${PROMISED}(?!\\s*\\()`),
+    // import { spawn as start }, const { spawn: start }
+    ...names(
+      `\\b(?:${STARTS})\\s*(?:\\bas\\b|:)\\s*(\\w+)(?=[^{}]*\\}\\s*(?:from\\s*${MODULE}|=\\s*${loaded}))`,
+    ),
+  ]
+  const modules = [
+    ...names(`\\bimport\\s+(?:\\*\\s*as\\s+)?(\\w+)(?:\\s*,\\s*\\{[^}]*\\})?\\s+from\\s*${MODULE}`),
+    ...names(`\\b(?:const|let|var)\\s+(\\w+)\\s*=\\s*${loaded}`),
+  ]
+  const member = modules.length > 0 ? `|(?:${modules.join('|')})\\.(?:${STARTS})` : ''
+  return new RegExp(
+    `(?<![.\\w]|function )(?:${[PROMISED, STARTS, ...own].join('|')}${member})\\(`,
+    'g',
+  )
+}
+
 /** The program of every start in this source that does not hide its console. */
 function shownStarts(text: string): string[] {
   // A type alone starts nothing.
-  const code = text.replace(/import type [^;]*? from ['"](?:node:)?child_process['"]/g, '')
-  if (!/['"](?:node:)?child_process['"]/.test(code)) return []
-  return [...text.matchAll(START)].flatMap((match) => {
+  const code = text.replace(new RegExp(`import type [^;]*? from ${MODULE}`, 'g'), '')
+  if (!new RegExp(MODULE).test(code)) return []
+  return [...text.matchAll(startsIn(code))].flatMap((match) => {
     const open = match.index + match[0].length - 1
     return upTo(text, open, false).includes('windowsHide: true')
       ? []
@@ -104,6 +139,24 @@ describe('a start of the app itself', () => {
     ])
     expect(shownStarts(source(`spawn(tool, [], { windowsHide: true })`))).toEqual([])
     expect(shownStarts(source(`function spawn(tool: string) {}; /x/.exec(text)`))).toEqual([])
+  })
+
+  it.each([
+    [`import { execFile } from 'node:child_process'\nlet a\nconst go = promisify(execFile)`, 'go'],
+    [
+      `import { execFile } from 'node:child_process'\nconst go: Run = util.promisify(\n  execFile,\n)`,
+      'go',
+    ],
+    [`import { execFile } from 'node:child_process'`, 'promisify(execFile)'],
+    [`import * as cp from 'node:child_process'`, 'cp.spawn'],
+    [`import cp from 'child_process'`, 'cp.execFile'],
+    [`import cp, { fork } from 'node:child_process'`, 'cp.spawnSync'],
+    [`import { fork, spawn as start } from 'node:child_process'`, 'start'],
+    [`const cp = require('node:child_process')`, 'cp.exec'],
+    [`const { spawn: start, fork } = await import('node:child_process')`, 'start'],
+  ])('would be noticed behind %s', (head, start) => {
+    expect(shownStarts(`${head}\nawait ${start}('tool.exe', ['x'])`)).toEqual([`'tool.exe'`])
+    expect(shownStarts(`${head}\n${start}('tool.exe', [], { windowsHide: true })`)).toEqual([])
   })
 })
 
@@ -157,8 +210,14 @@ require('node:child_process').spawn(command[0], command.slice(1), { detached, st
       writeFileSync(
         path.join(folder, 'app.mjs'),
         `import { spawn } from 'node:child_process'
+import { appendFileSync } from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
-registerHooks({ resolve: (name, context, next) => next(name.replace(/^(\\.\\/.*)\\.js$/, '$1.ts'), context) })
+const note = (line) => appendFileSync(${JSON.stringify(path.join(folder, 'app.log'))}, line + '\\n')
+process.on('uncaughtExceptionMonitor', (error) => note(String(error?.stack)))
+const typescript = (name) => name.replace(/^(\\.\\/.*)\\.js$/, '$1.ts')
+registerHooks({
+  resolve: (name, context, next) => next(context.parentURL?.endsWith('.ts') ? typescript(name) : name, context),
+})
 const { spawnCli } = await import(${source('cli.ts')})
 const { spawnOwned } = await import(${source('kill.ts')})
 const agent = ${JSON.stringify(path.join(folder, 'agent.cjs'))}
@@ -170,6 +229,20 @@ const starts = {
   detached: () => spawn(process.execPath, [agent], { detached: true, windowsHide: true, stdio: 'ignore' }).once('exit', done),
   terminal: () => createRequire(${JSON.stringify(path.join(root, 'apps/server/package.json'))})('node-pty')
     .spawn(command[0], command.slice(1), { cols: 80, rows: 24 }).onExit(({ exitCode }) => done(exitCode)),
+  simulators: async () => {
+    const { LocalSimulatorHost } = await import(${JSON.stringify(
+      pathToFileURL(path.join(root, 'apps/server/dist/simulator/host.js')).href,
+    )})
+    const host = new LocalSimulatorHost(${JSON.stringify(path.join(folder, 'simulators'))}, note)
+    const { agentDevice, run } = await host.ensureAgentReady()
+    // The Devices panel, then an agent. The stand-in ends without coming online, so both fail.
+    await host.bootDevice({ id: 'Phone', name: 'Phone', platform: 'android' }).catch((error) => note(error.message))
+    const boot = [agentDevice.entryPath, 'boot', '--platform', 'android', '--device', 'Phone', '--headless']
+    const daemon = ['--daemon-base-url', agentDevice.baseUrl, '--daemon-auth-token', agentDevice.token]
+    note(JSON.stringify(await run(process.execPath, [...boot, ...daemon], { timeoutMs: 30_000 })))
+    await host.stop()
+    done(0)
+  },
 }
 starts[process.argv[2]]()
 `,
@@ -178,21 +251,15 @@ starts[process.argv[2]]()
 
     afterAll(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10 }))
 
-    /** The windows seen while the app ran one agent, and what console the last program had. */
-    function run(
-      start: 'shim' | 'program' | 'detached' | 'terminal',
-      launcher: boolean,
-      detached = false,
-    ) {
-      const file = path.join(folder, `program-${++last}.txt`)
-      const report = path.join(folder, `windows-${last}.txt`)
-      const program = [probe, 'hold', '2000', file]
+    /** The windows seen while the app ran one of its starts. */
+    function windowsOf(start: string, limit: number, env: NodeJS.ProcessEnv): number {
+      const report = path.join(folder, `windows-${++last}.txt`)
       const result = spawnSync(
         probe,
         [
           'desktop',
           report,
-          '45000',
+          String(limit),
           process.execPath,
           '--experimental-strip-types',
           '--no-warnings',
@@ -202,21 +269,26 @@ starts[process.argv[2]]()
         {
           encoding: 'utf8',
           windowsHide: true,
-          env: {
-            ...process.env,
-            STAND_IN: JSON.stringify({
-              detached,
-              command: launcher ? [probe, 'launch', ...program] : program,
-            }),
-          },
+          env: { STAND_IN: '{}', ...process.env, ...env },
         },
       )
-      expect(result.status, result.stderr).toBe(0)
-      log = `Left on the desktop:\n${result.stdout}`
-      return {
-        windows: readFileSync(report, 'utf8').split('\n').filter(Boolean).length,
-        program: readFileSync(file, 'utf8'),
-      }
+      const appLog = path.join(folder, 'app.log')
+      log = `Left on the desktop:\n${result.stdout}${existsSync(appLog) ? readFileSync(appLog, 'utf8') : ''}`
+      expect(result.status, `${result.stderr}${log}`).toBe(0)
+      return readFileSync(report, 'utf8').split('\n').filter(Boolean).length
+    }
+
+    /** One agent behind the app: the windows, and what console the last program had. */
+    function run(
+      start: 'shim' | 'program' | 'detached' | 'terminal',
+      launcher: boolean,
+      detached = false,
+    ) {
+      const file = path.join(folder, `program-${last + 1}.txt`)
+      const program = [probe, 'hold', '2000', file]
+      const command = launcher ? [probe, 'launch', ...program] : program
+      const windows = windowsOf(start, 45_000, { STAND_IN: JSON.stringify({ detached, command }) })
+      return { windows, program: readFileSync(file, 'utf8') }
     }
 
     const hidden = { windows: 0, program: 'a console without a window' }
@@ -232,6 +304,31 @@ starts[process.argv[2]]()
     it('opens one when its agent has no console, so an agent is never started detached', () => {
       expect(run('detached', false), log).toEqual({ windows: 1, program: 'a console in a window' })
     }, 60_000)
+
+    it('opens none behind an Android emulator that the simulator tools start', () => {
+      const sdk = path.join(folder, 'sdk')
+      const emulator = path.join(sdk, 'emulator')
+      const commands = path.join(sdk, 'cmdline-tools', 'latest', 'bin')
+      for (const directory of [emulator, path.join(sdk, 'platform-tools'), commands])
+        mkdirSync(directory, { recursive: true })
+      for (const name of ['emulator/emulator.exe', 'emulator/qemu.exe', 'platform-tools/adb.exe'])
+        copyFileSync(probe, path.join(sdk, name))
+      writeFileSync(
+        path.join(commands, 'avdmanager.bat'),
+        '@echo Available Android Virtual Devices:\r\n',
+      )
+      // The real tools, installed from npm as the app does it.
+      const windows = windowsOf('simulators', 400_000, {
+        ANDROID_HOME: sdk,
+        ANDROID_SDK_ROOT: sdk,
+      })
+      const started = readdirSync(emulator).filter((name) => name.startsWith('started-'))
+      const consoles = started.map((name) => readFileSync(path.join(emulator, name), 'utf8'))
+      expect({ windows, consoles }, log).toEqual({
+        windows: 0,
+        consoles: [hidden.program, hidden.program],
+      })
+    }, 420_000)
 
     it('is out of reach once the agent detaches a launcher itself', () => {
       // A program detached on its own has no console and no window …
