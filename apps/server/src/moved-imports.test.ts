@@ -586,8 +586,8 @@ describe('turns that moving an imported chat hid', () => {
               status: 'completed',
               createdAt: at + step,
               ...(step === 1
-                ? { type: 'command', command: 'ls', text }
-                : { type: 'message', role: step === 0 ? 'user' : 'assistant', text }),
+                ? ({ type: 'command', command: 'ls', text } as const)
+                : ({ type: 'message', role: step === 0 ? 'user' : 'assistant', text } as const)),
             },
           })
         if (split || index === 1)
@@ -644,7 +644,7 @@ describe('turns that moving an imported chat hid', () => {
       released.read('codex', [turn('gone', 5), turn('one', 10, 'draft')])
       released.read('codex', [turn('one', 10, 'final')])
     })
-    const looks = (): { pages: number; removed: number } => {
+    const looks = () => {
       const db = new DatabaseSync(location)
       const prepare = db.prepare.bind(db)
       let pages = 0
