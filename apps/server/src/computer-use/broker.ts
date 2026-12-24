@@ -204,7 +204,12 @@ export class ComputerUseBroker {
   stop(threadId?: string): ComputerUseStatus {
     const chats = threadId === undefined ? this.#chats() : [threadId]
     for (const chat of chats) {
-      const involved = this.#controlling.has(chat) || this.#askOf.has(chat)
+      // A chat allowed to act ("Always" included) in a running turn may act at any moment, even
+      // if it has not yet in this turn: its turn stops too. A chat with no turn has none to stop.
+      const involved =
+        this.#controlling.has(chat) ||
+        this.#askOf.has(chat) ||
+        (this.#allowed.has(chat) && this.#inTurn(chat))
       this.#revoke(chat)
       if (involved) void this.#host.interrupt(chat).catch(() => undefined)
     }
@@ -489,6 +494,16 @@ export class ComputerUseBroker {
   #stillTurn(threadId: string, turnId: string): boolean {
     try {
       return this.#host.turnOf(threadId) === turnId
+    } catch {
+      return false
+    }
+  }
+
+  /** Whether the chat has a running turn that may use the computer. */
+  #inTurn(threadId: string): boolean {
+    try {
+      this.#host.turnOf(threadId)
+      return true
     } catch {
       return false
     }
