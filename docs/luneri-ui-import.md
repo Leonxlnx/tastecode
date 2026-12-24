@@ -678,6 +678,14 @@ comes back as a card with Build it and Revise. His mode menu's reference has a P
   Why: for the first seconds after start (until the first full roster is in) Enter did nothing
   and said nothing; now the message goes as soon as its agent is known.
 
+### Plan limit display (2026-12-13)
+
+- `Settings.tsx` adds Used and Remaining to General › Usage. `ProfileMenu.tsx` and the Agents
+  section share `features/usage/LimitBar.tsx`. The account picker in `Composer.tsx`, the status
+  rings in `OverCards.tsx` and `panel/Info.tsx` use the same choice from
+  `features/usage/limitDisplay.ts`. Each account still shows its tightest shared limit.
+  Warnings still start at 80% used.
+
 ### Computer use (2026-12-11)
 
 An agent can use this computer's screen, mouse and keyboard through TasteCode's own tools

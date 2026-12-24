@@ -234,13 +234,27 @@
   text-wrap: pretty;
 }
 
-/* ---------- The index ---------- */
+.f-usage-heading {
+  display: flex;
+  justify-content: space-between;
+}
+
+.f-usage-limits,
 .f-usage-index {
   display: flex;
   align-items: center;
   gap: 16px;
   min-height: 52px;
   padding: 9px 8px 10px 14px;
+}
+
+.f-usage-limits {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.f-usage-limits .yl-set__words {
+  flex-basis: 150px;
 }
 
 .f-usage-ask {
