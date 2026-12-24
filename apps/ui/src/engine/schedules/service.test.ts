@@ -282,4 +282,87 @@ describe('the schedules half of the engine', () => {
     await settle()
     expect(t.last()).toMatchObject({ known: true, available: false })
   })
+
+  it('shows and saves steps, and keeps the effort of one whose agent stays', async () => {
+    const stepped: Schedule = {
+      ...SCHEDULE,
+      steps: [
+        { name: 'Fix', prompt: 'Fix it.' },
+        { name: 'Check', prompt: 'Check it.', provider: 'codex', model: 'gpt-5.5', effort: 'high' },
+      ],
+      progress: { step: 2, of: 3, state: 'asking', threadId: 't1' },
+    }
+    const t = setup((method, params) => {
+      if (method === 'schedules.list') return { schedules: [stepped] }
+      if (method === 'schedules.save')
+        return { ...(params as { setup: object }).setup, id: 's1', paused: false, createdAt: 1 }
+      throw new Error(`unexpected ${method}`)
+    })
+    t.schedules.handle({ type: 'schedules.watch' })
+    await settle()
+    expect(t.last().list[0]).toMatchObject({
+      steps: [
+        { name: 'Fix', prompt: 'Fix it.' },
+        { name: 'Check', prompt: 'Check it.', agent: 'codex', model: 'gpt-5.5' },
+      ],
+      progress: { step: 2, of: 3, state: 'asking', chat: 't1' },
+    })
+    t.schedules.handle({
+      type: 'schedules.save',
+      draft: {
+        id: 's1',
+        name: SCHEDULE.name,
+        prompt: SCHEDULE.prompt,
+        cwd: SCHEDULE.projectPath,
+        setup: SETUP,
+        when: { kind: 'webhook' },
+        steps: [
+          { name: 'Fix', prompt: 'Fix it well.', ask: true },
+          { name: 'Check', prompt: 'Check it twice.', agent: 'codex', model: 'gpt-5.5' },
+          { name: 'Tell', prompt: 'Write it up.', agent: 'codex', model: 'gpt-6' },
+        ],
+      },
+    })
+    await settle()
+    expect((t.requests().at(-1)!.params as { setup: object }).setup).toMatchObject({
+      rule: { kind: 'webhook' },
+      steps: [
+        { name: 'Fix', prompt: 'Fix it well.', ask: true },
+        {
+          name: 'Check',
+          prompt: 'Check it twice.',
+          provider: 'codex',
+          model: 'gpt-5.5',
+          effort: 'high',
+        },
+        { name: 'Tell', prompt: 'Write it up.', provider: 'codex', model: 'gpt-6' },
+      ],
+    })
+  })
+
+  it('takes a run on, ends it, and tells an address only to who asked for it', async () => {
+    const t = setup((method) => {
+      if (method === 'schedules.list') return { schedules: [SCHEDULE] }
+      if (method === 'schedules.continueRun') return { ...SCHEDULE, name: 'Going on' }
+      if (method === 'schedules.endRun') return { ...SCHEDULE, name: 'Ended' }
+      if (method === 'schedules.webhook') return { url: 'http://127.0.0.1:4311/hooks/s1/x' }
+      throw new Error(`unexpected ${method}`)
+    })
+    t.schedules.handle({ type: 'schedules.watch' })
+    await settle()
+    expect(t.last()).not.toHaveProperty('webhook')
+    t.schedules.handle({ type: 'schedules.continueRun', id: 's1' })
+    await settle()
+    expect(t.last().list[0]?.name).toBe('Going on')
+    t.schedules.handle({ type: 'schedules.endRun', id: 's1' })
+    await settle()
+    expect(t.last().list[0]?.name).toBe('Ended')
+    t.schedules.handle({ type: 'schedules.webhook', id: 's1', renew: true })
+    await settle()
+    expect(t.requests().at(-1)).toEqual({
+      method: 'schedules.webhook',
+      params: { id: 's1', renew: true },
+    })
+    expect(t.last().webhook).toEqual({ id: 's1', url: 'http://127.0.0.1:4311/hooks/s1/x' })
+  })
 })

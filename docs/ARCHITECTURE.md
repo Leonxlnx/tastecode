@@ -1426,6 +1426,27 @@ _Rejected:_ waking the chat for every finished sub-agent (a turn each, most of t
 that others still work). Merging a sub-agent's branch by itself (the agent that asked knows what it
 wants of it). A fixed number at once (too many for a small laptop, too few for a workstation).
 
+## Schedules
+
+A schedule (`schedules.ts`) starts a chat with nobody there: at a set time, or when a program
+calls its webhook. Only the app's own window changes one.
+
+- **Steps.** After its prompt a run can have up to nine steps: the next message of the same chat, or
+  a new chat on another agent that gets the earlier answers as data. A step starts when the chat
+  before it is done, its sub-agents included. With `ask`, the run puts a question on that chat and
+  waits. A step that fails stops the run, which can be taken on from there. A run is kept with the
+  steps it started with; one the app closed under goes on once.
+- **Webhooks.** `POST /hooks/<id>/<secret>` on the server's own port, so from this computer alone
+  unless the user sets up a tunnel. It refuses a request with an `Origin`, runs one at a time with a
+  pause between, and hands what was sent to the agent as data. The address is told only on request
+  to the window (`schedules.webhook`), never in a list or a push.
+- **Agents may ask for one.** `save_schedule` and `delete_schedule` put a question on the chat that
+  only this computer's window may allow (`app-asks.ts`); a phone may decline. The question outlives
+  the turn. A schedule made so has the chat's agent, account and access level.
+
+_Rejected:_ workflows as code files (a language, a sandbox and an editor for what a list of prompts
+does). Letting an agent save a schedule by itself (it would outlive every permission its chat had).
+
 ## Layout
 
 ```
@@ -1523,3 +1544,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
 | 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |
 | 2026-12-23 | Gave the agent's Browser tab a place beside the user's, and had main tell the window what a Browser page was refused, downloaded or would lose.                                                                                                                                                           |
+| 2026-12-24 | Finished sub-agents start their chat again, can have a checkout of their own, take follow-ups, wait for room instead of a limit and go on after a restart; schedules got steps, webhooks and agent tools; work no longer moves between accounts by itself.                                                |

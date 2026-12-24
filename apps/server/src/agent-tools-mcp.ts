@@ -1,7 +1,12 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { z } from 'zod'
-import { AppSettingChangeSchema, PRODUCT_NAME, type AppSettingChange } from '@harness/contracts'
+import {
+  AppSettingChangeSchema,
+  PRODUCT_NAME,
+  SCHEDULE_STEPS_MAX,
+  type AppSettingChange,
+} from '@harness/contracts'
 import { AppCommandError, type AppAnswer } from './app-commands.js'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
@@ -115,6 +120,56 @@ export interface AppToolsBroker {
   ): Promise<AppAnswer>
   /** Whether the caller's turn only plans: then app_change refuses. */
   planning?(caller: AgentToolsCaller): boolean
+}
+
+const scheduleTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected HH:MM')
+
+/** A schedule as an agent asks for it: its project and account are the calling chat's. */
+export const SaveScheduleArgsSchema = z.strictObject({
+  /** The one to change; absent makes a new one. */
+  schedule_id: z.string().min(1).max(64).optional(),
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1).max(20_000),
+  when: z.discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('once'),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD'),
+      time: scheduleTime,
+    }),
+    z.strictObject({ kind: z.literal('daily'), time: scheduleTime }),
+    z.strictObject({
+      kind: z.literal('weekdays'),
+      days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+      time: scheduleTime,
+    }),
+    z.strictObject({ kind: z.literal('webhook') }),
+  ]),
+  steps: z
+    .array(
+      z.strictObject({
+        name: z.string().trim().min(1).max(80),
+        prompt: z.string().trim().min(1).max(20_000),
+        ask_first: z.boolean().optional(),
+        provider: z.string().min(1).optional(),
+        agent: z.string().min(1).optional(),
+        model: z.string().min(1).optional(),
+        effort: z.string().min(1).optional(),
+      }),
+    )
+    .min(1)
+    .max(SCHEDULE_STEPS_MAX)
+    .optional(),
+})
+export type SaveScheduleArgs = z.infer<typeof SaveScheduleArgsSchema>
+
+export const ScheduleIdArgsSchema = z.strictObject({ schedule_id: z.string().min(1).max(64) })
+export type ScheduleIdArgs = z.infer<typeof ScheduleIdArgsSchema>
+
+/** The chat's project's schedules. The user allows every change before it is made. */
+export interface ScheduleToolsBroker {
+  list(caller: AgentToolsCaller): Promise<unknown>
+  save(caller: AgentToolsCaller, args: SaveScheduleArgs, signal: AbortSignal): Promise<unknown>
+  remove(caller: AgentToolsCaller, args: ScheduleIdArgs, signal: AbortSignal): Promise<unknown>
 }
 
 const REPORT_IS_DATA =
@@ -437,6 +492,83 @@ const APP_TOOLS = [
 
 type AppToolName = (typeof APP_TOOLS)[number]['name']
 
+const words = { type: 'string' } as const
+
+const SCHEDULE_TOOLS = [
+  {
+    name: 'list_schedules',
+    description: 'List the schedules of this project, with their next and last runs.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'save_schedule',
+    description: [
+      'Make a schedule for this project, or change one whole (schedule_id), only when the user asked for it: its prompt starts a new chat at a set time, or when a program calls its webhook. It runs on this chat’s provider, model and access level. The user is asked first.',
+      'steps follow when the turn before ended well: each goes on in the same chat, or with a provider in a new one that gets the answers so far. ask_first waits for the user; use it before what cannot be undone.',
+      'A run knows nothing of this chat, so write complete prompts.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        schedule_id: words,
+        name: words,
+        prompt: words,
+        when: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', enum: ['once', 'daily', 'weekdays', 'webhook'] },
+            time: { type: 'string', description: 'HH:MM, local; not for webhook.' },
+            date: { type: 'string', description: 'YYYY-MM-DD, for once.' },
+            days: {
+              type: 'array',
+              items: { type: 'integer', minimum: 0, maximum: 6 },
+              description: 'For weekdays; 0 is Sunday.',
+            },
+          },
+          required: ['kind'],
+          additionalProperties: false,
+        },
+        steps: {
+          type: 'array',
+          maxItems: SCHEDULE_STEPS_MAX,
+          items: {
+            type: 'object',
+            properties: {
+              name: words,
+              prompt: words,
+              ask_first: { type: 'boolean' },
+              provider: words,
+              agent: words,
+              model: words,
+              effort: words,
+            },
+            required: ['name', 'prompt'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['name', 'prompt', 'when'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  {
+    name: 'delete_schedule',
+    description:
+      'Remove a schedule of this project when the user asked for it; they are asked first.',
+    inputSchema: {
+      type: 'object',
+      properties: { schedule_id: words },
+      required: ['schedule_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  },
+] as const
+
+type ScheduleToolName = (typeof SCHEDULE_TOOLS)[number]['name']
+
 /** Each tool's arguments; the command contract checks them again with the page rules. */
 const BROWSER_ARGS = {
   browser_open: z.strictObject({ url: z.string() }),
@@ -501,6 +633,7 @@ export class AgentToolsEndpoint {
   #browser: BrowserToolsBroker | undefined
   #computer: ComputerToolsBroker | undefined
   #app: AppToolsBroker | undefined
+  #schedules: ScheduleToolsBroker | undefined
 
   /**
    * Without a browser broker the browser tools are not offered at all; the computer tools
@@ -512,11 +645,13 @@ export class AgentToolsEndpoint {
     browser?: BrowserToolsBroker,
     computer?: ComputerToolsBroker,
     app?: AppToolsBroker,
+    schedules?: ScheduleToolsBroker,
   ) {
     this.#broker = broker
     this.#browser = browser
     this.#computer = computer
     this.#app = app
+    this.#schedules = schedules
   }
 
   /** The endpoint's URL, listening on first use. */
@@ -707,6 +842,7 @@ export class AgentToolsEndpoint {
             ...(this.#browser && !subagent ? BROWSER_TOOLS : []),
             ...(this.#computer?.offered() && !subagent ? COMPUTER_TOOLS : []),
             ...(this.#app && !subagent ? APP_TOOLS : []),
+            ...(this.#schedules && !subagent ? SCHEDULE_TOOLS : []),
           ],
         })
       case 'tools/call':
@@ -741,6 +877,11 @@ export class AgentToolsEndpoint {
     if (appTool && this.#app) {
       if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
       return this.#useApp(this.#app, appTool.name, caller, input, signal)
+    }
+    const scheduleTool = this.#schedules && SCHEDULE_TOOLS.find((entry) => entry.name === name)
+    if (scheduleTool && this.#schedules) {
+      if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
+      return this.#useSchedules(this.#schedules, scheduleTool.name, caller, input, signal)
     }
     const tool = TOOLS.find((entry) => entry.name === name)
     if (!tool) return toolError(`Unknown tool: ${String(name)}`)
@@ -854,6 +995,28 @@ export class AgentToolsEndpoint {
     }
   }
 
+  async #useSchedules(
+    schedules: ScheduleToolsBroker,
+    name: ScheduleToolName,
+    caller: AgentToolsCaller,
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
+    try {
+      const result =
+        name === 'list_schedules'
+          ? await schedules.list(caller)
+          : name === 'save_schedule'
+            ? await schedules.save(caller, SaveScheduleArgsSchema.parse(input), signal)
+            : await schedules.remove(caller, ScheduleIdArgsSchema.parse(input), signal)
+      return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+    } catch (error) {
+      if (error instanceof z.ZodError) return invalidArguments(error)
+      if (error instanceof AgentToolError) return toolError(error.message)
+      return toolError('The schedule tool failed. Try again, or tell the user about Settings.')
+    }
+  }
+
   async #useComputer(
     computer: ComputerToolsBroker,
     name: ComputerToolName,
@@ -887,6 +1050,12 @@ export class AgentToolsEndpoint {
   #send(response: ServerResponse, value: unknown): void {
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
   }
+}
+
+function invalidArguments(error: z.ZodError): ToolResult {
+  return toolError(
+    `Invalid arguments: ${error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`,
+  )
 }
 
 function toolError(text: string): ToolResult {

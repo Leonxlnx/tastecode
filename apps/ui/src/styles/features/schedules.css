@@ -18,3 +18,26 @@
 .f-sched-wrap > .yl-seg::-webkit-scrollbar {
   display: none;
 }
+
+/* A further step of a run: its fields read as one block, set off from the schedule's own by a
+   line at their start. */
+.f-sched-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 2px solid rgb(var(--yl-fg) / 8%);
+}
+
+.f-sched-hook {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* A webhook's address is one long word: it breaks anywhere rather than widening the row. */
+.f-sched-address {
+  font: 400 12px / 17px var(--font-mono, ui-monospace, monospace);
+  overflow-wrap: anywhere;
+  user-select: text;
+}

@@ -172,6 +172,7 @@ import {
   type AgentToolsGrant,
   type AppToolsBroker,
   type BrowserToolsBroker,
+  type ScheduleToolsBroker,
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
 import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
@@ -189,6 +190,7 @@ import {
   type SubagentPlacementRequest,
   type SubagentCheckoutLeft,
 } from './subagent-broker.js'
+import { AppAsks, type AppAsk } from './app-asks.js'
 import { saveWork } from './run-keep.js'
 import { runGitCommand } from './workspace-git.js'
 import { SUBAGENT_LIMITS, subagentSlots } from './subagent-limits.js'
@@ -729,6 +731,10 @@ export class Orchestrator {
   #wakesInARow = new Map<string, number>()
   /** Sub-agents' own checkouts being saved and removed. */
   #settlingCheckouts = new Map<string, Promise<SubagentCheckoutLeft>>()
+  /** What the app itself asks in a chat, about something that outlives the turn. */
+  #appAsks = new AppAsks((threadId, event) => {
+    if (this.#store.thread(threadId)) this.#record(threadId, event)
+  })
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
   #agentTools: AgentToolsEndpoint | undefined
   /** Optional local iOS/Android simulator MCP bridge. */
@@ -1031,6 +1037,8 @@ export class Orchestrator {
       folderExists?: (folder: string) => boolean
       /** The provider accounts chats can run as. Without it, every provider has its default only. */
       accounts?: AccountDirectory
+      /** The schedules of a chat's project, for its agent; without it agents get no tool for them. */
+      scheduleTools?: ScheduleToolsBroker
       /** Test override for the memory-scaled number of sub-agents that work at once. */
       subagentSlots?: number
       /** Test override for the hardware-scaled warm idle runtime limit. */
@@ -1169,6 +1177,7 @@ export class Orchestrator {
             change: handlers.appTools.change,
             planning: (caller) => this.isPlanning(caller.threadId),
           },
+          handlers.scheduleTools,
         )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
@@ -5927,6 +5936,7 @@ export class Orchestrator {
     this.#unsavedEvents.discard(threadId)
     this.#subagents.forget(threadId)
     this.#wakesInARow.delete(threadId)
+    this.#appAsks.withdrawAll(threadId)
     // The store deleted a chat's sub-agent chats with it, and those chats' own. Each was
     // noted after the chat that started it.
     const gone = [threadId]
@@ -7094,6 +7104,8 @@ export class Orchestrator {
   ): void {
     // TasteCode asked this one itself, about starting a sub-agent.
     if (this.#subagents.answer(threadId, approvalId, decision)) return
+    // Or about something that outlives the turn, such as a schedule an agent wants.
+    if (this.#appAsks.answer(threadId, approvalId, decision, client)) return
     // Or about using the computer.
     if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
     this.#browserGrants.answered(
@@ -7282,6 +7294,7 @@ export class Orchestrator {
   async interrupt(threadId: string, by: StopCause = 'client'): Promise<void> {
     // Every Stop of the chat ends its computer use, "Always" included.
     this.#computerUse.stopped(threadId)
+    this.#appAsks.withdrawAll(threadId)
     // A chat's sub-agents stop with it, a background one included. A chat
     // without any keeps the exact timing it had.
     const children = this.#subagents.stopFor(threadId)
@@ -7705,6 +7718,7 @@ export class Orchestrator {
 
   /** A chat's sub-agents end with its process; their chats stay readable. */
   #endSubagents(threadId: string): Array<Promise<void>> {
+    this.#appAsks.withdrawAll(threadId)
     const owned = this.#store.ownedThreadIds(threadId)
     for (const id of [threadId, ...owned]) this.#subagents.release(id)
     return owned.map(async (childId) => {
@@ -7717,10 +7731,31 @@ export class Orchestrator {
       )
     })
   }
-    this.#subagents.release(threadId)
-    return this.#store
-      .ownedThreadIds(threadId)
-      .map((childId) => this.#disposeThreadRuntime(childId))
+
+  /** Puts a question of the app's own on a chat (see `AppAsks`). */
+  askInChat(threadId: string, reason: string): AppAsk {
+    return this.#appAsks.ask(threadId, reason)
+  }
+
+  /** What a turn left: its answer, or the error it ended on. */
+  turnOutcome(threadId: string, turnId: string): Pick<SubagentOutcome, 'answer' | 'error'> {
+    const { answer, error } = this.#subagentOutcome(threadId, turnId)
+    return { ...(answer ? { answer } : {}), ...(error ? { error } : {}) }
+  }
+
+  /** A provider's or one of its agents' name, as the app shows it. */
+  sourceName(provider: ProviderId, agent: string | undefined): string {
+    return this.#sourceName(provider, agent)
+  }
+
+  /** The access level a chat runs at now. */
+  threadApproval(threadId: string): ApprovalMode {
+    return this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask'
+  }
+
+  /** Whether a chat, or a sub-agent it waits for, still works. */
+  isWorking(threadId: string): boolean {
+    return this.isTurnRunning(threadId) || this.#subagents.isWorking(threadId)
   }
 
   /**

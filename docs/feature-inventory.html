@@ -6153,27 +6153,83 @@
                 <span class="d"
                   >a schedule belongs to a project and holds a name, a prompt, the agent, model and
                   access level, and a time rule (once at a date and time, every day at a time, or
-                  chosen weekdays at a time, in the computer's own time zone; a daily time stays on
-                  the wall clock across daylight-saving changes); each run starts a new chat in the
-                  project titled with the schedule's name and the day, sends the prompt (kept as the
-                  chat's first message, shown and copied as a typed one), and is from then on a
-                  normal chat (its sidebar row stops showing Running when its turn ends, although
-                  the list naming it was announced while that turn ran); the server keeps schedules
-                  (they survive a restart) and runs them while the app runs, with or without a
-                  window; a run missed while the app was closed runs once at the next start if it is
-                  at most 12 hours late, else it is skipped and the list says so; a run is skipped,
-                  never queued, while the previous run's chat still works, when its account is at a
-                  plan limit, or when the project's folder is gone or the project was removed;
-                  nothing starts, and no run's agent is prompted, while the app quits; Full access
-                  needs a confirmation on every save, edits included; only the app's own window may
-                  make, change, pause, run or remove a schedule (not a phone, a page or a local
-                  process); a run never carries computer use; Settings › Schedules lists them with
-                  the next run, the last run's time and result, Run now, Pause or Resume, Edit and
-                  Remove; a project's menu has Schedules…, which opens that list with the project's
-                  schedules alone; a schedule runs once a day also when the clock or the time zone
-                  goes back, and at the right time in the hour a clock change skips or repeats;
-                  editing its name or time keeps effort, speed, account and model; one whose project
-                  was removed shows its folder as "name (removed)"</span
+                  chosen weekdays at a time, in the computer's own time zone, or whenever a program
+                  calls its webhook; a daily time stays on the wall clock across daylight-saving
+                  changes); each run starts a new chat in the project titled with the schedule's
+                  name and the day, sends the prompt (kept as the chat's first message, shown and
+                  copied as a typed one), and is from then on a normal chat (its sidebar row stops
+                  showing Running when its turn ends, although the list naming it was announced
+                  while that turn ran); the server keeps schedules (they survive a restart) and runs
+                  them while the app runs, with or without a window; a run missed while the app was
+                  closed runs once at the next start if it is at most 12 hours late, else it is
+                  skipped and the list says so; a run is skipped, never queued, while the previous
+                  run's chat still works, when its account is at a plan limit, or when the project's
+                  folder is gone or the project was removed; nothing starts, and no run's agent is
+                  prompted, while the app quits; Full access needs a confirmation on every save,
+                  edits included; only the app's own window may make, change, pause, run or remove a
+                  schedule (not a phone, a page or a local process); a run never carries computer
+                  use; Settings › Schedules lists them with the next run, the last run's time and
+                  result, Run now, Pause or Resume, Edit and Remove; a project's menu has
+                  Schedules…, which opens that list with the project's schedules alone; a schedule
+                  runs once a day also when the clock or the time zone goes back, and at the right
+                  time in the hour a clock change skips or repeats; editing its name or time keeps
+                  effort, speed, account and model; one whose project was removed shows its folder
+                  as "name (removed)"</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Schedules with steps
+                <span
+                  class="ui ui-new"
+                  title="Settings &gt; Schedules: New step in the form; the row says where a run stands, with Go on, Try again and End run. Wording undecided."
+                  >new in his UI</span
+                >
+                <span class="d"
+                  >up to nine steps after the prompt, each the next message of the same chat or a
+                  new chat on another agent, which gets the earlier answers as data; one starts when
+                  the chat before it is done, its subagents included; Ask me first puts a question
+                  on that chat and waits; a failed step stops the run, and Try again goes on from
+                  there; a run the app closed under goes on once</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Schedules a webhook starts
+                <span
+                  class="ui ui-new"
+                  title="Settings &gt; Schedules: Webhook under When; Show address, Copy and New address on its row. Wording undecided."
+                  >new in his UI</span
+                >
+                <span class="d"
+                  >a POST to the schedule's own address (127.0.0.1, a secret in the path) starts a
+                  run, one at a time and ten seconds apart; what was sent (up to 64 kB) goes to the
+                  agent as data; web pages are refused; the address is shown only when asked and can
+                  be renewed</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Agents make schedules with the user's yes
+                <span
+                  class="ui ui-yes"
+                  title="An approval card in the chat, which stays after the turn."
+                  >new UI</span
+                >
+                <span class="d"
+                  >list_schedules, save_schedule and delete_schedule for the chat's project; every
+                  change is asked in the chat first, whatever its access level, and only the app's
+                  window on the computer may allow it (a phone may decline); it takes the chat's
+                  agent, model, account and access level; desktop app only</span
                 ></span
               ></label
             >
