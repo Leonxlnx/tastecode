@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { GitError } from '@harness/proc/git'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Tool } from './tools'
 
@@ -12,15 +16,23 @@ const tools = vi.hoisted(() => ({
 
 /** What git says of a folder's remotes, by folder: `name` to address. */
 const remotes = vi.hoisted(() => new Map<string, { [name: string]: string }>())
+/** The folders git was started in, in that order, and the most of them at once. */
+const git = vi.hoisted(() => ({ ran: [] as string[], now: 0, most: 0, fails: false }))
 
 vi.mock('./tools', () => tools)
 vi.mock('@harness/proc/git', async (actual) => ({
   ...(await actual<typeof import('@harness/proc/git')>()),
-  runGit: async (_args: string[], { cwd }: { cwd: string }) => ({
-    stdout: Object.entries(remotes.get(cwd) ?? {})
-      .map(([name, url]) => `remote.${name}.url\n${url}\u0000`)
-      .join(''),
-  }),
+  runGit: async (_args: string[], { cwd }: { cwd: string }) => {
+    git.ran.push(cwd)
+    git.now += 1
+    git.most = Math.max(git.most, git.now)
+    await new Promise((resolve) => setTimeout(resolve))
+    git.now -= 1
+    if (git.fails) throw new GitError('git config took too long', null, '', '', true)
+    const found = Object.entries(remotes.get(cwd) ?? {})
+    if (found.length === 0) throw new GitError('git config failed', 1)
+    return { stdout: found.map(([name, url]) => `remote.${name}.url\n${url}\u0000`).join('') }
+  },
 }))
 
 const { listPullRequests, pullRequestDetail } = await import('./github')
@@ -92,6 +104,7 @@ beforeEach(() => {
   tools.runTool.mockReset()
   tools.locate.mockResolvedValue(GH)
   remotes.clear()
+  Object.assign(git, { ran: [], now: 0, most: 0, fails: false })
 })
 
 describe('the list of pull requests', () => {
@@ -226,6 +239,52 @@ describe('the list of pull requests', () => {
         folders: ['fork'],
       })
       expect(await placed([theirs], parents)).toEqual({ asked: [], folders: ['fork'] })
+    })
+
+    it('also in the last of many projects, reading a few of them at a time', async () => {
+      for (let at = 0; at < 90; at += 1)
+        remotes.set(`project-${at}`, { origin: `https://github.com/you/thing-${at}` })
+      remotes.set('newest', { origin: 'https://github.com/org/project' })
+      expect((await placed([org()])).folders).toEqual(['newest'])
+      expect(git.ran).toHaveLength(91)
+      expect(git.most).toBeLessThanOrEqual(8)
+    })
+
+    it('by a fork in the last of many projects', async () => {
+      for (let at = 0; at < 90; at += 1)
+        remotes.set(`one-${at}`, { origin: `https://github.com/you/own-${at}` })
+      remotes.set('newest', { origin: 'https://github.com/you/late-fork' })
+      const { asked, folders } = await placed([org()], { 'you/late-fork': 'Org/Project' })
+      expect(folders).toEqual(['newest'])
+      expect(asked).toHaveLength(91)
+    })
+
+    it('from what git said before, until its settings in that folder change', async () => {
+      const folder = await mkdtemp(path.join(tmpdir(), 'places-'))
+      const settings = path.join(folder, '.git', 'config')
+      await mkdir(path.dirname(settings))
+      /** The settings are written at this second. */
+      const write = async (at: number, origin?: string) => {
+        remotes.set(folder, origin ? { origin } : {})
+        await writeFile(settings, '')
+        await utimes(settings, at, at)
+      }
+      try {
+        // A read that failed is no answer.
+        await write(1, 'https://github.com/org/project')
+        git.fails = true
+        expect((await placed([org()])).folders).toEqual([undefined])
+        git.fails = false
+        await write(1)
+        for (const _again of [1, 2]) expect((await placed([org()])).folders).toEqual([undefined])
+        expect(git.ran).toHaveLength(2)
+        // Published meanwhile.
+        await write(2, 'https://github.com/org/project')
+        for (const _again of [1, 2]) expect((await placed([org()])).folders).toEqual([folder])
+        expect(git.ran).toHaveLength(3)
+      } finally {
+        await rm(folder, { recursive: true, force: true })
+      }
     })
 
     it('not at all when no folder has to do with it', async () => {
