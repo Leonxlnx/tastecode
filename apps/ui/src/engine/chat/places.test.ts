@@ -412,6 +412,7 @@ describe('chat.pin and chat.archive', () => {
     expect(e.asked('thread.delete')).toEqual([])
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_DELETED_WORK)
     expect(e.row('th-1')).toBeDefined()
+    expect(e.of('chat.deleted')).toEqual([{ type: 'chat.deleted', chat: 'th-1', gone: false }])
   })
 
   it('does not speak of changes when nobody could look for them', async () => {

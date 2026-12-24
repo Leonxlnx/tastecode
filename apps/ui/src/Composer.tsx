@@ -536,9 +536,13 @@ export function Composer({
     form,
     failed: serverFailed,
   })
-  const waitsForFiles = useFilesFirst((late) =>
-    setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
-  )
+  const waitsForFiles = useFilesFirst({
+    key: boxKey,
+    field,
+    form,
+    say: (late) =>
+      setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
+  })
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
     field,

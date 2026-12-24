@@ -1402,6 +1402,8 @@ export function createChatService(deps: {
     })
     where.delete(chat.ui)
     if (chat.removed) {
+      // Should the server keep it, it comes back as the chat it was here, with its draft.
+      local.alias(chat.ui, threadId)
       await deleteThread(threadId)
       return undefined
     }
@@ -2057,9 +2059,18 @@ export function createChatService(deps: {
     }
     fresh.delete(ui)
     failedStarts.forget(ui)
-    // Still being started: `start` sees that it was deleted.
-    if (!threadId) return tellList()
-    if (!(await deleteThread(threadId)) && chat) chat.removed = false
+    let gone: boolean
+    if (threadId) {
+      gone = await deleteThread(threadId)
+      if (!gone && chat) chat.removed = false
+    } else {
+      tellList()
+      // Still being started: `start` sees that it was deleted, and only a chat the server then
+      // refused to delete has an id there.
+      await chat?.chain
+      gone = local.aliased(ui) === undefined
+    }
+    emit({ type: 'chat.deleted', chat: ui, gone })
   }
 
   /** Deletes a chat the server has; whether it is gone. */

@@ -669,20 +669,110 @@ describe('a picture in a message that isn’t sent', () => {
       expect(chips()).toHaveLength(1)
       expect(messages()).toHaveLength(1)
     })
+
+    /** Another chat is opened in its tab. */
+    const leave = () => act(async () => root.render(null))
+
+    it.each([
+      ['after', false],
+      ['before', true],
+    ])('goes once its box is drawn again, %s it has come', async (_when, first) => {
+      const give = await restart('make it like this')
+      await press('Enter')
+      await leave()
+      if (first) await give()
+      expect(messages()).toEqual([])
+      await draw()
+      if (!first) {
+        expect(messages()).toEqual([])
+        await give()
+      }
+      await wait(20)
+      expect(messages()).toHaveLength(1)
+      expect(messages()[0]!.parts).toMatchObject([{}, sketch, {}])
+      expect(field.textContent).toBe('')
+      // Once: what is written there next waits for its own Enter.
+      await type('and blue')
+      await leave()
+      await draw()
+      await wait(20)
+      expect(field.textContent).toBe('and blue')
+      expect(messages()).toHaveLength(1)
+    })
+
+    it('stays when its words were changed before its box went', async () => {
+      const give = await restart('make it like this')
+      await press('Enter')
+      field.append(' but blue')
+      await act(async () => field.dispatchEvent(new InputEvent('input', { bubbles: true })))
+      await leave()
+      await draw()
+      await give()
+      expect(messages()).toEqual([])
+      expect(chips()).toHaveLength(1)
+    })
+
+    it('stays when its chat was to be deleted meanwhile, and was not', async () => {
+      const give = await restart('make it like this')
+      const chat = `chat-${made}`
+      await press('Enter')
+      deleteChat(chat)
+      await leave()
+      await tell({ type: 'chat.deleted', chat, gone: false })
+      await draw()
+      await give()
+      expect(messages()).toEqual([])
+      expect(chips()).toHaveLength(1)
+    })
   })
 
-  it('goes with the chat when that is deleted', async () => {
-    await draw()
-    await type('make it like this')
-    await paste([png('sketch.png')])
-    const chat = `chat-${made}`
-    expect([keptDraft(chat), onShelf.size]).toEqual(['make it like this  ', 1])
-    deleteChat(chat)
-    // Its box goes after it.
-    await act(async () => root.render(null))
-    expect(keptDraft(chat)).toBe('')
-    expect(boxes.has(chat)).toBe(false)
-    expect(onShelf.size).toBe(0)
+  describe('in a chat that is deleted', () => {
+    /** Written, and the chat deleted: its box goes after it. */
+    async function written() {
+      await draw()
+      await type('make it like this')
+      await paste([png('sketch.png')])
+      const chat = `chat-${made}`
+      expect([keptDraft(chat), onShelf.size]).toEqual(['make it like this  ', 1])
+      deleteChat(chat)
+      await act(async () => root.render(null))
+      return chat
+    }
+
+    it('goes with it', async () => {
+      const chat = await written()
+      await tell({ type: 'chat.deleted', chat, gone: true })
+      expect(keptDraft(chat)).toBe('')
+      expect(boxes.has(chat)).toBe(false)
+      expect(onShelf.size).toBe(0)
+    })
+
+    it('goes with it also when the box is still up as the server says so', async () => {
+      await draw()
+      await type('make it like this')
+      await paste([png('sketch.png')])
+      const chat = `chat-${made}`
+      deleteChat(chat)
+      await tell({ type: 'chat.deleted', chat, gone: true })
+      await act(async () => root.render(null))
+      expect(keptDraft(chat)).toBe('')
+      expect(boxes.has(chat)).toBe(false)
+      expect(onShelf.size).toBe(0)
+    })
+
+    it.each([
+      ['at once', false],
+      ['after a restart', true],
+    ])('is there again when the server keeps the chat, %s', async (_when, restarted) => {
+      const chat = await written()
+      await tell({ type: 'chat.deleted', chat, gone: false })
+      if (restarted) boxes.clear()
+      await draw()
+      await wait(20)
+      expect(field.textContent).toContain('make it like this')
+      expect(chips().map((chip) => chip.title)).toEqual(['sketch.png · 4 B'])
+      expect(messages()).toEqual([])
+    })
   })
 })
 

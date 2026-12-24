@@ -2116,6 +2116,7 @@ describe('a chat being started', () => {
     await wait(FLUSH_MS)
     first.service.handle({ type: 'chat.delete', chat: 'ui-1' })
     await wait()
+    expect(first.of('chat.deleted')).toEqual([{ type: 'chat.deleted', chat: 'ui-1', gone: true }])
     const again = engine({}, first.kept)
     again.service.handle({ type: 'chat.watch' })
     await wait()
@@ -2153,8 +2154,11 @@ describe('a chat being started', () => {
     expect(asked('thread.start')).toHaveLength(1)
     service.handle({ type: 'chat.delete', chat: 'ui-1' })
     await wait()
+    // Whether it goes is not known before the server has it.
+    expect(of('chat.deleted')).toEqual([])
     answer({ threadId: 'th-new' })
     await wait(FLUSH_MS)
+    expect(of('chat.deleted')).toEqual([{ type: 'chat.deleted', chat: 'ui-1', gone: true }])
     // Its checkout goes first, then the chat; the messages never reach the agent.
     expect(asked('thread.discardWorktree')).toEqual([{ threadId: 'th-new' }])
     expect(asked('thread.delete')).toEqual([{ threadId: 'th-new' }])
@@ -2166,6 +2170,36 @@ describe('a chat being started', () => {
       ?.chats.map((chat) => chat.id)
     expect(ids).not.toContain('ui-1')
     expect(ids).not.toContain('th-new')
+  })
+
+  it('brings a chat back under its own id when the server keeps what it was starting', async () => {
+    let answer: (value: unknown) => void = () => {}
+    let listed = PROJECTS
+    const { service, of, asked } = engine({
+      'projects.list': () => ({ projects: listed }),
+      'projects.createChatFolder': folder,
+      'thread.start': () => new Promise((resolve) => (answer = resolve)),
+      'thread.unsavedWork': () => ({ isolated: false, uncommitted: false }),
+      'thread.delete': () => {
+        throw new Error('The disk is full.')
+      },
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
+    await wait(FLUSH_MS)
+    service.handle({ type: 'chat.delete', chat: 'ui-1' })
+    listed = [...PROJECTS, { ...folder(), sessions: [session({ id: 'th-new' })] }]
+    answer({ threadId: 'th-new' })
+    await wait(FLUSH_MS)
+    // What was typed in its box since is kept under the id it had here.
+    expect(of('chat.deleted')).toEqual([{ type: 'chat.deleted', chat: 'ui-1', gone: false }])
+    const ids = of('chat.list')
+      .at(-1)
+      ?.chats.map((chat) => chat.id)
+    expect(ids).toContain('ui-1')
+    expect(ids).not.toContain('th-new')
+    expect(asked('thread.start')).toHaveLength(1)
   })
 
   it('does not bring back a chat deleted before its start failed', async () => {
@@ -3178,6 +3212,13 @@ describe('what else the window asks', () => {
     await wait()
     expect(asked('thread.delete')).toEqual([{ threadId: 'th-1' }])
     expect(asked('thread.discardWorktree')).toEqual([])
+    const came = of('chat.deleted').map(({ chat, gone }) => [chat, gone] as const)
+    expect(new Map(came)).toEqual(
+      new Map([
+        ['th-1', true],
+        ['th-2', false],
+      ]),
+    )
     // The one the server didn't let go is listed again.
     const ids = of('chat.list')
       .at(-1)

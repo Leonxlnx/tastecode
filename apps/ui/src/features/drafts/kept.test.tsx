@@ -4,7 +4,16 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachmentOf, chipFor, partsOf, type Attachment, type Part } from '../../message'
 import { keepPath, pathOf } from '../answers/paths'
-import { holdsDraft, keepDraft, keptDraft, takeClassicDrafts, useKeptDraft } from './kept'
+import {
+  draftGoes,
+  holdsDraft,
+  keepDraft,
+  keptDraft,
+  settleDraft,
+  settleDrafts,
+  takeClassicDrafts,
+  useKeptDraft,
+} from './kept'
 import type { Shelf } from './shelf'
 
 /** What is on the shelf, which outlives a box as the disk does a window. */
@@ -50,6 +59,44 @@ describe('a chat box’s kept draft', () => {
     expect(keptDraft('c1')).toBe('')
     keepDraft('c1', 'again')
     expect(keptDraft('c1')).toBe('again')
+  })
+})
+
+describe('the draft of a chat that is being deleted', () => {
+  const stored = () => localStorage.getItem('yolren.drafts') ?? ''
+
+  it('stays until the server has said that the chat is gone', () => {
+    keepDraft('gone-1', 'half a thought')
+    draftGoes('gone-1')
+    expect(keptDraft('gone-1')).toBe('half a thought')
+    settleDraft('gone-1', true)
+    expect(keptDraft('gone-1')).toBe('')
+    // A box of its that goes only now keeps nothing.
+    keepDraft('gone-1', 'half a thought')
+    expect(keptDraft('gone-1')).toBe('')
+  })
+
+  it('stays, unmarked, when the server keeps the chat', () => {
+    keepDraft('kept-1', 'half a thought')
+    draftGoes('kept-1')
+    expect(stored()).toContain('going')
+    settleDraft('kept-1', false)
+    expect(stored()).not.toContain('going')
+    settleDrafts(new Set())
+    expect(keptDraft('kept-1')).toBe('half a thought')
+  })
+
+  it('goes at the next start when the app closed first, unless the chat is still there', () => {
+    for (const chat of ['left-1', 'left-2', 'other']) keepDraft(chat, chat)
+    draftGoes('left-1')
+    draftGoes('left-2')
+    // Its box goes after that, with a word more in it.
+    keepDraft('left-1', 'left-1 more')
+    // `other` isn't listed either: its project was only taken out of the sidebar.
+    settleDrafts(new Set(['left-2']))
+    expect(['left-1', 'left-2', 'other'].map(keptDraft)).toEqual(['', 'left-2', 'other'])
+    settleDrafts(new Set())
+    expect(keptDraft('left-2')).toBe('left-2')
   })
 })
 
