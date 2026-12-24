@@ -13,6 +13,25 @@ if (argValue('--resume')?.startsWith('missing-')) {
 }
 const pendingAnswers = new Map()
 let running
+let appliedEffort = argValue('--effort') ?? null
+let appliedUltracode = false
+const rawSettings = (() => {
+  const index = process.argv.indexOf('--settings')
+  if (index === -1 || index + 1 >= process.argv.length) return undefined
+  try {
+    return JSON.parse(process.argv[index + 1])
+  } catch {
+    return undefined
+  }
+})()
+if (rawSettings && typeof rawSettings === 'object' && rawSettings.ultracode === true) {
+  appliedUltracode = true
+}
+
+function logControl(entry) {
+  if (!process.env.FAKE_CLAUDE_CONTROLS) return
+  appendFileSync(process.env.FAKE_CLAUDE_CONTROLS, `${JSON.stringify(entry)}\n`)
+}
 
 if (process.env.FAKE_CLAUDE_LOG) {
   appendFileSync(
@@ -210,6 +229,58 @@ async function play(text) {
     })
     return
   }
+  if (text.includes('suggest-tool')) {
+    const input = { command: 'touch t1', description: 'Create t1' }
+    assistant('msg-tool', [{ type: 'tool_use', id: 'toolu_suggest', name: 'Bash', input }])
+    const answer = await ask({
+      subtype: 'can_use_tool',
+      tool_name: 'Bash',
+      input,
+      tool_use_id: 'toolu_suggest',
+      permission_suggestions: [
+        {
+          type: 'addRules',
+          rules: [{ toolName: 'Bash', ruleContent: 'touch *' }],
+          behavior: 'allow',
+          destination: 'localSettings',
+        },
+        {
+          type: 'addDirectories',
+          directories: [process.cwd()],
+          destination: 'session',
+        },
+        {
+          type: 'setMode',
+          mode: 'acceptEdits',
+          destination: 'session',
+        },
+      ],
+      title: 'Claude wants to run touch t1',
+    })
+    logControl({ kind: 'can_use_tool_answer', answer })
+    const allowed = answer.behavior === 'allow'
+    send({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_suggest',
+            content: allowed ? 'ok' : 'The user declined',
+            is_error: !allowed,
+          },
+        ],
+      },
+      parent_tool_use_id: null,
+      session_id: sessionId,
+      uuid: crypto.randomUUID(),
+      tool_use_result: { stdout: allowed ? 'ok' : '', stderr: '', interrupted: false },
+    })
+    assistant('msg-after', [{ type: 'text', text: allowed ? 'Done.' : 'Not run.' }])
+    result(false)
+    return
+  }
   if (text.includes('tool')) {
     const input = { command: 'echo hi', description: 'Say hi' }
     assistant('msg-tool', [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input }])
@@ -306,7 +377,23 @@ const answers = {
     account: {},
     claude_code_version: '2.1.310',
   }),
-  get_settings: () => ({ applied: { ultracode: false, ultracodeAvailable: false } }),
+  get_settings: () => ({
+    applied: {
+      effort: appliedEffort,
+      ultracode: appliedUltracode,
+      ultracodeAvailable: false,
+    },
+  }),
+  apply_flag_settings: (request) => {
+    logControl({ kind: 'apply_flag_settings', settings: request.settings })
+    const settings = request.settings ?? {}
+    if ('effortLevel' in settings) {
+      appliedEffort = settings.effortLevel ?? null
+      if (!('ultracode' in settings)) appliedUltracode = false
+    }
+    if ('ultracode' in settings) appliedUltracode = settings.ultracode === true
+    return {}
+  },
   mcp_status: () => ({
     mcpServers: [
       {

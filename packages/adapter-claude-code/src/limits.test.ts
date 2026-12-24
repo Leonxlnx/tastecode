@@ -33,6 +33,7 @@ describe('Claude Code subscription limits', () => {
       limits: [
         {
           id: 'five_hour',
+          overall: true,
           label: 'Session',
           usedPercent: 42.5,
           resetsAt: Date.parse('2026-08-22T10:00:00Z'),
@@ -40,20 +41,28 @@ describe('Claude Code subscription limits', () => {
         },
         {
           id: 'seven_day',
+          overall: true,
           label: 'Weekly',
           usedPercent: 80,
           resetsAt: Date.parse('2026-08-25T00:00:00Z'),
           windowMinutes: 10_080,
         },
-        { id: 'seven_day_sonnet', label: 'Sonnet weekly', usedPercent: 0, windowMinutes: 10_080 },
+        {
+          id: 'seven_day_sonnet',
+          overall: false,
+          label: 'Sonnet weekly',
+          usedPercent: 0,
+          windowMinutes: 10_080,
+        },
         {
           id: 'model:fable',
+          overall: false,
           label: 'Fable weekly',
           usedPercent: 55,
           resetsAt: Date.parse('2026-08-26T00:00:00Z'),
           windowMinutes: 10_080,
         },
-        { id: 'extra_usage', label: 'Extra usage', usedPercent: 12 },
+        { id: 'extra_usage', overall: false, label: 'Extra usage', usedPercent: 12 },
       ],
     })
   })
@@ -93,6 +102,7 @@ describe('Claude Code subscription limits', () => {
       limits: [
         {
           id: 'five_hour',
+          overall: true,
           label: 'Session',
           usedPercent: 49,
           resetsAt: Date.parse('2026-10-17T01:09:59.645762+00:00'),
@@ -100,6 +110,7 @@ describe('Claude Code subscription limits', () => {
         },
         {
           id: 'model:fable',
+          overall: false,
           label: 'Fable weekly',
           usedPercent: 0,
           resetsAt: Date.parse('2026-10-23T06:00:00+00:00'),
@@ -137,6 +148,7 @@ describe('Claude Code subscription limits', () => {
     }
     const session = (usedPercent: number, resetsAt: number) => ({
       id: 'five_hour',
+      overall: true,
       label: 'Session',
       usedPercent,
       resetsAt: resetsAt * 1000,
@@ -164,6 +176,7 @@ describe('Claude Code subscription limits', () => {
         session(20, 1_800_000_000),
         {
           id: 'seven_day',
+          overall: true,
           label: 'Weekly',
           usedPercent: 45.5,
           resetsAt: 1_800_400_000_000,
@@ -183,6 +196,7 @@ describe('Claude Code subscription limits', () => {
       ).toEqual([
         {
           id: 'seven_day_opus',
+          overall: false,
           label: 'Opus weekly',
           usedPercent: 91,
           resetsAt: 1_800_000_000_000,
@@ -232,7 +246,13 @@ describe('Claude Code subscription limits', () => {
     ).toEqual({
       status: 'ready',
       limits: [
-        { id: 'seven_day_sonnet', label: 'Sonnet weekly', usedPercent: 100, windowMinutes: 10_080 },
+        {
+          id: 'seven_day_sonnet',
+          overall: false,
+          label: 'Sonnet weekly',
+          usedPercent: 100,
+          windowMinutes: 10_080,
+        },
       ],
     })
   })
@@ -276,7 +296,9 @@ describe('Claude Code subscription limits', () => {
 
     await expect(claudeLimitSource({ createQuery })).resolves.toEqual({
       status: 'ready',
-      limits: [{ id: 'five_hour', label: 'Session', usedPercent: 25, windowMinutes: 300 }],
+      limits: [
+        { id: 'five_hour', overall: true, label: 'Session', usedPercent: 25, windowMinutes: 300 },
+      ],
     })
     // Plan limits never need the behaviors section, whose transcript scan
     // costs minutes on a long history.
@@ -371,7 +393,9 @@ describe('Claude Code subscription limits', () => {
 
     await expect(read).resolves.toEqual({
       status: 'ready',
-      limits: [{ id: 'five_hour', label: 'Session', usedPercent: 40, windowMinutes: 300 }],
+      limits: [
+        { id: 'five_hour', overall: true, label: 'Session', usedPercent: 40, windowMinutes: 300 },
+      ],
     })
     expect(close).toHaveBeenCalledOnce()
   })

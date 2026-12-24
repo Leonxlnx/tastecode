@@ -302,7 +302,7 @@ describe('Claude runtimes', () => {
     expect(cli).toContain(`--plugin-dir=${path.join(tmpdir(), 'tastecode default skills')}`)
   }, 30_000)
 
-  it('creates a resumed session that claude -p has no transcript for, as through the SDK', async () => {
+  it('signals provider_session_missing when claude -p has no transcript for a resumed session, as through the SDK', async () => {
     const resume = async (runtime: ClaudeRuntime) => {
       const fake = fakeClaude()
       const adapter = new ClaudeCodeAdapter({
@@ -312,7 +312,9 @@ describe('Claude runtimes', () => {
       })
       const sessionId = `missing-${crypto.randomUUID()}`
       try {
-        await adapter.resumeThread(`claude-${sessionId}`, process.cwd())
+        await expect(
+          adapter.resumeThread(`claude-${sessionId}`, process.cwd()),
+        ).rejects.toMatchObject({ code: 'provider_session_missing' })
       } finally {
         await adapter.dispose()
       }
@@ -326,7 +328,7 @@ describe('Claude runtimes', () => {
       flags.map((flag) => flag?.replace(/=missing-.*/, '=<id>'))
     const sdk = await resume('sdk')
     const cli = await resume('cli')
-    expect(shapeOf(cli)).toEqual(['--resume=<id>', '--session-id=<id>'])
+    expect(shapeOf(cli)).toEqual(['--resume=<id>'])
     expect(shapeOf(cli)).toEqual(shapeOf(sdk))
   }, 30_000)
 

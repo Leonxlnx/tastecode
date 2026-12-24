@@ -680,11 +680,12 @@ describe('Claude background work', () => {
       else if (end === 'dispose') await adapter.dispose()
       else {
         const oldQuery = query()
-        await adapter.prepareTurn(threadId, { effort: 'high' })
-        expect(query()).not.toBe(oldQuery)
-        const prepared = query()
-        await adapter.sendTurn(threadId, 'Continue', [], { effort: 'high' })
-        expect(query()).toBe(prepared)
+        await expect(adapter.prepareTurn(threadId, { effort: 'high' })).rejects.toThrow(
+          'Keep the current effort',
+        )
+        expect(query()).toBe(oldQuery)
+        expect(lost).not.toHaveBeenCalled()
+        expect(adapter.hasBackgroundWork()).toBe(true)
       }
       await tick()
       await adapter.dispose()
@@ -944,17 +945,18 @@ describe('Requests from a background agent', () => {
     expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request])
   })
 
-  it("answers a background agent's open request when an effort change restarts its process", async () => {
+  it("preserves a background agent's open request when changing effort would restart it", async () => {
     const { adapter, events, threadId, replay, canUseTool } = await session()
     await replay([endTurn()])
     const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
     const [request] = approvals(events)
+    await expect(adapter.sendTurn(threadId, 'Go on', [], { effort: 'high' })).rejects.toThrow(
+      'Keep the current effort',
+    )
+    expect(events.some((e) => e.type === 'approval.resolved' && e.id === request!.id)).toBe(false)
+    adapter.respondToApproval(request!.id, 'deny')
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny' })
     await adapter.sendTurn(threadId, 'Go on', [], { effort: 'high' })
-
-    await expect(pending).resolves.toMatchObject({
-      behavior: 'deny',
-      message: 'Claude session disconnected.',
-    })
     const resolved = events.findIndex(
       (event) => event.type === 'approval.resolved' && event.id === request!.id,
     )

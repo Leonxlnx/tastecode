@@ -1,6 +1,6 @@
 import type { Item } from '@harness/contracts'
 import { readableApiError } from './api-error.js'
-import { splitAttachedFilePaths } from './attached-files.js'
+import { splitAttachedFilePaths, type SavedPromptParts } from './attached-files.js'
 import { exitCodeIn, shownResult, toolUseItemFields, writtenOver } from './events.js'
 
 export type SavedRecord = Record<string, unknown>
@@ -169,6 +169,17 @@ function toolItem(block: SavedRecord, base: Item): Item {
   return { ...base, ...toolUseItemFields(string(block.name) ?? 'tool', object(block.input)) }
 }
 
+function splitCommandAttachedFilePaths(command: string): SavedPromptParts {
+  const direct = splitAttachedFilePaths(command)
+  if (direct.files.length > 0) return direct
+  // A slash command sent with no arguments and attached files loses the blank line before the
+  // heading when Claude trims <command-args>; restore it before splitting.
+  const bare = /^(\/\S+)\s+(Attached file paths:\n[\s\S]*)$/.exec(command)
+  if (!bare) return direct
+  const split = splitAttachedFilePaths(`${bare[1]!}\n\n${bare[2]!}`)
+  return split.files.length > 0 ? split : direct
+}
+
 /** Keep each tool's result on its own typed item, including failed command output. */
 export function historyItems(
   row: SavedRecord,
@@ -187,7 +198,7 @@ export function historyItems(
     const written =
       command === undefined
         ? splitAttachedFilePaths(promptText(blocks.flatMap((block) => string(block.text) ?? [])))
-        : { text: command, files: [] }
+        : splitCommandAttachedFilePaths(command)
     const text = written.text
     const attachments = [...blocks.flatMap((block) => sentWith(block) ?? []), ...written.files]
     rowItems.push({

@@ -170,6 +170,11 @@ export class ClaudeSubagents {
     }
   }
 
+  hasRunning(): boolean {
+    for (const run of this.#runs.values()) if (run.subagent.state === 'running') return true
+    return false
+  }
+
   /** The Claude process is gone, and every agent it ran, background ones included, with it. */
   endSession(): void {
     for (const run of this.#runs.values()) {

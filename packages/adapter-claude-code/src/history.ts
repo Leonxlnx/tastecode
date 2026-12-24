@@ -786,6 +786,14 @@ async function conversation(
       typeof row.uuid === 'string' ? [[row.uuid, { row, index }] as const] : [],
     ),
   )
+  const bySourceId = new Map<string, SavedRecord>()
+  for (const row of rows) {
+    if (row.type !== 'attachment') continue
+    const attachment = object(row.attachment)
+    if (attachment.type !== 'queued_command') continue
+    const sourceUuid = string(attachment.source_uuid)
+    if (sourceUuid) bySourceId.set(sourceUuid, row)
+  }
   // The rows the SDK reads, and how many of them come before each row.
   const main: SavedRecord[] = []
   const mainBefore = new Int32Array(rows.length + 1)
@@ -814,14 +822,51 @@ async function conversation(
       if (seen.has(message.uuid)) continue
       seen.add(message.uuid)
       const entry = byId.get(message.uuid)
-      if (!entry) continue
-      const row = entry.row
-      if (row.type === 'system' && row.subtype === 'compact_boundary') {
-        // A compacted model context is shorter than the conversation the user saw.
-        // Recover the earlier visible chain, without replaying discarded branches.
-        const parent = byId.get(string(row.logicalParentUuid) ?? '')
-        const end = parent?.index ?? entry.index - 1
-        if (end >= 0 && end < entry.index) await collect(end + 1)
+      if (
+        entry &&
+        (entry.row.type === 'user' || entry.row.type === 'assistant' || entry.row.type === 'system')
+      ) {
+        const row = entry.row
+        if (row.type === 'system' && row.subtype === 'compact_boundary') {
+          // A compacted model context is shorter than the conversation the user saw.
+          // Recover the earlier visible chain, without replaying discarded branches.
+          const parent = byId.get(string(row.logicalParentUuid) ?? '')
+          const end = parent?.index ?? entry.index - 1
+          if (end >= 0 && end < entry.index) await collect(end + 1)
+        }
+        if (visible(row) && !row.isCompactSummary) result.push(row)
+        continue
+      }
+      // The Agent SDK turns delivered mid-turn `attachment` (`queued_command`) rows into user
+      // messages under either `attachment.source_uuid` or the attachment row's own `uuid`.
+      const sdkRow = object(message)
+      if (sdkRow.type !== 'user' && sdkRow.type !== 'assistant') continue
+      const raw = entry?.row ?? bySourceId.get(message.uuid)
+      const attachment = object(raw?.attachment)
+      const isMeta = Boolean(raw?.isMeta || attachment.isMeta || sdkRow.is_meta || sdkRow.isMeta)
+      const isTaskNotification = [raw?.origin, attachment.origin, sdkRow.origin].some(
+        (value) => object(value).kind === 'task-notification',
+      )
+      const origin = isTaskNotification
+        ? { kind: 'task-notification' }
+        : (sdkRow.origin ?? raw?.origin ?? attachment.origin)
+      const row: SavedRecord = {
+        type: sdkRow.type,
+        uuid: message.uuid,
+        message: sdkRow.message,
+        ...(raw?.timestamp !== undefined
+          ? { timestamp: raw.timestamp }
+          : sdkRow.timestamp !== undefined
+            ? { timestamp: sdkRow.timestamp }
+            : {}),
+        ...(raw?.isSidechain ? { isSidechain: raw.isSidechain } : {}),
+        ...(raw?.teamName ? { teamName: raw.teamName } : {}),
+        ...(isMeta ? { isMeta: true } : {}),
+        ...(origin !== undefined ? { origin } : {}),
+        ...(sdkRow.isCompactSummary ? { isCompactSummary: true } : {}),
+        ...(sdkRow.isQueuedCommand || attachment.type === 'queued_command'
+          ? { isQueuedCommand: true }
+          : {}),
       }
       if (visible(row) && !row.isCompactSummary) result.push(row)
     }
@@ -981,7 +1026,11 @@ function historyProjection(session: ProviderHistorySession, emit: (event: Domain
         if (!turnId) continue
         completed = false
       }
-      if (isPrompt(row)) finish(true)
+      if (isPrompt(row)) {
+        // A queued command picked up mid-turn steers the running turn instead of ending it.
+        if (row.isQueuedCommand) completed = false
+        else finish(true)
+      }
       if (!turnId) {
         turnId = `${session.id}:${String(row.uuid)}`
         completed = false
@@ -1518,8 +1567,9 @@ export function createClaudeHistorySource(
             // command as raw command tags beside the prompt it echoes, or showed the JSON of a
             // document, what an editor said about its open file, the tags of a "!" command, or
             // a finished turn as stopped, gave thinking saved without its words a placeholder
-            // to read, or left a failed command's exit code in its output.
-            const revision = `7:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+            // to read, left a failed command's exit code in its output, or dropped mid-turn
+            // queued commands saved as attachments.
+            const revision = `8:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
             const id = path.basename(locator).slice(0, -6)
             const index = byId.get(id)
             // A sessions index entry can name a session without its transcript changing.

@@ -901,13 +901,14 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
-  it('creates a session that never received a prompt instead of failing to resume it', async () => {
+  it('signals provider_session_missing instead of silently creating an empty session on missing resume', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({
       createQuery: (input) => {
         const query = fake.createQuery(input) as FakeQuery
-        // Captured from claude 2.1.296: an unused --session-id writes no
-        // transcript, so --resume of that id fails during startup.
+        // Captured from claude 2.1.296: a missing or expired session id fails
+        // --resume during startup; only the server knows whether the chat had
+        // completed turns (handover + notice) or never reached the CLI.
         if (input.options.resume) {
           vi.spyOn(query, 'initializationResult').mockRejectedValue(
             new Error(
@@ -920,18 +921,14 @@ describe('Claude Agent SDK session', () => {
     })
     const sessionId = crypto.randomUUID()
     try {
-      const thread = await adapter.resumeThread(`claude-${sessionId}`, '/repo')
-
-      expect(thread.id).toBe(`claude-${sessionId}`)
+      await expect(adapter.resumeThread(`claude-${sessionId}`, '/repo')).rejects.toMatchObject({
+        code: 'provider_session_missing',
+        message: expect.stringContaining('No conversation found with session ID'),
+      })
       expect(fake.inputs.map(({ options }) => [options.resume, options.sessionId])).toEqual([
         [sessionId, undefined],
-        [undefined, sessionId],
       ])
       expect(fake.queries[0]!.closed).toBe(true)
-      await adapter.sendTurn(thread.id, 'Hello')
-      expect(
-        (await fake.inputs[1]!.prompt[Symbol.asyncIterator]().next()).value?.message.content,
-      ).toEqual([{ type: 'text', text: 'Hello' }])
     } finally {
       await adapter.dispose()
     }
@@ -4125,8 +4122,8 @@ describe('Claude SDK user messages', () => {
       release('AQID')
       await Promise.all([a, b])
       expect((await prompts.next()).value?.message.content).toMatchObject([
-        { text: 'first' },
         { source: { data: 'AQID' } },
+        { text: 'first' },
       ])
       expect((await prompts.next()).value?.message.content).toMatchObject([{ text: 'second' }])
       let finish!: (value: string) => void
@@ -4154,7 +4151,7 @@ describe('Claude SDK user messages', () => {
     })
   })
 
-  it('embeds images and keeps other selected files readable by path', async () => {
+  it('embeds images before text and keeps other selected files readable by path', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'harness-claude-attachment-'))
     try {
       const image = path.join(directory, 'sample.png')
@@ -4165,16 +4162,16 @@ describe('Claude SDK user messages', () => {
         (await claudeUserMessage('Describe these.', [image, document])).message.content,
       ).toEqual([
         {
-          type: 'text',
-          text: `Describe these.\n\nAttached file paths:\n- ${JSON.stringify(document)}`,
-        },
-        {
           type: 'image',
           source: {
             type: 'base64',
             media_type: 'image/png',
             data: Buffer.from('image bytes').toString('base64'),
           },
+        },
+        {
+          type: 'text',
+          text: `Describe these.\n\nAttached file paths:\n- ${JSON.stringify(document)}`,
         },
       ])
     } finally {
@@ -4528,6 +4525,7 @@ describe('Claude plan-limit events', () => {
     expect(updated).toHaveBeenCalledExactlyOnceWith([
       {
         id: 'five_hour',
+        overall: true,
         label: 'Session',
         usedPercent: 76,
         resetsAt: 1_792_119_600_000,
