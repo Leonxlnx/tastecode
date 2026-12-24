@@ -112,11 +112,17 @@ const ToolResultSchema = z.object({
   content: z.array(z.object({ text: z.string().optional() })).optional(),
 })
 
+/** How many bytes of output a tool update's text ends, once Pi cut its start. */
+const PartialTruncationSchema = z.object({
+  details: z.object({ truncation: z.object({ totalBytes: z.number() }).nullish() }).nullish(),
+})
+
 type PiResponse = z.infer<typeof PiResponseSchema>
 type PiMessage = z.infer<typeof PiMessageSchema>
 type PiEvent = z.infer<typeof PiEventSchema>
 
-type OpenItem = { item: Item; text: string }
+/** A tool's `text` is its row as Pi last sent it, and `total` the UTF-8 bytes its output ends. */
+type OpenItem = { item: Item; text: string; total?: number }
 
 /**
  * Pi's documented RPC mode: strict JSONL commands on stdin and responses plus
@@ -516,8 +522,7 @@ export class PiAdapter extends EventEmitter<Events> {
       return
     }
     if (event.type === 'tool_execution_update' && event.toolCallId) {
-      const output = resultText(event.partialResult)
-      if (output) this.#updateTool(event.toolCallId, output)
+      this.#updateTool(event.toolCallId, event.partialResult)
       return
     }
     if (event.type === 'tool_execution_end' && event.toolCallId) {
@@ -598,16 +603,30 @@ export class PiAdapter extends EventEmitter<Events> {
     this.emit('event', { type: 'item.started', item })
   }
 
-  /** `output` is everything the call printed so far, not what it printed since. */
-  #updateTool(toolCallId: string, output: string): void {
+  /**
+   * Pi sends a tool's whole output so far with every update ("the accumulated output so far
+   * (not just the delta)", its RPC docs), bash about every 100 ms, so only what the row has
+   * not had yet is a delta. Bash keeps the tail of a long output (its last 2,000 lines or
+   * 50 KB); once the start is cut, the update's `totalBytes`, the UTF-8 bytes of all output so
+   * far, says how much of its end is new. Output that changed any other way is not streamed:
+   * the completed row brings it.
+   */
+  #updateTool(toolCallId: string, partial: JsonRpcValue | undefined): void {
     const open = this.#items.get(`tool:${toolCallId}`)
     if (!open) return
+    const output = resultText(partial)
+    if (!output) return
     const text = toolText(open.item, output)
-    // Pi drops the beginning of a long output. The finished call brings its text again.
-    if (!text.startsWith(open.text)) return
-    const delta = text.slice(open.text.length)
-    if (!delta) return
+    const total = PartialTruncationSchema.safeParse(partial).data?.details?.truncation?.totalBytes
+    let delta = ''
+    if (text.startsWith(open.text)) delta = text.slice(open.text.length)
+    else if (total !== undefined && open.total !== undefined && total > open.total) {
+      const bytes = Buffer.from(output, 'utf8')
+      delta = bytes.subarray(Math.max(0, bytes.length - (total - open.total))).toString('utf8')
+    }
     open.text = text
+    open.total = total ?? Buffer.byteLength(output, 'utf8')
+    if (!delta) return
     this.emit('event', {
       type: 'item.delta',
       turnId: open.item.turnId,

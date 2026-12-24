@@ -234,6 +234,54 @@ describe('Pi adapter', () => {
     adapter.dispose()
   })
 
+  it("streams a tool's output once, though Pi sends all of it with every update", async () => {
+    const child = new FakeChild()
+    const update = (text: string | undefined, totalBytes?: number) => ({
+      type: 'tool_execution_update',
+      toolCallId: 'tool-1',
+      toolName: 'bash',
+      partialResult: {
+        content: text === undefined ? [] : [{ type: 'text', text }],
+        ...(totalBytes === undefined ? {} : { details: { truncation: { totalBytes } } }),
+      },
+    })
+    attachRpc(child, [
+      { type: 'tool_execution_start', toolCallId: 'tool-1', toolName: 'bash', args: {} },
+      update(undefined),
+      update('a\n'),
+      update('a\nb\n'),
+      // Over Pi's limit: the start is cut, and the bytes of all output say what is new.
+      update('b\nc\n', 6),
+      update('c\nd€\n', 11),
+      // More came between two updates than one holds.
+      update('x\n', 100),
+      {
+        type: 'tool_execution_end',
+        toolCallId: 'tool-1',
+        result: { content: [{ type: 'text', text: 'x\n\n[Showing lines 9-9]' }] },
+      },
+      { type: 'agent_end', willRetry: false },
+    ])
+    const adapter = new PiAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Run it')
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(
+      events.flatMap((event) => (event.type === 'item.delta' ? [event.textDelta] : [])),
+    ).toEqual(['a\n', 'b\n', 'c\n', 'd€\n', 'x\n'])
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'item.completed',
+        item: expect.objectContaining({ type: 'command', text: 'x\n\n[Showing lines 9-9]' }),
+      }),
+    )
+    adapter.dispose()
+  })
+
   it('logs a throwing event listener instead of failing the session', async () => {
     const child = new FakeChild()
     attachRpc(child)
