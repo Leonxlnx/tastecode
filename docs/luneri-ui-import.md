@@ -1289,6 +1289,12 @@ place is ours (`settings/place.ts`).
   `RightPanel.tsx`, `panel/Terminal.tsx` and `panel.css` are unchanged. On the left the icon and
   name move over for the cross: `DESIGN.md` rules out a cross in the icon's place.
 
+### Sidebar chat visibility (2026-12-13)
+
+- `chats.ts` keeps the unread flag even when a chat shows an error. `foldChats` groups adjacent
+  quiet chats beyond the first rows. `ChatList.tsx` folds those groups in place so running,
+  waiting, unread and selected chats stay visible and Show more preserves the sort order.
+
 ### Chat focus (2026-12-13)
 
 - `pages/NewDesign.tsx` passes the active tab to `chat/ChatView.tsx` and the New chat box.

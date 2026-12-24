@@ -1,0 +1,90 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ChatSummary } from '@yolren/contracts'
+import { afterEach, expect, it, vi } from 'vitest'
+import { ChatList } from '../../ChatList'
+import * as store from '../../chat/store'
+import { saveView } from '../../chats'
+
+vi.mock('../../host', () => ({ host: { available: true, on: vi.fn(), send: vi.fn() } }))
+vi.mock('../../running', () => ({ drawRunning: () => {} }))
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  localStorage.clear()
+})
+
+const chat = (id: string, state: ChatSummary['state'] = 'idle', unread = false): ChatSummary => ({
+  id,
+  title: id,
+  cwd: 'E:/work/app',
+  agent: 'codex',
+  created: 1,
+  updated: 1,
+  state,
+  unread,
+})
+
+const list = (selected: string | null = null) => (
+  <ChatList selected={selected} onSelect={vi.fn()} onNewChat={vi.fn()} onGone={vi.fn()} />
+)
+
+// Folded rows stay mounted for the opening animation.
+const visible = () =>
+  [...document.querySelectorAll('.yl-crow__text')]
+    .filter((title) => !title.closest('[inert]'))
+    .map((title) => title.textContent)
+
+it('keeps active, unread and selected chats visible and unfolds quiet chats in sort order', () => {
+  const chats = [
+    chat('a', 'running'),
+    chat('b', 'running'),
+    chat('c', 'running'),
+    chat('d', 'running'),
+    chat('e'),
+    chat('f', 'running'),
+    chat('g', 'idle', true),
+    chat('h', 'failed'),
+    chat('i', 'waiting'),
+    chat('j', 'failed', true),
+    chat('k'),
+  ]
+  vi.spyOn(store, 'useChats').mockReturnValue(chats)
+  render(list('k'))
+  const folded = ['a', 'b', 'c', 'd', 'f', 'g', 'i', 'j', 'k']
+  expect(visible()).toEqual(folded)
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+  expect(visible()).toEqual(chats.map((one) => one.id))
+  fireEvent.click(screen.getByRole('button', { name: 'Show less' }))
+  expect(visible()).toEqual(folded)
+})
+
+it('shows an older chat while it runs and until its reply is read', () => {
+  const first = ['a', 'b', 'c', 'd'].map((id) => chat(id))
+  const summaries = vi.spyOn(store, 'useChats').mockReturnValue([...first, chat('e')])
+  const { rerender } = render(list())
+  expect(visible()).toHaveLength(4)
+  for (const next of [chat('e', 'running'), chat('e', 'idle', true)]) {
+    summaries.mockReturnValue([...first, next])
+    rerender(list())
+    expect(visible()).toHaveLength(5)
+    expect(screen.queryByText(/Show .* more/)).toBeNull()
+  }
+  summaries.mockReturnValue([...first, chat('e')])
+  rerender(list())
+  expect(visible()).toHaveLength(4)
+  expect(screen.getByText('Show 1 more')).toBeTruthy()
+})
+
+it.each(['activity', 'date'] as const)(
+  'keeps all nine unread chats visible in %s groups',
+  (organize) => {
+    saveView({ organize, sort: 'created', collapsed: [], more: [] })
+    const chats = Array.from({ length: 9 }, (_, i) => chat(String(i), 'idle', true))
+    vi.spyOn(store, 'useChats').mockReturnValue(chats)
+    render(list())
+    expect(visible()).toEqual(chats.map((one) => one.id))
+    expect(screen.queryByText(/Show .* more/)).toBeNull()
+  },
+)
