@@ -81,6 +81,7 @@ import { CleanUpThread } from './clean-up-thread.js'
 import {
   CleanUps,
   DELETE_IMPORTED_EVENTS,
+  HIDE_IMPORTED_EVENTS,
   type CleanUpName,
   type CleanUpStep,
 } from './clean-ups.js'
@@ -2856,6 +2857,10 @@ export class Store {
    * stands (its end, change, plan, running totals) goes to the end of the log instead, where
    * a client that has the chat gets it with the new steps. Everything else such a client
    * cannot learn from new rows alone is noted as a rewrite, and it reads the chat again.
+   *
+   * A row goes only for a newer one of its entry. What the provider no longer has is hidden and
+   * stays stored: its file can have been cut short, or be one of two, and nothing in it tells.
+   * Once a read has it again, it is shown in its old place, also in a chat restored since.
    */
   *#mergeSteps(
     threadId: string,
@@ -2921,7 +2926,31 @@ export class Store {
       const seqs = gone.slice(index, index + 100)
       touched()
       rewrote(Math.min(...seqs))
-      this.#deleteImportedEvents(threadId, seqs)
+      this.#hideImportedEvents(threadId, seqs)
+      yield
+    }
+    /** Hidden rows of entries the chat does not show, oldest first. */
+    const hidden = new Map<string, number[]>()
+    const missing = new Set(entries.flatMap(({ key }) => (current.has(key) ? [] : [key])))
+    // Without a filter: one statement would pass over all the rows it leaves out at once.
+    const every = this.#db.prepare(
+      `SELECT event_key, event_seq, active FROM provider_history_events
+       WHERE thread_id = ? AND event_seq > ? ORDER BY event_seq LIMIT 1000`,
+    )
+    for (let after = 0; missing.size > 0;) {
+      const rows = sqliteRows<{
+        event_key: string
+        event_seq: SqliteInteger
+        active: SqliteInteger
+      }>(every, threadId, after)
+      for (const row of rows) {
+        after = Number(row.event_seq)
+        if (Number(row.active) === 1 || !missing.has(row.event_key)) continue
+        const seqs = hidden.get(row.event_key)
+        if (seqs) seqs.push(after)
+        else hidden.set(row.event_key, [after])
+      }
+      if (rows.length < 1000) break
       yield
     }
 
@@ -2943,6 +2972,16 @@ export class Store {
       yield
       if (event.type === 'turn.started') turnAt = event.turn.createdAt
       turn = orderedTurnId(event) ?? turn
+      const back = current.has(key) ? undefined : hidden.get(key)
+      if (back) {
+        const seq = back.pop()!
+        touched()
+        this.#showImportedEvent(threadId, seq)
+        rewrote(seq)
+        this.#deleteImportedEvents(threadId, back)
+        hidden.delete(key)
+        current.set(key, [seq])
+      }
       if (restoredAt != null && turnAt <= Number(restoredAt)) continue
       const payload = JSON.stringify(event)
       const seqs = current.get(key)
@@ -2978,8 +3017,13 @@ export class Store {
     }
 
     // A client's place in the log tells that it has the chat as it is now, so the log has to
-    // go on after a rewrite: with the last row once more where nothing new came.
-    if (rewrittenThrough > 0 && this.lastSeq(threadId) <= rewrittenThrough) {
+    // go on after a rewrite: with the last row once more where nothing new came. Not after a
+    // restore that can still be undone, which is so only while nothing follows it.
+    if (
+      rewrittenThrough > 0 &&
+      this.lastSeq(threadId) <= rewrittenThrough &&
+      !this.hasRestoreUndo(threadId)
+    ) {
       const last = entries.findLast(({ key }) => current.has(key))
       const seqs = last && current.get(last.key)
       const row =
@@ -3003,6 +3047,42 @@ export class Store {
     this.#db
       .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
       .run(revision, threadId)
+  }
+
+  /** Takes imported rows out of the chat and out of everything built from them. */
+  #hideImportedEvents(threadId: string, seqs: readonly number[]): void {
+    const list = JSON.stringify(seqs)
+    for (const statement of HIDE_IMPORTED_EVENTS) this.#db.prepare(statement).run(list)
+    this.#historyRowsRemoved(threadId)
+  }
+
+  /** Shows a hidden imported row in its old place, and finds it in every index again. */
+  #showImportedEvent(threadId: string, seq: number): void {
+    this.#db.prepare('UPDATE provider_history_events SET active = 1 WHERE event_seq = ?').run(seq)
+    // Rows after it may count as its turn's, so the chat's history is indexed anew.
+    this.#db
+      .prepare('DELETE FROM history_keys WHERE thread_id = ? AND key IN (?, ?)')
+      .run(threadId, HISTORY_INDEX_COMPLETE_KEY, HISTORY_ORDER_COMPLETE_KEY)
+    this.#historyOrder.forget(threadId)
+    this.#historyRowsRemoved(threadId)
+    const row = sqliteRow<{ at: SqliteInteger; payload: string }>(
+      this.#db.prepare('SELECT at, payload FROM events WHERE seq = ?'),
+      seq,
+    )
+    const event = row && parseDomainEvent(row.payload, `imported history for thread ${threadId}`)
+    if (!event) return
+    if (HISTORY_STATE_EVENT_TYPES.has(event.type))
+      this.#insertHistoryStateEvent.run(threadId, event.type, seq)
+    this.#db.prepare('DELETE FROM session_search WHERE rowid = ?').run(seq)
+    this.#indexEvent(seq, threadId, Number(row.at), event)
+    if (event.type === 'usage.updated') {
+      this.#indexUsageEvent(seq, threadId, Number(row.at), row.payload, true)
+      this.#threadTokens.delete(threadId)
+      this.#usageRewrites += 1
+    }
+    const submission = userSubmissionItemId(event)
+    if (submission) this.#indexUserSubmission(seq, threadId, submission)
+    if (event.type === 'diff.updated') this.#indexTurnDiff(seq, threadId, event.turnId)
   }
 
   /** Gives an imported row what its provider saved since, in the place it has. */
@@ -3123,15 +3203,22 @@ export class Store {
   }
 
   /**
-   * Before a chat leaves its first session: whatever is hidden in it until then was replaced by
-   * a later read. Afterwards the clean-up could not tell, and would leave it.
+   * Before a chat leaves its first session: marks the hidden rows that have a newer version. That
+   * one becomes the chat's own, and then the clean-up could not tell them from the rest.
    */
   #markReplacedImports(threadId: string): void {
-    if (this.#hasMoved(threadId)) return
+    const hidden = this.#db.prepare(
+      `SELECT 1 FROM provider_history_events
+       WHERE active = 0 AND event_seq > 0 AND +thread_id = ? LIMIT 1`,
+    )
+    if (this.#hasMoved(threadId) || !hidden.get(threadId)) return
     this.#db
       .prepare(
-        `UPDATE provider_history_events SET event_key = '${REPLACED_IMPORT_KEY}'
-         WHERE active = 0 AND event_seq > 0 AND +thread_id = ?`,
+        `UPDATE provider_history_events AS old SET event_key = '${REPLACED_IMPORT_KEY}'
+         FROM (SELECT event_key, MAX(event_seq) AS seq FROM provider_history_events
+               WHERE thread_id = ?1 GROUP BY event_key) AS newest
+         WHERE old.active = 0 AND +old.thread_id = ?1
+           AND old.event_key = newest.event_key AND old.event_seq < newest.seq`,
       )
       .run(threadId)
   }
@@ -6910,7 +6997,23 @@ export class Store {
           checkpoint.created_at,
         )
       }
-      this.#historyRowsRemoved(threadId)
+      // A read since can have shown an older version of an entry whose newer one is back now.
+      const older = events.some((event) => event.event_key != null && event.active !== 0)
+        ? sqliteRows<{ event_seq: SqliteInteger }>(
+            this.#db.prepare(
+              `SELECT event_seq FROM provider_history_events
+               WHERE thread_id = ?1 AND active = 1 AND event_seq <= ?2 AND event_key IN
+                 (SELECT event_key FROM provider_history_events
+                  WHERE thread_id = ?1 AND active = 1 AND event_seq > ?2)`,
+            ),
+            threadId,
+            row.checkpoint_seq,
+          )
+        : []
+      this.#hideImportedEvents(
+        threadId,
+        older.map(({ event_seq }) => Number(event_seq)),
+      )
       this.#db.prepare(`DELETE FROM restore_undos WHERE token = ?`).run(token)
       this.#db
         .prepare(

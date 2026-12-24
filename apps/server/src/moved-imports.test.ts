@@ -82,6 +82,9 @@ class ReleasedBuild {
           .all(CHAT) as Row[]
       ).map((row) => [row.event_key, row]),
     )
+    const restoredAt = db
+      .prepare('SELECT restored_at AS at FROM threads WHERE id = ?')
+      .get(CHAT)?.at
     db.exec('BEGIN')
     const retired = db
       .prepare(
@@ -96,8 +99,8 @@ class ReleasedBuild {
       if (event.type === 'turn.started') turnAt = event.turn.createdAt
       if (
         !(retired && event.type === 'thread.started') &&
-        existing?.active &&
-        existing.payload === payload
+        ((existing?.active && existing.payload === payload) ||
+          (restoredAt != null && turnAt <= Number(restoredAt)))
       )
         continue
       db.prepare(
@@ -153,6 +156,11 @@ class ReleasedBuild {
       )
       .run(CHAT, seq, JSON.stringify(rows))
     this.db.prepare('DELETE FROM events WHERE thread_id = ? AND seq > ?').run(CHAT, seq)
+  }
+
+  /** Goes back to a point after everything that was read so far. */
+  restoredAt(at: number): void {
+    this.db.prepare('UPDATE threads SET restored_at = ? WHERE id = ?').run(at, CHAT)
   }
 
   /** Builds between 0.5.1 and 0.6.4 made what the chat showed its own as it moved. */
@@ -375,18 +383,97 @@ describe('turns that moving an imported chat hid', () => {
     expect(hidden(location)).toEqual([])
   })
 
-  it('leaves a chat alone that never moved, whatever its reads replaced', async () => {
+  it('leaves a chat alone that never moved, and keeps what its reads took out', async () => {
     const { store, location } = opened((released) => {
-      released.read('codex', [turn('one', 10)])
-      released.read('codex', [turn('two', 20)])
+      released.read('codex', [turn('one', 10), turn('changed', 15, 'draft')])
+      released.read('codex', [turn('changed', 15, 'final'), turn('two', 20)])
     })
     expect(unsearched(location)).toBe('[]')
     await store.returnHiddenImports()
-    expect(shown(store)).toEqual(both('two'))
+    const texts = ['changed prompt', 'final', ...both('two')]
+    expect(shown(store)).toEqual(texts)
+    expect(hidden(location)).toEqual([...both('one'), 'draft'])
+    await store.removeReplacedImports()
+    // Only for the draft is there a newer version.
     expect(hidden(location)).toEqual(both('one'))
+    expect(shown(store)).toEqual(texts)
+  })
+
+  it('shows the half of a restored chat again that a read of its other file hid', async () => {
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('two', 20)])
+      released.restoredAt(50)
+      // That build read one of the session's two files at a time, and both are older.
+      released.read('codex', [turn('three', 30)])
+    })
+    expect(shown(store)).toEqual([])
+    await store.returnHiddenImports()
+    await store.removeReplacedImports()
+    expect(hidden(location)).toEqual(both('one', 'two'))
+
+    const seen = store.lastSeq(CHAT)
+    const whole = entriesOf('codex', [turn('one', 10), turn('two', 20), turn('three', 30)])
+    expect(store.mergeProviderHistory(CHAT, '2', whole)).toBe(true)
+    expect(shown(store)).toEqual(both('one', 'two'))
+    expect(await paged(store)).toEqual(both('one', 'two'))
+    expect(hidden(location)).toEqual([])
+    expect(store.historyRewrittenAfter(CHAT, seen)).toBe(true)
+    expect(store.historyRewrittenAfter(CHAT, store.lastSeq(CHAT))).toBe(false)
+    expect(store.searchSessions({ query: 'two' }).results).toHaveLength(2)
+    expect(store.usageEvents().map(({ usage }) => usage.inputTokens)).toEqual([10, 20])
+    expect(store.mergeProviderHistory(CHAT, '2', whole)).toBe(false)
+  })
+
+  it('shows what a restore left of an entry, until the restore is undone', async () => {
+    let checkpoint = 0
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('one', 10, 'draft')])
+      const last = released.db.prepare('SELECT MAX(seq) AS seq FROM events').get()!
+      checkpoint = Number(last.seq)
+      released.read('codex', [turn('one', 10, 'final')])
+    })
+    // That build stored the newer version after the point the chat goes back to.
+    const undo = store.saveRestoreUndo(CHAT, checkpoint, 'commit')
+    expect(shown(store)).toEqual(['one prompt'])
+    const entries = entriesOf('codex', [turn('one', 10, 'final')])
+    expect(store.mergeProviderHistory(CHAT, '2', entries)).toBe(true)
+    expect(shown(store)).toEqual(['one prompt', 'draft'])
+    expect(await paged(store)).toEqual(['one prompt', 'draft'])
+    store.applyRestoreUndo(CHAT, undo)
+    expect(shown(store)).toEqual(['one prompt', 'final'])
+    expect(await paged(store)).toEqual(['one prompt', 'final'])
+    expect(hidden(location)).toEqual(['draft'])
     await store.removeReplacedImports()
     expect(hidden(location)).toEqual([])
-    expect(shown(store)).toEqual(both('two'))
+  })
+
+  it('shows what a read of a cut file hid in its old place, before what was said since', async () => {
+    const { store, location } = opened((released) =>
+      released.read('codex', [turn('one', 10), turn('two', 20, 'draft')]),
+    )
+    const whole = [turn('one', 10), turn('two', 20, 'final')]
+    const first = store.usageEvents().length
+    store.mergeProviderHistory(CHAT, '2', entriesOf('codex', [turn('one', 10)]))
+    expect(shown(store)).toEqual(both('one'))
+    expect(await paged(store)).toEqual(both('one'))
+    expect(store.searchSessions({ query: 'draft' }).results).toEqual([])
+    expect(store.usageEvents()).toHaveLength(first - 1)
+    expect(hidden(location)).toEqual(['two prompt', 'draft'])
+
+    const checkpoint = store.lastSeq(CHAT)
+    store.append(CHAT, { type: 'thread.error', threadId: CHAT, message: 'said since' })
+    await store.mergeProviderHistoryInSlices(CHAT, '3', entriesOf('codex', whole), {
+      proceed: () => true,
+    })
+    const texts = [...both('one'), 'two prompt', 'final']
+    expect(shown(store)).toEqual(texts)
+    expect(await paged(store)).toEqual(texts)
+    expect(store.usageEvents()).toHaveLength(first)
+    expect(hidden(location)).toEqual([])
+    // So a restore to that point takes none of it out.
+    store.saveRestoreUndo(CHAT, checkpoint, 'commit')
+    expect(shown(store)).toEqual(texts)
+    expect(stored(location, 'PRAGMA foreign_key_check')).toEqual([])
   })
 
   it('brings no older version back in a chat whose turns became its own as it moved', async () => {

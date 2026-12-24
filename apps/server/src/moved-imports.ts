@@ -8,7 +8,7 @@ import { isStorageFailure, type DatabaseSync, type StatementSync } from './sqlit
 
 /** The key `importedEvents` gives the row a read of a saved session begins with. */
 const READ_START_KEY = 'thread'
-/** The key of an imported row that is known to be replaced, in a chat that moved. */
+/** The key of a hidden imported row that is known to be replaced, whatever became of the newer. */
 export const REPLACED_IMPORT_KEY = 'replaced'
 /**
  * Chats that had moved when a build with this search first opened the database and were not
@@ -23,12 +23,6 @@ export const MOVED_CHATS = `SELECT id FROM threads WHERE id IN (
   SELECT thread_id FROM left_provider_sessions
   UNION SELECT session_id FROM left_provider_sessions
   UNION SELECT 'external:' || provider || ':' || session_id FROM left_provider_sessions)`
-/**
- * Hidden imported rows a clean-up may delete. In a chat that moved, a turn the move hid looks
- * like a row a later read replaced, so there only the ones known to be replaced go.
- */
-export const REMOVABLE_IMPORTS = `active = 0 AND
-  (event_key = '${REPLACED_IMPORT_KEY}' OR thread_id NOT IN (${MOVED_CHATS}))`
 /** What is read of a row the chat owns, to tell whether an import wrote it. */
 const HEAD = 300
 /** Rows whose contents are read before the database is locked for them. */
