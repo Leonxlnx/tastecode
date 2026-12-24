@@ -59,6 +59,11 @@ export type StartOptions = {
   /** Provider-owned history should not retain product-internal background work. */
   ephemeral?: boolean | undefined
   /**
+   * A writing job that must not use tools (a title, a commit message). An engine
+   * that can start without its tools does, so their definitions are not sent.
+   */
+  toolless?: boolean | undefined
+  /**
    * Run this session in a private git worktree rather than in the project
    * folder itself, so two agents cannot overwrite each other.
    */
@@ -1223,6 +1228,7 @@ function claudeRuntime(
           approval: options.approval,
           instructions: options.instructions,
           ephemeral: options.ephemeral,
+          toolless: options.toolless,
           mcpServers: options.mcpServers,
           mcpCredentials: options.mcpCredentials,
           context: options.context,
