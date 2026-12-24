@@ -22,6 +22,9 @@ vi.mock('../../Settings', async () => (await import('./settings.test-support')).
 let page: HTMLDivElement
 let root: Root
 const onAsk = vi.fn()
+/** The editors of a test, closed after it: one left open keeps its changes a moment later, and the
+    next test's theme would be opened with them. */
+const editors: { closeEditor: () => void }[] = []
 
 beforeAll(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -40,6 +43,7 @@ beforeEach(() => {
   root = createRoot(page)
 })
 afterEach(() => {
+  act(() => editors.splice(0).forEach((one) => one.closeEditor()))
   act(() => root.unmount())
   page.remove()
 })
@@ -50,6 +54,7 @@ async function open(from = 'signal', { saved = true } = {}) {
   const store = await import('./store')
   const editor = await import('./editor')
   const { default: ThemeEditor } = await import('./ThemeEditor')
+  editors.push(editor)
   look.startTheme()
   store.startThemes()
   await act(async () => {
@@ -79,6 +84,51 @@ const key = (init: KeyboardEventInit) =>
       .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }))
   })
 const written = () => fileOf(line.host!.themes().list().themes[0]!.source)
+
+describe('changes the app quit with', () => {
+  /** The editor comes back while the person types in the chat box. */
+  async function comeBack() {
+    window.dispatchEvent(new Event('pagehide'))
+    act(() => root.unmount())
+    document.getElementById('yl-theme')?.remove()
+    vi.resetModules()
+    const look = await import('../../theme')
+    const store = await import('./store')
+    const editor = await import('./editor')
+    const { default: ThemeEditor } = await import('./ThemeEditor')
+    editors.push(editor)
+    look.startTheme()
+    store.startThemes()
+    root = createRoot(page)
+    await act(async () =>
+      root.render(
+        <>
+          <input aria-label="Message" />
+          <ThemeEditor onAsk={onAsk} />
+        </>,
+      ),
+    )
+    field('Message').focus()
+    await act(() => editor.resumeEditor())
+    return editor
+  }
+
+  it.each([
+    ['a saved theme', true],
+    ['a new one', false],
+  ])('of %s leave the keyboard where the person types', async (_which, saved) => {
+    await open('signal', { saved })
+    await type('Accent colour', '#ff8800')
+    const app = await comeBack()
+    expect(app.editorView()).toMatchObject({ dirty: true, fresh: !saved, resumed: true })
+    expect(page.querySelector('.yl-tune')).not.toBeNull()
+    expect(document.activeElement).toBe(field('Message'))
+    // A click into it gives it the keys, as ever.
+    await act(async () => page.querySelector<HTMLElement>('.yl-tune')!.focus())
+    await key({ key: 'z', ctrlKey: true, metaKey: true })
+    expect(app.editorView()?.canUndo).toBe(false)
+  })
+})
 
 describe('the editor', () => {
   it('changes the name, a colour and the corners, and writes them with Save', async () => {

@@ -18,9 +18,10 @@ import {
   restoreSelection,
   saveTheme,
   themeById,
+  themesKnown,
   themesView,
 } from './store'
-import { forgetUnsaved, keepUnsaved, unsavedPictures, unsavedTheme } from './unsaved'
+import { forgetUnsaved, keepUnsaved, unsavedPictures, unsavedTheme, type Unsaved } from './unsaved'
 
 /** What stands beside the editor: the New chat page, or a chat and code made up to look at. */
 export type Scene = 'start' | 'chat' | 'code'
@@ -135,7 +136,7 @@ function rest() {
 /** Keeps what is not saved for the next start, in case the app quits now: nobody is asked then. */
 function remember() {
   if (!open) return
-  if (!changed(open)) return forgetUnsaved()
+  if (!changed(open)) return forgetUnsaved(open.id)
   const { id, known, fresh } = open
   const { blobs, ...step } = open.steps[open.at]!
   keepUnsaved({ ...step, id, known, fresh }, blobs)
@@ -232,11 +233,13 @@ export const editable = (theme: Theme): ThemeFile | undefined =>
     ? undefined
     : fileOf(theme.source)
 
-/** Puts a theme on and opens it beside the app. */
+/** Puts a theme on and opens it beside the app, with the changes to it that are still kept. */
 export async function editTheme(theme: Theme): Promise<void> {
   const file = editable(theme)
   if (!file) throw new Error('This theme’s file cannot be read.')
   await chooseTheme(theme.id, { show: true, smooth: true })
+  const kept = open ? undefined : unsavedTheme()
+  if (kept?.id === theme.id) return takeUp(theme, file, kept, await unsavedPictures(kept))
   end()
   begin(theme, file)
   show()
@@ -271,19 +274,41 @@ function begin(theme: Theme, file: ThemeFile): Open {
   return open
 }
 
+let resuming = Promise.resolve()
+
 /** Opens the editor again with the changes the app quit with, if there are any. */
-export async function resumeEditor(): Promise<void> {
+export function resumeEditor(): Promise<void> {
+  resuming = resume()
+  return resuming
+}
+/** Once they are back, or there are none: whoever opens another theme waits for that. */
+export const editorResumed = (): Promise<void> => resuming.catch(() => undefined)
+
+async function resume(): Promise<void> {
+  if (!unsavedTheme()) return
+  // Nobody tries again later, so it waits however slowly the app starts.
+  await themesKnown()
   const kept = unsavedTheme()
   if (!kept || open) return
   const [theme, blobs] = await Promise.all([themeById(kept.id), unsavedPictures(kept)])
-  if (open) return
   if (!theme) {
-    // Gone, and they with it. A server that has not answered yet says nothing of the kind.
-    if (themesView().state.known) forgetUnsaved()
+    // Gone, and they with it. A server that keeps no themes at all says nothing of the kind.
+    if (themesView().state.available) forgetUnsaved(kept.id)
     return
   }
   const file = editable(theme)
-  if (!file) return
+  if (file) takeUp(theme, file, kept, blobs, true)
+}
+
+/** Opens a theme with the changes that were kept, unless something is open by now. */
+function takeUp(
+  theme: Theme,
+  file: ThemeFile,
+  kept: Unsaved,
+  blobs: ReadonlyMap<string, Blob>,
+  resumed = false,
+) {
+  if (open) return
   const { file: edited, programs, pictures, look } = kept
   const at = begin(theme, file)
   const step: Step = { file: edited, programs, pictures, blobs, look }
@@ -292,7 +317,7 @@ export async function resumeEditor(): Promise<void> {
     at.steps = [at.saved, step]
   at.at = at.steps.length - 1
   at.fresh = kept.fresh
-  at.resumed = true
+  at.resumed = resumed
   at.outside = kept.known !== at.known
   at.rested = read(at)
   show()
@@ -360,7 +385,7 @@ export function tryOn(make?: (step: Step) => Partial<Step>) {
 function heard() {
   if (!open || open.busy) return
   const { state } = themesView()
-  if (!state.known) return
+  if (!state.known || !state.available) return
   const now = state.list.find((theme) => theme.id === open!.id)
   if (!now) return closeEditor()
   if (filesOf(now) === open.known) return
@@ -509,7 +534,7 @@ function end() {
   if (!open) return
   clearTimeout(open.rest)
   removeEventListener('pagehide', remember)
-  forgetUnsaved()
+  forgetUnsaved(open.id)
   open.off()
   open = undefined
 }

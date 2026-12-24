@@ -77,6 +77,17 @@ export function takeClassicDrafts() {
     (features/answers/DraftBack.tsx). */
 export const boxes = new Map<string, { box: HTMLElement; files: Map<number, Attachment> }>()
 
+/** The chats deleted here, whose boxes still go: what they hold is kept no more. */
+const forgotten = new Set<string>()
+export const isForgotten = (key: string) => forgotten.has(key)
+
+/** A chat is deleted: its unsent message goes with it, and its files from the shelf. */
+export function forgetDraft(chat: string) {
+  boxes.delete(chat)
+  keepDraft(chat, '', [])
+  forgotten.add(chat)
+}
+
 /** Whether words or files are kept for a box that isn't drawn. */
 export function holdsDraft(key: string) {
   takeClassicDrafts()
@@ -99,8 +110,9 @@ const sameFiles = (one: readonly Placed[], other: readonly Placed[]) =>
 
 /** Keeps a chat's draft; an empty one is forgotten. Without `files` those it has stay. */
 export function keepDraft(chat: string | null, text: string, files?: readonly Placed[]) {
-  const kept = read()
   const key = chat ?? ''
+  if (forgotten.has(key)) return
+  const kept = read()
   const was = kept[key]?.files ?? []
   const now = files ?? was
   if ((kept[key]?.text ?? '') === text && sameFiles(was, now)) return
@@ -117,7 +129,12 @@ export function keepDraft(chat: string | null, text: string, files?: readonly Pl
 
 /** A draft's files on their way from the shelf into a box, each with its place there, which
     moves along with what is typed. */
-const coming = new WeakMap<HTMLElement, { name: string; place: Range }[]>()
+type Coming = { places: { name: string; place: Range }[]; arrival: Promise<boolean> }
+const coming = new WeakMap<HTMLElement, Coming>()
+
+/** Files that are on their way into a box: it answers once they are in, or with false when the
+    box went first. Nothing when none are. */
+export const filesComing = (box: HTMLElement) => coming.get(box)?.arrival
 
 /** The words a box holds, a file mentioned with @ as the words it goes as (message.ts), and its
     other files' chips, each after so many characters of the words. */
@@ -147,6 +164,7 @@ export function keepBox(
   box: HTMLElement,
   all?: ReadonlyMap<number, Attachment>,
 ) {
+  if (forgotten.has(chat ?? '')) return
   const { words, chips } = readBox(box)
   const held = chips.map(({ id, chip, at }) => {
     const item = all?.get(id)
@@ -154,7 +172,10 @@ export function keepBox(
   })
   const files = [
     ...held.map(({ name, at }) => ({ name, at })),
-    ...(coming.get(box) ?? []).map(({ name, place }) => ({ name, at: wordsBefore(box, place) })),
+    ...(coming.get(box)?.places ?? []).map(({ name, place }) => ({
+      name,
+      at: wordsBefore(box, place),
+    })),
   ].filter(({ name }) => name)
   keepDraft(
     chat,
@@ -207,6 +228,8 @@ export function useKeptDraft(
     const box = field.current
     if (!box) return
     const files = all.current
+    // Deleted, and there again all the same: the server had not done it.
+    forgotten.delete(chat ?? '')
     // A box that goes, or turns to another chat, keeps what it holds then. A command that
     // runs (`/clear`) empties the box and turns the tab to a new chat in one go, so the
     // keeping below never saw the box empty and the command came back with the chat.
@@ -232,9 +255,8 @@ export function useKeptDraft(
     const missing = (read()[chat ?? '']?.files ?? []).filter(({ name }) => !has.has(name))
     if (missing.length === 0 || (!filled && wordsOfBox(box) !== words)) return leave
     const places = missing.map(({ name, at }) => ({ name, place: placeIn(box, at) }))
-    coming.set(box, places)
-    void Promise.all(places.map(({ name }) => unshelve(name))).then((items) => {
-      if (left) return
+    const arrival = Promise.all(places.map(({ name }) => unshelve(name))).then((items) => {
+      if (left) return false
       coming.delete(box)
       // The last first: two at one place each go in before what is there.
       for (const [i, { name, place }] of [...places.entries()].toReversed()) {
@@ -247,7 +269,9 @@ export function useKeptDraft(
         place.insertNode(chip)
       }
       setParts(partsOf(box))
+      return true
     })
+    coming.set(box, { places, arrival })
     return leave
     // Only when the box is drawn (or turns to another chat): not again while it's up.
   }, [field, chat, setParts, all, shown])

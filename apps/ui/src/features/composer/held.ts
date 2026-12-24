@@ -7,8 +7,9 @@
  * When the app's server couldn't start (`failed`) nothing is held: the words stay in the box,
  * and `unsent` says so while the server is down and they stay the same.
  */
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { Part } from '../../message'
+import { filesComing, wordsOfBox } from '../drafts/kept'
 
 const keyOf = (parts: readonly Part[]) => JSON.stringify(parts)
 
@@ -56,5 +57,45 @@ export function useHeldSend(at: {
     },
     // Only while the server is down: once it is back the words can simply be sent.
     unsent: failed && unsent !== null && unsent === now,
+  }
+}
+
+/** How long a send waits for the files of a kept draft before the box says so. */
+export const FILES_WAIT_MS = 10_000
+
+type Waiting = { arrival: Promise<boolean>; words: string; again: () => void; late: boolean }
+
+/**
+ * A message sent before the files of its kept draft are back in the box (features/drafts): it would
+ * go without them, and nothing would say so. It waits for them instead, and is sent `again` once
+ * they are in, unless its words change first. Files that take too long are said to (`say`), and
+ * then the next send goes without them. The answer: whether this send waits.
+ */
+export function useFilesFirst(say: (late: boolean) => void) {
+  const waiting = useRef<Waiting | null>(null)
+  return (box: HTMLElement, again: () => void): boolean => {
+    const arrival = filesComing(box)
+    if (!arrival) return false
+    // Not what is after the last word: a line break counts only once a file follows it (partsOf).
+    const words = () => wordsOfBox(box).trimEnd()
+    const was = waiting.current
+    if (was?.arrival === arrival) {
+      if (was.late) return false
+      // Sent once more while it waits, perhaps with other words: these are the ones.
+      Object.assign(was, { words: words(), again })
+      return true
+    }
+    const wait: Waiting = { arrival, words: words(), again, late: false }
+    waiting.current = wait
+    const timer = setTimeout(() => {
+      wait.late = true
+      say(true)
+    }, FILES_WAIT_MS)
+    void arrival.then((there) => {
+      clearTimeout(timer)
+      say(false)
+      if (there && !wait.late && words() === wait.words) wait.again()
+    })
+    return true
   }
 }

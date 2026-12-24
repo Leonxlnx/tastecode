@@ -53,10 +53,13 @@ async function open(from?: string, { saved = true } = {}) {
 }
 
 /** The app quits and is opened again: nothing is left of it but what it kept. */
-async function restart() {
+async function quitAndStart() {
   window.dispatchEvent(new Event('pagehide'))
   document.getElementById('yl-theme')?.remove()
-  const app = await start()
+  return start()
+}
+async function restart() {
+  const app = await quitAndStart()
   await app.resumeEditor()
   return app
 }
@@ -287,6 +290,66 @@ describe('changes the app quit with', () => {
     expect(app.editorView()).toBeUndefined()
     server().save({ theme: { ...LAMP } })
     expect((await restart()).editorView()).toBeUndefined()
+  })
+})
+
+describe('changes the app quit with, on a slow start', () => {
+  /** The server says nothing of the themes until it is told to. */
+  async function slowRestart() {
+    line.host!.quiet = true
+    const app = await quitAndStart()
+    void app.resumeEditor()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(app.themesView().state.known).toBe(false)
+    expect(app.editorView()).toBeUndefined()
+    const answer = async () => {
+      line.host!.quiet = false
+      line.host!.tell()
+      await app.editorResumed()
+    }
+    return { ...app, answer }
+  }
+
+  it('are there as soon as the server has listed the themes', async () => {
+    const before = await open()
+    before.accent('#ff8800')
+    const app = await slowRestart()
+    await app.answer()
+    expect(app.editorView()).toMatchObject({ id: 'lamp', dirty: true, resumed: true })
+    expect(app.themesView().current.dark.sides.dark?.accent).toBe('#ff8800')
+  })
+
+  it('are there too when the person opens the theme before they came back', async () => {
+    const before = await open()
+    before.accent('#ff8800')
+    const app = await quitAndStart()
+    await app.editTheme((await app.themeById('lamp'))!)
+    expect(app.editorView()).toMatchObject({ id: 'lamp', dirty: true, resumed: false })
+    expect(app.editorView()!.file['accent']).toBe('#ff8800')
+    // At rest it is kept anew, not forgotten.
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await restart()).editorView()).toMatchObject({ id: 'lamp', dirty: true })
+  })
+
+  it('stay kept while another theme is opened and closed', async () => {
+    const before = await open()
+    before.accent('#ff8800')
+    server().save({ theme: { ...LAMP, name: 'Harbour' } })
+    const app = await quitAndStart()
+    await app.editTheme((await app.themeById('harbour'))!)
+    expect(app.editorView()).toMatchObject({ id: 'harbour', dirty: false })
+    await vi.advanceTimersByTimeAsync(1_000)
+    app.closeEditor()
+    expect((await restart()).editorView()).toMatchObject({ id: 'lamp', dirty: true })
+  })
+
+  it('stay kept with a server that keeps no themes', async () => {
+    const before = await open()
+    before.accent('#ff8800')
+    line.host!.available = false
+    expect((await restart()).editorView()).toBeUndefined()
+    line.host!.available = true
+    expect((await restart()).editorView()).toMatchObject({ id: 'lamp', dirty: true })
   })
 })
 
