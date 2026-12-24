@@ -18,6 +18,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { deflateRaw, inflateRawSync } from 'node:zlib'
 import type { SeenChange } from '@harness/contracts'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 import { throughLink } from './diff-review.js'
 import { linePatch } from './line-patch.js'
 import type { DatabaseSync } from './sqlite.js'
@@ -199,7 +200,10 @@ async function nameOf(root: string, file: string): Promise<Now> {
   const place = placeOf(root, file)
   if (!place) return { id: 'outside' }
   if (await throughLink(root, place).catch(() => true)) {
-    const target = await readlink(place).catch(() => '')
+    // Its folders may be the link, and one that leads to another computer is not looked up.
+    const target = await staysOnThisComputer(path.dirname(place), root)
+      .then((stays) => (stays ? readlink(place) : ''))
+      .catch(() => '')
     return { id: `link:${blobId(Buffer.from(target))}` }
   }
   const stat = await lstat(place, { bigint: true }).catch(() => null)

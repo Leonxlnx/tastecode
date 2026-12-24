@@ -1,6 +1,7 @@
 import path from 'node:path'
 import os from 'node:os'
 import { realpath } from 'node:fs/promises'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 
 export async function projectFilePath(value: unknown, projectRootValue: unknown): Promise<string> {
   const file = safePath(value)
@@ -19,6 +20,11 @@ export async function projectFilePath(value: unknown, projectRootValue: unknown)
   const relative = flavor.relative(root, candidate)
   if (relative === '..' || relative.startsWith(`..${flavor.sep}`) || flavor.isAbsolute(relative)) {
     throw new Error('File path is outside the selected project')
+  }
+
+  // The lookups below follow links, so one that leads to another computer ends here.
+  if (!(await staysOnThisComputer(candidate, root))) {
+    throw new Error('Network file paths are not allowed')
   }
 
   // The lexical check alone lets a symlink inside the project point outside it;

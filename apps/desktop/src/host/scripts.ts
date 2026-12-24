@@ -6,6 +6,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { ProjectScript } from '@yolren/contracts'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 
 /** A name that is one plain word to every shell. Any other is left out: it would need quotes
     that cmd, PowerShell and a POSIX shell each read differently. */
@@ -42,17 +43,20 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {}
 
+/** What stands there; undefined for nothing, or for a link that leads from `folder`, the opened
+    one, to another computer: that is not looked up. */
+const look = async (path: string, folder: string) =>
+  (await staysOnThisComputer(path, folder).catch(() => false))
+    ? await stat(path).catch(() => undefined)
+    : undefined
+
 /** A file's state in one word; undefined where there is no such file. */
-async function stamp(path: string): Promise<string | undefined> {
-  const found = await stat(path).catch(() => undefined)
+async function stamp(path: string, folder: string): Promise<string | undefined> {
+  const found = await look(path, folder)
   return found?.isFile() && found.size <= FILE_LIMIT ? `${found.mtimeMs}:${found.size}` : undefined
 }
 
-const there = (path: string) =>
-  stat(path).then(
-    (found) => found.isFile(),
-    () => false,
-  )
+const there = async (path: string, folder: string) => !!(await look(path, folder))?.isFile()
 
 /** The scripts of a package.json, in its own order, run by `manager`. */
 export function packageScripts(text: string, manager: string): ProjectScript[] {
@@ -123,20 +127,20 @@ async function managerOf(folder: string, manifest: string): Promise<string> {
   if (own) return own
   let at = folder
   for (let level = 0; level < LEVELS; level++) {
-    for (const [lock, manager] of LOCKS) if (await there(join(at, lock))) return manager
+    for (const [lock, manager] of LOCKS) if (await there(join(at, lock), folder)) return manager
     const up = dirname(at)
     // A repository's folder is as far as its workspace goes.
-    if (up === at || (await stat(join(at, '.git')).catch(() => undefined))) break
+    if (up === at || (await look(join(at, '.git'), folder))) break
     at = up
   }
   return 'npm'
 }
 
 async function pythonRunner(folder: string, text: string): Promise<string | undefined> {
-  if (await there(join(folder, 'uv.lock'))) return 'uv'
-  if ((await there(join(folder, 'poetry.lock'))) || /^\s*\[tool\.poetry[\].]/m.test(text))
-    return 'poetry'
-  if ((await there(join(folder, 'pdm.lock'))) || /^\s*\[tool\.pdm[\].]/m.test(text)) return 'pdm'
+  const has = (lock: string) => there(join(folder, lock), folder)
+  if (await has('uv.lock')) return 'uv'
+  if ((await has('poetry.lock')) || /^\s*\[tool\.poetry[\].]/m.test(text)) return 'poetry'
+  if ((await has('pdm.lock')) || /^\s*\[tool\.pdm[\].]/m.test(text)) return 'pdm'
   // Without one the commands exist only inside an environment nobody here knows.
   return undefined
 }
@@ -145,7 +149,11 @@ async function pythonRunner(folder: string, text: string): Promise<string | unde
 const attempt = (read: () => Promise<ProjectScript[]>) => read().catch((): ProjectScript[] => [])
 
 async function read(folder: string, makefile: string | undefined): Promise<ProjectScript[]> {
-  const text = (name: string) => readFile(join(folder, name), 'utf8')
+  const text = async (name: string) => {
+    if (!(await staysOnThisComputer(join(folder, name), folder)))
+      throw new Error('Network file paths are not allowed')
+    return readFile(join(folder, name), 'utf8')
+  }
   const lists = await Promise.all([
     attempt(async () => {
       const manifest = await text('package.json')
@@ -169,8 +177,8 @@ export async function projectScripts(folder: string): Promise<ProjectScript[]> {
   // Another package manager changes how each one runs, so which there are counts too.
   const locks = [...LOCKS.map(([lock]) => lock), 'uv.lock', 'poetry.lock', 'pdm.lock']
   const [stamps, locked] = await Promise.all([
-    Promise.all(names.map((name) => stamp(join(folder, name)))),
-    Promise.all(locks.map((lock) => there(join(folder, lock)))),
+    Promise.all(names.map((name) => stamp(join(folder, name), folder))),
+    Promise.all(locks.map((lock) => there(join(folder, lock), folder))),
   ])
   const now = [...stamps, ...locked].join('|')
   const before = known.get(folder)

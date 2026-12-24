@@ -27,6 +27,7 @@ import type {
 } from '@yolren/contracts'
 import { GitError, gitFile, runGit } from '@harness/proc/git'
 import { systemProgram } from '@harness/proc/locate'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 import { decodeText, encodeText, type OldEncoding } from './text-encoding'
 
 const execFileAsync = promisify(execFile)
@@ -87,19 +88,42 @@ async function ignoredIn(path: string, entries: { name: string; dir: boolean }[]
   )
 }
 
-export async function listFolder(path: string): Promise<{ entries: FileEntry[]; error?: string }> {
+/**
+ * Passes a path of the opened folder `root` that is on this computer. A repository can bring a
+ * link that leads to another one, and only looking it up there would sign in with the user's
+ * account. The opened folder itself may lie anywhere. `plain`: see `staysOnThisComputer`.
+ */
+async function onlyHere(path: string, root?: string, plain?: Set<string>): Promise<void> {
+  if (!(await staysOnThisComputer(path, root, plain)))
+    throw new Error('Network file paths are not allowed')
+}
+
+/** Whether a link leads to a folder; one that leads to another computer is shown as a file. */
+async function leadsToFolder(link: string, root: string, plain: Set<string>): Promise<boolean> {
   try {
+    await onlyHere(link, root, plain)
+    return (await stat(link)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** `root`: the opened folder that `path` is, or lies in. */
+export async function listFolder(
+  path: string,
+  root = path,
+): Promise<{ entries: FileEntry[]; error?: string }> {
+  try {
+    const plain = new Set<string>()
+    await onlyHere(path, root, plain)
     const found = await readdir(path, { withFileTypes: true })
     const shown = await Promise.all(
       found
         .filter((one) => !HIDDEN.has(one.name))
         .map(async (one) => {
-          let dir = one.isDirectory()
-          if (one.isSymbolicLink())
-            dir = await stat(join(path, one.name)).then(
-              (s) => s.isDirectory(),
-              () => false,
-            )
+          const dir = one.isSymbolicLink()
+            ? await leadsToFolder(join(path, one.name), root, plain)
+            : one.isDirectory()
           return { name: one.name, dir }
         }),
     )
@@ -200,10 +224,13 @@ function unread(error: unknown) {
   return { kind: 'missing' as const, size: 0, ...(why ? { why } : {}) }
 }
 
-/** `since`: the time of the file the window has; it isn't read again while it still has that. */
-export const readForView = (path: string, since?: number) => readView(path, since).catch(unread)
+/** `since`: the time of the file the window has; it isn't read again while it still has that.
+    `root`: the opened folder it lies in. */
+export const readForView = (path: string, since?: number, root?: string) =>
+  readView(path, since, root).catch(unread)
 
-async function readView(path: string, since: number | undefined) {
+async function readView(path: string, since: number | undefined, root: string | undefined) {
+  await onlyHere(path, root)
   const { size, mtimeMs: mtime } = await stat(path)
   if (mtime === since) return { kind: 'text' as const, size, mtime, unchanged: true as const }
   const mime = IMAGES[extname(path).toLowerCase()]
@@ -254,16 +281,19 @@ async function sameFile(one: string, other: string): Promise<boolean> {
   return a.dev === b.dev && a.ino === b.ino
 }
 
-/** `encoding`: the one the file was read in, unless UTF-8; `'letters'` when it can't hold the text. */
+/** `encoding`: the one the file was read in, unless UTF-8; `'letters'` when it can't hold the text.
+    `root`, here and below: the opened folder the file lies in. */
 export async function writeText(
   path: string,
   text: string,
   mtime?: number,
   encoding?: OldEncoding,
+  root?: string,
 ): Promise<Done> {
   try {
     const bytes = encodeText(text, encoding)
     if (!bytes) return { ok: false, error: 'letters' }
+    await onlyHere(path, root)
     if (mtime !== undefined) {
       const now = await stat(path).then(
         (info) => info.mtimeMs,
@@ -278,9 +308,10 @@ export async function writeText(
   }
 }
 
-export async function createEntry(path: string, dir: boolean): Promise<Done> {
+export async function createEntry(path: string, dir: boolean, root?: string): Promise<Done> {
   try {
     if (windowsRefuses(path)) return { ok: false, error: 'name' }
+    await onlyHere(path, root)
     if (await taken(path)) return { ok: false, error: 'exists' }
     await mkdir(dir ? path : dirname(path), { recursive: true })
     if (!dir) await writeFile(path, '', { flag: 'wx' })
@@ -290,9 +321,11 @@ export async function createEntry(path: string, dir: boolean): Promise<Done> {
   }
 }
 
-export async function renameEntry(from: string, to: string): Promise<Done> {
+export async function renameEntry(from: string, to: string, root?: string): Promise<Done> {
   try {
     if (windowsRefuses(to)) return { ok: false, error: 'name' }
+    // A link itself can be renamed or moved, wherever it leads.
+    for (const folder of new Set([dirname(from), dirname(to)])) await onlyHere(folder, root)
     // Another case of its own name is the same file on most disks, and another one on some.
     const recased = from.toLowerCase() === to.toLowerCase()
     if ((await taken(to)) && !(recased && (await sameFile(from, to))))
@@ -305,11 +338,18 @@ export async function renameEntry(from: string, to: string): Promise<Done> {
   }
 }
 
-export async function copyEntry(from: string, to: string): Promise<Done> {
+export async function copyEntry(from: string, to: string, root?: string): Promise<Done> {
   try {
     if (windowsRefuses(to)) return { ok: false, error: 'name' }
+    const plain = new Set<string>()
+    for (const path of [from, dirname(to)]) await onlyHere(path, root, plain)
     if (await taken(to)) return { ok: false, error: 'exists' }
-    await cp(from, to, { recursive: true, errorOnExist: true, force: false })
+    // Copying a link looks up what it leads to, so every link in the folder is asked about too.
+    const filter = async (path: string) => {
+      await onlyHere(path, root, plain)
+      return true
+    }
+    await cp(from, to, { recursive: true, errorOnExist: true, force: false, filter })
     return { ok: true }
   } catch (error) {
     return failed(error)
@@ -323,10 +363,24 @@ const COUNT_FILES = 2000
 /** The counts of files as they were last looked at: a file that is as it was is not read again. */
 const counted = new Map<string, { size: number; mtime: number; lines: number | null }>()
 
-/** A new file's lines; null for a binary one, 0 for one that isn't counted. */
-async function linesIn(path: string): Promise<number | null> {
+/**
+ * A new file's lines; null for a binary one, 0 for one that isn't counted. `folders`: the ones of
+ * the opened folder `root` already known to be on this computer. In a long list each file is so
+ * looked up once, as only a link needs more.
+ */
+async function linesIn(path: string, root: string, folders: Set<string>): Promise<number | null> {
   try {
-    const { size, mtimeMs: mtime } = await stat(path)
+    const folder = dirname(path)
+    if (!folders.has(folder)) {
+      await onlyHere(folder, root)
+      folders.add(folder)
+    }
+    let info = await lstat(path)
+    if (info.isSymbolicLink()) {
+      await onlyHere(path, root)
+      info = await stat(path)
+    }
+    const { size, mtimeMs: mtime } = info
     const known = counted.get(path)
     // Taken out and put back as the newest, so the ones no longer looked at go first.
     counted.delete(path)
@@ -471,6 +525,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
   }
   const files: Change[] = []
   let looked = 0
+  const folders = new Set<string>()
   const items = status.split('\0')
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
@@ -498,7 +553,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
       change.removed = count.removed
       if (count.binary) change.binary = true
     } else if (kind === 'untracked' && looked++ < COUNT_FILES) {
-      const lines = await linesIn(join(root, file))
+      const lines = await linesIn(join(root, file), root, folders)
       if (lines === null) change.binary = true
       else change.added = lines
     }
@@ -550,6 +605,7 @@ export async function readPatch(root: string, change: Change): Promise<FilePatch
   if (change.status === 'untracked') {
     try {
       const path = join(root, change.file)
+      await onlyHere(path, root)
       const { size } = await stat(path)
       const buffer = await firstBytes(path, Math.min(size, PATCH_CAP))
       if (looksBinary(buffer)) return { patch: null }

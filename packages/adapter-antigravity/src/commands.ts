@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { ProviderCommand } from '@harness/contracts'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 
 /**
  * The slash commands an `agy -p` turn runs, from agy's changelog in agy.exe
@@ -61,22 +62,32 @@ export async function listAntigravityCommands(
 ): Promise<ProviderCommand[]> {
   const home = options.home ?? homedir()
   const skills = new Map<string, ProviderCommand>()
-  for (const root of [
-    path.join(projectPath, '.agents', 'skills'),
-    path.join(projectPath, '_agents', 'skills'),
-    path.join(home, '.gemini', 'config', 'skills'),
-  ]) {
-    for (const skill of await readSkills(root)) {
+  for (const [root, project] of [
+    [path.join(projectPath, '.agents', 'skills'), projectPath],
+    [path.join(projectPath, '_agents', 'skills'), projectPath],
+    [path.join(home, '.gemini', 'config', 'skills')],
+  ] as [string, string?][]) {
+    for (const skill of await readSkills(root, project)) {
       if (!skills.has(skill.name)) skills.set(skill.name, skill)
     }
   }
   return [...AGY_ANSWERED_COMMANDS.map((command) => ({ ...command })), ...skills.values()]
 }
 
-async function readSkills(root: string): Promise<ProviderCommand[]> {
+/**
+ * A link that came with a project (`project`: the opened folder) is only followed to a place on
+ * this computer; how the user's own folders are reached is the user's choice.
+ */
+async function followed(location: string, project: string | undefined): Promise<string> {
+  if (project !== undefined && !(await staysOnThisComputer(location, project)))
+    throw new Error('Network file paths are not allowed')
+  return location
+}
+
+async function readSkills(root: string, project?: string): Promise<ProviderCommand[]> {
   let folders: string[]
   try {
-    folders = (await readdir(root, { withFileTypes: true }))
+    folders = (await readdir(await followed(root, project), { withFileTypes: true }))
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort((a, b) => a.localeCompare(b))
@@ -87,7 +98,10 @@ async function readSkills(root: string): Promise<ProviderCommand[]> {
   for (const folder of folders) {
     let markdown: string
     try {
-      markdown = await readFile(path.join(root, folder, 'SKILL.md'), 'utf8')
+      markdown = await readFile(
+        await followed(path.join(root, folder, 'SKILL.md'), project),
+        'utf8',
+      )
     } catch {
       continue
     }

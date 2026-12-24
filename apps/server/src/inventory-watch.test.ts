@@ -4,12 +4,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { InventoryWatcher, type FolderWatch } from './inventory-watch.js'
 
 type FakeFolder = {
@@ -176,6 +178,46 @@ describe('inventory watcher', () => {
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
+
+  it.skipIf(!canCreateSymlinks())(
+    'watches a project folder through a link on this computer, not one to another',
+    async () => {
+      const root = mkdtempSync(path.join(os.tmpdir(), 'harness-inventory-watch-'))
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      const projectPath = path.join(root, 'project')
+      mkdirSync(path.join(root, 'shared'))
+      mkdirSync(projectPath)
+      symlinkSync(path.join(root, 'shared'), path.join(projectPath, 'local'), 'dir')
+      symlinkSync(share, path.join(projectPath, 'away'), 'dir')
+      symlinkSync(share, path.join(root, 'own'), 'dir')
+      const fake = fakeWatch()
+      const watcher = new InventoryWatcher({
+        targets: (folder) => [
+          { directory: path.join(folder, 'local') },
+          { directory: path.join(folder, 'away') },
+          // The user's own folder, which the user put there.
+          { directory: path.join(root, 'own') },
+        ],
+        onChange: vi.fn(),
+        ttlMs: 60_000,
+        watch: fake.watch,
+      })
+      try {
+        watcher.lease(projectPath)
+        await vi.waitFor(() => expect(fake.open()).toHaveLength(2))
+        expect(fake.open().map((folder) => folder.directory)).toEqual([
+          path.join(projectPath, 'local'),
+          path.join(root, 'own'),
+        ])
+      } finally {
+        watcher.clear()
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      }
+    },
+  )
 
   it('notices a real change to a project MCP file', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'harness-inventory-watch-'))

@@ -183,8 +183,8 @@ function serve(port: MessagePortMain): void {
         break
       }
       case 'fs.list': {
-        const { id, path } = message
-        void listFolder(path).then((list) => send({ type: 'fs.entries', id, path, ...list }))
+        const { id, path, root } = message
+        void listFolder(path, root).then((list) => send({ type: 'fs.entries', id, path, ...list }))
         break
       }
       case 'fs.files': {
@@ -193,30 +193,32 @@ function serve(port: MessagePortMain): void {
         break
       }
       case 'fs.read': {
-        const { id, path, since } = message
-        void readForView(path, since).then((file) => send({ type: 'fs.file', id, path, ...file }))
+        const { id, path, since, root } = message
+        void readForView(path, since, root).then((file) =>
+          send({ type: 'fs.file', id, path, ...file }),
+        )
         break
       }
       case 'fs.write': {
-        const { id, path, text, mtime, encoding } = message
-        void writeText(path, text, mtime, encoding).then((done) =>
+        const { id, path, text, mtime, encoding, root } = message
+        void writeText(path, text, mtime, encoding, root).then((done) =>
           send({ type: 'fs.done', id, ...done }),
         )
         break
       }
       case 'fs.create': {
-        const { id, path, dir } = message
-        void createEntry(path, dir).then((done) => send({ type: 'fs.done', id, ...done }))
+        const { id, path, dir, root } = message
+        void createEntry(path, dir, root).then((done) => send({ type: 'fs.done', id, ...done }))
         break
       }
       case 'fs.rename': {
-        const { id, from, to } = message
-        void renameEntry(from, to).then((done) => send({ type: 'fs.done', id, ...done }))
+        const { id, from, to, root } = message
+        void renameEntry(from, to, root).then((done) => send({ type: 'fs.done', id, ...done }))
         break
       }
       case 'fs.copy': {
-        const { id, from, to } = message
-        void copyEntry(from, to).then((done) => send({ type: 'fs.done', id, ...done }))
+        const { id, from, to, root } = message
+        void copyEntry(from, to, root).then((done) => send({ type: 'fs.done', id, ...done }))
         break
       }
       case 'git.status': {

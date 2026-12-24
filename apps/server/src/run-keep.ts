@@ -16,6 +16,7 @@ import { mkdtemp } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { existsOnThisComputer, staysOnThisComputerSync } from '@harness/proc/network-links'
 import type { GitCommand } from './workspace-git.js'
 
 /**
@@ -461,7 +462,7 @@ async function predictAfter(
     const attributes = await git(root, ['ls-files', '-z', '--', ':(glob)**/.gitattributes'])
     for (const relative of attributes.stdout.split('\0').filter(Boolean)) {
       const from = path.join(root, ...relative.split('/'))
-      if (!existsSync(from)) continue
+      if (!existsOnThisComputer(from, root)) continue
       const to = path.join(scratch, ...relative.split('/'))
       mkdirSync(path.dirname(to), { recursive: true })
       copyFileSync(from, to)
@@ -496,7 +497,13 @@ async function predictAfter(
 function inside(root: string, relative: string): string {
   const full = path.resolve(root, ...relative.split('/'))
   const rel = path.relative(root, full)
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel))
+  if (
+    !rel ||
+    rel.startsWith('..') ||
+    path.isAbsolute(rel) ||
+    // Its folders may be links; the path itself is only read as one (`lstat`, `readlink`).
+    !staysOnThisComputerSync(path.dirname(full), root)
+  )
     throw new Error(`The change names a path outside the folder: ${relative}. Nothing was changed.`)
   return full
 }

@@ -79,6 +79,7 @@ import {
 import { readCredential, writeCredential } from './credentials.js'
 import type { PushSocket } from './push-bus.js'
 import { showsImage } from './markdown-images.js'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 import {
   imageFileName,
   KeptAttachments,
@@ -2385,6 +2386,21 @@ export function startServer(
           !named &&
           orchestrator.queue(p.threadId).items.some((item) => item.attachments.includes(p.path))
         if (!named && !waiting) throw new Error('This chat has no such image.')
+        // What the user attached may lie on a network drive; a path a tool or a reply named has
+        // to be on this computer, also when it goes through a link.
+        const thread = store.thread(p.threadId)
+        const opened = thread && resolveWorkspacePath(thread.worktreePath ?? thread.projectPath)
+        const here = () => staysOnThisComputer(p.path, opened).catch(() => false)
+        const attachedByUser = () =>
+          orchestrator.historyHas(
+            p.threadId,
+            ({ event }) =>
+              (event.type === 'item.started' || event.type === 'item.completed') &&
+              event.item.role === 'user' &&
+              event.item.attachments?.includes(p.path) === true,
+          )
+        if (!waiting && !(await here()) && !(await attachedByUser()))
+          throw new Error('This chat has no such image.')
         return readAttachmentImage(attachments.find(p.path))
       }
 

@@ -1,12 +1,19 @@
 import { ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import type { DomainEvent } from '@harness/contracts'
-import { afterEach, describe, expect, it } from 'vitest'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AntigravityAdapter } from './adapter.js'
 import { agyCommandName, isAgyAnsweredCommand, listAntigravityCommands } from './commands.js'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, readdir: vi.fn(actual.readdir), readFile: vi.fn(actual.readFile) }
+})
 
 class FakeChild extends ChildProcess {
   override stdout = new PassThrough()
@@ -133,6 +140,39 @@ describe('Antigravity commands', () => {
     expect(isAgyAnsweredCommand('/Credits')).toBe(true)
     expect(isAgyAnsweredCommand('/clear')).toBe(false)
   })
+
+  it.skipIf(!canCreateSymlinks())(
+    "follows a project's links on this computer, never to another",
+    async () => {
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      const project = tree({
+        'shared/review/SKILL.md': '---\nname: review\n---\n',
+        'shared/away/notes.md': '',
+        '.agents/notes.md': '',
+        '_agents/notes.md': '',
+      })
+      const file = path.join('away', 'SKILL.md')
+      symlinkSync(path.join(share, 'SKILL.md'), path.join(project, 'shared', file), 'file')
+      symlinkSync(path.join(project, 'shared'), path.join(project, '.agents', 'skills'), 'dir')
+      symlinkSync(share, path.join(project, '_agents', 'skills'), 'dir')
+      vi.mocked(readdir).mockClear()
+      vi.mocked(readFile).mockClear()
+
+      const listed = await listAntigravityCommands(project, { home: tree({}) })
+      expect(listed.filter((one) => one.kind === 'skill').map((one) => one.name)).toEqual([
+        'review',
+      ])
+      expect(vi.mocked(readFile).mock.calls.map(([asked]) => asked)).not.toContain(
+        path.join(project, '.agents', 'skills', file),
+      )
+      expect(vi.mocked(readdir).mock.calls.map(([asked]) => asked)).not.toContain(
+        path.join(project, '_agents', 'skills'),
+      )
+    },
+  )
 
   it('lists the answered commands and the skills /name runs', async () => {
     const project = tree({

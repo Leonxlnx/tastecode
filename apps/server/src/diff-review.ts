@@ -1,6 +1,7 @@
 import type { DiffDecision, DiffFile, DiffHunk, DiffLine, SessionDiff } from '@harness/contracts'
 import { createHash, randomUUID } from 'node:crypto'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 import { realpathSync } from 'node:fs'
 import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -211,6 +212,7 @@ async function staysInside(root: string, file: string): Promise<boolean> {
   let folder = path.dirname(file)
   for (;;) {
     try {
+      if (!(await staysOnThisComputer(folder, root))) return false
       const real = await realpath(folder)
       const relative = path.relative(await realpath(root), real)
       return !relative.startsWith('..') && !path.isAbsolute(relative)
@@ -611,10 +613,10 @@ function byPath(a: string, b: string): number {
  * as UTF-16) never matches here, since the patch is in the repository's encoding: such files
  * always take the full way (slower, never wrong; there git apply refuses or applies whole).
  */
-async function linesStandAt(file: string, hunks: DiffHunk[]): Promise<boolean> {
+async function linesStandAt(root: string, file: string, hunks: DiffHunk[]): Promise<boolean> {
   let text: string
   try {
-    text = await readFile(file, 'utf8')
+    text = (await readNamed(root, file)).toString('utf8')
   } catch {
     return false
   }
@@ -628,6 +630,13 @@ async function linesStandAt(file: string, hunks: DiffHunk[]): Promise<boolean> {
     const start = hunk.newLines === 0 ? hunk.newStart : hunk.newStart - 1
     return now.every((line, i) => lines[start + i] === line)
   })
+}
+
+/** A file a patch names in the checkout `root`; not one behind a link to another computer. */
+async function readNamed(root: string, file: string): Promise<Buffer> {
+  if (!(await staysOnThisComputer(file, root)))
+    throw new Error('Network file paths are not allowed')
+  return readFile(file)
 }
 
 /** A file the quick way can act on: modified in place, as Git tracks it. */
@@ -678,7 +687,8 @@ async function quickReview(
   const absolute = path.join(read.root, ...filePath.split('/'))
   // git apply may still move a hunk if the file changed after that read: written only where
   // its lines stand exactly.
-  if (!(await linesStandAt(absolute, fresh ? [fresh.value] : now.value.hunks))) return undefined
+  if (!(await linesStandAt(read.root, absolute, fresh ? [fresh.value] : now.value.hunks)))
+    return undefined
   try {
     await reject(repoPath, threadId, now, fresh?.patch ?? now.patch, target, store, onReject)
   } catch (error) {
@@ -933,7 +943,7 @@ async function withOwnLetters(
           ? runGitBytes(['cat-file', 'blob', `${commit}:${name}`], { cwd: root }).then(
               ({ stdout }) => stdout,
             )
-          : readFile(path.join(root, ...name.split('/'))),
+          : readNamed(root, path.join(root, ...name.split('/'))),
       )
       const bytes = lines[at - 1]
       if (bytes && bytes.toString('utf8') === plainLine)

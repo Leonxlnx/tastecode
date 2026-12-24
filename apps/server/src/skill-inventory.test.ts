@@ -1,8 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { listLocalSkills, mergeSkills, projectSkillsDir, userSkillsDir } from './skill-inventory.js'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, stat: vi.fn(actual.stat) }
+})
 
 const roots: string[] = []
 
@@ -125,6 +132,35 @@ describe('local skill inventory', () => {
       listLocalSkills(project, { userSkillsDir: path.join(project, 'missing-user-skills') }),
     ).resolves.toEqual({ skills: [], errors: [] })
   })
+
+  it.skipIf(!canCreateSymlinks())(
+    "follows a project skill's link on this computer, not one to a network place",
+    async () => {
+      const project = temporary('project')
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      const skills = projectSkillsDir(project)
+      writeSkill(path.join(project, 'shared', 'docs'), { name: 'docs', description: 'Read docs' })
+      mkdirSync(path.join(skills, 'file'), { recursive: true })
+      symlinkSync(path.join('..', '..', 'shared', 'docs'), path.join(skills, 'docs'), 'dir')
+      symlinkSync(share, path.join(skills, 'folder'), 'dir')
+      symlinkSync(path.join(share, 'SKILL.md'), path.join(skills, 'file', 'SKILL.md'), 'file')
+      vi.mocked(stat).mockClear()
+
+      const listed = await listLocalSkills(project, { userSkillsDir: path.join(project, 'none') })
+      expect(listed.skills.map((skill) => skill.name)).toEqual(['docs'])
+      expect(listed.errors.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+        { path: path.join(skills, 'file', 'SKILL.md'), message: 'Skill folder could not be read' },
+        { path: path.join(skills, 'folder'), message: 'Skill folder could not be read' },
+      ])
+      const looked = vi.mocked(stat).mock.calls.map(([asked]) => asked)
+      expect(looked).toContain(path.join(skills, 'docs'))
+      expect(looked).not.toContain(path.join(skills, 'folder'))
+      expect(looked).not.toContain(path.join(skills, 'file', 'SKILL.md'))
+    },
+  )
 
   it('keeps vendor skills first when merging a local inventory', () => {
     const vendor = {

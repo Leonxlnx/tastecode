@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
@@ -101,6 +102,10 @@ const state = vi.hoisted(() => ({
 }))
 const temporary: string[] = []
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, stat: vi.fn(actual.stat) }
+})
 // Exercise the real listener without opening user data or starting providers.
 vi.mock('./data-location.js', () => ({ storeLocation: () => state.location }))
 vi.mock('./data-lease.js', () => ({ acquireDataLease: () => () => undefined }))
@@ -1801,6 +1806,68 @@ describe('attached images', () => {
       await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
     }
   })
+
+  it.skipIf(!canCreateSymlinks())(
+    'reads an image through a link on this computer, never through one to a network place',
+    async () => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'linked-image-'))
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      try {
+        const local = path.join(directory, 'local.png')
+        await mkdir(path.join(directory, 'shots'))
+        await writeFile(path.join(directory, 'shots', 'a.png'), Buffer.from('png bytes'))
+        await symlink(path.join('shots', 'a.png'), local, 'file')
+        const file = path.join(directory, 'file.png')
+        await symlink(path.join(share, 'a.png'), file, 'file')
+        await symlink(share, path.join(directory, 'folder'), 'dir')
+        const inFolder = path.join(directory, 'folder', 'a.png')
+        const again = path.join(directory, 'again.png')
+        await symlink('file.png', again, 'file')
+        const linked = [file, inFolder, again]
+        const item = (id: string, fields: object) => ({
+          seq: 1,
+          event: {
+            type: 'item.completed',
+            item: { id, turnId: 't1', status: 'completed', createdAt: 1, ...fields },
+          },
+        })
+        const text = [local, ...linked].map((shown) => `![shot](<${shown}>)`).join('\n')
+        state.historyEvents.push(
+          item('a', { type: 'message', role: 'assistant', text }),
+          item('v', { type: 'tool_call', attachments: linked }),
+        )
+        const { port } = await listen()
+        vi.mocked(stat).mockClear()
+        expect(await read(port, { threadId: 't', path: local })).toMatchObject({
+          result: { data: Buffer.from('png bytes').toString('base64') },
+        })
+        for (const shown of linked) {
+          expect((await read(port, { threadId: 't', path: shown })).error?.message).toContain(
+            'no such image',
+          )
+        }
+        const looked = () => vi.mocked(stat).mock.calls.map(([asked]) => asked)
+        expect(looked()).toContain(local)
+        for (const shown of linked) expect(looked()).not.toContain(shown)
+
+        // What the user attached is read from wherever the user picked it.
+        state.historyEvents.push(
+          item('u', { type: 'message', role: 'user', text: 'look', attachments: [file] }),
+        )
+        vi.mocked(stat).mockImplementation(async () => {
+          throw new Error('looked there')
+        })
+        await read(port, { threadId: 't', path: file })
+        expect(looked()).toContain(file)
+      } finally {
+        vi.mocked(stat).mockReset()
+        await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
+      }
+    },
+  )
 })
 
 describe('paged history requests', () => {

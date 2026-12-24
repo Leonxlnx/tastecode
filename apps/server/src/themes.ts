@@ -40,6 +40,7 @@ import {
   readTheme,
   themeId,
 } from '@harness/themes'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 
 /** A refusal the person (or the agent) should read. */
 export class ThemeRefusedError extends Error {}
@@ -452,10 +453,13 @@ export class ThemeLibrary {
     if (entry.startsWith('.')) return undefined
     const at = path.join(this.folder, entry)
     try {
-      // `lstat`: a link is not followed, so it is neither a file nor a folder here.
+      // `lstat`: a link is not followed, so it is neither a file nor a folder here. Behind one
+      // that leads to another computer nothing is looked up.
       const [is, own] = await Promise.all([
         lstat(at),
-        lstat(path.join(at, THEME_FILE)).catch(() => undefined),
+        staysOnThisComputer(at, this.folder)
+          .then((stays) => (stays ? lstat(path.join(at, THEME_FILE)) : undefined))
+          .catch(() => undefined),
       ])
       if (is.isFile()) return /\.json$/i.test(entry) ? { entry, folder: false } : undefined
       return is.isDirectory() && own?.isFile() ? { entry, folder: true } : undefined
@@ -557,7 +561,9 @@ export class ThemeLibrary {
         lstat(file),
         realpath(this.folder),
         realpath(folder),
-        realpath(file).catch(() => undefined),
+        staysOnThisComputer(file, this.folder)
+          .then((stays) => (stays ? realpath(file) : undefined))
+          .catch(() => undefined),
       ])
       if (!is.isFile()) return 'It is a link or a folder; only a file of the theme itself is read.'
       if (real === undefined) return 'ENOENT'
