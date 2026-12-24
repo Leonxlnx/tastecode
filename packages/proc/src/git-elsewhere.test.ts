@@ -25,6 +25,7 @@ beforeEach(() => {
   root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'harness-git-elsewhere-')))
   project = path.join(root, 'project')
   mkdirSync(path.join(project, 'src'), { recursive: true })
+  process.env['HARNESS_WORKTREE_DIR'] = path.join(root, 'trees')
   vi.clearAllMocks()
 })
 afterEach(() => {
@@ -119,9 +120,7 @@ describe('a repository that is on another computer', () => {
       return open(file, flags)
     }) as unknown as typeof files.open)
     try {
-      const trees = path.join(root, 'trees')
-      process.env['HARNESS_WORKTREE_DIR'] = trees
-      const checkout = path.join(trees, 'one')
+      const checkout = path.join(root, 'trees', 'one')
       const library = path.join(checkout, 'lib')
       const other = path.join(checkout, 'other')
       for (const folder of [library, other]) mkdirSync(folder, { recursive: true })
