@@ -302,11 +302,10 @@ describe('a helper that waits for you', () => {
     threadId: 'child-1',
     ...over,
   })
-  const row = (subagent: Agent, id = 'subagent-1'): DomainEvent =>
-    ({
-      type: 'item.completed',
-      item: { id, turnId: 't1', type: 'tool', status: 'inProgress', createdAt: 5, subagent },
-    }) as unknown as DomainEvent
+  const row = (subagent: Agent, id = 'subagent-1'): DomainEvent => ({
+    type: 'item.completed',
+    item: { id, turnId: 't1', type: 'tool_call', status: 'completed', createdAt: 5, subagent },
+  })
   const HELPER = {
     id: 'helper:subagent-1',
     kind: 'approval',
