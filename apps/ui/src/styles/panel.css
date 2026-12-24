@@ -1792,6 +1792,8 @@
 
 .yl-terms__body {
   overflow: hidden;
+  /* A theme's own terminal colour fills the pane to its edges. */
+  background: var(--th-terminal, transparent);
   animation: none;
   mask-image: none;
 }

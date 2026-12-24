@@ -64,6 +64,7 @@ Code: `code-keyword` `code-string` `code-number` `code-type` `code-function` `co
 
 Terminal: `terminal` `terminal-text` `terminal-cursor` `terminal-selection`, and `terminal-black`
 `-red` `-green` `-yellow` `-blue` `-magenta` `-cyan` `-white`, each also as `terminal-bright-…`
+Left out, `terminal` is the panel’s own colour, `base`.
 
 Makers' marks: `mark-anthropic` `mark-grok`
 

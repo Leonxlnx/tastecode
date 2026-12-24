@@ -97,6 +97,15 @@ describe('every colour of a theme from three', () => {
     }
   })
 
+  it.each(EVERY)('has the terminal on the panel’s own colour: %s %s', (look, _name, seeds) => {
+    const { colours } = deriveTheme(look, seeds)
+    expect(colours.terminal).toBe(colours.base)
+    // One the theme chose stays, and its words are moved to it.
+    const own = deriveTheme(look, { ...seeds, colours: { terminal: '#0e0f17' } }).colours
+    expect(own.terminal).toBe('#0e0f17')
+    expect(on(own['terminal-text'], own.terminal)).toBeGreaterThanOrEqual(BODY)
+  })
+
   it('steps evenly whatever the hue', () => {
     const rise = (base: string) => {
       const { colours } = deriveTheme('dark', { base, text: '#ffffff', accent: '#ffffff' })

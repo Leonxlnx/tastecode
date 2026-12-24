@@ -144,6 +144,8 @@ const ROOT = {
   '--th-prompt-tray': 'tray',
   '--th-code': 'code',
   '--th-well': 'well',
+  // Behind the terminal's own picture, which ends a little before its panel does.
+  '--th-terminal': 'terminal',
   '--th-hover': 'hover',
   '--th-selected': 'selected',
   '--th-fill': 'fill',

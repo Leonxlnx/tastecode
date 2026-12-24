@@ -474,9 +474,9 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
   const number = codeWord('code-number', numberHue)
 
   // ── the terminal ──
-  const wantedTerminal = solid('terminal', dark ? base : surfaces.card)
-  // Its own words are moved to it, so any ground works as long as something can read there.
-  const terminal = wantedTerminal
+  // The panel's own colour, so it is no plate on it. Its words are moved to it, so any ground works
+  // as long as something can read there.
+  const terminal = solid('terminal', base)
   const onTerminal = (name: ColourName, derived: Rgb) =>
     word(name, derived, [terminal], kindOf(name) === 'terminal' ? BODY : QUIET)
 
