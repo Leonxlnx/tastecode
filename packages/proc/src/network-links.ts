@@ -68,8 +68,8 @@ export async function staysOnThisComputer(
       step = way.next(await realpath(at).catch(() => undefined))
       continue
     }
-    let look = looked?.get(at)
-    if (!look) looked?.set(at, (look = linkAt(at)))
+    const look = looked?.get(at) ?? linkAt(at)
+    looked?.set(at, look)
     step = way.next(await look)
   }
   return step.value
