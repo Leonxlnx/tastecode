@@ -30,7 +30,7 @@ import { cellOf, stepOf } from './palette'
 import { pointAt } from './point'
 import { Quiet } from './QuietList'
 import { keepBand, showBands } from './slot'
-import { forgetWidths, HOME_WORDS, titleFont, type StartId } from './words'
+import { forgetWidths, HOME_WORDS, onTitleFont, titleFont, type StartId } from './words'
 import '../../styles/features/home.css'
 
 /** New chat has shown in this window: it arrives once, later visits find it there. */
@@ -147,9 +147,18 @@ function usePlace(section: { current: HTMLElement | null }, on: boolean) {
 /** The font the titles were last measured in. */
 let measuredIn = ''
 
-/** Whether the titles' font is there, so that a title is never seen in another one first. */
-function useTitleFont(family: string | undefined): boolean {
+/**
+ * Whether the titles' font is there, so that a title is never seen in another one first, and its
+ * name to measure by. A font that comes later than that waits has the name written anew, with a
+ * space after it: what was measured by the name is kept for as long as that stays the same.
+ */
+function useTitleFont(family: string | undefined) {
   const [ready, setReady] = useState(measuredIn)
+  const [anew, setAnew] = useState(false)
+  useEffect(
+    () => (family ? onTitleFont(family, () => setAnew((was) => !was)) : undefined),
+    [family],
+  )
   useEffect(() => {
     if (!family || family === ready) return
     let gone = false
@@ -162,7 +171,10 @@ function useTitleFont(family: string | undefined): boolean {
       gone = true
     }
   }, [family, ready])
-  return family !== undefined && ready === family
+  return {
+    lettered: family !== undefined && ready === family,
+    letters: anew ? `${family ?? ''} ` : (family ?? ''),
+  }
 }
 
 /**
@@ -245,7 +257,7 @@ export function Home({
   const colours = useHomeColours()
   const { place, sliding } = usePlace(section, on)
   const { behind, open } = useHomeGround(look, place?.width)
-  const lettered = useTitleFont(place?.family)
+  const { lettered, letters } = useTitleFont(place?.family)
   const { held, setFocus, pointerMoves, pointerLeaves } = useHold(section, on)
   const [renaming, setRenaming] = useState<string | null>(null)
   /** What the field a chat is renamed in says now. */
@@ -440,14 +452,14 @@ export function Home({
       >
         <h1 className="yl-sr">{HOME_WORDS.title}</h1>
         {place && painted && calm && (
-          <Quiet {...same} layout={calm} family={place.family} arcs={behind === 'bands'} />
+          <Quiet {...same} layout={calm} family={letters} arcs={behind === 'bands'} />
         )}
         {place && painted && layout && (
           <Bands
             {...same}
             layout={layout}
             open={open}
-            family={place.family}
+            family={letters}
             still={!on}
             live={live}
           />
