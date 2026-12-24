@@ -7,6 +7,7 @@
  *
  * The words are kept together here: they are the owner's to change.
  */
+import type { FleetJob, FleetState } from '@harness/contracts'
 import type { ChatItem, ChatSummary, ChatWaiting } from '@yolren/contracts'
 import { askIdOf } from '../../engine/chat/mirror'
 
@@ -63,8 +64,19 @@ export function waitingOf(chats: readonly ChatSummary[]): WaitingEntry[] {
   return list
 }
 
-/** How many things wait for you. */
-export const waitingCount = (chats: readonly ChatSummary[]) => waitingOf(chats).length
+/**
+ * The steps between devices that need a yes or a no here, oldest first (features/fleet): one that
+ * another device asks to run on this one, or one of yours that asks before it is sent. A step
+ * that waits for the other device's owner (`waiting`) is not yours to answer.
+ */
+export const fleetAsks = (fleet: FleetState | null): FleetJob[] =>
+  (fleet?.jobs ?? [])
+    .filter((job) => job.state === 'approval')
+    .sort((a, b) => a.createdAt - b.createdAt || a.step - b.step)
+
+/** How many things wait for you: in the chats and, where they are given, between devices. */
+export const waitingCount = (chats: readonly ChatSummary[], fleet: FleetState | null = null) =>
+  waitingOf(chats).length + fleetAsks(fleet).length
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>
 type Question = Extract<ChatItem, { kind: 'question' }>

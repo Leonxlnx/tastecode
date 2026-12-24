@@ -4,6 +4,9 @@
  * the chat's own card under it (the ask's Allow and Deny, the question's choices, the plan's
  * Build it and Revise), answered the way the chat answers it, or opens the chat.
  *
+ * Under them, what waits between devices (features/fleet): steps with their own Allow and Deny,
+ * which none of the page's keys answer.
+ *
  * Its look is the Pull requests page's (desktop.css, `.yl-prs`, `.yl-pr`), and the cards are
  * the chat's (chat.css): nothing of its own.
  *
@@ -28,8 +31,10 @@ import { PlanCard } from '../../chat/PlanCard'
 import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
 import { ChatIcon, ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
 import { baseName } from '../../paths'
+import { FleetJobs } from '../fleet/FleetJobs'
+import { useFleet } from '../fleet/store'
 import { useHelpers, useHelperTalk } from '../subagents/store'
-import { askedIn, rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
+import { askedIn, fleetAsks, rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
 import '../../styles/chat.css'
 
 const MINUTE = 60_000
@@ -54,6 +59,10 @@ function useNow() {
 
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && !!target.closest('input, textarea, [contenteditable]')
+
+/** In a step between devices, which answers for itself. */
+const inFleet = (target: EventTarget | null) =>
+  target instanceof Element && !!target.closest('.f-fleet')
 
 type Answers = (key: string, shift: boolean) => boolean
 
@@ -176,6 +185,7 @@ export function Waiting({
 }) {
   const chats = useChats()
   const list = waitingOf(chats)
+  const asks = fleetAsks(useFleet()).length
   const now = useNow()
   const [picked, setPicked] = useState<string | null>(null)
   const lastAt = useRef(0)
@@ -223,10 +233,27 @@ export function Waiting({
       (row ?? rows.current)?.focus({ preventScroll: true })
   }, [active, on?.key])
 
+  // A step between devices that was answered took the focus along: back to the page, for its keys.
+  useLayoutEffect(() => {
+    if (!active || (document.activeElement && document.activeElement !== document.body)) return
+    const row = rows.current?.querySelector<HTMLElement>('[data-on] > .yl-pr')
+    ;(row ?? rows.current)?.focus({ preventScroll: true })
+  }, [active, asks])
+
+  // The steps between devices stand under the chats' rows and move as those come and go: a click
+  // that lands just then was meant for what stood there.
+  const movedUntil = useRef(0)
+  const above = useRef(`${list.length}:${on?.key}`)
+  useLayoutEffect(() => {
+    const next = `${list.length}:${on?.key}`
+    if (above.current !== next) movedUntil.current = performance.now() + REPLACE_GUARD_MS
+    above.current = next
+  }, [list.length, on?.key])
+
   useEffect(() => {
     if (!active) return
-    const inside = rows.current?.contains(document.activeElement)
-    if (inside) return
+    const held = document.activeElement
+    if (rows.current?.contains(held) || inFleet(held)) return
     rows.current?.querySelector<HTMLElement>('[data-on] > .yl-pr')?.focus({ preventScroll: true })
     // Once when the page comes up, and when it had nothing and now has something.
   }, [active, list.length > 0])
@@ -269,7 +296,7 @@ export function Waiting({
       onClose()
       return
     }
-    if (typing(e.target) || e.nativeEvent.isComposing) return
+    if (typing(e.target) || inFleet(e.target) || e.nativeEvent.isComposing) return
     if (e.key === 'ArrowDown' || e.key === 'j') {
       e.preventDefault()
       move(1)
@@ -295,7 +322,7 @@ export function Waiting({
         <div className="yl-prs__list">
           <div className="yl-edge" aria-hidden />
           <div className="yl-prs__rows" ref={rows} role="list" tabIndex={-1}>
-            {list.length === 0 && (
+            {list.length === 0 && asks === 0 && (
               <div className="yl-prs__empty">
                 <ChatIcon />
                 <p>{WAITING_WORDS.empty}</p>
@@ -372,6 +399,18 @@ export function Waiting({
               )
             })}
           </div>
+          {asks > 0 && (
+            <div
+              className="f-fleet-waiting"
+              onClickCapture={(e) => {
+                if (e.detail === 0 || performance.now() >= movedUntil.current) return
+                e.preventDefault()
+                e.stopPropagation()
+              }}
+            >
+              <FleetJobs approvalsOnly />
+            </div>
+          )}
         </div>
       </div>
     </div>
