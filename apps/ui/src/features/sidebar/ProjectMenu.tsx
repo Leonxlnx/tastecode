@@ -95,7 +95,11 @@ export function ProjectMenu({
           id: 'remove',
           label: 'Remove from sidebar…',
           icon: <RemoveFolderIcon />,
-          confirm: { detail: removeDetail(chats), verb: 'Remove' },
+          confirm: {
+            title: 'Remove from sidebar?',
+            detail: removeDetail(chats),
+            verb: 'Remove',
+          },
           onSelect: () => {
             onClose(false)
             onMove()
@@ -124,7 +128,7 @@ export function ProjectMenu({
       fromKeys={fromKeys}
       anchor={anchor}
       label="Project"
-      width={216}
+      width={232}
       iconMid={PROJECT_ICON}
       point={point}
       choices={choices}

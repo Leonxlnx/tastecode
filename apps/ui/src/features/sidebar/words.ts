@@ -4,17 +4,17 @@
  */
 import type { Chat } from '../../chats'
 
-const chatsOf = (n: number) => (n === 1 ? 'chat' : `${n} chats`)
-
 /** Removing a project from the sidebar keeps the folder and its chats; a running chat stops. */
 export function removeDetail(chats: Chat[]): string {
-  const kept =
-    chats.length === 0
-      ? 'The folder stays where it is.'
-      : `The folder and its ${chatsOf(chats.length)} stay where they are. Open the folder again to bring ${chats.length === 1 ? 'it' : 'them'} back.`
-  const running = chats.filter((chat) => chat.status === 'running' || chat.status === 'waiting')
-  if (running.length === 0) return kept
-  return `${kept} ${running.length === 1 ? 'Its running chat stops.' : `Its ${running.length} running chats stop.`}`
+  if (!chats.length) return 'Nothing is deleted. You can reopen the folder at any time.'
+  const count = chats.length
+  const saved = count === 1 ? 'your chat' : count === 2 ? 'both chats' : `all ${count} chats`
+  const kept = `Nothing is deleted. Reopen the folder to see ${saved} again.`
+  const active = chats.filter(
+    (chat) => chat.status === 'running' || chat.status === 'waiting',
+  ).length
+  if (!active) return kept
+  return `${kept}\n${active} active ${active === 1 ? 'chat' : 'chats'} will stop.`
 }
 
 /** Deleting a project's chats: their messages go, the folder's files stay. */

@@ -678,6 +678,13 @@ comes back as a card with Build it and Revise. His mode menu's reference has a P
   Why: for the first seconds after start (until the first full roster is in) Enter did nothing
   and said nothing; now the message goes as soon as its agent is known.
 
+### Remove from sidebar (2026-12-13)
+
+- `ChoiceMenu.tsx` lets an action with a confirmation title use the whole menu for its
+  question. `styles/desktop.css` gives the text and buttons the full width of that menu.
+  `features/sidebar/ProjectMenu.tsx` uses this for Remove from sidebar so Delete chats is
+  out of the way until the user confirms or cancels.
+
 ### Plan limit display (2026-12-13)
 
 - `Settings.tsx` adds Used and Remaining to General › Usage. `ProfileMenu.tsx` and the Agents
