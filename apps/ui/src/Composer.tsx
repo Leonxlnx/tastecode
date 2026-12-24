@@ -226,6 +226,7 @@ export function Composer({
   info: infoIn,
   visible = true,
   draft: draftKey = '',
+  autoFocus,
   onSent,
   onCommand,
 }: {
@@ -235,6 +236,7 @@ export function Composer({
   visible?: boolean
   /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
   draft?: string
+  autoFocus?: boolean
   onSent?: (id: string) => void
   /** Runs /clear or /fork; the chat whose box opened for it (null: New chat's), if one did. */
   onCommand?: (name: 'clear' | 'fork') => string | null | void
@@ -544,7 +546,6 @@ export function Composer({
     const from = takeSentFrom()
     const box = form.current
     if (!chat || !from || !box || performance.now() - from.at > 800) return
-    field.current?.focus({ preventScroll: true })
     const to = box.getBoundingClientRect()
     const dx = from.rect.left - to.left
     const dy = from.rect.top - to.top
@@ -563,8 +564,6 @@ export function Composer({
       boxes.delete(chat!.id)
       box.textContent = draft
       setParts(partsOf(box))
-      box.focus({ preventScroll: true })
-      caretAt(endOf(box))
       return
     }
     const was = boxes.get(boxKey)
@@ -951,9 +950,9 @@ export function Composer({
 
   const focusField = () => {
     const box = field.current
-    if (!box) return
+    if (!box || box.closest('[inert]')) return
     box.focus({ preventScroll: true })
-    caretAt(placeFor())
+    if (document.activeElement === box) caretAt(placeFor())
   }
 
   /** A message that couldn't go because files in it can't be read, back in the box as it was
@@ -991,6 +990,18 @@ export function Composer({
     box.focus({ preventScroll: true })
     caretAt(endOf(box))
   }
+
+  useLayoutEffect(() => {
+    if (!autoFocus) return
+    const before = document.activeElement
+    focusField()
+    if (document.activeElement === field.current) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === before || document.activeElement === document.body)
+        focusField()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [autoFocus])
 
   const send = (e: FormEvent) => {
     e.preventDefault()

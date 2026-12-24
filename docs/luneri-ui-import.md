@@ -1264,6 +1264,12 @@ place is ours (`settings/place.ts`).
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
+### Chat focus (2026-12-13)
+
+- `pages/NewDesign.tsx` passes the active tab to `chat/ChatView.tsx` and the New chat box.
+  `Composer.tsx` focuses the field after restoring the draft, except when Find is open or the
+  chat is hidden. If the tab is still hidden during the switch, it tries once on the next frame.
+
 ### `apps/ui/src`: speed pass (perf, 2026-12-18)
 
 Files already counted above. Nothing is drawn differently.

@@ -1284,7 +1284,12 @@ export function NewDesign() {
               {tab.page === 'new-chat' && <HomeBackdrop />}
               {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && (
-                <Composer draft={tab.draft} visible={on} onSent={(sent) => turn(`chat:${sent}`)} />
+                <Composer
+                  draft={tab.draft}
+                  visible={on}
+                  autoFocus={on}
+                  onSent={(sent) => turn(`chat:${sent}`)}
+                />
               )}
               {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
                   off by default), mounted only when on: off, nothing of it runs. */}
@@ -1294,6 +1299,7 @@ export function NewDesign() {
                   key={id}
                   id={id}
                   resting={rests(recent, tab.id)}
+                  active={on}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}
                   onNew={() => {
