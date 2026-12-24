@@ -1411,9 +1411,20 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --nd-tab-top: calc(var(--nd-head-h) / 2 - 14px);
 }
 
+/* The traffic lights are 14px wide, 9px apart, and end at 76px (luneri-window.ts). The parked
+   toggle continues their row: its panel is as tall as they are and starts 9px after the last
+   one, which is 7px into its 28px button. */
 [data-platform='darwin'] .nd {
   --nd-rail-w: 264px;
-  --nd-toggle-park: 82px;
+  --nd-toggle-park: 78px;
+}
+
+[data-platform='darwin'] :is(.nd-toggle, .nd-toggle-ghost) .nd-hicon--panel > rect {
+  x: 1px;
+  y: 1px;
+  width: 14px;
+  height: 14px;
+  rx: 3.9px;
 }
 
 [data-platform='darwin'] .nd-top {
