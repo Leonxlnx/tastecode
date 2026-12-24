@@ -239,7 +239,13 @@ const starts = {
     await host.bootDevice({ id: 'Phone', name: 'Phone', platform: 'android' }).catch((error) => note(error.message))
     const boot = [agentDevice.entryPath, 'boot', '--platform', 'android', '--device', 'Phone', '--headless']
     const daemon = ['--daemon-base-url', agentDevice.baseUrl, '--daemon-auth-token', agentDevice.token]
-    note(JSON.stringify(await run(process.execPath, [...boot, ...daemon], { timeoutMs: 30_000 })))
+    // The daemon answers late on a busy machine, and then nothing has been started yet.
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const answer = JSON.stringify(await run(process.execPath, [...boot, ...daemon], { timeoutMs: 30_000 }))
+      note(answer)
+      if (!answer.includes('Remote daemon is unavailable')) break
+      await new Promise((resolve) => setTimeout(resolve, 3_000))
+    }
     await host.stop()
     done(0)
   },
