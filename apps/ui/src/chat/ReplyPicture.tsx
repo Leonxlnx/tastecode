@@ -27,7 +27,8 @@ export const PictureChat = createContext<string | undefined>(undefined)
 /** Optional message id context; falls back to the enclosing `[data-item]` element. */
 export const PictureItem = createContext<string | undefined>(undefined)
 
-const IMAGE_LINE = /^!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)$/
+// Inside <…> the closing angle bracket ends the path, so spaces and parentheses are literal.
+const IMAGE_LINE = /^!\[([^\]\n]*)\]\(\s*(?:<([^<>\n]+)>|([^\s)<>]+))(?:\s+"[^"]*")?\s*\)$/
 
 /** Another computer's file: two slashes of either kind in front (Windows reads
     `/\host/share/a.png` as `\\host\share\a.png`), or macOS's `/net/host`. Only looking it up
@@ -77,8 +78,9 @@ export function picturesOf(text: string): { alt: string; path: string }[] | null
   const found: { alt: string; path: string }[] = []
   for (const line of lines) {
     const match = IMAGE_LINE.exec(line)
-    const path = match && localPath(match[2]!)
-    if (!match || !path) return null
+    if (!match) return null
+    const path = localPath(match[2] ?? match[3]!)
+    if (!path) return null
     found.push({ alt: match[1]!, path })
   }
   return found.length ? found : null

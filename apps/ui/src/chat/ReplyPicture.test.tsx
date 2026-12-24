@@ -66,6 +66,21 @@ describe('pictures in a reply', () => {
   ])('never asks for a picture on another computer: %s', (source) => {
     expect(localPath(source)).toBeUndefined()
     expect(picturesOf(`![chart](${source})`)).toBeNull()
+    expect(picturesOf(`![chart](<${source}>)`)).toBeNull()
+  })
+
+  it('keeps spaces and parentheses inside angle brackets, separate from the title', () => {
+    expect(
+      picturesOf(
+        '![Desk](</shots/First Boot (draft)/1 the desk.jpg>)\n' +
+          '![Hall](<C:\\Early pictures (2)\\big hall.jpg> "Preview")',
+      ),
+    ).toEqual([
+      { alt: 'Desk', path: '/shots/First Boot (draft)/1 the desk.jpg' },
+      { alt: 'Hall', path: 'C:\\Early pictures (2)\\big hall.jpg' },
+    ])
+    expect(picturesOf('![Desk](</shots/desk.jpg)')).toBeNull()
+    expect(picturesOf('![Desk](</shots/desk.jpg>) and more')).toBeNull()
   })
 
   it('takes a paragraph as pictures only when it is nothing else', () => {
