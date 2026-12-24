@@ -1402,6 +1402,7 @@ export function Composer({
               type="button"
               className="yl-chat__part yl-chat__part--model"
               aria-label={`Model: ${inUse.name || 'none chosen'}`}
+              title={inUse.name || undefined}
               aria-haspopup="dialog"
               aria-expanded={picker ? true : undefined}
               onClick={(e) => {

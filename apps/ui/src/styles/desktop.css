@@ -1863,11 +1863,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* In a narrow box the model's line sits on its own line, above the band Send stands on, so it
-   takes the row's whole width. Its two buttons' words are readable or absent, never a letter
-   or two and an ellipsis: the effort's word gives way first, then the model's; a word with
-   less room than about four letters and the ellipsis wraps onto a second line the button's
-   height cuts off, leaving the chevron (the word stays in the button's label). The chevron is
-   first in the flow and drawn last (row-reverse), so it is the one that stays. */
+   takes the row's whole width. The effort's word is always whole; the model's name gives way to
+   it, cut with an ellipsis. A name with less room than about four letters and the ellipsis wraps
+   onto a second line the button's height cuts off, leaving the chevron (the name stays in the
+   button's label and title). The chevron is first in the flow and drawn last (row-reverse), so
+   it is the one that stays. */
 @container yl-chat (width < 300px) {
   .yl-chat__model {
     max-width: 100%;
@@ -1920,8 +1920,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat__model > .nd-effort-trigger {
-  flex: 0 100000 auto;
-  min-width: 30px;
+  flex: none;
 }
 
 .yl-chat__part,
