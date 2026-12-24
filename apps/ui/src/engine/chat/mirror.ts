@@ -43,7 +43,7 @@ import { dropFiles, filesOf, mergeFiles, parseDiff } from './diff'
 import { Doing, overdueFrom } from './doing'
 import { leadOf } from './lead'
 import { withPaths } from './images'
-import { endedWithTurn } from './helpers'
+import { endedWithTurn, yetToStart } from './helpers'
 import { checkOf, withCheck } from './checks'
 import { parseToolCall } from '../core/dev'
 import {
@@ -740,8 +740,10 @@ export class ChatMirror {
       !item.text && was?.item.text
         ? { ...item, text: was.item.text, ...(shortened ? { shortened } : {}) }
         : item
-    // It began when it was first heard of, whatever an update of it says.
-    const kept = was ? { ...said, createdAt: was.item.createdAt } : said
+    // It began when it was first heard of, whatever an update of it says. Only a helper that
+    // had to wait for its start began later, and the server's row of it says when.
+    const kept =
+      was && !yetToStart(was.item.subagent) ? { ...said, createdAt: was.item.createdAt } : said
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
     if (was?.page) dev.page = was.page

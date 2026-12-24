@@ -1333,9 +1333,22 @@ export class SubagentBroker implements AgentToolsBroker {
   #begin(live: LiveRun, next: NextStep): void {
     const now = this.#mayRun(live)
     live.next = now ? undefined : next
+    if (now) this.#startsNow(live, next)
     this.#changed(live)
     if (now) this.#step(live, next)
     else this.#lookAgain()
+  }
+
+  /**
+   * A run is first written down when it is asked for, and then may wait: for the user's yes,
+   * or for room. That wait is no work, so its time counts from here, and its row says so too.
+   */
+  #startsNow(live: LiveRun, next: NextStep): void {
+    const at = this.#now()
+    if (next.kind !== 'launch' || at === live.run.createdAt) return
+    live.spanStart = at
+    live.run.createdAt = at
+    this.#runs.update(live.run.itemId, { createdAt: at })
   }
 
   #step(live: LiveRun, next: NextStep): void {
@@ -1363,6 +1376,7 @@ export class SubagentBroker implements AgentToolsBroker {
       if (!next) break
       const step = next.next!
       next.next = undefined
+      this.#startsNow(next, step)
       this.#changed(next)
       this.#step(next, step)
     }
