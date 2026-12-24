@@ -10,7 +10,7 @@ const WALLPAPER = {
 
 const BANDS = {
   dark: bands(['#ff9560', '#ff6c84', '#cf5cb4', '#8c5fd2', '#5a60dc', '#fff3d6']),
-  light: bands(['#ff8a5c', '#f0628a', '#b05acc', '#6a5ae0', '#3f62d8', '#1b1c46']),
+  light: bands(['#ff9c63', '#f0628a', '#b05acc', '#6a5ae0', '#3f62d8', '#1b1c46']),
 }
 
 export const PIXEL: BuiltInSource = {
@@ -66,9 +66,10 @@ float heads(vec2 p) {
 float mass(vec2 p, float right, float t) {
   float drift = t * wind * 0.010;
   float y = p.y;
-  // Broad at the foot, a waist where the words' box ends, and a crown that leans with the wind.
-  float half_ = mix(0.62, 0.225, smoothstep(-0.05, 0.40, y)) + 0.115 * smoothstep(0.56, 0.80, y);
-  float middle = right - 0.215 - 0.05 * smoothstep(0.55, 0.95, y) + 0.03 * sin(y * 9.0 + 1.0);
+  // It stands at the page's right edge, clear of where the bands come apart: broad at the foot, a
+  // waist where the words' box ends, and a crown that leans with the wind.
+  float half_ = mix(0.56, 0.225, smoothstep(-0.05, 0.40, y)) + 0.07 * smoothstep(0.56, 0.80, y);
+  float middle = right - 0.06 - 0.03 * smoothstep(0.55, 0.95, y) + 0.03 * sin(y * 9.0 + 1.0);
   // It goes on past the page's edge: only the side towards the words has an outline.
   float body = 1.0 - max(middle - p.x, (p.x - middle) * 0.4) / half_;
   body = min(body, (0.945 - y) / 0.20);

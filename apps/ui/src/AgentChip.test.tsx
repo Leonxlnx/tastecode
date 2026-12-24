@@ -47,10 +47,10 @@ describe("the chat's agent", () => {
     expect(logo?.style.maskImage).toContain('/logo/openai.svg')
   })
 
-  it('has the sign for work beside its name while its turn runs, and says so', () => {
+  it('says that it is at work, and leaves the sign for that to the line in the column', () => {
     act(() => root.render(<AgentChip agent="claude-code" working />))
     expect(page.querySelector('[role="status"]')?.textContent).toBe('Claude Code is working')
-    expect(page.querySelector('.yl-run')).not.toBeNull()
+    expect(page.querySelector('.yl-run')).toBeNull()
   })
 
   it('reaches the sidebar row with the chat', () => {

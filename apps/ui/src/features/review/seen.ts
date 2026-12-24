@@ -219,6 +219,17 @@ export function turnFiles(items: readonly ChatItem[]): ChatFile[] {
   return files
 }
 
+/** Every file the chat has changed so far, as the chat names them: those of the turns that ended
+    and those of the one at work. */
+export function chatFiles(items: readonly ChatItem[]): string[] {
+  const paths = new Set<string>()
+  for (const item of items) {
+    if (item.kind === 'turn') for (const file of item.files) paths.add(file.path)
+    else if (item.kind === 'tool' && item.file && item.state === 'done') paths.add(item.file.path)
+  }
+  return [...paths]
+}
+
 const slashes = (path: string) => path.replaceAll('\\', '/').replace(/\/+$/, '')
 
 /**

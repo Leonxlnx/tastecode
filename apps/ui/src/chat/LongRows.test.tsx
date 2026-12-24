@@ -4,7 +4,7 @@ import path from 'node:path'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Folds, Steps, Turn, Work, type Tool } from './items'
+import { Folds, Steps, summary, Turn, Work, type Tool } from './items'
 import { CHUNK, FEW, LongRows, chunksOf } from './LongRows'
 import type { ChatItem } from '@yolren/contracts'
 
@@ -233,7 +233,7 @@ describe('a turn with thousands of steps', () => {
         </Column>,
       ),
     )
-    expect(host.querySelector('.yl-steps__sum')!.textContent).toBe('Made 3000 edits')
+    expect(host.querySelector('.yl-steps__sum')!.textContent).toBe('Edited 3000 files')
     expect(drawn()).toBeLessThan(10)
     act(() => host.querySelector<HTMLElement>('.yl-steps__sum')!.click())
     expect(drawn()).toBe(2 * CHUNK)
@@ -329,6 +329,7 @@ describe('a turn with thousands of steps', () => {
 
 describe("the line over a saved turn's answer", () => {
   const line = (over: Partial<Extract<ChatItem, { kind: 'turn' }>>, tools: Tool[] = steps(3)) => {
+    const did = tools.length > 0 ? summary(tools) : undefined
     const end: Extract<ChatItem, { kind: 'turn' }> = {
       id: 't',
       kind: 'turn',
@@ -339,7 +340,7 @@ describe("the line over a saved turn's answer", () => {
     }
     act(() =>
       root.render(
-        <Work id="work:t" end={end} tools={tools} gather={false}>
+        <Work id="work:t" end={end} did={did} gather={false}>
           {tools.length > 0 && <p>steps</p>}
         </Work>,
       ),
@@ -348,10 +349,14 @@ describe("the line over a saved turn's answer", () => {
   }
 
   it('says how it went: stopped, how long it worked, or what it did where no times were saved', () => {
-    expect(line({ ms: 90_000, elsewhere: true })).toBe('Stopped after 1m 30s')
-    expect(line({ elsewhere: true })).toBe('Stopped')
-    expect(line({ state: 'done', ms: 5000, elsewhere: true })).toBe('Worked for 5s')
-    expect(line({ state: 'done', elsewhere: true })).toBe('Made 3 edits')
+    expect(line({ ms: 90_000, elsewhere: true })).toBe(
+      'Stopped early after 1m 30s · Edited 3 files',
+    )
+    expect(line({ elsewhere: true })).toBe('Stopped · Edited 3 files')
+    expect(line({ state: 'done', ms: 5000, elsewhere: true })).toBe(
+      'Worked for 5s · Edited 3 files',
+    )
+    expect(line({ state: 'done', elsewhere: true })).toBe('Edited 3 files')
     expect(line({ state: 'done', elsewhere: true }, [])).toBeUndefined()
     // A turn made here has its times.
     expect(line({ state: 'done' }, [])).toBe('Worked for 1s')

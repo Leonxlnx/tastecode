@@ -17,6 +17,14 @@ const MAX_WORK = 12_000
 /** When more of both lines changed than this, the line's own colour already says it all. */
 const MOSTLY = 0.6
 
+/** An unchanged piece this short between two marks belongs to them: read apart, it tore one change
+    into crumbs. */
+const CRUMB = 4
+/** From the first mark to the last, this much changed: it is one change. */
+const HALF = 0.5
+/** How far a mark reaches for the other half of a bracket pair. */
+const REACH = 40
+
 const WORDS = /[\p{L}\p{N}_$]+|\s+|[^\p{L}\p{N}_$\s]/gu
 
 const isSpace = (word: string) => word.trim() === ''
@@ -72,6 +80,61 @@ function runsOf(words: readonly string[], kept: (at: number) => boolean) {
   return { runs: runs as Span[], ink, changed }
 }
 
+const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
+const CLOSERS = new Set(Object.values(PAIRS))
+
+/** `span`, grown until every bracket it opens is closed in it and the other way round, where the
+    other half is near. */
+function balanced(line: string, [from, to]: Span): Span {
+  const open: string[] = []
+  let start = from
+  for (let at = from; at < to; at++) {
+    const one = line[at]!
+    if (PAIRS[one]) open.push(PAIRS[one])
+    else if (open.at(-1) === one) open.pop()
+    else if (CLOSERS.has(one)) {
+      let deep = 1
+      let back = start - 1
+      while (back >= 0 && start - back <= REACH) {
+        if (line[back] === one) deep++
+        else if (PAIRS[line[back]!] === one && --deep === 0) break
+        back--
+      }
+      if (deep === 0) start = back
+    }
+  }
+  let end = to
+  for (let at = to; open.length > 0 && at < line.length && at - to < REACH; at++) {
+    const one = line[at]!
+    if (PAIRS[one]) open.push(PAIRS[one])
+    else if (open.at(-1) === one) {
+      open.pop()
+      if (open.length === 0) end = at + 1
+    }
+  }
+  return [start, end]
+}
+
+/** The marks of a line as it is read: one change is one mark, and none ends inside a pair of
+    brackets. */
+function joined(line: string, spans: readonly Span[]): Span[] {
+  if (spans.length === 0) return []
+  const first = spans[0]![0]
+  const last = spans.at(-1)![1]
+  const marked = spans.reduce((sum, [from, to]) => sum + to - from, 0)
+  const whole: readonly Span[] = marked > HALF * (last - first) ? [[first, last]] : spans
+  const out: [number, number][] = []
+  for (const span of whole) {
+    const [from, to] = balanced(line, span)
+    const before = out.at(-1)
+    if (before && from - before[1] <= CRUMB) {
+      before[0] = Math.min(before[0], from)
+      before[1] = Math.max(before[1], to)
+    } else out.push([from, to])
+  }
+  return out
+}
+
 /**
  * The words that differ between a removed line and the line that took its place; null when
  * marking them would say nothing: the same words (only the spacing changed), or hardly any
@@ -93,5 +156,5 @@ export function changedWords(old: string, now: string): { old: Span[]; now: Span
   const after = runsOf(b, ends(b, inB))
   const changed = before.changed + after.changed
   if (changed === 0 || changed > MOSTLY * (before.ink + after.ink)) return null
-  return { old: before.runs, now: after.runs }
+  return { old: joined(old, before.runs), now: joined(now, after.runs) }
 }

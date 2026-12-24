@@ -79,7 +79,8 @@ describe("a step's row says how it went", () => {
 
   it('says why it failed, and its exit code', () => {
     draw(run({ state: 'failed', exit: 1, why: 'AssertionError: no', output: 'AssertionError: no' }))
-    expect(host.querySelector('.yl-tl__note')?.textContent).toBe('Exit 1')
+    expect(host.querySelector('.yl-tl__note')?.textContent).toBe('Failed')
+    expect(host.querySelector('.yl-tl__note')?.getAttribute('title')).toBe('Exit code 1')
     expect(says()?.textContent).toBe('AssertionError: no')
     draw(run({ state: 'failed' }))
     expect(host.querySelector('.yl-tl__note')?.textContent).toBe('Failed')

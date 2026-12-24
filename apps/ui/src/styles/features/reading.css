@@ -1,0 +1,9 @@
+/* Settings › Appearance › Chats (features/reading): a few lines of a chat in the size it is read. */
+.f-reading {
+  margin: 4px 14px 14px;
+  padding: 18px 20px 20px;
+  overflow: hidden;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--nd-main-bg);
+}

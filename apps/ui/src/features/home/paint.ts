@@ -10,7 +10,7 @@
  * and cuts it with the band's own path, so the cells and the edges are sharp on every screen and a
  * whole page of them is a few hundred kilobytes.
  */
-import { besideOf } from './layout'
+import { arcAt } from './layout'
 import { STEPS, type Rgb } from './palette'
 
 export interface PaintBand {
@@ -27,9 +27,8 @@ export interface PaintBand {
   cell: number
   /** A wallpaper leads on the page: the band comes apart into it, cell by cell. */
   open?: boolean
-  /** The bend it turns around, where that is no circle (layout.ts, Bend). */
-  hole?: number
-  squeeze?: number
+  /** It begins as a line of this radius and opens to its whole width (layout.ts, arcAt). */
+  line?: number
 }
 
 export interface BandPicture {
@@ -98,6 +97,9 @@ export function along(p: number): number {
   if (p <= START) return 0
   return smooth((p - START) / 0.52) * (1 - 0.55 * smooth((p - 0.7) / 1.1))
 }
+
+/** The same for an arc that begins as a line: it has its light from its first cell on. */
+const alongLine = (p: number) => 1 - 0.45 * smooth((p - 0.7) / 1.1)
 
 /** How much of the light is left across a band, 0 at its inner edge to 1 at its outer one. */
 export const across = (v: number) => (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 1.1)
@@ -169,25 +171,9 @@ interface Cells {
   order: Float32Array
 }
 
-/** The radius of the edge that goes through a place, in a bend that is no circle. */
-function radiusAt(dx: number, dy: number, hole: number, squeeze: number): number {
-  if (dy <= 0) return dx <= hole ? dx : hole + (dx - hole) / squeeze
-  let low = Math.hypot(dx, dy)
-  let high = Math.hypot(dx / squeeze, dy) + hole
-  for (let i = 0; i < 12; i++) {
-    const radius = (low + high) / 2
-    const across = dx / besideOf({ hole, squeeze }, radius)
-    const up = dy / radius
-    if (across * across + up * up > 1) low = radius
-    else high = radius
-  }
-  return (low + high) / 2
-}
-
 function cellsOf(band: PaintBand): Cells {
-  const { inner, outer, below, cell, open = false, hole = 0, squeeze = 1 } = band
-  const round = squeeze >= 1
-  const columns = Math.ceil(besideOf({ hole, squeeze }, outer) / cell)
+  const { inner, outer, below, cell, open = false, line } = band
+  const columns = Math.ceil(outer / cell)
   const over = Math.ceil(outer / cell)
   const rows = over + Math.ceil(below / cell)
   const most = columns * rows
@@ -204,15 +190,22 @@ function cellsOf(band: PaintBand): Cells {
     const dy = (over - row - 0.5) * cell
     for (let column = 0; column < columns; column++) {
       const dx = (column + 0.5) * cell
-      const radius = round ? (dy <= 0 ? dx : Math.hypot(dx, dy)) : radiusAt(dx, dy, hole, squeeze)
-      const v = (radius - inner) / (outer - inner)
+      const radius = dy <= 0 ? dx : Math.hypot(dx, dy)
+      let v = (radius - inner) / (outer - inner)
+      if (line !== undefined && dy > 0) {
+        const arc = arcAt(band, line, Math.atan2(dx, dy))
+        const off = Math.max(arc.inner - radius, radius - arc.outer)
+        if (off > cell) continue
+        // A line has the light of a band's inner edge, all of it.
+        v = Math.min(1, Math.max(0, (radius - arc.inner) / (arc.outer - arc.inner))) * arc.grown
+      }
       if (v < -slack) continue
       if (v > 1 + slack) break
       // The grid is the same for every band: it is counted from the bend's centre.
       const down = row - over
       const uneven = drift(column / PATCH, down / PATCH)
       at[count] = row * columns + column
-      const p = wayOf(round ? dx : (dx * radius) / besideOf({ hole, squeeze }, radius), dy)
+      const p = wayOf(dx, dy)
       if (open && p > WHOLE_FROM && (v < cutOff || v > 1 - cutOff)) continue
       way[count] = p - LOOSE * (1 - smooth(p / 0.4)) * chance(column, down)
       side[count] = v <= 0 || v >= 1 ? v : Math.min(1, Math.max(0, v + UNEVEN * uneven))
@@ -230,11 +223,12 @@ function light(cells: Cells, band: PaintBand, colour: Uint32Array, head: number 
   const { columns, rows, over, at, way, side, order } = cells
   const pixels = new Uint8ClampedArray(columns * rows * 4)
   const view = new Uint32Array(pixels.buffer)
-  const { peak, open = false } = band
+  const { peak, open = false, line } = band
+  const lit = line === undefined ? along : alongLine
   for (let i = 0; i < at.length; i++) {
     const p = way[i]!
     const v = side[i]!
-    let reach = along(p) * across(v) * peak
+    let reach = lit(p) * across(v) * peak
     let left = open ? whole(remains(p, v)) : 1
     if (head !== null) {
       // At rest it is a little darker than the others, so the light that runs is seen on it.

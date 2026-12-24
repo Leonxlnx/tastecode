@@ -27,8 +27,9 @@ import { carryOff, flyTitle, homeLeaves } from './flight'
 import { useHomeGround } from './ground'
 import { homeLayout, MOST, QUIET_MOST, quietLayout, roomFor } from './layout'
 import { cellOf, stepOf } from './palette'
+import { pointAt } from './point'
 import { Quiet } from './QuietList'
-import { keepBand } from './slot'
+import { keepBand, showBands } from './slot'
 import { forgetWidths, HOME_WORDS, titleFont, type StartId } from './words'
 import '../../styles/features/home.css'
 
@@ -241,9 +242,9 @@ export function Home({
 }) {
   const section = useRef<HTMLElement>(null)
   const look = useHomeLook()
-  const { behind, open } = useHomeGround(look)
   const colours = useHomeColours()
   const { place, sliding } = usePlace(section, on)
+  const { behind, open } = useHomeGround(look, place?.width)
   const lettered = useTitleFont(place?.family)
   const { held, setFocus, pointerMoves, pointerLeaves } = useHold(section, on)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -320,6 +321,10 @@ export function Home({
     }
   }, [])
 
+  // Everywhere else a chat has its band's colour (slot.ts).
+  const onBands = entries.flatMap((one) => (one.kind === 'chat' ? [one.id] : [''])).join('\n')
+  useEffect(() => showBands(onBands.split('\n')), [onBands])
+
   const begin = (id: StartId) => {
     if (id === 'clone') return openNewProject('clone')
     if (id === 'project') return openNewProject('empty')
@@ -330,6 +335,7 @@ export function Home({
 
   const pick = (entry: HomeEntry, title: HTMLElement | null, another: boolean) => {
     if (entry.kind === 'start') return begin(entry.id)
+    pointAt(undefined)
     // The chat has the colour of the band it was opened from.
     keepBand(entry.id, entries.indexOf(entry))
     // The page becomes the chat, unless the chat is somewhere else: then nothing leaves here.
@@ -403,7 +409,7 @@ export function Home({
   }
   return (
     <>
-      {behind !== 'bands' && behind !== 'off' && <HomeBackdrop />}
+      {behind !== 'bands' && behind !== 'off' && <HomeBackdrop calm={quiet} />}
       <section
         ref={section}
         className="f-home"

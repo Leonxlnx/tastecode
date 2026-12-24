@@ -36,6 +36,11 @@ export const OFF = 3.5
 export const QUIET = 3
 /** Contrast of what lies behind a changed line against the code around it. */
 export const SEEN = 1.24
+/**
+ * How strong the words that changed are marked inside a changed line, in percent of its colour. Code
+ * is read on it: any stronger, High contrast and the app's own look would have to move their colours.
+ */
+export const WORD_TINT = 20
 /** Contrast of the prompt bar's edge against the page: a picture may lie behind it. */
 const EDGE = 1.5
 /** Contrast of the chosen row against the sidebar, and of the person's own words against the page. */
@@ -434,7 +439,7 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
   const changed = (name: 'added' | 'removed') => {
     const fill = behindLine(name)
     // The words that changed lie a step deeper in the same tint (panel.css).
-    const deeper = over(alpha(set[name] ?? meaning(name), 0.2), fill)
+    const deeper = over(alpha(set[name] ?? meaning(name), WORD_TINT / 100), fill)
     const mark = word(name, meaning(name), [...reading, surfaces.code, fill], BODY)
     return { fill, deeper, mark }
   }
@@ -469,9 +474,9 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
   const number = codeWord('code-number', numberHue)
 
   // ── the terminal ──
-  const wantedTerminal = solid('terminal', dark ? base : surfaces.card)
-  // Its own words are moved to it, so any ground works as long as something can read there.
-  const terminal = wantedTerminal
+  // The panel's own colour, so it is no plate on it. Its words are moved to it, so any ground works
+  // as long as something can read there.
+  const terminal = solid('terminal', base)
   const onTerminal = (name: ColourName, derived: Rgb) =>
     word(name, derived, [terminal], kindOf(name) === 'terminal' ? BODY : QUIET)
 

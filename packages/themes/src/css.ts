@@ -7,7 +7,7 @@
  */
 import type { Theme, ThemeLook } from '@harness/contracts'
 import { channels, hex, parseColour } from './color.js'
-import { deriveTheme, type ThemeColours } from './derive.js'
+import { deriveTheme, WORD_TINT, type ThemeColours } from './derive.js'
 import type { ColourName } from './names.js'
 
 /** What a look of a theme paints with. */
@@ -137,10 +137,15 @@ const ROOT = {
   '--th-mark': 'attention',
   '--th-added-fill': 'added-fill',
   '--th-removed-fill': 'removed-fill',
+  // The words that changed inside such a line (derive.ts holds the code's colours to them).
+  '--th-added-word': at('added', WORD_TINT),
+  '--th-removed-word': at('removed', WORD_TINT),
   '--th-prompt-edge': 'prompt-edge',
   '--th-prompt-tray': 'tray',
   '--th-code': 'code',
   '--th-well': 'well',
+  // Behind the terminal's own picture, which ends a little before its panel does.
+  '--th-terminal': 'terminal',
   '--th-hover': 'hover',
   '--th-selected': 'selected',
   '--th-fill': 'fill',
@@ -266,7 +271,11 @@ function sideCss({ look, colours, fonts, corners, grain }: ThemePaint): string {
   const shell = `:root[data-theme='${look}'] .nd.nd.nd`
   const prompt = `${shell} .yl-chat`
   const words: string[] = tokens(ROOT, colours)
-  if (fonts.interface) words.push(`--font-ui: ${fontStack('interface', fonts.interface)}`)
+  // A theme is written in one family: the one its titles have, unless it brings its own. The prompt
+  // bar keeps the app's letters then, as it keeps its shape.
+  words.push(
+    `--font-ui: ${fonts.interface ? fontStack('interface', fonts.interface) : 'var(--font-geist)'}`,
+  )
   if (fonts.code) {
     words.push(`--font-mono: ${fontStack('code', fonts.code)}`)
     words.push(`--th-code-font: ${fontStack('code', fonts.code)}`)
@@ -295,7 +304,10 @@ function sideCss({ look, colours, fonts, corners, grain }: ThemePaint): string {
       : []),
     block(`${shell} ${MENUS}`, tokens(MENU, colours)),
     block(`:root[data-theme='${look}'] ${MENUS}`, tokens(MENU, colours)),
-    block(prompt, tokens(PROMPT, colours)),
+    block(prompt, [
+      ...tokens(PROMPT, colours),
+      ...(fonts.interface ? [] : ['--font-ui: var(--font-system)']),
+    ]),
     block(`:root[data-theme='${look}'] ::selection`, [
       `background-color: ${hex(parseColour(colours.selection)!)}`,
     ]),

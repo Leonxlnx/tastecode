@@ -11,7 +11,7 @@ const WALLPAPER = {
 
 const BANDS = {
   dark: bands(['#9ad662', '#58bd6c', '#369f7c', '#33828a', '#3a6a94', '#f4ffd8']),
-  light: bands(['#4f9a2e', '#2c8a50', '#1f7a62', '#26707a', '#3a6488', '#12301e']),
+  light: bands(['#8fd65f', '#2c8a50', '#1f7a62', '#26707a', '#3a6488', '#12301e']),
 }
 
 export const PINES: BuiltInSource = {
@@ -71,12 +71,13 @@ vec3 paint(vec2 uv, vec2 px, float t) {
   vec2 at = floor(px / cell);
   vec2 s = (at + 0.5) * cell;
   vec2 p = vec2((s.x - size.x) / size.y, s.y / size.y);
-  // Where the sun stands behind the trees: rings of light, each a little paler than the next.
-  float far = length((p - vec2(-0.34, 0.80)) * vec2(1.0, 1.15));
+  // Where the sun stands behind the trees, past the last of the bands: rings of light, each a little
+  // paler than the next.
+  float far = length((p - vec2(-0.13, 0.83)) * vec2(1.0, 1.15));
   vec3 night = dark ? mix(base, vec3(0.10, 0.22, 0.17), 0.55) : vec3(0.80, 0.91, 0.86);
   vec3 day = dark ? vec3(0.34, 0.56, 0.38) : vec3(0.985, 1.0, 0.97);
   vec3 heart = dark ? vec3(0.74, 0.88, 0.55) : vec3(1.0, 1.0, 0.90);
-  float glow = dither(at, clamp(1.06 - far * 1.02, 0.0, 1.0), 4.0);
+  float glow = dither(at, clamp(1.04 - far * 1.22, 0.0, 1.0), 4.0);
   vec3 air = mix(night, day, glow);
   air = mix(air, heart, dither(at, clamp(0.95 - far * 5.0, 0.0, 1.0), 2.0));
   vec3 deep = dark ? base * 0.62 : vec3(0.20, 0.40, 0.31);

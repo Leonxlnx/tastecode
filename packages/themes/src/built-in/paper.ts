@@ -5,6 +5,7 @@ const WALLPAPER = {
   leads: false,
   sliders: {
     slats: { label: 'Number of slats', min: 6, max: 20, step: 1, value: 12 },
+    dots: { label: 'Dot size', min: 2, max: 8, step: 1, value: 3 },
     breeze: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
 }
@@ -49,7 +50,8 @@ export const PAPER: BuiltInSource = {
       wallpaper: { ...WALLPAPER, still: '#fdfdfe', shade: 30 },
     },
   },
-  program: `// Low sun through a blind onto a white wall, and an olive branch that moves outside the window.
+  program: `// Low sun through a blind onto a wall, and an olive branch that moves outside the window: one blue,
+// printed on the page in dots.
 vec2 spin(vec2 p, float a) {
   return vec2(cos(a) * p.x + sin(a) * p.y, cos(a) * p.y - sin(a) * p.x);
 }
@@ -78,7 +80,9 @@ float branch(vec2 p, vec2 root, float lean, float long_, float t, float soft) {
 
 vec3 paint(vec2 uv, vec2 px, float t) {
   float wide = size.x / size.y;
-  vec2 p = vec2(uv.x * wide, uv.y);
+  float cell = floor(dots);
+  vec2 cellAt = floor(px / cell);
+  vec2 p = (cellAt + 0.5) * cell / size.y;
   // The light falls in from the upper right and is spent before it reaches the words on the left.
   vec2 q = spin(p - vec2(wide, 1.0), 0.42);
   float reach = clamp(-q.x / 1.30, 0.0, 1.0);
@@ -96,16 +100,12 @@ vec3 paint(vec2 uv, vec2 px, float t) {
   float farther = branch(p, vec2(wide - 0.26, 1.05), 4.08, 0.92, t * 0.9 + 4.0, 0.013);
   sun *= (1.0 - 0.92 * near) * (1.0 - 0.72 * farther);
 
-  float fall = smoothstep(1.0, 0.36, reach) * smoothstep(0.26, 0.62, uv.x + 0.22 * uv.y);
+  float fall = smoothstep(1.0, 0.30, reach) * smoothstep(0.30, 0.74, p.x / wide + 0.22 * p.y);
   float pass = 0.94 + 0.06 * sin(t * 0.13);
-  // By day the wall is white and the shadow the sky's blue; by night the last red of the sun comes
-  // in. Where one turns into the other the light is a little warmer.
-  vec3 cool = dark ? base * vec3(0.68, 0.70, 0.82) : mix(base, vec3(0.50, 0.60, 0.92), 0.34);
-  vec3 lit = dark ? mix(base, mix(vec3(0.98, 0.40, 0.36), vec3(0.62, 0.25, 0.50), reach), 0.46) : vec3(1.0);
-  float rim = 4.0 * sun * (1.0 - sun);
-  vec3 wall = mix(cool, lit, sun * pass);
-  wall = mix(wall, dark ? vec3(0.98, 0.52, 0.40) : vec3(1.0, 0.74, 0.70), rim * (dark ? 0.10 : 0.26));
-  return mix(base, wall, fall);
+  // By day the wall is the page and the shadow on it blue, by night the light itself is.
+  float ink = (dark ? sun * pass : 1.0 - sun * pass) * fall;
+  vec3 blue = dark ? vec3(0.43, 0.54, 1.0) : vec3(0.27, 0.41, 0.94);
+  return mix(base, blue, dither(cellAt, ink, 4.0) * (dark ? 0.58 : 0.46));
 }
 `,
 }

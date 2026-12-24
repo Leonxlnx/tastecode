@@ -10,7 +10,7 @@ const WALLPAPER = {
 
 const BANDS = {
   dark: bands(['#ff9a72', '#ec7886', '#b076ae', '#6f80c2', '#3f8ab4', '#fff0e0']),
-  light: bands(['#f08a50', '#e06a62', '#a8709c', '#6484c0', '#3a94c0', '#12222f']),
+  light: bands(['#ff9c63', '#e06a62', '#a8709c', '#6484c0', '#3a94c0', '#12222f']),
 }
 
 export const DAYBREAK: BuiltInSource = {

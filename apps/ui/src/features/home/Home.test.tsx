@@ -51,7 +51,9 @@ vi.mock('../../projectDialog', () => ({
 vi.mock('../../settingsAsk', () => ({
   askSettings: (section: string) => void state.started.push(section),
 }))
-vi.mock('../../host', () => ({ host: { engine: true } }))
+vi.mock('../../host', () => ({
+  host: { engine: true, demo: false, on: () => () => {}, send: () => {} },
+}))
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => <div data-wallpaper /> }))
 
 import { setBackdrop } from '../backdrop/config'
@@ -224,15 +226,16 @@ describe('New chat with chats', () => {
     const said = 'I read the store and the save path.'
     state.chats = [asks('a', 'pnpm test'), chat('c', { said }), chat('d'), chat('e'), chat('f')]
     await show()
-    // A window of little height shows four of them. What a chat asks comes right after its name.
+    // A window of little height shows four of them. Beside the button of one that asks there is room
+    // for what it asks alone.
     expect(items().map((one) => one.querySelector('.f-home__words')!.textContent)).toEqual([
-      'Chat aAsks for pnpm testNeeds youwebsite2h',
+      'Chat aNeeds youAsks for pnpm test',
       `Chat c${said}website2h`,
       'Chat dwebsite2h',
       'Chat ewebsite2h',
     ])
     const where = [...page.querySelectorAll('.f-home__where')].map((one) => one.textContent)
-    expect(where).toEqual(Array(4).fill('website2h'))
+    expect(where).toEqual(Array(3).fill('website2h'))
     // Quiet has project and time in two columns, and the words under them.
     await act(async () => setHomeLook('quiet'))
     expect(items()[0]!.textContent).toBe('Chat awebsite2hNeeds youAsks for pnpm testOpen')
@@ -508,7 +511,7 @@ describe('a chat that waits', () => {
   it('is answered on its band when all it asks for stands there', async () => {
     state.chats = [asks('a', 'ask-1', { whole: true }), chat('b'), chat('c')]
     await show()
-    expect(buttons().map((one) => one.textContent)).toEqual(['Allow', 'Deny'])
+    expect(buttons().map((one) => one.textContent)).toEqual(['Allow', 'Deny', 'Open chat'])
     // Not in the button that opens the chat, and not among the arrow keys' stops.
     expect(items()[0]!.querySelector('button')).toBeNull()
     expect(items()).toHaveLength(3)
@@ -557,7 +560,7 @@ describe('a chat that waits', () => {
     await show()
     expect(buttons()).toHaveLength(0)
     expect(items().map((one) => one.querySelector('.f-home__act')?.textContent)).toEqual([
-      'Open',
+      'Open chat',
       'Open',
       undefined,
     ])

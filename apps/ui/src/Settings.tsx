@@ -88,8 +88,8 @@ import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
+import { ReadingSetting } from './features/reading/ReadingSetting'
 import { Gallery } from './features/themes/Gallery'
-import { useBand } from './features/home/slot'
 import './styles/features/strip.css'
 import { canSetUp, renameAccount } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
@@ -1049,7 +1049,6 @@ export function Settings({
   /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
   onSection?: (section: SettingsSection) => void
 }) {
-  const band = useBand('settings')
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
   const [section, setSection] = useState<SettingsSection>(asked)
@@ -1136,7 +1135,7 @@ export function Settings({
         <button className="yl-set__btn" data-soft="" onClick={onClose}>
           Done
         </button>
-        <span className="yl-strip" data-band={band} aria-hidden />
+        <span className="yl-strip" data-band="page" aria-hidden />
       </header>
       <div className="yl-set__layout">
         <nav className="yl-set__nav" aria-label="Sections">
@@ -1158,6 +1157,7 @@ export function Settings({
             <>
               <Gallery />
               <Backdrop />
+              <ReadingSetting />
             </>
           )}
           {section === 'agents' && <Agents />}

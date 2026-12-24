@@ -105,8 +105,14 @@
 
 /* ── the gallery ── */
 
+/* The page has one left edge: its headings, its pictures and the names of its settings (a card's
+   4 px and the 14 px of its rows). The controls end 16 px inside the card, beside a heading too. */
 .yl-set__content:has(.yl-themes) > .yl-set__heading {
-  padding: 0;
+  padding: 0 16px 0 18px;
+}
+
+.yl-themes__card {
+  padding: 18px;
 }
 
 .yl-themes__do {
@@ -124,13 +130,12 @@
 
 .yl-themes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   gap: 20px 16px;
-  margin-top: 12px;
 }
 
 .yl-themes__title {
-  margin: 14px 0 -2px;
+  margin: 0 0 12px;
   color: var(--nd-text);
   font: 500 13px / 18px var(--font-ui);
 }
@@ -206,7 +211,7 @@
 
 .yl-theme[data-on] .yl-theme__frame {
   box-shadow:
-    0 0 0 3px var(--nd-main-bg),
+    0 0 0 3px var(--yl-paper),
     0 0 0 5px var(--th-action, var(--nd-text));
 }
 
@@ -216,7 +221,7 @@
 
 .yl-theme__tile:focus-visible .yl-theme__frame {
   box-shadow:
-    0 0 0 3px var(--nd-main-bg),
+    0 0 0 3px var(--yl-paper),
     0 0 0 5px var(--nd-text);
 }
 
@@ -412,19 +417,6 @@
 }
 
 /* Over the page it turns, in the middle of the strip above the first band. */
-.yl-sample__turn {
-  position: absolute;
-  top: 9px;
-  left: 50%;
-  z-index: 4;
-  padding: 3px;
-  border-radius: calc(12px * var(--th-round, 1));
-  corner-shape: squircle;
-  background: var(--yl-paper);
-  box-shadow: var(--yl-card-float);
-  translate: -50% 0;
-}
-
 /* ── the editor, beside the app ──
    The room it takes at the window's right edge is `--yl-side` (panel.css). */
 .yl-tune {
@@ -469,49 +461,53 @@
   padding: 12px 10px 8px 16px;
 }
 
+/* What of the app is beside it: always in sight, whatever is scrolled to under it. */
+.yl-tune__scene {
+  flex: none;
+  padding: 4px 16px 10px;
+}
+
 .yl-tune__name {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 4px;
   min-width: 0;
-  margin-left: -8px;
-  padding: 3px 8px;
-  border-radius: calc(8px * var(--th-round, 1));
+  height: 30px;
+  margin-right: 6px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  color: var(--nd-text-3);
+  background: rgb(var(--yl-fg) / 5%);
+  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 9%);
   cursor: text;
-  transition: background-color var(--dur-hover) ease;
+  transition: box-shadow var(--dur-hover) ease;
 }
 
 .yl-tune__name input {
-  flex: 0 1 auto;
-  min-width: 40px;
+  flex: 1;
+  min-width: 0;
   padding: 0;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--nd-text);
-  font: 600 15px / 20px var(--font-ui);
-  letter-spacing: -0.005em;
+  font: 500 14px / 20px var(--font-ui);
   text-overflow: ellipsis;
   user-select: text;
-  field-sizing: content;
 }
 
-.yl-tune__name .nd-icon {
-  flex: none;
+.yl-tune__name:hover {
+  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 18%);
 }
 
-.yl-tune__name:hover,
 .yl-tune__name:focus-within {
-  background: rgb(var(--yl-fg) / 6%);
+  box-shadow: inset 0 0 0 1.5px var(--th-action, var(--nd-text));
 }
 
 /* Whether it is kept: always there, so nothing moves when that changes. */
 .yl-tune__state {
   flex: none;
-  margin: -6px 0 8px 16px;
+  margin: -2px 0 8px 16px;
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
 }
@@ -571,42 +567,35 @@
   scrollbar-width: thin;
 }
 
-.yl-tune__body > .yl-seg {
-  flex: none;
-}
-
 /* In the dark the page's own colour sinks into the track; the chosen one is the lighter of the two. */
 :root[data-theme='dark']
-  :is(
-    .yl-tune__body,
-    .yl-tune__row,
-    .yl-sample__turn,
-    .yl-bg__row,
-    .yl-set__heading,
-    .yl-themes__do
-  )
+  :is(.yl-tune__scene, .yl-tune__row, .yl-bg__row, .yl-set__heading, .yl-themes__do)
   > .yl-seg {
   background: rgb(var(--yl-fg) / 5%);
 }
 
 :root[data-theme='dark']
-  :is(
-    .yl-tune__body,
-    .yl-tune__row,
-    .yl-sample__turn,
-    .yl-bg__row,
-    .yl-set__heading,
-    .yl-themes__do
-  )
+  :is(.yl-tune__scene, .yl-tune__row, .yl-bg__row, .yl-set__heading, .yl-themes__do)
   > .yl-seg
   > .yl-seg__pill {
   background: rgb(var(--yl-fg) / 12%);
   box-shadow: none;
 }
 
-.yl-tune__body > .yl-seg > .yl-seg__tab {
+:is(.yl-tune__scene, .yl-tune__row) > .yl-seg > .yl-seg__tab {
   flex: 1;
   justify-content: center;
+  padding: 0 6px;
+}
+
+/* What is set stands in one column: a slider with its value, a font, a choice of two. */
+.yl-tune__row > .yl-seg {
+  flex: none;
+  width: 160px;
+}
+
+.yl-tune__row > .yl-seg > .yl-seg__tab {
+  height: 24px;
 }
 
 .yl-tune__group {
@@ -651,7 +640,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  width: 148px;
+  width: 160px;
   height: 28px;
   padding: 0 8px 0 10px;
   border-radius: var(--yl-r-control);
@@ -949,8 +938,25 @@
   overflow: hidden;
   border-radius: calc(9px * var(--th-round, 1));
   corner-shape: squircle;
-  outline: 0.5px solid rgb(var(--yl-fg) / 12%);
-  outline-offset: -0.5px;
+}
+
+/* Its edge, over the picture: some are as dark as the panel they are on. */
+.yl-walls__frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  corner-shape: inherit;
+  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 20%);
+}
+
+/* Lines that are quiet behind a page are drawn stronger where they are to be told apart. */
+.yl-walls__frame[data-faint] canvas {
+  filter: contrast(1.5);
+}
+
+:root[data-theme='dark'] .yl-walls__frame[data-faint] canvas {
+  filter: brightness(1.9);
 }
 
 .yl-walls__one[aria-pressed='true'] .yl-walls__frame {

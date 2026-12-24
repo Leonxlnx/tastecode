@@ -45,15 +45,31 @@ const head = () => host.querySelector<HTMLButtonElement>('.yl-work__head')!
 const body = () => host.querySelector('.yl-work__body')
 
 describe("a finished turn's work", () => {
-  it('says in how many steps it was done', () => {
+  it('says what was done in it', () => {
     act(() =>
       root.render(
-        <Work id="work:turn0" end={end} steps={12} gather={false}>
+        <Work id="work:turn0" end={end} did="Read 3 files, edited 1" gather={false}>
           {null}
         </Work>,
       ),
     )
-    expect(head().textContent).toBe('Worked for 44s · 12 steps · 4.3k tokens')
+    expect(head().textContent).toBe('Worked for 44s · Read 3 files, edited 1')
+    // Its tokens are a detail for who looks for them.
+    expect(head().querySelector('[title]')!.getAttribute('title')).toBe('4.3k tokens')
+  })
+
+  it.each([
+    ['stopped', 'Stopped early after 44s'],
+    ['failed', 'Failed after 44s'],
+  ] as const)('says how a turn that did not finish ended: %s', (state, words) => {
+    act(() =>
+      root.render(
+        <Work id={`work:${state}`} end={{ ...end, state }} gather={false}>
+          {null}
+        </Work>,
+      ),
+    )
+    expect(head().textContent).toBe(words)
   })
 
   it('reads as one folded line that opens to its steps and texts', () => {
@@ -64,7 +80,7 @@ describe("a finished turn's work", () => {
         </Work>,
       ),
     )
-    expect(head().textContent).toBe('Worked for 44s · 4.3k tokens')
+    expect(head().textContent).toBe('Worked for 44s')
     expect(head().getAttribute('aria-expanded')).toBe('false')
     // Folded, nothing inside is drawn.
     expect(body()).toBeNull()

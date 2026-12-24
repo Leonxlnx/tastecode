@@ -1,4 +1,6 @@
 /** What New chat's two looks share of a chat: its state, what it said, its name for a screen reader. */
+import { useAgents } from '../../agents'
+import { knownAs } from '../../engine/agents/known-as'
 import { FailedIcon, WaitingIcon } from '../../icons'
 import type { HomeEntry } from './data'
 import type { HomeChat, Reason } from './order'
@@ -118,6 +120,25 @@ export function Facts({ entry }: { entry: HomeEntry }) {
     <>
       {folder && <span className="f-home__folder">{folder}</span>}
       <span className="f-home__age">{entry.age}</span>
+    </>
+  )
+}
+
+/** Who asks: the agent by its own name (AgentChip.tsx has the same). */
+function Agent({ id }: { id: string }) {
+  const { agents } = useAgents()
+  return <span>{agents.find((one) => one.id === id)?.name ?? knownAs(id).name}</span>
+}
+
+/** The line under the name of a chat that waits: its state, and who asks, where and since when. */
+export function AskLine({ entry }: { entry: Extract<HomeEntry, { kind: 'chat' }> }) {
+  const { agent, folder } = entry.chat
+  return (
+    <>
+      <Mark reason={entry.reason} />
+      {agent && <Agent id={agent} />}
+      {folder && <span className="f-home__folder">{folder}</span>}
+      <span>{entry.age}</span>
     </>
   )
 }

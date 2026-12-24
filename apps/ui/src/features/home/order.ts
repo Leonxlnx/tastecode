@@ -45,6 +45,10 @@ export const wantsYou = (reason: Reason) =>
 export const isAway = (chat: HomeChat, folder: string | null, now: number) =>
   folder !== null && chat.project !== folder && reasonOf(chat, now) === 'latest'
 
+/** Whether a chat only is there, from another day. */
+export const isOld = (chat: HomeChat, now: number) =>
+  now - chat.updated >= DAY && reasonOf(chat, now) === 'latest'
+
 export function homeOrder(
   chats: readonly HomeChat[],
   { folder, now, most }: { folder: string | null; now: number; most: number },

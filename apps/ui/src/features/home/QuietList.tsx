@@ -6,7 +6,7 @@ import type { HomeEntry } from './data'
 import { Facts, hasCode, lineOf, Mark, markWidth, nameOf, Said, SLACK, type Room } from './entry'
 import { onListKey } from './keys'
 import {
-  bandPath,
+  arcPath,
   linesIn,
   QUIET_GAP,
   QUIET_LINE,
@@ -15,7 +15,8 @@ import {
   type QuietLayout,
 } from './layout'
 import { Light } from './Light'
-import { bandSteps, spreadOf, type HomeColours } from './palette'
+import { bandSteps, css, spreadOf, type HomeColours } from './palette'
+import { pointAt } from './point'
 import { Rename } from './Rename'
 import { cutTo, measureTitle, titleCut } from './words'
 
@@ -37,9 +38,11 @@ const INSET = 2
 const PEAKS = [7.6, 8.3, 8, 7.8, 7.5, 7.2, 7] as const
 const HOT = 5
 
-/** One thin arc of light for each row, from where the row ends around the chat box. */
+/** One thin arc of light for each row: a line from where the row ends, on the line its words stand
+    on, that opens to the row's own height as it turns. */
 function Arcs({
   layout,
+  lines,
   foot,
   colours: five,
   cell,
@@ -48,6 +51,8 @@ function Arcs({
   hot,
 }: {
   layout: QuietLayout
+  /** Where each row's words stand, from the page's top. */
+  lines: readonly number[]
   foot: number
   colours: HomeColours
   cell: number
@@ -57,32 +62,45 @@ function Arcs({
   hot: number | null
 }) {
   const colours = spreadOf(five, layout.bands.length)
+  const { cx, cy, gap, box } = layout
   return (
     <div className="f-home__sky" aria-hidden>
-      {layout.bands.map((band) => (
-        <div
-          key={band.index}
-          className="f-home__shape"
-          style={{ clipPath: `path("${bandPath(layout, band, foot)}")` }}
-        >
-          <Light
-            band={{
-              inner: band.inner,
-              outer: band.outer,
-              peak: PEAKS[band.index]! + (hot === band.index ? HOT : 0),
-              steps: bandSteps(colours, band.index, 'bare'),
-              below: foot - layout.cy,
-              cell,
+      {layout.bands.map((band) => {
+        const line = cy - lines[band.index]!
+        const peak = PEAKS[band.index]! + (hot === band.index ? HOT : 0)
+        const steps = bandSteps(colours, band.index, 'bare')
+        return (
+          <div
+            key={band.index}
+            className="f-home__shape"
+            style={{
+              clipPath: `path("${arcPath(layout, band, line, gap + box, foot)}")`,
+              background: `linear-gradient(90deg, ${css(steps[Math.round(peak)]!)} ${cx}px, transparent ${cx}px)`,
             }}
-            layout={layout}
-            idle={idle}
-            sliding={sliding}
-          />
-        </div>
-      ))}
+          >
+            <Light
+              band={{
+                inner: band.inner,
+                outer: band.outer,
+                peak,
+                steps,
+                below: foot - cy,
+                cell,
+                line,
+              }}
+              layout={layout}
+              idle={idle}
+              sliding={sliding}
+            />
+          </div>
+        )
+      })}
     </div>
   )
 }
+
+/** Where letters of this size stand in a line of `high`, from its top. */
+const standsAt = (high: number, size: number) => Math.round(high / 2 + size * 0.35)
 
 /**
  * Quiet: the same chats as a list over the chat box and as wide as it, the one that matters most
@@ -157,6 +175,14 @@ export function Quiet({
         : title
     return { size, lines, shown }
   }
+  /** The line the words of a row stand on, where its arc begins. */
+  const lines = bands.map((band, i) => {
+    const chat = i ? undefined : entries?.[0]
+    if (!chat) return band.top + standsAt(band.height, name)
+    const { size, lines: many } = firstName(chat.title)
+    const block = many * size * QUIET_LINE + QUIET_GAP + QUIET_SMALL * name
+    return band.top + (band.height - block) / 2 + standsAt(size * QUIET_LINE, size)
+  })
   return (
     <div
       className="f-home__stage"
@@ -171,6 +197,7 @@ export function Quiet({
       {arcs && (
         <Arcs
           layout={layout}
+          lines={lines}
           foot={foot}
           colours={colours}
           cell={cell}
@@ -193,7 +220,10 @@ export function Quiet({
             } as CSSProperties
           }
           onKeyDown={onListKey}
-          onPointerLeave={() => setHot(null)}
+          onPointerLeave={() => {
+            setHot(null)
+            pointAt(undefined)
+          }}
           onBlur={() => setHot(null)}
         >
           {entries.slice(0, bands.length).map((entry, i) => {
@@ -224,7 +254,10 @@ export function Quiet({
               <li
                 key={entry.id}
                 style={{ height: bands[i]!.height }}
-                onPointerEnter={() => setHot(i)}
+                onPointerEnter={() => {
+                  setHot(i)
+                  pointAt(chat?.id)
+                }}
                 onFocus={() => setHot(i)}
               >
                 <button

@@ -89,7 +89,7 @@ export const ChatRail = memo(function ChatRail({
             top: `calc(50% + ${at - (marks.length - 1) / 2} * min(${STEP}px, ${100 / marks.length}%))`,
           }}
           aria-label={mark.words || 'Your message'}
-          title={mark.words || undefined}
+          data-words={mark.words || undefined}
           tabIndex={-1}
           onClick={() => onPick.current(mark.id)}
         />
