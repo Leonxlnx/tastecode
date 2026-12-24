@@ -38,9 +38,8 @@ const ink = {
   measureText(text: string) {
     const size = Number(/([\d.]+)px/.exec(this.font)![1])
     const space = parseFloat(this.letterSpacing)
-    const signs = [
-      ...new Intl.Segmenter().segment(space ? text : text.replaceAll('ffl', 'f')),
-    ].length
+    const signs = [...new Intl.Segmenter().segment(space ? text : text.replaceAll('ffl', 'f'))]
+      .length
     return { width: signs * (letter * size + space), actualBoundingBoxLeft: 0 }
   },
 }
@@ -66,7 +65,11 @@ it('measures the titles again when their font comes after they were drawn', asyn
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   const fonts = Object.assign(new EventTarget(), { load: () => new Promise(() => {}) })
   Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
-  for (const [name, value] of Object.entries({ clientWidth: 1032, clientHeight: 748, offsetHeight: 40 }))
+  for (const [name, value] of Object.entries({
+    clientWidth: 1032,
+    clientHeight: 748,
+    offsetHeight: 40,
+  }))
     Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value })
   Element.prototype.animate = () =>
     ({ finished: Promise.resolve(), playState: 'finished' }) as unknown as Animation

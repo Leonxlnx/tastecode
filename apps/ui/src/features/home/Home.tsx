@@ -455,14 +455,7 @@ export function Home({
           <Quiet {...same} layout={calm} family={letters} arcs={behind === 'bands'} />
         )}
         {place && painted && layout && (
-          <Bands
-            {...same}
-            layout={layout}
-            open={open}
-            family={letters}
-            still={!on}
-            live={live}
-          />
+          <Bands {...same} layout={layout} open={open} family={letters} still={!on} live={live} />
         )}
       </section>
     </>
