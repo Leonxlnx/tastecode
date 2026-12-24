@@ -50,7 +50,7 @@ import {
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
-import { useHeldSend } from './features/composer/held'
+import { useFilesFirst, useHeldSend } from './features/composer/held'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
@@ -92,6 +92,7 @@ import {
   CANT_FORK,
   composerNote,
   effortNote,
+  FILES_LOADING,
   goneFolderNote,
   leftOutNote,
   modelNote,
@@ -535,6 +536,9 @@ export function Composer({
     form,
     failed: serverFailed,
   })
+  const waitsForFiles = useFilesFirst((late) =>
+    setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
+  )
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
     field,
@@ -1020,6 +1024,12 @@ export function Composer({
     // Read from the box itself: what a menu just put in there isn't drawn yet.
     const now = partsOf(box)
     const something = saysSomething(now)
+    // The files of a kept draft may still be on their way into the box: they go with it.
+    const again = () => {
+      steering.current = steer
+      form.current?.requestSubmit()
+    }
+    if (something && waitsForFiles(box, again)) return
     // One of Yolren's own commands: done here, and the box cleared.
     const words = now.every((part) => !('attachment' in part))
       ? now.map((part) => ('text' in part ? part.text : '')).join('')

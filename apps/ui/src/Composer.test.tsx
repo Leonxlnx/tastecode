@@ -43,9 +43,14 @@ vi.mock('./features/parallel/parallel', async (original) => ({
 }))
 /** What is kept on the disk beside the window's storage: happy-dom has none. */
 const onShelf = vi.hoisted(() => new Map<string, unknown>())
+/** The disk takes its time over it until this is called. */
+const disk = vi.hoisted(() => ({ ready: undefined as Promise<void> | undefined }))
 vi.mock('./features/drafts/shelf', () => ({
   shelf: () => ({
-    get: async (key: string) => onShelf.get(key),
+    get: async (key: string) => {
+      await disk.ready
+      return onShelf.get(key)
+    },
     put: async (key: string, value: unknown) => !!onShelf.set(key, value),
     drop: async (key: string) => void onShelf.delete(key),
     keys: async () => [...onShelf.keys()],
@@ -57,6 +62,7 @@ vi.mock('./Tip', () => ({ Tip: () => null }))
 const { Composer } = await import('./Composer')
 const { handedBack, takeBack } = await import('./features/answers/drafts')
 const { boxes, keptDraft } = await import('./features/drafts/kept')
+const { FILES_WAIT_MS } = await import('./features/composer/held')
 
 const agent = {
   id: 'claude',
@@ -111,6 +117,8 @@ beforeEach(() => {
   runs.on = false
   runs.starts = true
   localStorage.clear()
+  onShelf.clear()
+  disk.ready = undefined
   // New chat's box keeps nothing from the test before.
   takeBack(null)
   boxes.clear()
@@ -572,6 +580,82 @@ describe('a picture in a message that isn’t sent', () => {
     ])
     expect(onShelf.size).toBe(0)
   })
+
+  describe('sent before the disk has given it back', () => {
+    /** The app started again, with `words` and a picture after them in the box. */
+    async function restart(words: string) {
+      await draw()
+      await type(words)
+      await paste([png('sketch.png')])
+      await act(async () => root.unmount())
+      boxes.clear()
+      root = createRoot(shell)
+      let give = () => {}
+      disk.ready = new Promise((ready) => (give = ready))
+      await draw()
+      expect(chips()).toHaveLength(0)
+      return async () => {
+        give()
+        await wait(20)
+      }
+    }
+    const sketch = { image: { name: 'sketch.png' } }
+
+    it.each([
+      ['beside the words', 'make it like this'],
+      ['on a line of its own', 'make it like this\n'],
+    ])('goes with it, %s', async (_where, words) => {
+      const give = await restart(words)
+      await press('Enter')
+      await press('Enter')
+      expect(messages()).toEqual([])
+      expect(field.textContent).toContain('make it like this')
+      await give()
+      expect(messages()).toHaveLength(1)
+      expect(messages()[0]!.parts).toMatchObject([{}, sketch, {}])
+      expect(chips()).toHaveLength(0)
+      expect(field.textContent).toBe('')
+    })
+
+    it('stays when its words are changed first, until it is sent again', async () => {
+      const give = await restart('make it like this')
+      await press('Enter')
+      field.append(' but blue')
+      await act(async () => field.dispatchEvent(new InputEvent('input', { bubbles: true })))
+      await give()
+      expect(messages()).toEqual([])
+      expect(chips()).toHaveLength(1)
+      await press('Enter')
+      await wait(20)
+      expect(messages()[0]!.parts).toContainEqual(expect.objectContaining(sketch))
+    })
+
+    it('says so when it takes too long, and then goes without it', async () => {
+      const give = await restart('make it like this')
+      const enter = () =>
+        act(async () =>
+          field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+        )
+      vi.useFakeTimers()
+      try {
+        await enter()
+        await act(() => vi.advanceTimersByTimeAsync(FILES_WAIT_MS - 1))
+        expect(note()).toBe('')
+        await act(() => vi.advanceTimersByTimeAsync(1))
+        expect(note()).toContain('still loading')
+      } finally {
+        vi.useRealTimers()
+      }
+      await press('Enter')
+      expect(said()).toEqual(['make it like this '])
+      expect(note()).toBe('')
+      // It is in the box when it comes, not gone.
+      await give()
+      expect(chips()).toHaveLength(1)
+      expect(messages()).toHaveLength(1)
+    })
+  })
+
 })
 
 describe('a file dropped on a chip', () => {
