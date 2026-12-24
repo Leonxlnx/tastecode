@@ -255,6 +255,37 @@ export function closeTab(pages: Pages, id: string): Pages {
   return { tabs, on, left }
 }
 
+/** A tab the user closed, as it was: what it held and where it stood. */
+export type ClosedTab = Omit<PageTab, 'id'> & { at: number }
+
+/** How many closed tabs are kept to reopen (for this run of the app only). */
+export const CLOSED_KEPT = 20
+
+/** The closed tabs with one more on top; a New chat or Settings tab is not kept (nothing to get back). */
+export function rememberClosed(closed: ClosedTab[], pages: Pages, id: string): ClosedTab[] {
+  const at = pages.tabs.findIndex((tab) => tab.id === id)
+  const tab = pages.tabs[at]
+  if (!tab || tab.page === 'new-chat' || tab.page === 'settings') return closed
+  const { id: _id, ...kept } = tab
+  return [...closed, { ...kept, at }].slice(-CLOSED_KEPT)
+}
+
+/** The last closed tab back at its place (or the end) and up; null when none is kept. */
+export function reopenTab(
+  pages: Pages,
+  closed: ClosedTab[],
+): { pages: Pages; closed: ClosedTab[] } | null {
+  const last = closed.at(-1)
+  if (!last) return null
+  const { at, ...kept } = last
+  const tab: PageTab = { ...kept, id: newId(pages.tabs) }
+  const place = Math.min(at, pages.tabs.length)
+  return {
+    pages: { tabs: [...pages.tabs.slice(0, place), tab, ...pages.tabs.slice(place)], on: tab.id },
+    closed: closed.slice(0, -1),
+  }
+}
+
 export function withoutChats(pages: Pages, gone: (chat: string) => boolean): Pages {
   let next = pages
   for (const tab of pages.tabs) {

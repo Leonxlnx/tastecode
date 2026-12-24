@@ -92,6 +92,9 @@ import {
   openTab,
   pageOn,
   PageTabs,
+  rememberClosed,
+  reopenTab,
+  type ClosedTab,
   savePages,
   SHUT,
   turnTo,
@@ -566,9 +569,20 @@ export function NewDesign() {
   }
   const focusAddress = () => focusShown(shownAddress)
 
+  // The tabs the user closed in this run, to reopen (palette: Reopen closed tab).
+  const closed = useRef<ClosedTab[]>([])
+  const reopen = () => {
+    const back = reopenTab(pages, closed.current)
+    if (!back) return
+    closed.current = back.closed
+    if (panel.open && panel.wide) setWide(false)
+    setPages(back.pages)
+  }
+
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
     if (!tab) return
+    closed.current = rememberClosed(closed.current, pages, id)
     let next = closeTab(pages, id)
     if (tab.page === 'settings' && id === pages.on) {
       // Settings closing (Escape, Done, its tab, the key) leaves the focus on what opened it,
@@ -876,6 +890,12 @@ export function NewDesign() {
         keys: INDEX_KEYS,
         icon: <YouIcon />,
         run: () => openIndex(here.id),
+      },
+      closed.current.length > 0 && {
+        id: 'reopen-tab',
+        label: 'Reopen closed tab',
+        icon: <NewTabIcon />,
+        run: reopen,
       },
       working && {
         id: 'stop',
