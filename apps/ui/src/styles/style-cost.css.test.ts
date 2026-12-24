@@ -27,7 +27,8 @@ describe('what a chat’s rows cost to style', () => {
       ).toEqual([])
   })
 
-  // On the column it is worked out once, and what is inside takes it over.
+  // On the column it is worked out once, and what is inside takes it over. A theme's sheet has its
+  // own on the root (packages/themes/src/css.test.ts).
   it('has the ink of a selection on the column, not on every element', () => {
     expect(sheets.get('chat.css')!.match(/\S*[ ]?::selection/g)).toEqual([
       '.yl-thread__col::selection',

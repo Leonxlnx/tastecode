@@ -621,7 +621,7 @@ button.f-home__act[data-fill]:hover {
 }
 
 .f-home__rename::selection {
-  background: rgb(var(--f-ink) / 30%);
+  background: var(--th-selection, rgb(var(--f-ink) / 30%));
 }
 
 .f-home__keys {
