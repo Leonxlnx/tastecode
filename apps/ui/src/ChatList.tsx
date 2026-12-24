@@ -268,7 +268,7 @@ export function ChatList({
     view,
     now,
     hold,
-    projectsOf(chats, EXAMPLES, places, projectOrder),
+    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort),
     order,
   )
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
@@ -385,9 +385,17 @@ export function ChatList({
     setView({ ...view, organize: next })
   }
 
+  /** Picking a sort applies it to everything, also where you had moved chats or projects. */
   const resort = (sort: Sort) => {
-    if (sort === view.sort) return
+    const moved = projectOrder.length > 0 || Object.keys(order).length > 0
+    if (sort === view.sort && !moved) return
     moving()
+    if (moved) {
+      setProjectOrder([])
+      saveProjectOrder([])
+      setOrderState({})
+      saveChatOrder({})
+    }
     setView({ ...view, sort })
   }
 

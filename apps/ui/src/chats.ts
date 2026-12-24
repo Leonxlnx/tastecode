@@ -101,16 +101,17 @@ export function pinsOf(kept: string[], chats: Chat[]): string[] {
   return more.length ? [...own, ...more] : own
 }
 
-/** The projects the chats are in: a folder for each place the host's chats run, by name
-    (so they don't swap places as chats move), No folder for those that have none, then
+/** The projects the chats are in: a folder for each place the host's chats run, the one with
+    the newest chat by the `sort` first, No folder for those that have none, then
     the examples' projects. With the server's projects (`places`), those too (with no
-    chats as well), by their names there, the pinned ones first. Once you've moved one,
+    chats as well, at the end by name), the pinned ones first. Once you've moved one,
     each group keeps your `order` (features/sidebar/order). */
 export function projectsOf(
   chats: Chat[],
   examples: boolean,
   places?: Place[] | null,
   order: readonly string[] = [],
+  sort: Sort = 'updated',
 ): Project[] {
   const folders = new Map<string, Project>()
   for (const place of places ?? [])
@@ -137,7 +138,13 @@ export function projectsOf(
   }
   const none = folders.delete(NO_FOLDER.id)
   const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
-  const named = [...folders.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const newest = new Map<string, number>()
+  for (const chat of chats)
+    if (!chat.archived)
+      newest.set(chat.project, Math.max(newest.get(chat.project) ?? 0, timeOf(chat, sort)))
+  const named = [...folders.values()].sort(
+    (a, b) => (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0) || a.name.localeCompare(b.name),
+  )
   return [
     ...applyProjectOrder(
       named.filter((project) => pinned.has(project.id)),
@@ -346,8 +353,8 @@ function dayOf(time: number, now: number): (typeof DAYS)[number] {
 
 /**
  * The list as it's drawn: the pinned chats (in your order, whatever the organizing), then
- * the rest in sections, newest first by the sort, then the archived ones. Projects keep
- * their own order (the project menu's), so they don't swap places as chats move. In the
+ * the rest in sections, newest first by the sort, then the archived ones. Projects come in
+ * the order `projectsOf` gives them. In the
  * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order).
  */
 export function organize(
