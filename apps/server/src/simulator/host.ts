@@ -39,6 +39,7 @@ import {
   sanitizeAvdName,
   uninstallAndroidSystemImage,
 } from './android-sdk.js'
+import { withHiddenConsoles } from './hidden-console.js'
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from './tool-versions.js'
 import {
   agentDeviceStateDir,
@@ -1406,7 +1407,7 @@ export class LocalSimulatorHost {
           .join(' ')
       }
     }
-    return env
+    return withHiddenConsoles(env)
   }
 
   async #helperPaths(hubTool: SimulatorToolPaths): Promise<HostHelpers> {
@@ -1583,7 +1584,7 @@ export class LocalSimulatorHost {
     }
 
     const [sdk, java] = await Promise.all([inspectAndroidSdk(nodeEnv), resolveJavaHome(nodeEnv)])
-    const daemonEnv: NodeJS.ProcessEnv = {
+    const daemonEnv = withHiddenConsoles({
       ...hostEnvWithAndroidSdk(nodeEnv, sdk.root, java.javaHome),
       AGENT_DEVICE_STATE_DIR: stateDir,
       AGENT_DEVICE_DAEMON_SERVER_MODE: 'http',
@@ -1591,7 +1592,7 @@ export class LocalSimulatorHost {
       AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1',
       FORCE_COLOR: '0',
       NO_COLOR: '1',
-    }
+    })
     const result = await runHostCommand(nodeExecutable, [entryPath, 'devices', '--json'], {
       env: daemonEnv,
       timeoutMs: DAEMON_READY_TIMEOUT_MS,

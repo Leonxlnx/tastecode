@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -201,8 +210,14 @@ require('node:child_process').spawn(command[0], command.slice(1), { detached, st
       writeFileSync(
         path.join(folder, 'app.mjs'),
         `import { spawn } from 'node:child_process'
+import { appendFileSync } from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
-registerHooks({ resolve: (name, context, next) => next(name.replace(/^(\\.\\/.*)\\.js$/, '$1.ts'), context) })
+const note = (line) => appendFileSync(${JSON.stringify(path.join(folder, 'app.log'))}, line + '\\n')
+process.on('uncaughtExceptionMonitor', (error) => note(String(error?.stack)))
+const typescript = (name) => name.replace(/^(\\.\\/.*)\\.js$/, '$1.ts')
+registerHooks({
+  resolve: (name, context, next) => next(context.parentURL?.endsWith('.ts') ? typescript(name) : name, context),
+})
 const { spawnCli } = await import(${source('cli.ts')})
 const { spawnOwned } = await import(${source('kill.ts')})
 const agent = ${JSON.stringify(path.join(folder, 'agent.cjs'))}
@@ -214,6 +229,20 @@ const starts = {
   detached: () => spawn(process.execPath, [agent], { detached: true, windowsHide: true, stdio: 'ignore' }).once('exit', done),
   terminal: () => createRequire(${JSON.stringify(path.join(root, 'apps/server/package.json'))})('node-pty')
     .spawn(command[0], command.slice(1), { cols: 80, rows: 24 }).onExit(({ exitCode }) => done(exitCode)),
+  simulators: async () => {
+    const { LocalSimulatorHost } = await import(${JSON.stringify(
+      pathToFileURL(path.join(root, 'apps/server/dist/simulator/host.js')).href,
+    )})
+    const host = new LocalSimulatorHost(${JSON.stringify(path.join(folder, 'simulators'))}, note)
+    const { agentDevice, run } = await host.ensureAgentReady()
+    // The Devices panel, then an agent. The stand-in ends without coming online, so both fail.
+    await host.bootDevice({ id: 'Phone', name: 'Phone', platform: 'android' }).catch((error) => note(error.message))
+    const boot = [agentDevice.entryPath, 'boot', '--platform', 'android', '--device', 'Phone', '--headless']
+    const daemon = ['--daemon-base-url', agentDevice.baseUrl, '--daemon-auth-token', agentDevice.token]
+    note(JSON.stringify(await run(process.execPath, [...boot, ...daemon], { timeoutMs: 30_000 })))
+    await host.stop()
+    done(0)
+  },
 }
 starts[process.argv[2]]()
 `,
@@ -222,21 +251,15 @@ starts[process.argv[2]]()
 
     afterAll(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10 }))
 
-    /** The windows seen while the app ran one agent, and what console the last program had. */
-    function run(
-      start: 'shim' | 'program' | 'detached' | 'terminal',
-      launcher: boolean,
-      detached = false,
-    ) {
-      const file = path.join(folder, `program-${++last}.txt`)
-      const report = path.join(folder, `windows-${last}.txt`)
-      const program = [probe, 'hold', '2000', file]
+    /** The windows seen while the app ran one of its starts. */
+    function windowsOf(start: string, limit: number, env: NodeJS.ProcessEnv): number {
+      const report = path.join(folder, `windows-${++last}.txt`)
       const result = spawnSync(
         probe,
         [
           'desktop',
           report,
-          '45000',
+          String(limit),
           process.execPath,
           '--experimental-strip-types',
           '--no-warnings',
@@ -246,21 +269,26 @@ starts[process.argv[2]]()
         {
           encoding: 'utf8',
           windowsHide: true,
-          env: {
-            ...process.env,
-            STAND_IN: JSON.stringify({
-              detached,
-              command: launcher ? [probe, 'launch', ...program] : program,
-            }),
-          },
+          env: { STAND_IN: '{}', ...process.env, ...env },
         },
       )
-      expect(result.status, result.stderr).toBe(0)
-      log = `Left on the desktop:\n${result.stdout}`
-      return {
-        windows: readFileSync(report, 'utf8').split('\n').filter(Boolean).length,
-        program: readFileSync(file, 'utf8'),
-      }
+      const appLog = path.join(folder, 'app.log')
+      log = `Left on the desktop:\n${result.stdout}${existsSync(appLog) ? readFileSync(appLog, 'utf8') : ''}`
+      expect(result.status, `${result.stderr}${log}`).toBe(0)
+      return readFileSync(report, 'utf8').split('\n').filter(Boolean).length
+    }
+
+    /** One agent behind the app: the windows, and what console the last program had. */
+    function run(
+      start: 'shim' | 'program' | 'detached' | 'terminal',
+      launcher: boolean,
+      detached = false,
+    ) {
+      const file = path.join(folder, `program-${last + 1}.txt`)
+      const program = [probe, 'hold', '2000', file]
+      const command = launcher ? [probe, 'launch', ...program] : program
+      const windows = windowsOf(start, 45_000, { STAND_IN: JSON.stringify({ detached, command }) })
+      return { windows, program: readFileSync(file, 'utf8') }
     }
 
     const hidden = { windows: 0, program: 'a console without a window' }
@@ -276,6 +304,31 @@ starts[process.argv[2]]()
     it('opens one when its agent has no console, so an agent is never started detached', () => {
       expect(run('detached', false), log).toEqual({ windows: 1, program: 'a console in a window' })
     }, 60_000)
+
+    it('opens none behind an Android emulator that the simulator tools start', () => {
+      const sdk = path.join(folder, 'sdk')
+      const emulator = path.join(sdk, 'emulator')
+      const commands = path.join(sdk, 'cmdline-tools', 'latest', 'bin')
+      for (const directory of [emulator, path.join(sdk, 'platform-tools'), commands])
+        mkdirSync(directory, { recursive: true })
+      for (const name of ['emulator/emulator.exe', 'emulator/qemu.exe', 'platform-tools/adb.exe'])
+        copyFileSync(probe, path.join(sdk, name))
+      writeFileSync(
+        path.join(commands, 'avdmanager.bat'),
+        '@echo Available Android Virtual Devices:\r\n',
+      )
+      // The real tools, installed from npm as the app does it.
+      const windows = windowsOf('simulators', 400_000, {
+        ANDROID_HOME: sdk,
+        ANDROID_SDK_ROOT: sdk,
+      })
+      const started = readdirSync(emulator).filter((name) => name.startsWith('started-'))
+      const consoles = started.map((name) => readFileSync(path.join(emulator, name), 'utf8'))
+      expect({ windows, consoles }, log).toEqual({
+        windows: 0,
+        consoles: [hidden.program, hidden.program],
+      })
+    }, 420_000)
 
     it('is out of reach once the agent detaches a launcher itself', () => {
       // A program detached on its own has no console and no window …

@@ -9,6 +9,8 @@
 //   desktop <report> <limit ms> <program> ...
 //                          the same for one program and everything it starts, on a hidden desktop
 //                          of its own. The program gets no console, like the packaged app.
+//
+// A copy named emulator.exe or adb.exe answers like that program of the Android SDK.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -100,6 +102,12 @@ static class ConsoleWindows
 
     static int Main(string[] args)
     {
+        string self = Process.GetCurrentProcess().MainModule.FileName;
+        switch (Path.GetFileName(self).ToLowerInvariant())
+        {
+            case "emulator.exe": return Emulator(args, Path.GetDirectoryName(self));
+            case "adb.exe": Console.WriteLine("List of devices attached"); return 0;
+        }
         switch (args.Length == 0 ? "" : args[0])
         {
             case "hold": return Hold(int.Parse(args[1]), args[2]);
@@ -134,6 +142,15 @@ static class ConsoleWindows
             real.WaitForExit();
             return real.ExitCode;
         }
+    }
+
+    /// Knows one phone. To start it, it starts the real emulator beside it, a second console program.
+    static int Emulator(string[] args, string folder)
+    {
+        if (Array.IndexOf(args, "-list-avds") >= 0) Console.WriteLine("Phone");
+        if (Array.IndexOf(args, "-avd") < 0) return 0;
+        string note = Path.Combine(folder, "started-" + Process.GetCurrentProcess().Id + ".txt");
+        return Launch(Path.Combine(folder, "qemu.exe"), CommandLine(new[] { "hold", "2000", note }, 0));
     }
 
     static int Watch(string report, string stop)
