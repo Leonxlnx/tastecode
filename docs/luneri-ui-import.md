@@ -1290,8 +1290,9 @@ place is ours (`settings/place.ts`).
   `features/tabs/closeSide.ts` (ours) keeps it and marks the root `data-tab-close="left"`;
   `main.tsx` starts it before anything is drawn. The rules are in `styles/features/tab-pages.css`
   (ours) and cover the window's tabs, the right panel's and the terminals', so `PageTabs.tsx`,
-  `RightPanel.tsx`, `panel/Terminal.tsx` and `panel.css` are unchanged. On the left the icon and
-  name move over for the cross: `DESIGN.md` rules out a cross in the icon's place.
+  `RightPanel.tsx`, `panel/Terminal.tsx` and `panel.css` are unchanged. Active and inactive page
+  tabs have the same padding. With Left selected, the icon and label move 18 px together only
+  when the close button appears on hover. Terminal tabs keep their own fixed spacing.
 
 ### Sidebar chat visibility (2026-12-13)
 

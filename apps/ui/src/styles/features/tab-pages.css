@@ -49,22 +49,6 @@ html[data-tab-close='left'] .yl-ptab:hover:not([data-narrow]) .yl-ptab__label {
   --yl-cut: 24px;
 }
 
-/* The tab that is up keeps its cross (panel.css). Its room beside the name is at the tab's start
-   here, as wide as at the end, and nothing moves over under the pointer. */
-html[data-tab-close='left'] .yl-ptab[data-on]:not([data-narrow]) .yl-ptab__main {
-  padding: 0 10px 0 27px;
-}
-
-html[data-tab-close='left']
-  .yl-ptab[data-on]:not([data-narrow])
-  :is(.yl-ptab__icon, .yl-ptab__label) {
-  translate: none;
-}
-
-html[data-tab-close='left'] .yl-ptab[data-on]:not([data-narrow]) .yl-ptab__label {
-  --yl-cut: 0px;
-}
-
 /* On the way out the cross goes first, so the icon never slides back over it. */
 html[data-tab-close='left'] .yl-ptab:not(:hover) {
   --yl-tab-back: 50ms;
