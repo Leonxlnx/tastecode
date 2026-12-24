@@ -669,6 +669,61 @@ describe('a picture in a message that isn’t sent', () => {
       expect(chips()).toHaveLength(1)
       expect(messages()).toHaveLength(1)
     })
+
+    /** Another chat is opened in its tab. */
+    const leave = () => act(async () => root.render(null))
+
+    it.each([
+      ['after', false],
+      ['before', true],
+    ])('goes once its box is drawn again, %s it has come', async (_when, first) => {
+      const give = await restart('make it like this')
+      await press('Enter')
+      await leave()
+      if (first) await give()
+      expect(messages()).toEqual([])
+      await draw()
+      if (!first) {
+        expect(messages()).toEqual([])
+        await give()
+      }
+      await wait(20)
+      expect(messages()).toHaveLength(1)
+      expect(messages()[0]!.parts).toMatchObject([{}, sketch, {}])
+      expect(field.textContent).toBe('')
+      // Once: what is written there next waits for its own Enter.
+      await type('and blue')
+      await leave()
+      await draw()
+      await wait(20)
+      expect(field.textContent).toBe('and blue')
+      expect(messages()).toHaveLength(1)
+    })
+
+    it('stays when its words were changed before its box went', async () => {
+      const give = await restart('make it like this')
+      await press('Enter')
+      field.append(' but blue')
+      await act(async () => field.dispatchEvent(new InputEvent('input', { bubbles: true })))
+      await leave()
+      await draw()
+      await give()
+      expect(messages()).toEqual([])
+      expect(chips()).toHaveLength(1)
+    })
+
+    it('stays when its chat was to be deleted meanwhile, and was not', async () => {
+      const give = await restart('make it like this')
+      const chat = `chat-${made}`
+      await press('Enter')
+      deleteChat(chat)
+      await leave()
+      await tell({ type: 'chat.deleted', chat, gone: false })
+      await draw()
+      await give()
+      expect(messages()).toEqual([])
+      expect(chips()).toHaveLength(1)
+    })
   })
 
   describe('in a chat that is deleted', () => {

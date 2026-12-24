@@ -83,6 +83,10 @@ export function takeClassicDrafts() {
     (features/answers/DraftBack.tsx). */
 export const boxes = new Map<string, { box: HTMLElement; files: Map<number, Attachment> }>()
 
+/** The words sent from a box that went before their files were in it, by the same keys: drawn
+    again as it was, it goes on with the send (features/composer/held.ts). */
+export const unfinished = new Map<string, string>()
+
 /** The chats that are deleted: what a box of theirs that still goes holds is kept no more. */
 const forgotten = new Set<string>()
 export const isForgotten = (key: string) => forgotten.has(key)
@@ -110,8 +114,9 @@ function markGoing(chat: string, going: boolean) {
     server has said (`settleDraft`), and is marked in case the app closes before. */
 export const draftGoes = (chat: string) => markGoing(chat, true)
 
-/** What came of a chat's deletion. */
+/** What came of a chat's deletion. One that was refused takes back a send that waited too. */
 export function settleDraft(chat: string, gone: boolean) {
+  unfinished.delete(chat)
   if (gone) forgetDraft(chat)
   else markGoing(chat, false)
 }
