@@ -1466,6 +1466,38 @@ After two fresh looks at the whole interface.
   `StepSays.test.tsx`, `TurnRepo.test.tsx`, `ChatView.note-room.test.tsx`, `ChatView.line.test.tsx`,
   `ModuleNav.test.tsx` and `AgentChip.test.tsx` say the new words and places.
 
+### `apps/ui/src`: hold the slider's edge for a mode (2026-12-24)
+
+- `pages/EffortPicker.tsx`: holding within 30 px of the slider's left end fills and flips the
+  mode's pill (Ultracode), and the level held before comes back; the tab names the mode meanwhile.
+  The pill itself moved out to `features/agentset/ModePill.tsx` with `styles/mode-pill.css`
+  (both ours). Why: Karol asked for a hold on the left edge that turns Ultracode on.
+- `Composer.tsx`, `models.ts`: Codex's Persistent is that same pill beside the slider, not its last
+  level (`useEffortScale` in `features/agentset/modes.tsx`, ours). Codex takes it in the level's
+  place, so while it is on the chip reads "Persistent" alone and the slider stands empty
+  (`EffortPicker.tsx`, `data-empty`); the level before it comes back when it is turned off, picking
+  a level turns it off, and carrying the top level over from another model never lands on it. Where
+  a tier of the model already has the pill (GPT-6.2 Sol's Ultrafast) it stays the last level. Why:
+  Karol asked for Persistent to be its own hold switch, never shown together with a level.
+
+### `apps/ui/src` chat reliability changes (2026-12-24)
+
+- `Composer.tsx`, `SlashMenu.tsx` and `chat/commands.ts` wait for the chat and its checkout.
+  The command list follows the selected agent and account. A sentence can end with a slash word.
+- `chat/store.ts`, `chat/again.ts`, `chat/resumeWatch.ts`, `chat/PlanCard.tsx`, `chat/ErrorActions.tsx`,
+  `panel/Commit.tsx` and `panel/Info.tsx` carry the selected settings into follow-up messages.
+  `chat/Queued.tsx`, `chat/composerNote.ts` and `chat/refill.ts` show unsent messages and retries.
+- `chat/ChatView.tsx`, `chat/FindBar.tsx`, `chat/KeepPlace.tsx`, `chat/rows.ts` and `chat/window.ts`
+  keep text matches and the reader's place when only part of the chat is on screen.
+  `chat/items.tsx` keeps approvals tied to their requests. `chat/Restore.tsx` keeps earlier Undo steps.
+- `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
+  `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
+  `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late
+  actions. `chat/escape.ts`, `ZoomPill.tsx` and `panel/Simulator.tsx` separate notices from menus.
+- `chat/Lightbox.tsx` and `chat/ReplyPicture.tsx` scope images to the message. `PullRequests.tsx`
+  distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
+  `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

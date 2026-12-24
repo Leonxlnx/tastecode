@@ -639,11 +639,15 @@
                 <span class="d"
                   >low to max, Haiku 5.5 included, Haiku 4.5 has none, Opus 4.7 defaults xhigh;
                   Ultracode is a switch inside the effort control, beside its slider (the effort
-                  chip reads "Ultracode · High" while it is on), on every model with xhigh while
-                  Claude Code reports it available: the chosen level is sent with Claude Code's
-                  ultracode setting, and turning it on or off restarts the session; a chat saved on
-                  the old Ultracode level still runs xhigh with it. Codex 0.166 or newer also offers
-                  Persistent after Ultra (unproven against the service)</span
+                  chip reads "Ultracode · High" while it is on), which holding the slider's left
+                  edge for about a second also flips, keeping the level, on every model with xhigh
+                  while Claude Code reports it available: the chosen level is sent with Claude
+                  Code's ultracode setting, and turning it on or off restarts the session; a chat
+                  saved on the old Ultracode level still runs xhigh with it. Codex 0.166 or newer
+                  also offers Persistent, the same switch and hold beside the slider: it runs in
+                  place of the level (the chip reads "Persistent" and the slider stands empty),
+                  which comes back when it is turned off, and picking a level turns it off; on a
+                  model whose tier has that switch it stays the level after Ultra</span
                 ></span
               ></label
             >
@@ -751,18 +755,19 @@
                 <span class="d"
                   >while a shell command, agent, monitor or workflow a turn started in the
                   background still runs (Claude Code's live task list, housekeeping tasks left out),
-                  the idle release and the warm-runtime limit leave its process alone; when the work
-                  ends, the turn Claude starts to report it shows once, without a prompt, and Stop
-                  ends it like any other turn. The idle window starts again when the work ends. If
-                  the process ends first, the chat’s next ordinary prompt in this server session
-                  tells the agent which tasks lost their completion reports. The note lists up to
-                  ten task names and stays out of the chat history. The shell commands and monitors
-                  still running (a local server a turn started, for instance) are listed in the
-                  right panel's Background tasks tool, one row each named by its chat's title, with
-                  Stop, which asks Claude Code to stop that task (backgroundTasks.list, .changed and
-                  .stop; helpers stay in the Helpers tool); The list is read again after a reconnect
-                  and after Stop, and a row says that its task is stopping or why it could not be
-                  stopped</span
+                  the idle release and the warm-runtime limit leave its process alone. Claude Code
+                  uses live effort changes when available and refuses a restart that would end
+                  background work. When that work ends, the turn Claude starts to report it shows
+                  once, without a prompt, and Stop ends it like any other turn. The idle window
+                  starts again when the work ends. If the process ends first, the chat’s next
+                  ordinary prompt in this server session tells the agent which tasks lost their
+                  completion reports. The note lists up to ten task names and stays out of the chat
+                  history. The shell commands and monitors still running (a local server a turn
+                  started, for instance) are listed in the right panel's Background tasks tool, one
+                  row each named by its chat's title, with Stop, which asks Claude Code to stop that
+                  task (backgroundTasks.list, .changed and .stop; helpers stay in the Helpers tool);
+                  The list is read again after a reconnect and after Stop, and a row says that its
+                  task is stopping or why it could not be stopped</span
                 ></span
               ></label
             >
@@ -1913,7 +1918,8 @@
                   and one written after it runs; a message being handed over when a Stop ends the
                   agent goes back to the queue; after a restart Continue goes before the messages
                   that wait, and changing the access mode leaves them waiting; messages go in the
-                  order Enter was pressed</span
+                  order Enter was pressed. A refused prompt waits for retry or removal. A restart
+                  returns unsent messages to their original chats for review</span
                 ></span
               ></label
             >
@@ -3045,10 +3051,10 @@
                   >in every chat with a folder, Local ones included: against the folder's last
                   commit, as Changes shows it, never outside the chat's folder. Undo reverses only
                   that hunk's lines and refuses when the file changed so it no longer applies; Put
-                  back restores the bytes exactly, until the chat's next turn, in any order, and
-                  only if the lines the undo wrote and the three lines around them still stand as it
-                  left them. Keep writes nothing: the hunk folds to its header, marked Kept, and
-                  counts toward "n of m kept". A rename or a binary file is one action; a new or
+                  back stays available when switching chats and restores the bytes until the next
+                  turn, only if the lines the undo wrote and the three lines around them still stand
+                  as it left them. Keep writes nothing: the hunk folds to its header, marked Kept,
+                  and counts toward "n of m kept". A rename or a binary file is one action; a new or
                   deleted file is one hunk. The actions wait while the agent works. Line endings
                   stay as they were under core.autocrlf; A file that is not UTF-8 gets its own bytes
                   back, or the undo refuses and writes nothing</span
@@ -3142,11 +3148,12 @@
                   its agent and the sub-agents it started reported writing: file changes and turn
                   diffs); files other chats, the user, editors or generators changed stay as they
                   are, the confirmation lists only the chat's files (with none, it says "None of
-                  this chat’s files changed since."), and Undo puts back the same files; Undo of a
-                  restore refuses when the restored files were edited since, and names them. Turns a
-                  restore took out do not come back from the provider's saved session. A changed
-                  checkout is saved with 8 git starts instead of 12 before the agent gets the
-                  message, and saved states nobody needs any more are removed</span
+                  this chat’s files changed since."). Undo steps through consecutive restores in
+                  reverse order until the chat continues. Undo of a restore refuses when the
+                  restored files were edited since, and names them. Turns a restore took out do not
+                  come back from the provider's saved session. A changed checkout is saved with 8
+                  git starts instead of 12 before the agent gets the message, and saved states
+                  nobody needs any more are removed</span
                 ></span
               ></label
             >
@@ -5709,16 +5716,16 @@
             <label
               ><input type="checkbox" /><span
                 >End-to-end encrypted link on the local network or a tailnet
-                <span class="ui ui-na" title="Already paired phones keep working; pairing is gap 1."
+                <span class="ui ui-na" title="Update both apps together. Saved keys still work."
                   >server or adapter</span
                 >
                 <span class="d"
-                  >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pinned to the computer's key, which
-                  lives in the OS credential store per data folder; the listener answers only
-                  private, link-local, loopback and 100.64.0.0/10 peers, refuses anything carrying
-                  an Origin header, throttles failed handshakes, and drops a link whose frame fails
-                  authentication; Node and CryptoKit both reproduce the published cacophony
-                  vector</span
+                  >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pins the computer's key. The
+                  computer keeps its key in the OS credential store per data folder. The listener
+                  accepts only private, link-local, loopback and 100.64.0.0/10 peers. It refuses an
+                  Origin header and limits failed handshakes. Pairing requires proof of the new
+                  session keys. Each direction rotates its key every 4,096 records. Invalid records
+                  close the link. The phone checks the link on wake and on network changes.</span
                 ></span
               ></label
             >
