@@ -9,6 +9,8 @@ export const CursorEventSchema = z.object({
   subtype: z.string().optional(),
   session_id: z.string().optional(),
   duration_ms: z.number().optional(),
+  aborted_count: z.number().optional(),
+  timeout_ms: z.number().optional(),
   is_error: z.boolean().optional(),
   result: z.string().optional(),
   call_id: z.string().optional(),

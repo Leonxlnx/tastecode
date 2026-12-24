@@ -238,7 +238,7 @@ describe('Cursor history', () => {
     chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [context, query('Fix the footer')])
     const [listed] = await createCursorHistorySource({ root }).list()
     // Readers before 2026-12-09 keyed a store by `<size>:<mtime>:<wal size>:<wal mtime>`.
-    expect(listed?.revision).toMatch(/^r3:/)
+    expect(listed?.revision).toMatch(/^r4:/)
   })
 
   it('resolves a chat TasteCode ran through Cursor to its session', () => {
