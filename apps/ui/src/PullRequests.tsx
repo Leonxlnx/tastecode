@@ -724,13 +724,25 @@ function Detail({
     const changes = detail.reviews.filter((one) => one.state === 'changes')
     const approved = detail.reviews.filter((one) => one.state === 'approved')
     const asked = detail.reviews.filter((one) => one.state === 'requested')
+    const commented = detail.reviews.filter((one) => one.state === 'commented')
+    const dismissed = detail.reviews.filter((one) => one.state === 'dismissed')
     const names = (list: typeof detail.reviews) =>
       list.map((one) => (one.who === 'you' ? 'you' : one.who)).join(', ')
     const [mark, high, title, line] =
-      changes.length > 0
-        ? [<FailedIcon key="m" size={14} />, true, 'Changes asked', `By ${names(changes)}`]
-        : approved.length > 0
-          ? [<CheckDiscIcon key="m" size={14} />, false, 'Approved', `By ${names(approved)}`]
+      changes.length > 0 || pr.review === 'changes'
+        ? [
+            <FailedIcon key="m" size={14} />,
+            true,
+            'Changes asked',
+            changes.length > 0 ? `By ${names(changes)}` : 'Changes requested before merging',
+          ]
+        : approved.length > 0 || pr.review === 'approved'
+          ? [
+              <CheckDiscIcon key="m" size={14} />,
+              false,
+              'Approved',
+              approved.length > 0 ? `By ${names(approved)}` : 'Approved to merge',
+            ]
           : pr.review === 'required' || asked.length > 0
             ? [
                 <ReviewIcon key="m" size={14} />,
@@ -738,7 +750,16 @@ function Detail({
                 'Waiting for a review',
                 asked.length ? `${names(asked)} asked` : 'A review is required to merge',
               ]
-            : [<ReviewIcon key="m" size={14} />, false, 'No reviews yet', 'None asked for']
+            : commented.length > 0
+              ? [<ReviewIcon key="m" size={14} />, false, 'Commented', `By ${names(commented)}`]
+              : dismissed.length > 0
+                ? [
+                    <ReviewIcon key="m" size={14} />,
+                    false,
+                    'Review dismissed',
+                    `By ${names(dismissed)}`,
+                  ]
+                : [<ReviewIcon key="m" size={14} />, false, 'No reviews yet', 'None asked for']
     return (
       <StatusRow
         mark={mark}

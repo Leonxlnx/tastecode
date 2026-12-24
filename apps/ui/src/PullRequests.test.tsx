@@ -132,6 +132,19 @@ afterEach(async () => {
 })
 
 describe('a pull request’s page, once the list no longer has it', () => {
+  it.each([
+    ['commented', 'Commented'],
+    ['dismissed', 'Review dismissed'],
+  ] as const)(
+    'shows a %s review even without an approval or a request for changes',
+    async (state, label) => {
+      const pr = fakePr({ number: 1, reviews: [{ who: 'mara', state }] })
+      await draw()
+      await openRow(pr)
+      expect(place.textContent).toContain(label)
+      expect(place.textContent).not.toContain('No reviews yet')
+    },
+  )
   it('stays after your review, which takes the request away, and the list still has it', async () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()

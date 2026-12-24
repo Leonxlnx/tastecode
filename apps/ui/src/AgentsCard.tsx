@@ -90,7 +90,7 @@ function nearFor(agent: Agent, told: Told, now: number): Words | null {
     const until = told[keyOf(limit)]
     return until !== undefined && now < until && (limit.resetsAt ?? 0) < until + HOUR
   }
-  const limit = tightest({ ...account, limits: near.filter((one) => !known(one)) })
+  const limit = tightest({ ...account, limits: near.filter((one) => !known(one)) }, now)
   if (!limit) return null
   const roomy = agent.accounts.some(
     (other) =>
@@ -151,7 +151,7 @@ function wordsFor(state: Agents, seen: number, told: Told, now: number): Words |
     const account = accountOf(agent)
     if (!account?.signedIn || (account.standing !== 'held' && account.standing !== 'spent'))
       continue
-    const full = tightest(account)
+    const full = tightest(account, now)
     const back = account.until && account.until > now ? `Back ${when(account.until, now)}.` : ''
     return {
       key: `out-${agent.id}-${account.id}`,

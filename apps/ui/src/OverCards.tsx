@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import type { AgentId, ChatInfo } from '@yolren/contracts'
 import { accountOf, logoFor, readLimits, resets, shortNameOf, useAgents, useNow } from './agents'
 import { toneOf } from './logo-tones'
-import { accountUnread } from './engine/agents/limits'
+import { accountCanReadLimits } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { CloseIcon } from './pages/NavIcons'
@@ -73,12 +73,13 @@ export function StatusBand({
   const display = useLimitDisplay()
   const agent = useAgents().agents.find((one) => one.id === agentId || sameSource(one.id, agentId))
   const on = agent && accountOf(agent, account || agent.active)
-  // Shows the account's limits, so those not read yet are read now, once.
-  const unread = agent && on && accountUnread(agent, on) ? on.id : undefined
+  // Shows the account's limits: request a non-forced visible read once per account
+  // (the server reuses fresh cached values within its interval and fills missing/stale rows).
+  const readable = agent && on && accountCanReadLimits(agent, on) ? on.id : undefined
   const source = agent?.id
   useEffect(() => {
-    if (source !== undefined && unread !== undefined) readLimits(source, unread)
-  }, [source, unread])
+    if (source !== undefined && readable !== undefined) readLimits(source, readable)
+  }, [source, readable])
   const context = info?.context
   const full = context && context.max ? Math.round((context.used / context.max) * 100) : null
   const logo = `url("${logoFor(agent)}")`

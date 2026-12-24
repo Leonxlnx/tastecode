@@ -40,7 +40,7 @@ import {
   useNow,
 } from './agents'
 import { openLink } from './chat/store'
-import { accountUnread } from './engine/agents/limits'
+import { accountCanReadLimits } from './engine/agents/limits'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { faceOf, shownName, useMe } from './me'
 import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './icons'
@@ -179,9 +179,11 @@ export function ProfileMenu({
 
   const toggle = (key: string, to = !expanded[key]) => {
     setExpanded((all) => ({ ...all, [key]: to }))
-    // A row that opens shows its account's limits, so those not read yet are read now.
+    // A row that opens shows its account's limits: request a non-forced visible read
+    // (the server serves fresh cached values within its interval and fills missing/stale rows).
     const row = to && !expanded[key] ? usage.find((one) => one.key === key) : undefined
-    if (row && accountUnread(row.agent, row.account)) readLimits(row.agent.id, row.account.id)
+    if (row && accountCanReadLimits(row.agent, row.account))
+      readLimits(row.agent.id, row.account.id)
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
