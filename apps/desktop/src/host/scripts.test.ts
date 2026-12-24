@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   makeTargets,
   packageScripts,
@@ -10,6 +12,11 @@ import {
   pythonScripts,
   terminalCommand,
 } from './scripts'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, readFile: vi.fn(actual.readFile), stat: vi.fn(actual.stat) }
+})
 
 const names = (scripts: { name: string }[]) => scripts.map((one) => one.name)
 
@@ -139,6 +146,28 @@ describe('the scripts of a folder', () => {
     put('bun.lock', '')
     expect(await runs()).toEqual(['bun run two'])
   })
+
+  it.skipIf(!canCreateSymlinks())(
+    'are read through a link on this computer, never through one to another',
+    async () => {
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      mkdirSync(join(folder, 'shared'))
+      put(join('shared', 'package.json'), '{"scripts":{"dev":"vite"},"packageManager":"pnpm@10"}')
+      symlinkSync(join('shared', 'package.json'), join(folder, 'package.json'), 'file')
+      const away = join(folder, 'pyproject.toml')
+      symlinkSync(join(share, 'pyproject.toml'), away, 'file')
+      vi.mocked(readFile).mockClear()
+      vi.mocked(stat).mockClear()
+
+      expect(await runs()).toEqual(['pnpm run dev'])
+      const looked = [readFile, stat].flatMap((one) => vi.mocked(one).mock.calls.map(([at]) => at))
+      expect(looked).toContain(join(folder, 'package.json'))
+      expect(looked).not.toContain(away)
+    },
+  )
 
   it('are none in a folder without any, or with a file that is broken', async () => {
     expect(await runs()).toEqual([])

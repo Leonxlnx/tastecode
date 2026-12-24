@@ -1,15 +1,19 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 import { z } from 'zod'
 
 const Rules = z.array(z.string()).catch([])
 const SettingsSchema = z.object({ permissions: z.object({ ask: Rules, deny: Rules }) })
 type RestrictingRules = z.infer<typeof SettingsSchema>['permissions']
 
-/** What a settings file denies or has asked about; one that cannot be read has no rules. */
-async function restrictingRules(file: string): Promise<RestrictingRules> {
+/** What a settings file denies or has asked about; one that cannot be read has no rules. A link
+ * that came with the `project` is only followed to a place on this computer. */
+async function restrictingRules(file: string, project?: string): Promise<RestrictingRules> {
   try {
+    if (project !== undefined && !(await staysOnThisComputer(file, project)))
+      return { ask: [], deny: [] }
     const source = (await readFile(file, 'utf8')).replace(/^\uFEFF/, '')
     return SettingsSchema.parse(JSON.parse(source)).permissions
   } catch {
@@ -32,13 +36,11 @@ export async function readOnlyOptions(
   workspacePath: string,
 ): Promise<Pick<Options, 'disallowedTools' | 'managedSettings'>> {
   const project = path.join(workspacePath, '.claude')
-  const rules = await Promise.all(
-    [
-      path.join(configDir, 'settings.json'),
-      path.join(project, 'settings.json'),
-      path.join(project, 'settings.local.json'),
-    ].map(restrictingRules),
-  )
+  const rules = await Promise.all([
+    restrictingRules(path.join(configDir, 'settings.json')),
+    restrictingRules(path.join(project, 'settings.json'), workspacePath),
+    restrictingRules(path.join(project, 'settings.local.json'), workspacePath),
+  ])
   const all = (kind: keyof RestrictingRules) => [...new Set(rules.flatMap((one) => one[kind]))]
   return {
     disallowedTools: ['Edit', 'Write', 'NotebookEdit'],
