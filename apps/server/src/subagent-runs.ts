@@ -250,6 +250,7 @@ export class SubagentRunTable {
         | 'finishedAt'
         | 'deliveredAt'
         | 'restarts'
+        | 'createdAt'
       >
     >,
   ): void {
@@ -267,6 +268,7 @@ export class SubagentRunTable {
     if (change.finishedAt !== undefined) set('finished_at', change.finishedAt)
     if (change.deliveredAt !== undefined) set('delivered_at', change.deliveredAt)
     if (change.restarts !== undefined) set('restarts', change.restarts)
+    if (change.createdAt !== undefined) set('created_at', change.createdAt)
     if (columns.length === 0) return
     this.#db
       .prepare(`UPDATE subagent_runs SET ${columns.join(', ')} WHERE item_id = ?`)

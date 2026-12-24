@@ -101,6 +101,37 @@ describe('the rows a mirror makes', () => {
     })
   })
 
+  it('count a helper’s time from its start, not from when it was asked for', () => {
+    const mirror = new ChatMirror({
+      cwd: '',
+      setup: { agent: '', model: '', effort: '', mode: 'ask' },
+    })
+    const says = (id: string, createdAt: number, over: Partial<Subagent>): void =>
+      mirror.apply({
+        type: 'item.completed',
+        item: { ...call(id, agent({ id, ...over }), 'completed'), createdAt },
+      })
+    const since = () =>
+      mirror
+        .history()
+        .items.flatMap((item) => (item.kind === 'tool' && item.helper ? [item.helper.at] : []))
+    mirror.apply({
+      type: 'turn.started',
+      turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 900 },
+    })
+    // One waits for your yes, one for room; the server says when each began.
+    says('c1', 1000, { attention: 'approval' })
+    says('c2', 1000, { queued: true })
+    expect(since()).toEqual([1000, 1000])
+    says('c1', 201_000, {})
+    says('c2', 61_000, {})
+    expect(since()).toEqual([201_000, 61_000])
+    // What it asks while it works doesn't start it again.
+    says('c1', 201_000, { threadId: 'child', attention: 'approval' })
+    says('c1', 300_000, { threadId: 'child' })
+    expect(since()).toEqual([201_000, 61_000])
+  })
+
   it('stop the helper of a call left open when its turn is stopped', () => {
     const mirror = new ChatMirror({
       cwd: '',

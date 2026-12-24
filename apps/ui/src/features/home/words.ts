@@ -70,6 +70,18 @@ export interface Measured extends TitleWidths {
 let ink: CanvasRenderingContext2D | null | undefined
 const widths = new Map<string, Measured>()
 
+/** How wide letters are without tracking, and how many a browser spaces: all in px of `ink`'s font.
+    They are measured with some, because that is how they are drawn: only without any are the three
+    letters of "ffl" joined into one narrower sign. An emoji of several signs counts as one letter. */
+function lettersOf(ink: CanvasRenderingContext2D, text: string): Letters {
+  ink.letterSpacing = '1px'
+  const one = ink.measureText(text).width
+  ink.letterSpacing = '2px'
+  const letters = ink.measureText(text).width - one
+  ink.letterSpacing = '0px'
+  return { width: one - letters, letters }
+}
+
 /** How wide a title is in `family`, kept for the next time. */
 export function measureTitle(title: string, family: string): Measured {
   const key = `${family}|${title}`
@@ -77,11 +89,12 @@ export function measureTitle(title: string, family: string): Measured {
   if (was) return was
   if (ink === undefined) ink = document.createElement('canvas').getContext('2d')
   if (ink) ink.font = `${TITLE_WEIGHT} 100px ${family}`
-  const across = (text: string): Letters => ({
+  const across = (text: string): Letters => {
     // No canvas (a test): a letter is about half as wide as it is high.
-    width: ink ? ink.measureText(text).width / 100 : text.length * 0.5,
-    letters: text.length,
-  })
+    if (!ink) return { width: text.length * 0.5, letters: text.length }
+    const { width, letters } = lettersOf(ink, text)
+    return { width: width / 100, letters }
+  }
   // The first letter's ink begins to the right of the point it is drawn at: a negative reach.
   const reach = ink?.measureText([...title][0] ?? '').actualBoundingBoxLeft ?? 0
   const pieces = title.split(/(?<=-)|(?<=\s)(?=\S)/)
@@ -117,8 +130,10 @@ export function widthOf(text: string, { family, size, weight = 400 }: Face): num
   if (ink === undefined) ink = document.createElement('canvas').getContext('2d')
   if (ink) ink.font = `${weight} ${size}px ${family}`
   // No canvas (a test): as for a title.
-  const wide = ink ? ink.measureText(text).width : text.length * 0.5 * size
-  const width = wide + text.length * TRACKING * size
+  const wide = ink
+    ? lettersOf(ink, text)
+    : { width: text.length * 0.5 * size, letters: text.length }
+  const width = wide.width + wide.letters * TRACKING * size
   if (lines.size > 600) lines.clear()
   lines.set(key, width)
   return width
@@ -166,12 +181,31 @@ export const forgetWidths = () => {
   lines.clear()
 }
 
+/**
+ * Calls `listener` when a font of `family` has come, with everything to be measured again. It may
+ * come long after the titles were drawn without it (`titleFont`), on a computer with much to do; and
+ * the letters of another script are a file of their own, which is only fetched for the first title
+ * that has one.
+ */
+export function onTitleFont(family: string, listener: () => void): () => void {
+  const { fonts } = document
+  if (!fonts?.addEventListener) return () => {}
+  const came = ({ fontfaces }: FontFaceSetLoadEvent) => {
+    if (!fontfaces.some((face) => family.includes(face.family.replace(/["']/g, '')))) return
+    forgetWidths()
+    listener()
+  }
+  fonts.addEventListener('loadingdone', came)
+  return () => fonts.removeEventListener('loadingdone', came)
+}
+
 /** Has the titles' font ready before they are drawn in it. Resolves without it after a moment. */
 export function titleFont(family: string): Promise<unknown> {
   const { fonts } = document
   if (!fonts?.load) return Promise.resolve()
   return Promise.race([
-    fonts.load(`${TITLE_WEIGHT} 72px ${family}`).catch(() => []),
+    // However late it is: nothing stays measured without it, also with the page gone by then.
+    fonts.load(`${TITLE_WEIGHT} 72px ${family}`).then(forgetWidths, () => {}),
     new Promise((done) => setTimeout(done, 600)),
   ])
 }
