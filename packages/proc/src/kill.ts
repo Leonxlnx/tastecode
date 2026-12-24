@@ -774,12 +774,13 @@ export function parseWindowsProcessSnapshot(stdout: string): LiveProcessInfo[] {
   return rows
 }
 
+// Send literal tabs. PowerShell leaves backtick escapes untouched in single-quoted strings.
 const WINDOWS_SNAPSHOT_SCRIPT =
-  "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0}`t{1}`t{2}`t{3}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), $_.Name } }"
+  "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0}\t{1}\t{2}\t{3}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), $_.Name } }"
 
 function windowsStartTimeScript(pids: readonly number[]): string {
   const filter = pids.map((pid) => `ProcessId = ${pid}`).join(' OR ')
-  return `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { if ($_.CreationDate) { '{0}\`t{1}' -f $_.ProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }`
+  return `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { if ($_.CreationDate) { '{0}\t{1}' -f $_.ProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }`
 }
 
 function parseWindowsStartTimes(stdout: string): Map<number, string> {
@@ -803,7 +804,7 @@ function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
   if (platform === 'win32') {
     const script = pids ? windowsStartTimeScript(pids) : WINDOWS_SNAPSHOT_SCRIPT
     return {
-      program: 'powershell',
+      program: path.win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
       args: ['-NoProfile', '-NonInteractive', '-Command', script],
       options: { ...options, timeout: pids ? 2_000 : 5_000 },
       parseSnapshot: parseWindowsProcessSnapshot,

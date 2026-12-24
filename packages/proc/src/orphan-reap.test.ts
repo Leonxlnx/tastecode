@@ -201,24 +201,36 @@ describe.skipIf(process.platform === 'win32')(
         await reapOrphanedProcesses(live.dataDir)
       }
     })
-
-    it('clears its own registry file when an owned child exits cleanly', async () => {
-      const dataDir = tempDir('harness-s019-clean-')
-      const stopTracking = enableOwnedProcessTracking(dataDir)
-      const child = spawnOwned(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-        stdio: 'pipe',
-      })
-      const registryDir = ownedProcessesDirectory(dataDir)
-      try {
-        expect(registryFiles(registryDir).length > 0).toBe(true)
-        await killTree(child)
-        expect(registryFiles(registryDir)).toEqual([])
-      } finally {
-        stopTracking()
-      }
-    })
   },
 )
+
+it('recognizes a live owner and clears its registry when the child exits', async () => {
+  const dataDir = tempDir('harness-s019-clean-')
+  enableOwnedProcessTracking(dataDir)
+  const child = spawnOwned(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'pipe',
+  })
+  const registryDir = ownedProcessesDirectory(dataDir)
+  try {
+    expect(registryFiles(registryDir).length > 0).toBe(true)
+    await waitForStartTimes(registryDir)
+    // Look up this process as another instance would. Never signal a live process.
+    const terminate = vi.fn()
+    const result = await reapOrphanedProcesses(dataDir, {
+      selfPid: 0x7fffffff,
+      terminateGroup: terminate,
+      terminatePid: terminate,
+    })
+    expect(terminate).not.toHaveBeenCalled()
+    expect(result.skipped).toContainEqual(
+      expect.objectContaining({ pid: child.pid, reason: 'owner-alive' }),
+    )
+    expect(registryFiles(registryDir)).toHaveLength(1)
+  } finally {
+    await killTree(child)
+  }
+  expect(registryFiles(registryDir)).toEqual([])
+}, 15_000)
 
 describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Windows)', () => {
   const NOW = Date.parse('Thu Dec 24 13:00:00 2026')
