@@ -52,7 +52,13 @@ import {
 import { DESIGN_BRIEF_ATTACHMENT } from '@harness/design-agent'
 import { encodeHistoryCursor } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './creatify.js'
+import {
+  CREATIFY_ATTACHMENT,
+  CREATIFY_NOTE_CLOSE,
+  CREATIFY_NOTE_OPEN,
+  withoutCreatifyNote,
+} from './creatify.js'
+import { loadDefaultSkills } from './default-skills.js'
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
 import { serializeLimitSnapshot } from './limit-snapshot.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -2915,6 +2921,58 @@ describe('default skills', () => {
           ['Build a landing page for a bakery.', ['/shot.png']],
         ])
         sessions[0]!.emit({ type: 'turn.completed', turnId: sent.turnId, status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('sends the whole note once per agent session, a reminder after it, and the whole note again in a new session', async () => {
+      const { orchestrator, sessions, store, root, project } = await skillsHarness()
+      try {
+        const bundled = loadDefaultSkills(root)
+        const thread = await orchestrator.startThread('codex', project)
+        sessions[0]!.turnIds.push('turn-1', 'turn-2', 'turn-3')
+        const send = async (text: string, model?: string) => {
+          const turnId = await orchestrator.sendTurn(
+            thread.id,
+            text,
+            [CREATIFY_ATTACHMENT],
+            model ? { model } : {},
+          )
+          sessions[0]!.emit(turnStarted(thread.id, turnId))
+          sessions[0]!.emit({ type: 'turn.completed', turnId, status: 'completed' })
+        }
+        await send('Make a launch film.')
+        await send('Now a sound for it.')
+        // A model change keeps the agent session and its transcript: the reminder.
+        await send('Make it louder.', 'gpt-5.5-mini')
+
+        expect(sessions[0]!.sent).toEqual([
+          `Make a launch film.${bundled.creatify}`,
+          `Now a sound for it.${bundled.creatifyAgain}`,
+          `Make it louder.${bundled.creatifyAgain}`,
+        ])
+        // On its own it names every skill and its file, so a compaction that
+        // summarised the first note away loses nothing the agent needs.
+        for (const name of ['cinetic', 'design-taste-frontend'])
+          expect(bundled.creatifyAgain).toContain(
+            `${name} (${path.join(root, 'skills', name, 'SKILL.md')})`,
+          )
+        expect(bundled.creatifyAgain.length).toBeLessThan(bundled.creatify.length)
+        // The reminder comes off like the note: the chat shows the words.
+        expect(withoutCreatifyNote(sessions[0]!.sent[1]!)).toBe('Now a sound for it.')
+        expect(shown(store, thread.id).map(([text]) => text)).toEqual([
+          'Make a launch film.',
+          'Now a sound for it.',
+          'Make it louder.',
+        ])
+
+        // A restart or resume is a new agent session: the whole note again.
+        sessions[0]!.emitDisconnected()
+        await orchestrator.submitTurn(thread.id, 'One more scene.', [CREATIFY_ATTACHMENT])
+        await vi.waitFor(() =>
+          expect(sessions[1]?.sent).toEqual([`One more scene.${bundled.creatify}`]),
+        )
       } finally {
         await orchestrator.disposeAll()
       }
