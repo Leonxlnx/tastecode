@@ -1235,9 +1235,25 @@ export function Composer({
     setTray((open) => (open?.which === which ? null : { which, fromKeys }))
   }
 
-  const closeTray = (chip: RefObject<HTMLButtonElement | null>, returnFocus: boolean) => {
+  /** Where the focus goes as a menu of the box closes: back to its button when the keys closed it.
+      A choice made with the mouse had the focus in the menu, which goes: what comes next is
+      typed, so the box takes it. A click elsewhere has its own place for it. */
+  const focusAfter = (
+    button: RefObject<HTMLButtonElement | null>,
+    returnFocus: boolean,
+    picked = false,
+  ) => {
+    if (returnFocus) button.current?.focus({ preventScroll: true })
+    else if (picked) focusField()
+  }
+
+  const closeTray = (
+    chip: RefObject<HTMLButtonElement | null>,
+    returnFocus: boolean,
+    picked?: boolean,
+  ) => {
     setTray(null)
-    if (returnFocus) chip.current?.focus({ preventScroll: true })
+    focusAfter(chip, returnFocus, picked)
   }
 
   const picked = (input: HTMLInputElement) => {
@@ -1767,7 +1783,7 @@ export function Composer({
           switchProject(next.id, next === NO_FOLDER ? branch : next.main)
           if (next.opened) void refreshProject(id, true)
         }}
-        onClose={(returnFocus) => closeTray(projectChip, returnFocus)}
+        onClose={(returnFocus, picked) => closeTray(projectChip, returnFocus, picked)}
       />
       <ChoiceMenu
         open={tray?.which === 'branch'}
@@ -1790,7 +1806,7 @@ export function Composer({
           setMade((all) => ({ ...all, [project]: [...(all[project] ?? []), name] }))
           setBranch(name)
         }}
-        onClose={(returnFocus) => closeTray(branchChip, returnFocus)}
+        onClose={(returnFocus, picked) => closeTray(branchChip, returnFocus, picked)}
       />
       <ChoiceMenu
         open={tray?.which === 'account'}
@@ -1840,7 +1856,7 @@ export function Composer({
           if (!chat) return setOwnAccount(id)
           setChatSetup(chat.id, { account: id })
         }}
-        onClose={(returnFocus) => closeTray(accountChip, returnFocus)}
+        onClose={(returnFocus, picked) => closeTray(accountChip, returnFocus, picked)}
       />
       <ChoiceMenu
         open={tray?.which === 'workspace'}
@@ -1864,7 +1880,7 @@ export function Composer({
           if (id === 'local') setBase(null)
           if (id === 'local' && real() && here.opened) void refreshProject(here.id, true)
         }}
-        onClose={(returnFocus) => closeTray(workspaceChip, returnFocus)}
+        onClose={(returnFocus, picked) => closeTray(workspaceChip, returnFocus, picked)}
       />
       <ChoiceMenu
         open={tray?.which === 'permission'}
@@ -1916,7 +1932,7 @@ export function Composer({
           setPlanning(false)
           choose({ mode: id as PermissionId, ...(plan ? { plan: false } : {}) })
         }}
-        onClose={(returnFocus) => closeTray(permissionButton, returnFocus)}
+        onClose={(returnFocus, picked) => closeTray(permissionButton, returnFocus, picked)}
       />
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => picked(e.target)} />
       <AttachMenu
@@ -1960,9 +1976,9 @@ export function Composer({
           rememberChatModel(id)
           choose({ model: id })
         }}
-        onClose={(returnFocus) => {
+        onClose={(returnFocus, picked) => {
           setPicker(null)
-          if (returnFocus) modelButton.current?.focus({ preventScroll: true })
+          focusAfter(modelButton, returnFocus, picked)
         }}
       />
     </form>

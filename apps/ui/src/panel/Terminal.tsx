@@ -21,6 +21,8 @@ type Session = {
   /** The script it runs in place of a shell, which it is named after. */
   script?: ProjectScript
   exited?: number
+  /** A shell that ended before it came up is started once more by itself, not for ever. */
+  retried?: true
 }
 
 const nameOf = ({ script, n }: Session) => script?.name ?? `${shellName()} ${n}`
@@ -31,7 +33,7 @@ const nextMade = () => ++made
 /** From how many scripts on the menu has a search. */
 const SEARCH_AFTER = 9
 
-export function TerminalPane({ active, chat }: PaneProps) {
+export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
   const folder = useFolder(chat)
   // A shell stays in the folder it starts in. Beside a chat the list has not brought yet (after
   // a restart), that folder is not known: until it is, none is opened.
@@ -40,6 +42,10 @@ export function TerminalPane({ active, chat }: PaneProps) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [started, setStarted] = useState(false)
+  /** The terminal gone to in here since the pane came up: that one takes the typing, also where
+      the pane itself came with its chat and leaves it to the message box. */
+  const [goneTo, setGoneTo] = useState<string | null>(null)
+  if (!active && goneTo !== null) setGoneTo(null)
   const tabs = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
 
@@ -47,7 +53,12 @@ export function TerminalPane({ active, chat }: PaneProps) {
     if (tabs.current) flipFrom.current = snapshot(tabs.current)
   }
 
-  const open = (script?: ProjectScript) => {
+  const turnTo = (id: string) => {
+    setCurrent(id)
+    setGoneTo(id)
+  }
+
+  const start = (script?: ProjectScript) => {
     glide()
     const session: Session = {
       id: `term-${nextMade()}`,
@@ -59,22 +70,37 @@ export function TerminalPane({ active, chat }: PaneProps) {
     }
     setSessions((all) => [...all, session])
     setCurrent(session.id)
+    return session.id
   }
+  const open = (script?: ProjectScript) => setGoneTo(start(script))
 
   /** A script's own terminal: brought forward while it runs, else it starts there again. */
   const run = (script: ProjectScript) => {
     const own = sessions.find((one) => one.script?.run === script.run && one.cwd === folder.path)
     if (!own) return open(script)
-    setCurrent(own.id)
+    turnTo(own.id)
     if (own.exited !== undefined) again(own.id)
   }
 
-  const again = (id: string) =>
+  const again = (id: string) => {
     setSessions((all) =>
       all.map((one) => {
         if (one.id !== id) return one
         const { exited: _exited, ...rest } = one
         return { ...rest, pty: crypto.randomUUID() }
+      }),
+    )
+    setGoneTo(id)
+  }
+
+  const ended = (id: string, code: number, mute: boolean) =>
+    setSessions((all) =>
+      all.map((one) => {
+        if (one.id !== id) return one
+        // Seen once after a start of the app, on a computer with too much to do.
+        if (mute && !one.script && !one.retried)
+          return { ...one, pty: crypto.randomUUID(), retried: true }
+        return { ...one, exited: code }
       }),
     )
 
@@ -83,7 +109,10 @@ export function TerminalPane({ active, chat }: PaneProps) {
     const at = sessions.findIndex((one) => one.id === id)
     const rest = sessions.filter((one) => one.id !== id)
     setSessions(rest)
-    if (current === id) setCurrent(rest[Math.min(at, rest.length - 1)]?.id ?? null)
+    if (current !== id) return
+    const next = rest[Math.min(at, rest.length - 1)]
+    if (next) turnTo(next.id)
+    else setCurrent(null)
   }
 
   // The palette's Run: whichever terminal is in view takes it.
@@ -93,7 +122,7 @@ export function TerminalPane({ active, chat }: PaneProps) {
     const script = takeAsked(folder.path)
     if (!started) setStarted(true)
     if (script) run(script)
-    else if (!started) open()
+    else if (!started) start()
   })
 
   useLayoutEffect(() => {
@@ -115,19 +144,19 @@ export function TerminalPane({ active, chat }: PaneProps) {
   return (
     <>
       <PaneHead title="Terminal" detail={on?.place}>
-        {on?.script &&
-          (on.exited === undefined ? (
-            <Tool
-              label={`Stop ${on.script.name}`}
-              onClick={() => host.send({ type: 'pty.close', id: on.pty })}
-            >
-              <StopIcon />
-            </Tool>
-          ) : (
-            <Tool label={`Run ${on.script.name} again`} onClick={() => again(on.id)}>
-              <RefreshIcon />
-            </Tool>
-          ))}
+        {on?.script && on.exited === undefined && (
+          <Tool
+            label={`Stop ${on.script.name}`}
+            onClick={() => host.send({ type: 'pty.close', id: on.pty })}
+          >
+            <StopIcon />
+          </Tool>
+        )}
+        {on?.exited !== undefined && (
+          <Tool label={`Run ${nameOf(on)} again`} onClick={() => again(on.id)}>
+            <RefreshIcon />
+          </Tool>
+        )}
         {scripts.length > 0 && (
           <Tool
             ref={runButton}
@@ -183,7 +212,7 @@ export function TerminalPane({ active, chat }: PaneProps) {
                 className="yl-term-tab__name"
                 role="tab"
                 aria-selected={session.id === current}
-                onClick={() => setCurrent(session.id)}
+                onClick={() => turnTo(session.id)}
               >
                 {nameOf(session)}
               </button>
@@ -219,11 +248,8 @@ export function TerminalPane({ active, chat }: PaneProps) {
               {...(session.cwd ? { cwd: session.cwd } : {})}
               {...(session.script ? { run: session.script.run } : {})}
               active={active && session.id === current}
-              onExit={(code) =>
-                setSessions((all) =>
-                  all.map((one) => (one.id === session.id ? { ...one, exited: code } : one)),
-                )
-              }
+              takesFocus={chosen || goneTo === session.id}
+              onExit={(code, mute) => ended(session.id, code, mute)}
             />
           </div>
         ))}

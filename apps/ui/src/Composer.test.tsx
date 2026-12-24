@@ -977,6 +977,62 @@ describe('a file that can’t be read any more', () => {
   })
 })
 
+describe('a menu of the box, once something was chosen in it', () => {
+  const button = (label: string) =>
+    shell.querySelector<HTMLElement>(`button[aria-label^="${label}"]`)!
+  const rows = () => [...shell.querySelectorAll<HTMLElement>('[role="option"]')]
+  /** As the mouse does it: the button and then the menu have the focus. */
+  const open = async (label: string) => {
+    await act(async () => {
+      button(label).focus()
+      button(label).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    })
+    await wait()
+    expect(rows().length).toBeGreaterThan(0)
+    expect(document.activeElement).not.toBe(field)
+  }
+
+  it.each(['Project:', 'Permissions:'])('%s leaves the typing to the box', async (label) => {
+    await draw(null)
+    await type('water the herbs')
+    await open(label)
+    await act(async () =>
+      rows()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })),
+    )
+    expect(document.activeElement).toBe(field)
+    // At the end of what was typed, not in front of it.
+    const at = getSelection()!.getRangeAt(0)
+    expect(field.contains(at.startContainer)).toBe(true)
+    at.setStart(field, 0)
+    expect(at.toString()).toBe('water the herbs')
+  })
+
+  it('gives the focus back to its button when the keys closed it', async () => {
+    await draw(null)
+    await open('Project:')
+    await act(async () =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      ),
+    )
+    expect(document.activeElement).toBe(button('Project:'))
+  })
+
+  it('leaves the focus alone on a click elsewhere', async () => {
+    const other = document.createElement('button')
+    document.body.append(other)
+    await draw(null)
+    await open('Project:')
+    await act(async () => {
+      other.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      other.focus()
+    })
+    await wait(20)
+    expect(document.activeElement).toBe(other)
+    other.remove()
+  })
+})
+
 describe('Send now, while the agent works', () => {
   it('stops what was sent before, never the message itself', async () => {
     localStorage.setItem('yolren.chat.whileWorking', 'now')

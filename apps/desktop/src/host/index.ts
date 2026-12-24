@@ -93,6 +93,8 @@ process.on('unhandledRejection', (error) => {
 
 function serve(port: MessagePortMain): void {
   const terminals = new Map<string, IPty>()
+  /** The terminals the window closed: how those end is no news. */
+  const closing = new Set<string>()
   const pending = new Map<string, string>()
   let timer: NodeJS.Timeout | null = null
   let unwatch: (() => void) | null = null
@@ -145,6 +147,7 @@ function serve(port: MessagePortMain): void {
           break
         }
         const { term } = opened
+        const since = performance.now()
         terminals.set(id, term)
         term.onData((chunk) => {
           pending.set(id, (pending.get(id) ?? '') + chunk)
@@ -153,6 +156,11 @@ function serve(port: MessagePortMain): void {
         term.onExit(({ exitCode }) => {
           flush()
           terminals.delete(id)
+          // One that ends by itself with a code had a reason, which nothing else says.
+          if (!closing.delete(id) && exitCode !== 0)
+            console.error(
+              `[host] a terminal ended with code ${exitCode} after ${Math.round(performance.now() - since)} ms`,
+            )
           send({ type: 'pty.exit', id, code: exitCode })
         })
         break
@@ -165,7 +173,9 @@ function serve(port: MessagePortMain): void {
         break
       case 'pty.close': {
         const term = terminals.get(message.id)
-        if (term) void ends.end(term)
+        if (!term) break
+        closing.add(message.id)
+        void ends.end(term)
         break
       }
       case 'git.read': {
@@ -465,7 +475,10 @@ function serve(port: MessagePortMain): void {
     // The sheet that waits for a project goes with the window, so nobody would get it.
     for (const { stop } of making.values()) stop.abort()
     const made = [...making.values()].map((one) => one.made)
-    for (const term of terminals.values()) void ends.end(term)
+    for (const [id, term] of terminals) {
+      closing.add(id)
+      void ends.end(term)
+    }
     terminals.clear()
     pending.clear()
     return Promise.all(made)

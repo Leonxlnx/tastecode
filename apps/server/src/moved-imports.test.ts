@@ -460,6 +460,48 @@ describe('turns that moving an imported chat hid', () => {
     })
     await asked.store.returnHiddenImports()
     expect(shown(asked.store)).toEqual(both('one', 'two', 'two', 'one'))
+
+    // The same words, answered anew.
+    const again = opened((released) => {
+      released.read('codex', [turn('one', 10)])
+      released.move('codex', 'new')
+      released.read('codex', [{ ...copy('one', 30), answer: 'another answer' }], { createdAt: 25 })
+    })
+    await again.store.returnHiddenImports()
+    expect(shown(again.store)).toEqual([...both('one'), 'one prompt', 'another answer'])
+  })
+
+  it('returns a turn once that was copied under its name first, and then under another', async () => {
+    const { store } = opened((released) => {
+      released.read('codex', [turn('one', 10)])
+      released.move('codex', 'carried')
+      released.read('codex', [turn('one', 10), turn('two', 20)], { createdAt: 15 })
+      released.move('codex', 'fork')
+      const copies = ['one', 'two'].map((id, index) => ({
+        ...turn(id, 11 + 10 * index),
+        id: `${id}-copy`,
+      }))
+      released.read('codex', [...copies, turn('three', 30)], { createdAt: 25 })
+      released.move('claude-code', 'last')
+      released.read('claude-code', [turn('four', 40)])
+    })
+    await store.returnHiddenImports()
+    expect(shown(store)).toEqual(both('one', 'two', 'three', 'four'))
+  })
+
+  it('knows a session carried under its names after a read that brought nothing new', async () => {
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('withdrawn', 20)])
+      released.read('codex', [turn('one', 10)])
+      released.move('codex', 'carried')
+      const longer = { ...turn('one', 10), more: 'the rest' }
+      released.read('codex', [longer, turn('two', 30)], { createdAt: 25 })
+      released.move('claude-code', 'last')
+      released.read('claude-code', [turn('three', 40)])
+    })
+    await store.returnHiddenImports()
+    expect(shown(store)).toEqual([...both('one'), 'the rest', ...both('two', 'three')])
+    expect(hidden(location)).toEqual(both('withdrawn'))
   })
 
   it('returns the turns a copied session went on with under their names', async () => {

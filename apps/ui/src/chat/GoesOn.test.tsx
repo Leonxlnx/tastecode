@@ -11,6 +11,7 @@ vi.mock('../features/links/open', async (actual) => ({
 vi.mock('../icons', async (actual) => ({
   ...(await actual<typeof import('../icons')>()),
   RunningIcon: () => <i data-running="" />,
+  WaitingIcon: () => <i data-waiting="" />,
 }))
 
 import { finishedWords, goesOnWords, lostNames, lostWords } from './background-words'
@@ -68,6 +69,36 @@ describe('what a chat goes on with after its turn', () => {
     expect(container.querySelector('[data-running]')).toBeNull()
     fireEvent.click(screen.getByRole('button'))
     expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
+  })
+
+  it('says that a helper needs you, and opens the list of them', () => {
+    const asks = (id: string) => ({
+      id: `helper:${id}`,
+      kind: 'approval' as const,
+      text: 'Beans: Count the beans',
+      helper: id,
+      since: 1,
+    })
+    const { container, rerender } = render(
+      <GoesOn
+        chat={chat({ background: helpers, waiting: [asks('c1')] })}
+        items={[]}
+        onSay={() => {}}
+      />,
+    )
+    expect(screen.getByRole('button').textContent).toContain('1 helper needs you')
+    expect(container.querySelector('[data-waiting]')).not.toBeNull()
+    expect(container.querySelector('[data-running]')).toBeNull()
+    fireEvent.click(screen.getByRole('button'))
+    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'helpers' })
+    rerender(
+      <GoesOn
+        chat={chat({ background: helpers, waiting: [asks('c1'), asks('c2')] })}
+        items={[]}
+        onSay={() => {}}
+      />,
+    )
+    expect(screen.getByRole('button').textContent).toContain('2 helpers need you')
   })
 
   it('leaves the line to the turn while one runs', () => {

@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
+import { plainOutput } from './engine/chat/ansi'
 import { host, windowsPty } from './host'
 import { PRODUCT_NAME } from './product'
 import { terminalPaint } from './features/themes/store'
@@ -97,11 +98,15 @@ export function leftToApp(
   return !e.shiftKey && /^Digit[1-9]$/.test(e.code)
 }
 
+/** A shell that ends this soon with nothing written never came up: nobody ended it. */
+const MUTE_MS = 15_000
+
 export function Terminal({
   id,
   cwd,
   run,
   active,
+  takesFocus = true,
   onExit,
 }: {
   /** The terminal's id in the host, for a pane that stops it. */
@@ -110,14 +115,19 @@ export function Terminal({
   /** A command line it runs in place of a shell, and ends with. */
   run?: string
   active: boolean
-  onExit?: (code: number) => void
+  /** Whether it takes the typing as it comes up. */
+  takesFocus?: boolean
+  /** `mute`: it ended within its first seconds and had written nothing. */
+  onExit?: (code: number, mute: boolean) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const term = useRef<XTerm | null>(null)
   const exit = useRef(onExit)
   const activeNow = useRef(active)
+  const focuses = useRef(takesFocus)
   useEffect(() => {
     exit.current = onExit
+    focuses.current = takesFocus
   })
 
   useEffect(() => {
@@ -128,10 +138,10 @@ export function Terminal({
 
     void document.fonts.load(`12px ${terminalLook().fontFamily}`).finally(() => {
       if (disposed) return
-      const made = mount(container, { id, cwd, run }, (code) => exit.current?.(code))
+      const made = mount(container, { id, cwd, run }, (code, mute) => exit.current?.(code, mute))
       term.current = made.term
       unmount = made.dispose
-      if (activeNow.current) made.term.focus()
+      if (activeNow.current && focuses.current) made.term.focus()
     })
 
     return () => {
@@ -143,7 +153,7 @@ export function Terminal({
 
   useEffect(() => {
     activeNow.current = active
-    if (active) term.current?.focus()
+    if (active && focuses.current) term.current?.focus()
   }, [active])
 
   return <div ref={ref} className="terminal" />
@@ -156,7 +166,7 @@ function mount(
     cwd,
     run,
   }: { id: string | undefined; cwd: string | undefined; run: string | undefined },
-  onExit: (code: number) => void,
+  onExit: (code: number, mute: boolean) => void,
 ) {
   const term = new XTerm({
     ...terminalLook(),
@@ -207,12 +217,17 @@ function mount(
   }
 
   const id = idIn ?? crypto.randomUUID()
+  const since = performance.now()
+  let wrote = false
   const off = host.on((message) => {
     if (message.type === 'ready') term.options.windowsPty = windowsPty() ?? {}
-    else if (message.type === 'pty.data' && message.id === id) term.write(message.data)
-    else if (message.type === 'pty.exit' && message.id === id) {
+    else if (message.type === 'pty.data' && message.id === id) {
+      // Not what sets the terminal up (colours, modes, its title), which comes before a shell.
+      wrote ||= plainOutput(message.data).trim() !== ''
+      term.write(message.data)
+    } else if (message.type === 'pty.exit' && message.id === id) {
       term.write(`\r\n\x1b[90m[process exited with code ${message.code}]\x1b[0m\r\n`)
-      onExit(message.code)
+      onExit(message.code, !wrote && performance.now() - since < MUTE_MS)
     }
   })
   const input = term.onData((data) => host.send({ type: 'pty.input', id, data }))

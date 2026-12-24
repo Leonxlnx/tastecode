@@ -1,7 +1,16 @@
 /** The words for what a chat goes on with after its turn, and for what of it was lost. */
-import type { ChatBackground } from '@yolren/contracts'
+import type { ChatBackground, ChatSummary } from '@yolren/contracts'
 
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+
+/** The helpers of its agent that wait for you: each asks in a conversation of its own, which only
+    the chat leads to. The chat itself may be at work or at rest meanwhile (`state`). */
+export const helpersAsking = (chat: Pick<ChatSummary, 'waiting'>): number =>
+  chat.waiting?.reduce((count, one) => count + (one.helper === undefined ? 0 : 1), 0) ?? 0
+
+/** "1 helper needs you", "2 helpers need you": before what else goes on, which can wait. */
+export const asksWords = (count: number) =>
+  `${counted(count, 'helper')} ${count === 1 ? 'needs' : 'need'} you`
 
 /** "2 helpers working", "1 background task running", "2 helpers and 1 background task running". */
 export function goesOnWords({ agents, commands }: Pick<ChatBackground, 'agents' | 'commands'>) {
