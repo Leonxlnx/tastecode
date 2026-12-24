@@ -100,6 +100,7 @@ const RUN_ONCE = [
   'clone',
   'commit',
   'commit-tree',
+  'hash-object', // Saving the corrected staged blob with -w changes the object store.
   'init',
   'ls-remote',
   'push',

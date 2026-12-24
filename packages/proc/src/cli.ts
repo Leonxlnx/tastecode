@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { applyDesktopPath } from './desktop-path.js'
+import { applyDesktopPath, applyTerminalLocale } from './desktop-path.js'
 import { killTree, leaveRunning, spawnOwned } from './kill.js'
 import {
   invalidateCommandCache,
@@ -286,6 +286,7 @@ function childEnvironment(options: {
   if (options.replaceEnv) return options.env
   const env = { ...process.env, ...options.env }
   applyDesktopPath(env)
+  applyTerminalLocale(env)
   return env
 }
 
