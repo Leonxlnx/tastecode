@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { runGit, type GitOptions } from '@harness/proc/git'
+import { type LookedAt, staysOnThisComputer } from '@harness/proc/network-links'
 import { indexTrustsWorkingTree } from './checkpoint-index.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { ownershipRefusal } from './git-ownership.js'
@@ -297,9 +298,13 @@ async function stampsOf(
   const files = changes.filter(({ state, file }) => state !== UNTRACKED || !file.endsWith('/'))
   if (files.some(({ file }) => file.includes('\uFFFD'))) return undefined
   const now = BigInt(Date.now()) * 1_000_000n
+  const looked: LookedAt = new Map()
   const stamps = await Promise.all(
     [index, ...files.map(({ file }) => path.join(root, file))].map(async (file) => {
       try {
+        // Git does not follow a link either: what it tracks behind one is gone.
+        if (file !== index && !(await staysOnThisComputer(path.dirname(file), root, looked)))
+          return 'gone'
         const entry = await lstat(file, { bigint: true })
         if (entry.isDirectory()) return undefined
         const { dev, ino, mode, size, mtimeNs, ctimeNs } = entry
@@ -571,7 +576,15 @@ export async function restoreSnapshot(
     await restoreTree(repoPath, commit, scope, listed(added), files)
   } catch (error) {
     try {
-      await restoreTree(repoPath, replaced.commit, scope, listed(rollbackAdded), files)
+      const replacedNames = new Set(added.split('\0'))
+      await restoreTree(
+        repoPath,
+        replaced.commit,
+        scope,
+        listed(rollbackAdded),
+        files,
+        replacedNames,
+      )
     } catch (rollbackError) {
       throw new RestoreSnapshotError(replaced, [error, rollbackError])
     }
@@ -668,9 +681,11 @@ async function ignoredSinceCheckpoint(
     if (folder === '.') return Promise.resolve(true)
     let known = folders.get(folder)
     if (known === undefined) {
+      // The one above first: behind a link, nothing is looked at.
       known = (async () => {
+        if (!(await realFolder(path.posix.dirname(folder)))) return false
         const entry = await lstat(path.join(root, folder)).catch(() => undefined)
-        return entry?.isDirectory() === true && (await realFolder(path.posix.dirname(folder)))
+        return entry?.isDirectory() === true
       })()
       folders.set(folder, known)
     }
@@ -704,6 +719,10 @@ async function blockingAncestor(root: string, file: string): Promise<string | un
 /**
  * `files` (with `only`) limits the write to those files; the ones `commit`
  * does not hold are among `added` and were removed already.
+ *
+ * To take a restore back, `replacedNames` are the files and links that had to
+ * make way. A link that still stands was not replaced by its folder, and a file
+ * behind it is another one, which the restore did not write.
  */
 async function restoreTree(
   repoPath: string,
@@ -711,10 +730,16 @@ async function restoreTree(
   scope: string,
   added: string,
   files?: readonly string[],
+  replacedNames: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   const removed = new Set<string>()
   for (const file of added.split('\0').filter(Boolean)) {
     removed.add(file)
+    if (
+      foldersAbove(file).some((folder) => replacedNames.has(folder)) &&
+      (await blockingAncestor(repoPath, file)) !== undefined
+    )
+      continue
     const target = path.join(repoPath, file)
     // A directory here is a nested repository recorded as a gitlink. The
     // snapshot holds only its commit id, not its files or history, so removing
@@ -812,8 +837,11 @@ async function folderNoSnapshotHolds(
     `:(literal)${scope}`,
   ])
   if (replaced === undefined) throw new Error('could not list files to restore')
+  const looked: LookedAt = new Map()
   for (const file of listed(replaced).split('\0').filter(Boolean)) {
-    if (!(await lstat(path.join(root, file)).catch(() => undefined))?.isDirectory()) continue
+    const at = path.join(root, file)
+    if (!(await staysOnThisComputer(path.dirname(at), root, looked).catch(() => false))) continue
+    if (!(await lstat(at).catch(() => undefined))?.isDirectory()) continue
     const inside = `:(literal)${file}/`
     const ignored = await git(root, [
       'ls-files',
