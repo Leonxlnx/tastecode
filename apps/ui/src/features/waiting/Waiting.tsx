@@ -87,11 +87,12 @@ function ChatCard({ entry, answers, onOpen }: CardProps) {
   )
 }
 
-/** What a helper asks, answered in its conversation as the Helpers tool shows it. */
+/** What a helper asks, answered in its conversation as the Helpers tool shows it, or in that of
+    a helper of its own that asks. */
 function HelperCard({ entry, answers, onOpen, item }: CardProps & { item: string }) {
   const chat = entry.chat.id
   const helper = useHelpers(chat, true)?.find((one) => one.item === item)
-  const talk = useHelperTalk(chat, item, true, helper?.transcript)
+  const talk = useHelperTalk(chat, item, true, helper?.transcript, helper?.asking)
   const data = useChat(helper?.transcript ? talk : null)
   return (
     <Asked

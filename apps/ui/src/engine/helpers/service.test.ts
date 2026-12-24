@@ -498,6 +498,81 @@ describe('chat.helper', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'child-1' }])
   })
 
+  it('answers what a helper of the helper asks, in the chat that asks', async () => {
+    const { send, transport, asked, lists, of } = await live()
+    const waits = (over: Partial<Subagent>) => {
+      const says = agent({
+        name: 'Reviewer',
+        provider: 'claude-code',
+        threadId: 'child-1',
+        ...over,
+      })
+      const item = call('c1', says, 'completed')
+      transport.emit('thread.event', {
+        threadId: 'th-1',
+        seq: 5,
+        event: { type: 'item.completed', item },
+      })
+    }
+    waits({ attention: 'approval', askingThreadId: 'child-7' })
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers[0]).toMatchObject({ needs: 'approval', asking: 'child-7' })
+    const below = { chat: 'th-1', item: 'c1', as: 'h:c1:7', asks: true } as const
+    send({ type: 'chat.helper', ...below, open: true })
+    await wait()
+    expect(asked('thread.history')).toContainEqual({ threadId: 'child-7' })
+    transport.emit('subagent.event', {
+      threadId: 'child-7',
+      parentThreadId: 'child-1',
+      seq: 3,
+      event: {
+        type: 'approval.requested',
+        request: { id: 'ap-7', kind: 'command', command: 'git rm plan.txt', createdAt: 5 },
+      },
+    })
+    await wait(30)
+    // In its own conversation, not in that of the helper it works for.
+    const told = of('chat.events').filter((message) => message.chat.startsWith('h:c1'))
+    expect(told.map((message) => message.chat)).toEqual(['h:c1:7'])
+    send({ type: 'chat.answer', chat: 'h:c1:7', item: 'ask:ap-7', allow: true })
+    await wait()
+    expect(asked('thread.respondToApproval')).toEqual([
+      { threadId: 'child-7', approvalId: 'ap-7', decision: 'approve' },
+    ])
+    waits({})
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers[0]).not.toHaveProperty('asking')
+  })
+
+  it('takes the list read after a reconnect for the newer word on each helper', async () => {
+    let state: Subagent['state'] = 'running'
+    const { send, lists, transport } = engine({
+      'thread.subagents': () => ({
+        subagents: [
+          { itemId: 'c1', createdAt: 10, subagent: agent({ state, threadId: 'child-1' }) },
+        ],
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.helpers', chat: 'th-1', watch: true })
+    await wait(60)
+    const item = call('c1', agent({ threadId: 'child-1', attention: 'approval' }), 'completed')
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 5,
+      event: { type: 'item.completed', item },
+    })
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers[0]).toMatchObject({ state: 'running', needs: 'approval' })
+    // It was answered and ended while the line was gone.
+    state = 'completed'
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers[0]).toMatchObject({ state: 'done' })
+  })
+
   it('stops following a helper once it’s closed', async () => {
     const { send, transport, of } = await live()
     send({ type: 'chat.helper', chat: 'th-1', item: 'c1', as: 'h:c1', open: false })

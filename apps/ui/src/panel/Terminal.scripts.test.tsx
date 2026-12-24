@@ -15,7 +15,8 @@ const state = vi.hoisted(() => ({
       run?: string
       cwd?: string
       takesFocus: boolean
-      onExit: (code: number, mute: boolean) => void
+      tookOver?: { typing: boolean } | undefined
+      onExit: (code: number, mute: boolean, typing: boolean) => void
     }
   >(),
 }))
@@ -39,7 +40,7 @@ vi.mock('../Terminal', async () => {
       run?: string
       cwd?: string
       takesFocus: boolean
-      onExit: (code: number, mute: boolean) => void
+      onExit: (code: number, mute: boolean, typing: boolean) => void
     }) => {
       useEffect(() => {
         state.terminals.set(props.id, props)
@@ -111,8 +112,10 @@ const pick = async (name: string) => {
 const tabs = () => [...box.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
 const current = () => box.querySelector('[role="tab"][aria-selected="true"]')?.textContent
 const runs = () => [...state.terminals.values()].map((one) => one.run)
-const ends = (run: string | undefined, code: number, mute = false) =>
-  act(async () => [...state.terminals.values()].find((one) => one.run === run)!.onExit(code, mute))
+const ends = (run: string | undefined, code: number, mute = false, typing = false) =>
+  act(async () =>
+    [...state.terminals.values()].find((one) => one.run === run)!.onExit(code, mute, typing),
+  )
 
 describe('Run in a terminal’s head', () => {
   it('offers the folder’s scripts and opens a terminal named after the one picked', async () => {
@@ -194,6 +197,25 @@ describe('a shell that has ended', () => {
     await ends(undefined, -1, true)
     expect(ids()).toEqual([second])
     expect(box.querySelector('button[aria-label$=" again"]')).not.toBeNull()
+  })
+
+  it('gives the typing to a shell that started by itself only where the last one had it', async () => {
+    const shell = () => [...state.terminals.values()][0]!
+    // Brought up by the person, who types elsewhere by the time it ends; and the other way round.
+    for (const [chosen, typing] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      await act(async () => root.render(<TerminalPane key={`${typing}`} active chosen={chosen} />))
+      expect(shell().tookOver).toBeUndefined()
+      await ends(undefined, -1, true, typing)
+      expect(shell().tookOver).toEqual({ typing })
+      // Asked for, it takes the typing whatever the one before it did.
+      await ends(undefined, -1, true, false)
+      await act(async () => box.querySelector<HTMLElement>('button[aria-label$=" again"]')!.click())
+      expect(shell()).toMatchObject({ takesFocus: true })
+      expect(shell().tookOver).toBeUndefined()
+    }
   })
 
   it('leaves a script that ends at once alone: it may have done its work', async () => {

@@ -23,6 +23,8 @@ type Session = {
   exited?: number
   /** A shell that ended before it came up is started once more by itself, not for ever. */
   retried?: true
+  /** The shell in it now is that one: whether the one before it had the typing. */
+  tookOver?: { typing: boolean }
 }
 
 const nameOf = ({ script, n }: Session) => script?.name ?? `${shellName()} ${n}`
@@ -119,20 +121,20 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
     setSessions((all) =>
       all.map((one) => {
         if (one.id !== id) return one
-        const { exited: _exited, ...rest } = one
+        const { exited: _exited, tookOver: _tookOver, ...rest } = one
         return { ...rest, pty: crypto.randomUUID() }
       }),
     )
     setGoneTo({ id, chat, key })
   }
 
-  const ended = (id: string, code: number, mute: boolean) =>
+  const ended = (id: string, code: number, mute: boolean, typing: boolean) =>
     setSessions((all) =>
       all.map((one) => {
         if (one.id !== id) return one
         // Seen once after a start of the app, on a computer with too much to do.
         if (mute && !one.script && !one.retried)
-          return { ...one, pty: crypto.randomUUID(), retried: true }
+          return { ...one, pty: crypto.randomUUID(), retried: true, tookOver: { typing } }
         return { ...one, exited: code }
       }),
     )
@@ -281,7 +283,8 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
               {...(session.script ? { run: session.script.run } : {})}
               active={active && session.id === current}
               takesFocus={(chosen && !focusCanceled) || goneTo?.id === session.id}
-              onExit={(code, mute) => ended(session.id, code, mute)}
+              tookOver={session.tookOver}
+              onExit={(code, mute, typing) => ended(session.id, code, mute, typing)}
             />
           </div>
         ))}

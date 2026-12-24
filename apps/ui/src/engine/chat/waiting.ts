@@ -21,6 +21,8 @@
  * chat of its own, which no list has, and the chat's row of its call says that it waits
  * (`Subagent.attention`). It is one item a helper, whatever its agent does meanwhile, and ends
  * when that row says so. One not started yet asks in the chat itself, which is an ask as any.
+ * It stays over a reconnect until the server's word on it is here: gone for a moment and back,
+ * it would be told as if it had asked again.
  *
  * Every agent and API connection counts the same: only the chat's events are read.
  */
@@ -46,6 +48,8 @@ type Waits = {
   questions: Map<string, ChatWaiting>
   /** By the row of each helper's call. */
   helpers: Map<string, ChatWaiting>
+  /** Those of them from before a reconnect that nothing was heard of since. */
+  carried?: Set<string> | undefined
   plan?: ChatWaiting | undefined
   /** A plan turn under way, and the first line of its plan so far: the plan's own item, else its
       last words (as the chat takes them, mirror.ts). */
@@ -61,7 +65,8 @@ export type Waiting = {
       asks and questions that ended while it was read (they stay ended). */
   read(threadId: string, events: readonly DomainEvent[], ended: ReadonlySet<string>): boolean
   /** Takes in the server's list of a chat's helpers, read after the fact. `heard`: those whose
-      row came while it was read, which is newer. Whether what waits in it changed. */
+      row came while it was read, which is newer. One kept over a reconnect that is not on it
+      goes. Whether what waits in it changed. */
   readHelpers(
     threadId: string,
     helpers: readonly { itemId: string; subagent: Subagent }[],
@@ -71,8 +76,11 @@ export type Waiting = {
   of(threadId: string): ChatWaiting[] | undefined
   /** The chat is gone: what waited in it goes too. Whether anything did. */
   forget(threadId: string): boolean
-  /** Everything goes (a reconnect: it is read again). */
-  clear(): void
+  /** A reconnect: all but the helpers goes, and is read again. */
+  reconnected(): void
+  /** No helper of the chat goes on, says a list read after a reconnect: one kept over it, and
+      not heard of since, waits no more. Whether any did. */
+  helpersRest(threadId: string): boolean
   /** The chats anything is noted for. */
   ids(): string[]
   /** The chats seen with a plan waiting (last run, or before a reconnect) not read again yet. */
@@ -141,29 +149,34 @@ export function createWaiting(deps: {
   const questionText = (request: UserInputRequest) =>
     oneLine(request.questions.map((one) => one.question).join(' · '), LINE_MAX)
 
-  /** Since when each helper waits: kept past a reconnect, which reads them again. */
-  const helperSince = new Map<string, number>()
-
   /** Notes whether a helper waits for you; whether that changed. */
   function foldHelper(threadId: string, item: string, agent: Subagent): boolean {
-    const had = chats.get(threadId)?.helpers.get(item)
+    const waits = chats.get(threadId)
+    waits?.carried?.delete(item)
+    const had = waits?.helpers.get(item)
     const asks = agent.state === 'running' && agent.threadId ? agent.attention : undefined
-    if (!asks) {
-      helperSince.delete(item)
-      return had !== undefined && get(threadId).helpers.delete(item)
-    }
+    if (!asks) return waits?.helpers.delete(item) ?? false
     const kind = asks === 'input' ? 'question' : 'approval'
     if (had?.kind === kind) return false
-    const since = had?.since ?? helperSince.get(item) ?? Date.now()
-    helperSince.set(item, since)
     get(threadId).helpers.set(item, {
       id: `helper:${item}`,
       kind,
       text: oneLine([agent.name, agent.description].filter(Boolean).join(': '), LINE_MAX),
       helper: item,
-      since,
+      since: had?.since ?? Date.now(),
     })
     return true
+  }
+
+  /** Lets the helpers go that were kept over a reconnect and not heard of since. */
+  function dropCarried(threadId: string): boolean {
+    const waits = chats.get(threadId)
+    if (!waits?.carried) return false
+    const any = waits.carried.size > 0
+    for (const item of waits.carried) waits.helpers.delete(item)
+    waits.carried = undefined
+    if (any) waits.list = undefined
+    return any
   }
 
   /** Folds one event in; whether what waits changed. `ended`: asks and questions that ended
@@ -297,6 +310,7 @@ export function createWaiting(deps: {
       let any = false
       for (const { itemId, subagent } of helpers)
         if (!heard.has(itemId) && foldHelper(threadId, itemId, subagent)) any = true
+      if (dropCarried(threadId)) any = true
       const waits = chats.get(threadId)
       if (any && waits) waits.list = undefined
       return any
@@ -315,18 +329,27 @@ export function createWaiting(deps: {
     forget(threadId) {
       const waits = chats.get(threadId)
       if (!waits) return false
-      for (const item of waits.helpers.keys()) helperSince.delete(item)
       const had =
         waits.asks.size + waits.questions.size + waits.helpers.size > 0 || waits.plan !== undefined
       chats.delete(threadId)
       if (unread.delete(threadId) || had) keepPlans()
       return had
     },
-    clear() {
-      // What had a plan is read again, as at the start.
-      for (const [id, waits] of chats) if (waits.plan) unread.add(id)
-      chats.clear()
+    reconnected() {
+      for (const [id, { plan, helpers }] of chats) {
+        // What had a plan is read again, as at the start.
+        if (plan) unread.add(id)
+        if (helpers.size === 0) chats.delete(id)
+        else
+          chats.set(id, {
+            asks: new Map(),
+            questions: new Map(),
+            helpers,
+            carried: new Set(helpers.keys()),
+          })
+      }
     },
+    helpersRest: dropCarried,
     keptPlans: () => [...unread],
     ids: () => [...chats.keys()],
   }

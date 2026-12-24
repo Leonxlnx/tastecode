@@ -107,6 +107,7 @@ export function Terminal({
   run,
   active,
   takesFocus = true,
+  tookOver,
   onExit,
 }: {
   /** The terminal's id in the host, for a pane that stops it. */
@@ -117,8 +118,12 @@ export function Terminal({
   active: boolean
   /** Whether it takes the typing as it comes up. */
   takesFocus?: boolean
-  /** `mute`: it ended within its first seconds and had written nothing. */
-  onExit?: (code: number, mute: boolean) => void
+  /** It comes by itself in the place of one that ended. The person may have gone on typing
+      elsewhere since, so it takes the typing as it comes up only if that one had it. */
+  tookOver?: { typing: boolean } | undefined
+  /** `mute`: it ended within its first seconds and had written nothing. `typing`: it had the
+      typing as it ended. */
+  onExit?: (code: number, mute: boolean, typing: boolean) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const term = useRef<XTerm | null>(null)
@@ -144,10 +149,12 @@ export function Terminal({
     void document.fonts.load(`12px ${terminalLook().fontFamily}`).finally(() => {
       document.removeEventListener('focusin', onFocusIn, true)
       if (disposed) return
-      const made = mount(container, { id, cwd, run }, (code, mute) => exit.current?.(code, mute))
+      const made = mount(container, { id, cwd, run }, (code, mute) =>
+        exit.current?.(code, mute, container.contains(document.activeElement)),
+      )
       term.current = made.term
       unmount = made.dispose
-      if (activeNow.current && focuses.current && !moved) made.term.focus()
+      if (activeNow.current && !moved && (tookOver?.typing ?? focuses.current)) made.term.focus()
     })
 
     return () => {
