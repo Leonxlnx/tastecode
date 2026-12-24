@@ -161,7 +161,10 @@ const nameOf = (tab: Element | null | undefined) =>
   tab
     ?.querySelector('.yl-ptab__close')
     ?.getAttribute('aria-label')
-    ?.replace(/^Close /, '')
+    ?.replace(/^Close /, '') ??
+  // The last tab has no close button.
+  [...(tab?.querySelectorAll('.yl-ptab__label .nd-swap__word') ?? [])].at(-1)?.textContent ??
+  tab?.querySelector('.yl-ptab__label')?.textContent
 const labels = () =>
   [...document.querySelectorAll<HTMLElement>('.yl-mtabs .yl-ptab:not([data-leaving])')]
     .sort((a, b) => Number(a.style.order) - Number(b.style.order))
@@ -458,7 +461,7 @@ describe('a Browser tab among the others', () => {
     expect(stubs()[0]!.dataset['active']).toBe('true')
   })
 
-  it('closes with the window’s close key, and the last tab closed leaves New chat', async () => {
+  it('closes with the window’s close key, and the last tab stays', async () => {
     await start()
     await pickNew('Browser')
     await press('w')
@@ -472,7 +475,8 @@ describe('a Browser tab among the others', () => {
     )
     expect(labels()).toEqual(['Browser'])
     await press('w')
-    expect(labels()).toEqual(['New chat'])
+    expect(labels()).toEqual(['Browser'])
+    expect(stubs()).toHaveLength(1)
   })
 
   it('keeps Browser tab DOM nodes in place when top tabs are reordered by dragging', async () => {

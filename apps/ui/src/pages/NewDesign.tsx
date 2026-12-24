@@ -823,7 +823,7 @@ export function NewDesign() {
         icon: <TerminalIcon />,
         run: () => newTab('terminal'),
       },
-      (pages.tabs.length > 1 || active !== 'new-chat') && {
+      pages.tabs.length > 1 && {
         id: 'close-tab',
         label: 'Close tab',
         keys: MAC ? '⌘W' : 'Ctrl W',
@@ -1023,9 +1023,10 @@ export function NewDesign() {
           if (panel.open && panel.pane && (inPanel || chatHidden)) {
             e.preventDefault()
             closeTool(panel.pane)
-          } else if (pages.tabs.length > 1 || active !== 'new-chat') {
+          } else {
+            // The last tab stays, and the key must not close the window either.
             e.preventDefault()
-            closeShown()
+            if (pages.tabs.length > 1) closeShown()
           }
           return
         }
@@ -1360,7 +1361,8 @@ export function NewDesign() {
                   <Suspense fallback={null}>
                     <BrowserPane
                       active={on && !(panel.open && panel.wide)}
-                      close={() => closePage(tab.id)}
+                      // Ctrl+W inside the page.
+                      close={() => pages.tabs.length > 1 && closePage(tab.id)}
                       tab={{
                         start: browserStateOf(tab.state),
                         chat: lastChat,

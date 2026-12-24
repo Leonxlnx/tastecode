@@ -57,6 +57,7 @@ afterEach(async () => {
   if (left) Object.defineProperty(HTMLElement.prototype, 'offsetLeft', left)
   if (width) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width)
   moves = []
+  closed = []
 })
 
 const START: Pages = {
@@ -68,8 +69,10 @@ const START: Pages = {
   on: 'a',
 }
 
-function Strip() {
-  const [pages, setPages] = useState(START)
+let closed: string[] = []
+
+function Strip({ start = START }: { start?: Pages }) {
+  const [pages, setPages] = useState(start)
   const corner = useRef<HTMLElement>(null)
   return (
     <PageTabs
@@ -77,7 +80,7 @@ function Strip() {
       corner={corner}
       hidden={false}
       onPick={(id) => setPages((was) => ({ ...was, on: id }))}
-      onClose={() => {}}
+      onClose={(id) => closed.push(id)}
       onNew={() => {}}
       onMove={(id, to) => {
         moves.push([id, to])
@@ -118,6 +121,35 @@ describe('moving a top tab from the keyboard', () => {
     await act(async () => root.render(<Strip />))
     await key(document.getElementById('yl-mtab-a')!, { key: 'PageDown' })
     expect(order()).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('closing a top tab', () => {
+  const middleClick = (tab: string) =>
+    act(async () => {
+      host
+        .querySelector(`.yl-ptab[data-tab="${tab}"]`)!
+        .dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true }))
+    })
+
+  it('takes its button, a middle click or Delete while there are others', async () => {
+    await act(async () => root.render(<Strip />))
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.yl-ptab[data-tab="b"] .yl-ptab__close')!.click(),
+    )
+    await middleClick('c')
+    await key(document.getElementById('yl-mtab-a')!, { key: 'Delete' })
+    expect(closed).toEqual(['b', 'c', 'a'])
+  })
+
+  it('is not there for the last one', async () => {
+    await act(async () =>
+      root.render(<Strip start={{ tabs: [{ id: 'b', page: 'settings' }], on: 'b' }} />),
+    )
+    expect(host.querySelector('.yl-ptab__close')).toBeNull()
+    await middleClick('b')
+    await key(document.getElementById('yl-mtab-b')!, { key: 'Delete' })
+    expect(closed).toEqual([])
   })
 })
 

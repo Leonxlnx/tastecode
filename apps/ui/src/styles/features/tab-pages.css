@@ -35,7 +35,7 @@ html[data-tab-close='left'] .yl-ptab .yl-ptab__close {
 }
 
 html[data-tab-close='left']
-  .yl-ptab:hover:not([data-narrow])
+  .yl-ptab:hover:not([data-narrow], [data-only])
   :is(.yl-ptab__icon, .yl-ptab__label),
 /* Closed under the pointer, it folds away as it stood. */
 html[data-tab-close='left']
@@ -45,7 +45,7 @@ html[data-tab-close='left']
   translate: 18px 0;
 }
 
-html[data-tab-close='left'] .yl-ptab:hover:not([data-narrow]) .yl-ptab__label {
+html[data-tab-close='left'] .yl-ptab:hover:not([data-narrow], [data-only]) .yl-ptab__label {
   --yl-cut: 24px;
 }
 

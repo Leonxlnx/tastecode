@@ -302,7 +302,10 @@ export function PageTabs({
     }
   })
 
+  /** The last tab stays: its close button goes, and no key or click closes it. */
+  const only = ids.length === 1
   const close = (id: string) => {
+    if (only) return
     const focused = document.activeElement?.id === `yl-mtab-${id}`
     onClose(id)
     if (focused)
@@ -381,6 +384,7 @@ export function PageTabs({
               className="yl-ptab"
               data-tab={id}
               data-on={on || undefined}
+              data-only={only || undefined}
               style={{ order: place }}
               onPointerDown={(e) => drag.onPointerDown(e, id)}
               onMouseDown={(e) => {
@@ -407,14 +411,16 @@ export function PageTabs({
                 </span>
                 <Tip label={label} keys={keysFor(ids.indexOf(id))} />
               </button>
-              <button
-                className="yl-ptab__close"
-                tabIndex={-1}
-                aria-label={`Close ${label}`}
-                onClick={() => close(id)}
-              >
-                <CloseIcon size={14} />
-              </button>
+              {!only && (
+                <button
+                  className="yl-ptab__close"
+                  tabIndex={-1}
+                  aria-label={`Close ${label}`}
+                  onClick={() => close(id)}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              )}
             </div>
           )
         })}

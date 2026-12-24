@@ -444,7 +444,7 @@
   display: inline;
 }
 
-.yl-ptab:hover .yl-ptab__label {
+.yl-ptab:hover:not([data-only]) .yl-ptab__label {
   --yl-cut: 18px;
 }
 

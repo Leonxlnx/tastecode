@@ -6575,29 +6575,30 @@
                   the close button on the left or the right (default) of every tab, the right
                   panel's and the terminals' too; reorder by drag (Escape puts a held tab back) or
                   Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997), Ctrl/Cmd+T (or N),
-                  W and 1-9; each tab keeps its own right panel; tabs that don't fit fold into an N
-                  more button (#2780); a tab can also be a Browser or a Terminal (#2978 #2988
-                  #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat tab at once, a Browser or
-                  Terminal tab opens from the palette (New Browser tab, New Terminal tab), the
-                  Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
-                  a Browser tab is named by its page, a Terminal tab keeps its shell while another
-                  tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from inside a
-                  Terminal too; its shell keeps Ctrl+K, B, N, T and W, and Settings › Keyboard
-                  shortcuts says "not in a Terminal" beside those; from inside a Browser page the
-                  tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T, Ctrl+N,
-                  Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read from the same
-                  list (<code>appKeys.ts</code>, its rows marked <code>fromPages</code>), while the
-                  page keeps every other key, Ctrl+K, Ctrl+B and Ctrl+J among them), and both come
-                  back after a restart in their order, a Browser tab on its address (one whose page
-                  flooded its console and was slowed down or ended shows that address over its start
-                  page and loads it only on Enter or Reload, and says why it waits); a chat tab
-                  further back than the one just left gives its rows back after a second and draws
-                  only what is on the screen when it comes back, at the same place; the window's top
-                  row is 44 px high (was 40), the tabs and the sidebar's and window's buttons 8 px
-                  under its upper edge (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
-                  <code>tabs.ts</code>, <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>); each
-                  New chat tab keeps its own unsent text, also over a restart; the tab of a chat
-                  read from another app shows its title at once and comes back after a restart</span
+                  W and 1-9; the last tab cannot be closed; each tab keeps its own right panel; tabs
+                  that don't fit fold into an N more button (#2780); a tab can also be a Browser or
+                  a Terminal (#2978 #2988 #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat
+                  tab at once, a Browser or Terminal tab opens from the palette (New Browser tab,
+                  New Terminal tab), the Browser pane's Open in a tab moves its page up, and a
+                  link's menu has Open in Tab; a Browser tab is named by its page, a Terminal tab
+                  keeps its shell while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9
+                  switch tabs from inside a Terminal too; its shell keeps Ctrl+K, B, N, T and W, and
+                  Settings › Keyboard shortcuts says "not in a Terminal" beside those; from inside a
+                  Browser page the tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9,
+                  Ctrl+T, Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read
+                  from the same list (<code>appKeys.ts</code>, its rows marked
+                  <code>fromPages</code>), while the page keeps every other key, Ctrl+K, Ctrl+B and
+                  Ctrl+J among them), and both come back after a restart in their order, a Browser
+                  tab on its address (one whose page flooded its console and was slowed down or
+                  ended shows that address over its start page and loads it only on Enter or Reload,
+                  and says why it waits); a chat tab further back than the one just left gives its
+                  rows back after a second and draws only what is on the screen when it comes back,
+                  at the same place; the window's top row is 44 px high (was 40), the tabs and the
+                  sidebar's and window's buttons 8 px under its upper edge
+                  (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>, <code>tabs.ts</code>,
+                  <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>); each New chat tab keeps
+                  its own unsent text, also over a restart; the tab of a chat read from another app
+                  shows its title at once and comes back after a restart</span
                 ></span
               ></label
             >
