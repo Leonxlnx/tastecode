@@ -1100,7 +1100,7 @@ function OffScreen({
       <span className="yl-off__meta">{preview ? `Comes with ${DUO_XCODE}` : device.runtime}</span>
       {!preview && (
         <button className="yl-off__boot" disabled={!!waiting} onClick={onBoot}>
-          {waiting ? <RunningIcon /> : <PowerIcon size={14} />}
+          {waiting ? <RunningIcon kind="chase" /> : <PowerIcon size={14} />}
           <span className="yl-off__boot-text" key={waiting ?? 'boot'}>
             {waiting ?? 'Boot'}
           </span>

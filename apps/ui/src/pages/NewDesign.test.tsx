@@ -105,19 +105,21 @@ describe('the update', () => {
   })
 })
 
-describe('New chat’s chats', () => {
-  it('are on New chat, beside the page’s own chat box', async () => {
+describe('New chat heading', () => {
+  it('shows the original question above a single composer', async () => {
     await act(async () => root.render(<NewDesign />))
-    const page = host.querySelector('.f-home')!.parentElement!
+    const page = host.querySelector('.f-home-line')!.parentElement!
+    expect(page.querySelector('h1')?.textContent).toBe('What are we building?')
+    expect(page.querySelector('.f-home')).toBeNull()
     expect(page.matches('.nd-body')).toBe(true)
     expect(page.querySelectorAll(':scope > .yl-chat')).toHaveLength(1)
   })
 
-  it('are not on a chat', async () => {
+  it('is absent in an open chat', async () => {
     localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:abc' }], on: 0 }))
     await act(async () => root.render(<NewDesign />))
     expect(host.querySelector('.nd-body[data-page="chat"]')).toBeTruthy()
-    expect(host.querySelector('.f-home')).toBeNull()
+    expect(host.querySelector('.f-home-line')).toBeNull()
   })
 })
 
@@ -156,6 +158,9 @@ describe('the Settings tab', () => {
     expect(ui.getByRole('button', { name: 'Appearance', current: 'page' })).toBeTruthy()
     expect(ui.getByRole('heading', { name: 'New chat page' })).toBeTruthy()
     expect(body.scrollTop).toBe(120)
+    expect(ui.queryByText('Make your own')).toBeNull()
+    expect(ui.queryByText('Colour bands')).toBeNull()
+    expect(ui.getByRole('heading', { name: 'Theme' })).toBeTruthy()
 
     fireEvent.click(newChat)
     await press('/')

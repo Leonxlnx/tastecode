@@ -33,7 +33,7 @@ describe('New chat and the first-run sheet', () => {
     expect(shownChatBox(shell(true))).toBeNull()
   })
 
-  it('finds none under the theme editor’s example, which has the page', () => {
+  it('leaves a composer in an inert panel alone', () => {
     const root = shell()
     root.querySelector('.yl-chat')!.setAttribute('inert', '')
     expect(shownChatBox(root)).toBeNull()

@@ -31,7 +31,6 @@ import { baseName } from '../../paths'
 import { useHelpers, useHelperTalk } from '../subagents/store'
 import { askedIn, rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
 import '../../styles/chat.css'
-import '../../styles/features/strip.css'
 
 const MINUTE = 60_000
 /** A key answers a card once it has been up this long: the one that takes an answered card's
@@ -287,10 +286,9 @@ export function Waiting({
   return (
     <div className="yl-prs yl-waiting" onKeyDown={onKey}>
       <div className="yl-prs__side">
-        <div className="yl-prs__top" data-band="page">
+        <div className="yl-prs__top">
           <header className="yl-prs__head">
             <h1 className="yl-prs__title">{WAITING_WORDS.title}</h1>
-            <span className="yl-strip" aria-hidden />
           </header>
         </div>
         <div className="yl-prs__list">

@@ -16,6 +16,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { ChatHelper } from '@yolren/contracts'
+import { runningLook } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { followEnd, type Follower } from '../chat/follow'
 import { Notice, Question, Steps } from '../chat/items'
@@ -116,7 +117,11 @@ function Group({
 
 function Mark({ helper }: { helper: ChatHelper }) {
   if (helper.state === 'running')
-    return helper.needs || helper.queued ? <WaitingIcon /> : <RunningIcon />
+    return helper.needs || helper.queued ? (
+      <WaitingIcon />
+    ) : (
+      <RunningIcon {...runningLook(`helper:${helper.item}`)} />
+    )
   if (helper.state === 'failed') return <FailedIcon />
   if (helper.state === 'stopped') return <StopIcon size={14} />
   return <CheckIcon size={14} />
@@ -394,9 +399,9 @@ function Talk({
       })}
       {running && !writing && (
         <div className="yl-msg yl-msg--agent" data-thinking>
-          {helper.needs ? <WaitingIcon /> : <RunningIcon />}
+          {helper.needs ? <WaitingIcon /> : <RunningIcon kind="chase" />}
           <span className="yl-msg__thinking" key={helper.needs ? 'waiting' : helper.now || word}>
-            {helper.needs ? 'Needs you' : helper.now || word}
+            {helper.needs ? 'Waiting for you' : helper.now || word}
           </span>
         </div>
       )}

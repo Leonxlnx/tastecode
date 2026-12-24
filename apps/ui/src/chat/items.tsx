@@ -1540,14 +1540,8 @@ function FileRow({
   turn,
   file,
   hunks,
-  acts,
-  ends,
 }: {
   id: string
-  /** The only file changed: its row is the card's head, and has what can be done with the card. */
-  acts?: ReactNode
-  /** The last file of the card, however its rows are boxed (Show all, LongRows). */
-  ends?: boolean
   chat?: string | undefined
   turn: string
   file: ChatFile
@@ -1564,41 +1558,33 @@ function FileRow({
   const named = inFolder(useContext(FilesRoot), file.path)
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
   return (
-    <div
-      className="yl-files__file"
-      data-alone={acts ? '' : undefined}
-      data-ends={ends || undefined}
-    >
-      <div className="yl-files__line" data-open={shown || undefined}>
-        <button
-          className="yl-files__row yl-hov"
-          aria-expanded={has ? open : undefined}
-          disabled={!has && !named}
-          onClick={(e) => {
-            if (named && keyedClick(named, e)) return
-            // A file with no patch to show opens in Files.
-            if (has) setOpen(!open)
-            else if (named) openAs(named, 'files')
-          }}
-          {...(named ? menuOn(named) : {})}
-        >
-          {acts && <ChangesIcon size={14} />}
-          <span className="yl-files__name">{nameOf(file.path)}</span>
-          {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
-          <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
-          {file.created && <span className="yl-files__new">New</span>}
-          <Counts file={file} />
-          {has && <ChevronIcon className="yl-tl__chev" size={14} />}
-        </button>
-        {acts}
-      </div>
+    <>
+      <button
+        className="yl-files__row yl-hov"
+        aria-expanded={has ? open : undefined}
+        disabled={!has && !named}
+        onClick={(e) => {
+          if (named && keyedClick(named, e)) return
+          // A file with no patch to show opens in Files.
+          if (has) setOpen(!open)
+          else if (named) openAs(named, 'files')
+        }}
+        {...(named ? menuOn(named) : {})}
+      >
+        <span className="yl-files__name">{nameOf(file.path)}</span>
+        {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
+        <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
+        {file.created && <span className="yl-files__new">New</span>}
+        <Counts file={file} />
+        {has && <ChevronIcon className="yl-tl__chev" size={14} />}
+      </button>
       {menu}
       <Fold id={id} open={open}>
         <OnceOpened>
           <Patch hunks={hunks} file={file.path} />
         </OnceOpened>
       </Fold>
-    </div>
+    </>
   )
 }
 
@@ -1683,44 +1669,6 @@ export function Turn({
   const allId = `files:${item.id}`
   const [allFiles, setAllFiles] = useOpen(allId)
   const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
-  const added = item.files.reduce((sum, file) => sum + file.added, 0)
-  const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
-  const alone = item.files.length === 1
-  // What can be done with the newest changes, in the card's own head.
-  const acts = (
-    <span className="yl-files__acts">
-      {last && (
-        <>
-          <button className="yl-set__btn" aria-label="Review changes" onClick={onChanges}>
-            Review
-          </button>
-          {undo}
-          {git && (
-            <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
-              Commit
-            </button>
-          )}
-          {pr ? (
-            <button className="yl-set__btn" onClick={() => openLink(pr.url)}>
-              Pull request #{pr.number}
-              <ExternalIcon size={12} />
-            </button>
-          ) : (
-            git && (
-              <button
-                className="yl-set__btn"
-                data-ink=""
-                disabled={busy}
-                onClick={() => onSay(PULL_REQUEST)}
-              >
-                Create PR
-              </button>
-            )
-          )}
-        </>
-      )}
-    </span>
-  )
   const fileRow = (at: number) => {
     const file = item.files[at]!
     return (
@@ -1731,24 +1679,21 @@ export function Turn({
         turn={item.id}
         file={file}
         hunks={patches.get(file.path) ?? []}
-        acts={alone ? acts : undefined}
-        ends={at === item.files.length - 1}
       />
     )
   }
+  const added = item.files.reduce((sum, file) => sum + file.added, 0)
+  const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
     <>
       {item.files.length > 0 && (
         <section className="yl-files" aria-label="Files changed">
           <div className="yl-files__card">
-            {!alone && (
-              <div className="yl-files__head">
-                <ChangesIcon size={14} />
-                <span className="yl-files__title">{item.files.length} files changed</span>
-                <Counts file={{ added, removed }} />
-                {acts}
-              </div>
-            )}
+            <div className="yl-files__head">
+              <ChangesIcon size={14} />
+              <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
+              <Counts file={{ added, removed }} />
+            </div>
             <LongRows count={first}>{fileRow}</LongRows>
             {first < item.files.length && (
               <Fold id={allId} open={allFiles}>
@@ -1761,6 +1706,37 @@ export function Turn({
               </button>
             )}
           </div>
+          {last && (
+            <div className="yl-files__tray">
+              <button className="yl-set__btn" onClick={onChanges}>
+                Review changes
+              </button>
+              {undo}
+              <span className="yl-files__gap" />
+              {git && (
+                <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
+                  Commit
+                </button>
+              )}
+              {pr ? (
+                <button className="yl-set__btn" onClick={() => openLink(pr.url)}>
+                  Pull request #{pr.number}
+                  <ExternalIcon size={12} />
+                </button>
+              ) : (
+                git && (
+                  <button
+                    className="yl-set__btn"
+                    data-ink=""
+                    disabled={busy}
+                    onClick={() => onSay(PULL_REQUEST)}
+                  >
+                    Create PR
+                  </button>
+                )
+              )}
+            </div>
+          )}
         </section>
       )}
       {card && item.cut && <CutCard ms={item.ms} busy={busy} onSay={onSay} />}

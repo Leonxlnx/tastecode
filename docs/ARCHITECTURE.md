@@ -1435,6 +1435,11 @@ same behaviour (`apps/server/src/computer-use/`).
 
 ## Themes people write themselves
 
+The centered New chat page keeps a single prompt. Recent chats already have a sidebar, so
+the page no longer needs a second list or a separate layout setting. The theme menu in
+Settings selects the active light or dark look. The window leaves saved files in place and
+does not load an editor or preview sessions.
+
 A theme is a file in the data folder's `themes` folder ([THEMES.md](./THEMES.md) is how one is
 written, for people and agents alike).
 
@@ -1541,6 +1546,7 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-24 | Restored the centered composer and compact chat layout. Kept theme selection and removed the in-app theme editor.                                                                                                                                                                                         |
 | 2026-12-24 | Kept pending messages across restarts, retained consecutive Restore steps and added process ownership checks after a crash.                                                                                                                                                                               |
 | 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
 | 2026-10-20 | Removed direct API connections; a user's own key runs through OpenCode's sign-in.                                                                                                                                                                                                                         |

@@ -709,7 +709,7 @@ export function ImportPicker({
         </div>
       ) : looking ? (
         <p className="yl-ip__looking" role="status">
-          <RunningIcon /> Looking for chats
+          <RunningIcon kind="chase" /> Looking for chats
         </p>
       ) : (
         nothing && !unlisted && imports.known && <p className="yl-ip__empty">{nothing}</p>
@@ -747,7 +747,7 @@ export function ImportPicker({
       )}
       {unread.length > 0 && (
         <p className="yl-ip__unread" aria-live="polite">
-          <RunningIcon /> {unreadLine(unread.map((source) => source.name))}
+          <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
         </p>
       )}
 

@@ -41,7 +41,7 @@ export function Looking({
   return (
     <p className={className} role={text === LOOKING ? undefined : 'status'}>
       {running && (text === LOOKING || text === CONNECTING || text === RECONNECTING) && (
-        <RunningIcon />
+        <RunningIcon kind="chase" />
       )}
       {text}
       {retry && (

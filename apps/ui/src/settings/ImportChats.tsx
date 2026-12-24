@@ -7,13 +7,13 @@
  *
  * The first-start offer (features/imports/ImportOffer.tsx) opens this page.
  */
-import { ImportIcon } from '../icons'
+import { HistoryIcon } from '../icons'
 import { Heading } from '../Settings'
 import { ImportPicker } from '../features/imports/ImportPicker'
 import { offerOf, useImports } from '../features/imports/imports'
 
 export function ImportNavIcon() {
-  return <ImportIcon />
+  return <HistoryIcon />
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>

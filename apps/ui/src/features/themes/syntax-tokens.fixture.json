@@ -85,7 +85,6 @@
       "--focus-ring-inset": "-2px",
       "--focus-ring-offset": "2px",
       "--font-geist": "'Geist Variable', var(--font-system)",
-      "--font-display": "var(--font-geist)",
       "--font-humanist": "Aptos, Candara, 'Segoe UI', sans-serif",
       "--font-inter": "'Inter Variable', var(--font-system)",
       "--font-mono": "'Geist Mono Variable', 'Cascadia Code', ui-monospace, monospace",
@@ -187,14 +186,7 @@
       "--yl-warn-2": "#dfa449",
       "--yl-warn-3": "#e9b55c",
       "--yl-warn-fill": "#d99d2e",
-      "--yl-warn-rgb": "226 166 62",
-      "--home-1": "#ea4fae",
-      "--home-2": "#a650e4",
-      "--home-3": "#7460ee",
-      "--home-4": "#4f6cee",
-      "--home-5": "#3f86d8",
-      "--home-light": "#fff0fa",
-      "--home-grain": "1"
+      "--yl-warn-rgb": "226 166 62"
     },
     "shell": {
       "--nd-accent": "#e6e6e7",
@@ -253,11 +245,10 @@
       "--yl-menu-tray": "#171718",
       "--yl-mtabs-left": "max( 0px, calc( var(--nd-toggle-park) + 36px - var(--nd-rail-now, var(--nd-rail-w)) - var(--nd-card-left, 0px) ) )",
       "--yl-panel-col": "0px",
-      "--yl-panel-fit": "clamp( 320px, var(--yl-panel-w, 440px), calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - var(--yl-side, 0px) - 460px) )",
+      "--yl-panel-fit": "clamp( 320px, var(--yl-panel-w, 440px), calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - 460px) )",
       "--yl-pop": "cubic-bezier(0.22, 1, 0.36, 1)",
       "--yl-r-control": "12px",
       "--yl-r-panel": "26px",
-      "--yl-side": "0px",
       "--yl-tip-delay": "1s",
       "--yl-unpop": "cubic-bezier(0.5, 0, 0.75, 0.4)"
     },
@@ -372,7 +363,6 @@
       "--focus-ring-inset": "-2px",
       "--focus-ring-offset": "2px",
       "--font-geist": "'Geist Variable', var(--font-system)",
-      "--font-display": "var(--font-geist)",
       "--font-humanist": "Aptos, Candara, 'Segoe UI', sans-serif",
       "--font-inter": "'Inter Variable', var(--font-system)",
       "--font-mono": "'Geist Mono Variable', 'Cascadia Code', ui-monospace, monospace",
@@ -474,14 +464,7 @@
       "--yl-warn-2": "#b7791f",
       "--yl-warn-3": "#9a6518",
       "--yl-warn-fill": "#e5a000",
-      "--yl-warn-rgb": "183 121 31",
-      "--home-1": "#fa3fa9",
-      "--home-2": "#a646ea",
-      "--home-3": "#6d57f0",
-      "--home-4": "#3f72f0",
-      "--home-5": "#1f8ae0",
-      "--home-light": "#4a1a4e",
-      "--home-grain": "1"
+      "--yl-warn-rgb": "183 121 31"
     },
     "shell": {
       "--nd-accent": "#1f1f22",
@@ -540,11 +523,10 @@
       "--yl-menu-tray": "#ebebed",
       "--yl-mtabs-left": "max( 0px, calc( var(--nd-toggle-park) + 36px - var(--nd-rail-now, var(--nd-rail-w)) - var(--nd-card-left, 0px) ) )",
       "--yl-panel-col": "0px",
-      "--yl-panel-fit": "clamp( 320px, var(--yl-panel-w, 440px), calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - var(--yl-side, 0px) - 460px) )",
+      "--yl-panel-fit": "clamp( 320px, var(--yl-panel-w, 440px), calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - 460px) )",
       "--yl-pop": "cubic-bezier(0.22, 1, 0.36, 1)",
       "--yl-r-control": "12px",
       "--yl-r-panel": "26px",
-      "--yl-side": "0px",
       "--yl-tip-delay": "1s",
       "--yl-unpop": "cubic-bezier(0.5, 0, 0.75, 0.4)"
     },

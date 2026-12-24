@@ -223,6 +223,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 2px;
 }
 
+.nd-hicon--search .nd-hicon__glass {
+  transform: translate(-0.5px, -0.5px);
+}
+
 .nd-top__slot {
   flex: none;
   width: 28px;
@@ -1198,8 +1202,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 :where(.nd) :where(.yl-status__item:focus-visible)::before,
 :where(.nd) :where(.yl-cproj__row:hover > .yl-cproj)::before,
 :where(.nd) :where(.yl-crow:hover)::after,
-:where(.nd) :where(.yl-crow[data-menu])::after,
-:where(.nd) :where(.yl-crow[data-pointed])::after {
+:where(.nd) :where(.yl-crow[data-menu])::after {
   opacity: 1;
   scale: 1;
 }
@@ -1495,21 +1498,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 [data-platform='darwin'][data-fullscreen] .nd {
   --nd-rail-w: 240px;
   --nd-toggle-park: 16px;
-}
-
-/* A large window has the room for whole names. */
-@media (width >= 1600px) {
-  .nd.nd,
-  [data-platform='darwin'][data-fullscreen] .nd {
-    --nd-rail-w: 280px;
-  }
-}
-
-@media (width >= 1800px) {
-  .nd.nd,
-  [data-platform='darwin'][data-fullscreen] .nd {
-    --nd-rail-w: 312px;
-  }
 }
 
 [data-platform='darwin'][data-fullscreen] .nd-top {
@@ -3626,7 +3614,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-crow:is([data-current], [data-status='ready'], [data-status='waiting'], [data-status='failed'])
   .yl-crow__main,
-.yl-crow:is(:hover, [data-pointed]) .yl-crow__main {
+.yl-crow:hover .yl-crow__main {
   color: var(--nd-text);
 }
 
@@ -3646,17 +3634,38 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* A chat at work (ChatList.tsx): the app's one sign for it, in the colour of its band. */
-.yl-crow__busy {
+/* Which agent works on a chat (WorkingMark.tsx): its own mark, breathing slowly, on the
+   chat's row and in its header. One opacity animation for the compositor; nothing on a
+   streamed answer's path. Gone when the turn ends. */
+.yl-working {
   display: grid;
-  color: var(--yl-sign, inherit);
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  animation: yl-working 2s ease-in-out infinite;
+}
+
+.yl-working > .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.yl-thread__chip > .yl-working {
+  margin-block: 1px;
+}
+
+@keyframes yl-working {
+  50% {
+    opacity: 0.4;
+  }
 }
 
 .yl-dot {
   width: 6px;
   height: 6px;
   border-radius: calc(50% * var(--th-round, 1));
-  background: var(--yl-news, var(--th-mark, currentColor));
+  background: var(--th-mark, currentColor);
 }
 
 .yl-mark-waiting,
@@ -3671,6 +3680,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   height: 16px;
 }
 
+.yl-run > svg,
 .yl-run__dots {
   position: absolute;
   top: 50%;
@@ -3686,11 +3696,15 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   height: 16px;
 }
 
+.yl-run > svg {
+  opacity: 0.18;
+}
+
 .yl-crow__title {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  mask-image: linear-gradient(to left, transparent, #000 32px);
+  mask-image: linear-gradient(to left, transparent, #000 18px);
 }
 
 .yl-crow__text {
@@ -3699,7 +3713,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-crow__end {
   display: grid;
-  padding-left: 7px;
   align-items: center;
   justify-items: end;
 }
@@ -4101,8 +4114,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 
   .yl-crow__mark,
-  .yl-cproj__mark {
+  .yl-cproj__mark,
+  .yl-working {
     animation: none;
+  }
+
+  .yl-run > svg {
+    opacity: 0.4;
   }
 }
 
@@ -4392,8 +4410,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-set__title {
-  font: 600 28px / 32px var(--font-display);
-  letter-spacing: -0.022em;
+  font: 600 20px / 24px var(--font-ui);
+  letter-spacing: -0.012em;
 }
 
 .yl-set__heading {
@@ -4623,18 +4641,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* The quiet secondary: a faint fill, the text in full. */
-.yl-set__btn[data-soft] {
-  height: 28px;
-  padding: 0 12px;
-  background: rgb(var(--yl-fg) / 5%);
-  color: var(--nd-text);
-}
-
-.yl-set__btn[data-soft]:hover {
-  background: rgb(var(--yl-fg) / 8%);
-}
-
 .yl-set__btn[data-ink] {
   background: var(--th-action, var(--nd-text));
   color: var(--th-on-action, var(--yl-on-ink));
@@ -4689,6 +4695,155 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-align: left;
 }
 
+.yl-set__card.yl-looks {
+  flex-direction: row;
+  gap: 6px;
+  padding: 12px 12px 10px;
+}
+
+.yl-look {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  transition: color 160ms ease;
+}
+
+.yl-look[aria-checked='true'] {
+  color: var(--nd-text);
+}
+
+.yl-look__frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 168px;
+  aspect-ratio: 16 / 10;
+  border: 1.5px solid transparent;
+  border-radius: 15px;
+  corner-shape: squircle;
+  transition: border-color 160ms ease;
+}
+
+.yl-look:hover .yl-look__frame,
+.yl-look:focus-visible .yl-look__frame {
+  border-color: rgb(var(--yl-fg) / 14%);
+}
+
+.yl-look:focus-visible {
+  outline: none;
+}
+
+.yl-look[aria-checked='true'] .yl-look__frame {
+  border-color: var(--nd-text);
+}
+
+.yl-look__half {
+  position: absolute;
+  inset: 0;
+  display: block;
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
+}
+
+.yl-look__shot {
+  --lk-ground: #f3f4f6;
+  --lk-paper: #fff;
+  --lk-card: #fff;
+  --lk-ink: #1f1f22;
+  --lk-sel: #e5e7eb;
+  --lk-tray: #ebebed;
+  --lk-edge: #dcdde2;
+  --lk-line: rgb(0 0 0 / 8%);
+
+  position: absolute;
+  inset: 3px;
+  display: flex;
+  gap: 4px;
+  padding: 5px 5px 5px 4px;
+  border: 0.5px solid var(--lk-line);
+  border-radius: 11px;
+  corner-shape: squircle;
+  overflow: clip;
+  background: var(--lk-ground);
+  background-clip: padding-box;
+}
+
+.yl-look__shot[data-look='dark'] {
+  --lk-ground: #090909;
+  --lk-paper: #131313;
+  --lk-card: #1c1c1e;
+  --lk-ink: #e6e6e7;
+  --lk-sel: #232325;
+  --lk-tray: #171718;
+  --lk-edge: #262628;
+  --lk-line: rgb(255 255 255 / 8%);
+}
+
+.yl-look__rail {
+  display: flex;
+  flex: 0 0 27%;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 9px;
+}
+
+.yl-look__rail i,
+.yl-look__page > i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--lk-ink) 16%, transparent);
+}
+
+.yl-look__rail i {
+  width: 68%;
+  margin-left: 4px;
+}
+
+.yl-look__rail i[data-on] {
+  width: auto;
+  height: 9px;
+  margin: 0 0 1px;
+  border-radius: 4px;
+  corner-shape: squircle;
+  background: var(--lk-sel);
+}
+
+.yl-look__page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 9px 7px;
+  border-radius: 7px;
+  corner-shape: squircle;
+  background: var(--lk-paper);
+}
+
+.yl-look__page > i {
+  width: 64%;
+  background: color-mix(in srgb, var(--lk-ink) 22%, transparent);
+}
+
+.yl-look__page > i + i {
+  width: 42%;
+  background: color-mix(in srgb, var(--lk-ink) 12%, transparent);
+}
+
+.yl-look__box {
+  display: block;
+  height: 15px;
+  margin-top: auto;
+  border: 1px solid var(--lk-edge);
+  border-radius: 5px;
+  corner-shape: squircle;
+  background: linear-gradient(var(--lk-card) 58%, var(--lk-tray) 58%);
+}
+
 .yl-set__toggle {
   display: flex;
   align-items: center;
@@ -4721,23 +4876,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
   text-wrap: pretty;
-}
-
-/* A switch of a setting of its own is a thing to press; in a menu it is only the row's sign. */
-.yl-set .yl-switch {
-  width: 36px;
-  height: 20px;
-  border-radius: calc(10px * var(--th-round, 1));
-}
-
-.yl-set .yl-switch::after {
-  width: 16px;
-  height: 16px;
-  border-radius: calc(8px * var(--th-round, 1));
-}
-
-.yl-set .yl-switch[data-on]::after {
-  translate: 16px 0;
 }
 
 .yl-set__toggle .yl-switch {
@@ -5531,7 +5669,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-prs {
   --yl-pr-edge: var(--yl-edge);
-  --yl-pr-col: min(100% - 68px, 740px);
+  --yl-pr-col: min(100% - 48px, 760px);
   position: relative;
   width: 100%;
   height: 100%;
@@ -5567,16 +5705,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   align-items: center;
   gap: 6px;
-  position: relative;
   height: 32px;
-  margin: 0 0 20px;
+  margin: 0 2px 14px 10px;
 }
 
-/* The pages' names are set in the face of the titles on New chat. */
 .yl-prs__title {
   margin-right: auto;
-  font: 600 28px / 32px var(--font-display);
-  letter-spacing: -0.022em;
+  font: 600 20px / 24px var(--font-ui);
+  letter-spacing: -0.012em;
 }
 
 .yl-prs__account {
@@ -5686,11 +5822,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__rows {
-  /* The page's name, its search, the groups' names and the rows' first signs stand on one edge: a
-     row's plate goes out past it on both sides. */
-  width: calc(var(--yl-pr-col) + 20px);
+  width: var(--yl-pr-col);
   margin: 0 auto;
-  padding: 20px 0 56px;
+  padding: 6px 0 56px;
   animation: yl-prs-rows 220ms ease-out backwards;
 }
 
@@ -5700,12 +5834,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* How the list is put together, in the title's row: a control, not one of the list's own names. */
 .yl-prs__organize {
-  height: 28px;
-  padding: 0 8px 0 10px;
-  color: var(--nd-text-2);
-  font: 500 13px / 16px var(--font-ui);
+  margin-top: 4px;
 }
 
 .yl-prs__group {
@@ -5714,147 +5844,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__group + .yl-prs__group {
-  margin-top: 24px;
-}
-
-.yl-prs .yl-cgroup {
-  gap: 8px;
-  font: 500 13px / 16px var(--font-ui);
-}
-
-.yl-prs .yl-cgroup__count {
-  margin: 0;
-}
-
-/* What is asked of you is said as strongly as on the sidebar: in the same badge. */
-.yl-prs__group[data-group='review'] > .yl-cgroup {
-  margin-bottom: 6px;
-  color: var(--nd-text);
-}
-
-.yl-prs__group[data-group='review'] .yl-cgroup__count {
-  box-sizing: border-box;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: calc(9px * var(--th-round, 1));
-  background: var(--th-action, var(--nd-text));
-  color: var(--th-on-action, var(--yl-on-ink));
-  font: 600 11.5px / 18px var(--font-ui);
-  text-align: center;
-}
-
-/* The next review (PullRequests.tsx, Lead). */
-.yl-prlead {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 124px;
-  margin-bottom: 8px;
-  padding: 20px 28px;
-  border-radius: var(--yl-r-panel);
-  corner-shape: squircle;
-  background: var(--th-action, var(--nd-text));
-  color: var(--th-on-action, var(--yl-on-ink));
-  text-align: left;
-  transition: background-color 160ms ease;
-}
-
-.yl-prlead:is(:hover, [data-on]) {
-  background: var(--th-action-hover, var(--yl-ink-hover));
-}
-
-.yl-prlead:focus-visible {
-  outline: 2px solid var(--nd-text);
-  outline-offset: 2px;
-}
-
-.yl-prlead__words {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.yl-prlead__title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  font: 600 28px / 33px var(--font-display);
-  letter-spacing: -0.026em;
-  text-wrap: balance;
-}
-
-.yl-prlead__from {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  font: 400 14px / 18px var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  opacity: 0.82;
-}
-
-/* On the band everything has the band's one ink: its sign says how its checks went. */
-.yl-prlead .yl-pr__check,
-.yl-prlead .yl-pr__check > .nd-icon {
-  color: inherit;
-}
-
-.yl-prlead .yl-pr__check {
-  font: inherit;
-}
-
-.yl-prlead__act {
-  display: grid;
-  flex: none;
-  place-items: center;
-  height: 40px;
-  padding: 0 20px;
-  border-radius: 10px;
-  corner-shape: squircle;
-  background: var(--th-on-action, var(--yl-on-ink));
-  color: var(--th-action, var(--nd-text));
-  font: 560 15px / 1 var(--font-display);
-  letter-spacing: -0.01em;
-}
-
-/* A row, and the one thing it needs of you. */
-.yl-prow {
-  position: relative;
-}
-
-.yl-prow__act {
-  position: absolute;
-  top: calc(50% - 14px);
-  right: 10px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--th-fill, light-dark(#e5e7eb, rgb(255 255 255 / 9%)));
-  color: var(--nd-text);
-  font: 500 13px / 1 var(--font-ui);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease;
-}
-
-.yl-prow:is(:hover, :focus-within) > .yl-prow__act {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.yl-prow__act:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: 1px;
-}
-
-.yl-prow[data-acts]:is(:hover, :focus-within) .yl-pr__size {
-  opacity: 0;
+  margin-top: 10px;
 }
 
 .yl-prs .yl-cgroup:disabled {
@@ -5942,106 +5932,29 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font-variant-numeric: tabular-nums;
 }
 
-/* A pull request on two lines: what it is and where it comes from, how it stands, how large it is.
-   The two columns on the right are at one place in every row. */
-.yl-pr--two {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 112px 96px;
-  column-gap: 12px;
-  height: 54px;
-}
-
-.yl-pr--two > .yl-pr__state {
-  align-self: start;
-  margin-top: 10px;
-}
-
-:is(.yl-pr__name, .yl-pr__stand, .yl-pr__size) {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-}
-
-.yl-pr--two .yl-pr__title {
-  flex: none;
-}
-
-/* How its checks went stands on the title's line, the review's word under it where that word does. */
-.yl-pr__stand {
-  align-self: start;
-  justify-content: flex-start;
-  gap: 3px;
-  margin-top: 10px;
-}
-
-.yl-pr__stand > .yl-pr__word {
-  padding-left: 18px;
-}
-
-.yl-pr__stand > .yl-pr__word:first-child {
-  padding-top: 1px;
-}
-
-.yl-pr__from {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  color: var(--nd-text-3);
-  font: 400 12.5px / 16px var(--font-ui);
-  white-space: nowrap;
-}
-
-.yl-pr__from > .yl-pr__repo {
-  max-width: 50%;
-  padding: 0;
-  font-variant-numeric: tabular-nums;
-}
-
 .yl-pr__who {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 5px;
-  min-width: 14px;
-  overflow: hidden;
-  color: var(--nd-text-2);
-}
-
-.yl-pr__branch {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.yl-pr__size {
-  align-items: flex-end;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
 }
 
 .yl-pr__check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--nd-text-2);
-  font: 500 12.5px / 16px var(--font-ui);
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--nd-text-3);
 }
 
-.yl-pr__check[data-checks='failing'] {
-  color: var(--yl-del);
-}
-
-.yl-pr__check[data-checks='passing'] > .nd-icon {
-  color: var(--yl-add);
-}
-
-.yl-pr__check > .yl-mark-failed {
-  color: inherit;
+.yl-pr__check[data-high] {
+  color: var(--yl-warn);
 }
 
 .yl-pr__check .yl-run {
-  margin: 0 -2px;
+  scale: 0.75;
 }
 
 .yl-pr__time {
@@ -6054,21 +5967,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 @container prs (width < 560px) {
-  .yl-pr:not(.yl-pr--two) .yl-pr__repo {
+  .yl-pr__repo {
     display: none;
-  }
-
-  .yl-pr--two {
-    grid-template-columns: 16px minmax(0, 1fr) auto auto;
-  }
-
-  .yl-pr__branch {
-    display: none;
-  }
-
-  .yl-prlead {
-    flex-wrap: wrap;
-    padding: 20px;
   }
 }
 
@@ -6077,9 +5977,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   align-items: center;
   gap: 16px;
-  height: 54px;
+  height: 34px;
   margin-top: 2px;
-  padding: 0 10px 0 38px;
+  padding: 0 10px 0 35px;
   overflow: hidden;
   animation: yl-np-row 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
@@ -6877,24 +6777,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* One width for every section, so the list on the left stays where it is; what is beside it is as
-   wide as a chat. */
 .yl-set {
-  width: min(100% - 64px, 944px);
-}
-
-.yl-set__head {
-  position: relative;
-  display: grid;
-  grid-template-columns: 196px minmax(0, 1fr) auto;
-  column-gap: 28px;
-  padding: 0;
-}
-
-/* The search stands on the edge of what it searches, the title on that of the list's icons. */
-.yl-set__head > .yl-set__title {
-  margin: 0;
-  padding-left: 9px;
+  width: min(100% - 64px, 820px);
 }
 
 .yl-set__layout {
@@ -6902,7 +6786,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   grid-template-columns: 196px minmax(0, 1fr);
   gap: 28px;
   align-items: start;
-  margin-top: 32px;
+  margin-top: 18px;
 }
 
 .yl-set__nav {
@@ -6946,33 +6830,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* TasteCode's: search across Settings (settings/SettingsSearch.tsx). */
-/* The app's one search field: soft, with its glass (Pull requests, the Files panel's filter). */
 .yl-set__find {
   position: relative;
   flex: 1;
-  max-width: 320px;
-  margin: 0;
-  color: var(--nd-text-3);
-}
-
-.yl-set__find > svg {
-  position: absolute;
-  top: 9px;
-  left: 11px;
-  pointer-events: none;
+  max-width: 300px;
+  margin: 0 16px;
 }
 
 .yl-set__search {
-  display: block;
   width: 100%;
-  height: 32px;
-  padding: 0 10px 0 34px;
-  border: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--yl-card-line);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--yl-menu-hover);
+  background: var(--yl-menu-tray);
   color: var(--nd-text);
-  font: 400 14px / 18px var(--font-ui);
+  font: 400 13px / 16px var(--font-ui);
   user-select: text;
 }
 
@@ -7310,10 +7184,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 @media (width < 860px) {
-  .yl-set__head {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-
   .yl-set__layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -8129,15 +7999,14 @@ button.yl-usage__use {
   display: flex;
   align-items: center;
   gap: 6px;
-  position: relative;
   height: 32px;
-  margin: 0 2px 20px 10px;
+  margin: 0 2px 14px 10px;
 }
 
 .yl-prof__title {
   margin-right: auto;
-  font: 600 28px / 32px var(--font-display);
-  letter-spacing: -0.022em;
+  font: 600 20px / 24px var(--font-ui);
+  letter-spacing: -0.012em;
 }
 
 .yl-prof__me {
@@ -8784,26 +8653,13 @@ button.yl-usage__use {
   margin-top: 6px;
 }
 
-/* The one number here that asks for something: filled, and its row as strong as a name. */
+/* The one number here that asks for something: it is as strong as a name. */
 .nd-nav__count {
-  box-sizing: border-box;
-  min-width: 18px;
-  height: 18px;
-  /* Its edge in line with the times of the chats under it. */
+  /* In line with the times of the chats under it. */
   margin-right: -5px;
   margin-left: auto;
-  padding: 0 5px;
-  border-radius: calc(9px * var(--th-round, 1));
-  background: var(--th-action, var(--nd-text));
-  color: var(--th-on-action, var(--yl-on-ink));
-  font: 600 11.5px / 18px var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.nd-nav__item:has(> .nd-nav__count) .nd-nav__label {
   color: var(--nd-text);
-  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Nothing waits: its sign is as quiet as the others in the list. */

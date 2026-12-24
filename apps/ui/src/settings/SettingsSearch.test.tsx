@@ -200,7 +200,7 @@ describe('Settings search field', () => {
   })
 
   it('brings up what hides a setting while that is not on its page', async () => {
-    const marked = await broughtUp('dither')
+    const marked = await broughtUp('fine tuning')
     expect(marked?.classList.contains('yl-set')).toBe(false)
     expect(marked?.textContent).toBe('New chat page')
   })

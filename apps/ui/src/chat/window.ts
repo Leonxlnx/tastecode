@@ -187,18 +187,11 @@ function measure(col: HTMLElement, box: HTMLElement, sizes: Map<string, number>)
     }
   }
   close(rect.bottom - px(style.paddingBottom) - px(style.borderBottomWidth) - base + gap)
-  // The chat's title over its first turn (ChatName.tsx).
-  const lead = col.querySelector(':scope > [data-lead]')?.getBoundingClientRect().height
   return {
     gap,
     base,
     tops,
-    contentTop:
-      rect.top +
-      px(style.paddingTop) +
-      px(style.borderTopWidth) -
-      base +
-      (lead === undefined ? 0 : lead + gap),
+    contentTop: rect.top + px(style.paddingTop) + px(style.borderTopWidth) - base,
   }
 }
 

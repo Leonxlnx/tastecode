@@ -16,7 +16,6 @@ export type ThemePaint = {
   colours: ThemeColours
   fonts: { interface?: string | undefined; code?: string | undefined }
   corners?: number | undefined
-  grain?: number | undefined
 }
 
 /** A theme's look worked out, or nothing when it has no such look. */
@@ -28,7 +27,6 @@ export function paintOf(theme: Theme, look: ThemeLook): ThemePaint | undefined {
     colours: deriveTheme(look, side).colours,
     fonts: theme.fonts,
     corners: theme.corners,
-    grain: theme.grain,
   }
 }
 
@@ -111,22 +109,8 @@ const ROOT = {
   '--yl-warn-fill': 'warning',
   '--yl-warn-rgb': rgb('warning'),
 
-  // The chats' bands on New chat (apps/ui/src/features/home/palette.ts mixes their tones).
-  '--home-1': 'band-1',
-  '--home-2': 'band-2',
-  '--home-3': 'band-3',
-  '--home-4': 'band-4',
-  '--home-5': 'band-5',
-  '--home-light': 'band-light',
-
   // What the stylesheets write as a fixed pair of colours and give a theme by name:
   // `var(--th-line, light-dark(...))`. Nothing else sets these.
-  // The same bands' colours away from New chat, where the app's own look has none.
-  '--th-band-1': 'band-1',
-  '--th-band-2': 'band-2',
-  '--th-band-3': 'band-3',
-  '--th-band-4': 'band-4',
-  '--th-band-5': 'band-5',
   '--th-frame': 'frame',
   // Where the theme draws lines around things, the one that is open or chosen has the accent's.
   '--th-frame-on': {
@@ -265,7 +249,7 @@ function tokens(map: TokenTable, colours: ThemeColours): string[] {
 const px = (value: number) => `${Math.round(value * 100) / 100}px`
 
 /** One look's part of the sheet. */
-function sideCss({ look, colours, fonts, corners, grain }: ThemePaint): string {
+function sideCss({ look, colours, fonts, corners }: ThemePaint): string {
   // Each attribute said again weighs more than the app's own rules, whichever file loads last.
   const root = `:root[data-theme='${look}'][data-theme][data-theme]`
   const shell = `:root[data-theme='${look}'] .nd.nd.nd`
@@ -282,8 +266,6 @@ function sideCss({ look, colours, fonts, corners, grain }: ThemePaint): string {
   }
   const round = corners === undefined || corners === 1 ? undefined : corners
   if (round !== undefined) words.push(`--th-round: ${Math.round(round * 100) / 100}`)
-  if (grain !== undefined && grain !== 1)
-    words.push(`--home-grain: ${Math.round(grain * 100) / 100}`)
   const start = `:root[data-theme='${look}']:not([data-material])`
   const parts = [
     // Before the interface has started, the window is the theme's own ground.
@@ -334,14 +316,7 @@ export const themeCss = (paints: readonly (ThemePaint | undefined)[]): string =>
 
 /** The tokens a theme sets, for the tests that hold them to the app's stylesheets. */
 export const THEME_TOKENS = {
-  root: [
-    ...Object.keys(ROOT),
-    '--font-ui',
-    '--font-mono',
-    '--th-code-font',
-    '--th-round',
-    '--home-grain',
-  ],
+  root: [...Object.keys(ROOT), '--font-ui', '--font-mono', '--th-code-font', '--th-round'],
   shell: [...Object.keys({ ...SHELL, ...DARK_SHELL }), '--yl-r-control', '--yl-r-panel'],
   menu: Object.keys(MENU),
   prompt: Object.keys(PROMPT),

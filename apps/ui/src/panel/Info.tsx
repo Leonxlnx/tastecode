@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
+import { runningLook } from '../chats'
 import { pickerModel } from '../chat/outgoing'
 import { withTier } from '../chat/setupTier'
 import '../chat/tierResolver'
@@ -55,7 +56,7 @@ function State({ chat, doing }: { chat: ChatSummary; doing: string | undefined }
   if (chat.state === 'running')
     return (
       <>
-        <RunningIcon />
+        <RunningIcon {...runningLook(chat.id)} />
         {doing || 'Working'}
       </>
     )
@@ -63,7 +64,7 @@ function State({ chat, doing }: { chat: ChatSummary; doing: string | undefined }
     return (
       <>
         <WaitingIcon />
-        Needs you
+        Waiting for you
       </>
     )
   if (chat.state === 'failed')
@@ -223,7 +224,7 @@ export function InfoPane({ open }: PaneProps) {
                     {task.state === 'done' ? (
                       <TaskDoneIcon />
                     ) : task.state === 'running' && busy ? (
-                      <RunningIcon />
+                      <RunningIcon kind="chase" />
                     ) : (
                       <TaskOpenIcon />
                     )}

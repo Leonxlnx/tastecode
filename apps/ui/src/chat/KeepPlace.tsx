@@ -5,8 +5,6 @@ interface Props {
   chat: string
   /** The chat's first item: it changes when earlier turns go in above. */
   first: string | undefined
-  /** All of the chat is here: its title stands over its first turn (ChatName.tsx). */
-  whole?: boolean
   /** The newest turn that ended: its steps and short texts are drawn anew as its work. */
   ended?: string | undefined
   /** Item asked to be rendered immediately when a long ended turn's chunk wasn't mounted yet. */
@@ -36,7 +34,7 @@ function inSight(box: HTMLElement): Kept | null {
 /**
  * Keeps what you read in place when earlier turns of the chat go in above it: the scroller
  * moves down by as much as they added. The column's height is read just before React puts
- * them in (getSnapshotBeforeUpdate), and only when the first item changed or the title came in: a render for a
+ * them in (getSnapshotBeforeUpdate), and only when the first item changed: a render for a
  * streamed piece, or the turn window drawing more turns, reads nothing (each read there laid
  * out the whole column again, 30 to 50 ms in a chat of 2,000 messages).
  *
@@ -52,8 +50,7 @@ export class KeepPlace extends PureComponent<Props> {
       this.pending = null
       return null
     }
-    if (was.first !== this.props.first || (was.whole === false && this.props.whole))
-      return { height: box.scrollHeight }
+    if (was.first !== this.props.first) return { height: box.scrollHeight }
     return was.ended !== this.props.ended ? inSight(box) : null
   }
 

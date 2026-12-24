@@ -116,10 +116,6 @@ const api = {
   /** '' when it opened, 'shown' when it was shown in its folder instead, 'failed' otherwise. */
   openProjectFile: (path: string, projectPath: string): Promise<string> =>
     ipcRenderer.invoke('harness:openProjectFile', path, projectPath),
-  /** A file of the themes folder, by its place in there (open-theme-file.ts): '' when it opened,
-      'shown' when it was shown in its folder instead. */
-  openThemeFile: (path: string): Promise<string> =>
-    ipcRenderer.invoke('harness:openThemeFile', path),
   /** The Browser's address of a page of the chat's folder (project-pages.ts), or null. */
   pageForProjectFile: (path: string, projectPath: string): Promise<string | null> =>
     ipcRenderer.invoke('harness:pageForProjectFile', path, projectPath),

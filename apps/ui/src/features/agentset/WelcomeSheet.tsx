@@ -68,7 +68,7 @@ export function WelcomeSheet({ onDone }: { onDone: () => void }) {
                     {state.text}
                   </span>
                 </span>
-                {running && <RunningIcon />}
+                {running && <RunningIcon kind="chase" />}
                 {state.act && (
                   <button className="yl-set__btn" onClick={state.act.run}>
                     {state.act.label}

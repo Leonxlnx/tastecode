@@ -55,12 +55,14 @@ export function GitHubSignIn({
       {!going &&
         (look === 'row' ? (
           <button className="yl-set__add" disabled={busy} onClick={start}>
-            <span className="yl-set__icon">{busy ? <RunningIcon /> : <GitHubIcon />}</span>
+            <span className="yl-set__icon">
+              {busy ? <RunningIcon kind="chase" /> : <GitHubIcon />}
+            </span>
             {busy ? 'Asking GitHub for a code…' : label}
           </button>
         ) : (
           <button className="yl-np__btn yl-ghsign__go" data-ink="" disabled={busy} onClick={start}>
-            {busy ? <RunningIcon /> : <GitHubIcon size={14} />}
+            {busy ? <RunningIcon kind="chase" /> : <GitHubIcon size={14} />}
             {busy ? 'Asking GitHub…' : label}
           </button>
         ))}
@@ -90,7 +92,7 @@ export function GitHubSignIn({
                 </button>
               </div>
               <p className="yl-ghsign__wait">
-                <RunningIcon />
+                <RunningIcon kind="chase" />
                 Waiting for you to finish on github.com
               </p>
             </div>

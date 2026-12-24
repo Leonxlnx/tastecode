@@ -554,7 +554,7 @@ export function CommitBox({
               >
                 {busy === 'draft' ? (
                   <>
-                    <RunningIcon />
+                    <RunningIcon kind="chase" />
                     {COMMIT_WORDS.drafting}
                   </>
                 ) : (
@@ -701,7 +701,7 @@ function PrStatus({
             {checks.state === 'failing' ? (
               <FailedIcon />
             ) : checks.state === 'pending' ? (
-              <RunningIcon />
+              <RunningIcon kind="chase" />
             ) : (
               <CheckDiscIcon />
             )}
@@ -785,7 +785,7 @@ function Busyable({ busy, children }: { busy: boolean; children: ReactNode }) {
   return (
     <span className="f-commit-stack" data-busy={busy || undefined}>
       <span className="f-commit-verb">{children}</span>
-      {busy && <RunningIcon />}
+      {busy && <RunningIcon kind="chase" />}
     </span>
   )
 }

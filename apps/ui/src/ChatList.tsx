@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -37,6 +36,7 @@ import {
   pinsOf,
   projectGroupOf,
   projectsOf,
+  runningLook,
   saveChats,
   saveView,
   timeOf,
@@ -76,9 +76,8 @@ import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
 import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
-import { useBand } from './features/home/slot'
+import { WorkingMark } from './WorkingMark'
 import { ArchiveIcon, BellIcon, UnarchiveIcon } from './features/sidebar/icons'
-import { onChatMenuAsk, type ChatMenuAsk } from './features/sidebar/menuAsk'
 import { setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
@@ -157,32 +156,13 @@ type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
-/** A chat at work: the app's one sign for it, in the colour its head has (features/home/slot.ts). */
-function Busy({ id, still }: { id: string; still: boolean }) {
-  return (
-    <span className="yl-crow__busy" data-band={useBand(id)}>
-      <RunningIcon still={still} />
-    </span>
-  )
-}
-
-/** Something new in a chat: a dot in the colour of its band. */
-const News = ({ id }: { id: string }) => <span className="yl-dot" data-band={useBand(id)} />
-
-function Mark({
-  status,
-  id,
-  still: stillIn,
-}: {
-  status: ChatStatus | null
-  id: string
-  /** The chat is up: it says itself that it is at work, and its row stands still. */
-  still?: boolean
-}) {
-  if (status === 'running') return <Busy id={id} still={stillIn ?? false} />
+function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
+  // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
+  if (status === 'running')
+    return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
   if (status === 'failed') return <FailedIcon />
   if (status === 'waiting') return <WaitingIcon />
-  if (status === 'ready') return <News id={id} />
+  if (status === 'ready') return <span className="yl-dot" />
   return null
 }
 
@@ -489,32 +469,11 @@ export function ChatList({
   ) => {
     menuAnchor.current = anchor
     menuReturn.current = back
-    asked.current?.onClose()
-    asked.current = null
-    setMenuThere(false)
     setMenuPoint(point)
     setMenuChat(chat.id)
     setMenuKeys(fromKeys)
     setMenu('chat')
   }
-
-  // New chat shows chats too: this menu opens on them there, and Rename is done there. The row
-  // here stays at rest then: the menu does not belong to it.
-  const asked = useRef<ChatMenuAsk | null>(null)
-  const [menuThere, setMenuThere] = useState(false)
-  const askedFor = useEffectEvent((ask: ChatMenuAsk) => {
-    const chat = chats.find((one) => one.id === ask.chat)
-    if (!chat) return false
-    openChatMenu(chat, ask.anchor, ask.back, ask.fromKeys, ask.point)
-    asked.current = ask
-    setMenuThere(true)
-    return true
-  })
-  useEffect(() => onChatMenuAsk(askedFor), [])
-  // It closes in more ways than one (a drag, another menu): who asked for it hears of each.
-  useEffect(() => {
-    if (menu !== 'chat') asked.current?.onClose()
-  }, [menu])
 
   const closeMenu = (returnFocus: boolean) => {
     setMenu(null)
@@ -576,16 +535,12 @@ export function ChatList({
     if (!menuOf) return
     if (choice === 'tab') {
       open(menuOf, true)
-      // Asked for on New chat, which goes out of sight: the focus goes with the chat, not back.
-      keepFocus.current = asked.current !== null
-      asked.current?.onOpened()
     } else if (choice === 'pin') {
       if (pinned.includes(menuOf.id)) unpin(menuOf.id)
       else pin(menuOf.id)
     } else if (choice === 'rename') {
       keepFocus.current = true
-      if (asked.current) asked.current.onRename()
-      else startRename(menuOf.id)
+      startRename(menuOf.id)
     } else if (choice === 'read') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)
@@ -1202,9 +1157,8 @@ export function ChatList({
   const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
-    // What is being written now is not two hours old.
-    const meta = ago(chat.status === 'running' ? now : timeOf(chat, view.sort), now)
-    const menuOpen = menu === 'chat' && menuChat === chat.id && !menuThere
+    const meta = ago(timeOf(chat, view.sort), now)
+    const menuOpen = menu === 'chat' && menuChat === chat.id
     const isRenaming = renaming === chat.id
     return (
       <div
@@ -1246,10 +1200,10 @@ export function ChatList({
           onKeyDown={(e) => onRowKey(e, chat, pinAt)}
         >
           <span className="yl-crow__mark" key={chat.status}>
-            <Mark status={chat.status} id={chat.id} still={current} />
+            <Mark status={chat.status} id={chat.id} agent={chat.agent} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
-          <span className="yl-crow__title" title={chat.title}>
+          <span className="yl-crow__title">
             <span className="yl-crow__text">{chat.title}</span>
           </span>
           <span className="yl-crow__end">
@@ -1494,7 +1448,8 @@ export function ChatList({
                         <span className="yl-cproj__mark" key={quiet}>
                           <Mark
                             status={quiet}
-                            id={section.chats.find((one) => one.status === 'running')?.id ?? ''}
+                            id={section.key}
+                            agent={section.chats.find((one) => one.status === 'running')?.agent}
                           />
                         </span>
                       )}
@@ -1761,7 +1716,7 @@ export function ChatList({
             }}
           >
             <span className="yl-crow__mark">
-              <Mark status={dragged.status} id={dragged.id} />
+              <Mark status={dragged.status} id={dragged.id} agent={dragged.agent} />
             </span>
             <span className="yl-crow__title">{dragged.title}</span>
           </div>,

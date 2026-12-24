@@ -32,10 +32,10 @@ import { GoalCard, keepGoal, useGoal } from '../OverCards'
 import { host, revealEntry } from '../host'
 import {
   BranchIcon,
-  ChangesIcon,
   CollapseIcon,
   InfoIcon,
   NoFolderIcon,
+  ChangesIcon,
   RunningIcon,
   SearchIcon,
   TaskDoneIcon,
@@ -48,9 +48,9 @@ import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
 import { typesText } from '../pages/focusReturn'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
+import { runningLook } from '../chats'
 import { Tip } from '../Tip'
-import { AgentChip } from '../AgentChip'
-import { useOwnBand } from '../features/home/slot'
+import { WorkingChip } from '../WorkingMark'
 import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
@@ -98,7 +98,6 @@ import {
   useSummary,
 } from './store'
 import '../styles/chat.css'
-import '../styles/features/strip.css'
 import { ContinueRow } from './ErrorActions'
 import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
@@ -130,7 +129,6 @@ import {
   useJumpAsk,
   type Mark,
 } from './navigator'
-import { ChatName } from './ChatName'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
@@ -359,8 +357,6 @@ export const REST_MS = 1000
 const KEEPS_ROWS =
   'textarea, input, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .yl-dd:not([data-warm]), .nd-menu'
 const px = (value: string) => parseFloat(value) || 0
-/** This far from the end (in px) the way back to it shows. */
-const AWAY_PX = 120
 
 /** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
 const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
@@ -427,7 +423,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
                     {task.state === 'done' ? (
                       <TaskDoneIcon />
                     ) : task.state === 'running' ? (
-                      <RunningIcon />
+                      <RunningIcon kind="chase" />
                     ) : (
                       <TaskOpenIcon />
                     )}
@@ -772,7 +768,6 @@ export function ChatView({
   const known = useChatsKnown()
   const summary = useSummary(id)
   const data = useChat(id)
-  const band = useOwnBand(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
@@ -810,6 +805,7 @@ export function ChatView({
   const lastTurn = lastEnd?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
+  const look = runningLook(id)
   const last = data.items[data.items.length - 1]
   const busy = atWork(data.items, info?.doing)
   const overdue = info?.overdue ?? 0
@@ -916,7 +912,7 @@ export function ChatView({
     const inner = column.current
     if (!box || !inner) return
     const following = followEnd(box, inner, (px) => {
-      const far = px > AWAY_PX
+      const far = px > 280
       if (far === awayNow.current) return
       awayNow.current = far
       setAway(far)
@@ -1293,9 +1289,11 @@ export function ChatView({
   const nowLine = lined ? (
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
-        <span className="yl-now__mark">{waiting ? <WaitingIcon /> : <RunningIcon />}</span>
+        <span className="yl-now__mark">
+          {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+        </span>
         <span className="yl-now__doing">
-          {waiting ? 'Needs you' : <NowWords doing={info?.doing ?? ''} word={word} />}
+          {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
         {info?.since ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
@@ -1405,7 +1403,6 @@ export function ChatView({
   return (
     <div
       className="yl-thread"
-      data-band={band}
       onKeyDown={(e) => {
         if (!working || !freeEscape(e.nativeEvent)) return
         // Pressed in the text (a step just clicked) with Find open, it closes Find first.
@@ -1416,7 +1413,6 @@ export function ChatView({
     >
       <header className="yl-thread__head">
         <h1 className="yl-thread__title">{summary.title}</h1>
-        <span className="yl-thread__gap" />
         <div className="yl-thread__where">
           {!summary.cwd ? (
             <span className="yl-thread__chip">
@@ -1458,11 +1454,11 @@ export function ChatView({
             items={data.items}
             onChanges={onChanges}
           />
-          {/* Whose chat it is (AgentChip.tsx). */}
-          {summary.agent && (
-            <AgentChip agent={summary.agent} working={summary.state === 'running'} />
-          )}
+          {/* Which agent works right now, last so nothing moves; gone when the turn ends
+              (WorkingMark.tsx). */}
+          {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
         </div>
+        <span className="yl-thread__gap" />
         <ToolFold shown={[...opened].filter((key) => !isPromptFold(key)).length > 1}>
           <HeadTool
             label="Collapse all"
@@ -1506,12 +1502,10 @@ export function ChatView({
           <InfoIcon />
         </HeadTool>
       </header>
-      <span className="yl-strip" aria-hidden />
 
       <KeepPlace
         chat={id}
         first={first}
-        whole={!more}
         ended={lastTurn}
         keep={activeKeep ? `${activeKeep.turn}:${activeKeep.item}` : undefined}
         onKeep={onKeep}
@@ -1531,9 +1525,6 @@ export function ChatView({
                   <div aria-hidden data-space="rest" style={{ height: rest }} />
                 ) : (
                   <>
-                    {data.loaded && !more && !isBlank(data) && (
-                      <ChatName title={summary.title} scroller={scroller} />
-                    )}
                     {span.above !== null && (
                       <div data-space="above" style={{ height: span.above }} />
                     )}
@@ -1565,8 +1556,8 @@ export function ChatView({
           inert={!away}
           onClick={toLatest}
         >
-          {waiting ? <WaitingIcon /> : <ChevronIcon size={14} />}
-          {waiting ? 'Needs you' : working ? 'Running' : 'Latest'}
+          <ChevronIcon size={14} />
+          Latest
         </button>
         <ComputerRow chat={id} />
         <BesideRow chat={summary} onOpen={onFork} />

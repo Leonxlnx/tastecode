@@ -178,7 +178,7 @@ function PromptForm({
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span />
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
-          {prompts.saving && <RunningIcon />}
+          {prompts.saving && <RunningIcon kind="chase" />}
           {editing ? 'Save' : 'Add'}
         </button>
       </div>

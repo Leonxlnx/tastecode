@@ -1,7 +1,6 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react'
 import { useChats } from './chat/store'
 import { holdsDraft } from './features/drafts/kept'
-import { useBand } from './features/home/slot'
 import { PlusIcon } from './icons'
 import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
 import { CloseIcon } from './pages/NavIcons'
@@ -11,7 +10,6 @@ import { isTab, type PanelState } from './RightPanel'
 import { shellBridge } from './shell'
 import { moved, useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
-import './styles/features/strip.css'
 
 /** A tab's right panel: open or shut, its tools' tabs and the one up, the chat hidden. (Its
     width is the same for every tab: RightPanel.tsx keeps it.) */
@@ -270,14 +268,6 @@ export const NEW_TAB_KEYS = MAC ? '⌘T' : 'Ctrl T'
 /** The same new tab, by the key most chat and editor apps use for a new chat. */
 export const NEW_CHAT_KEYS = MAC ? '⌘N' : 'Ctrl N'
 
-/** The colour of the band the tab's chat came from, under its name (features/home/slot.ts); the
-    theme's accent under a page that is no chat. */
-function Hue({ page }: { page: string }) {
-  const chat = chatOf(page)
-  const band = useBand(chat ?? '')
-  return <span className="yl-ptab__hue" data-band={chat ? band : 'page'} aria-hidden />
-}
-
 export function PageTabs({
   pages,
   corner,
@@ -415,7 +405,6 @@ export function PageTabs({
                 <span className="yl-ptab__label">
                   <SwapText text={label} />
                 </span>
-                {on && <Hue page={pageOf(id) ?? 'new-chat'} />}
                 <Tip label={label} keys={keysFor(ids.indexOf(id))} />
               </button>
               <button

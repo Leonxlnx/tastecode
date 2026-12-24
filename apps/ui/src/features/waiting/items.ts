@@ -12,9 +12,9 @@ import { askIdOf } from '../../engine/chat/mirror'
 
 export const WAITING_WORDS = {
   /** The page, its tab, its row in the sidebar and its palette entry. */
-  title: 'Needs you',
+  title: 'Waiting',
   /** The page with nothing on it. */
-  empty: 'Nothing needs you.',
+  empty: 'Nothing waits for you.',
   /** What each kind is called on its row. */
   approval: 'Approval',
   question: 'Question',

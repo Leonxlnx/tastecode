@@ -262,7 +262,7 @@ export function Lightbox({
             <p className="f-code-lb__wait" aria-live="polite">
               {slow && (
                 <>
-                  <RunningIcon />
+                  <RunningIcon kind="chase" />
                   Opening the picture…
                 </>
               )}
@@ -372,7 +372,7 @@ export function PictureChip({
         }}
       >
         {preview && <img src={preview} alt="" />}
-        <span className="yl-msg__chipname">Image {n}</span>
+        Image {n}
       </button>
       {open && (
         <Lightbox

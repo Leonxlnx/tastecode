@@ -12,12 +12,10 @@ vi.mock('./agents', () => ({
   logoFor: (agent: { id: string; logo?: string }) => `/logo/${agent.logo ?? agent.id}.svg`,
 }))
 
-vi.mock('./running', () => ({ drawRunning: () => () => {} }))
-
-import { AgentChip } from './AgentChip'
+import { WorkingChip, WorkingMark } from './WorkingMark'
 import { listed } from './chats'
 
-describe("the chat's agent", () => {
+describe('the working agent', () => {
   let page: HTMLDivElement
   let root: Root
 
@@ -33,24 +31,14 @@ describe("the chat's agent", () => {
   })
 
   it("shows the agent's own mark", () => {
-    act(() => root.render(<AgentChip agent="claude-code" working={false} />))
-    const logo = page.querySelector<HTMLElement>('.yl-thread__logo > .yl-logo')
+    act(() => root.render(<WorkingMark agent="claude-code" />))
+    const logo = page.querySelector<HTMLElement>('.yl-working > .yl-logo')
     expect(logo?.style.maskImage).toContain('/logo/anthropic.svg')
-    expect(page.querySelector('[role="status"]')?.textContent).toBe('Claude Code')
-    expect(page.querySelector('.yl-run')).toBeNull()
   })
 
-  it('has its proper name and mark also while the roster is not in', () => {
-    act(() => root.render(<AgentChip agent="codex" working={false} />))
-    expect(page.querySelector('[role="status"]')?.textContent).toBe('Codex')
-    const logo = page.querySelector<HTMLElement>('.yl-thread__logo > .yl-logo')
-    expect(logo?.style.maskImage).toContain('/logo/openai.svg')
-  })
-
-  it('says that it is at work, and leaves the sign for that to the line in the column', () => {
-    act(() => root.render(<AgentChip agent="claude-code" working />))
+  it("names the agent in the chat's header, for the eye and for a screen reader", () => {
+    act(() => root.render(<WorkingChip agent="claude-code" />))
     expect(page.querySelector('[role="status"]')?.textContent).toBe('Claude Code is working')
-    expect(page.querySelector('.yl-run')).toBeNull()
   })
 
   it('reaches the sidebar row with the chat', () => {

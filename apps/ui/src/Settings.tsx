@@ -56,7 +56,7 @@ import {
   AgentsIcon,
   BrowserIcon,
   GitHubIcon,
-  CalendarIcon,
+  HistoryIcon,
   InfoIcon,
   KeyboardIcon,
   PlugIcon,
@@ -79,6 +79,7 @@ import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { RESET_IN_AGENT_WORDS, ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
+import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
@@ -90,8 +91,7 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { ReadingSetting } from './features/reading/ReadingSetting'
-import { Gallery } from './features/themes/Gallery'
-import './styles/features/strip.css'
+import { ThemePicker } from './features/themes/ThemePicker'
 import { canSetUp, renameAccount } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
@@ -232,7 +232,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 : (state.title ?? state.text)
             }
           >
-            {account.signingIn && <RunningIcon />}
+            {account.signingIn && <RunningIcon kind="chase" />}
             <span className="yl-set__state-text">{state.text}</span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
@@ -524,7 +524,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
-  { id: 'schedules', label: 'Schedules', icon: <CalendarIcon /> },
+  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
   ...(browserProfileAvailable()
     ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
     : []),
@@ -538,6 +538,68 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
       <h2>{title}</h2>
       {children}
     </div>
+  )
+}
+
+const LOOKS: { id: ThemeChoice; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+]
+
+const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
+
+function LookPreview({ look }: { look: 'light' | 'dark' }) {
+  return (
+    <span className="yl-look__shot" data-look={look} aria-hidden>
+      <span className="yl-look__rail">
+        <i data-on />
+        <i />
+        <i />
+      </span>
+      <span className="yl-look__page">
+        <i />
+        <i />
+        <span className="yl-look__box" />
+      </span>
+    </span>
+  )
+}
+
+function Appearance() {
+  const choice = useThemeChoice()
+  return (
+    <>
+      <Heading title="Appearance" />
+      <p className="yl-set__hint">System follows {SYSTEM_NAME}, light or dark, as it changes.</p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Appearance">
+          {LOOKS.map((one) => (
+            <button
+              key={one.id}
+              className="yl-look"
+              role="radio"
+              aria-checked={choice === one.id}
+              onClick={() => setThemeChoice(one.id)}
+            >
+              <span className="yl-look__frame">
+                {one.id === 'system' ? (
+                  <>
+                    <LookPreview look="light" />
+                    <span className="yl-look__half">
+                      <LookPreview look="dark" />
+                    </span>
+                  </>
+                ) : (
+                  <LookPreview look={one.id} />
+                )}
+              </span>
+              <span className="yl-look__label">{one.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -570,6 +632,8 @@ function General() {
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
+      <Appearance />
+
       <Heading title="Tabs" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -941,7 +1005,7 @@ function GitHub() {
                     )}
                     {one.active && one.ok && <span className="yl-set__tag">In use</span>}
                     <span className="yl-set__state" data-high={!one.ok || undefined}>
-                      {switching === one.login && <RunningIcon />}
+                      {switching === one.login && <RunningIcon kind="chase" />}
                       {one.ok ? 'Signed in' : 'Sign-in expired'}
                     </span>
                   </div>
@@ -1196,10 +1260,9 @@ export function Settings({
         <h1 className="yl-set__title">Settings</h1>
         {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
         <SettingsSearch sections={SECTIONS} onGo={pick} />
-        <button className="yl-set__btn" data-soft="" onClick={onClose}>
+        <button className="yl-set__btn" onClick={onClose}>
           Done
         </button>
-        <span className="yl-strip" data-band="page" aria-hidden />
       </header>
       <div className="yl-set__layout">
         <nav className="yl-set__nav" aria-label="Sections">
@@ -1219,7 +1282,7 @@ export function Settings({
           {section === 'general' && <General />}
           {section === 'appearance' && (
             <>
-              <Gallery />
+              <ThemePicker />
               <Backdrop />
               <ReadingSetting />
             </>

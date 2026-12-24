@@ -166,7 +166,7 @@ function Verb({ word, busy }: { word: string; busy: boolean }) {
   return (
     <span className="f-chatflow-verb">
       <span data-hidden={busy || undefined}>{word}</span>
-      {busy && <RunningIcon />}
+      {busy && <RunningIcon kind="chase" />}
     </span>
   )
 }
@@ -269,7 +269,7 @@ export function RestoreCard({
         </div>
         {files === null && !readError ? (
           <p className="f-chatflow-restore__line" data-loading="">
-            <RunningIcon />
+            <RunningIcon kind="chase" />
             Looking at what changed…
           </p>
         ) : readError ? (

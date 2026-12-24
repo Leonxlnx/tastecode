@@ -7,6 +7,7 @@
 import type { ChatState, ChatSummary, Place } from '@yolren/contracts'
 import { helpersAsking } from './chat/background-words'
 import { applyChatOrder, applyProjectOrder, type ChatOrder } from './features/sidebar/order'
+import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
 /** stopped: at rest after its last turn was cut when the app closed (not new, not failed). */
@@ -390,6 +391,31 @@ export function organize(
     sections = rest.length ? [{ kind: 'flat', key: 'list', chats: rest }] : []
   }
   return { pinned: pins, sections, archived }
+}
+
+export type RunningLook = { kind: RunningKind; phase: number; pace: number }
+
+const KINDS: RunningKind[] = ['loop', 'chase', 'knot', 'helix', 'grid']
+const looks = new Map<string, RunningLook>()
+let bag: RunningKind[] = []
+let lastKind: RunningKind | null = null
+
+export function runningLook(id: string): RunningLook {
+  let look = looks.get(id)
+  if (!look) {
+    if (!bag.length) {
+      bag = [...KINDS]
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[bag[i], bag[j]] = [bag[j]!, bag[i]!]
+      }
+      if (bag.at(-1) === lastKind) bag.unshift(bag.pop()!)
+    }
+    lastKind = bag.pop()!
+    look = { kind: lastKind, phase: Math.random(), pace: 0.9 + Math.random() * 0.2 }
+    looks.set(id, look)
+  }
+  return look
 }
 
 export function ago(time: number, now: number): string {

@@ -29,8 +29,6 @@ import {
   ListIcon,
   MergedIcon,
   PrClosedIcon,
-  PrDraftIcon,
-  PrOpenIcon,
   RefreshIcon,
   ReviewIcon,
   RunningIcon,
@@ -52,7 +50,6 @@ import { Tip } from './Tip'
 import { projectFolders, useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
-import './styles/features/strip.css'
 import { copyText } from './clipboard'
 
 type Organize = 'status' | 'repo' | 'all'
@@ -179,36 +176,31 @@ function StateIcon({ pr, size: sizeIn }: { pr: PullRequest; size?: number }) {
     <MergedIcon size={size} />
   ) : pr.state === 'closed' ? (
     <PrClosedIcon size={size} />
-  ) : pr.state === 'draft' ? (
-    <PrDraftIcon size={size} />
   ) : (
-    <PrOpenIcon size={size} />
+    <PullRequestIcon size={size} />
   )
 }
 
-/** What its checks say, in a word beside their sign. */
-function CheckWord({ checks }: { checks: PullRequest['checks'] }) {
-  if (!checks) return null
-  return (
-    <span className="yl-pr__check" data-checks={checks}>
-      {checks === 'failing' ? (
+function ChecksMark({ checks }: { checks: PullRequest['checks'] }) {
+  if (checks === 'failing')
+    return (
+      <span className="yl-pr__check" data-checks={checks} data-high="" title="Checks failing">
         <FailedIcon />
-      ) : checks === 'pending' ? (
-        <RunningIcon />
-      ) : (
+      </span>
+    )
+  if (checks === 'pending')
+    return (
+      <span className="yl-pr__check" data-checks={checks} title="Checks running">
+        <RunningIcon kind="chase" />
+      </span>
+    )
+  if (checks === 'passing')
+    return (
+      <span className="yl-pr__check" data-checks={checks} title="Checks pass">
         <CheckDiscIcon />
-      )}
-      <span className="yl-sr">Checks </span>
-      {checks === 'failing' ? 'Failed' : checks === 'pending' ? 'Running' : 'Passed'}
-    </span>
-  )
-}
-
-/** Where the review of an open one stands. */
-function reviewWord(pr: PullRequest): string {
-  if (pr.state === 'draft') return 'Draft'
-  if (!isOpen(pr)) return STATE_NAME[pr.state]
-  return pr.review === 'approved' ? 'Approved' : pr.review === 'changes' ? 'Changes asked' : ''
+      </span>
+    )
+  return <span className="yl-pr__check" data-checks={checks} aria-hidden />
 }
 
 function Count({ n }: { n: number }) {
@@ -235,67 +227,23 @@ function Ghost({ lines }: { lines: number[] }) {
   )
 }
 
-/** The review that is asked of you next, on a band of its own over the calm list, as a chat that
-    waits has one on New chat: what it is in large letters, where it comes from, and Review. */
-function Lead({
-  pr,
-  now,
-  on,
-  onPick,
-}: {
-  pr: PullRequest
-  now: number
-  on: boolean
-  onPick: () => void
-}) {
-  return (
-    <button className="yl-prlead" data-url={pr.url} data-on={on || undefined} onClick={onPick}>
-      <span className="yl-prlead__words">
-        <span className="yl-prlead__title">{pr.title}</span>
-        <span className="yl-prlead__from">
-          <span>
-            {pr.repo.split('/')[1]} #{pr.number}
-          </span>
-          {!pr.mine && pr.author && <span>{pr.author}</span>}
-          {pr.checks && <CheckWord checks={pr.checks} />}
-          <span>
-            +{pr.added} −{pr.removed}
-          </span>
-          <span>{ago(pr.updated, now)}</span>
-        </span>
-      </span>
-      <span className="yl-prlead__act" aria-hidden>
-        Review
-      </span>
-    </button>
-  )
-}
-
 function Row({
   pr,
   now,
   on,
   bare,
   onPick,
-  onFix,
 }: {
   pr: PullRequest
   now: number
   on: boolean
   bare: boolean
   onPick: () => void
-  onFix: () => void
 }) {
   const open = isOpen(pr)
-  const word = reviewWord(pr)
-  const act = needsFix(pr)
-    ? { label: 'Fix with agent', go: onFix }
-    : wantsReview(pr)
-      ? { label: 'Review', go: onPick }
-      : null
-  const row = (
+  return (
     <button
-      className="yl-pr yl-pr--two yl-hov"
+      className="yl-pr yl-hov"
       data-url={pr.url}
       data-on={on || undefined}
       data-shut={!open || undefined}
@@ -304,49 +252,24 @@ function Row({
       <span className="yl-pr__state" data-state={pr.state} title={STATE_NAME[pr.state]}>
         <StateIcon pr={pr} />
       </span>
-      <span className="yl-pr__name">
-        <span className="yl-pr__title">{pr.title}</span>
-        <span className="yl-pr__from">
-          <span className="yl-pr__repo">
-            {!bare && `${pr.repo.split('/')[1]} `}#{pr.number}
-          </span>
-          {!pr.mine && pr.author && (
-            <span className="yl-pr__who">
-              <Avatar who={pr.author} src={pr.avatar} size={14} />
-              {pr.author}
-            </span>
-          )}
-          <span className="yl-pr__branch">{pr.branch}</span>
+      <span className="yl-pr__title">{pr.title}</span>
+      {pr.state === 'draft' && <span className="yl-pr__word">Draft</span>}
+      {open && pr.review === 'approved' && <span className="yl-pr__word">Approved</span>}
+      {open && pr.review === 'changes' && (
+        <span className="yl-pr__word" data-high="">
+          Changes asked
         </span>
-      </span>
-      {/* Two columns at the same place in every row: how it stands, and how much it is. */}
-      <span className="yl-pr__stand">
-        <CheckWord checks={open ? pr.checks : pr.checks === 'failing' ? 'failing' : ''} />
-        {word && (
-          <span className="yl-pr__word" data-high={word === 'Changes asked' || undefined}>
-            {word}
-          </span>
-        )}
-      </span>
-      <span className="yl-pr__size">
-        <span className="yl-th__counts">
-          {pr.added > 0 && <span className="yl-plus">+{pr.added}</span>}
-          {pr.removed > 0 && <span className="yl-minus">−{pr.removed}</span>}
-        </span>
-        <span className="yl-pr__time">{ago(pr.updated, now)}</span>
-      </span>
-    </button>
-  )
-  // What it needs of you comes up in place of its size while the row is pointed at or has the focus.
-  return (
-    <div className="yl-prow" data-acts={act ? '' : undefined}>
-      {row}
-      {act && (
-        <button className="yl-prow__act" onClick={act.go}>
-          {act.label}
-        </button>
       )}
-    </div>
+      <span className="yl-pr__repo">
+        {!bare && `${pr.repo.split('/')[1]} `}
+        <span>#{pr.number}</span>
+      </span>
+      <span className="yl-pr__who" title={pr.mine ? undefined : pr.author}>
+        {!pr.mine && pr.author && <Avatar who={pr.author} src={pr.avatar} size={16} />}
+      </span>
+      <ChecksMark checks={open ? pr.checks : pr.checks === 'failing' ? 'failing' : ''} />
+      <span className="yl-pr__time">{ago(pr.updated, now)}</span>
+    </button>
   )
 }
 
@@ -356,7 +279,7 @@ function checkIcon(state: PullRequestCheck['state']) {
   ) : state === 'failing' ? (
     <FailedIcon />
   ) : state === 'pending' ? (
-    <RunningIcon />
+    <RunningIcon kind="chase" />
   ) : (
     <SkippedIcon />
   )
@@ -679,7 +602,7 @@ function Detail({
   place: { at: number; of: number } | null
   onBack: () => void
   onStep: (by: 1 | -1) => void
-  onChat: (review: boolean) => void
+  onChat: (action: 'work' | 'review' | 'fix') => void
   onCheckout: () => void
   onSay: (text: string) => void
   /** The pull request as GitHub has it now. */
@@ -702,7 +625,7 @@ function Detail({
     const mark = failing ? (
       <FailedIcon size={14} />
     ) : checks.state === 'pending' ? (
-      <RunningIcon />
+      <RunningIcon kind="chase" />
     ) : (
       <CheckDiscIcon size={14} />
     )
@@ -788,7 +711,7 @@ function Detail({
       />
     ) : (
       <StatusRow
-        mark={<RunningIcon />}
+        mark={<RunningIcon kind="chase" />}
         title="Checking for conflicts"
         detail="GitHub is working it out"
       />
@@ -860,7 +783,7 @@ function Detail({
           </div>
         </div>
         <div className="yl-prd__tray">
-          <button className="yl-np__btn yl-tipped" data-ink="" onClick={() => onChat(false)}>
+          <button className="yl-np__btn yl-tipped" data-ink="" onClick={() => onChat('work')}>
             <ChatIcon size={14} />
             Chat about it
             <Tip
@@ -869,10 +792,15 @@ function Detail({
               }
             />
           </button>
+          {needsFix(pr) && (
+            <button className="yl-np__btn yl-prd__btn yl-hov" onClick={() => onChat('fix')}>
+              Fix with agent
+            </button>
+          )}
           {open && (
             <button
               className="yl-np__btn yl-prd__btn yl-hov yl-tipped"
-              onClick={() => onChat(true)}
+              onClick={() => onChat('review')}
             >
               <ReviewIcon size={14} />
               Review with agent
@@ -885,7 +813,7 @@ function Detail({
               disabled={busy}
               onClick={onCheckout}
             >
-              {busy ? <RunningIcon /> : <BranchIcon size={14} />}
+              {busy ? <RunningIcon kind="chase" /> : <BranchIcon size={14} />}
               Check out
               <Tip label={`gh pr checkout in ${folderName(pr.folder)}`} />
             </button>
@@ -1142,7 +1070,6 @@ export function PullRequests({
     return terms.every((term) => all.includes(term))
   }
   const searching = terms.length > 0
-  // The sidebar says how many of these need you.
   useEffect(() => {
     if (answer?.state === 'ok') tellNeeds(prs)
   }, [answer, prs])
@@ -1301,7 +1228,7 @@ export function PullRequests({
                     disabled={loading}
                     onClick={() => void read(true)}
                   >
-                    {loading && <RunningIcon />}
+                    {loading && <RunningIcon kind="chase" />}
                     {state === 'no-gh' ? 'Check again' : 'Try again'}
                   </button>
                 )}
@@ -1312,25 +1239,9 @@ export function PullRequests({
       ) : (
         <>
           <div className="yl-prs__side" inert={opened}>
-            <div className="yl-prs__top" data-band="page">
+            <div className="yl-prs__top">
               <header className="yl-prs__head">
                 <h1 className="yl-prs__title">Pull requests</h1>
-                {answer && prs.length > 0 && (
-                  <button
-                    ref={organize}
-                    className="yl-chats__organize yl-prs__organize"
-                    aria-label={`Organize pull requests: ${label}`}
-                    aria-haspopup="dialog"
-                    aria-expanded={menu}
-                    onClick={(e) => {
-                      setMenuKeys(e.detail === 0)
-                      setMenu(!menu)
-                    }}
-                  >
-                    <SwapText text={label} />
-                    <ChevronIcon size={12} className="yl-chats__chevron" />
-                  </button>
-                )}
                 {answer?.login && (
                   <button className="yl-prs__account yl-hov yl-tipped" onClick={onSettings}>
                     <GitHubIcon size={14} />
@@ -1348,7 +1259,6 @@ export function PullRequests({
                   <RefreshIcon />
                   <Tip label="Refresh" end />
                 </button>
-                <span className="yl-strip" aria-hidden />
               </header>
 
               <label className="yl-prs__search">
@@ -1387,6 +1297,24 @@ export function PullRequests({
             >
               <div className="yl-edge" aria-hidden />
               <div className="yl-prs__rows">
+                {answer && prs.length > 0 && (
+                  <h2 className="yl-chats__head yl-prs__organize">
+                    <button
+                      ref={organize}
+                      className="yl-chats__organize"
+                      aria-label={`Organize pull requests: ${label}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={menu}
+                      onClick={(e) => {
+                        setMenuKeys(e.detail === 0)
+                        setMenu(!menu)
+                      }}
+                    >
+                      <SwapText text={label} />
+                      <ChevronIcon size={12} className="yl-chats__chevron" />
+                    </button>
+                  </h2>
+                )}
                 {!answer &&
                   loading &&
                   [0, 1, 2, 3, 4, 5].map((at) => (
@@ -1419,21 +1347,8 @@ export function PullRequests({
                       on={byKeys && pr.url === cursor}
                       bare={view.organize === 'repo'}
                       onPick={() => open(pr)}
-                      onFix={() => chatAbout(pr, 'fix')}
                     />
                   ))
-                  // The first review asked of you leads the page, unless something is looked for.
-                  const first = group.key === 'review' && !searching ? group.prs[0] : undefined
-                  if (first)
-                    rows[0] = (
-                      <Lead
-                        key={first.url}
-                        pr={first}
-                        now={now}
-                        on={byKeys && first.url === cursor}
-                        onPick={() => open(first)}
-                      />
-                    )
                   if (!group.name)
                     return (
                       <section key={group.key} className="yl-prs__group">
@@ -1441,18 +1356,18 @@ export function PullRequests({
                       </section>
                     )
                   return (
-                    <section key={group.key} className="yl-prs__group" data-group={group.key}>
+                    <section key={group.key} className="yl-prs__group">
                       <button
                         className="yl-cgroup"
                         aria-expanded={shown}
                         disabled={searching}
                         onClick={() => fold(group.key)}
                       >
-                        <span className="yl-cgroup__name">{group.name}</span>
-                        <Count n={group.prs.length} />
                         <span className="yl-cgroup__icon">
                           <ChevronIcon className="yl-cgroup__chevron" />
                         </span>
+                        <span className="yl-cgroup__name">{group.name}</span>
+                        <Count n={group.prs.length} />
                       </button>
                       <div className="yl-acc" data-open={shown || undefined} inert={!shown}>
                         <div className="yl-acc__inner">{rows}</div>
@@ -1488,7 +1403,7 @@ export function PullRequests({
                   place={place}
                   onBack={back}
                   onStep={step}
-                  onChat={(review) => chatAbout(current, review ? 'review' : 'work')}
+                  onChat={(action) => chatAbout(current, action)}
                   onCheckout={() => void checkout(current)}
                   onSay={say}
                   onRow={learn}

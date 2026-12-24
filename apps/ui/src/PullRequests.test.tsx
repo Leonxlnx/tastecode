@@ -804,11 +804,24 @@ describe('everything that can be done on a pull request’s page', () => {
     expect($('.yl-prd__by')?.textContent).toContain('next')
   })
 
+  it('offers to fix failing checks on your own pull request in its folder', async () => {
+    github.folders.set('/work/app', 'main')
+    const pr = fakePr({ number: 21, checks: [{ name: 'build', state: 'failing' }] })
+    await draw()
+    await openRow(pr)
+    await click(button('Fix with agent'))
+    expect(said.chats).toHaveLength(1)
+    expect(said.chats[0]?.[3]).toBe('/work/app')
+    expect(JSON.stringify(said.chats[0])).toContain(urlOf(pr))
+    expect(JSON.stringify(said.chats[0])).toContain('checks')
+  })
+
   it('starts a chat about it, in the project’s folder', async () => {
     github.folders.set('/work/app', 'main')
     const pr = fakePr({ number: 21, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
+    expect(button('Fix with agent')).toBeUndefined()
     await click(button('Review with agent'))
     await click(button('Chat about it'))
     expect(said.chats.map((one) => one[3])).toEqual(['/work/app', '/work/app'])

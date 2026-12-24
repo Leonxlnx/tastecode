@@ -588,24 +588,12 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
-### `apps/ui/src`: the New chat page (2026-12-22)
+### `apps/ui/src` centered New chat (2026-12-24)
 
-The page is ours (`features/home/`, `styles/features/home.css`): the chat box low on the left and
-the chats that matter now on bands around it, or Quiet's list. It replaced the line above the chat
-box of 2026-12-14. Why: the user rejected the centred box with a sentence over it.
-
-- `pages/NewDesign.tsx`: `<Home />` after `<Composer />` in the New chat page's body, instead of
-  `<HomeBackdrop />` (now drawn by `Home`, for Quiet with a wallpaper) and `<HomeLine />`. The box
-  has the focus when the page comes up and the focus is nowhere.
-- `Composer.tsx`: Arrow Up in the empty box of New chat goes to the chats; the box of a chat that
-  opens glides from where New chat's was (`features/home/bar.ts`). Its place and width on New chat
-  are set by `home.css`; how it looks is unchanged.
-- `ChoiceMenu.tsx`, `menuPlace.ts`: a menu can stand over a whole box (`over`, `placeOver`), and a
-  folder's path stays on one line (`path`). Why: the folder menu covered what was typed.
-- `ChatList.tsx`: a chat's menu can be asked for from elsewhere (`features/sidebar/menuAsk.ts`).
-- `chat/store.ts`: `answerWaiting` answers an ask without opening its chat.
-- `settings/SettingsSearch.tsx`: a setting can name the one that hides it (`behind`).
-- `styles/desktop.css`: three labels of the chat box no longer lose the feet of their letters.
+Use `3943be286` as the visual reference. In `pages/NewDesign.tsx`, keep the background,
+`features/home/HomeLine.tsx` and a single composer together. The original grid in
+`styles/features/home.css` keeps typing at the center when the project changes. Recent chats and
+their menus stay in `ChatList.tsx`. The empty box in `Composer.tsx` recalls a prompt on Arrow Up.
 
 ### `apps/ui/src`: the animated background (2026-12-11)
 
@@ -613,7 +601,6 @@ Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop
 
 - `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
   It renders nothing while the background is off. Why: the field sits behind the page's content.
-  (Since 2026-12-22 `features/home/Home.tsx` draws it, see above.)
 - `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
   entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
   background's settings.
@@ -1411,60 +1398,23 @@ fixed colour of his gets the same treatment.
 - `Settings.tsx`: Saved prompts under General (`settings/SavedPrompts.tsx`, ours), the Waiting
   group among the shortcuts, and a row for sending into the running turn.
 
-### `apps/ui/src`: one look from New chat into the app (2026-12-23)
+### `apps/ui/src` compact controls with the recent chat features (2026-12-24)
 
-Why: New chat had its own colour, type and signs, and everything behind it looked like another app.
-
-- `running.ts`, `running.worker.ts`, `icons.tsx` (`RunningIcon` takes no kind), `chats.ts`
-  (`runningLook` is gone), `running-shape.ts` (removed): one running sign, the three cells of a
-  working band. All who drew one of the five marks call it without a look.
-- `features/home/slot.ts` and `styles/features/strip.css` (ours): the colour of the band a chat was
-  opened from. Read by `chat/ChatView.tsx`, `ChatList.tsx`, `PageTabs.tsx`, `PullRequests.tsx`,
-  `Profile.tsx`, `Settings.tsx`. Only a theme with bands of its own shows it.
-- `AgentChip.tsx` (was `WorkingMark.tsx`, ours): the agent at a chat's title.
-- `chat/ChatView.tsx`: the chat's title in the display face with its changes (`HeadChanges`) beside
-  it. `styles/chat.css`: headings, inline code, code blocks and diffs in clearer steps; a card with
-  one file and its diff reads as one block; pictures you sent are 72px high.
-- `chat/items.tsx`, `chat/step-text.ts`: a step says what was run or read in short paths, and a
-  stopped turn has its own sign. `chat/Counts.tsx` (ours): every +N −N.
-- `chat/ChatRail.tsx`: the rail starts at three messages, 12px apart.
-- `PullRequests.tsx`: two lines a row, the checks and the review in words, the grouping beside the
-  title.
-- `Settings.tsx`, `styles/desktop.css`: one width for every section, a quieter Done, own icons for
-  Import and Schedules.
-- `panel/Files.tsx`: a changed file says how much changed, or git's letter.
-- `Composer.tsx`: "Choose model" where a chat names none. The box and its button look as before.
-- `pages/NavIcons.tsx`: `ScanSearchIcon` is gone, the sidebar's search is `SearchIcon`.
-
-### `apps/ui/src`: read, set apart and told once (2026-12-24)
-
-After two fresh looks at the whole interface.
-
-- `chat/ChatView.tsx`, `chat/items.tsx`, `styles/chat.css`: a chat is read at 16/26 on lines of at
-  most 620 px; its name is large at the start of the column (ours: `chat/ChatName.tsx`) and comes
-  into the head once that has scrolled away. A turn says how it ended ("Worked for", "Stopped early
-  after", "Failed after"), a change is one card with Undo and Review in its head, and changed words
-  are marked inside a changed line (ours: `chat/word-diff.ts`). `chat/ChatRail.tsx` says a message's
-  first words under the pointer.
-- `styles/features/strip.css`: the line under the head is a faded edge, no dotted bar.
-- `features/home/*`, `styles/features/home.css`: true quarter circles, a first band in a light
-  colour worn as it is, chats of another day a step back, 44 px answers on a chat that waits, no
-  theme picture in a page under 720 px, and an opening of 210 ms in which nothing lies over text.
-- `PullRequests.tsx`, `ModuleNav.tsx`: the first review asked of you on a band of its own, reviews
-  that wait for the author in a group of theirs, Review and Fix with agent on a row, and a count in
-  the sidebar from the list as it was read last (ours: `features/commit/needs.ts`).
-- `panel/Files.tsx`, `styles/panel.css`: Changed beside the filter lists only what changed, this
-  chat's files first; in the tree what somebody else changed stands back.
-- `features/themes/*`: the gallery stands in a card, the editor has one column for what is set and
-  the switch between its three examples in its own head.
-- `Settings.tsx`, `styles/desktop.css`: switches of 36 by 20, one search field with a glass, and how
-  large a chat is read (ours: `features/reading`).
-- `icons.tsx`, `pageKinds.tsx`, `ChatList.tsx`: Needs you, Import chats and Schedules have solid
-  icons; a tab and the open chat's own row show a running chat's sign still. The tab that is up
-  keeps its close mark.
-- Tests: `chat/items.summary.test.tsx`, `items.work.test.tsx`, `items.ask-row.test.tsx`,
-  `StepSays.test.tsx`, `TurnRepo.test.tsx`, `ChatView.note-room.test.tsx`, `ChatView.line.test.tsx`,
-  `ModuleNav.test.tsx` and `AgentChip.test.tsx` say the new words and places.
+- `chat/ChatView.tsx` keeps the title in the header, next to the file count and the running
+  agent. `chat/items.tsx` uses the original action tray. Keep word-level diffs, review comments,
+  second checks and the end state of a turn. In `chat/KeepPlace.tsx` preserve the scroll anchor
+  when a chat loads more history.
+- `ChatList.tsx`, `PageTabs.tsx`, `pages/NavIcons.tsx`, `WorkingMark.tsx`, `icons.tsx`,
+  `chats.ts` and the running worker use the original marks and tab layout. Keep the notification
+  controls, preloading, waiting status and project removal confirmation.
+- `PullRequests.tsx` uses one row per PR. The detail tray has the agent actions. `panel/Files.tsx`
+  keeps the original tree and the optional Changed list. Preserve the folder's file draft.
+- `Settings.tsx` restores the appearance options in General. `features/themes/ThemePicker.tsx`
+  uses the existing menu to select a theme for the current look. Keep the per-look choices and
+  wallpaper loading. The window no longer starts a theme editor or restores editor drafts.
+  `settings/SettingsSearch.tsx` indexes the remaining settings. The default chat text is 14 px.
+- Keep the original layout in `styles/chat.css`, `desktop.css`, `panel.css` and `new-design.css`.
+  Preserve the size choices, prompt recovery, keyboard focus and the long-chat performance fixes.
 
 ### `apps/ui/src`: hold the slider's edge for a mode (2026-12-24)
 

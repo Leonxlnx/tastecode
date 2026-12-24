@@ -1,6 +1,6 @@
 /**
  * How large a chat is read (Settings › Appearance › Chat text): its words and its code together.
- * The sizes themselves are in styles/chat.css (`[data-read]`); the prompt bar and the rest of the
+ * The sizes themselves are in styles/features/reading.css (`[data-read]`); the prompt bar and the rest of the
  * window keep theirs. Kept in localStorage like the interface's other settings.
  */
 import { useSyncExternalStore } from 'react'

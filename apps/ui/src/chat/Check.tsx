@@ -258,7 +258,7 @@ function CheckCard({
             queued ? (
               <WaitingIcon />
             ) : (
-              <RunningIcon />
+              <RunningIcon kind="chase" />
             )
           ) : failed ? (
             <FailedIcon />

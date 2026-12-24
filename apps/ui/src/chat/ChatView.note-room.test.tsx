@@ -132,6 +132,6 @@ describe("the dock's rules", () => {
   })
 
   it('keeps Latest over the dock, which holds the note now', () => {
-    expect(rule(/\n\.yl-thread__jump/)).toMatch(/bottom:\s*calc\(100% \+ 12px\);/)
+    expect(rule(/\n\.yl-thread__jump/)).toMatch(/bottom:\s*calc\(100% \+ 10px\);/)
   })
 })

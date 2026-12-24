@@ -8,6 +8,9 @@ Agents use `theme_write` and `theme_use`; the text you are reading is what `them
 The themes that come with the app cannot be changed, only copied; `theme_read` shows how each is
 written.
 
+Use Settings → Appearance → Theme to choose a built-in or local theme for the active light or
+dark look. To customize a local theme, edit its file in your text editor.
+
 ## The smallest theme
 
 ```json
@@ -27,11 +30,10 @@ breath of it in your words and the chosen row). Colours are `#rrggbb`, `rgb()`, 
 | `colors`                        | Any single colour by name, over the worked-out one (names below).             |
 | `fonts.interface`, `fonts.code` | An installed font by name; without one, the app's title font.                 |
 | `corners`                       | `0` square, `1` as the app, `2` twice as round. The prompt bar keeps its own. |
-| `grain`                         | New chat's cells: `0.5` fine, `1` as the app; from `1.5` with stepped edges.  |
 | `wallpaper`                     | Behind the New chat page: a program, a picture or a colour (below).           |
 
 A `dark` or `light` block holds `base`, `text`, `accent`, `colors` and `wallpaper`; what a block
-leaves out comes from the top of the file. `fonts`, `corners` and `grain` stand at the top.
+leaves out comes from the top of the file. `fonts` and `corners` stand at the top.
 
 Text reaches a contrast of 4.5 wherever it sits, also in code and on changed lines; what is switched
 off 3.5, controls 3. A colour that does not is moved until it does, and the theme's problems say which one, from what, to what. A wrong value is
@@ -50,12 +52,8 @@ Text: `text-strong` `text-soft` `text-faint` `text-off`
 
 Pressed and chosen: `accent-hover` `on-accent` `ink-hover` `on-ink` `focus` `selection`
 
-New chat: `band-1` `band-2` `band-3` `band-4` `band-5`, one for each chat's band from the prompt bar
-outwards, and `band-light`, the light on them (on a light look the ink of their words). Any five
-colours work: the bands are mixed from them so that words read at 4.5, the first the strongest. A
-first band of a light colour (lightness .74 and up, as `#ff9c63`) is worn as it is, with dark words.
-Left out, they walk on from the accent. A chat keeps the colour of the band it was opened from: over
-its title, on its tab and on its row while it works.
+Older files may include `band-1`, `band-2`, `band-3`, `band-4`, `band-5`, `band-light`, `grain`
+and `wallpaper.leads`. The app accepts these fields for compatibility. They have no visible effect.
 
 States: `attention` `warning` `error` `added` `removed` `added-fill` `removed-fill`
 
@@ -84,10 +82,7 @@ Makers' marks: `mark-anthropic` `mark-grok`
 
 - `picture` (optional): a PNG, JPEG or WebP beside the file, at most 12 MB.
 - `still`: the colour that stands in until the first frame, and for good if the program is stopped.
-- `shade`: 0 to 100, how much of the page's colour lies over it at the left, behind the text.
-- `leads`: `false` leaves New chat to the bands in full; the wallpaper then stands behind the quiet
-  list only, which has no plate of its own. By itself a wallpaper leads: the bands carry their words
-  at the left and come apart into it where they turn.
+- `shade`: 0 to 100, how much of the page's colour lies over it behind the text.
 - `sliders` (at most 8): numbers people can move. Each is a `float` in the program by its name.
 
 The program is GLSL (WebGL 2) with one function. `uv` runs from 0 to 1 from the bottom left, `px` is
@@ -106,9 +101,7 @@ no `#` lines, `while`, `uniform`, textures or names starting with `gl_`; functio
 use; 32 KB. It holds still while the window is hidden or motion is reduced. A program that does not
 build, or draws too slowly for this computer, is stopped and says why.
 
-Chats and the prompt bar stand at the left and low, and the bands turn down where the picture begins:
-put what is worth seeing in the right third, keep the left calm, dark on a dark look and light on a
-light one. Move slowly. A narrow window shows the bands without it.
+The prompt and heading sit in the center of New chat. Keep that area calm and use slow motion.
 
 ## A complete theme
 
@@ -121,10 +114,9 @@ light one. Move slowly. A narrow window shows the bands without it.
   "base": "#12131c",
   "text": "#d3d8ea",
   "accent": "#f08fb4",
-  "colors": { "code-string": "#8fd0c4", "terminal": "#0e0f17", "band-5": "#3a6f8f" },
+  "colors": { "code-string": "#8fd0c4", "terminal": "#0e0f17" },
   "fonts": { "code": "Cascadia Code" },
   "corners": 1,
-  "grain": 1.5,
   "wallpaper": {
     "program": "rain.glsl",
     "still": "#0f1019",

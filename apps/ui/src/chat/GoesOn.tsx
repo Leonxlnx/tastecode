@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { ChatItem, ChatSummary } from '@yolren/contracts'
+import { runningLook } from '../chats'
 import { askPanel } from '../features/links/open'
 import { RunningIcon, TasksIcon, WaitingIcon } from '../icons'
 import { asksWords, goesOnWords, helpersAsking, lostNames, lostWords } from './background-words'
@@ -65,7 +66,7 @@ export function GoesOn({
               {asking > 0 ? (
                 <WaitingIcon />
               ) : background.busy ? (
-                <RunningIcon />
+                <RunningIcon {...runningLook(chat.id)} />
               ) : (
                 <TasksIcon size={14} />
               )}
