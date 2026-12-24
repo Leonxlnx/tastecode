@@ -1,6 +1,6 @@
 import type { BrowserWindow, ContextMenuParams, WebContents } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { configureImageContextMenu, showTerminalMenu } from './image-context-menu.js'
+import { configureContextMenu, showTerminalMenu } from './context-menu.js'
 
 const { buildFromTemplate, popup } = vi.hoisted(() => ({
   buildFromTemplate: vi.fn(),
@@ -8,19 +8,64 @@ const { buildFromTemplate, popup } = vi.hoisted(() => ({
 }))
 vi.mock('electron', () => ({ Menu: { buildFromTemplate }, shell: { openExternal: vi.fn() } }))
 
-describe('native image context menu', () => {
+describe('native context menu', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     buildFromTemplate.mockReturnValue({ popup })
   })
 
-  function setup() {
+  function setup(guest = false) {
     const contents = { on: vi.fn(), isDestroyed: vi.fn(() => false), copyImageAt: vi.fn() }
-    const window = {} as BrowserWindow
-    configureImageContextMenu(contents as unknown as WebContents, window)
+    const window = { webContents: guest ? {} : contents } as BrowserWindow
+    configureContextMenu(contents as unknown as WebContents, window)
     const open = (params: Partial<ContextMenuParams>) => contents.on.mock.calls[0]![1]({}, params)
     return { contents, window, open }
   }
+
+  const editFlags = {
+    canUndo: true,
+    canRedo: false,
+    canCut: false,
+    canCopy: false,
+    canPaste: true,
+    canDelete: false,
+    canSelectAll: true,
+    canEditRichly: false,
+  }
+
+  it('offers paste without a selection and uses the current edit state on each right-click', () => {
+    const { window, open } = setup()
+    open({ isEditable: true, editFlags })
+    expect(popup).toHaveBeenCalledWith({ window })
+    expect(buildFromTemplate).toHaveBeenCalledWith([
+      { role: 'undo', enabled: true },
+      { role: 'redo', enabled: false },
+      { type: 'separator' },
+      { role: 'cut', enabled: false },
+      { role: 'copy', enabled: false },
+      { role: 'paste', enabled: true },
+      { role: 'delete', enabled: false },
+      { type: 'separator' },
+      { role: 'selectAll', enabled: true },
+    ])
+    open({
+      isEditable: true,
+      editFlags: { ...editFlags, canCopy: true, canCut: true, canDelete: true, canPaste: false },
+    })
+    expect(buildFromTemplate).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        { role: 'cut', enabled: true },
+        { role: 'copy', enabled: true },
+        { role: 'paste', enabled: false },
+        { role: 'delete', enabled: true },
+      ]),
+    )
+  })
+
+  it('leaves editable fields in embedded pages alone', () => {
+    setup(true).open({ isEditable: true, editFlags })
+    expect(buildFromTemplate).not.toHaveBeenCalled()
+  })
 
   it('copies the clicked image from its own contents through a native menu', () => {
     const { contents, window, open } = setup()
@@ -72,7 +117,7 @@ describe('native image context menu', () => {
 
     it('offers Open in Tab only where the window gave a way to open one', () => {
       const contents = { on: vi.fn() }
-      configureImageContextMenu(contents as unknown as WebContents, {} as BrowserWindow)
+      configureContextMenu(contents as unknown as WebContents, {} as BrowserWindow)
       contents.on.mock.calls[0]![1]({}, { linkURL: 'https://example.com/' })
       expect(labels()).toEqual(['Open', undefined, 'Copy Link'])
     })
@@ -80,7 +125,7 @@ describe('native image context menu', () => {
     it('opens a web address in a tab through the window', () => {
       const contents = { on: vi.fn() }
       const openInTab = vi.fn()
-      configureImageContextMenu(contents as unknown as WebContents, {} as BrowserWindow, openInTab)
+      configureContextMenu(contents as unknown as WebContents, {} as BrowserWindow, openInTab)
       contents.on.mock.calls[0]![1]({}, { linkURL: 'https://example.com/a' })
       expect(labels()).toEqual(['Open', 'Open in Tab', undefined, 'Copy Link'])
       const item = buildFromTemplate.mock.calls[0]![0][1]
@@ -92,7 +137,7 @@ describe('native image context menu', () => {
     it('never opens another kind of address in a tab', () => {
       const contents = { on: vi.fn() }
       const openInTab = vi.fn()
-      configureImageContextMenu(contents as unknown as WebContents, {} as BrowserWindow, openInTab)
+      configureContextMenu(contents as unknown as WebContents, {} as BrowserWindow, openInTab)
       contents.on.mock.calls[0]![1]({}, { linkURL: 'file:///C:/Windows/notepad.exe' })
       const item = buildFromTemplate.mock.calls[0]![0][1]
       expect(item.enabled).toBe(false)
