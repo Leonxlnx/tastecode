@@ -1137,6 +1137,26 @@ describe('cached account reads', () => {
     await expect(grok.account()).rejects.toThrow('fixture-account-failed')
   })
 
+  it('keeps a refusal over a stale positive login check until a different account signs in', async () => {
+    const account = vi.fn().mockResolvedValue(signedIn)
+    const { registry, hooks } = setup({
+      accountCacheMs: 60_000,
+      services: { 'claude-code': { account } },
+    })
+    const control = registry.forProvider('claude-code')
+    await expect(control.account()).resolves.toEqual(signedIn)
+    await registry.recheckAccount('claude-code')
+    expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+      loginId: null,
+      success: false,
+      error: 'Sign-in expired. Sign in again.',
+    })
+    await expect(control.account()).resolves.toMatchObject({ signedIn: false })
+    const replacement = { ...signedIn, email: 'other@example.test' }
+    account.mockResolvedValue(replacement)
+    await expect(control.account()).resolves.toEqual(replacement)
+  })
+
   it('reads a held sign-in again once when the agent refused a run as signed out', async () => {
     const account = vi.fn().mockResolvedValueOnce(signedIn).mockResolvedValue({ signedIn: false })
     const { registry, hooks } = setup({

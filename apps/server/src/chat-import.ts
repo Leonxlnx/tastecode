@@ -28,6 +28,13 @@ export type SavedChat = ProviderHistorySession & {
   provider: ProviderId
   /** The session this chat runs on in that provider's own history, when it has one. */
   nativeSession?: string
+  /**
+   * Underlying provider sessions spanned by a multi-session chat (e.g. a chat that switched
+   * agents or had a context handoff). Such chats are copied whole from the reader rather than
+   * adopting a single partial provider session, while suppressing all underlying sessions from
+   * the scan list to avoid duplicates.
+   */
+  mergedSessions?: ReadonlyArray<{ provider: ProviderId; sessionId: string }>
   /** That provider can resume `id` itself, so the chat needs no copy of its context. */
   resumes?: boolean
 }
@@ -161,13 +168,22 @@ export class ChatImportService {
       for (const found of kept) {
         const saved_ = { ...found, workspacePath: fileUnder(found.workspacePath) }
         const id = `${reader.id}:${saved_.id}`
+        const isMultiSession = (saved_.mergedSessions?.length ?? 0) > 0
         const mirrored = saved_.nativeSession
           ? `${saved_.provider}:${saved_.nativeSession}`
           : undefined
         const native = mirrored ? listed.get(mirrored) : undefined
         if (native) listed.delete(mirrored!)
-        // A session that ran in a checkout of its own cannot resume from the project folder.
+        const alsoIn = new Set<ProviderId>()
+        if (native) alsoIn.add(saved_.provider)
+        for (const merged of saved_.mergedSessions ?? []) {
+          const key = `${merged.provider}:${merged.sessionId}`
+          if (listed.delete(key)) alsoIn.add(merged.provider)
+        }
+        // A session that ran in a checkout of its own cannot resume from the project folder,
+        // and a chat that spanned multiple provider sessions must be copied whole from the reader.
         const sameFolder =
+          !isMultiSession &&
           native?.session !== undefined &&
           samePath(native.session.workspacePath, saved_.workspacePath)
         listed.set(id, {
@@ -177,7 +193,7 @@ export class ChatImportService {
           chat: {
             id,
             source: reader.id,
-            ...(native ? { alsoIn: [saved_.provider] } : {}),
+            ...(alsoIn.size ? { alsoIn: [...alsoIn] } : {}),
             title: saved_.title,
             folder: saved_.workspacePath,
             provider: saved_.provider,
@@ -186,7 +202,7 @@ export class ChatImportService {
             continuation: sameFolder || saved_.resumes ? 'session' : 'copy',
             imported:
               store.hasImportedChat(importedThreadId(reader.id, saved_.id)) ||
-              (native?.chat.imported ?? false),
+              (!isMultiSession && (native?.chat.imported ?? false)),
             ...(saved_.archived ? { archived: true } : {}),
           },
         })

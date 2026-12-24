@@ -3347,6 +3347,23 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(shown('local-thread', fewer, local)).toHaveLength(2)
   })
 
+  it('recognizes a slash-command echo whose picture Claude saved outside the command row', () => {
+    const withFiles = (events: DomainEvent[], attachments: string[]) =>
+      events.map((event): DomainEvent =>
+        event.type === 'item.completed' && event.item.role === 'user'
+          ? { ...event, item: { ...event.item, attachments } }
+          : event,
+      )
+    const command = '/review this screen'
+    const local = withFiles(typed(command), ['/work/shot.png'])
+    const native = turn('native', command, 'Looks good')
+    expect(shown('local-thread', native, local)).toEqual([])
+
+    // A non-image file missing from the command row still stays distinct.
+    const localFile = withFiles(typed(command), ['/work/notes.txt'])
+    expect(shown('local-thread', native, localFile)).toHaveLength(2)
+  })
+
   it('keeps a turn whose picture stands where a prompt of its own had a text file', () => {
     const withFiles = (events: DomainEvent[], attachments: string[]) =>
       events.map((event): DomainEvent =>

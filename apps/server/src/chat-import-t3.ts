@@ -80,10 +80,130 @@ export function createT3CodeReader(options: {
   }
 }
 
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return (
+    db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !==
+    undefined
+  )
+}
+
+function tableColumns(db: DatabaseSync, table: string): Set<string> {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Row[]
+  return new Set(rows.flatMap((row) => (typeof row['name'] === 'string' ? [row['name']] : [])))
+}
+
+type ProviderThreadInfo = {
+  providerThreadId: string
+  threadId: string | undefined
+  nativeId: string | undefined
+  provider: ProviderId | undefined
+}
+
+function readProviderThreads(db: DatabaseSync): Map<string, ProviderThreadInfo> {
+  const byId = new Map<string, ProviderThreadInfo>()
+  if (!hasTable(db, 'orchestration_v2_projection_provider_threads')) return byId
+  const cols = tableColumns(db, 'orchestration_v2_projection_provider_threads')
+  const select = [
+    'provider_thread_id',
+    cols.has('thread_id') ? 'thread_id' : 'NULL AS thread_id',
+    cols.has('provider') ? 'provider' : 'NULL AS provider',
+    'payload_json',
+  ].join(', ')
+  const rows = db
+    .prepare(`SELECT ${select} FROM orchestration_v2_projection_provider_threads`)
+    .all() as Row[]
+  for (const row of rows) {
+    const providerThreadId = text(row['provider_thread_id'])
+    if (!providerThreadId) continue
+    const payload = json(row['payload_json'])
+    const nativeRef = json(payload?.['nativeThreadRef'])
+    const driver =
+      text(row['provider']) ??
+      text(payload?.['provider']) ??
+      text(payload?.['driverKind']) ??
+      text(payload?.['providerName']) ??
+      text(nativeRef?.['driverKind']) ??
+      text(nativeRef?.['provider'])
+    byId.set(providerThreadId, {
+      providerThreadId,
+      threadId: text(row['thread_id']) ?? text(payload?.['threadId']),
+      nativeId: text(nativeRef?.['nativeId']),
+      provider: driver ? providerOf(driver) : undefined,
+    })
+  }
+  return byId
+}
+
+type HandoffSummary = {
+  /** Thread ids that have at least one context handoff. */
+  threads: Set<string>
+  /** Active provider_thread_ids that received a context handoff. */
+  toProviderThreads: Set<string>
+  /** All provider_thread_ids connected to a given thread or target provider thread. */
+  linkedByThread: Map<string, Set<string>>
+  linkedByTarget: Map<string, Set<string>>
+}
+
+function readContextHandoffs(db: DatabaseSync): HandoffSummary {
+  const summary: HandoffSummary = {
+    threads: new Set(),
+    toProviderThreads: new Set(),
+    linkedByThread: new Map(),
+    linkedByTarget: new Map(),
+  }
+  if (!hasTable(db, 'orchestration_v2_projection_context_handoffs')) return summary
+  const cols = tableColumns(db, 'orchestration_v2_projection_context_handoffs')
+  const rows = db
+    .prepare(`SELECT * FROM orchestration_v2_projection_context_handoffs`)
+    .all() as Row[]
+  const link = (map: Map<string, Set<string>>, key: string, ids: readonly string[]) => {
+    let set = map.get(key)
+    if (!set) map.set(key, (set = new Set()))
+    for (const id of ids) set.add(id)
+  }
+  for (const row of rows) {
+    const payload = cols.has('payload_json') ? json(row['payload_json']) : undefined
+    const threadId = text(row['thread_id']) ?? text(payload?.['threadId'])
+    const toId = text(row['to_provider_thread_id']) ?? text(payload?.['toProviderThreadId'])
+    const rawFrom =
+      (cols.has('from_provider_thread_ids_json')
+        ? list(row['from_provider_thread_ids_json'])
+        : undefined) ??
+      (Array.isArray(payload?.['fromProviderThreadIds'])
+        ? (payload!['fromProviderThreadIds'] as unknown[])
+        : [])
+    const fromIds = rawFrom.flatMap((v) => {
+      const id = text(v)
+      return id ? [id] : []
+    })
+    const allIds = [...fromIds, ...(toId ? [toId] : [])]
+    if (threadId) {
+      summary.threads.add(threadId)
+      if (allIds.length) link(summary.linkedByThread, threadId, allIds)
+    }
+    if (toId) {
+      summary.toProviderThreads.add(toId)
+      if (allIds.length) link(summary.linkedByTarget, toId, allIds)
+    }
+  }
+  return summary
+}
+
 function listV2(db: DatabaseSync): SavedChat[] {
+  const providerThreads = readProviderThreads(db)
+  const handoffs = readContextHandoffs(db)
+  const providerThreadsByThread = new Map<string, Set<string>>()
+  for (const info of providerThreads.values()) {
+    if (!info.threadId) continue
+    let set = providerThreadsByThread.get(info.threadId)
+    if (!set) providerThreadsByThread.set(info.threadId, (set = new Set()))
+    set.add(info.providerThreadId)
+  }
+
   const rows = db
     .prepare(
-      `SELECT t.thread_id, t.title, t.default_provider, t.created_at, t.updated_at, t.archived_at,
+      `SELECT t.thread_id, t.title, t.default_provider, t.active_provider_thread_id,
+              t.created_at, t.updated_at, t.archived_at,
               p.workspace_root, r.resume_cursor_json,
               json_extract(n.payload_json, '$.nativeThreadRef.nativeId') AS native_id,
               EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m
@@ -98,7 +218,45 @@ function listV2(db: DatabaseSync): SavedChat[] {
               <> 'subagent'`,
     )
     .all() as Row[]
-  return rows.flatMap(savedChat)
+  return rows.flatMap((row) => {
+    const threadId = text(row['thread_id'])
+    const activeProviderThreadId = text(row['active_provider_thread_id'])
+    const defaultProvider = providerOf(text(row['default_provider']))
+    const related = new Set<string>(threadId ? (providerThreadsByThread.get(threadId) ?? []) : [])
+    if (activeProviderThreadId) related.add(activeProviderThreadId)
+    if (threadId) {
+      for (const id of handoffs.linkedByThread.get(threadId) ?? []) related.add(id)
+    }
+    if (activeProviderThreadId) {
+      for (const id of handoffs.linkedByTarget.get(activeProviderThreadId) ?? []) related.add(id)
+    }
+    const hasHandoff =
+      (threadId !== undefined && handoffs.threads.has(threadId)) ||
+      (activeProviderThreadId !== undefined &&
+        handoffs.toProviderThreads.has(activeProviderThreadId))
+    const isMultiSession = hasHandoff || related.size > 1
+    if (!isMultiSession) return savedChat(row)
+
+    const merged: Array<{ provider: ProviderId; sessionId: string }> = []
+    const seen = new Set<string>()
+    const addMerged = (provider: ProviderId, sessionId: string | undefined) => {
+      if (!sessionId) return
+      const key = `${provider}:${sessionId}`
+      if (seen.has(key)) return
+      seen.add(key)
+      merged.push({ provider, sessionId })
+    }
+    for (const ptId of related) {
+      const info = providerThreads.get(ptId)
+      if (!info?.nativeId) continue
+      addMerged(info.provider ?? defaultProvider, info.nativeId)
+    }
+    addMerged(
+      defaultProvider,
+      text(row['native_id']) ?? resumeCursorSession(row['resume_cursor_json']),
+    )
+    return savedChat(row, merged)
+  })
 }
 
 function listLegacy(db: DatabaseSync): SavedChat[] {
@@ -114,17 +272,23 @@ function listLegacy(db: DatabaseSync): SavedChat[] {
         WHERE t.deleted_at IS NULL`,
     )
     .all() as Row[]
-  return rows.flatMap(savedChat)
+  return rows.flatMap((row) => savedChat(row))
 }
 
-function savedChat(row: Row): SavedChat[] {
+function savedChat(
+  row: Row,
+  mergedSessions?: ReadonlyArray<{ provider: ProviderId; sessionId: string }>,
+): SavedChat[] {
   const id = text(row['thread_id'])
   const folder = text(row['workspace_root'])
   const createdAt = time(row['created_at'])
   if (!id || !folder || !path.isAbsolute(folder) || createdAt === undefined) return []
   if (!Number(row['has_messages'])) return []
   const updatedAt = time(row['updated_at']) ?? createdAt
-  const nativeSession = text(row['native_id']) ?? resumeCursorSession(row['resume_cursor_json'])
+  const isMultiSession = mergedSessions !== undefined
+  const nativeSession = isMultiSession
+    ? undefined
+    : (text(row['native_id']) ?? resumeCursorSession(row['resume_cursor_json']))
   return [
     {
       id,
@@ -136,6 +300,7 @@ function savedChat(row: Row): SavedChat[] {
       archived: row['archived_at'] !== null && row['archived_at'] !== undefined,
       provider: providerOf(text(row['default_provider'])),
       ...(nativeSession ? { nativeSession } : {}),
+      ...(mergedSessions?.length ? { mergedSessions } : {}),
     },
   ]
 }

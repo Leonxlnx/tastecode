@@ -678,10 +678,12 @@ export class LocalSimulatorHost {
         timeoutMs: LIST_TIMEOUT_MS,
       })
     } catch (error) {
-      const platforms = await Promise.all([
+      const [ios, android, androidSdk] = await Promise.all([
         this.platformAvailability('ios'),
         this.platformAvailability('android'),
+        inspectAndroidSdk(),
       ])
+      const platforms = [ios, android]
       return {
         devices: [],
         detail:
@@ -689,7 +691,11 @@ export class LocalSimulatorHost {
             ? `Could not list devices from the simulator hub: ${error.message}`
             : 'The simulator hub did not answer in time.',
         incompletePlatforms: platforms
-          .filter((entry) => entry.available)
+          .filter(
+            (entry) =>
+              entry.available ||
+              (entry.platform === 'android' && androidSdk.adb && androidSdk.emulator),
+          )
           .map((entry) => entry.platform),
       }
     }
