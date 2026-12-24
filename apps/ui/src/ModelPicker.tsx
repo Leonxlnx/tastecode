@@ -200,7 +200,8 @@ export function ModelPicker({
   /** What it picks for sends the tier with its messages: only then is there a Fast switch. */
   tiers?: boolean
   onSelect: (id: string) => void
-  onClose: (returnFocus: boolean) => void
+  /** As a ChoiceMenu's. */
+  onClose: (returnFocus: boolean, picked?: boolean) => void
 }) {
   const id = useId()
   const [shown, setShown] = useState(open)
@@ -684,7 +685,7 @@ export function ModelPicker({
   const choose = (model: string, returnFocus: boolean) => {
     setRecent(rememberModel(model))
     onSelect(model)
-    onClose(returnFocus)
+    onClose(returnFocus, true)
   }
 
   const pick = (row: Row, returnFocus: boolean) => {
