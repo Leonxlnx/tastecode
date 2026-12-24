@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from 'react'
 import { host } from '../host'
+import { useImageMenu } from '../ImageMenu'
 import { whenSeen } from './highlight'
 import { Lightbox, pictureNow, pictureOf, pictureScope } from './Lightbox'
 import '../styles/features/code.css'
@@ -102,6 +103,7 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
     itemContext ? pictureNow(chat, path, itemContext) : undefined,
   )
   const [open, setOpen] = useState(false)
+  const imageMenu = useImageMenu()
   useLayoutEffect(() => {
     setUrl(pictureNow(chat, path, itemContext ?? pictureScope(box.current)))
   }, [chat, path, itemContext])
@@ -137,11 +139,13 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
         aria-label={name}
         aria-haspopup="dialog"
         disabled={!url}
+        {...(url && imageMenu.menuOn(url))}
         data-state={url === undefined ? 'wait' : url ? undefined : 'failed'}
         onClick={() => setOpen(true)}
       >
-        {url ? <img src={url} alt={name} /> : <span>{name}</span>}
+        {url ? <img src={url} alt={name} draggable={false} /> : <span>{name}</span>}
       </button>
+      {imageMenu.menu}
       {open && url && (
         <Lightbox file={fileOf(path)} name={name} src={url} onClose={() => setOpen(false)} />
       )}

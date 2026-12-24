@@ -7597,6 +7597,24 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-view-in 280ms var(--nd-glide);
 }
 
+/* A native image selection paints a blue rectangle over the preview on macOS. */
+.nd :is(.yl-view, .yl-view__image, .f-code-shot, .f-code-chip, .f-code-lb__view) img {
+  user-select: none;
+}
+
+.nd :is(.yl-view, .f-code-lb) ~ .yl-cm {
+  z-index: 82;
+}
+
+.yl-dd.yl-image-error {
+  z-index: 83;
+  bottom: 24px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 10px 16px;
+  pointer-events: none;
+}
+
 .yl-view[data-closing] {
   pointer-events: none;
   animation: yl-scrim-out 160ms ease-out both;

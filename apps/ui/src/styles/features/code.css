@@ -260,7 +260,7 @@
   box-shadow:
     var(--yl-menu-shadow),
     0 24px 56px -20px rgb(0 0 0 / 20%);
-  user-select: auto;
+  user-select: none;
 }
 
 /* There at once: a picture pressed is one to look at. Only leaving is drawn, as his menus do. */

@@ -1448,7 +1448,9 @@ fixed colour of his gets the same treatment.
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late
   actions. `chat/escape.ts`, `ZoomPill.tsx` and `panel/Simulator.tsx` separate notices from menus.
-- `chat/Lightbox.tsx` and `chat/ReplyPicture.tsx` scope images to the message. `PullRequests.tsx`
+- `chat/Lightbox.tsx` and `chat/ReplyPicture.tsx` scope images to the message. They share
+  `ImageMenu.tsx` with `ImagePeek.tsx` and `panel/Files.tsx` to copy images without a native menu.
+  `PullRequests.tsx`
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
 

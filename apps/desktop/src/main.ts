@@ -70,6 +70,7 @@ import {
   requestWindowAttention,
   type ShownNotification,
 } from './chat-notifier.js'
+import { clipboardImage } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
@@ -1845,6 +1846,13 @@ ipcMain.on('harness:hapticFeedback', (event, pattern: unknown) => {
 ipcMain.handle('harness:writeClipboardText', (event, value: unknown) => {
   requireOwnRenderer(event.sender)
   clipboard.writeText(clipboardText(value))
+})
+
+ipcMain.handle('harness:writeClipboardImage', (event, value: unknown) => {
+  requireOwnRenderer(event.sender)
+  const image = nativeImage.createFromBuffer(Buffer.from(clipboardImage(value)))
+  if (image.isEmpty()) throw new Error('Invalid clipboard image')
+  clipboard.writeImage(image)
 })
 
 ipcMain.handle('harness:capturePreview', (event, value: unknown) =>

@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { host, request } from '../host'
 import { PlusIcon, RunningIcon } from '../icons'
+import { useImageMenu } from '../ImageMenu'
 import { Tip } from '../Tip'
 import { whenSeen } from './highlight'
 import '../styles/features/code.css'
@@ -141,6 +142,7 @@ export function Lightbox({
   const sheet = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const lastZoom = useRef(zoom)
+  const imageMenu = useImageMenu()
 
   useEffect(() => {
     if (!chat || !path) return
@@ -200,7 +202,13 @@ export function Lightbox({
   const target = document.querySelector('.nd') ?? document.body
   return createPortal(
     <>
-      <div className="yl-np__scrim" data-closing={closing || undefined} onPointerDown={close} />
+      <div
+        className="yl-np__scrim"
+        data-closing={closing || undefined}
+        onPointerDown={(e) => {
+          if (e.button === 0 && !e.ctrlKey && !imageMenu.open) close()
+        }}
+      />
       <div
         ref={sheet}
         className="yl-dd f-code-lb"
@@ -208,6 +216,7 @@ export function Lightbox({
         aria-modal
         aria-label={name}
         tabIndex={-1}
+        {...(url && imageMenu.menuOn(url))}
         data-closing={closing || undefined}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -305,6 +314,7 @@ export function Lightbox({
           )}
         </div>
       </div>
+      {imageMenu.menu}
     </>,
     target,
   )
@@ -325,6 +335,7 @@ export function PictureChip({
   n: number
 }) {
   const chip = useRef<HTMLButtonElement>(null)
+  const imageMenu = useImageMenu()
   const [loaded, setLoaded] = useState<{
     chat: string | undefined
     path: string | undefined
@@ -374,6 +385,10 @@ export function PictureChip({
         className="yl-msg__chip f-code-chip"
         title={picture.image}
         aria-haspopup="dialog"
+        {...imageMenu.menuOn(async () => {
+          if (!readable || full || !chat || !picture.path) return preview
+          return (await pictureOf(chat, picture.path, pictureScope(chip.current))) ?? preview
+        })}
         onPointerEnter={ahead}
         onFocus={ahead}
         onClick={() => {
@@ -381,9 +396,10 @@ export function PictureChip({
           setOpen(true)
         }}
       >
-        {preview && <img src={preview} alt="" />}
+        {preview && <img src={preview} alt="" draggable={false} />}
         Image {n}
       </button>
+      {imageMenu.menu}
       {open && (
         <Lightbox
           file={picture.image}

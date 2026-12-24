@@ -90,6 +90,7 @@ import { useAskToClose } from './leave'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
 import { copyText } from '../clipboard'
+import { useImageMenu } from '../ImageMenu'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
@@ -1329,6 +1330,7 @@ function Viewer({
   const at = relative.lastIndexOf('/')
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   const [url, setUrl] = useState<string | null>(null)
+  const imageMenu = useImageMenu()
   const editor = useRef<EditorHandle>(null)
   const [dirty, setDirty] = useState(false)
   const [state, setState] = useState<
@@ -1703,11 +1705,14 @@ function Viewer({
               <img
                 src={url}
                 alt={relative}
+                draggable={false}
+                {...imageMenu.menuOn(url)}
                 onLoad={(e) =>
                   setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
                 }
               />
             )}
+            {imageMenu.menu}
           </div>
         ) : (
           <Empty

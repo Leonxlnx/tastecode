@@ -115,3 +115,20 @@ describe('preload computer use', () => {
     expect(typeof api.onStopComputerUse).toBe('function')
   })
 })
+
+describe('image clipboard bridge', () => {
+  it('only forwards a PNG with bounded dimensions', async () => {
+    const png = new ArrayBuffer(33)
+    const header = new DataView(png)
+    for (const [i, field] of [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, 1360, 840].entries())
+      header.setUint32(4 * i, field)
+    await api.writeClipboardImage(png)
+    expect(invoke).toHaveBeenCalledWith('harness:writeClipboardImage', png)
+    const before = invoke.mock.calls.length
+    header.setUint32(16, 0xffffffff)
+    expect(() => api.writeClipboardImage(png)).toThrow('Invalid clipboard image')
+    expect(() => api.writeClipboardImage(new ArrayBuffer(40))).toThrow('Invalid clipboard image')
+    expect(() => api.writeClipboardImage(new ArrayBuffer(8))).toThrow('Invalid clipboard image')
+    expect(invoke.mock.calls).toHaveLength(before)
+  })
+})

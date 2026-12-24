@@ -16,6 +16,7 @@ import {
   type BrowserShortcutAction,
   type WindowKeyMessage,
 } from './browser-shortcuts.js'
+import { clipboardImage } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
 import { isLuneriArgument } from './interface-mode.js'
@@ -126,6 +127,8 @@ const api = {
   }): Promise<PickedAttachment> => ipcRenderer.invoke('harness:savePastedFile', file),
   writeClipboardText: (text: string): Promise<void> =>
     ipcRenderer.invoke('harness:writeClipboardText', clipboardText(text)),
+  writeClipboardImage: (png: ArrayBuffer): Promise<void> =>
+    ipcRenderer.invoke('harness:writeClipboardImage', clipboardImage(png)),
   setZoom: (action: 'in' | 'out' | 'reset'): Promise<void> =>
     ipcRenderer.invoke('harness:setZoom', action),
   setTheme: (preference: 'system' | 'light' | 'dark'): Promise<void> =>
