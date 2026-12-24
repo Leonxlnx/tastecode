@@ -20,6 +20,7 @@ import type {
   ChatPart,
   ChatSetup,
   ChatSummary,
+  ChatWaiting,
   ChatWhere,
 } from '@yolren/contracts'
 import { CREATIFY_MESSAGE_PREFIX, CREATIFY_PATH } from '@yolren/contracts'
@@ -343,6 +344,8 @@ export function createChatService(deps: {
   /** Chats whose newest page is being read for what waits in them. `ended`: asks and
       questions that ended meanwhile; `stale`: a turn began or ended meanwhile (read again). */
   const reading = new Map<string, { ended: Set<string>; stale: boolean }>()
+  /** An ask or question of the chat's own agent: not a plan, and not a helper's. */
+  const ownAsk = (one: ChatWaiting) => one.kind !== 'plan' && one.helper === undefined
   /** Chats read for the ask or question the server lists them waiting on, while it does. */
   const readForStatus = new Set<string>()
 
@@ -370,6 +373,26 @@ export function createChatService(deps: {
       })
   }
 
+  /** Chats whose helpers are known: one at work when it is first listed (after a start, or a
+      reconnect) is asked for them once, and from then on its own events say it. While that is
+      read: the helpers whose row came meanwhile, which is newer. */
+  const helpersRead = new Map<string, Set<string> | null>()
+
+  function readHelpers(threadId: string) {
+    const heard = new Set<string>()
+    helpersRead.set(threadId, heard)
+    request('thread.subagents', { threadId })
+      .then(({ subagents }) => {
+        // Asked again meanwhile, or the chat went.
+        if (helpersRead.get(threadId) !== heard) return
+        helpersRead.set(threadId, null)
+        if (waiting.readHelpers(threadId, subagents, heard)) tellList()
+      })
+      .catch(() => {
+        // A server without the list, or the line went: the next reconnect asks again.
+      })
+  }
+
   /** Reads what waits in the chats the list says wait on you and nothing here explains, and
       in those last seen with a plan waiting; forgets what waited in chats that are gone. */
   function readWaitingAll() {
@@ -378,19 +401,25 @@ export function createChatService(deps: {
     for (const project of projects.projects())
       for (const session of project.sessions) {
         listed.add(session.id)
+        if (!helpersRead.has(session.id)) {
+          // At rest with nothing going on, a chat has no helper that could wait.
+          if (session.running || session.background?.agents) readHelpers(session.id)
+          else helpersRead.set(session.id, null)
+        }
         const asks = session.status === 'approval' || session.status === 'input'
         if (!asks) {
           readForStatus.delete(session.id)
           continue
         }
         if (readForStatus.has(session.id)) continue
-        if (waiting.of(session.id)?.some((one) => one.kind !== 'plan')) continue
+        if (waiting.of(session.id)?.some(ownAsk)) continue
         readForStatus.add(session.id)
         readWaiting(session.id)
       }
     for (const id of waiting.keptPlans())
       if (listed.has(id)) readWaiting(id)
       else waiting.forget(id)
+    for (const id of helpersRead.keys()) if (!listed.has(id)) helpersRead.delete(id)
     let gone = false
     for (const id of waiting.ids()) if (!listed.has(id) && waiting.forget(id)) gone = true
     if (gone) tellList()
@@ -720,6 +749,8 @@ export function createChatService(deps: {
       )
         read.stale = true
     }
+    if ((event.type === 'item.started' || event.type === 'item.completed') && event.item.subagent)
+      helpersRead.get(threadId)?.add(event.item.id)
     endings.heard(threadId, event)
     const waited = waiting.heard(threadId, event)
     if (missed.has(threadId) && saysState(event)) {
@@ -733,7 +764,7 @@ export function createChatService(deps: {
       waited &&
       !lives.has(threadId) &&
       projects.session(threadId)?.session.status === 'approval' &&
-      !waiting.of(threadId)?.some((one) => one.kind !== 'plan')
+      !waiting.of(threadId)?.some(ownAsk)
     )
       changed = answered(lives, threadId)
     if (waited && !changed) tellList()
@@ -811,9 +842,12 @@ export function createChatService(deps: {
     endings.clear()
     // So may what waits: it is read again with the list.
     waiting.clear()
+    helpersRead.clear()
     readForStatus.clear()
     for (const run of reading.values()) run.stale = true
     readWaitingAll()
+    // At rest in the list from before the line went says nothing: the next one is asked.
+    for (const [id, read] of helpersRead) if (read === null) helpersRead.delete(id)
     for (const chat of chats.values()) if (chat.thread) void recover(chat)
   })
 
@@ -1888,7 +1922,8 @@ export function createChatService(deps: {
       from the list when it says so. One that has ended meanwhile is not answered. */
   function answerUnopened(ui: string, approvalId: string, allow: boolean) {
     const threadId = threadOf(ui)
-    if (!threadId || !waiting.of(threadId)?.some((one) => one.id === approvalId)) return
+    if (!threadId || !waiting.of(threadId)?.some((one) => one.id === approvalId && !one.helper))
+      return
     request('thread.respondToApproval', {
       threadId,
       approvalId,

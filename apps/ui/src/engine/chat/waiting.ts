@@ -17,10 +17,15 @@
  * this window last saw with a plan waiting (kept between runs: the server's list doesn't say
  * that a plan waits).
  *
+ * A helper of the chat's agent that waits counts for the chat too: its question is in a hidden
+ * chat of its own, which no list has, and the chat's row of its call says that it waits
+ * (`Subagent.attention`). It is one item a helper, whatever its agent does meanwhile, and ends
+ * when that row says so. One not started yet asks in the chat itself, which is an ask as any.
+ *
  * Every agent and API connection counts the same: only the chat's events are read.
  */
 import type { ChatWaiting } from '@yolren/contracts'
-import type { ApprovalRequest, DomainEvent, UserInputRequest } from '../core/dev'
+import type { ApprovalRequest, DomainEvent, Subagent, UserInputRequest } from '../core/dev'
 import type { Kept } from '../core/types'
 import { askedTool, describe, oneLine, shown } from './items'
 
@@ -36,6 +41,8 @@ const PLAIN = /^[\x20-\x7e]+$/
 type Waits = {
   asks: Map<string, ChatWaiting>
   questions: Map<string, ChatWaiting>
+  /** By the row of each helper's call. */
+  helpers: Map<string, ChatWaiting>
   plan?: ChatWaiting | undefined
   /** A plan turn under way, and the first line of its plan so far: the plan's own item, else its
       last words (as the chat takes them, mirror.ts). */
@@ -50,6 +57,13 @@ export type Waiting = {
   /** Takes in a chat's newest page of history, read after the fact. `ended`: the ids of the
       asks and questions that ended while it was read (they stay ended). */
   read(threadId: string, events: readonly DomainEvent[], ended: ReadonlySet<string>): boolean
+  /** Takes in the server's list of a chat's helpers, read after the fact. `heard`: those whose
+      row came while it was read, which is newer. Whether what waits in it changed. */
+  readHelpers(
+    threadId: string,
+    helpers: readonly { itemId: string; subagent: Subagent }[],
+    heard: ReadonlySet<string>,
+  ): boolean
   /** What waits in a chat, oldest first; the same array for as long as it doesn't change. */
   of(threadId: string): ChatWaiting[] | undefined
   /** The chat is gone: what waited in it goes too. Whether anything did. */
@@ -72,7 +86,8 @@ export function createWaiting(deps: {
 
   const get = (threadId: string) => {
     let waits = chats.get(threadId)
-    if (!waits) chats.set(threadId, (waits = { asks: new Map(), questions: new Map() }))
+    if (!waits)
+      chats.set(threadId, (waits = { asks: new Map(), questions: new Map(), helpers: new Map() }))
     return waits
   }
 
@@ -123,6 +138,31 @@ export function createWaiting(deps: {
   const questionText = (request: UserInputRequest) =>
     oneLine(request.questions.map((one) => one.question).join(' · '), LINE_MAX)
 
+  /** Since when each helper waits: kept past a reconnect, which reads them again. */
+  const helperSince = new Map<string, number>()
+
+  /** Notes whether a helper waits for you; whether that changed. */
+  function foldHelper(threadId: string, item: string, agent: Subagent): boolean {
+    const had = chats.get(threadId)?.helpers.get(item)
+    const asks = agent.state === 'running' && agent.threadId ? agent.attention : undefined
+    if (!asks) {
+      helperSince.delete(item)
+      return had !== undefined && get(threadId).helpers.delete(item)
+    }
+    const kind = asks === 'input' ? 'question' : 'approval'
+    if (had?.kind === kind) return false
+    const since = had?.since ?? helperSince.get(item) ?? Date.now()
+    helperSince.set(item, since)
+    get(threadId).helpers.set(item, {
+      id: `helper:${item}`,
+      kind,
+      text: oneLine([agent.name, agent.description].filter(Boolean).join(': '), LINE_MAX),
+      helper: item,
+      since,
+    })
+    return true
+  }
+
   /** Folds one event in; whether what waits changed. `ended`: asks and questions that ended
       while a page was read, which the page can't know. */
   function fold(threadId: string, event: DomainEvent, ended?: ReadonlySet<string>): boolean {
@@ -166,7 +206,12 @@ export function createWaiting(deps: {
         if (waits) waits.plan = undefined
         return had
       }
+      case 'item.started':
+        return event.item.subagent
+          ? foldHelper(threadId, event.item.id, event.item.subagent)
+          : false
       case 'item.completed': {
+        if (event.item.subagent) return foldHelper(threadId, event.item.id, event.item.subagent)
         // Only while a plan turn runs: the plan's first line, from the plan or the last words.
         const planning = chats.get(threadId)?.planning
         const { item } = event
@@ -237,11 +282,19 @@ export function createWaiting(deps: {
       else if (wasKept) keepPlans()
       return any
     },
+    readHelpers(threadId, helpers, heard) {
+      let any = false
+      for (const { itemId, subagent } of helpers)
+        if (!heard.has(itemId) && foldHelper(threadId, itemId, subagent)) any = true
+      const waits = chats.get(threadId)
+      if (any && waits) waits.list = undefined
+      return any
+    },
     of(threadId) {
       const waits = chats.get(threadId)
       if (!waits) return undefined
       if (waits.list) return waits.list
-      const list = [...waits.asks.values(), ...waits.questions.values()]
+      const list = [...waits.asks.values(), ...waits.questions.values(), ...waits.helpers.values()]
       if (waits.plan) list.push(waits.plan)
       if (list.length === 0) return undefined
       list.sort((a, b) => a.since - b.since)
@@ -251,7 +304,9 @@ export function createWaiting(deps: {
     forget(threadId) {
       const waits = chats.get(threadId)
       if (!waits) return false
-      const had = waits.asks.size > 0 || waits.questions.size > 0 || waits.plan !== undefined
+      for (const item of waits.helpers.keys()) helperSince.delete(item)
+      const had =
+        waits.asks.size + waits.questions.size + waits.helpers.size > 0 || waits.plan !== undefined
       chats.delete(threadId)
       if (unread.delete(threadId) || had) keepPlans()
       return had

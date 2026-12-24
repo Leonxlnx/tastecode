@@ -146,6 +146,26 @@ describe('which chats count', () => {
     expect(runningCount([helpers(1, 'approval', 1)])).toBe(1)
   })
 
+  it('says that a helper waits for you, while its chat works or rests', () => {
+    const asks = (id: string, kind: 'approval' | 'question' = 'approval') => ({
+      id: `helper:${id}`,
+      kind,
+      text: 'Beans: Count the beans',
+      helper: id,
+      since: 1,
+    })
+    const background = { agents: 2, commands: 0, since: 1, busy: true }
+    const works = chat('a', 'working', { waiting: [asks('c1')] })
+    const rests = (...waiting: ReturnType<typeof asks>[]) =>
+      chat('b', undefined, { background, waiting })
+    expect(reportedState(works)).toBe('approval')
+    expect(reportedState(rests(asks('c1', 'question')))).toBe('input')
+    // Its agent computes on whatever a helper asks; at rest, what goes on beside those that ask.
+    expect(awakeCount([works])).toBe(1)
+    expect(awakeCount([rests(asks('c1'))])).toBe(1)
+    expect(awakeCount([rests(asks('c1'), asks('c2'))])).toBe(0)
+  })
+
   it('leaves side chats and the editor’s agent out of the notifications', () => {
     expect(attentionReport(chats, 'needs-you')).toEqual({
       mode: 'needs-you',

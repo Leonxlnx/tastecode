@@ -1,14 +1,14 @@
 /**
  * What a chat's agent goes on with outside its turn, at the column's end while the chat rests:
  * one line for the helpers and background tasks that still run, which opens the panel's list of
- * them; and a card for work that was lost (the app closed, the agent's process ended), with
+ * them, and says first when one of them waits for you; and a card for work that was lost (the app closed, the agent's process ended), with
  * Continue, as a turn cut off has.
  */
 import { useEffect, useState } from 'react'
 import type { ChatItem, ChatSummary } from '@yolren/contracts'
 import { askPanel } from '../features/links/open'
-import { RunningIcon, TasksIcon } from '../icons'
-import { goesOnWords, lostNames, lostWords } from './background-words'
+import { RunningIcon, TasksIcon, WaitingIcon } from '../icons'
+import { asksWords, goesOnWords, helpersAsking, lostNames, lostWords } from './background-words'
 import { CONTINUE } from './resume'
 import { took } from './store'
 
@@ -33,6 +33,7 @@ export function GoesOn({
 }) {
   if (chat.state === 'running' || chat.state === 'waiting') return null
   const { background, lost } = chat
+  const asking = helpersAsking(chat)
   // A turn cut off with the app has a card with Continue of its own, and the agent is told of
   // the lost work with that too.
   const cut = lost && items.findLast((item) => item.kind === 'turn')?.cut
@@ -61,9 +62,17 @@ export function GoesOn({
             onClick={() => askPanel({ tool: background.agents > 0 ? 'helpers' : 'tasks' })}
           >
             <span className="yl-now__mark">
-              {background.busy ? <RunningIcon /> : <TasksIcon size={14} />}
+              {asking > 0 ? (
+                <WaitingIcon />
+              ) : background.busy ? (
+                <RunningIcon />
+              ) : (
+                <TasksIcon size={14} />
+              )}
             </span>
-            <span className="yl-now__doing">{goesOnWords(background)}</span>
+            <span className="yl-now__doing">
+              {asking > 0 ? asksWords(asking) : goesOnWords(background)}
+            </span>
             <Ran since={background.since} />
           </button>
         </div>

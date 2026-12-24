@@ -18,6 +18,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent,
   type RefObject,
 } from 'react'
@@ -27,7 +28,8 @@ import { PlanCard } from '../../chat/PlanCard'
 import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
 import { ChatIcon, ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
 import { baseName } from '../../paths'
-import { rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
+import { useHelpers, useHelperTalk } from '../subagents/store'
+import { askedIn, rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
 import '../../styles/chat.css'
 import '../../styles/features/strip.css'
 
@@ -53,22 +55,67 @@ const typing = (target: EventTarget | null) =>
 
 type Answers = (key: string, shift: boolean) => boolean
 
-/** The chat's own card for the item picked, drawn from the chat as the chat draws it. */
-function Card({
-  entry,
-  answers,
-  onOpen,
-}: {
+type CardProps = {
   entry: WaitingEntry
   /** Takes the card's keys while it's shown: whether a press answered (or picked) something. */
   answers: RefObject<Answers | null>
   onOpen: (chat: string) => void
-}) {
+}
+
+/** The card for the item picked: a helper's in its own conversation, any other in the chat. */
+function Card(props: CardProps) {
+  const { helper } = props.entry.item
+  return helper === undefined ? <ChatCard {...props} /> : <HelperCard {...props} item={helper} />
+}
+
+/** The chat's own card for an item, drawn from the chat as the chat draws it. */
+function ChatCard({ entry, answers, onOpen }: CardProps) {
   const chat = entry.chat.id
   // The chat is read as when it's opened: its cards answer through it (chat/store.ts).
   useEffect(() => openChat(chat), [chat])
   const data = useChat(chat)
-  const row = rowOf(data.items, entry)
+  return (
+    <Asked
+      chat={chat}
+      row={rowOf(data.items, entry)}
+      info={data.info}
+      answers={answers}
+      onRevise={() => onOpen(chat)}
+    />
+  )
+}
+
+/** What a helper asks, answered in its conversation as the Helpers tool shows it. */
+function HelperCard({ entry, answers, onOpen, item }: CardProps & { item: string }) {
+  const chat = entry.chat.id
+  const helper = useHelpers(chat, true)?.find((one) => one.item === item)
+  const talk = useHelperTalk(chat, item, true, helper?.transcript)
+  const data = useChat(helper?.transcript ? talk : null)
+  return (
+    <Asked
+      chat={talk}
+      row={askedIn(data.items)}
+      info={data.info}
+      answers={answers}
+      onRevise={() => onOpen(chat)}
+    />
+  )
+}
+
+function Asked({
+  chat,
+  row,
+  info,
+  answers,
+  onRevise,
+}: {
+  /** The conversation the row is in, which it is answered through. */
+  chat: string
+  row: ReturnType<typeof rowOf>
+  info: ComponentProps<typeof PlanCard>['info']
+  answers: CardProps['answers']
+  onRevise: () => void
+}) {
   const question = useRef<QuestionKeys | null>(null)
   const shown = row?.id
   const since = useRef(0)
@@ -103,7 +150,7 @@ function Card({
   if (!row) return null
   if (row.kind === 'question') return <Question chat={chat} item={row} keys={question} />
   if (row.kind === 'tool') return <Steps chat={chat} items={[row]} live={false} />
-  return <PlanCard chat={chat} item={row} info={data.info} ready onRevise={() => onOpen(chat)} />
+  return <PlanCard chat={chat} item={row} info={info} ready onRevise={onRevise} />
 }
 
 function Mark({ kind }: { kind: WaitingEntry['item']['kind'] }) {

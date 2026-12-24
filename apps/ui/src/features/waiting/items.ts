@@ -2,7 +2,8 @@
  * Everything that waits for you across the window's chats, as one list: open asks, open
  * questions and plans waiting for a go, oldest first. Read from the chat list the sidebar draws
  * (`ChatSummary.waiting`, engine/chat/waiting.ts), which changes when something starts or stops
- * waiting and never with streamed text: nothing here is on the per-delta path.
+ * waiting and never with streamed text: nothing here is on the per-delta path. A helper of a
+ * chat's agent that waits is an item of that chat, one for each helper (`ChatWaiting.helper`).
  *
  * The words are kept together here: they are the owner's to change.
  */
@@ -51,7 +52,8 @@ export function waitingOf(chats: readonly ChatSummary[]): WaitingEntry[] {
       // Never twice, whatever the list says.
       if (seen.has(key)) continue
       seen.add(key)
-      list.push({ key, chat, item, nth: item.kind === 'approval' ? asks++ : 0 })
+      const own = item.kind === 'approval' && item.helper === undefined
+      list.push({ key, chat, item, nth: own ? asks++ : 0 })
     }
   }
   list.sort((a, b) => a.item.since - b.item.since || a.key.localeCompare(b.key))
@@ -98,3 +100,11 @@ export function rowOf(
   }
   return undefined
 }
+
+/** What a helper asks, in the rows of its own conversation: the first that is still open. */
+export const askedIn = (items: readonly ChatItem[]) =>
+  items.find(
+    (one): one is Tool | Question =>
+      (one.kind === 'tool' && one.state === 'asking') ||
+      (one.kind === 'question' && one.state === 'open'),
+  )

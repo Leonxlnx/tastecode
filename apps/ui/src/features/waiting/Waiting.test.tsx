@@ -9,6 +9,8 @@ const store = vi.hoisted(() => {
   const listeners = new Set<() => void>()
   return {
     data: { items: [] as unknown[], info: null, loaded: true },
+    /** The conversations of helpers, by their ids in the window. */
+    talks: {} as Record<string, { items: unknown[]; info: null; loaded: boolean }>,
     openChat: vi.fn(),
     answerAsk: vi.fn(),
     question: { pick: vi.fn(), send: vi.fn(), skip: vi.fn() },
@@ -29,7 +31,7 @@ vi.mock('../../chat/store', async () => {
         store.listeners.add(listener)
         return () => store.listeners.delete(listener)
       }, store.chats),
-    useChat: () => store.data,
+    useChat: (id: string | null) => store.talks[id ?? ''] ?? store.data,
     answerAsk: store.answerAsk,
   }
 })
@@ -47,6 +49,10 @@ vi.mock('../../chat/items', () => ({
 }))
 vi.mock('../../chat/PlanCard', () => ({
   PlanCard: ({ item }: { item: { id: string } }) => <div data-card="plan">{item.id}</div>,
+}))
+vi.mock('../subagents/store', () => ({
+  useHelpers: (chat: string) => [{ item: 'subagent-1', at: 1, transcript: 'live', chat }],
+  useHelperTalk: (chat: string, item: string) => `helper:${chat}:${item}`,
 }))
 vi.mock('../../styles/chat.css', () => ({}))
 
@@ -151,6 +157,31 @@ describe('Waiting', () => {
     await act(async () => allow.click())
     expect(store.answerAsk).toHaveBeenCalledWith('c1', 'ask:a1', true)
     store.data = { items: [], info: null, loaded: true }
+  })
+
+  it('answers a helper in its own conversation, not in the chat it works for', async () => {
+    const helper = {
+      id: 'helper:subagent-1',
+      kind: 'approval' as const,
+      text: 'Beans: Count the beans',
+      helper: 'subagent-1',
+      since: 5,
+    }
+    store.setChats([{ ...chat('c1', 'E:/work/app', [helper]), state: 'running' }])
+    const asks = (id: string) => ({ id, kind: 'tool', tool: 'run', title: 'Run', state: 'asking' })
+    // A step of the chat asks nothing here: the ask is the helper's.
+    store.talks = {
+      'helper:c1:subagent-1': { items: [asks('ask:x')], info: null, loaded: true },
+    }
+    await draw()
+    expect(rows().map((row) => row.querySelector('.yl-pr__title')?.textContent)).toEqual([
+      'Beans: Count the beans',
+    ])
+    expect(rows()[0]!.querySelector('.yl-pr__repo')?.textContent).toBe('Chat c1 · app')
+    const allow = page.querySelector<HTMLElement>('[data-card="ask"]')!
+    await act(async () => allow.click())
+    expect(store.answerAsk).toHaveBeenCalledWith('helper:c1:subagent-1', 'ask:x', true)
+    store.talks = {}
   })
 
   it('takes an item answered elsewhere off at once, and picks the one in its place', async () => {

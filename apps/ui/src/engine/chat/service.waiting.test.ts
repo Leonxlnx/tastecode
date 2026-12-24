@@ -291,3 +291,113 @@ describe('what waits for you, in the chat list', () => {
     expect(lists().length).toBe(before)
   })
 })
+
+describe('a helper that waits for you', () => {
+  type Agent = NonNullable<Extract<DomainEvent, { type: 'item.completed' }>['item']['subagent']>
+  const beans = (over: Partial<Agent> = {}): Agent => ({
+    id: 'a1',
+    name: 'Beans',
+    description: 'Count the beans',
+    state: 'running',
+    threadId: 'child-1',
+    ...over,
+  })
+  const row = (subagent: Agent, id = 'subagent-1'): DomainEvent =>
+    ({
+      type: 'item.completed',
+      item: { id, turnId: 't1', type: 'tool', status: 'inProgress', createdAt: 5, subagent },
+    }) as unknown as DomainEvent
+  const HELPER = {
+    id: 'helper:subagent-1',
+    kind: 'approval',
+    text: 'Beans: Count the beans',
+    helper: 'subagent-1',
+    since: 1_000,
+  }
+
+  it('is in its chat’s list from when it asks until it goes on', async () => {
+    vi.setSystemTime(1_000)
+    const { service, transport, waitingOf, lists } = engine(
+      PROJECT([session({ id: 'th-1', status: 'idle' })]),
+    )
+    const say = async (event: DomainEvent, seq: number) => {
+      transport.emit('thread.event', { threadId: 'th-1', event, seq })
+      await wait()
+    }
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    // Not started yet, it asks in the chat itself: that ask is the chat's own.
+    await say(row(beans({ threadId: undefined, attention: 'approval' })), 1)
+    expect(waitingOf('th-1')).toBeUndefined()
+    await say(row(beans()), 2)
+    expect(waitingOf('th-1')).toBeUndefined()
+    await say(row(beans({ attention: 'approval' })), 3)
+    expect(waitingOf('th-1')).toEqual([HELPER])
+    // The chat itself is as it was: its box sends, its turn is over.
+    expect(lists().at(-1)?.chats[0]?.state).toBe('idle')
+    const told = lists().length
+    // Its row again, with nothing new for you, and the end of the chat's own turn.
+    await say(row(beans({ attention: 'approval', toolUses: 3 })), 4)
+    expect(lists().length).toBe(told)
+    await say({ type: 'turn.completed', turnId: 't1', status: 'completed' }, 5)
+    expect(waitingOf('th-1')).toEqual([HELPER])
+    await say(row(beans({ toolUses: 4 })), 6)
+    expect(waitingOf('th-1')).toBeUndefined()
+    await say(row(beans({ attention: 'input' })), 7)
+    expect(waitingOf('th-1')?.[0]?.kind).toBe('question')
+    await say(row(beans({ state: 'interrupted' })), 8)
+    expect(waitingOf('th-1')).toBeUndefined()
+  })
+
+  it('is read for the chats at work when the window starts, and never for one at rest', async () => {
+    vi.setSystemTime(1_000)
+    const background = { agents: 1, commands: 0, since: 1 }
+    const { service, transport, waitingOf, asked, relist } = engine(
+      PROJECT([
+        session({ id: 'th-1', status: 'idle', background }),
+        session({ id: 'th-2', status: 'idle' }),
+      ]),
+      {
+        'thread.subagents': () => ({
+          subagents: [
+            { itemId: 'subagent-1', createdAt: 5, subagent: beans({ attention: 'approval' }) },
+            { itemId: 'subagent-0', createdAt: 4, subagent: beans({ state: 'completed' }) },
+          ],
+        }),
+      },
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(waitingOf('th-1')).toEqual([HELPER])
+    await relist(
+      PROJECT([
+        session({ id: 'th-1', status: 'idle', background }),
+        session({ id: 'th-2', status: 'working', running: true }),
+      ]),
+    )
+    await wait()
+    // Once: from then on its events say it, and th-2's have been heard from the start.
+    expect(asked('thread.subagents')).toEqual([{ threadId: 'th-1' }])
+    transport.emit('thread.event', { threadId: 'th-1', event: row(beans()), seq: 9 })
+    await wait()
+    expect(waitingOf('th-1')).toBeUndefined()
+  })
+
+  it('takes its row that came while the list was read as the newer word', async () => {
+    let answer: (value: unknown) => void = () => {}
+    const { service, transport, waitingOf } = engine(
+      PROJECT([session({ id: 'th-1', status: 'working', running: true })]),
+      { 'thread.subagents': () => new Promise((resolve) => (answer = resolve)) },
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: row(beans()), seq: 3 })
+    answer({
+      subagents: [
+        { itemId: 'subagent-1', createdAt: 5, subagent: beans({ attention: 'approval' }) },
+      ],
+    })
+    await wait()
+    expect(waitingOf('th-1')).toBeUndefined()
+  })
+})
