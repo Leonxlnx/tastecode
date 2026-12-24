@@ -157,6 +157,9 @@ vi.mock('./store.js', () => ({
     thread(id: string) {
       return state.threads.get(id)
     }
+    lastTurnBoundary() {
+      return undefined
+    }
     markThreadThisRun(id: string, flag: ThreadRunFlag) {
       if (this.thread(id)) this.#runFlags.set(id, { ...this.#runFlags.get(id), [flag]: true })
     }
@@ -385,6 +388,9 @@ vi.mock('./orchestrator.js', () => ({
       state.invalidated.push(threadId)
     }
     async submitTurn(...args: unknown[]) {
+      const readHistory = args[7]
+      if (typeof readHistory === 'function')
+        await this.trackSubmission(String(args[0]), async () => readHistory())
       // The sixth argument says who sent it, for computer use.
       state.origins.push(`submitTurn(${String(args[0])}, ${String(args[5])})`)
       return { queued: false, turnId: 'turn' }

@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,6 +21,11 @@ import {
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { commandEnvironment } from '@harness/proc/cli'
+import {
+  disableOwnedProcessTracking,
+  enableOwnedProcessTracking,
+  reapOrphanedProcessesSync,
+} from '@harness/proc/kill'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import { agentHistoryHome, historyHome } from './signed-out-start.js'
 import {
@@ -97,7 +101,7 @@ import {
   stoppable,
   stopWrites,
 } from './workspace-git.js'
-import { lastTurnFailure, RunGroups, runGroupsEnabled } from './run-groups.js'
+import { lastTurnFailure, lastTurnState, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { SavedPrompts } from './saved-prompts.js'
 import {
@@ -283,10 +287,17 @@ export function startServer(
   assertSafeBind(host, options.accessToken)
   const databasePath = storeLocation()
   const releaseDataLease = acquireDataLease(databasePath)
+  const ownedProcessRoot = databasePath === ':memory:' ? undefined : path.dirname(databasePath)
   let store: Store
   try {
+    if (ownedProcessRoot) {
+      // End this database's verified orphan sessions before recovering interrupted chats.
+      reapOrphanedProcessesSync(ownedProcessRoot)
+      enableOwnedProcessTracking(ownedProcessRoot)
+    }
     store = new Store(databasePath)
   } catch (error) {
+    if (ownedProcessRoot) disableOwnedProcessTracking()
     releaseDataLease()
     throw error
   }
@@ -336,6 +347,7 @@ export function startServer(
     try {
       store.close()
     } finally {
+      if (ownedProcessRoot) disableOwnedProcessTracking()
       releaseDataLease()
     }
     throw error
@@ -712,6 +724,12 @@ export function startServer(
           : undefined
       },
       status: (threadId) => orchestrator.inboxStatus(threadId),
+      queueHeld: (threadId) => orchestrator.queue?.(threadId)?.held === true,
+      isStopped: (threadId) => orchestrator.isStopped?.(threadId) === true,
+      lastTurn: (threadId) => {
+        const event = store.lastTurnBoundary(threadId)
+        return event && lastTurnState([event])
+      },
       removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
       interrupt: (threadId) => orchestrator.interrupt(threadId),
       failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
@@ -830,12 +848,17 @@ export function startServer(
       }
     },
     busy: (threadId) => {
-      if (orchestrator.isWorking(threadId)) return true
+      if (orchestrator.isWorking(threadId) || orchestrator.hasBackgroundAgents(threadId))
+        return true
       try {
         return orchestrator.queue(threadId).items.length > 0
       } catch {
         return false
       }
+    },
+    chatOpen: (threadId) => {
+      const thread = store.thread(threadId)
+      return thread !== undefined && thread.closedAt === undefined
     },
     start: (schedule, title) => startScheduledRun(scheduledChats, schedule, title),
     goOn: (threadId, prompt) =>
@@ -2453,6 +2476,7 @@ export function startServer(
         const attached = store.threadAttachments(p.threadId)
         store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
+        schedules.chatGone(p.threadId, 'deleted')
         lifecycleScheduler.changed()
         // The chat is gone for every reader, so every client hears it now, and
         // the person who deleted it gets the answer. Its rows go afterwards: for
@@ -2909,23 +2933,23 @@ export function startServer(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
           )
         // A Stop sent right behind the prompt waits for it, history read included.
-        const result = await orchestrator.trackSubmission(p.threadId, async () => {
-          await loadProviderHistory(p.threadId)
-          return orchestrator.submitTurn(
-            p.threadId,
-            p.text,
-            p.attachments,
-            {
-              model: p.model,
-              effort: p.effort,
-              serviceTier: p.serviceTier,
-              ...(p.plan ? { plan: true } : {}),
-            },
-            p.clientSubmissionId,
-            origin,
-            p.ahead,
-          )
-        })
+        const result = await orchestrator.submitTurn(
+          p.threadId,
+          p.text,
+          p.attachments,
+          {
+            model: p.model,
+            effort: p.effort,
+            serviceTier: p.serviceTier,
+            ...(p.plan ? { plan: true } : {}),
+          },
+          p.clientSubmissionId,
+          origin,
+          p.ahead,
+          async () => {
+            await loadProviderHistory(p.threadId)
+          },
+        )
         // A client that names its model sent with that setup; the others follow it.
         if (p.model !== undefined) adoptTurnSettings(p.threadId, p)
         return result
@@ -3044,6 +3068,7 @@ export function startServer(
       case 'thread.close': {
         const p = parseParams(method, params)
         await orchestrator.close(p.threadId)
+        schedules.chatGone(p.threadId, 'closed')
         return {}
       }
 
@@ -3297,6 +3322,7 @@ export function startServer(
       try {
         store.close()
       } finally {
+        if (ownedProcessRoot) disableOwnedProcessTracking()
         releaseDataLease()
       }
       const errors = results
