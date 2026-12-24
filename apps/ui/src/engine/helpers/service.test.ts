@@ -498,6 +498,35 @@ describe('chat.helper', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'child-1' }])
   })
 
+  it('takes the list read after a reconnect for the newer word on each helper', async () => {
+    let state: Subagent['state'] = 'running'
+    const { send, lists, transport } = engine({
+      'thread.subagents': () => ({
+        subagents: [
+          { itemId: 'c1', createdAt: 10, subagent: agent({ state, threadId: 'child-1' }) },
+        ],
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.helpers', chat: 'th-1', watch: true })
+    await wait(60)
+    const item = call('c1', agent({ threadId: 'child-1', attention: 'approval' }), 'completed')
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 5,
+      event: { type: 'item.completed', item },
+    })
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers[0]).toMatchObject({ state: 'running', needs: 'approval' })
+    // It was answered and ended while the line was gone.
+    state = 'completed'
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers[0]).toMatchObject({ state: 'done' })
+  })
+
   it('stops following a helper once it’s closed', async () => {
     const { send, transport, of } = await live()
     send({ type: 'chat.helper', chat: 'th-1', item: 'c1', as: 'h:c1', open: false })

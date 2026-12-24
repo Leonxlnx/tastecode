@@ -469,8 +469,12 @@ export function createHelpersService(deps: {
   })
 
   connection.onResync(() => {
-    // Pushes were missed: what's kept from them is read again.
-    for (const watch of watches.values()) void readListed(watch)
+    // Pushes were missed: what's kept from them is read again, and the list is the newer word
+    // on every helper that isn't heard of meanwhile.
+    for (const watch of watches.values()) {
+      for (const run of watch.runs.values()) run.done = false
+      void readListed(watch)
+    }
     for (const talk of talks.values()) {
       if (talk.kind === 'live') void readLive(talk)
       else if (talk.kind === 'saved') void readSaved(talk)
