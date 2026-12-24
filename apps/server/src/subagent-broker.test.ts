@@ -1001,6 +1001,49 @@ describe('a sub-agent the user prompts from its own chat', () => {
     expect(f.broker.unreadResults('parent')?.text).toContain('Fixed b.ts.')
   })
 
+  it('counts its time from its start, not from the question whether it may start', async () => {
+    const f = fixture()
+    f.state.parent = { ...f.state.parent, approval: 'ask' }
+    await start(f.broker)
+    await settle()
+    const asked = f.approvals()[0] as Extract<DomainEvent, { type: 'approval.requested' }>
+    expect(f.lastRow().createdAt).toBe(1_000)
+
+    // The user is away for more than three minutes; then it works for twelve seconds.
+    f.tick(200_000)
+    f.broker.answer('parent', asked.request.id, 'approve')
+    await settle()
+    expect(f.lastRow().createdAt).toBe(201_000)
+    f.tick(12_000)
+    completeChild(f)
+    expect(f.lastRow().subagent.durationMs).toBe(12_000)
+    expect(f.broker.list('parent')).toMatchObject([
+      { createdAt: 201_000, subagent: { durationMs: 12_000 } },
+    ])
+    await expect(waitOnce(f)).resolves.toMatchObject({ agents: [{ duration_seconds: 12 }] })
+  })
+
+  it('counts its time from its start, not from the wait for a free place', async () => {
+    const f = fixture({ slots: 1 })
+    await start(f.broker)
+    await start(f.broker, 'Check the docs.')
+    await settle()
+    expect(f.lastRow().subagent).toMatchObject({ id: 'a2', queued: true })
+    f.tick(60_000)
+    completeChild(f)
+    await settle()
+    f.tick(5_000)
+    f.broker.childEvent('child-2', {
+      type: 'turn.completed',
+      turnId: 'child-turn-2',
+      status: 'completed',
+    })
+    expect(f.lastRow()).toMatchObject({
+      createdAt: 61_000,
+      subagent: { id: 'a2', state: 'completed', durationMs: 5_000 },
+    })
+  })
+
   it('counts the time it worked, not the wait for the user’s follow-up, also after a restart', async () => {
     const f = fixture()
     await start(f.broker)

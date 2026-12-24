@@ -46,6 +46,14 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
 }
 
 /**
+ * Whether a helper has yet to start: it waits for your yes, or for room. One that asks while it
+ * works has a chat of its own.
+ */
+export const yetToStart = (agent: Subagent | undefined): boolean =>
+  agent?.state === 'running' &&
+  (agent.queued === true || (agent.attention === 'approval' && agent.threadId === undefined))
+
+/**
  * A helper whose call was left open when its turn ended (stopped, or failed on an error): the
  * row says it failed, so the helper doesn't run on either. One sent to the background had its
  * call end long before, and isn't touched.
