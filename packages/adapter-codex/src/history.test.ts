@@ -1276,6 +1276,68 @@ describe('native Codex history', () => {
     )
   })
 
+  it('leaves out huge file contents, which Undo then refuses to touch', async () => {
+    const huge = 'QUJD'.repeat(300_000)
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      rich({
+        type: 'FileChange',
+        id: 'files',
+        changes: {
+          '/project/chunk.b64': { type: 'add', content: huge },
+          '/project/old.b64': { type: 'delete', content: `${huge}\n${huge}\n` },
+          '/project/a.txt': { type: 'add', content: 'small\n' },
+        },
+      }),
+      event({ type: 'task_complete', turn_id: 'turn-one' }),
+    ])
+    const events = await source.read((await source.list())[0]!)
+    expect(items(events)).toMatchObject([
+      { text: 'add /project/chunk.b64\n1.2 MB, too large to show', linesAdded: 1, linesRemoved: 0 },
+      {
+        text: 'delete /project/old.b64\n2.4 MB, too large to show',
+        linesAdded: 0,
+        linesRemoved: 2,
+      },
+      { path: '/project/a.txt', linesAdded: 1 },
+    ])
+    expect(JSON.stringify(events).length).toBeLessThan(5_000)
+
+    const diff = events.find((entry) => entry.type === 'diff.updated')
+    const repo = await mkdtemp(path.join(os.tmpdir(), 'codex-history-repo-'))
+    roots.push(repo)
+    execFileSync('git', ['init', '--quiet', repo])
+    await writeFile(path.join(repo, 'chunk.b64'), huge)
+    await writeFile(path.join(repo, 'a.txt'), 'small\n')
+    expect(() =>
+      execFileSync('git', ['apply', '--reverse', '--binary', '--recount', '-'], {
+        cwd: repo,
+        input: diff?.type === 'diff.updated' ? diff.diff : '',
+        stdio: 'pipe',
+      }),
+    ).toThrow('cannot apply binary patch')
+    expect(await readFile(path.join(repo, 'chunk.b64'), 'utf8')).toBe(huge)
+    expect(existsSync(path.join(repo, 'a.txt'))).toBe(true)
+  })
+
+  it('keeps the pictures of a large prompt and only a mark for those of a tool', async () => {
+    const picture = `data:image/png;base64,${'A'.repeat(100_000)}`
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      event({ type: 'user_message', message: 'Look', images: [picture] }),
+      response({ type: 'custom_tool_call', call_id: 'shot', name: 'browser', input: 'shoot()' }),
+      response({
+        type: 'custom_tool_call_output',
+        call_id: 'shot',
+        output: [{ type: 'input_image', image_url: picture }],
+      }),
+      event({ type: 'task_complete', turn_id: 'turn-one' }),
+    ])
+    const [prompt, tool] = items(await source.read((await source.list())[0]!))
+    expect(prompt?.attachments).toEqual([picture])
+    expect(tool?.text).toBe('browser\n\nshoot()\n\n[image]')
+  })
+
   it('keeps the destination of imported renames so Undo moves the files back', async () => {
     const { source } = await store([
       event({ type: 'task_started', turn_id: 'turn-one' }),
