@@ -2,6 +2,11 @@ import { STEP_MS } from './clean-up-steps.js'
 import { MOVED_CHATS, REPLACED_IMPORT_KEY } from './moved-imports.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 
+/**
+ * The newest imported row there was when all hidden rows had been looked through. What stayed
+ * hidden can only be removed once its chat has a newer row, or a move marked it as replaced.
+ */
+export const LOOKED_THROUGH_IMPORTS_SETTING = 'looked_through_imports_v1'
 /** Rows read at a time, with a look at the clock after them. */
 const PAGE_ROWS = 500
 
@@ -34,18 +39,38 @@ export class ReplacedImports {
   #moved: StatementSync
   #page: StatementSync
   #still: StatementSync
+  #grown: StatementSync
+  #newest: StatementSync
+  #note: StatementSync
+  /** Up to where an earlier search looked, and up to where this one does. */
+  #lookedThrough: number
+  #last: number | undefined
   /** Every hidden row up to here belongs to a chat in `#seen`. */
   #through = 0
   #seen = new Set<string>()
+  /** Chats without a row since the last search: only one marked as replaced can go there. */
+  #same = new Set<string>()
   #look: Look | undefined
   /** What it found and nobody took yet. */
   #found: ReplacedRow[] = []
 
   constructor(db: DatabaseSync) {
     this.#nextHidden = db.prepare(
-      `SELECT event_seq, thread_id FROM provider_history_events
+      `SELECT event_seq, event_key, thread_id FROM provider_history_events
        WHERE active = 0 AND event_seq > ? ORDER BY event_seq LIMIT ${PAGE_ROWS}`,
     )
+    this.#grown = db.prepare(
+      'SELECT 1 FROM provider_history_events WHERE thread_id = ? AND event_seq > ? LIMIT 1',
+    )
+    this.#newest = db.prepare('SELECT MAX(event_seq) AS seq FROM provider_history_events')
+    this.#note = db.prepare(
+      `INSERT INTO app_settings (key, value) VALUES ('${LOOKED_THROUGH_IMPORTS_SETTING}', ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    )
+    const noted = db
+      .prepare('SELECT value FROM app_settings WHERE key = ?')
+      .get(LOOKED_THROUGH_IMPORTS_SETTING) as { value: string } | undefined
+    this.#lookedThrough = Number(noted?.value ?? 0)
     this.#moved = db.prepare(`${MOVED_CHATS} AND id = ?`)
     this.#page = db.prepare(
       `SELECT event_seq, event_key, active FROM provider_history_events
@@ -64,10 +89,14 @@ export class ReplacedImports {
   /** Looks for about `STEP_MS`, or until there are `limit` rows. */
   next(limit: number): ReplacedRows {
     const until = performance.now() + STEP_MS
+    this.#last ??= Number((this.#newest.get() as { seq: number | bigint | null }).seq ?? 0)
     while (this.#found.length < limit) {
       if (this.#look && !this.#look.ended) this.#lookOn(this.#look)
       else if (this.#found.length > 0) break
-      else if (!this.#findChat()) return { seqs: [], more: false }
+      else if (!this.#findChat()) {
+        if (this.#last > this.#lookedThrough) this.#note.run(String(this.#last))
+        return { seqs: [], more: false }
+      }
       if (performance.now() >= until) break
     }
     return { seqs: this.#found.slice(0, limit).map(({ seq }) => seq), more: true }
@@ -100,15 +129,23 @@ export class ReplacedImports {
     }
   }
 
-  /** Begins with the next chat that hides a row; false without one. */
+  /** Begins with the next chat that hides a row which may go; false without one. */
   #findChat(): boolean {
     const rows = this.#nextHidden.all(this.#through) as Array<{
       event_seq: number | bigint
+      event_key: string
       thread_id: string
     }>
     for (const row of rows) {
       this.#through = Number(row.event_seq)
       if (this.#seen.has(row.thread_id)) continue
+      if (row.event_key !== REPLACED_IMPORT_KEY) {
+        if (this.#same.has(row.thread_id)) continue
+        if (!this.#grown.get(row.thread_id, this.#lookedThrough)) {
+          this.#same.add(row.thread_id)
+          continue
+        }
+      }
       this.#seen.add(row.thread_id)
       this.#begin(row.thread_id)
       return true

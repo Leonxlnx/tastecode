@@ -639,6 +639,54 @@ describe('turns that moving an imported chat hid', () => {
     expect(hidden(restored.location)).toEqual([])
   })
 
+  it('looks through the rows of a chat again only once it has a newer one', async () => {
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('gone', 5), turn('one', 10, 'draft')])
+      released.read('codex', [turn('one', 10, 'final')])
+    })
+    const looks = (): { pages: number; removed: number } => {
+      const db = new DatabaseSync(location)
+      const prepare = db.prepare.bind(db)
+      let pages = 0
+      let removed = 0
+      vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+        const statement = prepare(sql)
+        const all = statement.all.bind(statement) as (...args: unknown[]) => never
+        if (sql.includes('ORDER BY event_seq DESC'))
+          statement.all = ((...args: unknown[]) => {
+            pages += 1
+            return all(...args)
+          }) as never
+        return statement
+      })
+      const cleanUps = new CleanUps(db)
+      for (let more = true; more;) {
+        const step = cleanUps.step('replacedImports')
+        removed += step.removed
+        more = step.more
+      }
+      db.close()
+      return { pages, removed }
+    }
+    expect(looks()).toEqual({ pages: 1, removed: 2 })
+    expect(hidden(location)).toEqual(both('gone'))
+    expect(looks()).toEqual({ pages: 0, removed: 0 })
+
+    const raw = new DatabaseSync(location)
+    new ReleasedBuild(raw).read('codex', [turn('gone', 5), turn('one', 10, 'final')])
+    raw.close()
+    expect(looks()).toMatchObject({ pages: 1 })
+    expect(hidden(location)).toEqual([])
+    expect(shown(store)).toEqual([...both('gone'), 'one prompt', 'final'])
+
+    // A move marks what is replaced, whatever is new in the chat.
+    const again = new DatabaseSync(location)
+    again.exec(`UPDATE provider_history_events SET active = 0, event_key = 'replaced'
+      WHERE event_key = 'item:import:gone-u'`)
+    again.close()
+    expect(looks()).toEqual({ pages: 1, removed: 1 })
+  })
+
   it('shows what a restore left of an entry, until the restore is undone', async () => {
     let checkpoint = 0
     const { store, location } = opened((released) => {

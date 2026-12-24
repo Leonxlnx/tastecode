@@ -93,6 +93,7 @@ import {
   type SearchableEntry,
 } from './event-rows.js'
 import { MOVED_CHATS, REPLACED_IMPORT_KEY, UNSEARCHED_MOVES_SETTING } from './moved-imports.js'
+import { LOOKED_THROUGH_IMPORTS_SETTING } from './replaced-imports.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
@@ -7120,6 +7121,8 @@ export class Store {
 
     this.#db.exec('BEGIN IMMEDIATE')
     try {
+      // Newer versions of hidden rows come back in their old places, where nobody looks again.
+      this.#db.prepare('DELETE FROM app_settings WHERE key = ?').run(LOOKED_THROUGH_IMPORTS_SETTING)
       this.#deleteReplaySnapshot.run(threadId)
       this.#forgetReplaySnapshot(threadId)
       const insertEvent = this.#db.prepare(
