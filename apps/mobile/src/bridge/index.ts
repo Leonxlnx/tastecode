@@ -13,6 +13,15 @@ function fingerprint(key: string): string {
   return (key.slice(0, 16).match(/.{1,4}/g) ?? []).join(' ')
 }
 
+function phoneFingerprint(): string {
+  try {
+    return fingerprint(TasteLink.deviceKey())
+  } catch {
+    // A locked Keychain must leave Settings usable. Connecting still requires the key.
+    return 'Unavailable'
+  }
+}
+
 function linkView(): LinkView {
   const status = connection.status.get()
   const current = pairing.get()
@@ -26,7 +35,7 @@ function linkView(): LinkView {
     error: status.phase === 'waiting' || status.phase === 'refused' ? status.error : null,
     retryAt: status.phase === 'waiting' ? status.retryAt : null,
     computerKey: current ? fingerprint(current.key) : null,
-    phoneKey: fingerprint(TasteLink.deviceKey()),
+    phoneKey: phoneFingerprint(),
   }
 }
 

@@ -19,6 +19,7 @@ import {
 } from '@harness/contracts'
 import {
   generateNoiseKeyPair,
+  MAX_PHONE_WIRE_BYTES,
   noisePublicKey,
   NoiseResponder,
   type CipherState,
@@ -42,11 +43,10 @@ export function phoneAccessAvailable(env: NodeJS.ProcessEnv): boolean {
 const PAIRING_TTL_MS = 10 * 60 * 1_000
 const HANDSHAKE_TIMEOUT_MS = 10_000
 const MAX_HANDSHAKE_BYTES = 4_096
-/** Large enough for a full chat history reply or a pasted photo. */
-const MAX_LINK_MESSAGE_BYTES = 64 * 1024 * 1024
 const MAX_PENDING_HANDSHAKES = 32
 const FAILED_HANDSHAKES_PER_MINUTE = 30
 const PING_INTERVAL_MS = 20_000
+const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 /**
  * Everything a paired phone may ask. Reading and driving chats, choosing a
@@ -126,13 +126,17 @@ type StoredState = z.infer<typeof StoredStateSchema>
 const HelloSchema = z.object({
   v: z.literal(PHONE_LINK_VERSION),
   name: z.string().trim().min(1).max(200),
-  /** The pairing secret, present only on the first link from a new phone. */
+  /** The one-time pairing secret only travels under fresh transport keys. */
   pair: z.string().max(64).optional(),
 })
 
 type Answer =
   | { v: number; ok: true; deviceId: string; serverName: string }
-  | { v: number; ok: false; error: 'not_paired' | 'pairing_expired' | 'disabled' | 'bad_hello' }
+  | {
+      v: number
+      ok: false
+      error: 'not_paired' | 'pairing_expired' | 'disabled' | 'bad_hello' | 'update_required'
+    }
 
 export type PhoneStateStore = {
   phoneAccessState(): string | undefined
@@ -185,9 +189,17 @@ export class PhoneLinkSocket implements PushSocket {
       callback?.()
       return
     }
+    if (this.#closed) {
+      callback?.(new Error('Phone link closed'))
+      return
+    }
     try {
-      this.#socket.send(this.#send.encrypt(Buffer.from(frame)), { binary: true }, callback)
+      this.#socket.send(this.#send.encrypt(Buffer.from(frame)), { binary: true }, (error) => {
+        if (error) this.terminate()
+        callback?.(error)
+      })
     } catch (error) {
+      this.terminate()
       callback?.(error instanceof Error ? error : new Error('Phone link write failed'))
     }
   }
@@ -214,7 +226,7 @@ export class PhoneLinkSocket implements PushSocket {
     }
     let text: string
     try {
-      text = this.#receive.decrypt(data).toString('utf8')
+      text = utf8.decode(this.#receive.decrypt(data))
     } catch {
       // A frame that fails authentication means the stream can no longer be trusted.
       this.terminate()
@@ -237,8 +249,8 @@ export class PhoneLinkSocket implements PushSocket {
  *
  * Off by default. When on, it listens on every interface but answers only
  * private, tailnet and loopback addresses, refuses anything a browser could
- * send (an `Origin` header), and speaks nothing but a Noise IK handshake until
- * the phone has proved it holds a paired key or a fresh pairing secret.
+ * send (an `Origin` header), and admits a device only after the handshake
+ * and proof of current session keys in the first encrypted transport record.
  *
  * In a build without phone access (`available: false`) nothing can open the
  * listener: resuming, turning access on and pairing all refuse, and a state
@@ -262,7 +274,7 @@ export class PhoneAccess {
   #listening = false
   #starting: Promise<void> | undefined
   #error: string | undefined
-  #pairing: { secretHash: Buffer; secret: string; expiresAt: number } | undefined
+  #pairing: { secretHash: Buffer; expiresAt: number } | undefined
   #pairingTimer: ReturnType<typeof setTimeout> | undefined
   #links = new Map<string, Set<PhoneLinkSocket>>()
   #pendingHandshakes = 0
@@ -356,7 +368,7 @@ export class PhoneAccess {
     }
     const secret = randomBytes(32).toString('base64url')
     const expiresAt = Date.now() + PAIRING_TTL_MS
-    this.#pairing = { secret, secretHash: digest(secret), expiresAt }
+    this.#pairing = { secretHash: digest(secret), expiresAt }
     clearTimeout(this.#pairingTimer)
     this.#pairingTimer = setTimeout(() => this.#closePairing(), PAIRING_TTL_MS)
     this.#pairingTimer.unref()
@@ -413,9 +425,12 @@ export class PhoneAccess {
     if (this.#serverKey) return this.#serverKey
     const stored = this.#keys.read()
     const privateKey = stored ? Buffer.from(stored, 'base64url') : undefined
-    if (privateKey?.length === 32) {
+    if (privateKey?.length === 32 && privateKey.toString('base64url') === stored) {
       this.#serverKey = { privateKey, publicKey: noisePublicKey(privateKey) }
     } else {
+      if (stored !== undefined || this.#state.devices.length) {
+        throw new Error('Cannot replace the saved phone link key')
+      }
       const generated = generateNoiseKeyPair()
       this.#keys.write(generated.privateKey.toString('base64url'))
       this.#serverKey = generated
@@ -462,7 +477,11 @@ export class PhoneAccess {
     const server = createServer((_request, response) => {
       response.writeHead(404).end()
     })
-    const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_LINK_MESSAGE_BYTES })
+    const wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: MAX_PHONE_WIRE_BYTES,
+      perMessageDeflate: false,
+    })
     server.on('upgrade', (request, socket, head) => {
       if (!this.#acceptsUpgrade(request, socket)) return
       wss.handleUpgrade(request, socket, head, (ws) => this.#handshake(ws, request))
@@ -525,18 +544,9 @@ export class PhoneAccess {
       return false
     }
     const remote = request.socket.remoteAddress ?? ''
-    // The request target is whatever the client sent, and some targets ("//")
-    // do not parse. This runs before the handshake, in an event listener: a
-    // throw here would be an uncaught exception that takes the server down.
-    let path: string | undefined
-    try {
-      path = new URL(request.url ?? '/', 'ws://phone.local').pathname
-    } catch {
-      path = undefined
-    }
     // A browser always sends Origin; the phone app never does. No page may
     // reach this listener, whatever it guesses about the protocol.
-    if (path !== PHONE_LINK_PATH || request.headers.origin !== undefined) return refuse(403)
+    if (request.url !== PHONE_LINK_PATH || request.headers.origin !== undefined) return refuse(403)
     if (!isReachableAddress(remote)) return refuse(403)
     if (this.#pendingHandshakes >= MAX_PENDING_HANDSHAKES || this.#throttled(remote)) {
       return refuse(429)
@@ -576,6 +586,12 @@ export class PhoneAccess {
       this.#fail(remote)
       ws.terminate()
     }
+    const refuse = () => {
+      if (!settle()) return
+      this.#fail(remote)
+      // The WebSocket close reason is outside Noise. Only the encrypted answer says why.
+      ws.close(1008)
+    }
     const timer = setTimeout(reject, HANDSHAKE_TIMEOUT_MS)
     ws.on('error', reject)
     ws.on('close', () => settle())
@@ -585,38 +601,46 @@ export class PhoneAccess {
         reject()
         return
       }
-      let responder: NoiseResponder
-      let remoteKey: Buffer
-      let payload: Buffer
       try {
-        responder = new NoiseResponder({ staticKey: this.#key() })
-        ;({ remoteStaticKey: remoteKey, payload } = responder.readMessage1(data))
+        const responder = new NoiseResponder({ staticKey: this.#key() })
+        const { remoteStaticKey, payload } = responder.readMessage1(data)
+        // The first IK message can be replayed. Never act on a pairing secret
+        // in it, or even announce a connection before a fresh record arrives.
+        if (payload.length !== 0) {
+          const error: Answer = { v: PHONE_LINK_VERSION, ok: false, error: 'update_required' }
+          ws.send(responder.writeMessage2(Buffer.from(JSON.stringify(error))).message)
+          refuse()
+          return
+        }
+        const { message, session } = responder.writeMessage2(Buffer.alloc(0))
+        ws.send(message, { binary: true })
+        ws.once('message', (record, binary) => {
+          if (settled) return
+          if (!binary || !Buffer.isBuffer(record) || record.length > MAX_HANDSHAKE_BYTES) {
+            reject()
+            return
+          }
+          let answer: Answer
+          try {
+            answer = this.#admit(remoteStaticKey, session.receive.decrypt(record))
+            ws.send(session.send.encrypt(Buffer.from(JSON.stringify(answer))), { binary: true })
+          } catch {
+            reject()
+            return
+          }
+          if (!answer.ok) {
+            refuse()
+            return
+          }
+          settle()
+          ws.off('error', reject)
+          const link = new PhoneLinkSocket(ws, answer.deviceId, session.send, session.receive)
+          this.#track(link)
+          this.#onConnection(link)
+        })
       } catch {
-        // Not encrypted to this computer's key: nothing to answer.
         reject()
-        return
       }
-      const answer = this.#admit(remoteKey, payload)
-      let session
-      try {
-        const written = responder.writeMessage2(Buffer.from(JSON.stringify(answer)))
-        session = written.session
-        ws.send(written.message, { binary: true })
-      } catch {
-        reject()
-        return
-      }
-      if (!answer.ok) {
-        settle()
-        this.#fail(remote)
-        ws.close(1008, answer.error)
-        return
-      }
-      settle()
-      ws.removeAllListeners('error')
-      const link = new PhoneLinkSocket(ws, answer.deviceId, session.send, session.receive)
-      this.#track(link)
-      this.#onConnection(link)
     })
   }
 
@@ -625,7 +649,7 @@ export class PhoneAccess {
     if (!this.#state.enabled) return { v, ok: false, error: 'disabled' }
     let hello: z.infer<typeof HelloSchema>
     try {
-      hello = HelloSchema.parse(JSON.parse(payload.toString('utf8')))
+      hello = HelloSchema.parse(JSON.parse(utf8.decode(payload)))
     } catch {
       return { v, ok: false, error: 'bad_hello' }
     }
@@ -633,15 +657,19 @@ export class PhoneAccess {
     const name = cleanDeviceName(hello.name)
     const now = Date.now()
     const known = this.#state.devices.find((device) => device.publicKey === publicKey)
+    const pairing = this.#pairing
+    const validCode =
+      hello.pair !== undefined &&
+      pairing &&
+      pairing.expiresAt > now &&
+      sameSecret(pairing.secretHash, hello.pair)
     if (known) {
       this.#updateDevice(known.id, { name, lastSeenAt: now })
+      if (validCode) this.#closePairing()
       return { v, ok: true, deviceId: known.id, serverName: this.#name() }
     }
     if (hello.pair === undefined) return { v, ok: false, error: 'not_paired' }
-    const pairing = this.#pairing
-    if (!pairing || pairing.expiresAt <= now || !sameSecret(pairing.secretHash, hello.pair)) {
-      return { v, ok: false, error: 'pairing_expired' }
-    }
+    if (!validCode) return { v, ok: false, error: 'pairing_expired' }
     const device: StoredDevice = {
       id: randomUUID(),
       name,
@@ -649,8 +677,10 @@ export class PhoneAccess {
       pairedAt: now,
       lastSeenAt: now,
     }
-    this.#state = { ...this.#state, devices: [...this.#state.devices, device] }
-    this.#save()
+    // A failed save must not leave an unregistered key trusted in memory.
+    const next = { ...this.#state, devices: [...this.#state.devices, device] }
+    this.#store.setPhoneAccessState(JSON.stringify(next))
+    this.#state = next
     // One code pairs one phone.
     this.#pairing = undefined
     clearTimeout(this.#pairingTimer)

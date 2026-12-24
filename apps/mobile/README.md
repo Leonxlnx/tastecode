@@ -29,13 +29,21 @@ hand. After changing Swift in `modules/`, build again.
 
 ## Pair
 
-1. On the computer, open TasteCode › Settings › Phone, turn on phone access and choose
-   **Show pairing code**.
-2. In the app, choose **Scan Pairing Code** (or scan with the Camera app, or copy the link and
-   choose **Paste Pairing Link**).
+1. On the computer, open **Settings › Phone**, turn on phone access and choose **Pair a phone**.
+2. Scan the code in the iPhone app. You can also choose **Copy link** on the computer and
+   **Paste** on the iPhone. Only use a code from a computer you trust.
 
 The phone and the computer must share a network: the same Wi-Fi, or a Tailscale tailnet, which
 also works away from home. The listener uses port 4317 (`HARNESS_PHONE_PORT`).
+
+Update the desktop and phone together. Saved device keys and the QR format are unchanged.
+Older builds send the pairing code during key exchange. The new link accepts it only inside
+the fresh encrypted session. Switching computers requires **Settings › Devices ›
+Forget This Computer** on the iPhone.
+
+The app tries the last working address first. When a network changes or the app wakes up,
+it checks the existing session before reconnecting. An action already sent is never replayed
+automatically. Check the chat before repeating an action whose result is unknown.
 
 ## Layout
 
@@ -61,3 +69,7 @@ screens send actions back as `onAction` events, answered with `TasteUI.resolve` 
 npm run typecheck
 npm test
 ```
+
+On macOS, run `pnpm --filter @harness/server exec vitest run src/phone-access.test.ts`
+from the repository root to test the real Swift client against a local server. The test
+uses temporary keys and includes large messages, key rotation and reconnection.

@@ -2814,17 +2814,24 @@ describe('phone links', () => {
     // The welcome frame follows the handshake reply at once, so one listener reads both.
     const handshake = new Promise<{ payload: Buffer; session: NoiseSession }>((resolve) => {
       let session: NoiseSession | undefined
+      let accepted = false
       socket.on('message', (data: Buffer) => {
-        if (session) {
-          frames.push(JSON.parse(session.receive.decrypt(data).toString()))
+        if (!session) {
+          const read = initiator.readMessage2(data)
+          expect(read.payload.length).toBe(0)
+          session = read.session
+          socket.send(session.send.encrypt(Buffer.from(JSON.stringify(hello))))
           return
         }
-        const read = initiator.readMessage2(data)
-        session = read.session
-        resolve(read)
+        const payload = session.receive.decrypt(data)
+        if (accepted) frames.push(JSON.parse(payload.toString()))
+        else {
+          accepted = true
+          resolve({ payload, session })
+        }
       })
     })
-    socket.send(initiator.writeMessage1(Buffer.from(JSON.stringify(hello))))
+    socket.send(initiator.writeMessage1(Buffer.alloc(0)))
     const { payload, session } = await handshake
     return { answer: JSON.parse(payload.toString()), socket, session, frames }
   }

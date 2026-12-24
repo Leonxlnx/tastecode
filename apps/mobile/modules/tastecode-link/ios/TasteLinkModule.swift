@@ -7,7 +7,7 @@ struct ConnectOptions: Record {
   @Field var key: String = ""
   @Field var hosts: [String] = []
   @Field var port: Int = 0
-  /// The first message's JSON payload: version, phone name and, once, the pairing secret.
+  /// Sent only after the computer has proved its pinned key.
   @Field var hello: String = ""
 }
 
@@ -69,13 +69,17 @@ public final class TasteLinkModule: Module {
     }
 
     Function("connect") { (options: ConnectOptions) -> Int in
-      guard let key = Data(base64URLEncoded: options.key), key.count == 32 else {
+      guard let key = Data(base64URLEncoded: options.key), key.count == 32,
+        key.base64URLEncodedString() == options.key else {
         throw Exception(name: "InvalidKey", description: "The pairing code does not hold a valid computer key")
+      }
+      guard let port = UInt16(exactly: options.port), port > 0 else {
+        throw Exception(name: "InvalidPort", description: "The pairing port is not valid")
       }
       return try self.client.connect(
         serverKey: key,
         hosts: options.hosts,
-        port: UInt16(clamping: options.port),
+        port: port,
         hello: Data(options.hello.utf8)
       )
     }
