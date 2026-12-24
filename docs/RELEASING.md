@@ -452,6 +452,61 @@ chats/settings on each OS. Unit tests and a draft cannot establish that result. 
 bad published build, ship a higher patched version; never silently downgrade or replace
 the published bytes.
 
+## Test builds
+
+Unsigned apps of any commit for the team to try, built from this repository by the ordinary
+**CI** workflow. They are not releases: nothing is published, no draft is made, and they are
+not the files a release ships.
+
+**Start one.** Actions → CI → Run workflow, choose the branch (normally `dev`) and tick
+**Also build the unsigned test apps**, or:
+
+```sh
+gh workflow run ci.yml --ref dev -f test_build=true
+```
+
+The checks run as always, and beside them one job each builds the Windows installer, the
+Apple silicon app and the Intel app. Each job then installs its own file on GitHub's machine,
+checks the signatures on a Mac, and starts the app once with empty data folders and stand-in
+agents until its server answers and its window has loaded.
+
+**Get it.** The files are at the bottom of the run's page under Artifacts, for 14 days, once
+their job is green: `Syntax-test-<run>-windows-x64`, `-mac-arm64` (Apple silicon: M1 and later)
+and `-mac-x64` (Intel). Each is a ZIP with one installer or disk image. Downloading needs a
+GitHub login, and any login will do: the repository is public, so these files are too. The
+`start-…` artifacts hold the window's picture and the log of that one start. Settings → About
+names the build: `0.6.0-test.<run>+<commit>`.
+
+**Open it on Windows.** Run the installer. SmartScreen calls an unsigned app unknown: **More
+info → Run anyway**.
+
+**Open it on a Mac.** Open the disk image and drag Syntax to Applications. macOS stops an app
+that is not notarized the first time: open it once, press **Done**, then System Settings →
+Privacy & Security → **Open Anyway**, and confirm. Or, in Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Syntax.app
+```
+
+The app has no developer signature, so macOS takes every test build for a new app: it asks
+again for the microphone and for keys saved in the keychain.
+
+**It takes the place of the installed app and uses the same data.** A test build has the same
+identity as a release: installing it replaces the installed Syntax, and it opens the same
+folder (`%APPDATA%\TasteCode`, on a Mac `~/Library/Application Support/TasteCode`) with the same
+chats and settings. A database that a newer build has changed may not open in an older one.
+Before trying one, quit the app and copy that folder; to go back, install the release again.
+To leave your own data alone, start the test build with folders of its own: set
+`HARNESS_DESKTOP_DATA_DIR`, `HARNESS_DATA_DIR` (both may name the same new folder) and
+`HARNESS_CONFIG_DIR` in the terminal you start it from. Agents keep using their own sign-ins and
+their own history either way.
+
+**It never updates.** A test build looks at no update feed and offers no update, so it stays the
+commit you installed until you install something else.
+
+It offers every provider, like the internal builds, and has no feedback inbox, because no
+secret reaches the job.
+
 ## Both Mac builds on one Apple Silicon Mac (from 0.5.1)
 
 The arm64 and Intel (x64) DMGs come from the same approved `main` commit, each from its own
