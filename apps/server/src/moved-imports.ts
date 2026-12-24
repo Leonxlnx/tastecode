@@ -484,8 +484,9 @@ export class MovedImports {
         const search = (this.#search ??= this.#begin(threadId))
         if (!search.read) this.#readRows(search, until)
         else if (search.sorting) {
-          while (search.sorting && performance.now() < until)
+          do {
             if (search.sorting.next().done) search.sorting = undefined
+          } while (search.sorting && performance.now() < until)
         } else if (this.#write(search)) {
           this.#search = undefined
           searched.push({ threadId, returned: search.returned > 0 })
