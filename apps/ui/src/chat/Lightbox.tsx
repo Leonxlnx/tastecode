@@ -129,8 +129,10 @@ export function Lightbox({
   onClose: () => void
 }) {
   const reads = Boolean(chat && path)
-  const [url, setUrl] = useState(reads ? null : src)
-  const [waiting, setWaiting] = useState(reads)
+  // One read already (its chip was pointed at) is there from the first frame.
+  const read = reads ? pictureNow(chat!, path!, scope) : undefined
+  const [url, setUrl] = useState(reads ? (read ?? null) : src)
+  const [waiting, setWaiting] = useState(reads && !read)
   const [slow, setSlow] = useState(false)
   const [closing, setClosing] = useState(false)
   const [zoom, setZoom] = useState(1)
@@ -352,6 +354,12 @@ export function PictureChip({
     }
   }, [chat, picture, readable])
 
+  /** Pointed at: read now, so that it is there once pressed. */
+  const ahead = () => {
+    if (readable && !full && chat && picture.path)
+      void pictureOf(chat, picture.path, pictureScope(chip.current)).catch(() => null)
+  }
+
   const preview = picture.thumb ?? full
   if (!preview && !readable)
     return (
@@ -366,6 +374,8 @@ export function PictureChip({
         className="yl-msg__chip f-code-chip"
         title={picture.image}
         aria-haspopup="dialog"
+        onPointerEnter={ahead}
+        onFocus={ahead}
         onClick={() => {
           setScope(pictureScope(chip.current))
           setOpen(true)

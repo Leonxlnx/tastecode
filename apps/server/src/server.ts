@@ -2429,8 +2429,7 @@ export function startServer(
         // Only a picture this chat's messages attached, or one its replies
         // show as a Markdown image (agents show screenshots that way); never
         // any file by name.
-        await loadProviderHistoryForRead(p.threadId)
-        const named = await orchestrator.historyHas(p.threadId, ({ event }) => {
+        const isNamed = ({ event }: { event: DomainEvent }) => {
           if (event.type !== 'item.started' && event.type !== 'item.completed') return false
           const { item } = event
           if (item.attachments?.includes(p.path)) return true
@@ -2440,7 +2439,13 @@ export function startServer(
             item.role === 'assistant' &&
             showsImage(item.text ?? '', p.path)
           )
-        })
+        }
+        let named = await orchestrator.historyHas(p.threadId, isNamed)
+        // Only a picture the chat does not know yet waits for what its provider saved since.
+        if (!named) {
+          await loadProviderHistoryForRead(p.threadId)
+          named = await orchestrator.historyHas(p.threadId, isNamed)
+        }
         // A message of this chat's still waiting in its queue is not in its log yet; Edit
         // reads its pictures back from there.
         const waiting =

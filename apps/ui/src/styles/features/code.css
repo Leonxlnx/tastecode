@@ -263,20 +263,13 @@
   user-select: auto;
 }
 
-/* His entrance and exit, from the middle of the window where the sheet stands. */
+/* There at once: a picture pressed is one to look at. Only leaving is drawn, as his menus do. */
 .yl-dd.f-code-lb {
-  animation-name: f-code-lb-in;
+  animation: none;
 }
 
 .yl-dd.f-code-lb[data-closing] {
-  animation-name: f-code-lb-out;
-}
-
-@keyframes f-code-lb-in {
-  from {
-    opacity: 0;
-    translate: -50% calc(-50% - 4px);
-  }
+  animation: f-code-lb-out 100ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
 @keyframes f-code-lb-out {
@@ -304,7 +297,6 @@
 .f-code-lb__view img {
   display: block;
   max-width: none;
-  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
 }
 
 /* While the picture comes, or if it doesn't. */
@@ -325,8 +317,10 @@
 }
 
 .f-code-lb__name {
+  flex-grow: 1;
+  /* A long name is cut, and never makes the sheet wider than its picture. */
+  width: 0;
   overflow: hidden;
-  margin-right: auto;
   color: var(--nd-text-2);
   font: 400 13px / 16px var(--font-ui);
   white-space: nowrap;
@@ -379,7 +373,6 @@
   display: block;
   max-width: 100%;
   max-height: 320px;
-  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
 }
 
 .f-code-shot:focus-visible {
