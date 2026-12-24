@@ -30,7 +30,6 @@ type ChatFixtureOptions = {
   legacyArchive?: Array<Record<string, unknown>>
   walMode?: boolean
   ageMs?: number
-  dropBlobId?: string
   dropFirstArchive?: boolean
 }
 
@@ -58,10 +57,12 @@ function writeChat(
     insert.run(hash.toString('hex'), data)
     return hash
   }
+  const packMessages = (list: Array<Record<string, unknown>>): Buffer =>
+    Buffer.concat(list.map((message) => field(1, put(Buffer.from(JSON.stringify(message))))))
+
   const archiveFields: Buffer[] = []
   for (const [index, archived] of (options.archives ?? []).entries()) {
-    const archivedIds = archived.map((message) => put(Buffer.from(JSON.stringify(message))))
-    const archiveBlob = Buffer.concat(archivedIds.map((hash) => field(1, hash)))
+    const archiveBlob = packMessages(archived)
     const archiveHash = createHash('sha256').update(archiveBlob).digest()
     if (!(options.dropFirstArchive && index === 0)) {
       insert.run(archiveHash.toString('hex'), archiveBlob)
@@ -69,18 +70,9 @@ function writeChat(
     archiveFields.push(field(13, archiveHash))
   }
   if (options.legacyArchive) {
-    const archivedIds = options.legacyArchive.map((message) =>
-      put(Buffer.from(JSON.stringify(message))),
-    )
-    const archiveBlob = Buffer.concat(archivedIds.map((hash) => field(1, hash)))
-    archiveFields.push(field(11, put(archiveBlob)))
+    archiveFields.push(field(11, put(packMessages(options.legacyArchive))))
   }
-  const messageHashes = messages.map((message) => put(Buffer.from(JSON.stringify(message))))
-  const rootBlob = Buffer.concat([...messageHashes.map((hash) => field(1, hash)), ...archiveFields])
-  const rootId = put(rootBlob).toString('hex')
-  if (options.dropBlobId) {
-    db.prepare('DELETE FROM blobs WHERE id = ?').run(options.dropBlobId)
-  }
+  const rootId = put(Buffer.concat([packMessages(messages), ...archiveFields])).toString('hex')
   db.prepare(`INSERT INTO meta VALUES ('0', ?)`).run(
     Buffer.from(
       JSON.stringify({
@@ -100,6 +92,26 @@ function writeChat(
   return directory
 }
 
+async function readCompleted(source = createCursorHistorySource({ root })) {
+  const [session] = await source.list()
+  expect(session).toBeDefined()
+  const events = await source.read(session!)
+  return {
+    session: session!,
+    items: events.flatMap((event) => (event.type === 'item.completed' ? [event.item] : [])),
+  }
+}
+
+const sessionRef = (id: string, locator: string, title: string) => ({
+  id,
+  workspacePath: '/work/site',
+  title,
+  createdAt: 1000,
+  updatedAt: 2000,
+  revision: 'r4:1',
+  locator,
+})
+
 const system = { role: 'system', content: 'You are…' }
 const context = {
   role: 'user',
@@ -118,32 +130,30 @@ const summary = (text: string) => ({
   content: `<user_query>\n${text}\n</user_query>`,
   providerOptions: { cursor: { isSummary: true } },
 })
+const turns = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => [
+    query(`Question ${from + i}`),
+    reply(`Answer ${from + i}`),
+  ]).flat()
 
 describe('S114: compacted Cursor chats preserve archived messages and stable turn/item IDs', () => {
   it('reads field 13 summary_archives in order before field 1 and keeps turn/item IDs identical across compaction', async () => {
     const id = '11ac17b7-53f0-4a02-bdae-eb25c8ab52af'
-    const turn = (n: number) => [query(`Question ${n}`), reply(`Answer ${n}`)]
+    const source = createCursorHistorySource({ root })
+    const readRows = async () =>
+      (await readCompleted(source)).items.map((item) => [item.turnId, item.id, item.text])
 
     // Before compaction: 5 turns live in root_prompt_messages_json.
-    writeChat(id, [system, context, ...turn(1), ...turn(2), ...turn(3), ...turn(4), ...turn(5)])
-    const source = createCursorHistorySource({ root })
-    const [beforeSession] = await source.list()
-    const beforeEvents = await source.read(beforeSession!)
-    const beforeTurns = beforeEvents.flatMap((event) =>
-      event.type === 'item.completed' ? [[event.item.turnId, event.item.id, event.item.text]] : [],
-    )
+    writeChat(id, [system, context, ...turns(1, 5)])
+    const beforeTurns = await readRows()
     expect(beforeTurns).toHaveLength(10)
 
     // After first compaction: turns 1-4 move into field 13 archive 0, a summary is
     // inserted in field 1, turn 5 stays in field 1, and turn 6 is added.
-    writeChat(id, [system, context, summary('Summary of turns 1-4'), ...turn(5), ...turn(6)], {
-      archives: [[...turn(1), ...turn(2), ...turn(3), ...turn(4)]],
+    writeChat(id, [system, context, summary('Summary of turns 1-4'), ...turns(5, 6)], {
+      archives: [turns(1, 4)],
     })
-    const [afterOneSession] = await source.list()
-    const afterOneEvents = await source.read(afterOneSession!)
-    const afterOneTurns = afterOneEvents.flatMap((event) =>
-      event.type === 'item.completed' ? [[event.item.turnId, event.item.id, event.item.text]] : [],
-    )
+    const afterOneTurns = await readRows()
     expect(afterOneTurns).toHaveLength(12)
     // Every single pre-compaction turn and item (including surviving turn 5!) kept its exact ID.
     expect(afterOneTurns.slice(0, 10)).toEqual(beforeTurns)
@@ -151,17 +161,10 @@ describe('S114: compacted Cursor chats preserve archived messages and stable tur
 
     // After a second compaction: archive 0 holds turns 1-4, archive 1 holds turns 5-6,
     // and field 1 holds the new summary plus turn 7.
-    writeChat(id, [system, context, summary('Summary of turns 1-6'), ...turn(7)], {
-      archives: [
-        [...turn(1), ...turn(2), ...turn(3), ...turn(4)],
-        [...turn(5), ...turn(6)],
-      ],
+    writeChat(id, [system, context, summary('Summary of turns 1-6'), ...turns(7, 7)], {
+      archives: [turns(1, 4), turns(5, 6)],
     })
-    const [afterTwoSession] = await source.list()
-    const afterTwoEvents = await source.read(afterTwoSession!)
-    const afterTwoTurns = afterTwoEvents.flatMap((event) =>
-      event.type === 'item.completed' ? [[event.item.turnId, event.item.id, event.item.text]] : [],
-    )
+    const afterTwoTurns = await readRows()
     expect(afterTwoTurns).toHaveLength(14)
     expect(afterTwoTurns.slice(0, 12)).toEqual(afterOneTurns)
     expect(afterTwoTurns.slice(12).map((row) => row[2])).toEqual(['Question 7', 'Answer 7'])
@@ -170,13 +173,14 @@ describe('S114: compacted Cursor chats preserve archived messages and stable tur
   it('gives identical repeated prompts distinct occurrence-numbered IDs that survive compaction', async () => {
     const id = '22ac17b7-53f0-4a02-bdae-eb25c8ab52af'
     const repeated = [query('Continue'), reply('Step 1'), query('Continue'), reply('Step 2')]
-    writeChat(id, [system, context, ...repeated, query('Continue'), reply('Step 3')])
-
     const source = createCursorHistorySource({ root })
-    const [beforeSession] = await source.list()
-    const beforeUserIds = (await source.read(beforeSession!)).flatMap((event) =>
-      event.type === 'item.completed' && event.item.role === 'user' ? [event.item.id] : [],
-    )
+    const readUserIds = async () =>
+      (await readCompleted(source)).items
+        .filter((item) => item.role === 'user')
+        .map((item) => item.id)
+
+    writeChat(id, [system, context, ...repeated, query('Continue'), reply('Step 3')])
+    const beforeUserIds = await readUserIds()
     expect(new Set(beforeUserIds).size).toBe(3)
     expect(beforeUserIds[1]).toBe(`${beforeUserIds[0]}:2`)
     expect(beforeUserIds[2]).toBe(`${beforeUserIds[0]}:3`)
@@ -185,11 +189,7 @@ describe('S114: compacted Cursor chats preserve archived messages and stable tur
     writeChat(id, [system, context, summary('Earlier steps'), query('Continue'), reply('Step 3')], {
       archives: [repeated],
     })
-    const [afterSession] = await source.list()
-    const afterUserIds = (await source.read(afterSession!)).flatMap((event) =>
-      event.type === 'item.completed' && event.item.role === 'user' ? [event.item.id] : [],
-    )
-    expect(afterUserIds).toEqual(beforeUserIds)
+    expect(await readUserIds()).toEqual(beforeUserIds)
   })
 
   it('reads legacy field 11 summary_archive when field 13 is absent', async () => {
@@ -197,12 +197,13 @@ describe('S114: compacted Cursor chats preserve archived messages and stable tur
     writeChat(id, [system, context, query('Later question'), reply('Later answer')], {
       legacyArchive: [query('Earlier question'), reply('Earlier answer')],
     })
-    const source = createCursorHistorySource({ root })
-    const [listed] = await source.list()
-    const texts = (await source.read(listed!)).flatMap((event) =>
-      event.type === 'item.completed' ? [event.item.text] : [],
-    )
-    expect(texts).toEqual(['Earlier question', 'Earlier answer', 'Later question', 'Later answer'])
+    const { items } = await readCompleted()
+    expect(items.map((item) => item.text)).toEqual([
+      'Earlier question',
+      'Earlier answer',
+      'Later question',
+      'Later answer',
+    ])
   })
 
   it('throws INCOMPLETE_PROVIDER_HISTORY when an archive or message blob is missing', async () => {
@@ -212,17 +213,9 @@ describe('S114: compacted Cursor chats preserve archived messages and stable tur
       dropFirstArchive: true,
     })
     const source = createCursorHistorySource({ root })
-    await expect(
-      source.read({
-        id,
-        workspacePath: '/work/site',
-        title: 'Test',
-        createdAt: 1000,
-        updatedAt: 2000,
-        revision: 'r4:1',
-        locator: directory,
-      }),
-    ).rejects.toMatchObject({ code: 'INCOMPLETE_PROVIDER_HISTORY' })
+    await expect(source.read(sessionRef(id, directory, 'Test'))).rejects.toMatchObject({
+      code: 'INCOMPLETE_PROVIDER_HISTORY',
+    })
   })
 
   it('returns empty array when store.db was removed', async () => {
@@ -230,34 +223,22 @@ describe('S114: compacted Cursor chats preserve archived messages and stable tur
     const directory = path.join(root, 'folderhash', id)
     mkdirSync(directory, { recursive: true })
     const source = createCursorHistorySource({ root })
-    await expect(
-      source.read({
-        id,
-        workspacePath: '/work/site',
-        title: 'Gone',
-        createdAt: 1000,
-        updatedAt: 2000,
-        revision: 'r4:1',
-        locator: directory,
-      }),
-    ).resolves.toEqual([])
+    await expect(source.read(sessionRef(id, directory, 'Gone'))).resolves.toEqual([])
   })
 })
 
 describe('S115: reading closed WAL stores does not refresh updatedAt or mark old chats live', () => {
   it('ignores 0-byte store.db-wal files left by read-only opens for both revision and updatedAt', async () => {
     const id = '66ac17b7-53f0-4a02-bdae-eb25c8ab52af'
-    const ageMs = 30 * 24 * 60 * 60 * 1000
     const directory = writeChat(id, [context, query('Unanswered prompt')], {
       walMode: true,
-      ageMs,
+      ageMs: 30 * 24 * 60 * 60 * 1000,
     })
     const dbMtime = statSync(path.join(directory, 'store.db')).mtimeMs
 
     const source = createCursorHistorySource({ root })
     const [scan1] = await source.list()
-    expect(scan1).toBeDefined()
-    expect(scan1!.updatedAt).toBe(dbMtime)
+    expect(scan1?.updatedAt).toBe(dbMtime)
 
     // Opening the WAL store read-only leaves a 0-byte store.db-wal with current mtime.
     // Ensure a 0-byte -wal exists with current mtime even on platforms where SQLite cleans up.
@@ -275,10 +256,9 @@ describe('S115: reading closed WAL stores does not refresh updatedAt or mark old
 
   it('still tracks non-empty store.db-wal writes as active updates and live turns', async () => {
     const id = '77ac17b7-53f0-4a02-bdae-eb25c8ab52af'
-    const ageMs = CURSOR_QUIET_MS + 10 * 60_000
     const directory = writeChat(id, [context, query('Still running')], {
       walMode: true,
-      ageMs,
+      ageMs: CURSOR_QUIET_MS + 10 * 60_000,
     })
     const source = createCursorHistorySource({ root })
     const [before] = await source.list()
@@ -298,8 +278,7 @@ describe('S115: reading closed WAL stores does not refresh updatedAt or mark old
 
 describe('S021 history compatibility: strips pre-init interrupted-messages wrapper', () => {
   it('extracts the actual user prompt and title when an interrupted-prior-messages block precedes it', async () => {
-    const id = '88ac17b7-53f0-4a02-bdae-eb25c8ab52af'
-    writeChat(id, [
+    writeChat('88ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
       context,
       query(
         '<system-instructions>\nReply briefly.\n</system-instructions>\n\n' +
@@ -310,13 +289,9 @@ describe('S021 history compatibility: strips pre-init interrupted-messages wrapp
       query('<interrupted-prior-messages> is a tag I want explained'),
       reply('Sure.'),
     ])
-    const source = createCursorHistorySource({ root })
-    const [listed] = await source.list()
-    expect(listed?.title).toBe('No wait, use React')
-    const prompts = (await source.read(listed!)).flatMap((event) =>
-      event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
-    )
-    expect(prompts).toEqual([
+    const { session, items } = await readCompleted()
+    expect(session.title).toBe('No wait, use React')
+    expect(items.filter((item) => item.role === 'user').map((item) => item.text)).toEqual([
       'No wait, use React',
       '<interrupted-prior-messages> is a tag I want explained',
     ])

@@ -12,93 +12,107 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+const ts = (time: string) => `2026-11-01T${time}.000Z`
+
+const rowBase = (uuid: string, parentUuid: string | null, time: string) => ({
+  uuid,
+  parentUuid,
+  cwd: '/repo',
+  sessionId: SESSION_ID,
+  timestamp: ts(time),
+})
+
+const userRow = (uuid: string, parentUuid: string | null, time: string, content: unknown) => ({
+  ...rowBase(uuid, parentUuid, time),
+  type: 'user',
+  message: { role: 'user', content },
+})
+
+const assistantRow = (
+  uuid: string,
+  parentUuid: string,
+  time: string,
+  id: string,
+  text: string,
+) => ({
+  ...rowBase(uuid, parentUuid, time),
+  type: 'assistant',
+  message: { id, role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+})
+
+const toolStep = (
+  aUuid: string,
+  parentUuid: string,
+  aTime: string,
+  msgId: string,
+  toolId: string,
+  command: string,
+  rUuid: string,
+  rTime: string,
+  output: string,
+) => [
+  {
+    ...rowBase(aUuid, parentUuid, aTime),
+    type: 'assistant',
+    message: {
+      id: msgId,
+      role: 'assistant',
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: toolId, name: 'Bash', input: { command } }],
+    },
+  },
+  userRow(rUuid, aUuid, rTime, [{ type: 'tool_result', tool_use_id: toolId, content: output }]),
+]
+
+const queuedRow = (
+  uuid: string,
+  parentUuid: string,
+  time: string,
+  attachment: Record<string, unknown>,
+) => ({
+  ...rowBase(uuid, parentUuid, time),
+  type: 'attachment',
+  attachment: { type: 'queued_command', ...attachment },
+})
+
 async function readTranscript(rows: unknown[]): Promise<{
   revision: string
   events: DomainEvent[]
-  items: Item[]
+  userMessages: Array<Extract<Item, { type: 'message' }>>
 }> {
   const configDir = mkdtempSync(path.join(tmpdir(), 'harness-claude-s081-'))
   dirs.push(configDir)
   const project = path.join(configDir, 'projects', '-repo')
   mkdirSync(project, { recursive: true })
-  const file = path.join(project, `${SESSION_ID}.jsonl`)
-  writeFileSync(file, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`)
+  writeFileSync(
+    path.join(project, `${SESSION_ID}.jsonl`),
+    `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`,
+  )
   const source = createClaudeHistorySource({ configDir })
   const [session] = await source.list()
   expect(session).toBeDefined()
   const events = await source.read(session!)
-  const items = events.flatMap((event) =>
-    event.type === 'item.completed' || event.type === 'item.started' ? [event.item] : [],
+  const userMessages = events.flatMap((event) =>
+    (event.type === 'item.completed' || event.type === 'item.started') &&
+    event.item.type === 'message' &&
+    event.item.role === 'user'
+      ? [event.item]
+      : [],
   )
-  return { revision: session!.revision, events, items }
+  return { revision: session!.revision, events, userMessages }
 }
 
 describe('S081: mid-turn queued_command messages in Claude history', () => {
   it('includes a delivered queued_command with source_uuid inside the running turn with its timestamp', async () => {
-    const steerAt = '2026-11-01T10:00:05.000Z'
-    const { revision, events, items } = await readTranscript([
-      {
-        type: 'user',
-        uuid: 'u1',
-        parentUuid: null,
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:00.000Z',
-        message: { role: 'user', content: 'Fix the parser.' },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a1',
-        parentUuid: 'u1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:02.000Z',
-        message: {
-          id: 'm1',
-          role: 'assistant',
-          stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'echo ok' } }],
-        },
-      },
-      {
-        type: 'user',
-        uuid: 'u2',
-        parentUuid: 'a1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:03.000Z',
-        message: {
-          role: 'user',
-          content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }],
-        },
-      },
-      {
-        type: 'attachment',
-        uuid: 'att1',
-        parentUuid: 'u2',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: steerAt,
-        attachment: {
-          type: 'queued_command',
-          prompt: 'Also update the README please',
-          source_uuid: 'src-steer-1',
-        },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a2',
-        parentUuid: 'att1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:08.000Z',
-        message: {
-          id: 'm2',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Updated both the parser and README.' }],
-        },
-      },
+    const steerAt = ts('10:00:05')
+    const { revision, events, userMessages } = await readTranscript([
+      userRow('u1', null, '10:00:00', 'Fix the parser.'),
+      ...toolStep('a1', 'u1', '10:00:02', 'm1', 't1', 'echo ok', 'u2', '10:00:03', 'ok'),
+      queuedRow('att1', 'u2', '10:00:05', {
+        prompt: 'Also update the README please',
+        source_uuid: 'src-steer-1',
+      }),
+      assistantRow('a2', 'att1', '10:00:08', 'm2', 'Updated both the parser and README.'),
     ])
 
     expect(revision.startsWith('8:')).toBe(true)
@@ -110,7 +124,6 @@ describe('S081: mid-turn queued_command messages in Claude history', () => {
     expect(completed).toHaveLength(1)
     expect(completed[0]?.type === 'turn.completed' && completed[0].status).toBe('completed')
 
-    const userMessages = items.filter((item) => item.type === 'message' && item.role === 'user')
     expect(
       userMessages.map((item) => ({
         id: item.id,
@@ -123,7 +136,7 @@ describe('S081: mid-turn queued_command messages in Claude history', () => {
         id: 'u1',
         text: 'Fix the parser.',
         turnId: `${SESSION_ID}:u1`,
-        createdAt: Date.parse('2026-11-01T10:00:00.000Z'),
+        createdAt: Date.parse(ts('10:00:00')),
       },
       {
         id: 'src-steer-1',
@@ -135,362 +148,75 @@ describe('S081: mid-turn queued_command messages in Claude history', () => {
   })
 
   it('includes a delivered queued_command without source_uuid (using attachment uuid) and starts a new turn for a later normal prompt', async () => {
-    const steerAt = '2026-11-01T10:00:04.000Z'
-    const { events, items } = await readTranscript([
-      {
-        type: 'user',
-        uuid: 'u1',
-        parentUuid: null,
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:00.000Z',
-        message: { role: 'user', content: 'First task' },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a1',
-        parentUuid: 'u1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:01.000Z',
-        message: {
-          id: 'm1',
-          role: 'assistant',
-          stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }],
-        },
-      },
-      {
-        type: 'user',
-        uuid: 'u2',
-        parentUuid: 'a1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:02.000Z',
-        message: {
-          role: 'user',
-          content: [{ type: 'tool_result', tool_use_id: 't1', content: 'README.md' }],
-        },
-      },
-      {
-        type: 'attachment',
-        uuid: 'att-no-src',
-        parentUuid: 'u2',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: steerAt,
-        attachment: {
-          type: 'queued_command',
-          prompt: [{ type: 'text', text: 'Make it blue instead' }],
-        },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a2',
-        parentUuid: 'att-no-src',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:06.000Z',
-        message: {
-          id: 'm2',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Made it blue.' }],
-        },
-      },
-      {
-        type: 'user',
-        uuid: 'u3',
-        parentUuid: 'a2',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:01:00.000Z',
-        message: { role: 'user', content: 'Second turn' },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a3',
-        parentUuid: 'u3',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:01:02.000Z',
-        message: {
-          id: 'm3',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Second answer.' }],
-        },
-      },
+    const steerAt = ts('10:00:04')
+    const { events, userMessages } = await readTranscript([
+      userRow('u1', null, '10:00:00', 'First task'),
+      ...toolStep('a1', 'u1', '10:00:01', 'm1', 't1', 'ls', 'u2', '10:00:02', 'README.md'),
+      queuedRow('att-no-src', 'u2', '10:00:04', {
+        prompt: [{ type: 'text', text: 'Make it blue instead' }],
+      }),
+      assistantRow('a2', 'att-no-src', '10:00:06', 'm2', 'Made it blue.'),
+      userRow('u3', 'a2', '10:01:00', 'Second turn'),
+      assistantRow('a3', 'u3', '10:01:02', 'm3', 'Second answer.'),
     ])
 
-    const started = events.filter((event) => event.type === 'turn.started')
-    expect(started).toHaveLength(2)
-
-    const userMessages = items.filter((item) => item.type === 'message' && item.role === 'user')
+    expect(events.filter((event) => event.type === 'turn.started')).toHaveLength(2)
     expect(userMessages.map((item) => [item.id, item.turnId, item.text, item.createdAt])).toEqual([
-      ['u1', `${SESSION_ID}:u1`, 'First task', Date.parse('2026-11-01T10:00:00.000Z')],
+      ['u1', `${SESSION_ID}:u1`, 'First task', Date.parse(ts('10:00:00'))],
       ['att-no-src', `${SESSION_ID}:u1`, 'Make it blue instead', Date.parse(steerAt)],
-      ['u3', `${SESSION_ID}:u3`, 'Second turn', Date.parse('2026-11-01T10:01:00.000Z')],
+      ['u3', `${SESSION_ID}:u3`, 'Second turn', Date.parse(ts('10:01:00'))],
     ])
   })
 
   it('keeps filters for duplicate deliveries, internal meta rows, and task notifications', async () => {
-    const { items } = await readTranscript([
-      {
-        type: 'user',
-        uuid: 'u1',
-        parentUuid: null,
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:00.000Z',
-        message: { role: 'user', content: 'Start work' },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a1',
-        parentUuid: 'u1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:01.000Z',
-        message: {
-          id: 'm1',
-          role: 'assistant',
-          stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'true' } }],
-        },
-      },
-      {
-        type: 'user',
-        uuid: 'u2',
-        parentUuid: 'a1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:02.000Z',
-        message: {
-          role: 'user',
-          content: [{ type: 'tool_result', tool_use_id: 't1', content: '' }],
-        },
-      },
+    const { userMessages } = await readTranscript([
+      userRow('u1', null, '10:00:00', 'Start work'),
+      ...toolStep('a1', 'u1', '10:00:01', 'm1', 't1', 'true', 'u2', '10:00:02', ''),
       // Duplicate of already-present user row u1: must not appear twice.
-      {
-        type: 'attachment',
-        uuid: 'att-dup',
-        parentUuid: 'u2',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:03.000Z',
-        attachment: {
-          type: 'queued_command',
-          prompt: 'Start work',
-          source_uuid: 'u1',
-        },
-      },
+      queuedRow('att-dup', 'u2', '10:00:03', { prompt: 'Start work', source_uuid: 'u1' }),
       // Meta attachment: must stay hidden.
-      {
-        type: 'attachment',
-        uuid: 'att-meta',
-        parentUuid: 'att-dup',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:04.000Z',
-        attachment: {
-          type: 'queued_command',
-          prompt: 'Internal meta steer',
-          isMeta: true,
-        },
-      },
+      queuedRow('att-meta', 'att-dup', '10:00:04', { prompt: 'Internal meta steer', isMeta: true }),
       // Task notification via commandMode: must stay hidden.
-      {
-        type: 'attachment',
-        uuid: 'att-task',
-        parentUuid: 'att-meta',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:05.000Z',
-        attachment: {
-          type: 'queued_command',
-          prompt: '<task-notification>done</task-notification>',
-          commandMode: 'task-notification',
-        },
-      },
+      queuedRow('att-task', 'att-meta', '10:00:05', {
+        prompt: '<task-notification>done</task-notification>',
+        commandMode: 'task-notification',
+      }),
       // Genuine user steer: must be shown.
-      {
-        type: 'attachment',
-        uuid: 'att-real',
-        parentUuid: 'att-task',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:06.000Z',
-        attachment: {
-          type: 'queued_command',
-          prompt: 'Keep this real steer',
-          source_uuid: 'real-steer',
-        },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a2',
-        parentUuid: 'att-real',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:07.000Z',
-        message: {
-          id: 'm2',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Done.' }],
-        },
-      },
+      queuedRow('att-real', 'att-task', '10:00:06', {
+        prompt: 'Keep this real steer',
+        source_uuid: 'real-steer',
+      }),
+      assistantRow('a2', 'att-real', '10:00:07', 'm2', 'Done.'),
     ])
 
-    const userTexts = items
-      .filter((item) => item.type === 'message' && item.role === 'user')
-      .map((item) => item.text)
-    expect(userTexts).toEqual(['Start work', 'Keep this real steer'])
+    expect(userMessages.map((item) => item.text)).toEqual(['Start work', 'Keep this real steer'])
   })
 
   it('preserves queued_command steers both before and after a compact_boundary', async () => {
-    const { items } = await readTranscript([
+    const { userMessages } = await readTranscript([
+      userRow('u1', null, '10:00:00', 'Turn before compact'),
+      ...toolStep('a1', 'u1', '10:00:01', 'm1', 't1', 'echo 1', 'u1-r', '10:00:02', '1'),
+      queuedRow('att-before', 'u1-r', '10:00:03', {
+        prompt: 'Steer before compact',
+        source_uuid: 'src-before',
+      }),
+      assistantRow('a1-done', 'att-before', '10:00:04', 'm1-done', 'Finished before compact.'),
       {
-        type: 'user',
-        uuid: 'u1',
-        parentUuid: null,
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:00.000Z',
-        message: { role: 'user', content: 'Turn before compact' },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a1',
-        parentUuid: 'u1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:01.000Z',
-        message: {
-          id: 'm1',
-          role: 'assistant',
-          stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'echo 1' } }],
-        },
-      },
-      {
-        type: 'user',
-        uuid: 'u1-r',
-        parentUuid: 'a1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:02.000Z',
-        message: {
-          role: 'user',
-          content: [{ type: 'tool_result', tool_use_id: 't1', content: '1' }],
-        },
-      },
-      {
-        type: 'attachment',
-        uuid: 'att-before',
-        parentUuid: 'u1-r',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:03.000Z',
-        attachment: {
-          type: 'queued_command',
-          prompt: 'Steer before compact',
-          source_uuid: 'src-before',
-        },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a1-done',
-        parentUuid: 'att-before',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:00:04.000Z',
-        message: {
-          id: 'm1-done',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Finished before compact.' }],
-        },
-      },
-      {
+        ...rowBase('cb1', null, '10:01:00'),
         type: 'system',
         subtype: 'compact_boundary',
-        uuid: 'cb1',
-        parentUuid: null,
         logicalParentUuid: 'a1-done',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:01:00.000Z',
       },
-      {
-        type: 'user',
-        uuid: 'u2',
-        parentUuid: 'cb1',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:02:00.000Z',
-        message: { role: 'user', content: 'Turn after compact' },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a2',
-        parentUuid: 'u2',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:02:01.000Z',
-        message: {
-          id: 'm2',
-          role: 'assistant',
-          stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'echo 2' } }],
-        },
-      },
-      {
-        type: 'user',
-        uuid: 'u2-r',
-        parentUuid: 'a2',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:02:02.000Z',
-        message: {
-          role: 'user',
-          content: [{ type: 'tool_result', tool_use_id: 't2', content: '2' }],
-        },
-      },
-      {
-        type: 'attachment',
-        uuid: 'att-after',
-        parentUuid: 'u2-r',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:02:03.000Z',
-        attachment: {
-          type: 'queued_command',
-          prompt: 'Steer after compact',
-          source_uuid: 'src-after',
-        },
-      },
-      {
-        type: 'assistant',
-        uuid: 'a2-done',
-        parentUuid: 'att-after',
-        cwd: '/repo',
-        sessionId: SESSION_ID,
-        timestamp: '2026-11-01T10:02:04.000Z',
-        message: {
-          id: 'm2-done',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Finished after compact.' }],
-        },
-      },
+      userRow('u2', 'cb1', '10:02:00', 'Turn after compact'),
+      ...toolStep('a2', 'u2', '10:02:01', 'm2', 't2', 'echo 2', 'u2-r', '10:02:02', '2'),
+      queuedRow('att-after', 'u2-r', '10:02:03', {
+        prompt: 'Steer after compact',
+        source_uuid: 'src-after',
+      }),
+      assistantRow('a2-done', 'att-after', '10:02:04', 'm2-done', 'Finished after compact.'),
     ])
 
-    const userTexts = items
-      .filter((item) => item.type === 'message' && item.role === 'user')
-      .map((item) => item.text)
-    expect(userTexts).toEqual([
+    expect(userMessages.map((item) => item.text)).toEqual([
       'Turn before compact',
       'Steer before compact',
       'Turn after compact',

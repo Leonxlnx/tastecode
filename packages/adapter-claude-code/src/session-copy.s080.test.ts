@@ -33,89 +33,53 @@ describe('S080: copyClaudeSession preserves U+2028/U+2029 without readline', () 
     const project = path.join(from, 'projects', '-original')
     mkdirSync(project, { recursive: true })
 
+    const turn = (index: number, parentUuid: string | null, prompt: string, reply: string) => {
+      const uUuid = `u${index}`
+      const aUuid = `a${index}`
+      const second = (offset: number) => `2026-11-01T10:00:0${(index - 1) * 2 + offset}.000Z`
+      return [
+        {
+          parentUuid,
+          type: 'user',
+          uuid: uUuid,
+          cwd,
+          sessionId: SOURCE,
+          timestamp: second(0),
+          message: { role: 'user', content: prompt },
+        },
+        {
+          parentUuid: uUuid,
+          type: 'assistant',
+          uuid: aUuid,
+          cwd,
+          sessionId: SOURCE,
+          timestamp: second(1),
+          message: {
+            id: `msg-${index}`,
+            role: 'assistant',
+            stop_reason: 'end_turn',
+            content: [{ type: 'text', text: reply }],
+          },
+        },
+      ]
+    }
+
     const records = [
-      {
-        parentUuid: null,
-        type: 'user',
-        uuid: 'u1',
-        cwd,
-        sessionId: SOURCE,
-        timestamp: '2026-11-01T10:00:00.000Z',
-        message: { role: 'user', content: 'Remember secret code ALBATROSS.' },
-      },
-      {
-        parentUuid: 'u1',
-        type: 'assistant',
-        uuid: 'a1',
-        cwd,
-        sessionId: SOURCE,
-        timestamp: '2026-11-01T10:00:01.000Z',
-        message: {
-          id: 'msg-1',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Noted ALBATROSS.' }],
-        },
-      },
-      {
-        parentUuid: 'a1',
-        type: 'user',
-        uuid: 'u2',
-        cwd,
-        sessionId: SOURCE,
-        timestamp: '2026-11-01T10:00:02.000Z',
-        message: {
-          role: 'user',
-          content: `Pasted line separator:\u2028and paragraph separator:\u2029${'x'.repeat(70_000)}`,
-        },
-      },
-      {
-        parentUuid: 'u2',
-        type: 'assistant',
-        uuid: 'a2',
-        cwd,
-        sessionId: SOURCE,
-        timestamp: '2026-11-01T10:00:03.000Z',
-        message: {
-          id: 'msg-2',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'Reply with\u2028separator and\u2029paragraph.' }],
-        },
-      },
-      {
-        parentUuid: 'a2',
-        type: 'user',
-        uuid: 'u3',
-        cwd,
-        sessionId: SOURCE,
-        timestamp: '2026-11-01T10:00:04.000Z',
-        message: { role: 'user', content: 'What was the secret code?' },
-      },
-      {
-        parentUuid: 'u3',
-        type: 'assistant',
-        uuid: 'a3',
-        cwd,
-        sessionId: SOURCE,
-        timestamp: '2026-11-01T10:00:05.000Z',
-        message: {
-          id: 'msg-3',
-          role: 'assistant',
-          stop_reason: 'end_turn',
-          content: [{ type: 'text', text: 'ALBATROSS.' }],
-        },
-      },
+      ...turn(1, null, 'Remember secret code ALBATROSS.', 'Noted ALBATROSS.'),
+      ...turn(
+        2,
+        'a1',
+        `Pasted line separator:\u2028and paragraph separator:\u2029${'x'.repeat(70_000)}`,
+        'Reply with\u2028separator and\u2029paragraph.',
+      ),
+      ...turn(3, 'a2', 'What was the secret code?', 'ALBATROSS.'),
     ]
 
     // Use CRLF for one line and LF for the rest to verify both line endings work cleanly.
-    const raw =
-      `${JSON.stringify(records[0])}\r\n` +
-      records
-        .slice(1)
-        .map((record) => JSON.stringify(record))
-        .join('\n') +
-      '\n'
+    const raw = `${JSON.stringify(records[0])}\r\n${records
+      .slice(1)
+      .map((record) => JSON.stringify(record))
+      .join('\n')}\n`
     // Sanity check: JSON.stringify emits raw U+2028/U+2029 bytes.
     expect(raw).toContain('\u2028')
     expect(raw).toContain('\u2029')
@@ -124,8 +88,7 @@ describe('S080: copyClaudeSession preserves U+2028/U+2029 without readline', () 
     const copy = await copyClaudeSession(SOURCE, from, { configDir: to, sessionId: COPY, cwd })
     expect(copy).toBeDefined()
 
-    const copiedText = readFileSync(copy!, 'utf8')
-    const copiedLines = copiedText.slice(0, -1).split('\n')
+    const copiedLines = readFileSync(copy!, 'utf8').slice(0, -1).split('\n')
     expect(copiedLines).toHaveLength(records.length)
 
     const parsed = copiedLines.map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -140,9 +103,9 @@ describe('S080: copyClaudeSession preserves U+2028/U+2029 without readline', () 
     const sessions = await history.list()
     expect(sessions).toHaveLength(1)
     const events = await history.read(sessions[0]!)
-    const messages = events
-      .filter((event) => event.type === 'item.completed' && event.item.type === 'message')
-      .map((event) => (event.type === 'item.completed' ? event.item.text : ''))
+    const messages = events.flatMap((event) =>
+      event.type === 'item.completed' && event.item.type === 'message' ? [event.item.text] : [],
+    )
 
     expect(messages[0]).toBe('Remember secret code ALBATROSS.')
     expect(messages[1]).toBe('Noted ALBATROSS.')
