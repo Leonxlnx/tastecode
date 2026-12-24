@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import {
   existsSync,
@@ -30,13 +30,13 @@ import {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const cleanupDirs: string[] = []
-const cleanupPids: number[] = []
+const cleanupServers: ChildProcess[] = []
 
 afterEach(() => {
   disableOwnedProcessTracking()
-  for (const pid of cleanupPids.splice(0)) {
+  for (const server of cleanupServers.splice(0)) {
     try {
-      process.kill(pid, 'SIGKILL')
+      if (server.exitCode === null && server.signalCode === null) server.kill('SIGKILL')
     } catch {
       // Already gone.
     }
@@ -52,16 +52,32 @@ function tempDir(prefix: string): string {
   return dir
 }
 
-async function waitFor(
-  check: () => boolean,
-  timeoutMs = 8_000,
-  label = 'condition',
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 8_000
   while (!check()) {
     if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
     await sleep(25)
   }
+}
+
+function registryFiles(dir: string): string[] {
+  return readdirSync(dir).filter((name) => name.endsWith('.json'))
+}
+
+function waitForStartTimes(dir: string, count = 1): Promise<void> {
+  return waitFor(() => {
+    if (!existsSync(dir)) return false
+    const files = registryFiles(dir)
+    if (files.length < count) return false
+    return files.every((name) => {
+      try {
+        const record = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as OwnedProcessRecord
+        return Boolean(record.ownerStartedAt && record.entries[0]?.startedAt)
+      } catch {
+        return false
+      }
+    })
+  }, 'persisted owner and child start times')
 }
 
 async function waitUntilStill(file: string): Promise<void> {
@@ -76,43 +92,23 @@ async function waitUntilStill(file: string): Promise<void> {
   throw new Error('process kept running')
 }
 
-function writeOwnerRecord(
-  dataDir: string,
-  record: OwnedProcessRecord,
-  suffix = 'aabbccddeeff',
-): string {
-  const dir = ownedProcessesDirectory(dataDir)
-  mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, `owner-${record.ownerPid}-${suffix}.json`)
-  writeFileSync(file, JSON.stringify(record), 'utf8')
-  return file
-}
-
 /**
  * A disposable server-like child that enables owned-process tracking in `dataDir`
  * and spawns a detached agent via `spawnOwned` that ignores SIGTERM and writes a
  * heartbeat + delayed `lateFile`.
  */
-function startFakeServer(options: {
-  dir: string
-  dataDir: string
-  beatFile: string
-  lateFile?: string | undefined
-  lateDelayMs?: number | undefined
-}) {
-  const script = path.join(options.dir, `fake-server-${Math.random().toString(16).slice(2)}.mjs`)
+function startFakeServer(root: string, name: string, lateFile?: string) {
+  const dataDir = path.join(root, 'data')
+  const beatFile = path.join(root, `${name}.txt`)
+  const script = path.join(root, `fake-server-${name}.mjs`)
   const killUrl = pathToFileURL(path.join(import.meta.dirname, 'kill.ts')).href
   const agentCode = [
     `const fs = require('node:fs');`,
     `process.on('SIGTERM', () => {});`,
-    `const beat = () => fs.writeFileSync(${JSON.stringify(options.beatFile)}, String(Date.now()));`,
+    `const beat = () => fs.writeFileSync(${JSON.stringify(beatFile)}, String(Date.now()));`,
     `beat();`,
     `setInterval(beat, 30);`,
-    ...(options.lateFile
-      ? [
-          `setTimeout(() => fs.writeFileSync(${JSON.stringify(options.lateFile)}, 'LATE'), ${options.lateDelayMs ?? 1500});`,
-        ]
-      : []),
+    lateFile && `setTimeout(() => fs.writeFileSync(${JSON.stringify(lateFile)}, 'LATE'), 1800);`,
     `setTimeout(() => process.exit(0), 30_000);`,
   ].join(' ')
 
@@ -121,7 +117,7 @@ function startFakeServer(options: {
     `import { registerHooks } from 'node:module'
 registerHooks({ resolve: (name, context, next) => next(name.replace(/^(\\.\\/.*)\\.js$/, '$1.ts'), context) })
 const { enableOwnedProcessTracking, spawnOwned } = await import(${JSON.stringify(killUrl)})
-enableOwnedProcessTracking(${JSON.stringify(options.dataDir)})
+enableOwnedProcessTracking(${JSON.stringify(dataDir)})
 spawnOwned(process.execPath, ['-e', ${JSON.stringify(agentCode)}], { stdio: 'pipe' })
 setInterval(() => {}, 1_000)
 `,
@@ -131,49 +127,27 @@ setInterval(() => {}, 1_000)
     stdio: 'ignore',
     windowsHide: true,
   })
-  if (server.pid) cleanupPids.push(server.pid)
-  return server
+  if (server.pid) cleanupServers.push(server)
+
+  async function crash() {
+    // Simulate a hard crash (SIGKILL skips Node's exit handler).
+    server.kill('SIGKILL')
+    await once(server, 'exit')
+  }
+  return { dataDir, registryDir: ownedProcessesDirectory(dataDir), beatFile, crash }
 }
 
-describe('S019 orphan process tracking and reaping (real processes)', { timeout: 25_000 }, () => {
-  it.skipIf(process.platform === 'win32')(
-    'reaps detached agent groups after a server SIGKILL before late work runs (async)',
-    async () => {
+describe.skipIf(process.platform === 'win32')(
+  'S019 orphan process tracking and reaping (real processes)',
+  { timeout: 25_000 },
+  () => {
+    it('reaps detached agent groups after a server SIGKILL before late work runs (async)', async () => {
       const root = tempDir('harness-s019-async-')
-      const dataDir = path.join(root, 'data')
-      const beatFile = path.join(root, 'beat.txt')
       const lateFile = path.join(root, 'late.txt')
-
-      const server = startFakeServer({
-        dir: root,
-        dataDir,
-        beatFile,
-        lateFile,
-        lateDelayMs: 1_800,
-      })
-      const registryDir = ownedProcessesDirectory(dataDir)
-      await waitFor(() => existsSync(beatFile), 8_000, 'agent heartbeat')
-      await waitFor(
-        () => {
-          if (!existsSync(registryDir)) return false
-          const files = readdirSync(registryDir).filter((name) => name.endsWith('.json'))
-          if (files.length === 0) return false
-          try {
-            const parsed = JSON.parse(
-              readFileSync(path.join(registryDir, files[0]!), 'utf8'),
-            ) as OwnedProcessRecord
-            return Boolean(parsed.ownerStartedAt && parsed.entries[0]?.startedAt)
-          } catch {
-            return false
-          }
-        },
-        8_000,
-        'persisted owner and child start times',
-      )
-
-      // Simulate a hard crash (SIGKILL skips Node's exit handler).
-      server.kill('SIGKILL')
-      await once(server, 'exit')
+      const { dataDir, registryDir, beatFile, crash } = startFakeServer(root, 'beat', lateFile)
+      await waitFor(() => existsSync(beatFile), 'agent heartbeat')
+      await waitForStartTimes(registryDir)
+      await crash()
 
       // Confirm the detached agent survived the server's SIGKILL (the S019 failure mode).
       const afterKill = readFileSync(beatFile, 'utf8')
@@ -186,93 +160,49 @@ describe('S019 orphan process tracking and reaping (real processes)', { timeout:
       await waitUntilStill(beatFile)
       await sleep(300)
       expect(existsSync(lateFile)).toBe(false)
-    },
-  )
+    })
 
-  it.skipIf(process.platform === 'win32')(
-    'reaps orphaned groups synchronously on startup before recoverInterruptedThreads',
-    async () => {
+    it('reaps orphaned groups synchronously on startup before recoverInterruptedThreads', async () => {
       const root = tempDir('harness-s019-sync-')
-      const dataDir = path.join(root, 'data')
-      const beatFile = path.join(root, 'beat.txt')
-
-      const server = startFakeServer({ dir: root, dataDir, beatFile })
-      const registryDir = ownedProcessesDirectory(dataDir)
-      await waitFor(() => existsSync(beatFile), 8_000, 'agent heartbeat')
+      const { dataDir, registryDir, beatFile, crash } = startFakeServer(root, 'beat')
+      await waitFor(() => existsSync(beatFile), 'agent heartbeat')
       await waitFor(
-        () =>
-          existsSync(registryDir) &&
-          readdirSync(registryDir).some((name) => name.endsWith('.json')),
-        8_000,
+        () => existsSync(registryDir) && registryFiles(registryDir).length > 0,
         'registry file',
       )
-
-      server.kill('SIGKILL')
-      await once(server, 'exit')
+      await crash()
 
       const result = reapOrphanedProcessesSync(dataDir)
       expect(result.reaped).toHaveLength(1)
       expect(readdirSync(registryDir)).toEqual([])
       await waitUntilStill(beatFile)
-    },
-  )
+    })
 
-  it.skipIf(process.platform === 'win32')(
-    'leaves another live session untouched while reaping a dead server in the same folder',
-    async () => {
+    it('leaves another live session untouched while reaping a dead server in the same folder', async () => {
       const root = tempDir('harness-s019-two-sessions-')
-      const dataDir = path.join(root, 'data')
-      const deadBeat = path.join(root, 'dead-beat.txt')
-      const liveBeat = path.join(root, 'live-beat.txt')
-
-      const deadServer = startFakeServer({ dir: root, dataDir, beatFile: deadBeat })
-      const liveServer = startFakeServer({ dir: root, dataDir, beatFile: liveBeat })
-      const registryDir = ownedProcessesDirectory(dataDir)
-      await waitFor(() => existsSync(deadBeat) && existsSync(liveBeat), 8_000, 'both heartbeats')
-      await waitFor(
-        () => {
-          if (!existsSync(registryDir)) return false
-          const files = readdirSync(registryDir).filter((name) => name.endsWith('.json'))
-          if (files.length < 2) return false
-          return files.every((name) => {
-            try {
-              const rec = JSON.parse(
-                readFileSync(path.join(registryDir, name), 'utf8'),
-              ) as OwnedProcessRecord
-              return Boolean(rec.ownerStartedAt && rec.entries[0]?.startedAt)
-            } catch {
-              return false
-            }
-          })
-        },
-        8_000,
-        'both session records',
-      )
+      const dead = startFakeServer(root, 'dead-beat')
+      const live = startFakeServer(root, 'live-beat')
+      await waitFor(() => existsSync(dead.beatFile) && existsSync(live.beatFile), 'both heartbeats')
+      await waitForStartTimes(dead.registryDir, 2)
 
       try {
-        deadServer.kill('SIGKILL')
-        await once(deadServer, 'exit')
-
-        const result = await reapOrphanedProcesses(dataDir)
+        await dead.crash()
+        const result = await reapOrphanedProcesses(dead.dataDir)
         expect(result.reaped).toHaveLength(1)
         expect(result.skipped.some((item) => item.reason === 'owner-alive')).toBe(true)
 
-        await waitUntilStill(deadBeat)
+        await waitUntilStill(dead.beatFile)
         // Live session's detached agent must still be actively running.
-        const before = readFileSync(liveBeat, 'utf8')
+        const before = readFileSync(live.beatFile, 'utf8')
         await sleep(150)
-        expect(readFileSync(liveBeat, 'utf8')).not.toBe(before)
+        expect(readFileSync(live.beatFile, 'utf8')).not.toBe(before)
       } finally {
-        liveServer.kill('SIGKILL')
-        await once(liveServer, 'exit').catch(() => undefined)
-        await reapOrphanedProcesses(dataDir)
+        await live.crash().catch(() => undefined)
+        await reapOrphanedProcesses(live.dataDir)
       }
-    },
-  )
+    })
 
-  it.skipIf(process.platform === 'win32')(
-    'clears its own registry file when an owned child exits cleanly',
-    async () => {
+    it('clears its own registry file when an owned child exits cleanly', async () => {
       const dataDir = tempDir('harness-s019-clean-')
       const stopTracking = enableOwnedProcessTracking(dataDir)
       const child = spawnOwned(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -280,15 +210,15 @@ describe('S019 orphan process tracking and reaping (real processes)', { timeout:
       })
       const registryDir = ownedProcessesDirectory(dataDir)
       try {
-        expect(readdirSync(registryDir).some((name) => name.endsWith('.json'))).toBe(true)
+        expect(registryFiles(registryDir).length > 0).toBe(true)
         await killTree(child)
-        expect(readdirSync(registryDir).filter((name) => name.endsWith('.json'))).toEqual([])
+        expect(registryFiles(registryDir)).toEqual([])
       } finally {
         stopTracking()
       }
-    },
-  )
-})
+    })
+  },
+)
 
 describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Windows)', () => {
   const NOW = Date.parse('Thu Dec 24 13:00:00 2026')
@@ -297,43 +227,70 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
   const CHILD_START = 'Thu Dec 24 12:50:00 2026'
   const CHILD_START_MS = Date.parse(CHILD_START)
 
-  it('never kills a reused PID whose OS start time differs from the recorded entry', async () => {
-    const dataDir = tempDir('harness-s019-reuse-')
-    const file = writeOwnerRecord(dataDir, {
+  const agent = {
+    pid: 5000,
+    pgid: 5000,
+    command: 'claude',
+    spawnedAtMs: CHILD_START_MS,
+    startedAt: CHILD_START,
+  }
+
+  function posixProcess(pid: number, comm: string, startedAt = CHILD_START): LiveProcessInfo {
+    return {
+      pid,
+      pgid: pid,
+      ppid: 1,
+      stat: 'S',
+      startedAt,
+      startedAtMs: Date.parse(startedAt),
+      comm,
+    }
+  }
+
+  async function reapFixture({
+    snapshot,
+    record,
+    platform = 'darwin',
+    selfPgid = platform === 'win32' ? undefined : 9999,
+  }: {
+    snapshot: LiveProcessInfo[]
+    record?: Partial<OwnedProcessRecord>
+    platform?: NodeJS.Platform
+    selfPgid?: number
+  }) {
+    const dataDir = tempDir('harness-s019-')
+    const owner: OwnedProcessRecord = {
       version: 1,
       ownerPid: 4000,
       ownerStartedAt: OWNER_START,
       ownerRecordedAt: CHILD_START_MS,
-      entries: [
-        {
-          pid: 5000,
-          pgid: 5000,
-          command: 'claude',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: CHILD_START,
-        },
-      ],
-    })
-    const snapshot: LiveProcessInfo[] = [
-      {
-        pid: 5000,
-        pgid: 5000,
-        ppid: 1,
-        stat: 'S',
-        startedAt: 'Thu Dec 24 12:59:10 2026',
-        startedAtMs: Date.parse('Thu Dec 24 12:59:10 2026'),
-        comm: 'other-app',
-      },
-    ]
+      entries: [agent],
+      ...record,
+    }
+    const dir = ownedProcessesDirectory(dataDir)
+    mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, `owner-${owner.ownerPid}-aabbccddeeff.json`)
+    writeFileSync(file, JSON.stringify(owner), 'utf8')
+
     const terminateGroup = vi.fn()
+    const terminatePid = vi.fn()
     const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'darwin',
+      platform,
       selfPid: 9999,
-      selfPgid: 9999,
+      selfPgid,
       now: NOW,
       bootTimeMs: BOOT,
       snapshot,
       terminateGroup,
+      terminatePid,
+    })
+    expect(platform === 'win32' ? terminateGroup : terminatePid).not.toHaveBeenCalled()
+    return { file, result, terminateGroup, terminatePid }
+  }
+
+  it('never kills a reused PID whose OS start time differs from the recorded entry', async () => {
+    const { file, result, terminateGroup } = await reapFixture({
+      snapshot: [posixProcess(5000, 'other-app', 'Thu Dec 24 12:59:10 2026')],
     })
     expect(terminateGroup).not.toHaveBeenCalled()
     expect(result.reaped).toEqual([])
@@ -342,51 +299,11 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
   })
 
   it('skips entries from a still-running owner session and keeps its registry file', async () => {
-    const dataDir = tempDir('harness-s019-live-owner-')
-    const file = writeOwnerRecord(dataDir, {
-      version: 1,
-      ownerPid: 4000,
-      ownerStartedAt: OWNER_START,
-      ownerRecordedAt: CHILD_START_MS,
-      entries: [
-        {
-          pid: 5000,
-          pgid: 5000,
-          command: 'claude',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: CHILD_START,
-        },
+    const { file, result, terminateGroup } = await reapFixture({
+      snapshot: [
+        posixProcess(4000, 'node', OWNER_START),
+        { ...posixProcess(5000, 'claude'), ppid: 4000 },
       ],
-    })
-    const snapshot: LiveProcessInfo[] = [
-      {
-        pid: 4000,
-        pgid: 4000,
-        ppid: 1,
-        stat: 'S',
-        startedAt: OWNER_START,
-        startedAtMs: Date.parse(OWNER_START),
-        comm: 'node',
-      },
-      {
-        pid: 5000,
-        pgid: 5000,
-        ppid: 4000,
-        stat: 'S',
-        startedAt: CHILD_START,
-        startedAtMs: CHILD_START_MS,
-        comm: 'claude',
-      },
-    ]
-    const terminateGroup = vi.fn()
-    const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'darwin',
-      selfPid: 9999,
-      selfPgid: 9999,
-      now: NOW,
-      bootTimeMs: BOOT,
-      snapshot,
-      terminateGroup,
     })
     expect(terminateGroup).not.toHaveBeenCalled()
     expect(result.skipped).toEqual([{ pid: 5000, pgid: 5000, reason: 'owner-alive' }])
@@ -394,51 +311,11 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
   })
 
   it('still reaps dead owner orphans when the dead owner PID itself was reused', async () => {
-    const dataDir = tempDir('harness-s019-owner-reused-')
-    writeOwnerRecord(dataDir, {
-      version: 1,
-      ownerPid: 4000,
-      ownerStartedAt: OWNER_START,
-      ownerRecordedAt: CHILD_START_MS,
-      entries: [
-        {
-          pid: 5000,
-          pgid: 5000,
-          command: 'claude',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: CHILD_START,
-        },
+    const { result, terminateGroup } = await reapFixture({
+      snapshot: [
+        posixProcess(4000, 'unrelated-process', 'Thu Dec 24 12:59:55 2026'),
+        posixProcess(5000, 'claude'),
       ],
-    })
-    const snapshot: LiveProcessInfo[] = [
-      {
-        pid: 4000,
-        pgid: 4000,
-        ppid: 1,
-        stat: 'S',
-        startedAt: 'Thu Dec 24 12:59:55 2026',
-        startedAtMs: Date.parse('Thu Dec 24 12:59:55 2026'),
-        comm: 'unrelated-process',
-      },
-      {
-        pid: 5000,
-        pgid: 5000,
-        ppid: 1,
-        stat: 'S',
-        startedAt: CHILD_START,
-        startedAtMs: CHILD_START_MS,
-        comm: 'claude',
-      },
-    ]
-    const terminateGroup = vi.fn()
-    const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'darwin',
-      selfPid: 9999,
-      selfPgid: 9999,
-      now: NOW,
-      bootTimeMs: BOOT,
-      snapshot,
-      terminateGroup,
     })
     expect(terminateGroup).toHaveBeenCalledTimes(1)
     expect(terminateGroup).toHaveBeenCalledWith(5000)
@@ -446,43 +323,15 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
   })
 
   it('discards pre-boot stale records without signalling any process', async () => {
-    const dataDir = tempDir('harness-s019-preboot-')
-    const preBoot = Date.parse('Wed Dec 23 12:00:00 2026')
-    const file = writeOwnerRecord(dataDir, {
-      version: 1,
-      ownerPid: 4000,
-      ownerStartedAt: 'Wed Dec 23 12:00:00 2026',
-      ownerRecordedAt: preBoot,
-      entries: [
-        {
-          pid: 5000,
-          pgid: 5000,
-          command: 'claude',
-          spawnedAtMs: preBoot,
-          startedAt: 'Wed Dec 23 12:00:00 2026',
-        },
-      ],
-    })
-    const snapshot: LiveProcessInfo[] = [
-      {
-        pid: 5000,
-        pgid: 5000,
-        ppid: 1,
-        stat: 'S',
-        startedAt: 'Wed Dec 23 12:00:00 2026',
-        startedAtMs: preBoot,
-        comm: 'claude',
+    const startedAt = 'Wed Dec 23 12:00:00 2026'
+    const preBoot = Date.parse(startedAt)
+    const { file, result, terminateGroup } = await reapFixture({
+      record: {
+        ownerStartedAt: startedAt,
+        ownerRecordedAt: preBoot,
+        entries: [{ ...agent, spawnedAtMs: preBoot, startedAt }],
       },
-    ]
-    const terminateGroup = vi.fn()
-    const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'darwin',
-      selfPid: 9999,
-      selfPgid: 9999,
-      now: NOW,
-      bootTimeMs: BOOT,
-      snapshot,
-      terminateGroup,
+      snapshot: [posixProcess(5000, 'claude', startedAt)],
     })
     expect(terminateGroup).not.toHaveBeenCalled()
     expect(result.skipped).toEqual([{ pid: 5000, pgid: 5000, reason: 'pre-boot' }])
@@ -490,26 +339,18 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
   })
 
   it('ignores a damaged record pointing at a reserved or unrelated group', async () => {
-    const dataDir = tempDir('harness-invalid-owner-')
-    writeOwnerRecord(dataDir, {
-      version: 1,
-      ownerPid: 4000,
-      ownerRecordedAt: CHILD_START_MS,
-      entries: [1, 3333].map((pgid) => ({
-        pid: 5000,
-        pgid,
-        command: 'test',
-        spawnedAtMs: CHILD_START_MS,
-      })),
-    })
-    const terminateGroup = vi.fn()
-    const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'darwin',
-      selfPid: 9999,
-      selfPgid: 9999,
-      now: NOW,
-      bootTimeMs: BOOT,
-      snapshot: [1, 3333].map((pgid) => ({
+    const groups = [1, 3333]
+    const { result, terminateGroup } = await reapFixture({
+      record: {
+        ownerStartedAt: undefined,
+        entries: groups.map((pgid) => ({
+          pid: 5000,
+          pgid,
+          command: 'test',
+          spawnedAtMs: CHILD_START_MS,
+        })),
+      },
+      snapshot: groups.map((pgid) => ({
         pid: pgid,
         pgid,
         ppid: 1,
@@ -517,65 +358,24 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
         startedAtMs: CHILD_START_MS,
         comm: 'test',
       })),
-      terminateGroup,
     })
     expect(result.reaped).toEqual([])
     expect(terminateGroup).not.toHaveBeenCalled()
   })
 
   it('never signals its own process or process group', async () => {
-    const dataDir = tempDir('harness-s019-self-')
-    writeOwnerRecord(dataDir, {
-      version: 1,
-      ownerPid: 4000,
-      ownerStartedAt: OWNER_START,
-      ownerRecordedAt: CHILD_START_MS,
-      entries: [
-        {
-          pid: 9999,
-          pgid: 9999,
-          command: 'node',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: CHILD_START,
-        },
-        {
-          pid: 8888,
-          pgid: 9990,
-          command: 'node',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: CHILD_START,
-        },
-      ],
-    })
-    const snapshot: LiveProcessInfo[] = [
-      {
-        pid: 9999,
-        pgid: 9990,
-        ppid: 1,
-        stat: 'S',
-        startedAt: CHILD_START,
-        startedAtMs: CHILD_START_MS,
-        comm: 'node',
-      },
-      {
-        pid: 8888,
-        pgid: 9990,
-        ppid: 1,
-        stat: 'S',
-        startedAt: CHILD_START,
-        startedAtMs: CHILD_START_MS,
-        comm: 'node',
-      },
-    ]
-    const terminateGroup = vi.fn()
-    const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'darwin',
-      selfPid: 9999,
+    const { result, terminateGroup } = await reapFixture({
       selfPgid: 9990,
-      now: NOW,
-      bootTimeMs: BOOT,
-      snapshot,
-      terminateGroup,
+      record: {
+        entries: [
+          { ...agent, pid: 9999, pgid: 9999, command: 'node' },
+          { ...agent, pid: 8888, pgid: 9990, command: 'node' },
+        ],
+      },
+      snapshot: [
+        { ...posixProcess(9999, 'node'), pgid: 9990 },
+        { ...posixProcess(8888, 'node'), pgid: 9990 },
+      ],
     })
     expect(terminateGroup).not.toHaveBeenCalled()
     expect(result.skipped).toEqual([
@@ -585,69 +385,17 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
   })
 
   it('reaps leaderless POSIX group descendants while refusing foreign-parent groups', async () => {
-    const dataDir = tempDir('harness-s019-leaderless-')
-    writeOwnerRecord(dataDir, {
-      version: 1,
-      ownerPid: 4000,
-      ownerStartedAt: OWNER_START,
-      ownerRecordedAt: CHILD_START_MS,
-      entries: [
-        {
-          pid: 5100,
-          pgid: 5100,
-          command: 'claude',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: CHILD_START,
-        },
-        {
-          pid: 5200,
-          pgid: 5200,
-          command: 'claude',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: CHILD_START,
-        },
+    const { result, terminateGroup } = await reapFixture({
+      record: {
+        entries: [5100, 5200].map((pid) => ({ ...agent, pid, pgid: pid })),
+      },
+      snapshot: [
+        // Valid orphaned bash descendant whose leader (5100) exited.
+        { ...posixProcess(5105, 'sleep', 'Thu Dec 24 12:50:10 2026'), pgid: 5100 },
+        // Foreign group: parent 7777 started later outside group 5200.
+        posixProcess(7777, 'other-daemon', 'Thu Dec 24 12:55:00 2026'),
+        { ...posixProcess(5205, 'worker', 'Thu Dec 24 12:55:02 2026'), pgid: 5200, ppid: 7777 },
       ],
-    })
-    const snapshot: LiveProcessInfo[] = [
-      // Valid orphaned bash descendant whose leader (5100) exited.
-      {
-        pid: 5105,
-        pgid: 5100,
-        ppid: 1,
-        stat: 'S',
-        startedAt: 'Thu Dec 24 12:50:10 2026',
-        startedAtMs: Date.parse('Thu Dec 24 12:50:10 2026'),
-        comm: 'sleep',
-      },
-      // Foreign group: parent 7777 started later outside group 5200.
-      {
-        pid: 7777,
-        pgid: 7777,
-        ppid: 1,
-        stat: 'S',
-        startedAt: 'Thu Dec 24 12:55:00 2026',
-        startedAtMs: Date.parse('Thu Dec 24 12:55:00 2026'),
-        comm: 'other-daemon',
-      },
-      {
-        pid: 5205,
-        pgid: 5200,
-        ppid: 7777,
-        stat: 'S',
-        startedAt: 'Thu Dec 24 12:55:02 2026',
-        startedAtMs: Date.parse('Thu Dec 24 12:55:02 2026'),
-        comm: 'worker',
-      },
-    ]
-    const terminateGroup = vi.fn()
-    const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'darwin',
-      selfPid: 9999,
-      selfPgid: 9999,
-      now: NOW,
-      bootTimeMs: BOOT,
-      snapshot,
-      terminateGroup,
     })
     expect(terminateGroup).toHaveBeenCalledTimes(1)
     expect(terminateGroup).toHaveBeenCalledWith(5100)
@@ -656,67 +404,47 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
   })
 
   it('handles Windows live match, PID reuse, and orphaned grandchild behind a dead cmd shim', async () => {
-    const dataDir = tempDir('harness-s019-win-')
-    writeOwnerRecord(dataDir, {
-      version: 1,
-      ownerPid: 4000,
-      ownerStartedAt: String(Date.parse(OWNER_START)),
-      ownerRecordedAt: CHILD_START_MS,
-      entries: [
-        // Exact live match.
+    const windowsAgent = {
+      command: 'claude.exe',
+      spawnedAtMs: CHILD_START_MS,
+      startedAt: String(CHILD_START_MS),
+    }
+    const { result, terminatePid } = await reapFixture({
+      platform: 'win32',
+      record: {
+        ownerStartedAt: String(Date.parse(OWNER_START)),
+        entries: [
+          // Exact live match.
+          { ...windowsAgent, pid: 6001 },
+          // PID reused by another process.
+          { ...windowsAgent, pid: 6002 },
+          // Dead cmd.exe shim whose grandchild node.exe survived with ppid === 6003.
+          { ...windowsAgent, pid: 6003, command: 'cmd.exe' },
+        ],
+      },
+      snapshot: [
         {
           pid: 6001,
-          command: 'claude.exe',
-          spawnedAtMs: CHILD_START_MS,
+          ppid: 4000,
           startedAt: String(CHILD_START_MS),
+          startedAtMs: CHILD_START_MS,
+          comm: 'claude.exe',
         },
-        // PID reused by another process.
         {
           pid: 6002,
-          command: 'claude.exe',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: String(CHILD_START_MS),
+          ppid: 1000,
+          startedAt: String(CHILD_START_MS + 60_000),
+          startedAtMs: CHILD_START_MS + 60_000,
+          comm: 'notepad.exe',
         },
-        // Dead cmd.exe shim whose grandchild node.exe survived with ppid === 6003.
         {
-          pid: 6003,
-          command: 'cmd.exe',
-          spawnedAtMs: CHILD_START_MS,
-          startedAt: String(CHILD_START_MS),
+          pid: 6010,
+          ppid: 6003,
+          startedAt: String(CHILD_START_MS + 500),
+          startedAtMs: CHILD_START_MS + 500,
+          comm: 'node.exe',
         },
       ],
-    })
-    const snapshot: LiveProcessInfo[] = [
-      {
-        pid: 6001,
-        ppid: 4000,
-        startedAt: String(CHILD_START_MS),
-        startedAtMs: CHILD_START_MS,
-        comm: 'claude.exe',
-      },
-      {
-        pid: 6002,
-        ppid: 1000,
-        startedAt: String(CHILD_START_MS + 60_000),
-        startedAtMs: CHILD_START_MS + 60_000,
-        comm: 'notepad.exe',
-      },
-      {
-        pid: 6010,
-        ppid: 6003,
-        startedAt: String(CHILD_START_MS + 500),
-        startedAtMs: CHILD_START_MS + 500,
-        comm: 'node.exe',
-      },
-    ]
-    const terminatePid = vi.fn()
-    const result = await reapOrphanedProcesses(dataDir, {
-      platform: 'win32',
-      selfPid: 9999,
-      now: NOW,
-      bootTimeMs: BOOT,
-      snapshot,
-      terminatePid,
     })
     expect(terminatePid).toHaveBeenCalledWith(6001)
     expect(terminatePid).toHaveBeenCalledWith(6010)

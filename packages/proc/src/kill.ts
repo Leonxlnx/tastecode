@@ -595,19 +595,16 @@ export function disableOwnedProcessTracking(target?: ActiveTracker): void {
   const tracker = activeTracker
   if (!tracker || (target && tracker !== target)) return
   tracker.disposed = true
-  if (tracker.startTimeTimer) clearTimeout(tracker.startTimeTimer)
-  tracker.startTimeTimer = undefined
+  removeActiveTrackerFile()
   tracker.pendingStartTime.clear()
   tracker.entries.clear()
-  unlinkQuietly(tracker.file)
-  unlinkQuietly(`${tracker.file}.tmp`)
   activeTracker = undefined
 }
 
 function removeActiveTrackerFile(): void {
   const tracker = activeTracker
   if (!tracker) return
-  if (tracker.startTimeTimer) clearTimeout(tracker.startTimeTimer)
+  clearTimeout(tracker.startTimeTimer)
   tracker.startTimeTimer = undefined
   unlinkQuietly(tracker.file)
   unlinkQuietly(`${tracker.file}.tmp`)
@@ -639,20 +636,16 @@ function untrackOwnedChild(child: KillableProcess): void {
   const tracker = activeTracker
   if (!tracker || tracker.disposed) return
   tracker.pendingStartTime.delete(child)
-  if (!tracker.entries.delete(child)) return
-  if (tracker.entries.size === 0) {
-    unlinkQuietly(tracker.file)
-    return
-  }
-  flushTracker(tracker)
+  if (tracker.entries.delete(child)) flushTracker(tracker)
 }
 
 function flushTracker(tracker: ActiveTracker): void {
   if (tracker.disposed) return
+  if (tracker.entries.size === 0) return unlinkQuietly(tracker.file)
   const record: OwnedProcessRecord = {
     version: 1,
     ownerPid: process.pid,
-    ...(tracker.ownerStartedAt !== undefined ? { ownerStartedAt: tracker.ownerStartedAt } : {}),
+    ownerStartedAt: tracker.ownerStartedAt,
     ownerRecordedAt: Date.now(),
     entries: [...tracker.entries.values()],
   }
@@ -671,9 +664,7 @@ async function populateTrackedStartTimes(tracker: ActiveTracker): Promise<void> 
   if (tracker.disposed || tracker.pendingStartTime.size === 0) return
   const batch = [...tracker.pendingStartTime]
   tracker.pendingStartTime.clear()
-  const pids = batch
-    .map((child) => tracker.entries.get(child)?.pid)
-    .filter((pid): pid is number => typeof pid === 'number' && pid > 0)
+  const pids = batch.map((child) => tracker.entries.get(child)?.pid).filter(isPid)
   if (pids.length === 0) return
   const times = await readProcessStartTimesAsync(pids)
   if (tracker.disposed || times.size === 0) return
@@ -687,7 +678,7 @@ async function populateTrackedStartTimes(tracker: ActiveTracker): Promise<void> 
       changed = true
     }
   }
-  if (changed && tracker.entries.size > 0) flushTracker(tracker)
+  if (changed) flushTracker(tracker)
 }
 
 function unlinkQuietly(file: string): void {
@@ -702,8 +693,8 @@ function normalizeStartTime(value: string): string {
   return value.replace(/\s+/g, ' ').trim()
 }
 
-function posixPsEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, LC_ALL: 'C', LANG: 'C' }
+function isPid(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
 function parsePosixStartTimes(stdout: string): Map<number, string> {
@@ -713,7 +704,7 @@ function parsePosixStartTimes(stdout: string): Map<number, string> {
       /^\s*(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s*$/.exec(line)
     if (!match) continue
     const pid = Number(match[1])
-    if (Number.isSafeInteger(pid) && pid > 0) result.set(pid, normalizeStartTime(match[2]!))
+    if (isPid(pid)) result.set(pid, normalizeStartTime(match[2]!))
   }
   return result
 }
@@ -798,122 +789,82 @@ function parseWindowsStartTimes(stdout: string): Map<number, string> {
     if (parts.length !== 2) continue
     const pid = Number(parts[0])
     const ms = Number(parts[1])
-    if (Number.isSafeInteger(pid) && pid > 0 && Number.isFinite(ms)) {
-      result.set(pid, String(ms))
-    }
+    if (isPid(pid) && Number.isFinite(ms)) result.set(pid, String(ms))
   }
   return result
 }
 
-function readProcessStartTimesAsync(pids: readonly number[]): Promise<Map<number, string>> {
-  const valid = [...new Set(pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0))]
-  if (valid.length === 0) return Promise.resolve(new Map())
-  if (process.platform === 'win32') {
-    return new Promise((resolve) => {
-      execFile(
-        systemProgram('powershell'),
-        ['-NoProfile', '-NonInteractive', '-Command', windowsStartTimeScript(valid)],
-        { encoding: 'utf8', timeout: 2_000, maxBuffer: 1024 * 1024, windowsHide: true },
-        (error, stdout) => resolve(error ? new Map() : parseWindowsStartTimes(stdout)),
-      )
-    })
+/** A filtered query only needs start times. A full snapshot also identifies the tree. */
+function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
+  const options = {
+    encoding: 'utf8' as const,
+    maxBuffer: (pids ? 1 : 8) * 1024 * 1024,
   }
+  if (platform === 'win32') {
+    const script = pids ? windowsStartTimeScript(pids) : WINDOWS_SNAPSHOT_SCRIPT
+    return {
+      program: 'powershell',
+      args: ['-NoProfile', '-NonInteractive', '-Command', script],
+      options: { ...options, timeout: pids ? 2_000 : 5_000 },
+      parseSnapshot: parseWindowsProcessSnapshot,
+      parseStartTimes: parseWindowsStartTimes,
+    }
+  }
+  const selection = pids ? ['-p', pids.join(',')] : ['-A']
+  const columns = pids ? ['pid', 'lstart'] : ['pid', 'pgid', 'ppid', 'stat', 'lstart', 'comm']
+  return {
+    program: 'ps',
+    args: [...selection, ...columns.flatMap((column) => ['-o', `${column}=`])],
+    options: {
+      ...options,
+      timeout: pids ? 1_000 : 2_000,
+      env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+    },
+    parseSnapshot: parsePosixProcessSnapshot,
+    parseStartTimes: parsePosixStartTimes,
+  }
+}
+
+function runProcessQuery({
+  program,
+  args,
+  options,
+}: ReturnType<typeof processQuery>): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(
-      systemProgram('ps'),
-      ['-p', valid.join(','), '-o', 'pid=', '-o', 'lstart='],
-      {
-        encoding: 'utf8',
-        timeout: 1_000,
-        maxBuffer: 1024 * 1024,
-        env: posixPsEnv(),
-        windowsHide: true,
-      },
-      (error, stdout) => resolve(error ? new Map() : parsePosixStartTimes(stdout)),
+    execFile(systemProgram(program), args, { ...options, windowsHide: true }, (error, stdout) =>
+      resolve(error ? undefined : stdout),
     )
   })
 }
 
-function readProcessSnapshotAsync(
+async function readProcessStartTimesAsync(pids: readonly number[]): Promise<Map<number, string>> {
+  const valid = [...new Set(pids.filter(isPid))]
+  if (valid.length === 0) return new Map()
+  const query = processQuery(process.platform, valid)
+  const output = await runProcessQuery(query)
+  return output === undefined ? new Map() : query.parseStartTimes(output)
+}
+
+async function readProcessSnapshotAsync(
   platform: NodeJS.Platform,
 ): Promise<LiveProcessInfo[] | undefined> {
-  if (platform === 'win32') {
-    return new Promise((resolve) => {
-      execFile(
-        systemProgram('powershell'),
-        ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SNAPSHOT_SCRIPT],
-        { encoding: 'utf8', timeout: 5_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-        (error, stdout) => resolve(error ? undefined : parseWindowsProcessSnapshot(stdout)),
-      )
-    })
-  }
-  return new Promise((resolve) => {
-    execFile(
-      systemProgram('ps'),
-      [
-        '-A',
-        '-o',
-        'pid=',
-        '-o',
-        'pgid=',
-        '-o',
-        'ppid=',
-        '-o',
-        'stat=',
-        '-o',
-        'lstart=',
-        '-o',
-        'comm=',
-      ],
-      {
-        encoding: 'utf8',
-        timeout: 2_000,
-        maxBuffer: 8 * 1024 * 1024,
-        env: posixPsEnv(),
-        windowsHide: true,
-      },
-      (error, stdout) => resolve(error ? undefined : parsePosixProcessSnapshot(stdout)),
-    )
-  })
+  const query = processQuery(platform)
+  const output = await runProcessQuery(query)
+  return output === undefined ? undefined : query.parseSnapshot(output)
 }
 
 function readProcessSnapshotSync(platform: NodeJS.Platform): LiveProcessInfo[] | undefined {
-  if (platform === 'win32') {
-    const result = spawnSync(
-      systemProgram('powershell'),
-      ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SNAPSHOT_SCRIPT],
-      { encoding: 'utf8', timeout: 5_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-    )
-    return result.error || result.status !== 0
-      ? undefined
-      : parseWindowsProcessSnapshot(result.stdout)
-  }
-  const result = spawnSync(
-    systemProgram('ps'),
-    [
-      '-A',
-      '-o',
-      'pid=',
-      '-o',
-      'pgid=',
-      '-o',
-      'ppid=',
-      '-o',
-      'stat=',
-      '-o',
-      'lstart=',
-      '-o',
-      'comm=',
-    ],
-    {
-      encoding: 'utf8',
-      timeout: 2_000,
-      maxBuffer: 8 * 1024 * 1024,
-      env: posixPsEnv(),
-      windowsHide: true,
-    },
-  )
-  return result.error || result.status !== 0 ? undefined : parsePosixProcessSnapshot(result.stdout)
+  const { program, args, options, parseSnapshot } = processQuery(platform)
+  const result = spawnSync(systemProgram(program), args, { ...options, windowsHide: true })
+  return result.error || result.status !== 0 ? undefined : parseSnapshot(result.stdout)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
 }
 
 function parseOwnedProcessRecord(raw: string): OwnedProcessRecord | undefined {
@@ -923,55 +874,30 @@ function parseOwnedProcessRecord(raw: string): OwnedProcessRecord | undefined {
   } catch {
     return undefined
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
-  const record = parsed as Record<string, unknown>
-  if (
-    record['version'] !== 1 ||
-    typeof record['ownerPid'] !== 'number' ||
-    !Number.isSafeInteger(record['ownerPid']) ||
-    record['ownerPid'] <= 0 ||
-    typeof record['ownerRecordedAt'] !== 'number' ||
-    !Number.isFinite(record['ownerRecordedAt']) ||
-    !Array.isArray(record['entries'])
-  ) {
+  if (!isRecord(parsed)) return undefined
+  const { version, ownerPid, ownerRecordedAt, ownerStartedAt, entries: items } = parsed
+  if (version !== 1 || !isPid(ownerPid) || !isTimestamp(ownerRecordedAt) || !Array.isArray(items)) {
     return undefined
   }
   const entries: TrackedProcessEntry[] = []
-  for (const item of record['entries']) {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
-    const entry = item as Record<string, unknown>
-    if (
-      typeof entry['pid'] !== 'number' ||
-      !Number.isSafeInteger(entry['pid']) ||
-      entry['pid'] <= 0 ||
-      typeof entry['command'] !== 'string' ||
-      typeof entry['spawnedAtMs'] !== 'number' ||
-      !Number.isFinite(entry['spawnedAtMs'])
-    ) {
-      continue
-    }
-    const pgid =
-      typeof entry['pgid'] === 'number' && Number.isSafeInteger(entry['pgid']) && entry['pgid'] > 0
-        ? entry['pgid']
-        : undefined
+  for (const item of items) {
+    if (!isRecord(item)) continue
+    const { pid, pgid, command, spawnedAtMs, startedAt, keepGroupAfterExit } = item
+    if (!isPid(pid) || typeof command !== 'string' || !isTimestamp(spawnedAtMs)) continue
     entries.push({
-      pid: entry['pid'],
-      ...(pgid !== undefined ? { pgid } : {}),
-      command: entry['command'],
-      spawnedAtMs: entry['spawnedAtMs'],
-      ...(typeof entry['startedAt'] === 'string' && entry['startedAt']
-        ? { startedAt: entry['startedAt'] }
-        : {}),
-      ...(entry['keepGroupAfterExit'] === true ? { keepGroupAfterExit: true } : {}),
+      pid,
+      ...(isPid(pgid) ? { pgid } : {}),
+      command,
+      spawnedAtMs,
+      ...(typeof startedAt === 'string' && startedAt ? { startedAt } : {}),
+      ...(keepGroupAfterExit === true ? { keepGroupAfterExit } : {}),
     })
   }
   return {
-    version: 1,
-    ownerPid: record['ownerPid'],
-    ...(typeof record['ownerStartedAt'] === 'string' && record['ownerStartedAt']
-      ? { ownerStartedAt: record['ownerStartedAt'] }
-      : {}),
-    ownerRecordedAt: record['ownerRecordedAt'],
+    version,
+    ownerPid,
+    ...(typeof ownerStartedAt === 'string' && ownerStartedAt ? { ownerStartedAt } : {}),
+    ownerRecordedAt,
     entries,
   }
 }
@@ -1024,14 +950,11 @@ function loadCandidateRecordFiles(
   return candidates
 }
 
-type PlannedTermination =
-  | { kind: 'group'; pgid: number; entry: TrackedProcessEntry }
-  | { kind: 'pid'; pid: number; entry: TrackedProcessEntry }
-
-type OrphanReapPlan = {
-  terminations: PlannedTermination[]
-  skipped: ReapOrphansResult['skipped']
-  removableFiles: string[]
+function prepareReap(dataDir: string, options: ReapOrphansOptions) {
+  const platform = options.platform ?? process.platform
+  const selfPid = options.selfPid ?? process.pid
+  const candidates = loadCandidateRecordFiles(dataDir, selfPid, options.ownerPid)
+  return { platform, selfPid, candidates, options }
 }
 
 function isZombieProcess(proc: LiveProcessInfo): boolean {
@@ -1049,165 +972,127 @@ function windowsCommandMatches(liveComm: string, recordedCommand: string): boole
   return Boolean(live && recorded && live === recorded)
 }
 
+function ownerIsAlive(
+  record: OwnedProcessRecord,
+  owner: LiveProcessInfo | undefined,
+  options: ReapOrphansOptions,
+): boolean {
+  if (!owner || isZombieProcess(owner)) return false
+  if (record.ownerStartedAt !== undefined) return owner.startedAt === record.ownerStartedAt
+  // Without an exact start time, require both a witnessed exit and evidence of PID reuse.
+  return !(
+    options.ownerConfirmedDead === true &&
+    options.ownerPid === record.ownerPid &&
+    owner.startedAtMs >= record.ownerRecordedAt - START_TIME_TOLERANCE_MS
+  )
+}
+
+function identityMismatch(
+  entry: TrackedProcessEntry,
+  live: LiveProcessInfo,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (entry.startedAt !== undefined) {
+    return live.startedAt === entry.startedAt ? undefined : 'pid-reused'
+  }
+  if (
+    Math.abs(live.startedAtMs - entry.spawnedAtMs) > START_TIME_TOLERANCE_MS ||
+    (platform === 'win32' && !windowsCommandMatches(live.comm, entry.command))
+  ) {
+    return 'start-time-mismatch'
+  }
+}
+
+type ReapTarget = ReapOrphansResult['reaped'][number]
+
 function planOrphanReap(
-  candidates: readonly CandidateRecordFile[],
+  { platform, selfPid, candidates, options }: ReturnType<typeof prepareReap>,
   snapshot: readonly LiveProcessInfo[],
-  options: {
-    platform: NodeJS.Platform
-    selfPid: number
-    selfPgid: number | undefined
-    now: number
-    bootTimeMs: number
-    ownerPidFilter: number | undefined
-    ownerConfirmedDead: boolean
-  },
-): OrphanReapPlan {
+) {
+  const now = options.now ?? Date.now()
+  const bootTimeMs = options.bootTimeMs ?? now - os.uptime() * 1_000
+  const bootCutoff = bootTimeMs - BOOT_TOLERANCE_MS
   const byPid = new Map<number, LiveProcessInfo>()
   for (const proc of snapshot) byPid.set(proc.pid, proc)
-  const selfPgid = options.selfPgid ?? byPid.get(options.selfPid)?.pgid
-  const terminations: PlannedTermination[] = []
+  const selfPgid = options.selfPgid ?? byPid.get(selfPid)?.pgid
+  const targets = new Map<number, ReapTarget>()
   const skipped: ReapOrphansResult['skipped'] = []
   const removableFiles: string[] = []
-  const plannedGroups = new Set<number>()
-  const plannedPids = new Set<number>()
+
+  function schedule(target: ReapTarget) {
+    if (!targets.has(target.pid)) targets.set(target.pid, target)
+  }
+
+  function groupSkipReason(entry: TrackedProcessEntry, pgid: number, stale: boolean) {
+    if (pgid === selfPid || pgid === selfPgid) return 'self-group'
+    // Every detached child we spawn leads its own group. Never signal an
+    // arbitrary group from a damaged record, especially the reserved group 1.
+    if (pgid !== entry.pid) return 'foreign-group'
+    const members = snapshot.filter((proc) => proc.pgid === pgid && !isZombieProcess(proc))
+    if (members.length === 0) return 'gone'
+    const leader = members.find((proc) => proc.pid === entry.pid)
+    if (leader) return identityMismatch(entry, leader, platform)
+    if (stale) return 'stale-leaderless'
+
+    const earliest = entry.spawnedAtMs - START_TIME_TOLERANCE_MS
+    const memberPids = new Set(members.map((member) => member.pid))
+    const validDescendants = members.every((member) => {
+      if (member.pid === selfPid || member.startedAtMs < earliest) return false
+      if (member.ppid === 1 || member.ppid === entry.pid || memberPids.has(member.ppid)) return true
+      const parent = byPid.get(member.ppid)
+      return !parent || parent.startedAtMs < earliest
+    })
+    if (!validDescendants) return 'foreign-group'
+  }
 
   for (const { file, record } of candidates) {
-    if (
-      record.ownerRecordedAt < options.bootTimeMs - BOOT_TOLERANCE_MS &&
-      record.entries.every((entry) => entry.spawnedAtMs < options.bootTimeMs - BOOT_TOLERANCE_MS)
-    ) {
-      removableFiles.push(file)
-      for (const entry of record.entries) {
-        skipped.push({ pid: entry.pid, pgid: entry.pgid, reason: 'pre-boot' })
-      }
+    const preBoot =
+      record.ownerRecordedAt < bootCutoff &&
+      record.entries.every((entry) => entry.spawnedAtMs < bootCutoff)
+    const alive = !preBoot && ownerIsAlive(record, byPid.get(record.ownerPid), options)
+    if (!alive) removableFiles.push(file)
+    if (preBoot || alive) {
+      const reason = preBoot ? 'pre-boot' : 'owner-alive'
+      for (const { pid, pgid } of record.entries) skipped.push({ pid, pgid, reason })
       continue
     }
 
-    const owner = byPid.get(record.ownerPid)
-    if (owner && !isZombieProcess(owner)) {
-      if (record.ownerStartedAt !== undefined) {
-        if (owner.startedAt === record.ownerStartedAt) {
-          for (const entry of record.entries) {
-            skipped.push({ pid: entry.pid, pgid: entry.pgid, reason: 'owner-alive' })
-          }
-          continue
-        }
-      } else if (!(
-        options.ownerConfirmedDead &&
-        options.ownerPidFilter === record.ownerPid &&
-        owner.startedAtMs >= record.ownerRecordedAt - START_TIME_TOLERANCE_MS
-      )) {
-        for (const entry of record.entries) {
-          skipped.push({ pid: entry.pid, pgid: entry.pgid, reason: 'owner-alive' })
-        }
-        continue
-      }
-    }
-
-    removableFiles.push(file)
+    const stale = now - record.ownerRecordedAt > MAX_DESCENDANT_ONLY_AGE_MS
     for (const entry of record.entries) {
-      if (entry.pid <= 1 || entry.pid > 0x7fffffff || entry.pid === options.selfPid) {
-        skipped.push({ pid: entry.pid, pgid: entry.pgid, reason: 'self' })
+      const { pid, command } = entry
+      if (pid <= 1 || pid > 0x7fffffff || pid === selfPid) {
+        skipped.push({ pid, pgid: entry.pgid, reason: 'self' })
         continue
       }
-      if (options.platform !== 'win32') {
-        const pgid = entry.pgid ?? entry.pid
-        if (pgid === options.selfPid || (selfPgid !== undefined && pgid === selfPgid)) {
-          skipped.push({ pid: entry.pid, pgid, reason: 'self-group' })
-          continue
-        }
-        // Every detached child we spawn leads its own group. Never signal an
-        // arbitrary group from a damaged record, especially the reserved group 1.
-        if (pgid !== entry.pid) {
-          skipped.push({ pid: entry.pid, pgid, reason: 'foreign-group' })
-          continue
-        }
-        const members = snapshot.filter((proc) => proc.pgid === pgid && !isZombieProcess(proc))
-        if (members.length === 0) {
-          skipped.push({ pid: entry.pid, pgid, reason: 'gone' })
-          continue
-        }
-        const leader = members.find((proc) => proc.pid === entry.pid)
-        if (leader) {
-          if (entry.startedAt !== undefined) {
-            if (leader.startedAt !== entry.startedAt) {
-              skipped.push({ pid: entry.pid, pgid, reason: 'pid-reused' })
-              continue
-            }
-          } else if (Math.abs(leader.startedAtMs - entry.spawnedAtMs) > START_TIME_TOLERANCE_MS) {
-            skipped.push({ pid: entry.pid, pgid, reason: 'start-time-mismatch' })
-            continue
-          }
-        } else {
-          if (options.now - record.ownerRecordedAt > MAX_DESCENDANT_ONLY_AGE_MS) {
-            skipped.push({ pid: entry.pid, pgid, reason: 'stale-leaderless' })
-            continue
-          }
-          const memberPids = new Set(members.map((member) => member.pid))
-          const validDescendants = members.every((member) => {
-            if (member.pid === options.selfPid) return false
-            if (member.startedAtMs < entry.spawnedAtMs - START_TIME_TOLERANCE_MS) return false
-            if (member.ppid === 1 || member.ppid === entry.pid || memberPids.has(member.ppid)) {
-              return true
-            }
-            const parent = byPid.get(member.ppid)
-            return !parent || parent.startedAtMs < entry.spawnedAtMs - START_TIME_TOLERANCE_MS
-          })
-          if (!validDescendants) {
-            skipped.push({ pid: entry.pid, pgid, reason: 'foreign-group' })
-            continue
-          }
-        }
-        if (!plannedGroups.has(pgid)) {
-          plannedGroups.add(pgid)
-          terminations.push({ kind: 'group', pgid, entry })
-        }
+      if (platform !== 'win32') {
+        const pgid = entry.pgid ?? pid
+        const reason = groupSkipReason(entry, pgid, stale)
+        if (reason) skipped.push({ pid, pgid, reason })
+        else schedule({ pid, pgid, command })
+        continue
+      }
+
+      const live = byPid.get(pid)
+      if (live) {
+        const reason = identityMismatch(entry, live, platform)
+        if (reason) skipped.push({ pid, reason })
+        else schedule({ pid, command })
+      } else if (stale) {
+        skipped.push({ pid, reason: 'stale-leaderless' })
       } else {
-        const live = byPid.get(entry.pid)
-        if (live) {
-          if (entry.startedAt !== undefined) {
-            if (live.startedAt !== entry.startedAt) {
-              skipped.push({ pid: entry.pid, reason: 'pid-reused' })
-              continue
-            }
-          } else if (
-            Math.abs(live.startedAtMs - entry.spawnedAtMs) > START_TIME_TOLERANCE_MS ||
-            !windowsCommandMatches(live.comm, entry.command)
-          ) {
-            skipped.push({ pid: entry.pid, reason: 'start-time-mismatch' })
-            continue
-          }
-          if (!plannedPids.has(entry.pid)) {
-            plannedPids.add(entry.pid)
-            terminations.push({ kind: 'pid', pid: entry.pid, entry })
-          }
-        } else {
-          if (options.now - record.ownerRecordedAt > MAX_DESCENDANT_ONLY_AGE_MS) {
-            skipped.push({ pid: entry.pid, reason: 'stale-leaderless' })
-            continue
-          }
-          const orphans = snapshot.filter(
-            (proc) =>
-              proc.ppid === entry.pid &&
-              proc.pid !== options.selfPid &&
-              proc.startedAtMs >= entry.spawnedAtMs - START_TIME_TOLERANCE_MS,
-          )
-          if (orphans.length === 0) {
-            skipped.push({ pid: entry.pid, reason: 'gone' })
-            continue
-          }
-          for (const orphan of orphans) {
-            if (!plannedPids.has(orphan.pid)) {
-              plannedPids.add(orphan.pid)
-              terminations.push({ kind: 'pid', pid: orphan.pid, entry })
-            }
-          }
-        }
+        const orphans = snapshot.filter(
+          (proc) =>
+            proc.ppid === pid &&
+            proc.pid !== selfPid &&
+            proc.startedAtMs >= entry.spawnedAtMs - START_TIME_TOLERANCE_MS,
+        )
+        if (orphans.length === 0) skipped.push({ pid, reason: 'gone' })
+        for (const orphan of orphans) schedule({ pid: orphan.pid, command })
       }
     }
   }
 
-  return { terminations, skipped, removableFiles }
+  return { targets: [...targets.values()], skipped, removableFiles }
 }
 
 async function terminateOrphanGroupAsync(pgid: number): Promise<void> {
@@ -1221,16 +1106,11 @@ async function terminateOrphanGroupAsync(pgid: number): Promise<void> {
   }
 }
 
-function sleepSync(ms: number): void {
-  Atomics.wait(SYNC_SLEEP_ARRAY, 0, 0, ms)
-}
-
 function signalGroupSync(pgid: number, signal: NodeJS.Signals): boolean {
   try {
     process.kill(-pgid, signal)
     return true
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return false
+  } catch {
     return false
   }
 }
@@ -1244,7 +1124,7 @@ function waitForGroupExitSync(pgid: number, timeoutMs: number): boolean {
       // EPERM while the last member disappears: poll until deadline.
     }
     if (Date.now() >= deadline) return false
-    sleepSync(25)
+    Atomics.wait(SYNC_SLEEP_ARRAY, 0, 0, 25)
   }
 }
 
@@ -1253,6 +1133,21 @@ function terminateOrphanGroupSync(pgid: number): void {
     signalGroupSync(pgid, 'SIGKILL')
     waitForGroupExitSync(pgid, 1_000)
   }
+}
+
+function terminateTarget(
+  { pid, pgid }: ReapTarget,
+  options: ReapOrphansOptions,
+  mode: 'sync' | 'async',
+) {
+  if (pgid !== undefined) {
+    if (options.terminateGroup) return options.terminateGroup(pgid)
+    return mode === 'sync' ? terminateOrphanGroupSync(pgid) : terminateOrphanGroupAsync(pgid)
+  }
+  if (options.terminatePid) return options.terminatePid(pid)
+  return mode === 'sync'
+    ? runTaskkillBeforeExit(['/pid', String(pid), '/T', '/F'])
+    : stopWindowsTree(pid, () => undefined, false)
 }
 
 /**
@@ -1267,39 +1162,20 @@ export async function reapOrphanedProcesses(
   dataDir: string,
   options: ReapOrphansOptions = {},
 ): Promise<ReapOrphansResult> {
-  const platform = options.platform ?? process.platform
-  const selfPid = options.selfPid ?? process.pid
-  const candidates = loadCandidateRecordFiles(dataDir, selfPid, options.ownerPid)
-  if (candidates.length === 0) return { reaped: [], skipped: [] }
-  const snapshot = options.snapshot ?? (await readProcessSnapshotAsync(platform))
+  const request = prepareReap(dataDir, options)
+  if (!request.candidates.length) return { reaped: [], skipped: [] }
+  const snapshot = options.snapshot ?? (await readProcessSnapshotAsync(request.platform))
   if (!snapshot) return { reaped: [], skipped: [] }
-  const now = options.now ?? Date.now()
-  const bootTimeMs = options.bootTimeMs ?? now - os.uptime() * 1_000
-  const plan = planOrphanReap(candidates, snapshot, {
-    platform,
-    selfPid,
-    selfPgid: options.selfPgid,
-    now,
-    bootTimeMs,
-    ownerPidFilter: options.ownerPid,
-    ownerConfirmedDead: options.ownerConfirmedDead === true,
-  })
+  const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
   const reaped: ReapOrphansResult['reaped'] = []
   await Promise.all(
-    plan.terminations.map(async (target) => {
-      if (target.kind === 'group') {
-        if (options.terminateGroup) await options.terminateGroup(target.pgid)
-        else await terminateOrphanGroupAsync(target.pgid)
-        reaped.push({ pid: target.entry.pid, pgid: target.pgid, command: target.entry.command })
-      } else {
-        if (options.terminatePid) await options.terminatePid(target.pid)
-        else await stopWindowsTree(target.pid, () => undefined, false)
-        reaped.push({ pid: target.pid, command: target.entry.command })
-      }
+    targets.map(async (target) => {
+      await terminateTarget(target, options, 'async')
+      reaped.push(target)
     }),
   )
-  for (const file of plan.removableFiles) unlinkQuietly(file)
-  return { reaped, skipped: plan.skipped }
+  for (const file of removableFiles) unlinkQuietly(file)
+  return { reaped, skipped }
 }
 
 /**
@@ -1311,35 +1187,12 @@ export function reapOrphanedProcessesSync(
   dataDir: string,
   options: ReapOrphansOptions = {},
 ): ReapOrphansResult {
-  const platform = options.platform ?? process.platform
-  const selfPid = options.selfPid ?? process.pid
-  const candidates = loadCandidateRecordFiles(dataDir, selfPid, options.ownerPid)
-  if (candidates.length === 0) return { reaped: [], skipped: [] }
-  const snapshot = options.snapshot ?? readProcessSnapshotSync(platform)
+  const request = prepareReap(dataDir, options)
+  if (!request.candidates.length) return { reaped: [], skipped: [] }
+  const snapshot = options.snapshot ?? readProcessSnapshotSync(request.platform)
   if (!snapshot) return { reaped: [], skipped: [] }
-  const now = options.now ?? Date.now()
-  const bootTimeMs = options.bootTimeMs ?? now - os.uptime() * 1_000
-  const plan = planOrphanReap(candidates, snapshot, {
-    platform,
-    selfPid,
-    selfPgid: options.selfPgid,
-    now,
-    bootTimeMs,
-    ownerPidFilter: options.ownerPid,
-    ownerConfirmedDead: options.ownerConfirmedDead === true,
-  })
-  const reaped: ReapOrphansResult['reaped'] = []
-  for (const target of plan.terminations) {
-    if (target.kind === 'group') {
-      if (options.terminateGroup) void options.terminateGroup(target.pgid)
-      else terminateOrphanGroupSync(target.pgid)
-      reaped.push({ pid: target.entry.pid, pgid: target.pgid, command: target.entry.command })
-    } else {
-      if (options.terminatePid) void options.terminatePid(target.pid)
-      else runTaskkillBeforeExit(['/pid', String(target.pid), '/T', '/F'])
-      reaped.push({ pid: target.pid, command: target.entry.command })
-    }
-  }
-  for (const file of plan.removableFiles) unlinkQuietly(file)
-  return { reaped, skipped: plan.skipped }
+  const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
+  for (const target of targets) void terminateTarget(target, options, 'sync')
+  for (const file of removableFiles) unlinkQuietly(file)
+  return { reaped: targets, skipped }
 }
