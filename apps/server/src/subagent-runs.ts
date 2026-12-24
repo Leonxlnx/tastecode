@@ -59,6 +59,18 @@ export type StoredSubagentRun = {
   deliveredAt?: number
   /** The user's own prompt from the Agents tab that reopened it, shortened. */
   followUp?: string
+  /** What it was started with beyond its source and task, to go on with after a restart. */
+  options?: SubagentRunOptions
+  /** How often it went on after the app closed under it. */
+  restarts?: number
+}
+
+export type SubagentRunOptions = {
+  effort?: string | undefined
+  /** Its turns only plan, as the turn that started it did. */
+  plan?: true | undefined
+  /** It works in a checkout of its own. */
+  isolated?: true | undefined
 }
 
 type SessionReportDetails = {
@@ -70,6 +82,8 @@ type SessionReportDetails = {
   moved?: string
   /** A stopped start acquired its child id after the final row was published. */
   threadId?: string
+  /** What came of its own checkout, in a sentence for the agent that started it. */
+  checkout?: string
 }
 
 type RunRow = {
@@ -90,6 +104,8 @@ type RunRow = {
   finished_at: number | bigint | null
   delivered_at: number | bigint | null
   follow_up: string | null
+  options_json: string | null
+  restarts: number | bigint | null
 }
 
 const SCHEMA = `
@@ -111,6 +127,8 @@ CREATE TABLE IF NOT EXISTS subagent_runs (
   finished_at      INTEGER,
   delivered_at     INTEGER,
   follow_up        TEXT,
+  options_json     TEXT,
+  restarts         INTEGER,
   UNIQUE (parent_thread_id, short_id)
 );
 CREATE TEMP TABLE IF NOT EXISTS subagent_session_reports (
@@ -125,6 +143,12 @@ AFTER UPDATE OF state ON main.subagent_runs WHEN NEW.state = 'running' BEGIN
   DELETE FROM subagent_session_reports WHERE item_id = NEW.item_id;
 END;
 `
+
+const ADDED_COLUMNS = [
+  ['follow_up', 'TEXT'],
+  ['options_json', 'TEXT'],
+  ['restarts', 'INTEGER'],
+] as const
 
 const STATES = new Set<string>([
   'waiting_for_approval',
@@ -147,15 +171,17 @@ export class SubagentRunTable {
   constructor(db: DatabaseSync) {
     this.#db = db
     db.exec(SCHEMA)
-    // A table from before follow-ups lacks their column.
+    // A table from an earlier version lacks the columns added since.
     const columns = db.prepare(`PRAGMA table_info(subagent_runs)`).all() as Array<{ name: string }>
-    if (!columns.some((column) => column.name === 'follow_up'))
-      db.exec(`ALTER TABLE subagent_runs ADD COLUMN follow_up TEXT`)
+    for (const [name, type] of ADDED_COLUMNS)
+      if (!columns.some((column) => column.name === name))
+        db.exec(`ALTER TABLE subagent_runs ADD COLUMN ${name} ${type}`)
     this.#insert = db.prepare(
       `INSERT INTO subagent_runs
         (item_id, parent_thread_id, short_id, turn_id, thread_id, provider, agent, model, name,
-         task, state, snapshot_json, result_text, created_at, finished_at, delivered_at, follow_up)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         task, state, snapshot_json, result_text, created_at, finished_at, delivered_at, follow_up,
+         options_json, restarts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     this.#byParent = db.prepare(
       `SELECT * FROM subagent_runs WHERE parent_thread_id = ? ORDER BY created_at DESC, rowid DESC`,
@@ -183,6 +209,8 @@ export class SubagentRunTable {
       run.finishedAt ?? null,
       run.deliveredAt ?? null,
       run.followUp ?? null,
+      run.options ? JSON.stringify(run.options) : null,
+      run.restarts ?? null,
     )
   }
 
@@ -212,7 +240,14 @@ export class SubagentRunTable {
     change: Partial<
       Pick<
         StoredSubagentRun,
-        'threadId' | 'model' | 'state' | 'snapshot' | 'result' | 'finishedAt' | 'deliveredAt'
+        | 'threadId'
+        | 'model'
+        | 'state'
+        | 'snapshot'
+        | 'result'
+        | 'finishedAt'
+        | 'deliveredAt'
+        | 'restarts'
       >
     >,
   ): void {
@@ -229,6 +264,7 @@ export class SubagentRunTable {
     if (change.result !== undefined) set('result_text', change.result)
     if (change.finishedAt !== undefined) set('finished_at', change.finishedAt)
     if (change.deliveredAt !== undefined) set('delivered_at', change.deliveredAt)
+    if (change.restarts !== undefined) set('restarts', change.restarts)
     if (columns.length === 0) return
     this.#db
       .prepare(`UPDATE subagent_runs SET ${columns.join(', ')} WHERE item_id = ?`)
@@ -245,7 +281,7 @@ export class SubagentRunTable {
     return row ? toRun(row) : undefined
   }
 
-  /** The user prompted a finished run's chat: it runs again and has no result yet. */
+  /** A finished run got another prompt: it runs again and has no result yet. */
   reopen(itemId: string, followUp: string | undefined): void {
     this.#db
       .prepare(
@@ -264,21 +300,35 @@ export class SubagentRunTable {
       .filter((run): run is StoredSubagentRun => run !== undefined)
   }
 
+  /** Every run that has not finished, oldest first: a chat's before its sub-agents' own. */
+  unfinished(): StoredSubagentRun[] {
+    return (
+      this.#db
+        .prepare(
+          `SELECT * FROM subagent_runs WHERE state IN ('waiting_for_approval', 'running')
+           ORDER BY created_at, rowid`,
+        )
+        .all() as RunRow[]
+    )
+      .map(toRun)
+      .filter((run): run is StoredSubagentRun => run !== undefined)
+  }
+
   /**
-   * Settles every run a previous process left unfinished: its sub-agent and
-   * the approval it waited for died with that process. Returns them settled.
+   * Settles the runs a previous process left unfinished: their sub-agents and
+   * the approvals they waited for died with that process. Returns them settled.
+   * One that `goesOn` stays running, for the broker to continue
+   * (`SubagentBroker.continueAfterRestart`), unless the run it belongs to ended.
    */
-  interruptUnfinished(at: number): StoredSubagentRun[] {
-    const rows = this.#db
-      .prepare(
-        `SELECT * FROM subagent_runs WHERE state IN ('waiting_for_approval', 'running')
-         ORDER BY created_at`,
-      )
-      .all() as RunRow[]
+  interruptUnfinished(
+    at: number,
+    goesOn: (run: StoredSubagentRun) => boolean = () => false,
+  ): StoredSubagentRun[] {
     const settled: StoredSubagentRun[] = []
-    for (const row of rows) {
-      const run = toRun(row)
-      if (!run) continue
+    const ended = new Set<string>()
+    for (const run of this.unfinished()) {
+      if (run.state === 'running' && !ended.has(run.parentThreadId) && goesOn(run)) continue
+      if (run.threadId) ended.add(run.threadId)
       const snapshot: Subagent = {
         ...run.snapshot,
         state: 'interrupted',
@@ -287,6 +337,7 @@ export class SubagentRunTable {
       }
       delete snapshot.attention
       delete snapshot.lastTool
+      delete snapshot.queued
       this.update(run.itemId, { state: 'interrupted', snapshot, finishedAt: at })
       settled.push({ ...run, state: 'interrupted', snapshot, finishedAt: at })
     }
@@ -357,5 +408,20 @@ function toRun(row: RunRow): StoredSubagentRun | undefined {
     ...(row.finished_at === null ? {} : { finishedAt: Number(row.finished_at) }),
     ...(row.delivered_at === null ? {} : { deliveredAt: Number(row.delivered_at) }),
     ...(row.follow_up === null ? {} : { followUp: row.follow_up }),
+    ...(row.options_json === null ? {} : { options: runOptions(row.options_json) }),
+    ...(row.restarts === null ? {} : { restarts: Number(row.restarts) }),
+  }
+}
+
+function runOptions(json: string): SubagentRunOptions {
+  try {
+    const stored = JSON.parse(json) as Record<string, unknown>
+    return {
+      ...(typeof stored['effort'] === 'string' ? { effort: stored['effort'] } : {}),
+      ...(stored['plan'] === true ? { plan: true } : {}),
+      ...(stored['isolated'] === true ? { isolated: true } : {}),
+    }
+  } catch {
+    return {}
   }
 }

@@ -7,7 +7,9 @@
  *   an account of its agent, used as it is (`accounts.create` with the folder).
  * - Sub-agents: whether an agent may start a sub-agent on another agent you use when its
  *   model fits a task better (`subagents.updateSettings`); off, they run on the chat's own
- *   agent unless your message names another (the classic client's Settings › Models).
+ *   agent unless your message names another (the classic client's Settings › Models). Whether
+ *   they may move between an agent's accounts (off until turned on: some agents' terms forbid
+ *   it), and whether they go on after the app was closed.
  * - Replies: whether agents first answer in a sentence or two what they understood and will
  *   do, then work (`agentNotes.updateSettings`; sessions started after the change).
  * - API connections (ApiConnection.tsx), where the server keeps them.
@@ -24,6 +26,7 @@ import {
   allowHelperAccounts,
   allowHelpers,
   canSetUp,
+  letHelpersGoOn,
   setReplyFirst,
   useSetup,
 } from '../features/agentset/store'
@@ -123,7 +126,15 @@ function Replies({ on }: { on: boolean }) {
   )
 }
 
-function Helpers({ on, accounts }: { on: boolean; accounts: boolean | undefined }) {
+function Helpers({
+  on,
+  accounts,
+  goOn,
+}: {
+  on: boolean
+  accounts: boolean | undefined
+  goOn: boolean | undefined
+}) {
   return (
     <>
       <Heading title="Sub-agents" />
@@ -142,9 +153,17 @@ function Helpers({ on, accounts }: { on: boolean; accounts: boolean | undefined 
           {accounts !== undefined && (
             <Toggle
               label="Sub-agents on other accounts"
-              detail="Off: they run on the chat’s account"
+              detail="Moves them to an account with room; check that the agent’s terms allow it. Off: they run on the chat’s account"
               on={accounts}
               onChange={allowHelperAccounts}
+            />
+          )}
+          {goOn !== undefined && (
+            <Toggle
+              label="Go on after a restart"
+              detail="Sub-agents that were working when the app closed continue when it opens again"
+              on={goOn}
+              onChange={letHelpersGoOn}
             />
           )}
         </div>
@@ -164,7 +183,11 @@ export function AgentGroups() {
       {setup.found.length > 0 && <Found found={setup.found} />}
       {setup.replyFirst !== undefined && <Replies on={setup.replyFirst} />}
       {setup.helpers !== undefined && (
-        <Helpers on={setup.helpers} accounts={several ? setup.helperAccounts : undefined} />
+        <Helpers
+          on={setup.helpers}
+          accounts={several ? setup.helperAccounts : undefined}
+          goOn={setup.helpersGoOn}
+        />
       )}
       {setup.connections !== null && <ApiConnections connections={setup.connections} />}
       <ComputerUse />

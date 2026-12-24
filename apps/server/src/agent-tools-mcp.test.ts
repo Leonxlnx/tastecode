@@ -95,7 +95,7 @@ describe('agent tools MCP endpoint', () => {
     expect(json.result.protocolVersion).toBe('2025-11-25')
   })
 
-  it('answers ping and lists the five tools as JSON', async () => {
+  it('answers ping and lists the six tools as JSON', async () => {
     const { rpc } = await open()
     expect((await rpc('ping')).json).toEqual({ jsonrpc: '2.0', id: 1, result: {} })
     const listed = await rpc('tools/list')
@@ -104,6 +104,7 @@ describe('agent tools MCP endpoint', () => {
       'list_agent_models',
       'start_agent',
       'wait_for_agents',
+      'message_agent',
       'stop_agent',
       'usage_limits',
     ])

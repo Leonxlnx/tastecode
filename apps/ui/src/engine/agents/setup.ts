@@ -160,6 +160,7 @@ const SETUP_TYPES = new Set<string>([
   'agents.checkUpdates',
   'agents.helpers',
   'agents.helperAccounts',
+  'agents.helpersGoOn',
   'agents.replyFirst',
   'agents.hide',
   'agents.connection',
@@ -184,8 +185,10 @@ export function createSetupService(deps: {
   let rosterKeys: readonly string[] | null = null
   let updates: readonly ProviderUpdate[] = []
   let helpers: boolean | undefined
-  /** Absent on the server until set, which counts as `spread` (its contract): on. */
+  /** Absent on the server until set, which counts as `same` (its contract): off. */
   let helperAccounts: boolean | undefined
+  /** Absent on the server until set, which counts as on. */
+  let helpersGoOn: boolean | undefined
   /** Whether agents answer in a sentence or two before they work; absent: an older server. */
   let replyFirst: boolean | undefined
   let hidden = new Set<string>()
@@ -254,6 +257,7 @@ export function createSetupService(deps: {
       updates: updates.filter((update) => update.updateAvailable).map(updateOf),
       ...(helpers !== undefined ? { helpers } : {}),
       ...(helperAccounts !== undefined ? { helperAccounts } : {}),
+      ...(helpersGoOn !== undefined ? { helpersGoOn } : {}),
       ...(replyFirst !== undefined ? { replyFirst } : {}),
       connections: connections === null ? null : connections.map(connectionOf),
       found: found.map(foundOf),
@@ -311,10 +315,12 @@ export function createSetupService(deps: {
     try {
       const settings = await connection.request('subagents.settings', {})
       helpers = settings.otherProviders === true
-      helperAccounts = settings.accounts !== 'same'
+      helperAccounts = settings.accounts === 'spread'
+      helpersGoOn = settings.continueAfterRestart !== false
     } catch {
       helpers = undefined
       helperAccounts = undefined
+      helpersGoOn = undefined
     }
     say()
   }
@@ -542,10 +548,29 @@ export function createSetupService(deps: {
           })
           .then((result) => {
             helpers = result.otherProviders === true
-            helperAccounts = result.accounts !== 'same'
+            helperAccounts = result.accounts === 'spread'
           })
           .catch(() => {
             helperAccounts = before
+          })
+          .finally(say)
+        return
+      }
+      case 'agents.helpersGoOn': {
+        const before = helpersGoOn
+        helpersGoOn = incoming.on
+        say()
+        void connection
+          .request('subagents.updateSettings', {
+            otherProviders: helpers === true,
+            continueAfterRestart: incoming.on,
+          })
+          .then((result) => {
+            helpers = result.otherProviders === true
+            helpersGoOn = result.continueAfterRestart !== false
+          })
+          .catch(() => {
+            helpersGoOn = before
           })
           .finally(say)
         return

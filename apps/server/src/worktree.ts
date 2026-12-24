@@ -140,6 +140,44 @@ export async function createWorktree(
   return { path: target, branch, repoPath, workPath }
 }
 
+/**
+ * Make a checkout again that `removeWorktree` took away, in its old place and on its branch: an
+ * agent's saved session goes on only in the folder it worked in. A branch that is gone, since it
+ * held nothing, starts again at `from`'s commit. Does nothing when the folder is there.
+ */
+export async function restoreWorktree(worktree: Worktree, from: string): Promise<void> {
+  if (existsSync(worktree.path)) return
+  await git(worktree.repoPath, ['worktree', 'prune'])
+  const gone = await isMissingRef(worktree.repoPath, `refs/heads/${worktree.branch}`)
+  const start = gone ? await gitOrThrow(from, ['rev-parse', '--verify', 'HEAD']) : undefined
+  if (start instanceof Error) throw start
+  const added = await gitOrThrow(
+    worktree.repoPath,
+    [
+      'worktree',
+      'add',
+      '--no-checkout',
+      ...(start === undefined
+        ? [worktree.path, worktree.branch]
+        : ['-b', worktree.branch, worktree.path, start]),
+    ],
+    CHECKOUT_TIMEOUT_MS,
+  )
+  // As in `createWorktree`: the files come from a git started in the new checkout.
+  const result =
+    added instanceof Error
+      ? added
+      : await gitOrThrow(
+          worktree.path,
+          ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
+          CHECKOUT_TIMEOUT_MS,
+        )
+  if (!(result instanceof Error)) return
+  if (existsSync(worktree.path)) await deleteFolder(worktree.path).catch(() => undefined)
+  await git(worktree.repoPath, ['worktree', 'remove', '--force', '--force', worktree.path])
+  throw result
+}
+
 export type CarriedChanges = { carried: true } | { carried: false; reason: string }
 
 /**

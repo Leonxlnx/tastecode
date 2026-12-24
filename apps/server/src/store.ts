@@ -79,6 +79,7 @@ import { CleanUpThread } from './clean-up-thread.js'
 import { CleanUps, DELETE_IMPORTED_EVENTS, type CleanUpName } from './clean-ups.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
+import { SUBAGENT_LIMITS, SUBAGENT_RESTART_LIMIT_MS } from './subagent-limits.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
 import { SupersededEvents, type SupersededCounts } from './superseded-events.js'
 import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
@@ -110,6 +111,7 @@ const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SCHEDULES_SETTING = 'schedules'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
+const SUBAGENT_RESTART_SETTING = 'subagent-continue-after-restart'
 const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
@@ -3461,7 +3463,8 @@ export class Store {
 
   /**
    * Whether sub-agents may use other providers, absent until the user answered,
-   * and which accounts they run as, absent until the user chose.
+   * which accounts they run as, and whether they go on after a restart, both
+   * absent until the user chose.
    */
   subagentSettings(): SubagentSettings {
     const other = sqliteRow<StringValueRow>(
@@ -3471,10 +3474,17 @@ export class Store {
     const accounts = SubagentAccountsSchema.safeParse(
       sqliteRow<StringValueRow>(this.#readAppSetting, SUBAGENT_ACCOUNTS_SETTING)?.value,
     )
+    const goOn = sqliteRow<StringValueRow>(this.#readAppSetting, SUBAGENT_RESTART_SETTING)?.value
     return {
       ...(other === 'true' || other === 'false' ? { otherProviders: other === 'true' } : {}),
       ...(accounts.success ? { accounts: accounts.data } : {}),
+      ...(goOn === 'true' || goOn === 'false' ? { continueAfterRestart: goOn === 'true' } : {}),
     }
+  }
+
+  setSubagentsContinueAfterRestart(goOn: boolean): SubagentSettings {
+    this.#writeAppSetting.run(SUBAGENT_RESTART_SETTING, String(goOn))
+    return this.subagentSettings()
   }
 
   setSubagentOtherProviders(allowed: boolean): SubagentSettings {
@@ -3839,11 +3849,28 @@ export class Store {
     return [...left.values()]
   }
 
-  /** The sub-agent chats a chat started, oldest first. */
+  /** The sub-agent chats a chat started and the ones those started, each after its own chat. */
   ownedThreadIds(ownerThreadId: string): string[] {
     return sqliteRows<{ id: string }>(
-      this.#db.prepare(`SELECT id FROM threads WHERE owner_thread_id = ? ORDER BY created_at`),
+      this.#db.prepare(
+        `WITH RECURSIVE owned(id, level, created_at) AS (
+           SELECT id, 1, created_at FROM threads WHERE owner_thread_id = ?
+           UNION ALL
+           SELECT threads.id, owned.level + 1, threads.created_at
+             FROM threads JOIN owned ON threads.owner_thread_id = owned.id
+         )
+         SELECT id FROM owned ORDER BY level, created_at`,
+      ),
       ownerThreadId,
+    ).map((row) => row.id)
+  }
+
+  /** The sub-agent chats that got a checkout of their own. */
+  subagentsWithCheckout(): string[] {
+    return sqliteRows<{ id: string }>(
+      this.#db.prepare(
+        `SELECT id FROM threads WHERE owner_thread_id IS NOT NULL AND worktree_branch IS NOT NULL`,
+      ),
     ).map((row) => row.id)
   }
 
@@ -4614,6 +4641,8 @@ export class Store {
 
       const recovered: string[] = []
       const at = Date.now()
+      // Read before anything below writes to those chats.
+      const goesOn = this.#subagentsThatGoOn(at)
       for (const [threadId, state] of this.#interruptedThreadStates(rows)) {
         // An open turn ended when the old process last wrote to its chat (its last output),
         // not at this restart, which can come much later.
@@ -4630,8 +4659,11 @@ export class Store {
         this.touchThread(threadId, true, at)
         recovered.push(threadId)
       }
-      // Sub-agents died with that process too; their parents' rows say so.
-      for (const run of this.subagents.interruptUnfinished(at)) {
+      // Sub-agents died with that process too; their parents' rows say so. The ones the broker
+      // goes on with (`continueAfterRestart`) say again that they run, which the events above
+      // took from their rows.
+      const settled = this.subagents.interruptUnfinished(at, (run) => goesOn.has(run.itemId))
+      for (const run of [...settled, ...this.subagents.unfinished()]) {
         this.#appendEvent(
           run.parentThreadId,
           { type: 'item.completed', item: subagentRunItem(run) },
@@ -4650,6 +4682,30 @@ export class Store {
       this.#searchRevision += 1
       throw error
     }
+  }
+
+  /**
+   * The sub-agents that worked when the last process ended and go on in this one: unless the
+   * user turned that off, the chat is closed, it was long ago, or it happened to the same run
+   * before (a run that takes the app down with it must not do so at every start).
+   */
+  #subagentsThatGoOn(at: number): Set<string> {
+    if (this.subagentSettings().continueAfterRestart === false) return new Set()
+    return new Set(
+      this.subagents
+        .unfinished()
+        .filter((run) => {
+          const parent = this.thread(run.parentThreadId)
+          const last = (run.threadId && this.#lastEventAt(run.threadId)) || run.createdAt
+          return (
+            parent !== undefined &&
+            parent.closedAt === undefined &&
+            (run.restarts ?? 0) < SUBAGENT_LIMITS.restarts &&
+            at - last < SUBAGENT_RESTART_LIMIT_MS
+          )
+        })
+        .map((run) => run.itemId),
+    )
   }
 
   /** When a chat's log last changed: its newest event's time. */

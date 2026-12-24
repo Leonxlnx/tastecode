@@ -76,20 +76,16 @@ export type UsageLimitsAnswer = {
     provider: ProviderId
     agent: string
     account?: string
-    /** The pool would start new work on this other account now. */
-    another_account_recommended?: string
   }
   providers: Array<{
     provider: ProviderId
     name: string
     accounts: UsageAccount[]
-    /** The account TasteCode would start new work on now, when there are several. */
-    recommended?: string
   }>
   note: string
 }
 
-const NOTE = `From readings ${PRODUCT_NAME} already holds; no provider was asked. A reading does not count work done after its "read" time. ${PRODUCT_NAME} chooses the account each sub-agent runs as.`
+const NOTE = `From readings ${PRODUCT_NAME} already holds; no provider was asked. A reading does not count work done after its "read" time. Which account work runs on is the user's choice, made in ${PRODUCT_NAME}.`
 
 /** Why a provider holds no windows although its read succeeded or ended. */
 const UNAVAILABLE_ROOM = {
@@ -105,25 +101,15 @@ export function usageLimitsAnswer(input: UsageLimitsInput): UsageLimitsAnswer {
   const { chat, now } = input
   const providers = input.providers.map((entry) => {
     const accounts = entry.pool.accounts.map((account) => usageAccount(entry, account, chat, now))
-    const recommended = recommendedAccount(entry, now)
-    return {
-      provider: entry.provider,
-      name: entry.name,
-      accounts,
-      ...(recommended ? { recommended: recommended.label } : {}),
-    }
+    return { provider: entry.provider, name: entry.name, accounts }
   })
   const own = input.providers.find((entry) => entry.provider === chat.provider)
   const ownAccount = own?.pool.accounts.find((account) => account.accountId === chat.accountId)
-  const recommended = own && recommendedAccount(own, now)
   return {
     chat: {
       provider: chat.provider,
       agent: own?.name ?? chat.provider,
       ...(ownAccount ? { account: ownAccount.label } : {}),
-      ...(recommended && recommended.accountId !== chat.accountId
-        ? { another_account_recommended: recommended.label }
-        : {}),
     },
     providers,
     note: NOTE,
@@ -183,19 +169,4 @@ function usageWindow(limit: ProviderLimit, now: number): UsageWindow {
             resets_at: new Date(limit.resetsAt).toISOString(),
           }),
   }
-}
-
-/**
- * The pool's choice for new work, unless its last sign-in check found it signed
- * out or it is at or nearly at a limit (the pool ranks by reset, not by room).
- */
-function recommendedAccount(entry: UsageLimitsProvider, now: number): PoolAccount | undefined {
-  if (entry.pool.accounts.length < 2 || entry.pool.recommended === undefined) return undefined
-  if (entry.held.get(entry.pool.recommended)?.signedIn === false) return undefined
-  const account = entry.pool.accounts.find(
-    (candidate) => candidate.accountId === entry.pool.recommended,
-  )
-  if (!account) return undefined
-  const room = accountRoom(account, now)
-  return room === 'full' || room === 'nearly_full' ? undefined : account
 }

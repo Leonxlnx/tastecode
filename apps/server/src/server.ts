@@ -1060,6 +1060,7 @@ export function startServer(
     guard,
   })
   startWork.add('starting schedules', () => schedules.start())
+  startWork.add('going on with sub-agents', () => orchestrator.continueSubagents())
   startWork.add('looking for agents', async () => (await providerService()).prewarmProviders())
   // A previous run killed mid-session leaves git believing in checkouts that
   // are gone. Clearing that up at startup means the next session on that path
@@ -2885,9 +2886,10 @@ export function startServer(
       case 'subagents.updateSettings': {
         const p = parseParams(method, params)
         store.setSubagentOtherProviders(p.otherProviders)
-        return p.accounts === undefined
-          ? store.subagentSettings()
-          : store.setSubagentAccounts(p.accounts)
+        if (p.accounts !== undefined) store.setSubagentAccounts(p.accounts)
+        if (p.continueAfterRestart !== undefined)
+          store.setSubagentsContinueAfterRestart(p.continueAfterRestart)
+        return store.subagentSettings()
       }
 
       case 'agentNotes.settings':

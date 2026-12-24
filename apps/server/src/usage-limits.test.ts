@@ -120,7 +120,7 @@ describe('usage_limits answer', () => {
     expect(claude!.accounts[1]).not.toHaveProperty('this_chat')
   })
 
-  it("says when the pool would start new work on another account than the chat's", () => {
+  it('names no account to move to, whatever room another one has', () => {
     const answer = usageLimitsAnswer({
       chat: { provider: 'claude-code', accountId: 'default' },
       providers: [
@@ -131,15 +131,19 @@ describe('usage_limits answer', () => {
       ],
       now: NOW,
     })
-    expect(answer.providers[0]).toMatchObject({ recommended: 'Work' })
     expect(answer.providers[0]!.accounts[0]).toMatchObject({
       room: 'at its limit',
       resets_in: '2 h',
     })
-    expect(answer.chat).toMatchObject({ another_account_recommended: 'Work' })
+    expect(answer.providers[0]).not.toHaveProperty('recommended')
+    expect(answer.chat).toEqual({
+      provider: 'claude-code',
+      agent: 'Claude Code',
+      account: 'Default',
+    })
   })
 
-  it('recommends no account that is at or nearly at a limit, though the pool ranks it first', () => {
+  it('says that an account is nearly full', () => {
     const answer = usageLimitsAnswer({
       chat: { provider: 'claude-code', accountId: 'default' },
       providers: [
@@ -150,9 +154,7 @@ describe('usage_limits answer', () => {
       ],
       now: NOW,
     })
-    expect(answer.providers[0]).not.toHaveProperty('recommended')
     expect(answer.providers[0]!.accounts[1]).toMatchObject({ name: 'Work', room: 'nearly full' })
-    expect(answer.chat).not.toHaveProperty('another_account_recommended')
   })
 
   it('says so when no reading is held yet, and gives no windows', () => {
@@ -164,11 +166,9 @@ describe('usage_limits answer', () => {
     expect(answer.providers[0]!.accounts).toEqual([
       { name: 'Default', this_chat: true, room: 'not read yet' },
     ])
-    expect(answer.providers[0]).not.toHaveProperty('recommended')
-    expect(answer.chat).not.toHaveProperty('another_account_recommended')
   })
 
-  it('marks a signed-out account and never recommends it', () => {
+  it('marks a signed-out account', () => {
     const answer = usageLimitsAnswer({
       chat: { provider: 'claude-code', accountId: 'default' },
       providers: [
@@ -186,8 +186,6 @@ describe('usage_limits answer', () => {
     })
     const work = answer.providers[0]!.accounts[1]!
     expect(work).toMatchObject({ name: 'Work', room: 'signed out' })
-    expect(answer.providers[0]!.recommended).not.toBe('Work')
-    expect(answer.chat).not.toHaveProperty('another_account_recommended')
   })
 
   it('tells a provider that reports no plan limits apart from one not read yet', () => {

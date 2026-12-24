@@ -1315,8 +1315,9 @@ same behaviour (`apps/server/src/computer-use/`).
 - **Consent.** Off until the user turns it on (app setting `computer-use`); listed only while on
   and only where a driver exists. A chat then asks before its first action in each turn, whatever its
   access level, through the same server-owned `permissions` approval that sub-agent starts use:
-  approve holds for the turn, approve-session for the chat. TasteCode's own sub-agents and side
-  chats get no agent-tools token, and the turn check refuses a chat with a parent as well. A
+  approve holds for the turn, approve-session for the chat. Side chats get no agent-tools token
+  and TasteCode's own sub-agents one that reaches only the sub-agent tools, and the turn check
+  refuses a chat with a parent as well. A
   provider's own sub-agents call the tools through their parent's token, so the server cannot
   tell them from the parent. Computer use is refused in a chat while its provider reports one of
   its own sub-agents running (the `subagent` snapshot with state `running` on an item, a shared
@@ -1388,6 +1389,42 @@ same behaviour (`apps/server/src/computer-use/`).
   else it is skipped, because on a developer's computer it would act on their desktop.
 
 ---
+
+## Sub-agents TasteCode starts
+
+A chat's agent starts sub-agents on any provider with the agent tools (`agent-tools-mcp.ts`,
+`subagent-broker.ts`). Each is a hidden chat of its own that belongs to the chat that started it.
+
+- **Results start the chat again.** An agent need not wait: once none of a chat's sub-agents
+  works any more, the results its agent has not read start a turn (`wakeParent`). The prompt holds
+  the reports and no words of the user; the transcript shows a line, not a message. It runs with
+  the chat's settings, takes back computer use, and starts nothing after a Stop, a failed turn, for
+  a chat with prompts waiting or an account at its limit, or more than `wakesInARow` times without
+  the user. The results then go in front of the next prompt, as before.
+- **Shared or own checkout.** `checkout: own` gives a sub-agent a worktree on a `harness/` branch
+  from the commit its chat is on. When it is done, what it left uncommitted is committed there
+  (`saveWork`, no hooks), its agent process ends and the worktree is removed; the report names the
+  branch, and a branch without a commit goes too. A follow-up puts the worktree back in the same
+  place, since a saved session only goes on where it worked. Nothing is ever merged for the agent.
+- **Room instead of a limit.** `subagentSlots` (one per GB of memory, 4 to 32) work at once; a
+  further start waits and is never refused, the chats with the fewest at work first. A run that
+  waits for the user or for its own sub-agents takes no room, or they could block each other. A
+  provider that answers "too many requests" gets the same run again after a pause and fewer at once
+  until runs end well there (`subagent-pace.ts`). `openPerChat` only stops an agent in a loop.
+- **Levels.** Sub-agents start their own down to `SUBAGENT_LIMITS.levels`. One is done only when
+  the turn its own sub-agents' results started is. Access, Stop, close and delete follow the user's
+  chat through every level.
+- **Restarts.** The store leaves runs of the last 12 hours running, unless the setting is off or it
+  happened twice to the same run; the server goes on with them once it is up
+  (`continueAfterRestart`).
+- **Accounts stay where the user put them.** Sub-agents run on their chat's account and new chats on
+  the account the user made active. Until 2026-12-24 both moved to the account with the most room
+  by themselves, which can go against a provider's terms. Sub-agents still can, once the user turns
+  that on (`accounts: 'spread'`).
+
+_Rejected:_ waking the chat for every finished sub-agent (a turn each, most of them only to say
+that others still work). Merging a sub-agent's branch by itself (the agent that asked knows what it
+wants of it). A fixed number at once (too many for a small laptop, too few for a workstation).
 
 ## Layout
 

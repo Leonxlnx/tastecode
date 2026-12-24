@@ -24,6 +24,7 @@ import { compactHistoryReplay } from './history-replay.js'
 import { orderProviderHistory } from './provider-history-order.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { creatifyNote } from './creatify.js'
+import { SUBAGENT_WAKE_END } from './subagent-broker.js'
 import {
   DESIGN_PHASE_MARKER,
   DESIGN_PHASE_NOTICE,
@@ -3013,6 +3014,21 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(
       imported(`${RESTORE_CONTEXT_NOTICE}${unreadResults}${DESIGN_FOLLOW_UP_NOTICE}${words}`)[0],
     ).toEqual(['user', words])
+  })
+
+  it('takes the prompt finished sub-agents sent for no message of the user', () => {
+    const woken = unreadResults.replace(
+      '</subagent>\n\nThe user’s message follows.\n\n',
+      SUBAGENT_WAKE_END,
+    )
+    expect(woken).not.toBe(unreadResults)
+    // Brought in from elsewhere the chat shows a line; run here, its own log has one already.
+    const items = importedEvents(turn('native', woken, 'Done'), 'external:claude-code:native', [])
+      .map(({ event }) => event)
+      .flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
+    expect(items[0]).toMatchObject({ type: 'notice', text: 'Sub-agents finished' })
+    expect(items.some((item) => item.role === 'user')).toBe(false)
+    expect(shown('local-thread', turn('native', woken, 'Done'), typed(words))).toEqual([])
   })
 
   it('shows the user’s words without the creative skills note of a Creatify prompt', () => {
