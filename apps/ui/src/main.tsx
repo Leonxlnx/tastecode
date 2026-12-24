@@ -11,6 +11,7 @@ import { App } from './App'
 import { startResumes } from './chat/resumeWatch'
 import { startRenderMark } from './engine/core/render'
 import { startAppAnswers } from './features/appctl/answer'
+import { startCloseSide } from './features/tabs/closeSide'
 import { Recover } from './Recover'
 import { startTheme } from './theme'
 import { warmShaders } from './warm'
@@ -19,6 +20,8 @@ import { startZoom } from './zoom'
 document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
 document.documentElement.dataset['material'] = window.yolren?.material ?? 'none'
 startTheme()
+// The side tabs' close buttons are on, before anything is drawn.
+startCloseSide()
 // Drawing in software (no GPU): styles that redraw large areas step aside (engine/core/render.ts).
 startRenderMark()
 // Chats armed to carry on at their reset go out from the main window only (chat/resume.ts).

@@ -1272,6 +1272,15 @@ place is ours (`settings/place.ts`).
   section returns, from `settings/place.ts`. `pages/NewDesign.test.tsx` covers switching tabs,
   Escape and opening a specific section with a shortcut.
 
+### Tabs' close button, left or right (2026-12-24)
+
+- `Settings.tsx` adds Tabs › Close button (Left or Right, Right by default) to General.
+  `features/tabs/closeSide.ts` (ours) keeps it and marks the root `data-tab-close="left"`;
+  `main.tsx` starts it before anything is drawn. The rules are in `styles/features/tab-pages.css`
+  (ours) and cover the window's tabs, the right panel's and the terminals', so `PageTabs.tsx`,
+  `RightPanel.tsx`, `panel/Terminal.tsx` and `panel.css` are unchanged. On the left the icon and
+  name move over for the cross: `DESIGN.md` rules out a cross in the icon's place.
+
 ### Chat focus (2026-12-13)
 
 - `pages/NewDesign.tsx` passes the active tab to `chat/ChatView.tsx` and the New chat box.
