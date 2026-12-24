@@ -24,7 +24,8 @@ afterEach(() => {
 const CHAT = 'external:codex:first'
 const WHOLE = { bytes: 100_000_000, rows: 128 }
 
-type Turn = { id: string; prompt: string; answer: string; at: number }
+/** `more`: what the agent said in the turn after its answer. */
+type Turn = { id: string; prompt: string; answer: string; at: number; more?: string }
 const turn = (id: string, at: number, answer = `${id} answer`): Turn => ({
   id,
   at,
@@ -32,20 +33,35 @@ const turn = (id: string, at: number, answer = `${id} answer`): Turn => ({
   answer,
 })
 
+/** What a provider's history source says of a saved session: its title, and when it began. */
+type Saved = { title?: string; createdAt?: number }
+
 /** What a provider's history source returns for a saved session. */
-function transcript(provider: ProviderId, turns: Turn[], title = 'Saved'): DomainEvent[] {
+function transcript(
+  provider: ProviderId,
+  turns: Turn[],
+  { title = 'Saved', createdAt = 1 }: Saved = {},
+): DomainEvent[] {
   const events: DomainEvent[] = [
     {
       type: 'thread.started',
-      thread: { id: 'saved', provider, workspacePath: '/project', title, createdAt: 1 },
+      thread: { id: 'saved', provider, workspacePath: '/project', title, createdAt },
     },
   ]
-  for (const { id, prompt, answer, at } of turns) {
+  for (const { id, prompt, answer, at, more } of turns) {
     const item = { turnId: id, type: 'message', status: 'completed', createdAt: at } as const
     events.push(
       { type: 'turn.started', turn: { id, threadId: 'saved', status: 'running', createdAt: at } },
       { type: 'item.completed', item: { ...item, id: `${id}-u`, role: 'user', text: prompt } },
       { type: 'item.completed', item: { ...item, id: `${id}-a`, role: 'assistant', text: answer } },
+      ...(more === undefined
+        ? []
+        : [
+            {
+              type: 'item.completed' as const,
+              item: { ...item, id: `${id}-m`, role: 'assistant' as const, text: more },
+            },
+          ]),
       {
         type: 'usage.updated',
         usage: {
@@ -68,8 +84,8 @@ const entriesOf = (provider: ProviderId, turns: Turn[]) =>
 class ReleasedBuild {
   constructor(readonly db: InstanceType<typeof DatabaseSync>) {}
 
-  read(provider: ProviderId, turns: Turn[], title?: string): void {
-    const entries = importedEvents(transcript(provider, turns, title), CHAT, [])
+  read(provider: ProviderId, turns: Turn[], saved?: Saved): void {
+    const entries = importedEvents(transcript(provider, turns, saved), CHAT, [])
     const db = this.db
     type Row = { event_key: string; payload: string; active: number }
     const previous = new Map(
@@ -353,6 +369,129 @@ describe('turns that moving an imported chat hid', () => {
     expect(shown(store)).toEqual(both('one', 'two'))
     await store.removeReplacedImports()
     expect(hidden(location)).toEqual(both('one'))
+  })
+
+  it('returns a chat whose title changed between two reads, whole', async () => {
+    const { store, location } = opened((released) => {
+      released.read('claude-code', [turn('one', 10), turn('two', 20)])
+      // The title is part of what a read begins with, so that is stored again without any loss.
+      const longer = { ...turn('two', 20), more: 'the rest' }
+      released.read('claude-code', [turn('one', 10), longer], { title: 'Named since' })
+      released.read('claude-code', [turn('one', 10), longer], { title: 'Named again' })
+      released.move('codex', 'second')
+      released.read('codex', [turn('three', 30)])
+    })
+    await store.returnHiddenImports()
+    const texts = [...both('one', 'two'), 'the rest', ...both('three')]
+    expect(shown(store)).toEqual(texts)
+    expect(await paged(store)).toEqual(texts)
+    expect(hidden(location)).toEqual([])
+  })
+
+  it('returns a turn that went on after a read took something out, and those before it', async () => {
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('two', 20), turn('withdrawn', 30)])
+      const longer = { ...turn('two', 20), more: 'the rest' }
+      released.read('codex', [turn('one', 10), longer, turn('again', 40)])
+      released.move('claude-code', 'second')
+      released.read('claude-code', [turn('three', 50)])
+    })
+    await store.returnHiddenImports()
+    expect(shown(store)).toEqual([...both('one', 'two'), 'the rest', ...both('again', 'three')])
+    expect(hidden(location)).toEqual(both('withdrawn'))
+  })
+
+  it('returns a turn once that Codex named after its place before it had an id', async () => {
+    for (const title of ['Saved', 'Named since']) {
+      const { store, location } = opened((released) => {
+        const unnamed = { ...turn('two', 20, 'two so far'), id: 'first:turn:1' }
+        released.read('codex', [turn('one', 10), unnamed])
+        released.read('codex', [turn('one', 10), turn('two', 20)], { title })
+        released.move('claude-code', 'second')
+        released.read('claude-code', [turn('three', 30)])
+      })
+      await store.returnHiddenImports()
+      expect(shown(store)).toEqual(both('one', 'two', 'three'))
+      expect(hidden(location)).toEqual(['two prompt', 'two so far'])
+    }
+  })
+
+  it('returns what a chat said before it moved to a new session of its provider', async () => {
+    for (const provider of ['codex', 'grok'] as const) {
+      const { store, location } = opened((released) => {
+        released.read(provider, [turn('one', 10), turn('two', 20)])
+        released.move(provider, 'second')
+        released.read(provider, [turn('three', 30)], { createdAt: 25 })
+      })
+      await store.returnHiddenImports()
+      expect(shown(store)).toEqual(both('one', 'two', 'three'))
+      expect(await paged(store)).toEqual(both('one', 'two', 'three'))
+      expect(hidden(location)).toEqual([])
+    }
+    // Another provider's session in between was never read.
+    const { store } = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('two', 20)])
+      released.move('claude-code', 'second')
+      released.move('codex', 'third')
+      released.read('codex', [turn('three', 30)], { createdAt: 25 })
+    })
+    await store.returnHiddenImports()
+    expect(shown(store)).toEqual(both('one', 'two', 'three'))
+  })
+
+  it('tells a copied session from a new one by its prompts and their order', async () => {
+    const copy = (id: string, at: number) => ({ ...turn(id, at), id: `${id}-copy` })
+    const copied = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('two', 20)])
+      released.move('codex', 'fork')
+      const turns = [copy('one', 11), copy('two', 21), turn('three', 30)]
+      released.read('codex', turns, { createdAt: 25 })
+      released.move('claude-code', 'third')
+      released.read('claude-code', [turn('four', 40)])
+    })
+    await copied.store.returnHiddenImports()
+    expect(shown(copied.store)).toEqual(both('one', 'two', 'three', 'four'))
+    expect(hidden(copied.location)).toEqual(both('one', 'two'))
+
+    const asked = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('two', 20)])
+      released.move('codex', 'new')
+      released.read('codex', [copy('two', 30), copy('one', 40)], { createdAt: 25 })
+    })
+    await asked.store.returnHiddenImports()
+    expect(shown(asked.store)).toEqual(both('one', 'two', 'two', 'one'))
+  })
+
+  it('returns the turns a copied session went on with under their names', async () => {
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('two', 20)])
+      released.move('codex', 'copy')
+      const longer = { ...turn('two', 20), more: 'the rest' }
+      released.read('codex', [turn('one', 10), longer, turn('three', 30)], { createdAt: 25 })
+      released.move('claude-code', 'third')
+      released.read('claude-code', [turn('four', 40)])
+    })
+    await store.returnHiddenImports()
+    const texts = [...both('one', 'two'), 'the rest', ...both('three', 'four')]
+    expect(shown(store)).toEqual(texts)
+    expect(hidden(location)).toEqual([])
+  })
+
+  it('returns what the read hid that a restore took back out', async () => {
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('one', 10), turn('two', 20)])
+      const last = released.db.prepare('SELECT MAX(seq) AS seq FROM events').get()!
+      released.move('claude-code', 'second')
+      released.read('claude-code', [turn('three', 30)])
+      released.restoreTo(Number(last.seq))
+    })
+    expect(shown(store)).toEqual([])
+    await store.returnHiddenImports()
+    expect(shown(store)).toEqual(both('one', 'two'))
+    expect(hidden(location)).toEqual([])
+    store.applyRestoreUndo(CHAT, 'undo')
+    expect(shown(store)).toEqual(both('one', 'two', 'three'))
+    expect(await paged(store)).toEqual(both('one', 'two', 'three'))
   })
 
   it('returns the turns of every provider a chat moved on from, also when it moved back', async () => {
