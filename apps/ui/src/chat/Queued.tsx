@@ -40,8 +40,14 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 type Said = Extract<ChatItem, { kind: 'user' }>
 
 /** A chat's waiting messages by their items' ids, in the order they go; `steer`: one can go
-    to the agent now. */
-export type Queue = { items: readonly string[]; steer: boolean; held?: boolean }
+    to the agent now; `left`: those the server had in its list and has no longer, so the last of
+    them is the one on its way to the agent. */
+export type Queue = {
+  items: readonly string[]
+  steer: boolean
+  held?: boolean
+  left?: readonly string[]
+}
 
 const NONE: Queue = { items: [], steer: false }
 const queues = new Map<string, Queue>()
@@ -49,16 +55,19 @@ const listeners = new Set<() => void>()
 
 host.on((message) => {
   if (message.type !== 'chat.queue') return
-  const was = queues.get(message.chat)?.items ?? []
+  const before = queues.get(message.chat)
+  const was = before?.items ?? []
   const moved =
     was.length === message.items.length &&
     was.some((id, at) => message.items[at] !== id) &&
     was.every((id) => message.items.includes(id))
   const from = moved ? places(was) : null
+  const left = [...(before?.left ?? []), ...was].filter((id) => !message.items.includes(id))
   queues.set(message.chat, {
     items: message.items,
     steer: message.steer,
     ...(message.held === undefined ? {} : { held: message.held }),
+    ...(left.length > 0 ? { left } : {}),
   })
   for (const listener of listeners) listener()
   if (from) requestAnimationFrame(() => glide(from))
@@ -105,12 +114,14 @@ export const useQueue = (chat: string) =>
 const waiting = (row: Row): row is Extract<Row, { kind: 'item' }> & { item: Said } =>
   row.kind === 'item' && row.item.kind === 'user' && row.item.queued === true
 
-/** Waiting messages in the order they'll go. One the server hasn't listed yet (just sent) goes
+/** Waiting messages in the order they'll go. One that has left the server's list is on its way,
+    so before the others until its turn starts; one the server hasn't listed yet (just sent) goes
     after those it has. */
 export function inOrder<T extends { id: string }>(waits: readonly T[], queue: Queue): T[] {
   const place = ({ id }: T) => {
     const at = queue.items.indexOf(id)
-    return at < 0 ? queue.items.length : at
+    if (at >= 0) return at
+    return queue.left?.includes(id) ? -1 : queue.items.length
   }
   return waits.toSorted((a, b) => place(a) - place(b))
 }
