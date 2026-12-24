@@ -113,6 +113,16 @@ function settledRows(items: readonly Item[]): Row[] {
   return rows
 }
 
+/**
+ * A line in the agent's own words that is not completed is something it waits for by itself (it
+ * compacts the conversation, its service does not answer). That is so only while its turn runs:
+ * one the turn ended in stays open or failed in the log, and the turn says how it ended.
+ */
+function waitIsOver(item: Item, view: ThreadView): boolean {
+  if (item.type !== 'notice' || item.notice || item.status === 'completed') return false
+  return item.status === 'failed' || !view.running || item.turnId !== view.activeTurnId
+}
+
 export function buildRows(view: ThreadView): Row[] {
   const rows: Row[] = []
   let turn: Item[] = []
@@ -125,6 +135,7 @@ export function buildRows(view: ThreadView): Row[] {
     turn = []
   }
   for (const item of view.items) {
+    if (waitIsOver(item, view)) continue
     if (turn[0] && turn[0].turnId !== item.turnId) flush()
     turn.push(item)
   }

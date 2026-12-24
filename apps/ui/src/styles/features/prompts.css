@@ -1,0 +1,8 @@
+/* Settings, Saved prompts (ours: settings/SavedPrompts.tsx): a prompt's text as it was
+   written, and a long one scrolls inside its row. */
+.f-prompts-text {
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -14,9 +14,9 @@ beforeEach(() => {
 })
 
 describe('the backdrop config', () => {
-  it('is the gradient by default, with Quiet’s animation parts, for someone who never set it', async () => {
+  it('is the page’s own arcs by default, with Quiet’s animation parts, for someone who never set it', async () => {
     const { backdrop, presetOf, DEFAULT_BACKDROP } = await load()
-    expect(DEFAULT_BACKDROP.source).toBe('gradient')
+    expect(DEFAULT_BACKDROP.source).toBe('bands')
     expect(DEFAULT_BACKDROP.look).toBe('logo')
     expect(presetOf({ ...DEFAULT_BACKDROP, source: 'pattern' })?.id).toBe('quiet')
     expect(backdrop()).toEqual(DEFAULT_BACKDROP)
@@ -39,7 +39,7 @@ describe('the backdrop config', () => {
     expect(by('ascii')).toMatchObject({ speed: 30, focus: { x: 0.72, y: 0.78 }, reach: 100 })
     expect(by('halftone')).toMatchObject({ speed: 30, amount: 44 })
     expect(by('mono')).toMatchObject({ speed: 30, detail: 94 })
-    expect(by('quiet')).toMatchObject({ amount: 4, reach: 60, speed: 20, focus: { x: 0.62, y: 1 } })
+    expect(by('quiet')).toMatchObject({ amount: 9, reach: 66, speed: 20, focus: { x: 0.62, y: 1 } })
   })
 
   it('makes a complete, valid config out of anything', async () => {
@@ -66,8 +66,8 @@ describe('the backdrop config', () => {
     expect(odd).toEqual({
       ...DEFAULT_BACKDROP,
       // Sable's image source and Agent colour do not exist here: back to the default.
-      source: 'gradient',
-      colour: 'ember',
+      source: 'bands',
+      colour: 'theme',
       pattern: 'streaks',
       style: 'ascii',
       amount: 100,
@@ -88,7 +88,7 @@ describe('the backdrop config', () => {
       'Quiet',
       'Streaks',
       'Corner',
-      'ASCII',
+      'Letters',
       'Halftone',
       'Still',
       'Mono',

@@ -82,15 +82,45 @@ for (const [name, file, words] of [
 ] as const)
   for (const word of words.split(' ')) KNOWN[word] = [name, file]
 
+/** A grammar's reader; it reads a piece at a time (`advance`), so a long text can wait its turn. */
+type Reader = { startParse(text: string): { advance(): unknown } }
+
 type Grammar = {
   name: string
   extensions: readonly string[]
-  load: () => Promise<{ language: { parser: { parse(text: string): unknown } } }>
+  load: () => Promise<{ language: { parser: Reader } }>
 }
 
 type Engine = {
   find(word: string): Grammar | null
   paint(grammar: Grammar, text: string, from?: number): Promise<Piece[]>
+}
+
+/** How long reading may hold the window before it lets it draw and answer. */
+const SLICE_MS = 8
+/** How much text is given its colours at once, once it is read. */
+const SLICE_CHARS = 16_000
+
+/** The window's next free moment (a busy one is waited for at most this long). */
+const freeMoment = () =>
+  new Promise<void>((resolve) => {
+    counted.waits++
+    if (typeof requestIdleCallback === 'function')
+      requestIdleCallback(() => resolve(), { timeout: 100 })
+    else setTimeout(resolve, 0)
+  })
+
+/** Reads a text in slices of `SLICE_MS`, each in a free moment of the window. */
+async function readInSlices(parser: Reader, text: string): Promise<unknown> {
+  const reading = parser.startParse(text)
+  let since = performance.now()
+  for (;;) {
+    const tree = reading.advance()
+    if (tree) return tree
+    if (performance.now() - since < SLICE_MS) continue
+    await freeMoment()
+    since = performance.now()
+  }
 }
 
 let engine: Promise<Engine> | null = null
@@ -176,7 +206,9 @@ function loadEngine(): Promise<Engine> {
         },
         async paint(grammar, text, from = 0) {
           const { language } = await grammar.load()
-          const tree = language.parser.parse(text) as Parameters<typeof highlightTree>[0]
+          const tree = (await readInSlices(language.parser, text)) as Parameters<
+            typeof highlightTree
+          >[0]
           const pieces: Piece[] = []
           let at = from
           const put = (to: number, kind: string) => {
@@ -188,16 +220,23 @@ function loadEngine(): Promise<Engine> {
             else pieces.push([text.slice(at, to), kind])
             at = to
           }
-          highlightTree(
-            tree,
-            classes,
-            (start, end, kind) => {
-              put(start, '')
-              put(end, kind)
-            },
-            from,
-            text.length,
-          )
+          let since = performance.now()
+          for (let start = from; start < text.length; start += SLICE_CHARS) {
+            if (performance.now() - since >= SLICE_MS) {
+              await freeMoment()
+              since = performance.now()
+            }
+            highlightTree(
+              tree,
+              classes,
+              (first, end, kind) => {
+                put(first, '')
+                put(end, kind)
+              },
+              start,
+              Math.min(text.length, start + SLICE_CHARS),
+            )
+          }
           put(text.length, '')
           return pieces
         },
@@ -271,8 +310,9 @@ function queued<T>(job: () => Promise<T>): Promise<T> {
   return next
 }
 
-/** How many blocks were painted (for the tests: none per piece of streamed text). */
-export const counted = { paints: 0 }
+/** How many blocks were painted, and how often reading one let the window go on (for the
+    tests: none painted per piece of streamed text, a long one never read in one go). */
+export const counted = { paints: 0, waits: 0 }
 
 /**
  * A block's colours: null when it has no language, it's one not known, or it's too long.

@@ -388,6 +388,13 @@ app is gone, so the app writes down which version it was installing
 (`update-install.json`): still in the old version at the next start, it says so and does not
 try again unasked. Starting the app while it is still quitting opens it again afterwards.
 
+On Windows a ready update does not end the search: the hourly check fetches a newer one beside it,
+and the older one stays installable until the newer one is whole and verified. A quit or Update
+stops that fetch, but not the last step, in which electron-updater copies the newer installer into
+the folder of the older one: stopped there, it would delete both. Someone who leaves
+the app open over several releases restarts once. On macOS the first ready update stays, because
+Squirrel.Mac already holds it and what a second one does to it has not been tried on a Mac.
+
 Installation remains owned by electron-updater's NSIS and Squirrel.Mac paths. On macOS,
 the client mounts the DMG read-only, validates its app ID, version and signature, and
 creates Squirrel's ZIP locally. A private loopback endpoint supplies the verified file
@@ -424,7 +431,10 @@ After two crashes within ten minutes (counted in `recent-crashes.json`, so also 
 the window opens on New chat instead of the chat that was in front, because that chat may be
 the cause. A window that is up when the server goes down the second time leaves the chat in front
 the same way, without loading its page again: what was typed or attached stays, and any other
-page stays in front. The note about it waits until the server answers.
+page stays in front. The note about it waits until the server answers. Chats that were only read
+ahead (the pointer rested on their row) are let go of then too, and one whose reading the server
+did not survive at once: neither a reconnect nor the pointer reads such a chat again, only
+opening it does.
 
 A closed output is no crash: whatever started the app may be gone before it, so the app, its
 server and its host ignore a broken stdout or stderr (`packages/proc/src/output.ts`). What the
@@ -761,11 +771,13 @@ attributes, or programs named `git`, so a command the app runs for itself trusts
 - A private checkout is filled by a git started inside it (`worktree add --no-checkout`, then
   `reset --hard`), because a conditional include can name other settings there.
 - A timeout ends git's whole process tree before the caller hears of it.
-- On Windows a git process now and then hangs at its start. A command that only reads is stopped
-  and started once more when it has said nothing for 20 seconds; one that may change something,
-  or that the user asked for, never runs twice.
 - A clone has no fixed limit, only one on how long git says nothing (`quietMs`): a large
   repository takes as long as it takes.
+- Git now and then hangs before its first line (one start in several thousand on Windows). A
+  read that has printed nothing after five seconds, or that a full computer had no room to start
+  (exit code `0xC0000142`), is started a second time with the whole limit again, and the first of
+  the two to end is the answer. One that may change something, or that the user asked for, never
+  runs twice.
 
 Commit, push and switching a branch are the user's own actions (`userAction`): there the
 repository's hooks, filters and settings apply as in a terminal. Agents and terminals keep their
@@ -1331,13 +1343,44 @@ same behaviour (`apps/server/src/computer-use/`).
 
 ---
 
+## Themes people write themselves
+
+A theme is a file in the data folder's `themes` folder ([THEMES.md](./THEMES.md) is how one is
+written, for people and agents alike).
+
+- **Three colours are enough.** `packages/themes` works out every other colour from base, text and
+  accent in OKLCH, moves what does not read (4.5 for text, 3 for quiet text and controls) and says
+  so. It is pure and shared: the server checks with it, the interface draws with it.
+- **The server owns the files.** `apps/server/src/themes.ts` reads, checks, watches and writes them
+  within fixed sizes, only inside the theme's own folder, and pushes `themes.changed`. A broken
+  value is left out and named; it never takes the rest of the theme with it.
+- **A theme is one style sheet over the app's own** (`themeCss`), a part per look, its values
+  written out again from parsed colours, so nothing of a file reaches the page as text. The
+  stylesheets hand it a value as `var(--th-line, <the app's own>)`. The app's own look puts no
+  sheet on the page; `syntax-look.test.ts` holds every token to its value from before themes. A
+  new fixed colour in a stylesheet needs such a name, or a theme cannot reach it.
+- **The choice is the window's**, one theme per look, in local storage with the sheet, so
+  `theme-start.js` has the colours before the interface runs. The shell keeps the ground
+  (`interface-ground.json`) for the moment before there is a page.
+- **A wallpaper program is somebody else's code.** Its GLSL is checked against a closed list (no
+  preprocessor, bounded loops), then runs on an OffscreenCanvas in a worker of its own: no page, no
+  network, no eval, the content policy unchanged. It is measured on a few hundred points before a
+  whole frame, drawn at most at 30 frames and 1.6 million points, and ended by the page when it does
+  not build, is too slow, loses the context or stops answering. One the app went down with twice
+  is not started again until it is edited.
+- **Agents** use `theme_list`, `theme_read`, `theme_write` and `theme_use` on the app's own MCP
+  endpoint, so any provider can. Using one goes to the window that shows the chat, which also says
+  what only it can find (a font not installed, a program the graphics card refuses).
+
+---
+
 ## Layout
 
 ```
 apps/      desktop (Electron shell + the designer's host) · ui (the designer's interface,
            with TasteCode's engine in src/engine) · server (core) · mobile (phone app)
 packages/  contracts · host-contracts (the interface's messages) · adapter-* · proc ·
-           design-agent · default-skills
+           themes · design-agent · default-skills
 tools/     scripts (Node, never .sh)
 ```
 
@@ -1421,6 +1464,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-22 | Added themes people write themselves: files in the data folder, three colours or everything by name, a checked GLSL wallpaper in a worker, live edits, and agent tools; the app's own look is unchanged.                                                                                                  |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
 | 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |
 | 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |

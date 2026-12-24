@@ -6,6 +6,17 @@ const MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Ma
 
 export const WAITING_KEYS = MAC ? '⇧⌘A' : 'Ctrl Shift A'
 
+/** The page's own keys (Waiting.tsx), as Settings › Keyboard shortcuts lists them. */
+export const WAITING_PAGE_KEYS: [label: string, keys: string][] = [
+  ['Next or previous', '↑ ↓'],
+  ['Open the chat', '↵'],
+  ['Allow, or send your answer', 'A'],
+  ['Always allow', MAC ? '⇧A' : 'Shift A'],
+  ['Deny', 'D'],
+  ['Pick an answer', '1 – 9'],
+  ['Skip the question', 'S'],
+]
+
 export function isWaitingKey(
   e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>,
 ) {

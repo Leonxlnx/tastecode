@@ -183,7 +183,7 @@ function DeviceRow({ device, first }: { device: Device; first: boolean }) {
     >
       <div className="f-browser-device__row">
         <span className="yl-row__icon f-browser-device__icon">
-          {doing ? <RunningIcon kind="chase" /> : <SimulatorIcon />}
+          {doing ? <RunningIcon /> : <SimulatorIcon />}
         </span>
         <span className="f-browser-device__text">
           <span className="f-browser-device__name">{device.name}</span>

@@ -379,7 +379,8 @@ describe('where the branch’s pull request stands', () => {
     await settle()
     const line = $('.f-commit-status')!
     expect(line.textContent).toBe('check (windows-latest) failed·Changes askedFix CI')
-    expect($('.f-commit-status .yl-pr__check')?.hasAttribute('data-high')).toBe(true)
+    // What the Pull requests list's colours hang on (desktop.css).
+    expect($('.f-commit-status .yl-pr__check')?.getAttribute('data-checks')).toBe('failing')
     expect(asked('prs.detail')).toEqual([
       expect.objectContaining({ repo: 'owner/app', number: 12 }),
     ])

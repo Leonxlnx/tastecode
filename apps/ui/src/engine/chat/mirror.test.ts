@@ -1,10 +1,16 @@
 import type { ChatEvent, ChatItem } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { chatMarkdown } from '../../chat/copy-markdown'
-import { ChatMirror, type Entry } from './mirror'
+import { ChatMirror, OUTPUT_MS, type Entry } from './mirror'
+import { servedPage } from './served'
 import { ALWAYS } from './words'
+
+vi.mock('./served', async (original) => {
+  const real = await original<typeof import('./served')>()
+  return { servedPage: vi.fn(real.servedPage) }
+})
 
 const SETUP = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
 const mirror = (now = () => 5000) => new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now })
@@ -158,11 +164,131 @@ describe('streamed text', () => {
     expect(chat.history().items).toEqual([{ id: 'm1', kind: 'text', text: 'kept' }])
   })
 
-  it('has no text for thinking', () => {
-    const chat = run([started(), begin({ id: 'r1', type: 'reasoning' })])
+  it('tells what is thought a few times a second, not per piece', () => {
+    let clock = 5000
+    const chat = mirror(() => clock)
+    chat.apply(started(), 1)
+    chat.apply(begin({ id: 'r1', type: 'reasoning' }), 2)
     chat.drain()
-    chat.delta('r1', 't1', 'a thought', 9)
+    let told = 0
+    // Just under two seconds of thinking, drained every 25 ms as the window is told.
+    for (let index = 0; index < 78; index += 1) {
+      chat.delta('r1', 't1', `word${index} `, 10 + index)
+      clock += 25
+      told += chat.drain().events.length
+    }
+    expect(told).toBeGreaterThan(3)
+    expect(told).toBeLessThanOrEqual(8)
+    // Fallen silent, the rest is still owed, and comes once its time is up.
+    expect(chat.pending).toBe(true)
+    clock += 250
+    expect(chat.drain().events).toEqual([
+      {
+        item: {
+          id: 'r1',
+          kind: 'thinking',
+          live: true,
+          text: Array.from({ length: 78 }, (_, index) => `word${index}`).join(' '),
+        },
+      },
+    ])
+    expect(chat.pending).toBe(false)
+  })
+
+  it('keeps what was thought with its time, live and from the log', () => {
+    const events = [
+      started(),
+      begin({ id: 'r1', type: 'reasoning' }),
+      delta('r1', 'First the '),
+      delta('r1', 'store.'),
+      end({ id: 'r1', type: 'reasoning', durationMs: 12_000 }),
+    ]
+    const thought = { id: 'r1', kind: 'thinking', ms: 12_000, text: 'First the store.' }
+    expect(run(events).history().items).toEqual([thought])
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items).toEqual([thought])
+  })
+
+  it('keeps what was thought when the turn is stopped in the middle of it', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'r1', type: 'reasoning' }),
+      delta('r1', 'Half a tho'),
+      completed('t1', 'interrupted'),
+    ])
+    expect(chat.history().items[0]).toEqual({ id: 'r1', kind: 'thinking', text: 'Half a tho' })
+  })
+
+  it('bounds a very long think and says there was more', () => {
+    const chat = run([started(), begin({ id: 'r1', type: 'reasoning' })])
+    for (let index = 0; index < 60; index += 1) chat.delta('r1', 't1', 'x'.repeat(1000), 10 + index)
+    const [row] = chat.history().items
+    expect(row).toMatchObject({ kind: 'thinking', cut: true })
+    expect(row?.kind === 'thinking' && row.text?.length).toBe(20_000)
+  })
+
+  it('keeps the end of a long output, and goes on telling it, a few times a second', () => {
+    let now = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => now })
+    let seq = 0
+    chat.apply(started(), ++seq)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'pnpm build' }), ++seq)
+    const print = (from: number, to: number) => {
+      for (let n = from; n < to; n += 1)
+        chat.delta('c1', 't1', `\u001b[32m✓\u001b[0m module ${n} transformed\r\n`, ++seq)
+    }
+    const told = () =>
+      chat
+        .drain()
+        .events.flatMap((event) => ('item' in event ? [event.item] : []))
+        .at(-1)
+    print(0, 3000)
+    const first = told()
+    if (first?.kind !== 'tool') throw new Error('no row')
+    expect(first.cut).toBe(true)
+    expect(first.output!.length).toBeLessThanOrEqual(12_000)
+    // Whole lines, in words alone, up to the newest.
+    expect(first.output).toMatch(/^✓ module \d+ transformed\n/)
+    expect(first.output!.endsWith('✓ module 2999 transformed')).toBe(true)
+
+    // More comes at once: the row waits its turn, and is not forgotten when nothing follows.
+    print(3000, 3010)
     expect(chat.drain().events).toEqual([])
+    expect(chat.pending).toBe(true)
+    now += OUTPUT_MS
+    expect(told()).toMatchObject({ output: expect.stringMatching(/module 3009 transformed$/) })
+    expect(chat.pending).toBe(false)
+
+    // However much it prints, what is kept of it stays bounded, and it is known to be cut.
+    print(3010, 30_000)
+    now += OUTPUT_MS
+    expect(told()).toMatchObject({ cut: true })
+    chat.apply(end({ id: 'c1', type: 'command', command: 'pnpm build', exitCode: 1 }), ++seq)
+    expect(told()).toMatchObject({
+      state: 'failed',
+      cut: true,
+      output: expect.stringMatching(/module 29999 transformed$/),
+    })
+  })
+
+  it('keeps the end of a finished output, and the start of anything else that is long', () => {
+    const long = Array.from({ length: 4000 }, (_, n) => `line ${n}`).join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'pnpm test', text: `${long}\nFAIL`, exitCode: 1 }),
+      end({ id: 'g1', type: 'tool_call', text: `Grep\n{"pattern":"a"}\n${long}` }),
+    ])
+    const [command, search] = chat.history().items
+    expect(command).toMatchObject({ cut: true, output: expect.stringMatching(/^line \d+\n/) })
+    expect(command).toMatchObject({ output: expect.stringMatching(/line 3999\nFAIL$/) })
+    expect(search).toMatchObject({ cut: true, output: expect.stringMatching(/^line 0\nline 1\n/) })
+    // One line longer than all that is kept still shows its end.
+    const one = run([
+      started(),
+      end({ id: 'c2', type: 'command', command: 'cat', text: `${'x'.repeat(90_000)}\nend` }),
+    ])
+    expect(one.history().items[0]).toMatchObject({ output: expect.stringMatching(/^x{100}/) })
   })
 
   it("streams a command's output onto its row", () => {
@@ -181,10 +307,48 @@ describe('streamed text', () => {
           title: 'Run',
           detail: 'pnpm test',
           state: 'running',
+          at: 1000,
           output: 'line 1\nline 2',
         },
       },
     ])
+  })
+
+  it('tells the page a command serves, also once what said so is not kept any more', () => {
+    let now = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => now })
+    chat.apply(started(), 1)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'pnpm dev' }), 2)
+    let seq = 2
+    const pageAfter = (text: string) => {
+      chat.delta('c1', 't1', text, ++seq)
+      now += OUTPUT_MS
+      const told = chat.drain().events.at(-1)
+      return told && 'item' in told && told.item.kind === 'tool' ? told.item.page : 'not told'
+    }
+    expect(pageAfter('building a module\n'.repeat(1_000))).toBeUndefined()
+    expect(pageAfter('see https://vite.dev\n')).toBeUndefined()
+    expect(pageAfter('Local: http://localhost:5173/\n')).toBe('http://localhost:5173/')
+    expect(pageAfter('open http://localhost:5173/help\n')).toBe('http://localhost:5173/')
+    expect(pageAfter('GET /index.js 200\n'.repeat(20_000))).toBe('http://localhost:5173/')
+    expect(pageAfter('Local: http://localhost:5174/\n')).toBe('http://localhost:5174/')
+    // News of it that carries no text leaves the page; a server that failed serves none.
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'pnpm dev' }), ++seq)
+    expect(chat.history().items[0]).toMatchObject({ page: 'http://localhost:5174/' })
+    chat.apply(end({ id: 'c1', type: 'command', command: 'pnpm dev', exitCode: 1 }), ++seq)
+    expect(chat.history().items[0]).not.toHaveProperty('page')
+  })
+
+  it('reads only the new piece of a long output for a page while its row waits', () => {
+    const chat = run([started(), begin({ id: 'c1', type: 'command', command: 'pnpm dev' })])
+    chat.delta('c1', 't1', 'Local: http://localhost:5173/\n'.padEnd(20_000, 'module\n'), 9)
+    chat.drain()
+    vi.mocked(servedPage).mockClear()
+    chat.delta('c1', 't1', 'fetched https://registry.npmjs.org/react\n', 10)
+    chat.drain()
+    chat.delta('c1', 't1', 'open http://localhost:5173/help\n', 11)
+    chat.drain()
+    expect(vi.mocked(servedPage).mock.calls.map(([, output]) => output.length)).toEqual([41, 32])
   })
 })
 

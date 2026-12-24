@@ -3,10 +3,12 @@ import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import electronUpdater, { type AppUpdater, type CancellationToken } from 'electron-updater'
-import { getAppCacheDir } from 'electron-updater/out/AppAdapter.js'
+import { getAppCacheDir, type AppAdapter } from 'electron-updater/out/AppAdapter.js'
 import type { DownloadUpdateOptions } from 'electron-updater/out/AppUpdater.js'
 import { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor.js'
 import { GenericProvider } from 'electron-updater/out/providers/GenericProvider.js'
+import { gt } from 'semver'
+import type { UpdateClient } from './app-updater.js'
 import {
   assetFromUpdateInfo,
   GitHubReleaseProvider,
@@ -31,8 +33,23 @@ const activeDownloads = new WeakMap<
   {
     token: CancellationToken
     finished: Promise<string[]>
+    /** electron-updater is copying it into the place of the update that was ready before. */
+    handedOver: () => boolean
   }
 >()
+
+/**
+ * Stops a download, unless it is being copied into the place of an installer that is ready.
+ * electron-updater keeps both in one folder and empties it when the copy is stopped, so there
+ * would be nothing left to install. The copy takes seconds, is verified before it takes the place,
+ * and until then the ready one can be installed.
+ */
+export function callOffDownload(updater: AppUpdater & Pick<UpdateClient, 'installProblem'>): void {
+  const active = activeDownloads.get(updater)
+  if (!active) return
+  const ready = updater.installProblem !== undefined && updater.installProblem() === undefined
+  if (!(ready && active.handedOver())) active.token.cancel()
+}
 
 export async function downloadRelease(
   updater: AppUpdater,
@@ -48,6 +65,7 @@ export async function downloadRelease(
   options.cancellationToken.on('cancel', cancel)
   if (options.cancellationToken.cancelled) cancel()
   const cancelled = () => new Error('Update download was cancelled.')
+  let handedOver = false
   const finished = withUpdateDirectory(async (directory) => {
     const info = options.updateInfoAndProvider.info
     const asset = assetFromUpdateInfo(info)
@@ -84,8 +102,11 @@ export async function downloadRelease(
         ? await prepareDmgUpdate(downloaded, directory, info.version, abort.signal)
         : downloaded
       if (abort.signal.aborted) throw cancelled()
-      return await servePreparedUpdate(file, info, (url, prepared) =>
-        install({
+      return await servePreparedUpdate(file, info, (url, prepared) => {
+        // From here on it can no longer be stopped without losing one that was ready before.
+        if (abort.signal.aborted) throw cancelled()
+        handedOver = true
+        return install({
           ...options,
           disableDifferentialDownload: true,
           updateInfoAndProvider: {
@@ -96,8 +117,8 @@ export async function downloadRelease(
               isUseMultipleRangeRequest: false,
             }),
           },
-        }),
-      )
+        })
+      })
     } catch (error) {
       // A local copy or preparation failure says nothing about them. Bytes that fail signature
       // or package validation can never install.
@@ -109,7 +130,11 @@ export async function downloadRelease(
     activeDownloads.delete(updater)
     options.cancellationToken.removeListener('cancel', cancel)
   })
-  activeDownloads.set(updater, { token: options.cancellationToken, finished })
+  activeDownloads.set(updater, {
+    token: options.cancellationToken,
+    finished,
+    handedOver: () => handedOver,
+  })
   return finished
 }
 
@@ -156,12 +181,14 @@ class DmgUpdater extends electronUpdater.MacUpdater {
   }
 }
 
-class ExeUpdater extends electronUpdater.NsisUpdater {
+/** Exported for its test, which gives it an app of its own. */
+export class ExeUpdater extends electronUpdater.NsisUpdater {
   constructor(
     options: ReleaseOptions,
     private readonly downloads: ReleaseDownloads,
+    app?: AppAdapter,
   ) {
-    super(options)
+    super(options, app)
   }
 
   protected override doDownloadUpdate(options: DownloadUpdateOptions): Promise<string[]> {
@@ -186,7 +213,8 @@ export function createReleaseUpdater(release: {
   edition?: BuildEdition | undefined
   /** Takes what electron-updater says. */
   log: (text: string) => void
-}): AppUpdater & { dispose: () => Promise<void>; installProblem?: () => string | undefined } {
+}): AppUpdater &
+  Pick<UpdateClient, 'besideReady' | 'installProblem'> & { dispose: () => Promise<void> } {
   // Installers are about 500 MB. An interrupted download waits in the machine's
   // cache (Library/Caches, or local AppData on Windows, never roaming AppData).
   const downloads = {
@@ -216,10 +244,20 @@ export function createReleaseUpdater(release: {
     void rm(downloads.directory, { recursive: true, force: true }).catch(() => {})
   })
   return Object.assign(updater, {
+    // The Windows installer waits in a file of its own until the newer one is whole here. On
+    // macOS Squirrel holds the ready update, and what a second one does to it is not known.
+    ...(process.platform === 'win32'
+      ? {
+          besideReady: {
+            newer: (version: string, than: string) => gt(version, than),
+            cancel: () => callOffDownload(updater),
+          },
+        }
+      : {}),
     dispose: async () => {
-      const active = activeDownloads.get(updater)
-      active?.token.cancel()
-      await active?.finished.catch(() => {})
+      const finished = activeDownloads.get(updater)?.finished
+      callOffDownload(updater)
+      await finished?.catch(() => {})
     },
   })
 }

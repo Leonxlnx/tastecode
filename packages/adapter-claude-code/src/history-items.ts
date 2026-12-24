@@ -1,7 +1,7 @@
 import type { Item } from '@harness/contracts'
 import { readableApiError } from './api-error.js'
 import { splitAttachedFilePaths } from './attached-files.js'
-import { shownResult, toolUseItemFields, writtenOver } from './events.js'
+import { exitCodeIn, shownResult, toolUseItemFields, writtenOver } from './events.js'
 
 export type SavedRecord = Record<string, unknown>
 
@@ -222,13 +222,8 @@ export function historyItems(
         ]
       }
       if (block.type === 'thinking' || block.type === 'redacted_thinking') {
-        return [
-          {
-            ...itemBase,
-            type: 'reasoning',
-            text: string(block.thinking) ?? 'Thinking is not available in this saved conversation.',
-          },
-        ]
+        // Claude Code saves most thinking without its words: there is nothing to read then.
+        return [{ ...itemBase, type: 'reasoning', text: string(block.thinking) ?? '' }]
       }
       if (block.type === 'tool_use' || block.type === 'server_tool_use') {
         const item = toolItem(block, { ...itemBase, status: 'started' })
@@ -239,13 +234,15 @@ export function historyItems(
       if (block.type === 'tool_result' || String(block.type).endsWith('_tool_result')) {
         const call = tools.get(string(block.tool_use_id) ?? '')
         const result = object(row.toolUseResult)
+        const text = blockText(block.content)
         const exitCode =
           typeof result.exitCode === 'number'
             ? result.exitCode
             : typeof result.code === 'number'
               ? result.code
-              : undefined
-        const text = blockText(block.content)
+              : call?.type === 'command' && block.is_error
+                ? exitCodeIn(text)
+                : undefined
         // Words meant only for the model (an answered question, a skill launching) stay out,
         // as they do live.
         const shownText = shownResult(call, text, block.is_error === true)

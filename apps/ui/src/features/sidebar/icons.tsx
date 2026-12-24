@@ -59,6 +59,31 @@ export function UnarchiveIcon({ size = 16 }: { size?: number }) {
   )
 }
 
+const BELL =
+  'M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.6L2.3 10.7a.85.85 0 0 0 .73 1.3h9.94a.85.85 0 0 0 .73-1.3L12.5 8.6V6A4.5 4.5 0 0 0 8 1.5ZM6.2 13.1a1.85 1.85 0 0 0 3.6 0Z'
+
+/** A chat's notifications: a solid bell; with `off`, struck through. */
+export function BellIcon({ size = 16, off = false }: { size?: number; off?: boolean }) {
+  const cut = useMaskId('bell')
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <defs>
+        <Cut id={cut}>{off && <path d="M3.4 1.4 14.6 12.6" strokeWidth="1.6" {...cutLine} />}</Cut>
+      </defs>
+      <path mask={`url(#${cut})`} d={BELL} />
+      {off && (
+        <path
+          d="M2.2 2.2 13.8 13.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      )}
+    </svg>
+  )
+}
+
 /** Remove from the sidebar: a solid folder, a minus cut out of it. */
 export function RemoveFolderIcon({ size = 16 }: { size?: number }) {
   const cut = useMaskId('remove-folder')

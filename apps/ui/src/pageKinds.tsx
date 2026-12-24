@@ -8,7 +8,7 @@
  */
 import { useState, type ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
-import { listed, runningLook } from './chats'
+import { listed } from './chats'
 import {
   BrowserIcon,
   ChatIcon,
@@ -68,7 +68,7 @@ const CHAT: PageKind = {
       look: status ?? 'chat',
       icon:
         status === 'running' ? (
-          <RunningIcon {...runningLook(id)} />
+          <RunningIcon />
         ) : status === 'waiting' ? (
           <WaitingIcon />
         ) : status === 'failed' ? (

@@ -45,7 +45,8 @@
   margin: 0;
   overflow: hidden;
   color: var(--nd-text);
-  font: 600 14px / 20px var(--font-ui);
+  font: 600 18px / 24px var(--font-display);
+  letter-spacing: -0.012em;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -80,6 +81,29 @@
   flex: none;
   color: var(--nd-text-3);
   transition: color var(--dur-hover) ease;
+}
+
+/* Whose chat it is, and the sign that it is at work, right beside it (AgentChip.tsx). */
+.yl-thread__logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 18px;
+}
+
+.yl-thread__logo > .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.yl-thread__where > .yl-run {
+  margin-left: -2px;
+  animation: yl-mark-in 220ms var(--nd-glide) backwards;
+}
+
+.yl-thread__chip > .yl-th__counts {
+  gap: 5px;
 }
 
 .yl-thread__name {
@@ -174,6 +198,23 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
    scroll step of a streaming answer: no fade there. */
 html[data-render='soft'] .yl-thread__scroll {
   mask-image: none;
+}
+
+/* What the mask did there at the foot, painted once: the answer ends softly over the box, never cut
+   through a line. It lies under the box, whose edge stands one pixel over the dock. A picture behind
+   the chat has nothing to fade to, and neither have the bands of New chat while they go. */
+html[data-render='soft']
+  .nd-body:not(:has(> :is(.yl-backdrop, .f-home-leave)))
+  .yl-thread__dock::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 24px;
+  background: linear-gradient(transparent, var(--nd-main-bg));
+  pointer-events: none;
 }
 
 .yl-thread__col {
@@ -368,6 +409,14 @@ html[data-render='soft'] .yl-thread__scroll {
   font-variant-numeric: tabular-nums;
 }
 
+/* The gap before it as wide as the space after its dot. */
+.yl-now__steps {
+  flex: none;
+  margin-left: -4px;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
 .yl-now__stop {
   display: inline-flex;
   flex: none;
@@ -387,20 +436,59 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 /* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
-   was cut to "Wai…" beside the hint): the "esc to stop" hint goes first; the box's own Stop
-   button stays, and Escape still stops. */
+   was cut to "Wai…" beside the hint): how many steps were taken goes first, then the "esc to stop"
+   hint; the box's own Stop button stays, and Escape still stops.
+   Scrolled past, it stays at the top of the column over the work under it: a long turn says what
+   it does wherever you read in it. Over the column's fade (.yl-edge), inside its height, so a
+   message gone to by key or by the rail still lands under both. */
 .yl-thread__now {
+  position: sticky;
+  z-index: 6;
+  top: 10px;
   flex: none;
   /* In the column under the message being answered: its mark on the steps' icon line, as high
      as the turn's own line that takes its place when the turn ends. */
   margin: -2px 0;
   animation: yl-step-in 220ms ease-out backwards;
-  container: yl-now / inline-size;
+  container: yl-now / inline-size scroll-state;
 }
 
 .yl-thread__now > .yl-now {
+  position: relative;
   height: 28px;
   padding: 0 0 0 0;
+}
+
+/* The page's own ground behind it, only while it stands over something. */
+@container yl-now scroll-state(stuck: top) {
+  .yl-thread__now > .yl-now::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -12px -8px -16px;
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--nd-main-bg) 0%, transparent),
+      var(--nd-main-bg) 18px
+    );
+  }
+}
+
+@container yl-now (width < 420px) {
+  .yl-now__steps {
+    display: none;
+  }
+}
+
+/* What goes on after the turn (GoesOn.tsx): the same line, pressed to see it in the panel. */
+.yl-now--rest {
+  max-width: 100%;
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-now--rest:hover {
+  color: var(--nd-text);
 }
 
 @container yl-now (width < 340px) {
@@ -583,8 +671,9 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-msg__bubble {
   min-width: 0;
   padding: 9px 16px;
-  border-radius: 18px;
-  background: var(--yl-soft);
+  border-radius: calc(18px * var(--th-round, 1));
+  background: var(--th-bubble, var(--yl-soft));
+  box-shadow: inset 0 0 0 1px var(--th-frame, transparent);
   color: var(--nd-text);
   font: 400 14px / 22px var(--font-ui);
   white-space: pre-wrap;
@@ -666,7 +755,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 @supports (corner-shape: squircle) {
   .yl-msg__bubble {
-    border-radius: 22px;
+    border-radius: calc(22px * var(--th-round, 1));
     corner-shape: squircle;
   }
 }
@@ -689,7 +778,7 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 22px;
   margin: 0 1px;
   padding: 0 7px 0 4px;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
   font: 500 12.5px / 1 var(--font-ui);
@@ -938,24 +1027,22 @@ html[data-render='soft'] .yl-thread__scroll {
   text-wrap: balance;
 }
 
+/* The three that lead are set in the face of the titles on New chat, smaller. */
 .yl-md [data-level='1'] {
   margin: 28px 0 10px;
-  font-size: 21px;
-  line-height: 27px;
-  letter-spacing: -0.022em;
+  font: 600 20px / 26px var(--font-display);
+  letter-spacing: -0.016em;
 }
 
 .yl-md [data-level='2'] {
   margin: 26px 0 8px;
-  font-size: 17.5px;
-  line-height: 24px;
-  letter-spacing: -0.016em;
+  font: 600 17px / 24px var(--font-display);
+  letter-spacing: -0.012em;
 }
 
 .yl-md [data-level='3'] {
-  font-size: 15px;
-  line-height: 22px;
-  letter-spacing: -0.01em;
+  font: 600 15px / 22px var(--font-display);
+  letter-spacing: -0.008em;
 }
 
 .yl-md > :is(h2, h3, h4, h5, h6):first-child {
@@ -1011,7 +1098,7 @@ html[data-render='soft'] .yl-thread__scroll {
   width: 12px;
   height: 12px;
   border-radius: 4px;
-  box-shadow: inset 0 0 0 1.5px light-dark(#b9bac0, #4f4f51);
+  box-shadow: inset 0 0 0 1.5px var(--th-outline, light-dark(#b9bac0, #4f4f51));
 }
 
 .yl-md li[data-task='done'] > .yl-md__box {
@@ -1022,26 +1109,27 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-md :not(pre) > code {
-  padding: 2px 5px;
-  border-radius: 5px;
+  margin: 0 1px;
+  padding: 2px 4px;
+  border-radius: calc(5px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 6.5%);
   color: var(--nd-text);
-  font: 380 12.25px / 1 var(--font-mono);
+  font: 400 12.5px / 1 var(--font-mono);
 }
 
 /* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
    after a word, instead of a pill's padding away. */
 .yl-md :not(pre) > code[data-tight] {
-  margin-right: -3px;
+  margin-right: -2px;
 }
 
 .yl-md__code {
   position: relative;
   margin: 4px 0 16px;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--th-round, 1));
   corner-shape: squircle;
   /* TasteCode's: one step lighter than the page, so the block reads as a surface. */
-  background: light-dark(#f6f6f7, #1c1c1e);
+  background: var(--th-code, light-dark(#f6f6f7, #1c1c1e));
   border: 1px solid var(--yl-menu-line);
 }
 
@@ -1049,7 +1137,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0;
   padding: 2px 15px 13px;
   overflow-x: auto;
-  font: 400 12.5px / 20px var(--font-mono);
+  font: 400 13px / 20px var(--font-mono);
   white-space: pre;
 }
 
@@ -1059,7 +1147,7 @@ html[data-render='soft'] .yl-thread__scroll {
   right: 5px;
   height: 22px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--th-round, 1));
   background: var(--yl-paper);
   color: var(--nd-text-2);
   font: 500 11.5px / 1 var(--font-ui);
@@ -1091,6 +1179,48 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-bottom: 0;
 }
 
+/* A quote that says what it is (`> [!WARNING]`): its sign and name over its words, which keep
+   the answer's ink. Only a warning has a hue. */
+.yl-md__note {
+  margin: 0 0 12px;
+  padding: 1px 0 1px 15px;
+  border-left: 2px solid rgb(var(--yl-fg) / 16%);
+}
+
+.yl-md__note > :last-child {
+  margin-bottom: 0;
+}
+
+.yl-md p.yl-md__note-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  color: var(--nd-text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.yl-md__note[data-kind='important'] > .yl-md__note-name {
+  color: var(--nd-text);
+}
+
+.yl-md__note[data-kind='warning'] {
+  border-color: rgb(var(--yl-warn-rgb) / 55%);
+}
+
+.yl-md__note[data-kind='warning'] > .yl-md__note-name {
+  color: var(--yl-warn-2);
+}
+
+.yl-md__note[data-kind='caution'] {
+  border-color: rgb(var(--yl-del-rgb) / 55%);
+}
+
+.yl-md__note[data-kind='caution'] > .yl-md__note-name {
+  color: var(--yl-del);
+}
+
 .yl-md hr {
   height: 1px;
   margin: 22px 0;
@@ -1101,8 +1231,35 @@ html[data-render='soft'] .yl-thread__scroll {
 /* A table as the designer set it, open on the page: rows parted by a hairline, the head row
    smaller and quieter, scrolling sideways inside itself when it's wider. */
 .yl-md__table {
-  margin: 2px 0 16px;
+  min-width: 0;
   overflow-x: auto;
+}
+
+/* The table and, under the pointer or the keys, its Copy (the code block's): right beside its
+   head row where there's room, else over its corner. */
+.yl-md__sheet {
+  display: flex;
+  margin: 2px 0 16px;
+}
+
+.yl-md__sheet-end {
+  position: relative;
+  flex: 0 9999 76px;
+  min-width: 0;
+}
+
+.yl-md__sheet-end > .f-code-pill {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  background: var(--yl-paper);
+  opacity: 0;
+}
+
+.yl-md__sheet:hover .f-code-pill,
+.yl-md__sheet-end > .f-code-pill:focus-visible,
+.yl-md__sheet-end > .f-code-pill[data-copied] {
+  opacity: 1;
 }
 
 .yl-md table {
@@ -1125,6 +1282,14 @@ html[data-render='soft'] .yl-thread__scroll {
   overflow-wrap: break-word;
 }
 
+.yl-md :is(th, td)[data-align='end'] {
+  text-align: right;
+}
+
+.yl-md :is(th, td)[data-align='center'] {
+  text-align: center;
+}
+
 .yl-md :is(th, td):last-child {
   padding-right: 8px;
 }
@@ -1143,7 +1308,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-md__link {
   color: var(--nd-text);
   text-decoration: underline;
-  text-decoration-color: rgb(var(--yl-fg) / 32%);
+  text-decoration-color: var(--th-link, rgb(var(--yl-fg) / 32%));
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   transition: text-decoration-color var(--dur-hover) ease;
@@ -1226,7 +1391,9 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-tl__words {
   display: flex;
-  flex: 0 1 auto;
+  /* All of the row: what a step is on has the room there is, and what came of it (its counts, its
+     time) stands at one edge in every row. */
+  flex: 1 1 auto;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
@@ -1279,6 +1446,60 @@ html[data-render='soft'] .yl-thread__scroll {
   font-size: 12px;
 }
 
+.yl-tl__time {
+  flex: none;
+  color: var(--nd-text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-tl__time:has(> :empty) {
+  display: none;
+}
+
+/* Under a closed step, on its words' line: why it failed, or the newest line a command printed. */
+.yl-tl__says {
+  margin: -2px 8px 4px 32px;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-tl__says[data-mono] {
+  font: 400 11.5px / 18px var(--font-mono);
+}
+
+/* The page a command serves: a button of its own beside the row, which it can't stand inside. */
+.yl-tl__paper:has(> .yl-tl__page) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.yl-tl__paper:has(> .yl-tl__page) > .yl-acc {
+  grid-column: 1 / -1;
+}
+
+.yl-tl__page {
+  height: 28px;
+  max-width: 200px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 400 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-tl__page:is(:hover, :focus-visible) {
+  color: var(--nd-text);
+}
+
 .yl-tl[data-state='denied'] .yl-tl__title,
 .yl-tl[data-state='failed'] .yl-tl__title {
   color: var(--nd-text-2);
@@ -1308,6 +1529,16 @@ html[data-render='soft'] .yl-thread__scroll {
   opacity: 1;
 }
 
+/* A row that does not open ends where the words of the others do. Not found by :has(.yl-tl__chev):
+   each step that comes in with one had the browser work out the styles of the whole page again. */
+.yl-steps > .yl-acc .yl-tl__row:is(.yl-steps__sum, :not([aria-expanded])) {
+  padding-right: 30px;
+}
+
+.yl-steps__sum > .yl-tl__words {
+  flex: 0 1 auto;
+}
+
 .yl-steps__sum .yl-tl__chev {
   margin: 0;
   opacity: 1;
@@ -1324,6 +1555,11 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-thread .yl-th__diff {
   margin: 2px 8px 8px 32px;
+  font: 400 13px / 20px var(--font-mono);
+}
+
+.yl-thread .yl-th__diff .yl-diff__line {
+  min-height: 20px;
 }
 
 .yl-tl__out {
@@ -1332,7 +1568,7 @@ html[data-render='soft'] .yl-thread__scroll {
   padding: 7px 11px;
   overflow: auto;
   border: 1px solid var(--yl-menu-line);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--th-round, 1));
   corner-shape: squircle;
   background: var(--yl-code-bg);
   color: var(--nd-text);
@@ -1343,6 +1579,20 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-tl__cut {
   color: var(--nd-text-3);
+}
+
+/* What the agent thought, opened: quieter than its answer, on the row's words' edge. */
+.yl-tl__thought {
+  max-height: 300px;
+  margin: 2px 8px 8px 32px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.yl-tl__thought .yl-md {
+  color: var(--nd-text-2);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* An opened step's whole command, path or query (its row shows the first words). */
@@ -1599,6 +1849,11 @@ html[data-render='soft'] .yl-thread__scroll {
   text-wrap: pretty;
 }
 
+/* Answered from the keyboard: of several questions, the one the digits go to stands out. */
+.yl-q__card[data-keys] .yl-q__one:not([aria-current]) .yl-q__ask {
+  color: var(--nd-text-3);
+}
+
 .yl-q__opt {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
@@ -1724,6 +1979,21 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text-3);
 }
 
+/* One file changed: its row is the card's head, and there is no other. */
+.yl-files__row[data-alone] {
+  height: 32px;
+  padding-left: 10px;
+}
+
+.yl-files__row[data-alone] > .nd-icon {
+  flex: none;
+  color: var(--nd-text-3);
+}
+
+.yl-files__row[data-alone] > .yl-files__name {
+  font-weight: 500;
+}
+
 .yl-files__title {
   color: var(--nd-text);
   font: 500 13px / 18px var(--font-ui);
@@ -1768,14 +2038,22 @@ html[data-render='soft'] .yl-thread__scroll {
   flex: none;
   height: 16px;
   padding: 0 5px;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font: 500 11px / 16px var(--font-ui);
 }
 
+/* A diff lies in the card itself, from edge to edge: no box inside the box. */
 .yl-files .yl-th__diff {
-  margin: 2px 6px 6px;
+  margin: 4px -4px;
+  border-width: 1px 0;
+  border-radius: 0;
+}
+
+.yl-files__row[data-ends] ~ .yl-acc .yl-th__diff {
+  margin-bottom: -4px;
+  border-bottom: 0;
 }
 
 .yl-files__tray {
@@ -1824,6 +2102,12 @@ html[data-render='soft'] .yl-thread__scroll {
   user-select: text;
 }
 
+/* It was stopped: no other ending has a sign and the stronger ink. */
+.yl-turn[data-state='stopped'] {
+  gap: 6px;
+  color: var(--nd-text-2);
+}
+
 /* A failed turn: a quiet notice of its own (after Sable's), the warm mark carrying the colour,
    its way on a real secondary button. */
 .yl-turn[data-state='failed'] {
@@ -1832,7 +2116,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-top: 2px;
   padding: 7px 8px 7px 12px;
   border: 1px solid var(--yl-menu-line);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--th-round, 1));
   corner-shape: squircle;
   background: rgb(var(--yl-fg) / 2.5%);
   font-size: 13px;
@@ -1873,6 +2157,12 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text-2);
 }
 
+/* The work of a turn that was stopped has the sign and the ink of its ending (`.yl-turn`). */
+.yl-work[data-state='stopped'] > .yl-work__head,
+.yl-work[data-state='stopped'] > .yl-work__head .yl-tl__detail {
+  color: var(--nd-text-2);
+}
+
 .yl-work__head .yl-tl__chev {
   color: var(--nd-text-3);
 }
@@ -1887,6 +2177,14 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-work__body .yl-steps {
   margin: 0;
+}
+
+/* What folds up in front of the reader keeps the look and the gaps it had in the column. */
+.yl-work__stood {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 8px 2px;
 }
 
 .yl-work__said {
@@ -2209,11 +2507,13 @@ html[data-render='soft'] .yl-thread__scroll {
   rotate: 180deg;
 }
 
-::highlight(yl-find) {
+/* On the column, whose text takes them over: a bare ::highlight() is worked out for every element
+   (stream.css.test.ts). */
+.yl-thread__col::highlight(yl-find) {
   background-color: rgb(var(--yl-fg) / 10%);
 }
 
-::highlight(yl-find-now) {
+.yl-thread__col::highlight(yl-find-now) {
   background-color: var(--nd-text);
   color: var(--yl-on-ink);
 }
@@ -2295,7 +2595,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-over__chip {
   flex: none;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--th-round, 1));
   background: var(--yl-soft);
   color: var(--nd-text-2);
   font: 500 11.5px / 20px var(--font-ui);
@@ -2894,9 +3194,9 @@ html[data-render='soft'] .yl-thread__scroll {
   border-radius: 5px;
   background: linear-gradient(
       90deg,
-      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 25%,
-      light-dark(#e7e8eb, rgb(255 255 255 / 9%)) 50%,
-      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 75%
+      var(--th-hover, light-dark(#f1f2f4, rgb(255 255 255 / 4%))) 25%,
+      var(--th-fill, light-dark(#e7e8eb, rgb(255 255 255 / 9%))) 50%,
+      var(--th-hover, light-dark(#f1f2f4, rgb(255 255 255 / 4%))) 75%
     )
     0 0 / 200% 100%;
   animation: yl-sheen 1.6s linear infinite;
@@ -3802,7 +4102,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-left: 12px;
   padding: 7px 10px 8px;
   border: 0.5px solid var(--yl-menu-edge);
-  border-radius: 10px;
+  border-radius: calc(10px * var(--th-round, 1));
   corner-shape: squircle;
   background: var(--yl-paper);
   background-clip: padding-box;
@@ -3994,7 +4294,7 @@ html[data-render='soft'] .yl-thread__scroll {
   justify-self: center;
   height: 28px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--th-round, 1));
   corner-shape: squircle;
   background: rgb(23 23 26 / max(var(--yl-vis-shade), 0.14));
   box-sizing: border-box;
@@ -4090,7 +4390,7 @@ html[data-render='soft'] .yl-thread__scroll {
   padding: 0 4px 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: light-dark(#f6f7f8, #161617);
+  background: var(--th-well, light-dark(#f6f7f8, #161617));
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -4197,11 +4497,11 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__dl[data-op='add'] {
-  background: rgb(var(--yl-add-rgb) / 8%);
+  background: var(--th-added-fill, rgb(var(--yl-add-rgb) / 8%));
 }
 
 .yl-vis__dl[data-op='del'] {
-  background: rgb(var(--yl-del-rgb) / 7%);
+  background: var(--th-removed-fill, rgb(var(--yl-del-rgb) / 7%));
 }
 
 .yl-vis__dn {
@@ -4279,7 +4579,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__tag[data-weight='2'] {
-  background: light-dark(#e7e8eb, rgb(255 255 255 / 11%));
+  background: var(--th-fill, light-dark(#e7e8eb, rgb(255 255 255 / 11%)));
   color: var(--nd-text);
 }
 
@@ -4468,7 +4768,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 4px 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: light-dark(#f6f7f8, rgb(255 255 255 / 4%));
+  background: var(--th-well, light-dark(#f6f7f8, rgb(255 255 255 / 4%)));
 }
 
 .yl-vis__qline {
@@ -4553,7 +4853,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-vis__card-item {
   padding: 7px 9px;
   border-bottom: 0.5px solid var(--yl-seam);
-  border-radius: 9px;
+  border-radius: calc(9px * var(--th-round, 1));
   corner-shape: squircle;
   background: var(--yl-paper);
   background-clip: padding-box;
@@ -4644,7 +4944,7 @@ html[data-render='soft'] .yl-thread__scroll {
   position: absolute;
   top: 0;
   height: 100%;
-  background: light-dark(#fff, #28282a);
+  background: var(--th-raised, light-dark(#fff, #28282a));
   transition:
     translate 340ms var(--nd-glide),
     scale 340ms var(--nd-glide);
@@ -4995,7 +5295,7 @@ html[data-render='soft'] .yl-thread__scroll {
   border: 1px solid rgb(var(--yl-fg) / 10%);
   border-radius: 9px;
   corner-shape: squircle;
-  background: light-dark(#e7e8eb, #262628);
+  background: var(--th-fill, light-dark(#e7e8eb, #262628));
   background-clip: border-box;
   box-sizing: border-box;
 }
@@ -5212,25 +5512,24 @@ html[data-render='soft'] .yl-thread__scroll {
   position: absolute;
   right: 14px;
   z-index: 4;
-  width: 12px;
+  width: 16px;
   pointer-events: none;
 }
 
 .yl-navrail__mark {
   position: absolute;
   right: 0;
-  width: 8px;
+  width: 10px;
   height: 2px;
   margin-top: -1px;
   padding: 0;
   border: 0;
   border-radius: 1px;
-  background: var(--nd-text-3);
-  opacity: 0.45;
+  background: var(--th-text-faint, color-mix(in srgb, var(--nd-text-3) 60%, transparent));
   pointer-events: auto;
   cursor: pointer;
   transition:
-    opacity 120ms ease-out,
+    background-color 120ms ease-out,
     width 120ms ease-out;
 }
 
@@ -5238,17 +5537,17 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-navrail__mark::before {
   content: '';
   position: absolute;
-  inset: -3px -4px;
+  inset: -5px -6px;
 }
 
 .yl-navrail__mark:hover {
-  opacity: 1;
+  background: var(--nd-text);
 }
 
+/* Where you are, in the colour of the band the chat came from (features/strip.css). */
 .yl-navrail__mark[data-on] {
-  width: 11px;
-  background: var(--nd-text);
-  opacity: 0.6;
+  width: 16px;
+  background: var(--yl-tick, var(--nd-text));
 }
 
 /* A form: a few questions answered at once, sent as the user's reply. */
@@ -5322,9 +5621,9 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__opt[aria-checked='true'] {
-  background: var(--nd-text);
+  background: var(--th-action, var(--nd-text));
   box-shadow: none;
-  color: var(--yl-on-ink);
+  color: var(--th-on-action, var(--yl-on-ink));
 }
 
 .yl-vis__opt:disabled:not([aria-checked='true']) {
@@ -5345,8 +5644,8 @@ html[data-render='soft'] .yl-thread__scroll {
   border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
   font: 550 12.5px / 1 var(--font-ui);
   cursor: pointer;
   transition: opacity 140ms ease;
@@ -5359,7 +5658,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. */
 .yl-thread__col ::selection {
-  background: light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%));
+  background: var(--th-selection, light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%)));
 }
 
 /* Under an answer, the first control's icon sits on the text's left edge (its button hangs 6px
@@ -5400,6 +5699,32 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0 4px 0 -3px;
 }
 
+/* A picture is seen, not named: its number is for a screen reader. */
+.yl-msg__bubble .yl-msg__chip:has(> img) {
+  height: auto;
+  margin: 2px 6px 0 -3px;
+  padding: 0;
+  background: none;
+}
+
+.yl-msg__bubble .yl-msg__chip > img {
+  width: auto;
+  min-width: 40px;
+  max-width: 160px;
+  height: 72px;
+  border-radius: calc(9px * var(--th-round, 1));
+  corner-shape: squircle;
+  box-shadow: var(--yl-card-edge);
+}
+
+.yl-msg__bubble .yl-msg__chip > img + .yl-msg__chipname {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
    its chevron hangs into the margin (as a list marker does) instead of pushing the words in.
    Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
@@ -5421,6 +5746,6 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text);
 }
 
-.yl-tl[data-state='failed'] .yl-tl__icon {
+.yl-tl[data-state='failed'] :is(.yl-tl__icon, .yl-tl__note) {
   color: var(--yl-del);
 }

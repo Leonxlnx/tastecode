@@ -29,7 +29,13 @@ export type UpdateState = {
 
 /** What a chat is doing, as the shell's notifications care (apps/desktop/src/chat-attention.ts). */
 export type ReportedChatState = 'working' | 'approval' | 'input' | 'failed'
-export type ReportedChat = { id: string; title: string; state: ReportedChatState }
+export type ReportedChat = {
+  id: string
+  title: string
+  state: ReportedChatState
+  /** Muted: it counts on the badge, and the taskbar doesn't flash for it. */
+  muted?: true
+}
 /** Which chats the shell notifies about: none, those that need you, or also those that end;
     or none while it still badges the icon (the page shows its own notifications). */
 export type ChatNotificationMode = 'off' | 'needs-you' | 'needs-you-or-finished' | 'badge-only'
@@ -67,6 +73,10 @@ export type ShellBridge = {
   /** Opens the folder the open-source licences ship in, with their notices picked out; false
       when they are not there (apps/desktop/src/licence-notices.ts). */
   openLicences?: () => Promise<boolean>
+  /** Opens a file of the themes folder (its place in there) with the person's own editor: '' when
+      it opened, 'shown' when it was shown in its folder instead
+      (apps/desktop/src/open-theme-file.ts). */
+  openThemeFile?: (path: string) => Promise<string>
 }
 
 /** The bridge, if this page runs in the desktop app. */

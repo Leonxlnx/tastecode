@@ -41,6 +41,8 @@ const start =
 let state: Workspace = { opened: firstOpened, project: start.id, branch: start.main, known: [] }
 /** Whether the server's list of projects has come (with no server it never does). */
 let listed = false
+/** The listed projects whose folder is gone (moved or deleted). */
+let gone: ReadonlySet<string> = new Set()
 /** Folders opened here that the server hasn't listed yet: just opened, or (before the
     folders opened here moved to the server, sidebar store) every one of them. Shown until
     it lists them; one it stops listing after that was removed. */
@@ -76,6 +78,15 @@ export const allProjects = (opened: Project[]) =>
       ]
 
 /**
+ * The folders in which a repository can be opened here: those of every project, however it came
+ * to the sidebar, the ones opened in this window first. Not the designer's examples.
+ */
+export const projectFolders = (workspace: Workspace) =>
+  (host.demo ? workspace.opened : allProjects(workspace.opened))
+    .map((one) => one.id)
+    .filter((id) => id !== NO_FOLDER.id && !gone.has(id))
+
+/**
  * The server's projects as the project menu lists them, in the server's order. Its git
  * state is read when one is chosen (refreshProject); until then it's on `main`, as a folder
  * git can't read is when it's opened (addFolder). One read before keeps what it read.
@@ -101,11 +112,11 @@ watchPlaces((places) => {
   const first = !listed
   listed = true
   for (const place of places) waiting.delete(place.path)
+  gone = new Set(places.filter((place) => place.gone).map((place) => place.path))
   set({ known: knownOf(places, state.known) })
   if (state.project === NO_FOLDER.id || host.demo) return
   // A project whose folder is gone (moved or deleted) is listed, but a new chat there could
   // not start: it is never the one New chat and Ctrl+T start in by themselves.
-  const gone = new Set(places.filter((place) => place.gone).map((place) => place.path))
   const all = allProjects(state.opened)
   if (!all.some((one) => one.id === state.project) || gone.has(state.project)) {
     // Removed (here, in another window, or before this launch) or gone from the disk: never

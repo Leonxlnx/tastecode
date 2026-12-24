@@ -98,7 +98,7 @@ export function ConnectionLine() {
             role={shown.tone === 'quiet' ? 'status' : 'alert'}
           >
             <span className="f-sidebar-line__mark" aria-hidden>
-              {shown.running && <RunningIcon kind="chase" />}
+              {shown.running && <RunningIcon />}
             </span>
             <span className="f-sidebar-line__text">
               {shown.text}

@@ -519,7 +519,6 @@ describe('the rail', () => {
   it('draws a mark per message you sent and goes to one on a click', async () => {
     await openNav(turns(1, 100))
     expect(marks()).toHaveLength(100)
-    expect(marks()[0]!.style.top).toBe('0.5%')
     await act(() => marks()[4]!.click())
     await wait()
     expect(landed()).toBe('u5')

@@ -198,6 +198,53 @@ describe('a Codex turn that ends while its work still runs', () => {
     expect(lifecycle(events)).toEqual(['exec-server started', 'turn interrupted'])
   })
 
+  it('says that it asks again, and that the answer goes on', async () => {
+    const { rpc, events, started, endTurn } = await runningTurn()
+    const retry = (message: string, codexErrorInfo: JsonRpcValue = 'other') =>
+      rpc.emitNotification('error', {
+        threadId: THREAD,
+        turnId: TURN,
+        willRetry: true,
+        error: { message, codexErrorInfo, additionalDetails: 'stream disconnected' },
+      })
+    const notices = () =>
+      events.flatMap((event) =>
+        (event.type === 'item.started' || event.type === 'item.completed') &&
+        event.item.type === 'notice'
+          ? [event.item]
+          : [],
+      )
+    retry('Reconnecting... 1/5')
+    retry('Reconnecting... 2/5')
+    // Output of a command that ran meanwhile is no answer.
+    rpc.emitNotification('item/commandExecution/outputDelta', {
+      threadId: THREAD,
+      turnId: TURN,
+      itemId: 'exec-server',
+      delta: 'ready',
+    })
+    expect(notices().map((item) => `${item.status}: ${item.text}`)).toEqual([
+      "started: Codex can't be reached. Trying again, 1 of 5",
+      "started: Codex can't be reached. Trying again, 2 of 5",
+    ])
+    started(message('answer', 'final_answer', ''), 1_250)
+    expect(notices().at(-1)).toMatchObject({
+      status: 'completed',
+      text: 'Codex could not be reached. It answered on try 2.',
+    })
+    expect(new Set(notices().map((item) => item.id)).size).toBe(1)
+
+    // Another wait of the turn is a line of its own, and the turn ends in it.
+    retry('Reconnecting... 1/5', 'serverOverloaded')
+    endTurn('failed')
+    expect(notices().at(-1)).toMatchObject({
+      status: 'failed',
+      text: 'Codex is overloaded. Trying again, 1 of 5',
+    })
+    expect(new Set(notices().map((item) => item.id)).size).toBe(2)
+    expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+  })
+
   it('takes a Stop that arrives after the turn ended as nothing to do', async () => {
     const { rpc, endTurn } = await runningTurn()
     endTurn('completed')

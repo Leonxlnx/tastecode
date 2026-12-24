@@ -91,6 +91,26 @@ describe('a step on a history page', () => {
     expect(running({ command, text: 'out '.repeat(50_000) }).text!.length).toBeLessThan(4_200)
   })
 
+  it('keeps what a check found whole, and cuts what a sub-agent answered', () => {
+    const summary = 'A point. '.repeat(2_000)
+    const answered = (check?: true): DomainEvent => ({
+      type: 'item.completed',
+      item: {
+        id: 'agent',
+        turnId: 't1',
+        type: 'tool_call',
+        status: 'completed',
+        createdAt: 0,
+        subagent: { id: 'a1', state: 'completed', summary, ...(check ? { check } : {}) },
+      },
+    })
+    const check = answered(true)
+    expect(shortenEvent(check)).toBe(check)
+    expect(shortenEvent(answered())).toMatchObject({
+      item: { shortened: { summary: summary.length } },
+    })
+  })
+
   it('keeps a JSON answer JSON', () => {
     const answer = { content: [{ type: 'text', text: 'row\n'.repeat(50_000) }] }
     const item = shortened({ type: 'tool_call', text: `query\n{"q":1}\n${JSON.stringify(answer)}` })

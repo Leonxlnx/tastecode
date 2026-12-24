@@ -136,6 +136,8 @@ export function claudeCliArgs(options: Options): string[] {
   }
   if (options.sessionId) args.push(`--session-id=${options.sessionId}`)
   if (options.persistSession === false) args.push('--no-session-persistence')
+  if (options.managedSettings)
+    args.push('--managed-settings', JSON.stringify(options.managedSettings))
   if (options.settings !== undefined)
     args.push(
       '--settings',
@@ -319,6 +321,17 @@ class ClaudeCliQuery implements ClaudeQueryRuntime, ClaudeUsageQueryRuntime {
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     await this.#request({ subtype: 'set_permission_mode', mode })
+  }
+
+  async setMaxThinkingTokens(
+    budget: number | null,
+    display?: 'summarized' | 'omitted' | 'highlights' | null,
+  ): Promise<void> {
+    await this.#request({
+      subtype: 'set_max_thinking_tokens',
+      max_thinking_tokens: budget,
+      ...(display === undefined ? {} : { thinking_display: display }),
+    })
   }
 
   async supportedModels(): Promise<ModelInfo[]> {

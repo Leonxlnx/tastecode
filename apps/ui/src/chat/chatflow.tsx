@@ -1,16 +1,19 @@
 /**
  * TasteCode's controls in the designer's chat, handed to his ChatView in one piece so his file
  * only says where each goes: a waiting message's controls and note (Queued.tsx), Restore
- * beside a message or a turn line and its card under it, and a turn's Undo (Restore.tsx).
+ * beside a message or a turn line and its card under it, a turn's Undo (Restore.tsx), and
+ * having its changes checked by another agent (Check.tsx).
  * Each is there only where the chat can do it (TasteCode's server, nothing running).
  */
 import type { ReactNode } from 'react'
 import type { ChatItem } from '@yolren/contracts'
 import { host } from '../host'
+import { CheckAct, CheckCards } from './Check'
 import { QueuedActs, waitNote, waitsForYou, type Queue } from './Queued'
 import { RestoreAct, RestoreCard, UndoChanges, type Points } from './Restore'
 
 type Said = Extract<ChatItem, { kind: 'user' }>
+type Ended = Extract<ChatItem, { kind: 'turn' }>
 
 export function chatflow({
   chat,
@@ -23,18 +26,37 @@ export function chatflow({
   queue: Queue
   points: Points
 }) {
+  /** Restore beside a message of yours (`what: 'message'`) or a turn's line. */
+  const more = (row: string, what: 'message' | 'turn') => {
+    const point = working
+      ? undefined
+      : what === 'message'
+        ? points.byItem.get(row)
+        : points.byTurn.get(row)
+    if (!point) return undefined
+    return (hints: boolean) => (
+      <RestoreAct chat={chat} row={row} point={point} what={what} hints={hints} />
+    )
+  }
   return {
-    /** Restore beside a message of yours (`what: 'message'`) or a turn's line. */
-    more(row: string, what: 'message' | 'turn') {
-      const point = working
-        ? undefined
-        : what === 'message'
-          ? points.byItem.get(row)
-          : points.byTurn.get(row)
-      if (!point) return undefined
+    more,
+    /** On a turn's line: having its changes checked, then Restore. */
+    turn(item: Ended, agent: string | undefined) {
+      const restore = more(item.id, 'turn')
+      const checkable = host.engine && !working && item.files.length > 0
+      if (!checkable) return restore
       return (hints: boolean) => (
-        <RestoreAct chat={chat} row={row} point={point} what={what} hints={hints} />
+        <>
+          <CheckAct chat={chat} turn={item} own={agent} hints={hints} />
+          {restore?.(hints)}
+        </>
       )
+    },
+    /** The checks of a turn, under its line. */
+    checks(item: Ended, onSay: (text: string) => void) {
+      return host.engine && item.files.length > 0 ? (
+        <CheckCards chat={chat} turn={item} busy={working} onSay={onSay} />
+      ) : undefined
     },
     /** A waiting message's controls and note. */
     waits(item: Said) {

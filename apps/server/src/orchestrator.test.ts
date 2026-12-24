@@ -293,6 +293,11 @@ class FakeSession implements AgentSession {
   async stopBackgroundTask(taskId: string): Promise<void> {
     this.stoppedTasks.push(taskId)
   }
+  /** The background helpers that still work, reported with the next `showTasks`. */
+  shownAgents: Array<{ id: string; description: string }> = []
+  backgroundAgents(): ReadonlyArray<{ id: string; description: string }> {
+    return this.shownAgents
+  }
   /** The agent reports the background shells that still run. */
   showTasks(tasks: Array<{ id: string; description: string }>): void {
     this.shownTasks = tasks
@@ -485,6 +490,7 @@ function harness(
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const modelSwitches: Array<{ threadId: string; model: string }> = []
   const backgroundTaskPushes: string[][] = []
+  const chatRowChanges = { count: 0 }
   /** How often the user was told that the disk is full. */
   const diskFull = vi.fn()
   /** The folders whose terminals the desktop was asked to end. */
@@ -580,6 +586,7 @@ function harness(
     onModelSwitched: (threadId, model) => modelSwitches.push({ threadId, model }),
     onBackgroundTasks: (tasks) =>
       backgroundTaskPushes.push(tasks.map((task) => `${task.threadId}/${task.id}`)),
+    onChatRow: () => void (chatRowChanges.count += 1),
     mcpConfig: temporaryMcpConfig(),
     readCredential: (reference) => {
       if (credentialFailure.current) throw credentialFailure.current
@@ -625,6 +632,7 @@ function harness(
     commandChanges,
     modelSwitches,
     backgroundTaskPushes,
+    chatRowChanges,
     diskFull,
     endedTerminals,
     queueNotificationError,
@@ -801,6 +809,59 @@ describe('a full disk', { timeout: 30_000 }, () => {
       expect(store.history(id).filter(({ event }) => event.type === 'turn.completed')).toHaveLength(
         1,
       )
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('never ends a session over its background work, and keeps that once there is space', async () => {
+    const { store, sessions, orchestrator, logs } = harness()
+    try {
+      const { id } = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      const write = vi.spyOn(store, 'setBackgroundWorkSnapshot').mockImplementation(() => {
+        throw full()
+      })
+      // The adapter ends its session over a listener that throws.
+      expect(() => session.showTasks([{ id: 'b1', description: 'pnpm dev' }])).not.toThrow()
+      expect(orchestrator.background(id)).toMatchObject({ commands: 1 })
+      expect(() => session.showTasks([{ id: 'b2', description: 'pnpm test' }])).not.toThrow()
+      expect(store.backgroundWorkSnapshot()).toBeUndefined()
+      expect(logs.filter((line) => line.includes('background work'))).toHaveLength(1)
+
+      write.mockRestore()
+      await vi.waitFor(
+        () =>
+          expect(JSON.parse(store.backgroundWorkSnapshot() ?? '{}')).toEqual({
+            [id]: { running: [{ name: 'pnpm test' }] },
+          }),
+        10_000,
+      )
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('lets go of a session that ended, and tells the next one what was lost', async () => {
+    const { store, sessions, orchestrator } = harness()
+    try {
+      const { id } = await orchestrator.startThread('codex', '/repo')
+      await orchestrator.submitTurn(id, 'Build it.')
+      const session = sessions[0]!
+      session.showTasks([{ id: 'b1', description: 'pnpm test' }])
+      vi.spyOn(store, 'setBackgroundWorkSnapshot').mockImplementation(() => {
+        throw full()
+      })
+      expect(() => session.emitBackgroundTasksLost(['pnpm test'])).not.toThrow()
+      expect(() => session.emitDisconnected()).not.toThrow()
+      expect(orchestrator.isTurnRunning(id)).toBe(false)
+      expect(orchestrator.background(id)).toBeUndefined()
+
+      await orchestrator.submitTurn(id, 'Go on.')
+      expect(sessions[1]!.sent).toEqual([`${lostTasksNotice(['pnpm test'])}Go on.`])
+      expect(orchestrator.lostBackground(id)).toBeUndefined()
     } finally {
       await orchestrator.disposeAll()
       store.close()
@@ -1731,6 +1792,224 @@ describe('idle thread runtime retention', () => {
       expect(tasks.every((task) => task.threadId === thread.id)).toBe(true)
     } finally {
       await orchestrator.disposeAll()
+    }
+  })
+
+  it('says what a chat goes on with outside its turn, and tells the list of each change once', async () => {
+    const { orchestrator, sessions, chatRowChanges } = harness()
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      expect(orchestrator.background(thread.id)).toBeUndefined()
+
+      session.shownAgents = [
+        { id: 'a1', description: 'Read the parser' },
+        // A workflow can be stopped like a command, and works like a helper: it counts once.
+        { id: 'w1', description: 'Review everything' },
+      ]
+      session.showTasks([
+        { id: 'b1', description: 'pnpm test' },
+        { id: 'w1', description: 'Review everything' },
+      ])
+      const running = orchestrator.background(thread.id)
+      expect(running).toEqual({
+        agents: 2,
+        commands: 1,
+        since: expect.any(Number),
+        newestCommandAt: orchestrator.backgroundTasks()[0]!.startedAt,
+      })
+      expect(chatRowChanges.count).toBe(1)
+      expect(orchestrator.sidebarStatusChangesSince(0)).toContain(thread.id)
+
+      // The same report again changes nothing, and the answer stays the same object.
+      session.showTasks([...session.shownTasks])
+      expect(orchestrator.background(thread.id)).toBe(running)
+      expect(chatRowChanges.count).toBe(1)
+
+      session.shownAgents = []
+      session.showTasks([])
+      expect(orchestrator.background(thread.id)).toBeUndefined()
+      expect(chatRowChanges.count).toBe(2)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it.each(['quit', 'crash'] as const)(
+    'reports the background work a %s ended, and tells the agent with the next prompt',
+    async (end) => {
+      const store = new Store(':memory:')
+      const before = harness(undefined, store)
+      const thread = await before.orchestrator.startThread('codex', process.cwd())
+      const done = await before.orchestrator.startThread('codex', process.cwd())
+      const [session, other] = before.sessions
+      session!.shownAgents = [{ id: 'a1', description: 'Read the parser' }]
+      session!.showTasks([{ id: 'b1', description: 'pnpm test' }])
+      // Work that ended before the app did is not lost.
+      other!.showTasks([{ id: 'b2', description: 'pnpm build' }])
+      other!.showTasks([])
+      if (end === 'quit') await before.orchestrator.disposeAll()
+
+      const after = harness(undefined, store)
+      try {
+        expect(after.orchestrator.background(thread.id)).toBeUndefined()
+        expect(after.orchestrator.lostBackground(thread.id)).toEqual({
+          count: 2,
+          names: ['Read the parser', 'pnpm test'],
+        })
+        expect(after.orchestrator.lostBackground(done.id)).toBeUndefined()
+
+        await after.orchestrator.submitTurn(thread.id, 'Continue')
+        expect(after.sessions[0]!.sent).toEqual([
+          lostTasksNotice(['Read the parser', 'pnpm test']) + 'Continue',
+        ])
+        expect(after.orchestrator.lostBackground(thread.id)).toBeUndefined()
+        expect(after.chatRowChanges.count).toBeGreaterThan(0)
+
+        // Told once: the start after this one has nothing left to say.
+        const third = harness(undefined, store)
+        expect(third.orchestrator.lostBackground(thread.id)).toBeUndefined()
+        await third.orchestrator.disposeAll()
+      } finally {
+        await after.orchestrator.disposeAll()
+        if (end === 'crash') await before.orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('names the chats that change files in one checkout at the same time', async () => {
+    const { orchestrator, sessions } = harness()
+    const base = mkdtempSync(path.join(os.tmpdir(), 'tc-beside-'))
+    const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'tc-elsewhere-'))
+    const write = (at: number, turnId: string, file: string) =>
+      sessions[at]!.emit({
+        type: 'item.completed',
+        item: {
+          id: `${at}-${file}`,
+          turnId,
+          type: 'file_change',
+          status: 'completed',
+          path: file,
+          createdAt: 1,
+        },
+      })
+    try {
+      const first = await orchestrator.startThread('codex', base)
+      const second = await orchestrator.startThread('codex', base)
+      const third = await orchestrator.startThread('codex', elsewhere)
+      const turns = [
+        await orchestrator.sendTurn(first.id, 'Fix the parser'),
+        await orchestrator.sendTurn(second.id, 'Rename the module'),
+        await orchestrator.sendTurn(third.id, 'Write the docs'),
+      ]
+      write(0, turns[0]!, 'a.ts')
+      write(2, turns[2]!, 'a.ts')
+      // The second chat has only read so far.
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+
+      write(1, turns[1]!, 'b.ts')
+      expect(orchestrator.writingBeside(first.id)).toEqual([second.id])
+      expect(orchestrator.writingBeside(second.id)).toEqual([first.id])
+      expect(orchestrator.writingBeside(third.id)).toBeUndefined()
+
+      sessions[1]!.emit({ type: 'turn.completed', turnId: turns[1]!, status: 'completed' })
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      expect(orchestrator.writingBeside(second.id)).toBeUndefined()
+    } finally {
+      await orchestrator.disposeAll()
+      rmSync(base, { recursive: true, force: true })
+      rmSync(elsewhere, { recursive: true, force: true })
+    }
+  })
+
+  it('counts only a finished change in the folder itself as changing files there', async () => {
+    const { orchestrator, sessions } = harness()
+    const base = mkdtempSync(path.join(os.tmpdir(), 'tc-beside-'))
+    const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'tc-elsewhere-'))
+    try {
+      const first = await orchestrator.startThread('codex', base)
+      const second = await orchestrator.startThread('codex', base)
+      const firstTurn = await orchestrator.sendTurn(first.id, 'Fix the parser')
+      const secondTurn = await orchestrator.sendTurn(second.id, 'Review the parser')
+      const change = (id: string, file: string, status: 'started' | 'completed' | 'failed') =>
+        sessions[1]!.emit({
+          type: status === 'started' ? 'item.started' : 'item.completed',
+          item: { id, turnId: secondTurn, type: 'file_change', status, path: file, createdAt: 1 },
+        })
+      sessions[0]!.emit({
+        type: 'item.completed',
+        item: {
+          id: 'own',
+          turnId: firstTurn,
+          type: 'file_change',
+          status: 'completed',
+          path: 'a.ts',
+          createdAt: 1,
+        },
+      })
+
+      // A scratch file of a chat that only reviews.
+      change('scratch', path.join(elsewhere, 'notes.md'), 'started')
+      change('scratch', path.join(elsewhere, 'notes.md'), 'completed')
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      // A change that waits for a yes, and gets a no.
+      change('denied', path.join(base, 'b.ts'), 'started')
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      change('denied', path.join(base, 'b.ts'), 'failed')
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      expect(orchestrator.writingBeside(second.id)).toBeUndefined()
+
+      change('done', path.join(base, 'b.ts'), 'completed')
+      expect(orchestrator.writingBeside(first.id)).toEqual([second.id])
+      expect(orchestrator.writingBeside(second.id)).toEqual([first.id])
+    } finally {
+      await orchestrator.disposeAll()
+      rmSync(base, { recursive: true, force: true })
+      rmSync(elsewhere, { recursive: true, force: true })
+    }
+  })
+
+  it('ends the folder warning of a chat whose Side chat closes in the middle of a turn', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const base = mkdtempSync(path.join(os.tmpdir(), 'tc-beside-'))
+    const change = (at: number, turnId: string, file: string) =>
+      sessions[at]!.emit({
+        type: 'item.completed',
+        item: {
+          id: file,
+          turnId,
+          type: 'file_change',
+          status: 'completed',
+          path: file,
+          createdAt: 1,
+        },
+      })
+    let release = () => {}
+    try {
+      const parent = await orchestrator.startThread('codex', base)
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      const other = await orchestrator.startThread('codex', base)
+      change(1, await orchestrator.sendTurn(side.id, 'Fix it'), 'a.ts')
+      change(2, await orchestrator.sendTurn(other.id, 'Rename the module'), 'b.ts')
+      expect(orchestrator.writingBeside(parent.id)).toEqual([other.id])
+      expect(orchestrator.writingBeside(other.id)).toEqual([parent.id])
+
+      // Its agent takes a while to stop; the chat is gone at once.
+      sessions[1]!.disposeBarrier = new Promise<void>((resolve) => (release = resolve))
+      const closing = orchestrator.closeSideThread(side.id)
+      await vi.waitFor(() => expect(store.thread(side.id)).toBeUndefined())
+      expect(orchestrator.writingBeside(parent.id)).toBeUndefined()
+      expect(orchestrator.writingBeside(other.id)).toBeUndefined()
+      release()
+      await closing
+      expect(orchestrator.writingBeside(parent.id)).toBeUndefined()
+    } finally {
+      release()
+      await orchestrator.disposeAll()
+      store.close()
+      rmSync(base, { recursive: true, force: true })
     }
   })
 

@@ -94,6 +94,7 @@ import {
 } from './workspace-git.js'
 import { lastTurnFailure, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
+import { SavedPrompts } from './saved-prompts.js'
 import {
   localTimeZone,
   projectUnavailable,
@@ -122,6 +123,8 @@ import {
 } from './simulator/mcp.js'
 import { unlistCheckoutProjects } from './checkout-owner.js'
 import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
+import { createThemeTools } from './theme-tools.js'
+import { ThemeLibrary } from './themes.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { LoopGuard } from './loop-guard.js'
 import { retryableLazy } from './retryable-lazy.js'
@@ -226,6 +229,11 @@ function reportStartupMilestone(name: string): void {
  */
 export const LIMIT_RESET_WINDOW_ONLY =
   'A limit reset can be opened and answered only in the app’s own window.'
+
+export const UNTIL_WINDOW_ONLY = 'A chat can be set to work by itself only in the app’s own window.'
+
+export const TURN_CHECK_WINDOW_ONLY =
+  'Changes can be checked by another agent only from the app’s own window.'
 
 export const BACKGROUND_TASK_STOP_WINDOW_ONLY =
   'A background task can be stopped only in the app’s own window.'
@@ -484,6 +492,11 @@ export function startServer(
       else void service.startBackgroundRefresh()
       return service
     }))
+  // Read and watched from the first ask on (ThemeLibrary): a start pays nothing for it.
+  const themes = new ThemeLibrary({
+    folder: path.join(simulatorDataRoot, 'themes'),
+    changed: (change) => push.broadcast('themes.changed', change),
+  })
   const streamQuiet = new StreamQuiet()
   cliProbe.waitBeforeReads(() => streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS))
   // The database's messages name these files, so they live and go with it.
@@ -534,6 +547,7 @@ export function startServer(
     appTools: {
       read: (caller, signal) => appCommands.read(caller.threadId, signal),
       change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
+      themes: createThemeTools(themes, appCommands),
     },
     // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
     // Only the desktop app's own server has it: without the window token (`pnpm dev`,
@@ -567,7 +581,9 @@ export function startServer(
       },
     },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
+    onUntil: (threadId, until) => push.broadcast('thread.untilChanged', { threadId, until }),
     onBackgroundTasks: (tasks) => push.broadcast('backgroundTasks.changed', { tasks }),
+    onChatRow: () => announceListChange(),
     onDiskFull: () => push.broadcast('storage.full', {}),
     onLog: (line) => console.log(`[agent] ${line}`),
     onLogin: (provider, result, accountId) => {
@@ -696,6 +712,9 @@ export function startServer(
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
     isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
     isStopped: (threadId) => orchestrator.isStopped(threadId),
+    background: (threadId) => orchestrator.background(threadId),
+    lostBackground: (threadId) => orchestrator.lostBackground(threadId),
+    writingBeside: (threadId) => orchestrator.writingBeside(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
     missingFolders: () => projectFolders.missing(),
@@ -732,6 +751,11 @@ export function startServer(
   lifecycleScheduler.refreshNow()
   // Scheduled chats: each run is a new chat started here, as `thread.start` and
   // `thread.sendTurn` would, with nobody at the window.
+  const savedPrompts = new SavedPrompts({
+    read: () => store.savedPrompts(),
+    write: (value) => store.setSavedPrompts(value),
+    changed: (prompts) => push.broadcast('savedPrompts.changed', { prompts }),
+  })
   let schedulesClosed = false
   const schedules = new ScheduleBook({
     now: () => Date.now(),
@@ -1458,6 +1482,21 @@ export function startServer(
     // app's own window asks for it, never another program on this computer.
     if (method === 'backgroundTasks.stop' && clientKind(socket) !== 'desktop') {
       respondError(socket, id, ErrorCode.FORBIDDEN, BACKGROUND_TASK_STOP_WINDOW_ONLY)
+      return
+    }
+    // Working until a command passes runs that command and sends the agent on by itself: only
+    // the person at the computer starts it, in the app's own window. Anyone may end it.
+    if (method === 'thread.setUntil' && clientKind(socket) !== 'desktop') {
+      respondError(socket, id, ErrorCode.FORBIDDEN, UNTIL_WINDOW_ONLY)
+      return
+    }
+    // A check uses the person's plan on an agent of their choice: only the app's own window
+    // starts or stops one.
+    if (
+      (method === 'thread.checkTurn' || method === 'thread.stopCheck') &&
+      clientKind(socket) !== 'desktop'
+    ) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, TURN_CHECK_WINDOW_ONLY)
       return
     }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any
@@ -2430,6 +2469,33 @@ export function startServer(
         return { subagents: orchestrator.subagents(p.threadId) }
       }
 
+      case 'thread.until': {
+        const p = parseParams(method, params)
+        return { until: orchestrator.until(p.threadId) }
+      }
+
+      case 'thread.setUntil': {
+        const p = parseParams(method, params)
+        return { until: orchestrator.setUntil(p.threadId, p.command, p.rounds) }
+      }
+
+      case 'thread.stopUntil': {
+        const p = parseParams(method, params)
+        orchestrator.stopUntil(p.threadId)
+        return {}
+      }
+
+      case 'thread.checkTurn': {
+        const { threadId, ...check } = parseParams(method, params)
+        return { itemId: orchestrator.checkTurn(threadId, check) }
+      }
+
+      case 'thread.stopCheck': {
+        const p = parseParams(method, params)
+        await orchestrator.stopCheck(p.threadId, p.itemId)
+        return {}
+      }
+
       case 'thread.subagentTranscript': {
         const p = parseParams(method, params)
         // Reading saved children needs no version probes, import scan or live runtime.
@@ -2458,6 +2524,21 @@ export function startServer(
       case 'thread.undoReview': {
         const p = parseParams(method, params)
         return { diff: await orchestrator.undoReview(p.threadId, p.undo) }
+      }
+
+      case 'thread.seenChanges': {
+        const p = parseParams(method, params)
+        return { files: await orchestrator.seenChanges(p.threadId, p.paths) }
+      }
+
+      case 'thread.markChanges': {
+        const p = parseParams(method, params)
+        return orchestrator.markChanges(p.threadId, p.seen, p.unseen, p.undo)
+      }
+
+      case 'thread.changesSince': {
+        const p = parseParams(method, params)
+        return { patch: await orchestrator.changesSince(p.threadId, p.path) }
       }
 
       case 'usage.summary': {
@@ -2951,6 +3032,32 @@ export function startServer(
         return settings
       }
 
+      case 'themes.list':
+        return themes.list()
+
+      case 'themes.save':
+        return { theme: await themes.save(parseParams(method, params)) }
+
+      case 'themes.duplicate':
+        return { theme: await themes.duplicate(parseParams(method, params)) }
+
+      case 'themes.delete':
+        await themes.delete(parseParams(method, params).id)
+        return {}
+
+      case 'themes.picture':
+        return themes.picture(parseParams(method, params))
+
+      case 'savedPrompts.list':
+        return { prompts: savedPrompts.list() }
+
+      case 'savedPrompts.save':
+        return savedPrompts.save(parseParams(method, params))
+
+      case 'savedPrompts.remove':
+        savedPrompts.remove(parseParams(method, params).id)
+        return {}
+
       case 'schedules.list':
         return { schedules: schedules.list() }
 
@@ -3065,6 +3172,7 @@ export function startServer(
       schedulesClosed = true
       checkpointsClosing.abort()
       schedules.dispose()
+      themes.close()
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()

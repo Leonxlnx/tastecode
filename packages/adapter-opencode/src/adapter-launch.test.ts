@@ -85,6 +85,22 @@ describe('OpenCode server launch', () => {
     await expect(starting).rejects.toThrow('stopped while it was starting')
   })
 
+  it('lets the serve of a session that only looks edit nothing, and has every command asked', async () => {
+    vi.mocked(nativeShimTarget).mockResolvedValue(undefined)
+    // SAFETY: As above, the double implements the surface the launch reads.
+    vi.mocked(spawnCli).mockReturnValue(fakeChild() as unknown as ReturnType<typeof spawnCli>)
+    const adapter = new OpenCodeAdapter({ readOnly: true })
+    const starting = adapter.start()
+    await vi.waitFor(() => expect(spawnCli).toHaveBeenCalledTimes(1))
+    const env = vi.mocked(spawnCli).mock.calls[0]?.[2]?.env
+    // Words, not patterns: OpenCode merges patterns with the ones the user allows.
+    expect(JSON.parse(env?.['OPENCODE_CONFIG_CONTENT'] ?? '{}')).toEqual({
+      permission: { edit: 'deny', bash: 'ask' },
+    })
+    await adapter.dispose()
+    await expect(starting).rejects.toThrow('stopped while it was starting')
+  })
+
   it('starts no serve when disposed while it looked for the executable', async () => {
     let found!: (target: string | undefined) => void
     vi.mocked(nativeShimTarget).mockReturnValue(new Promise((resolve) => (found = resolve)))

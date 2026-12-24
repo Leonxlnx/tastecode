@@ -8,6 +8,7 @@ import { applyTerminalLocale } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import { programFolders, systemProgram } from '@harness/proc/locate'
 import { ownedShell, processTable, type Processes } from '@harness/proc/terminal-processes'
+import { terminalCommand } from './scripts'
 
 const isWindows = process.platform === 'win32'
 
@@ -59,8 +60,14 @@ export function windowsBuild(
   return Number.isInteger(build) && build > 0 ? build : undefined
 }
 
-/** Where a terminal opens, and its size. Without a folder it opens at home. */
-export type TerminalPlace = { cwd?: string | undefined; cols: number; rows: number }
+/** Where a terminal opens, and its size. Without a folder it opens at home. `run`: the command
+    line it runs in place of a shell (a project's script). */
+export type TerminalPlace = {
+  cwd?: string | undefined
+  cols: number
+  rows: number
+  run?: string | undefined
+}
 
 /** The terminal, or why there is none, in words for its pane. */
 export type OpenedTerminal = { term: IPty } | { problem: string }
@@ -103,11 +110,14 @@ export class TerminalShells {
     return [...this.#open].filter(([, place]) => holds(folder, place)).map(([term]) => term)
   }
 
-  #start({ cwd, cols, rows }: TerminalPlace): IPty {
+  #start({ cwd, cols, rows, run }: TerminalPlace): IPty {
     const env: NodeJS.ProcessEnv = { ...process.env, TERM_PROGRAM: PRODUCT_NAME }
     applyTerminalLocale(env)
     const place = cwd || homedir()
-    const term = this.#spawn(this.shell, isWindows ? ['-NoLogo'] : ['-l'], {
+    const [file, args] = run
+      ? terminalCommand(run, this.shell)
+      : [this.shell, isWindows ? ['-NoLogo'] : ['-l']]
+    const term = this.#spawn(file, args, {
       name: 'xterm-256color',
       cols,
       rows,

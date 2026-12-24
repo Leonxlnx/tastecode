@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { firstWords, readLines, shortDetail, verbAndObject } from './step-text'
+import {
+  firstWords,
+  readLines,
+  rowDetail,
+  shortDetail,
+  shortPaths,
+  verbAndObject,
+} from './step-text'
 
 describe("a step row's words", () => {
   it('names a file by its name and a command by its first words', () => {
@@ -13,6 +20,26 @@ describe("a step row's words", () => {
       ),
     ).toBe('pnpm --dir E:\\work\\repo exec vitest run…')
     expect(shortDetail('run', 'git status')).toBe('git status')
+  })
+
+  it('gives a command the whole row, its paths by their ends once it is long', () => {
+    expect(rowDetail('run', 'pnpm --filter ui exec vitest run src/chat/items.test.tsx')).toBe(
+      'pnpm --filter ui exec vitest run src/chat/items.test.tsx',
+    )
+    expect(
+      rowDetail(
+        'run',
+        'pnpm --dir E:\\work\\repo\\apps\\ui exec vitest run --maxWorkers=4 src/features/chat/items.test.tsx',
+      ),
+    ).toBe('pnpm --dir E:\\work\\…\\ui exec vitest run --maxWorkers=4 src/…/items.test.tsx')
+    expect(rowDetail('edit', 'apps/ui/src/a.ts', 'apps/ui/src/a.ts')).toBe('a.ts')
+  })
+
+  it('leaves an address and a short path whole', () => {
+    expect(shortPaths('curl https://example.com/a/b/c/d.json -o /tmp/d.json')).toBe(
+      'curl https://example.com/a/b/c/d.json -o /tmp/d.json',
+    )
+    expect(shortPaths('cat /home/me/work/notes/today.md')).toBe('cat /home/…/today.md')
   })
 
   it('cuts a long first word inside it rather than leaving nothing', () => {

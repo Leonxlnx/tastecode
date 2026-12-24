@@ -203,7 +203,10 @@ describe('a chat tab further back rests', () => {
 
   it('keeps the scroll place', async () => {
     const scroller = $('.yl-thread__scroll')!
+    // Scrolled up from the end of a column that has one.
+    Object.defineProperty(scroller, 'scrollHeight', { value: COLUMN_HEIGHT })
     scroller.scrollTop = 1234
+    scroller.dispatchEvent(new Event('scroll'))
     await draw(true)
     await wait(REST_MS)
     expect(restBlock()).not.toBeNull()

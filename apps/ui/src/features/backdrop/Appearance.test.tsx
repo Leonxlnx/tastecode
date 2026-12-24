@@ -65,6 +65,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   localStorage.clear()
+  localStorage.setItem('yolren.home', 'quiet')
   vi.resetModules()
   page = document.createElement('div')
   document.body.append(page)
@@ -110,8 +111,16 @@ describe('Settings › Appearance', () => {
 
   it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
     const config = await open()
-    const tiles = [...page.querySelectorAll<HTMLElement>('.yl-bg__look')]
-    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
+    await choose('Gradient')
+    const tiles = [...page.querySelectorAll<HTMLElement>('[aria-label="Gradient"] .yl-bg__look')]
+    expect(tiles.map((t) => t.textContent)).toEqual(['Left', 'Right', 'Horizon'])
+    // By day they are drawn, pale as the page is; at night the kept pictures are the same.
+    const drawn = () =>
+      tiles.map((t) => t.querySelector<HTMLElement>('.yl-backdrop')?.dataset['look'])
+    expect(drawn()).toEqual(['logo', 'right', 'horizon'])
+    const { setThemeChoice } = await import('../../theme')
+    await act(async () => setThemeChoice('dark'))
+    expect(drawn()).toEqual([undefined, undefined, undefined])
     expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
     await act(async () => {
       tiles[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
@@ -126,11 +135,40 @@ describe('Settings › Appearance', () => {
     expect(named('radio', 'Drift')).toBeNull()
   })
 
-  it('offers one choice of background, the gradient first, with its look and one effect', async () => {
+  it('is one group: the two pages, then what stands behind either of them', async () => {
+    localStorage.removeItem('yolren.home')
     const config = await open()
-    expect(config.backdrop().source).toBe('gradient')
+    expect(page.querySelectorAll('[data-heading]')).toHaveLength(1)
+    expect(checked('New chat page')).toBe('Colour bands')
+    expect(checked('Background')).toBe('Theme')
+    // Bands with no wallpaper under them already have the page to themselves.
+    expect(named('radio', 'Off')).toBeNull()
+    await press(named('switch', 'Behind chats'))
+    expect(config.backdrop().behindChats).toBe(true)
+    await choose('Gradient')
     expect(checked('Background')).toBe('Gradient')
-    expect(checked('Gradient')).toBe('Logo')
+    await choose('Quiet')
+    expect(checked('Background')).toBe('Gradient')
+    await choose('Theme')
+    expect(config.backdrop().source).toBe('bands')
+  })
+
+  it('leaves the bands in full where a background was chosen before they were there', async () => {
+    localStorage.removeItem('yolren.home')
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient' }))
+    await open()
+    expect(checked('Background')).toBe('Theme')
+    await choose('Quiet')
+    expect(checked('Background')).toBe('Gradient')
+  })
+
+  it('offers one choice of background, the theme’s first, then the gradient with its look and one effect', async () => {
+    const config = await open()
+    expect(config.backdrop().source).toBe('bands')
+    expect(checked('Background')).toBe('Theme')
+    expect(named('radiogroup', 'Effect')).toBeNull()
+    await choose('Gradient')
+    expect(checked('Gradient')).toBe('Left')
     expect(q('.yl-bg__presets')).toBeNull()
     await choose('Horizon')
     expect(config.backdrop().look).toBe('horizon')
@@ -148,7 +186,7 @@ describe('Settings › Appearance', () => {
     expect(config.backdrop().source).toBe('pattern')
     expect(named('radiogroup', 'Gradient')).toBeNull()
     expect(named('radiogroup', 'Effect')).toBeNull()
-    expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)
+    expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(4)
     expect(checkedPreset()).toBe('Quiet')
     await choose('Off')
     expect(config.backdrop().source).toBe('off')
@@ -159,16 +197,27 @@ describe('Settings › Appearance', () => {
   it('takes a preset whole and shows it as the chosen one', async () => {
     const config = await open()
     await choose('Pattern')
-    const vivid = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
-      el.textContent?.includes('Vivid'),
+    const dots = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
+      el.textContent?.includes('Halftone'),
     )!
-    await press(vivid)
-    expect(config.presetOf(config.backdrop())?.id).toBe('vivid')
-    expect(vivid.getAttribute('aria-checked')).toBe('true')
+    await press(dots)
+    expect(config.presetOf(config.backdrop())?.id).toBe('halftone')
+    expect(dots.getAttribute('aria-checked')).toBe('true')
     await press(named('radio', 'Tiles'))
     expect(config.backdrop().pattern).toBe('tiles')
     expect(config.presetOf(config.backdrop())).toBeUndefined()
-    expect(vivid.getAttribute('aria-checked')).toBe('false')
+    expect(dots.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('has Motion and Behind chats for a pattern as well', async () => {
+    const config = await open()
+    await choose('Pattern')
+    await press(named('switch', 'Motion')!)
+    await press(named('switch', 'Behind chats')!)
+    expect(config.backdrop()).toMatchObject({ still: true, behindChats: true })
+    await choose('Off')
+    expect(named('switch', 'Motion')).toBeNull()
+    expect(named('switch', 'Behind chats')).toBeNull()
   })
 
   // Motion and Behind chats are switches of their own: a preset used to turn both back.
@@ -179,20 +228,20 @@ describe('Settings › Appearance', () => {
     )
     const config = await open()
     await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
-    expect(config.presetOf(config.backdrop())?.id).toBe('streaks')
+    expect(config.presetOf(config.backdrop())?.id).toBe('corner')
     expect(config.backdrop()).toMatchObject({ still: true, behindChats: true })
   })
 
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
     await choose('Pattern')
-    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
-    expect(config.backdrop().amount).toBe(22)
+    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][2]!)
+    expect(config.backdrop().amount).toBe(36)
     await press(q('[aria-label="More amount"]'))
-    expect(config.backdrop().amount).toBe(25)
+    expect(config.backdrop().amount).toBe(40)
     await press(q('[aria-label="Less amount"]'))
     await press(q('[aria-label="Less amount"]'))
-    expect(config.backdrop().amount).toBe(15)
+    expect(config.backdrop().amount).toBe(30)
     expect(q<HTMLButtonElement>('[aria-label="More reach"]')).toHaveProperty('disabled', true)
   })
 
@@ -233,7 +282,7 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the default, which is the gradient', async () => {
+  it('resets to the default, the page as the theme has it', async () => {
     const config = await open()
     await choose('Pattern')
     await press(named('radio', 'Mint'))
@@ -243,7 +292,8 @@ describe('Settings › Appearance', () => {
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(checked('Background')).toBe('Gradient')
+    expect(checked('Background')).toBe('Theme')
+    expect(checked('New chat page')).toBe('Colour bands')
     await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })
@@ -262,9 +312,10 @@ describe('Settings › Appearance › Picture', () => {
     expect(q('input[aria-label="Picture blur"]')).toBeNull()
     await press(named('radio', 'Picture'))
     expect(config.backdrop().source).toBe('picture')
-    expect(page.textContent).toContain('No picture yet')
-    expect(q('input[aria-label="Picture blur"]')).not.toBeNull()
-    expect(named('radiogroup', 'Effect')).not.toBeNull()
+    // Nothing to set until there is one.
+    expect(page.textContent).toContain('Drop a picture here')
+    expect(q('input[aria-label="Picture blur"]')).toBeNull()
+    expect(named('radiogroup', 'Effect')).toBeNull()
     expect(named('radiogroup', 'Gradient')).toBeNull()
     await press(named('radio', 'Gradient'))
     expect(config.backdrop().source).toBe('gradient')

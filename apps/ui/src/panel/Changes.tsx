@@ -1,9 +1,17 @@
-import type { Change } from '@yolren/contracts'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import type { Change, SeenFile } from '@yolren/contracts'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
 import { readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
-import { ChevronIcon } from '../pages/NavIcons'
+import { ChevronIcon, CheckIcon } from '../pages/NavIcons'
 import { useFileMenu } from '../features/links/FileMenu'
 import type { OpenFile } from '../features/links/open'
 import type { PaneProps } from '../RightPanel'
@@ -14,8 +22,12 @@ import {
   HunkNotes,
   useHunkReview,
   type FileReview,
+  type FileSeen,
 } from '../features/review/hunks'
-import { useCurrentChat, useSummary } from '../chat/store'
+import { among, READ_MS, turnFiles, useSeen, useSince, type Marked } from '../features/review/seen'
+import { DiffLine, useDiffInk } from '../chat/DiffLine'
+import { chatNow, useCurrentChat, useSummary } from '../chat/store'
+import { Segments } from '../Segments'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
@@ -26,6 +38,8 @@ const UNREAD = "Git couldn't read the changes"
 const FOLD_MS = 240
 const FIRST_ROWS = 400
 const FIRST_LINES = 1200
+/** How long "Mark all seen" can be taken back. */
+const TAKE_BACK_MS = 10_000
 const MAC = navigator.userAgent.includes('Mac')
 
 export const LETTER: Record<Change['status'], string> = {
@@ -57,6 +71,12 @@ function split(path: string) {
  */
 const keyOf = (change: Change) => `${change.file}:${change.status}:${change.from ?? ''}`
 
+/** Which of the folder's changes are listed: those you haven't looked at, those of the chat's
+    newest turn, or all. */
+type Scope = 'new' | 'turn' | 'all'
+
+const NONE: ReadonlySet<string> = new Set()
+
 export function ChangesPane({ active }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
@@ -75,13 +95,11 @@ export function ChangesPane({ active }: PaneProps) {
   const starting = useRef(false)
   const shownPath = useRef(folder.path)
   const current = useCurrentChat()
-  const summary = useSummary(folder.chat ? current : null)
-  const hunks = useHunkReview(
-    folder.chat ? current : null,
-    data,
-    openFiles.length > 0,
-    summary?.state === 'running' || summary?.state === 'waiting',
-    () => setSpins((n) => n + 1),
+  const chat = folder.chat ? current : null
+  const summary = useSummary(chat)
+  const running = summary?.state === 'running' || summary?.state === 'waiting'
+  const hunks = useHunkReview(chat, data, openFiles.length > 0, running, () =>
+    setSpins((n) => n + 1),
   )
   const settle = hunks.settle
   const forgetFresh = hunks.forget
@@ -97,6 +115,21 @@ export function ChangesPane({ active }: PaneProps) {
   opened.current = openFiles
   const shownPatches = useRef(patches)
   shownPatches.current = patches
+  const [scope, setScope] = useState<Scope>('new')
+  const scopeNow = useRef(scope)
+  scopeNow.current = scope
+  const scopeBox = useRef<HTMLDivElement>(null)
+  const seen = useSeen(chat, data, round)
+  const scopes = seen.on
+  /** Files of the newest turn, among the folder's changed ones. */
+  const [turned, setTurned] = useState(NONE)
+  /** When each open diff was opened. */
+  const openedAt = useRef(new Map<string, number>())
+  /** What "Mark all seen" took out of New, while it can be taken back. */
+  const [cleared, setCleared] = useState<Marked | null>(null)
+  const takeBack = useRef<HTMLButtonElement>(null)
+  /** "Mark all seen" had the focus as it went. */
+  const clearedByKey = useRef(false)
 
   useEffect(() => {
     setData(null)
@@ -204,6 +237,65 @@ export function ChangesPane({ active }: PaneProps) {
     }
   }, [data, openFiles, round, settle])
 
+  // Read when the folder is, not with every streamed piece of the chat.
+  useEffect(() => {
+    if (!scopes || chat === null || !data || !folder.path) return setTurned(NONE)
+    const named = turnFiles(chatNow(chat).data?.items ?? []).map((one) => one.path)
+    const isNamed = among(named, data.root, folder.path)
+    const next = data.files.filter((one) => isNamed(one.file)).map((one) => one.file)
+    setTurned((was) =>
+      was.size === next.length && next.every((file) => was.has(file)) ? was : new Set(next),
+    )
+  }, [scopes, chat, data, round, running, folder.path])
+
+  // What has the keyboard's focus can leave with a file that was looked at; the focus then goes
+  // to what stands next to it, not to the top of the window.
+  const focus = (on: HTMLElement | null | undefined) => on?.focus({ preventScroll: true })
+  const focusScope = (id: Scope = scopeNow.current) =>
+    focus(scopeBox.current?.querySelector<HTMLElement>(`[data-id="${id}"]`))
+  const rowOf = (file: string) =>
+    [...(list.current?.children ?? [])].find((one) => one.getAttribute('data-flip') === file)
+  const buttonOf = (row: Element | null | undefined) =>
+    row?.querySelector<HTMLElement>('.yl-chg__row')
+
+  useEffect(() => setCleared(null), [chat])
+  useLayoutEffect(() => {
+    if (cleared && clearedByKey.current) focus(takeBack.current)
+    clearedByKey.current = false
+  }, [cleared])
+  useEffect(() => {
+    if (!cleared) return
+    const timer = window.setTimeout(() => {
+      if (takeBack.current?.matches(':focus')) focusScope()
+      setCleared(null)
+    }, TAKE_BACK_MS)
+    return () => clearTimeout(timer)
+  }, [cleared])
+
+  /** Rows about to come or go glide. */
+  const keepPlaces = () => {
+    if (list.current) flipFrom.current = snapshot(list.current)
+  }
+  /** Looked at, as it is told now: the diff folds, and then the row leaves New. */
+  const look = (file: string) => {
+    const looked = seen.files?.get(file)
+    openedAt.current.delete(file)
+    setOpenFiles((all) => all.filter((one) => one !== file))
+    // A button in the diff folds with it.
+    const row = rowOf(file)
+    if (row?.contains(document.activeElement)) focus(buttonOf(row))
+    if (!looked) return
+    window.setTimeout(() => {
+      if (!seen.mark([looked]).shown) return
+      keepPlaces()
+      const leaving = scopeNow.current === 'new' ? rowOf(file) : undefined
+      if (!leaving?.contains(document.activeElement)) return
+      const next = buttonOf(leaving.nextElementSibling) ?? buttonOf(leaving.previousElementSibling)
+      if (next) focus(next)
+      else focusScope()
+    }, FOLD_MS)
+  }
+
   // An action's answer carries the lines of the file it changed, read from disk after the
   // write: they show at once, until this panel's own read of that file arrives.
   const freshPatch = (file: string): Patch | undefined => {
@@ -211,14 +303,24 @@ export function ChangesPane({ active }: PaneProps) {
     return patch === undefined ? undefined : { patch }
   }
 
-  const toggle = (file: string) =>
-    setOpenFiles((all) => (all.includes(file) ? all.filter((one) => one !== file) : [...all, file]))
+  const toggle = (file: string, drawn: boolean) => {
+    if (!openFiles.includes(file)) {
+      openedAt.current.set(file, performance.now())
+      setOpenFiles((all) => (all.includes(file) ? all : [...all, file]))
+    } else if (drawn && performance.now() - (openedAt.current.get(file) ?? Infinity) >= READ_MS)
+      look(file)
+    else setOpenFiles((all) => all.filter((one) => one !== file))
+  }
 
-  const files = data?.files ?? []
+  const every = data?.files ?? []
+  const unseen = every.filter((one) => seen.files?.get(one.file)?.state !== 'seen')
+  const inTurn = every.filter((one) => turned.has(one.file))
+  const scoped = scopes && every.length > 0
+  const files = !scoped || scope === 'all' ? every : scope === 'new' ? unseen : inTurn
   const added = files.reduce((sum, one) => sum + one.added, 0)
   const removed = files.reduce((sum, one) => sum + one.removed, 0)
   const shown = more ? files : files.slice(0, FIRST_ROWS)
-  const listed = files.map((one) => one.file)
+  const listed = every.map((one) => one.file)
 
   return (
     <>
@@ -237,6 +339,21 @@ export function ChangesPane({ active }: PaneProps) {
           ))
         }
       >
+        <ToolFold shown={scoped && scope === 'new' && unseen.length > 0}>
+          <Tool
+            label="Mark all seen"
+            onClick={(e) => {
+              const all = unseen.flatMap((one) => seen.files?.get(one.file) ?? [])
+              if (all.length === 0) return
+              keepPlaces()
+              setOpenFiles([])
+              clearedByKey.current = e.currentTarget.matches(':focus')
+              setCleared(seen.mark(all))
+            }}
+          >
+            <CheckIcon size={14} />
+          </Tool>
+        </ToolFold>
         <ToolFold shown={openFiles.length > 0}>
           <Tool label="Collapse all" onClick={() => setOpenFiles([])}>
             <CollapseIcon />
@@ -248,6 +365,23 @@ export function ChangesPane({ active }: PaneProps) {
           </span>
         </Tool>
       </PaneHead>
+      {scoped && (
+        <div className="yl-chgs__scope" ref={scopeBox}>
+          <Segments
+            label="Which changes"
+            value={scope}
+            options={[
+              { id: 'new', label: 'New', ...(seen.files ? { count: unseen.length } : {}) },
+              { id: 'turn', label: 'This turn', count: inTurn.length },
+              { id: 'all', label: 'All', count: every.length },
+            ]}
+            onChange={(next) => {
+              keepPlaces()
+              setScope(next)
+            }}
+          />
+        </div>
+      )}
       <div className="yl-pane__body">
         <HunkNotes
           notes={hunks.notes}
@@ -256,6 +390,28 @@ export function ChangesPane({ active }: PaneProps) {
           onPutBack={hunks.putBack}
           onDismiss={hunks.dismiss}
         />
+        {cleared && (
+          <div className="f-hunk-notes" role="status">
+            <div className="f-hunk-note">
+              <span className="f-hunk-note__text">
+                Marked {cleared.was.length} {cleared.was.length === 1 ? 'file' : 'files'} as seen
+              </span>
+              <button
+                type="button"
+                className="yl-set__btn"
+                ref={takeBack}
+                onClick={() => {
+                  keepPlaces()
+                  seen.takeBack(cleared)
+                  focusScope()
+                  setCleared(null)
+                }}
+              >
+                Take back
+              </button>
+            </div>
+          </div>
+        )}
         {!folder.path ? (
           <NoFolder what="changes" />
         ) : folder.gone ? (
@@ -296,6 +452,24 @@ export function ChangesPane({ active }: PaneProps) {
               },
             }}
           />
+        ) : scoped && scope === 'new' && !seen.files ? (
+          <Skeleton />
+        ) : scoped && files.length === 0 ? (
+          <Empty
+            title={scope === 'new' ? 'Nothing new' : 'Nothing from this turn'}
+            detail={
+              scope === 'new'
+                ? 'You’ve looked at every changed file.'
+                : 'The chat’s last turn didn’t change any of these files.'
+            }
+            action={{
+              label: 'Show all',
+              onClick: () => {
+                focusScope('all')
+                setScope('all')
+              },
+            }}
+          />
         ) : files.length === 0 ? (
           <LeftComments
             files={listed}
@@ -315,12 +489,16 @@ export function ChangesPane({ active }: PaneProps) {
                 open={openFiles.includes(change.file)}
                 patch={freshPatch(change.file) ?? patches[keyOf(change)]}
                 review={hunks.review(change.file)}
+                chat={chat}
+                seen={scoped ? seen.files?.get(change.file) : undefined}
+                onSeen={() => look(change.file)}
+                onUnseen={() => seen.unmark(change.file)}
                 named={
                   change.status === 'deleted' || !data.root
                     ? null
                     : { root: data.root, path: change.file }
                 }
-                onToggle={() => toggle(change.file)}
+                onToggle={(drawn) => toggle(change.file, drawn)}
               />
             ))}
             {!more && files.length > FIRST_ROWS && (
@@ -335,9 +513,10 @@ export function ChangesPane({ active }: PaneProps) {
       <ReviewBar
         root={data?.repo ? data.root : null}
         folder={folder.path}
-        onShow={(shown) =>
+        onShow={(shown) => {
+          if (shown.some((one) => !files.some((file) => file.file === one))) setScope('all')
           setOpenFiles((all) => [...all, ...shown.filter((one) => !all.includes(one))])
-        }
+        }}
       />
       {folder.path && data?.repo && (
         <CommitBox
@@ -370,7 +549,11 @@ function ChangeRow({
   change,
   open,
   patch,
-  review,
+  review: reviewed,
+  chat,
+  seen,
+  onSeen,
+  onUnseen,
   named,
   onToggle,
 }: {
@@ -378,10 +561,25 @@ function ChangeRow({
   open: boolean
   patch: Patch | undefined
   review: FileReview | undefined
+  chat: string | null
+  /** What you looked at of it; undefined where that can't be told. */
+  seen: SeenFile | undefined
+  onSeen: () => void
+  onUnseen: () => void
   /** The file in the repository, for the four ways to open it (features/links); null when gone. */
   named: OpenFile | null
-  onToggle: () => void
+  /** `drawn`: its diff was there to be read. */
+  onToggle: (drawn: boolean) => void
 }) {
+  const since = useSince(chat, seen, open)
+  // Keeping a file says you looked at it.
+  const review = reviewed && {
+    ...reviewed,
+    decide: ((decision, hunk) => {
+      reviewed.decide(decision, hunk)
+      if (decision === 'accept' && !hunk && seen) onSeen()
+    }) satisfies FileReview['decide'],
+  }
   const { menuOn, keyedClick, menu } = useFileMenu(undefined, false)
   const { dir, name } = split(change.file)
   const [drawn, setDrawn] = useState(open)
@@ -392,14 +590,18 @@ function ChangeRow({
     return () => clearTimeout(timer)
   }, [open, drawn])
   return (
-    <div className="yl-chg" data-flip={change.file}>
+    <div
+      className="yl-chg"
+      data-flip={change.file}
+      data-seen={seen?.state === 'seen' ? '' : undefined}
+    >
       <button
         className="yl-row yl-chg__row"
         aria-expanded={open}
         title={change.from ? `${change.from} → ${change.file}` : change.file}
         onClick={(e) => {
           if (named && keyedClick(named, e)) return
-          onToggle()
+          onToggle(!!patch && (patch.nothing ? patch.nothing !== 'unread' : patch.patch !== ''))
         }}
         {...(named ? menuOn(named) : {})}
       >
@@ -428,7 +630,20 @@ function ChangeRow({
       {menu}
       <div className="yl-acc" data-open={open || undefined}>
         <div className="yl-acc__inner">
-          {drawn && <Diff change={change} patch={patch} review={review} />}
+          {drawn && (
+            <Diff
+              change={change}
+              patch={patch}
+              since={since}
+              review={review}
+              seen={
+                seen && {
+                  on: seen.state === 'seen',
+                  toggle: seen.state === 'seen' ? onUnseen : onSeen,
+                }
+              }
+            />
+          )}
         </div>
       </div>
     </div>
@@ -482,17 +697,30 @@ const NO_LINES: Record<NonNullable<Patch['nothing']>, string> = {
 function Diff({
   change,
   patch,
+  since,
   review: hunks,
+  seen,
 }: {
   change: Change
   patch: Patch | undefined
+  /** What is new since you looked at it: undefined while it's read, null when there is only
+      the whole diff to show. */
+  since: string | null | undefined
   review?: FileReview | undefined
+  seen?: FileSeen | undefined
 }) {
   const [all, setAll] = useState(false)
+  /** The whole diff, where the file opened on what's new in it. */
+  const [whole, setWhole] = useState(false)
   // Kept hunks the user opened again; every other kept one is folded to its header.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   const review = useLineComments(change.file)
-  if (!patch || (patch.patch === '' && !patch.nothing)) {
+  // What's new is cut from what you saw, not from the last commit: the hunks that Keep and Undo
+  // stand for aren't in it, and the file's own two would take more with them than is shown.
+  const cut = typeof since === 'string' && !whole
+  const shown = cut ? undefined : hunks
+  const actions = (shown || seen) && <FileActions review={shown} seen={seen} />
+  if (!patch || (patch.patch === '' && !patch.nothing) || since === undefined) {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
         <i />
@@ -504,73 +732,124 @@ function Diff({
   if (patch.patch === null)
     return (
       <>
-        {hunks && <FileActions review={hunks} />}
+        {actions}
         <p className="yl-diff__quiet">A binary file: no lines to show.</p>
       </>
     )
-  if (patch.nothing)
-    return (
-      <>
-        {hunks && <FileActions review={hunks} />}
+  return (
+    <>
+      {actions}
+      {since !== null && (
+        <div className="f-hunk-file">
+          <span className="f-hunk-file__state">
+            {whole ? 'All changes' : 'New since you looked'}
+          </span>
+          <span className="yl-side__gap" />
+          <button type="button" className="yl-set__btn" onClick={() => setWhole(!whole)}>
+            {whole ? 'Only what’s new' : 'Show all'}
+          </button>
+        </div>
+      )}
+      {patch.nothing && !cut ? (
         <p className="yl-diff__quiet">
           {patch.nothing === 'renamed' && change.from
             ? `Renamed from ${change.from}. No lines changed.`
             : NO_LINES[patch.nothing]}
         </p>
-      </>
-    )
-  const lines = parse(patch.patch)
-  const shown = all ? lines : lines.slice(0, FIRST_LINES)
-  const marks = review?.marks(shown, lines)
+      ) : (
+        <DiffLines
+          file={change.file}
+          patch={cut ? since : patch.patch}
+          part={cut}
+          truncated={patch.truncated === true && !cut}
+          hunks={shown}
+          review={review}
+          all={all}
+          onAll={() => setAll(true)}
+          unfolded={unfolded}
+          onUnfold={setUnfolded}
+        />
+      )}
+    </>
+  )
+}
+
+/** The lines of a file's diff, with what hangs on them: a hunk's actions, a line's comments. */
+function DiffLines({
+  file,
+  patch,
+  part,
+  truncated,
+  hunks,
+  review,
+  all,
+  onAll,
+  unfolded,
+  onUnfold,
+}: {
+  file: string
+  patch: string
+  /** Only what's new in the file since you looked, not all its changes. */
+  part: boolean
+  truncated: boolean
+  hunks: FileReview | undefined
+  review: ReturnType<typeof useLineComments>
+  all: boolean
+  onAll: () => void
+  unfolded: ReadonlySet<string>
+  onUnfold: (change: (open: ReadonlySet<string>) => ReadonlySet<string>) => void
+}) {
+  const lines = useMemo(() => parse(patch), [patch])
+  const shown = useMemo(() => (all ? lines : lines.slice(0, FIRST_LINES)), [lines, all])
+  const { box, at } = useDiffInk(file, shown)
+  const marks = review?.marks(shown, lines, part)
   // The server's hunk each header stands for; a kept one folds the lines under it.
   let folded = false
   return (
-    <>
-      {hunks && <FileActions review={hunks} />}
-      <div className="yl-diff">
-        {shown.map((line, i) => {
-          const hunk =
-            line.kind === 'hunk' && line.raw && hunks && !hunks.whole
-              ? hunks.hunkAt(line.raw)
-              : undefined
-          if (line.kind === 'hunk') folded = hunk?.decision === 'accept' && !unfolded.has(hunk.id)
-          else if (folded) return null
-          return (
-            <Fragment key={i}>
-              <div className="yl-diff__line" data-kind={line.kind} data-picked={marks?.picked(i)}>
-                {marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
-                <span className="yl-diff__sign">
-                  {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-                </span>
-                <span className="yl-diff__text">{line.text || ' '}</span>
-                {hunk && hunks && (
-                  <HunkActions
-                    review={hunks}
-                    hunk={hunk}
-                    folded={folded}
-                    onFold={() =>
-                      setUnfolded((open) => {
-                        const next = new Set(open)
-                        if (!next.delete(hunk.id)) next.add(hunk.id)
-                        return next
-                      })
-                    }
-                  />
-                )}
-              </div>
-              {marks?.under(i)}
-            </Fragment>
-          )
-        })}
-        {marks?.rest}
-        {!all && lines.length > FIRST_LINES && (
-          <button className="yl-more" onClick={() => setAll(true)}>
-            Show all {lines.length.toLocaleString()} lines
-          </button>
-        )}
-        {patch.truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
-      </div>
-    </>
+    <div className="yl-diff" ref={box}>
+      {shown.map((line, i) => {
+        const hunk =
+          line.kind === 'hunk' && line.raw && hunks && !hunks.whole
+            ? hunks.hunkAt(line.raw)
+            : undefined
+        if (line.kind === 'hunk') folded = hunk?.decision === 'accept' && !unfolded.has(hunk.id)
+        else if (folded) return null
+        return (
+          <Fragment key={i}>
+            <DiffLine
+              kind={line.kind}
+              number={marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
+              picked={marks?.picked(i)}
+              text={line.text}
+              {...at(i)}
+            >
+              {hunk && hunks && (
+                <HunkActions
+                  review={hunks}
+                  hunk={hunk}
+                  folded={folded}
+                  onFold={() =>
+                    onUnfold((open) => {
+                      const next = new Set(open)
+                      if (!next.delete(hunk.id)) next.add(hunk.id)
+                      return next
+                    })
+                  }
+                />
+              )}
+            </DiffLine>
+            {marks?.under(i)}
+          </Fragment>
+        )
+      })}
+      {marks?.rest}
+      {!all && lines.length > FIRST_LINES && (
+        <button className="yl-more" onClick={onAll}>
+          Show all {lines.length.toLocaleString()} lines
+        </button>
+      )}
+      {truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
+    </div>
   )
 }
 

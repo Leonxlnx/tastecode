@@ -303,6 +303,8 @@ export function createHelpersService(deps: {
     const { events, reset } = talk.mirror.drain()
     if (reset) sendHistory(talk)
     else if (events.length > 0) emit({ type: 'chat.events', chat: talk.as, events })
+    // As in a chat (chat/service.ts): the rest of a think follows, also when it falls silent.
+    if (talk.mirror.pending) schedule(talk)
   }
 
   const schedule = (talk: Talk) => {

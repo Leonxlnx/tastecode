@@ -9,6 +9,7 @@ import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
 import {
   FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
+  UNTIL_PROMPT_PREFIX,
   type ApprovalMode,
   type Capabilities,
   type DomainEvent,
@@ -37,6 +38,7 @@ class FakeSession implements AgentSession {
   setApproval?: (approval: ApprovalMode) => void
   approvalNextTurn?: boolean
   sent: string[] = []
+  answers: Array<[string, string]> = []
   options: Array<TurnOptions | undefined> = []
   interrupted = false
   disposed = false
@@ -61,7 +63,9 @@ class FakeSession implements AgentSession {
   async interrupt(): Promise<void> {
     this.interrupted = true
   }
-  respondToApproval(): void {}
+  respondToApproval(id: string, decision: string): void {
+    this.answers.push([id, decision])
+  }
   dispose(): void {
     this.disposed = true
   }
@@ -89,12 +93,18 @@ function harness({
   const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-subagents-'))
   const sessions: FakeSession[] = []
   const started: Array<{ provider: ProviderId; workspacePath: string; options: StartOptions }> = []
+  /** Providers whose agent asks before it writes. */
+  const asksFirst = new Set<ProviderId>()
+  /** Those that cannot ask, and have a plan mode. */
+  const onlyPlans = new Set<ProviderId>()
   const parentEvents: Array<{ threadId: string; event: DomainEvent }> = []
   const childEvents: Array<{ threadId: string; parentThreadId: string; event: DomainEvent }> = []
   const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
     async start(workspacePath, options) {
       started.push({ provider, workspacePath, options })
       const session = new FakeSession(`turn-${sessions.length + 1}`)
+      if (asksFirst.has(provider)) session.capabilities = { ...CAPABILITIES, approvals: true }
+      if (onlyPlans.has(provider)) session.capabilities = { ...CAPABILITIES, plan: 'native' }
       sessions.push(session)
       await opened(session, provider)
       return {
@@ -152,7 +162,17 @@ function harness({
     () => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }),
     () => orchestrator.disposeAll(),
   )
-  return { store, orchestrator, sessions, started, parentEvents, childEvents, directory }
+  return {
+    store,
+    orchestrator,
+    sessions,
+    started,
+    asksFirst,
+    onlyPlans,
+    parentEvents,
+    childEvents,
+    directory,
+  }
 }
 
 /** Calls one agent tool the way an engine does: JSON-RPC over HTTP with the chat's token. */
@@ -341,6 +361,33 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
+  it('counts a sub-agent as work its parent chat goes on with, and as lost when the app ends it', async () => {
+    const h = harness()
+    const { parent, childSession } = await runningChild(h, 'Review src/a.ts')
+    const working = { agents: 1, commands: 0, since: expect.any(Number) }
+    expect(h.orchestrator.background(parent.id)).toEqual(working)
+    // It goes on past the end of the turn that started it.
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    expect(h.orchestrator.background(parent.id)).toEqual(working)
+
+    const restarted = () =>
+      new Orchestrator(h.store, {
+        onEvent: () => {},
+        onLog: () => {},
+        onLogin: () => {},
+        mcpConfig: new McpConfigStore(path.join(h.directory, 'mcp.json')),
+      })
+    const lost = restarted()
+    cleanups.push(() => lost.disposeAll())
+    expect(lost.lostBackground(parent.id)).toEqual({ count: 1, names: ['Review src/a.ts'] })
+
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    await until(() => h.orchestrator.background(parent.id) === undefined)
+    const whole = restarted()
+    cleanups.push(() => whole.disposeAll())
+    expect(whole.lostBackground(parent.id)).toBeUndefined()
+  })
+
   it("runs a child as one of a provider's agents, and one on the chat's own without a provider", async () => {
     const h = harness()
     // Lists that go through the fake runtime: a Codex list would start the real Codex CLI.
@@ -435,7 +482,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.started[1]!.options).toMatchObject({ approval: 'ask' })
     expect(h.parentEvents).toContainEqual({
       threadId: asking.id,
-      event: { type: 'approval.resolved', id: asked[0]!.id },
+      event: { type: 'approval.resolved', id: asked[0]!.id, resolvedAt: expect.any(Number) },
     })
   })
 
@@ -858,6 +905,9 @@ describe('sub-agents on another provider without the setting', { timeout: 30_000
     }
     await steer(`${PASSED_ON_PREFIX}2`, fix)
     expect((await start()).error).toContain('only allowed when the user')
+    // Nor what another agent found, which the user sends on.
+    await steer(`${PASSED_ON_PREFIX}found`, 'OpenCode checked your changes and found this.')
+    expect((await start()).error).toContain('only allowed when the user')
     await steer('local:3', 'What is this?\n\n```\nopencode: exit 1\n```')
     expect((await start()).error).toContain('only allowed when the user')
     // Nor when an agent's form asks about it and the user says no.
@@ -895,9 +945,14 @@ describe('a wish for another provider', { timeout: 30_000 }, () => {
     await h.orchestrator.steerQueuedTurn(parent.id, `${PASSED_ON_PREFIX}2`)
     await expect(start()).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
 
-    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
-    await say(`${PASSED_ON_PREFIX}3`, failed)
-    expect((await start()).error).toContain('only allowed when the user')
+    // Nor does it hold for a round that `/until` starts by itself.
+    for (const prefix of [PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX]) {
+      session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+      await say(`local:${prefix}`, 'Ask OpenCode to review a.ts.')
+      session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+      await say(`${prefix}3`, failed)
+      expect((await start()).error).toContain('only allowed when the user')
+    }
   })
 })
 
@@ -1047,5 +1102,182 @@ describe('edits cards of a chat and its own sub-agent', { timeout: 30_000 }, () 
     await new Promise((resolve) => setTimeout(resolve, 1_500))
     expect(parentDiff()).toBeUndefined()
     expect(childDiff()).toBeUndefined()
+  })
+})
+
+describe('having another agent check a turn', { timeout: 30_000 }, () => {
+  const DIFF = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-1\n+2\n'
+
+  /** A chat whose first turn changed a file and can be ended. */
+  async function changed(h: ReturnType<typeof harness>) {
+    const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+    const session = h.sessions[0]!
+    const { turnId } = session
+    await h.orchestrator.submitTurn(parent.id, 'Make it 2', [], {}, 'local:1')
+    session.emit({
+      type: 'turn.started',
+      turn: { id: turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    session.emit({ type: 'diff.updated', turnId, diff: DIFF })
+    return {
+      parent,
+      turnId,
+      end: () => session.emit({ type: 'turn.completed', turnId, status: 'completed' }),
+    }
+  }
+
+  it('gives it the turn, holds it to reading and shows what it found under that turn', async () => {
+    const h = harness({ otherProviders: false })
+    h.asksFirst.add('claude-code')
+    const { parent, turnId, end } = await changed(h)
+    const check = { turnId, provider: 'claude-code' as const, model: 'opus' }
+    expect(() => h.orchestrator.checkTurn(parent.id, check)).toThrow('still running')
+    end()
+    const itemId = h.orchestrator.checkTurn(parent.id, check)
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.sessions[1]!.sent[0]).toContain('<request>\nMake it 2\n</request>')
+    expect(h.sessions[1]!.sent[0]).toContain(DIFF)
+    // The chat itself has full access; the check does not.
+    expect(h.started[1]).toMatchObject({
+      provider: 'claude-code',
+      workspacePath: h.started[0]!.workspacePath,
+      options: { approval: 'ask', readOnly: true, model: 'opus' },
+    })
+    expect(h.started[0]!.options.readOnly).toBeUndefined()
+    expect(h.started[1]!.options.instructions).toContain('Do not change, create or delete files')
+    expect(h.started[1]!.options.mcpServers).toBeUndefined()
+
+    h.sessions[1]!.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-2', threadId: 'thread-2', status: 'running', createdAt: Date.now() },
+    })
+    h.sessions[1]!.emit({
+      type: 'approval.requested',
+      request: { id: 'write', kind: 'command', command: 'rm a.ts', createdAt: Date.now() },
+    })
+    await until(() => h.sessions[1]!.answers.length === 1)
+    expect(h.sessions[1]!.answers).toEqual([['write', 'deny']])
+    // The user's own rules for this agent let one edit through; the other was refused.
+    for (const [file, status] of [
+      ['b.ts', 'completed'],
+      ['c.ts', 'failed'],
+    ] as const)
+      h.sessions[1]!.emit({
+        type: 'item.completed',
+        item: {
+          id: file,
+          turnId: 'turn-2',
+          type: 'file_change',
+          status,
+          path: file,
+          createdAt: Date.now(),
+        },
+      })
+    h.sessions[1]!.emit({
+      type: 'item.completed',
+      item: {
+        id: 'found',
+        turnId: 'turn-2',
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: '- `a.ts:1` It should be 3.',
+        createdAt: Date.now(),
+      },
+    })
+    h.sessions[1]!.emit({ type: 'turn.completed', turnId: 'turn-2', status: 'completed' })
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)).toMatchObject({
+      id: itemId,
+      turnId,
+      subagent: {
+        check: true,
+        state: 'completed',
+        summary: '- `a.ts:1` It should be 3.',
+        changedFiles: ['b.ts'],
+      },
+    })
+
+    // It goes on asking, whatever the chat may do from now on.
+    h.sessions[0]!.setApproval = () => {}
+    await h.orchestrator.setThreadApproval(parent.id, 'auto')
+    expect(h.store.threadApproval('thread-2')).toBe('ask')
+
+    // The chat's agent is told nothing of it: only the user's own words go to it.
+    await h.orchestrator.sendTurn(parent.id, 'Thanks')
+    expect(h.sessions[0]!.sent.at(-1)).toBe('Thanks')
+  })
+
+  it('has an agent that cannot ask check in a turn that only plans, and reads its plan', async () => {
+    const h = harness()
+    h.onlyPlans.add('claude-code')
+    const { parent, turnId, end } = await changed(h)
+    end()
+    h.orchestrator.checkTurn(parent.id, { turnId, provider: 'claude-code' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.sessions[1]!.options).toEqual([expect.objectContaining({ plan: true })])
+    h.sessions[1]!.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-2', threadId: 'thread-2', status: 'running', createdAt: Date.now() },
+    })
+    for (const [id, type, text] of [
+      ['plan', 'plan', 'No problems found.'],
+      ['said', 'message', 'I have written it down.'],
+    ] as const)
+      h.sessions[1]!.emit({
+        type: 'item.completed',
+        item: {
+          id,
+          turnId: 'turn-2',
+          type,
+          role: 'assistant',
+          status: 'completed',
+          text,
+          createdAt: Date.now(),
+        },
+      })
+    h.sessions[1]!.emit({ type: 'turn.completed', turnId: 'turn-2', status: 'completed' })
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      state: 'completed',
+      summary: 'No problems found.',
+    })
+  })
+
+  it('refuses an agent that writes without asking, and ends the session it started', async () => {
+    const h = harness()
+    const { parent, turnId, end } = await changed(h)
+    end()
+    h.orchestrator.checkTurn(parent.id, { turnId, provider: 'claude-code' })
+    await until(() => subagentRows(h.parentEvents, parent.id).at(-1)?.subagent.state === 'failed')
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent.summary).toBe(
+      'Claude Code cannot look at changes without being able to make some.',
+    )
+    expect(h.sessions[1]).toMatchObject({ disposed: true, sent: [] })
+  })
+
+  it('goes on when the chat is stopped, and stops on its own Stop and on Stop all', async () => {
+    const h = harness()
+    h.asksFirst.add('claude-code')
+    const { parent, turnId, end } = await changed(h)
+    end()
+    const itemId = h.orchestrator.checkTurn(parent.id, { turnId, provider: 'claude-code' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    await h.orchestrator.interrupt(parent.id)
+    expect(h.sessions[1]!.interrupted).toBe(false)
+    await h.orchestrator.stopCheck(parent.id, itemId)
+    expect(h.sessions[1]!.interrupted).toBe(true)
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent.state).toBe('interrupted')
+
+    h.orchestrator.checkTurn(parent.id, { turnId, provider: 'claude-code' })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    await h.orchestrator.panicStop()
+    expect(h.sessions[2]!.interrupted).toBe(true)
+  })
+
+  it('has nothing to check in a turn that changed no file', async () => {
+    const h = harness()
+    const parent = await h.orchestrator.startThread('codex', h.directory, {})
+    expect(() =>
+      h.orchestrator.checkTurn(parent.id, { turnId: 'nothing', provider: 'codex' }),
+    ).toThrow('This turn changed no files.')
   })
 })

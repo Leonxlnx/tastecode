@@ -67,6 +67,12 @@ describe('a one-line code block', () => {
   })
 })
 
+describe('the quiet words on a pull request’s card', () => {
+  it('are in the ink that can be read on its grey: the fainter one had 2.88:1 there', () => {
+    expect(rule(desktop, '.yl-prd__where')).toMatch(/\bcolor:\s*var\(--nd-text-2\)/)
+  })
+})
+
 describe('what an error says', () => {
   it('stays in its card, in its own lines, with its mark whole', () => {
     for (const text of [rule(chat, '.yl-turn__error'), rule(panel, '.yl-side__failed')]) {

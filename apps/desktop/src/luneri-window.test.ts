@@ -4,13 +4,32 @@ import { describe, expect, it } from 'vitest'
 import {
   LUNERI_HEAD_HEIGHT,
   LUNERI_MIN_SIZE,
+  luneriBackground,
   luneriInitialState,
   luneriTitleBarOptions,
+  parseLuneriGrounds,
   restoredBounds,
+  setLuneriGrounds,
   sideChatBounds,
 } from './luneri-window.js'
 
 const workArea = { x: 0, y: 25, width: 1920, height: 1015 }
+
+describe('the ground a window opens in', () => {
+  it('is the app’s own, or the theme’s in the looks it has', () => {
+    expect([luneriBackground(true), luneriBackground(false)]).toEqual(['#090909', '#f3f4f6'])
+    expect(setLuneriGrounds({ dark: '#0e0f17' })).toBe(true)
+    expect(setLuneriGrounds({ dark: '#0e0f17' })).toBe(false)
+    expect([luneriBackground(true), luneriBackground(false)]).toEqual(['#0e0f17', '#f3f4f6'])
+    expect(setLuneriGrounds({})).toBe(true)
+    expect(luneriBackground(true)).toBe('#090909')
+  })
+
+  it('reads a kept file with anything wrong in it as no colour', () => {
+    expect(parseLuneriGrounds({ dark: '#0e0f1', light: 7 })).toEqual({})
+    expect(parseLuneriGrounds(null)).toBeUndefined()
+  })
+})
 
 describe('luneriTitleBarOptions', () => {
   it('keeps the macOS traffic lights inside the page top row', () => {

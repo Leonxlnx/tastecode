@@ -230,6 +230,36 @@ describe('Claude runtimes', () => {
     30_000,
   )
 
+  it('holds a session to reading through both runtimes', async () => {
+    const config = mkdtempSync(path.join(tmpdir(), 'harness-claude-config-'))
+    directories.push(config)
+    const launch = async (runtime: ClaudeRuntime, readOnly: boolean) => {
+      const fake = fakeClaude()
+      const adapter = new ClaudeCodeAdapter({
+        runtime,
+        spawn: fake.spawn,
+        environment: { ...fake.environment, CLAUDE_CONFIG_DIR: config },
+      })
+      try {
+        await adapter.startThread(process.cwd(), { approval: 'ask', readOnly })
+      } finally {
+        await adapter.dispose()
+      }
+      return fake.launches()[0]!.argv
+    }
+    for (const runtime of ['sdk', 'cli'] as const) {
+      const argv = await launch(runtime, true)
+      expect(argv).toContain('--permission-mode=default')
+      expect(argv).toContain('--disallowedTools=Edit,Write,NotebookEdit')
+      expect(JSON.parse(argv[argv.indexOf('--managed-settings') + 1]!)).toEqual({
+        allowManagedPermissionRulesOnly: true,
+        permissions: { ask: [], deny: [] },
+        sandbox: { autoAllowBashIfSandboxed: false },
+      })
+      expect((await launch(runtime, false)).join(' ')).not.toMatch(/managed-settings|disallowed/)
+    }
+  }, 30_000)
+
   it('passes the same session flags through claude -p', async () => {
     const launch = async (runtime: ClaudeRuntime) => {
       const fake = fakeClaude()

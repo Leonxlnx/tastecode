@@ -366,7 +366,7 @@
 }
 
 .nd-effort__mode .yl-switch:not([data-on]) {
-  background: light-dark(#d4d5da, #3a3a3c);
+  background: var(--th-fill-strong, light-dark(#d4d5da, #3a3a3c));
 }
 
 @keyframes nd-effort-mode-in {

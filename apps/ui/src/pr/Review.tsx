@@ -166,7 +166,7 @@ export function PrReview({
             <span className="f-git-review-verb" data-busy={busy || undefined}>
               {verb}
             </span>
-            {busy && <RunningIcon kind="chase" />}
+            {busy && <RunningIcon />}
           </button>
         </div>
       </div>

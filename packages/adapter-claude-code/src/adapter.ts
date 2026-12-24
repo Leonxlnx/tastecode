@@ -71,7 +71,9 @@ import {
 } from './sdk-runtime.js'
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { asksIn, PERMISSION_MODE } from './permission-mode.js'
+import { readOnlyOptions } from './read-only.js'
 import { ClaudeSubagents } from './subagents.js'
+import { ClaudeWaits } from './waits.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
 export { CLAUDE_CAPABILITIES } from './capabilities.js'
@@ -580,7 +582,7 @@ export type ClaudeAdapterEvents = {
   backgroundWorkChanged: []
   /** The process ended before its last reported tasks delivered their results. */
   backgroundTasksLost: [readonly string[]]
-  /** The background shell commands and monitors that still run changed (`backgroundTaskList`). */
+  /** The background work that still runs changed (`backgroundTaskList`, `backgroundAgentList`). */
   backgroundTasksChanged: []
   /** A run was refused because the account is signed out or its sign-in ran out. */
   signedOut: []
@@ -595,6 +597,12 @@ const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage M
 /** The bounds of a background task in the contract (BackgroundTaskSchema: id 200, description 2000). */
 const BACKGROUND_TASK_ID_MAX = 200
 const BACKGROUND_TASK_DESCRIPTION_MAX = 2000
+
+type BackgroundRow = { id: string; description: string }
+
+const sameRows = (a: readonly BackgroundRow[], b: readonly BackgroundRow[]): boolean =>
+  a.length === b.length &&
+  a.every((row, i) => row.id === b[i]!.id && row.description === b[i]!.description)
 
 /**
  * A task's description within the contract's bound. Claude Code reports a shell task by its
@@ -638,6 +646,8 @@ export type ClaudeStartOptions = {
   context?: ProviderContextSettings | undefined
   /** Local plugin folders the session loads, as `--plugin-dir` does; never written to the config folder. */
   plugins?: readonly string[] | undefined
+  /** The session looks and never changes anything, whatever the user's settings allow (read-only.ts). */
+  readOnly?: boolean | undefined
 }
 
 /**
@@ -940,10 +950,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /** The latest status list still had a server starting. */
   #mcpPending = false
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
+  /** A compaction or a try again under way, as lines of the chat. */
+  readonly #waits = new ClaudeWaits((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
   #backgroundTasks: Array<string | undefined> = []
   /** The live background tasks a user can see and stop: no helper, nothing ambient. */
-  #stoppableTasks: Array<{ id: string; description: string }> = []
+  #stoppableTasks: BackgroundRow[] = []
+  /** The live background helpers and workflows. */
+  #backgroundAgents: BackgroundRow[] = []
   /**
    * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
@@ -1679,23 +1693,25 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     await query.stopTask(taskId)
   }
 
-  #setStoppableTasks(next: Array<{ id: string; description: string }>): void {
-    const same =
-      next.length === this.#stoppableTasks.length &&
-      next.every(
-        (task, i) =>
-          task.id === this.#stoppableTasks[i]!.id &&
-          task.description === this.#stoppableTasks[i]!.description,
-      )
-    if (same) return
-    this.#stoppableTasks = next
+  /**
+   * The background helpers and workflows of this process that still work, as Claude last
+   * reported them. A workflow is one of `backgroundTaskList` too, where a user can stop it.
+   */
+  backgroundAgentList(): ReadonlyArray<{ id: string; description: string }> {
+    return this.#backgroundAgents
+  }
+
+  #setBackgroundLists(tasks: BackgroundRow[], agents: BackgroundRow[]): void {
+    if (sameRows(tasks, this.#stoppableTasks) && sameRows(agents, this.#backgroundAgents)) return
+    this.#stoppableTasks = tasks
+    this.#backgroundAgents = agents
     this.emit('backgroundTasksChanged')
   }
 
   /** The process ended, and with it its background work and the wake-ups it scheduled. */
   #endBackgroundWork(): void {
     const lost = this.#backgroundTasks.filter((label) => label !== undefined)
-    this.#setStoppableTasks([])
+    this.#setBackgroundLists([], [])
     this.#changeBackgroundWork(() => {
       this.#backgroundTasks = []
       this.#wakes.clear()
@@ -1953,6 +1969,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             this.#bootstrapReady = bootstrapReady
             bootstrap = await bootstrapReady
           }
+          const readOnly = options.readOnly
+            ? await readOnlyOptions(this.#configDir, this.#workspacePath)
+            : {}
           abort.signal.throwIfAborted()
           const query = this.#createQuery({
             prompt: promptQueue,
@@ -1965,6 +1984,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                 ...(options.model ? { model: options.model } : {}),
                 ...effortOptions,
                 ...codeModeOptions,
+                ...readOnly,
                 systemPrompt: {
                   type: 'preset',
                   preset: 'claude_code',
@@ -2003,6 +2023,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
+          this.#askForThoughts(query)
           return query
         })(),
         this.#startupTimeoutMs,
@@ -2067,6 +2088,23 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     options.env = withClaudeTodoTools(withLoopbackOutsideProxy(options.env ?? {}))
     return options
+  }
+
+  /**
+   * Asks for a summary of what Claude thinks: without it, newer models stream a think's start
+   * and end and no words. Only what is shown changes, never whether or how long Claude thinks:
+   * `null` is the session's own budget, and thinking stays off for someone who turned it off
+   * (the SDK's `thinking` option would turn it on). Not waited for, and a Claude Code that
+   * doesn't know the request goes on as before.
+   */
+  #askForThoughts(query: ClaudeQueryRuntime): void {
+    void query
+      .setMaxThinkingTokens?.(null, 'summarized')
+      .catch((error: unknown) =>
+        this.#log(
+          `Claude Code does not summarize its thinking: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
   }
 
   /** The runtime can still decline Ultracode, for example after dynamic workflows were turned off. */
@@ -2343,6 +2381,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       if (message.error && !this.#interruptRequested) {
         this.#heldApiError = [...(this.#heldApiError ?? []), ...events]
       } else {
+        this.#waits.answers()
         this.#settleHeldApiError(false)
         this.#emitDomainEvents(events)
       }
@@ -2562,6 +2601,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     if (message.type === 'system' && this.#subagents.onTaskMessage(message)) return
 
+    if (message.type === 'system') {
+      if (message.subtype === 'compact_boundary') {
+        // What the context holds from here on: the turn's end tells it.
+        const left = message.compact_metadata?.post_tokens
+        if (left) this.#contextTokens = left
+      }
+      const turnId = this.#interruptRequested ? undefined : this.#activeTurnId
+      if (turnId && this.#waits.onSystem(message, turnId)) return
+    }
+
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
       // Every live background task after a start, end or kill, with replace semantics, and
       // nothing when a process starts (SDKBackgroundTasksChangedMessage, sent by claude
@@ -2583,20 +2632,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               })
           : []
       })
-      // What a user can see and stop: a shell command, a monitor, a workflow. A helper
-      // (local_agent) already shows as its call's helper.
-      this.#setStoppableTasks(
-        (Array.isArray(message.tasks) ? message.tasks : []).flatMap((task) =>
-          task &&
-          typeof task === 'object' &&
-          task.ambient !== true &&
-          task.task_type !== 'local_agent' &&
-          typeof task.task_id === 'string' &&
-          task.task_id.trim() &&
-          // An id past the contract's bound cannot be named in a Stop: it is not listed.
-          task.task_id.length <= BACKGROUND_TASK_ID_MAX
-            ? [
-                {
+      const rows = (Array.isArray(message.tasks) ? message.tasks : []).flatMap((task) =>
+        task &&
+        typeof task === 'object' &&
+        task.ambient !== true &&
+        typeof task.task_id === 'string' &&
+        task.task_id.trim() &&
+        // An id past the contract's bound cannot be named in a Stop: it is not listed.
+        task.task_id.length <= BACKGROUND_TASK_ID_MAX
+          ? [
+              {
+                type: task.task_type,
+                row: {
                   id: task.task_id,
                   description: boundedTaskDescription(
                     this.#redactor.redact(
@@ -2605,9 +2652,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                     ),
                   ),
                 },
-              ]
-            : [],
-        ),
+              },
+            ]
+          : [],
+      )
+      this.#setBackgroundLists(
+        // What a user can see and stop: a shell command, a monitor, a workflow. A helper
+        // (local_agent) already shows as its call's helper.
+        rows.filter((one) => one.type !== 'local_agent').map((one) => one.row),
+        // What works like a helper, however long it takes: a workflow runs helpers of its own.
+        rows
+          .filter((one) => one.type === 'local_agent' || one.type === 'local_workflow')
+          .map((one) => one.row),
       )
       return
     }
@@ -2725,6 +2781,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!turnId) return
     if (type === 'message_start') {
       this.#streamMessageId = event.message.id
+      this.#waits.answers()
       // The turn goes on after an API error: it shows before the answer that follows it.
       this.#settleHeldApiError(false)
       return
@@ -2832,6 +2889,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           ...(block.type === 'message' ? { role: 'assistant' as const } : {}),
           text: block.text,
           createdAt: block.createdAt,
+          // How long it thought, for a chat read back later.
+          ...(block.type === 'reasoning' ? { durationMs: Date.now() - block.createdAt } : {}),
         },
       })
     }
@@ -3144,6 +3203,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #completeStreamingItems(status: 'completed' | 'failed', ended: SubagentState = status): void {
     // The turn waited on its foreground agents; whatever still runs ends with it.
     this.#subagents.endTurn(ended)
+    this.#waits.end()
     for (const item of this.#streamItems.values()) {
       const { text: _streamedText, ...started } = item
       this.#emitItem('item.completed', { ...started, status })

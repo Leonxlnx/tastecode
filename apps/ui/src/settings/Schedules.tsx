@@ -93,7 +93,7 @@ export function Schedules() {
               </div>
             ) : (
               <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
+                <RunningIcon />
                 Looking for schedules…
               </p>
             )}
@@ -273,7 +273,7 @@ function ScheduleRow({
                   disabled={busy === 'remove'}
                   onClick={() => removeSchedule(schedule.id)}
                 >
-                  {busy === 'remove' && <RunningIcon kind="chase" />}
+                  {busy === 'remove' && <RunningIcon />}
                   Remove
                 </button>
               </div>
@@ -284,7 +284,7 @@ function ScheduleRow({
                   disabled={busy !== undefined}
                   onClick={() => runSchedule(schedule.id)}
                 >
-                  {busy === 'run' && <RunningIcon kind="chase" />}
+                  {busy === 'run' && <RunningIcon />}
                   Run now
                 </button>
                 <button
@@ -526,7 +526,7 @@ function ScheduleForm({
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span className="yl-set__about">Times are this computer’s.</span>
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
-          {saving && <RunningIcon kind="chase" />}
+          {saving && <RunningIcon />}
           {editing ? 'Save' : 'Add'}
         </button>
       </div>

@@ -6,7 +6,8 @@
  *   from which the shell keeps the badge on the Dock or taskbar icon while the window is
  *   away (apps/desktop/src/chat-attention.ts). The system notifications stay the page's own
  *   (chat/store.ts), so the shell is told to show none;
- * - how many chats run a turn: a quit that begins while any does installs no update;
+ * - how many chats are at work, in a turn or with what goes on after it: a quit that begins
+ *   while any is installs no update;
  * - how many chats have an agent at work: the computer stays awake meanwhile. Sent when it
  *   changes and repeated every few minutes while above zero, because the shell lets go of a
  *   count nobody has renewed for hours (a page that hung) and must not do so in a long turn.
@@ -18,6 +19,8 @@
  * Every agent and API connection counts the same: only the chat's activity is read.
  */
 import type { ChatActivity, ChatSummary } from '@yolren/contracts'
+import { COMMAND_AWAKE_MS, holds } from './engine/shell/background'
+import { isMuted } from './features/sidebar/muted'
 import type {
   ChatAttentionReport,
   ChatNotificationMode,
@@ -53,7 +56,8 @@ export function reportedState(chat: ChatSummary): ReportedChatState | undefined 
     case 'failed':
       return 'failed'
     default:
-      return undefined
+      // Its helpers go on, and with them its work; a command left running doesn't say so.
+      return chat.background?.agents ? 'working' : undefined
   }
 }
 
@@ -62,14 +66,34 @@ const RUNNING = new Set<ChatActivity | undefined>(['starting', 'working', 'appro
 /** An agent at work: not one waiting on you, nothing computes until you answer. */
 const WORKING = new Set<ChatActivity | undefined>(['starting', 'working'])
 
-/** Chats with a turn under way, side chats and the editor's included. */
+/** Chats with a turn under way, or whose helpers or commands go on after it (a restart would end
+    them too), side chats and the editor's included. */
 export function runningCount(chats: readonly ChatSummary[]): number {
   let count = 0
-  for (const chat of chats) if (RUNNING.has(activityOf(chat))) count += 1
+  for (const chat of chats) if (RUNNING.has(activityOf(chat)) || chat.background?.busy) count += 1
   return count
 }
 
-/** Chats whose agent works, side chats and the editor's included. */
+/** Whether a chat keeps the computer awake: its agent works, or its helpers or commands go on
+    after the turn (a command for a while: background.ts). One waiting on you does only while
+    more helpers go on than ask: the rest of it moves once you answer. */
+function keepsAwake(chat: ChatSummary, now: number): boolean {
+  const activity = activityOf(chat)
+  if (activity === 'approval' || activity === 'input') {
+    const asks = chat.waiting?.filter((one) => one.kind !== 'plan').length ?? 0
+    return (chat.background?.agents ?? 0) > Math.max(asks, 1)
+  }
+  return WORKING.has(activity) || holds(chat.background, now, COMMAND_AWAKE_MS)
+}
+
+/** Chats the computer stays awake for. */
+export function awakeCount(chats: readonly ChatSummary[], now = Date.now()): number {
+  let count = 0
+  for (const chat of chats) if (keepsAwake(chat, now)) count += 1
+  return count
+}
+
+/** Chats whose agent is in a turn and works, side chats and the editor's included. */
 export function workingCount(chats: readonly ChatSummary[]): number {
   let count = 0
   for (const chat of chats) if (WORKING.has(activityOf(chat))) count += 1
@@ -91,7 +115,12 @@ export function attentionReport(
     const state = reportedState(chat)
     if (!state) continue
     seen.add(chat.id)
-    reported.push({ id: chat.id, title: chat.title, state })
+    reported.push({
+      id: chat.id,
+      title: chat.title,
+      state,
+      ...(isMuted(chat.id) ? { muted: true } : {}),
+    })
   }
   return { mode, chats: reported }
 }
@@ -161,14 +190,21 @@ export function createChatSignals(deps: {
       bridge.reportRunningAgents?.(nowRunning)
       deps.onRunning?.(nowRunning)
     }
-    const nowWorking = workingCount(chats)
+    const nowWorking = awakeCount(chats)
     if (nowWorking !== working) {
       working = nowWorking
       const tell = bridge.reportWorkingAgents
       if (tell) {
         tell(nowWorking)
         stopEvery(repeat)
-        repeat = nowWorking > 0 ? every(() => tell(nowWorking), WORKING_REPEAT_MS) : undefined
+        // Counted again each time: a command that grew old meanwhile keeps nothing awake.
+        repeat =
+          nowWorking > 0
+            ? every(() => {
+                if (latest && awakeCount(latest) !== nowWorking) report()
+                else tell(nowWorking)
+              }, WORKING_REPEAT_MS)
+            : undefined
       }
     }
   }

@@ -41,7 +41,7 @@ export function AgentRunRows({ agent }: { agent: Agent }) {
       <div className="f-agentset-run" data-phase={run.phase}>
         <span className="yl-set__icon" aria-hidden>
           {run.phase === 'running' ? (
-            <RunningIcon kind="chase" />
+            <RunningIcon />
           ) : run.phase === 'failed' ? (
             <FailedIcon />
           ) : null}

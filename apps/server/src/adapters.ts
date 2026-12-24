@@ -85,6 +85,11 @@ export type StartOptions = {
   skillPlugin?: string | undefined
   /** Aborted by a Stop or a shutdown while the session still starts: its process then ends. */
   cancel?: AbortSignal | undefined
+  /**
+   * The session looks and never changes anything, on top of asking first: an engine that lets
+   * the user's own rules allow an edit or a command unasked leaves them out where it can.
+   */
+  readOnly?: boolean | undefined
 }
 
 export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'> & {
@@ -180,7 +185,13 @@ export interface AgentSession {
    * monitor; not a helper), as the agent last reported it. Absent: the agent reports none.
    */
   backgroundTasks?(): ReadonlyArray<{ id: string; description: string }>
-  /** The answer of `backgroundTasks` changed. */
+  /**
+   * The helpers (sub-agents, workflows) that work in the background of the agent's process, as
+   * it last reported them. One that `backgroundTasks` lists too, by the same id, counts as a
+   * helper. Absent: the agent reports none.
+   */
+  backgroundAgents?(): ReadonlyArray<{ id: string; description: string }>
+  /** The answer of `backgroundTasks` or `backgroundAgents` changed. */
   onBackgroundTasksChanged?(listener: () => void): () => void
   /** Ends one of `backgroundTasks`; one that already ended is no error. */
   stopBackgroundTask?(taskId: string): Promise<void>
@@ -905,6 +916,7 @@ function openCodeRuntime(
       ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
       ...(options.mcpCredentials ? { mcpCredentials: options.mcpCredentials } : {}),
       ...(harness ? { spawn: customHarnessSpawn(harness) } : {}),
+      ...(options.readOnly ? { readOnly: true } : {}),
     })
     adapter.on('log', onLog)
     return startedSession(adapter, async () => {
@@ -1200,6 +1212,7 @@ function claudeRuntime(
       return () => adapter.off('backgroundWorkChanged', listener)
     },
     backgroundTasks: () => adapter.backgroundTaskList(),
+    backgroundAgents: () => adapter.backgroundAgentList(),
     onBackgroundTasksChanged: (listener) => {
       adapter.on('backgroundTasksChanged', listener)
       return () => adapter.off('backgroundTasksChanged', listener)
@@ -1227,6 +1240,7 @@ function claudeRuntime(
           mcpCredentials: options.mcpCredentials,
           context: options.context,
           plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
+          readOnly: options.readOnly,
         }),
       )
     },
@@ -1268,6 +1282,7 @@ function claudeRuntime(
             mcpCredentials: options.mcpCredentials,
             context: options.context,
             plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
+            readOnly: options.readOnly,
           }),
         ),
       )

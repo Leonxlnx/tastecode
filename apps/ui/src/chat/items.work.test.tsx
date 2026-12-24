@@ -45,6 +45,17 @@ const head = () => host.querySelector<HTMLButtonElement>('.yl-work__head')!
 const body = () => host.querySelector('.yl-work__body')
 
 describe("a finished turn's work", () => {
+  it('says in how many steps it was done', () => {
+    act(() =>
+      root.render(
+        <Work id="work:turn0" end={end} steps={12} gather={false}>
+          {null}
+        </Work>,
+      ),
+    )
+    expect(head().textContent).toBe('Worked for 44s · 12 steps · 4.3k tokens')
+  })
+
   it('reads as one folded line that opens to its steps and texts', () => {
     act(() =>
       root.render(

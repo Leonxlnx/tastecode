@@ -27,13 +27,15 @@ const BIG: ChatSummary[] = Array.from(
     }) as unknown as ChatSummary,
 )
 
+const readAhead = vi.hoisted(() => vi.fn())
 vi.mock('./chat/store', async (original) => {
   const real = await original<typeof import('./chat/store')>()
-  return { ...real, useChats: () => BIG, useChatsKnown: () => true }
+  return { ...real, useChats: () => BIG, useChatsKnown: () => true, readAhead }
 })
 
 const { ChatList } = await import('./ChatList')
 const { WINDOW_OVER } = await import('./WindowedRows')
+const { REST_MS } = await import('./features/sidebar/rest')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -131,6 +133,34 @@ describe('All chats with 2,000 chats', () => {
     const above = host.querySelector<HTMLElement>('.yl-chats__group > div[aria-hidden][style]')
     expect(parseFloat(above!.style.height)).toBe(first * ROW)
     expect(height()).toBe(MANY * ROW)
+  })
+
+  it('reads a chat ahead once the pointer or the focus rests on its row', async () => {
+    await show()
+    vi.useFakeTimers()
+    try {
+      const over = (from: Element, to: Element) => {
+        const init = { bubbles: true }
+        from.dispatchEvent(new PointerEvent('pointerout', { ...init, relatedTarget: to }))
+        to.dispatchEvent(new PointerEvent('pointerover', { ...init, relatedTarget: from }))
+      }
+      const [first, second, third, fourth] = rows()
+      // Passed on the way down: nothing is read for those.
+      over(host, first!)
+      vi.advanceTimersByTime(REST_MS - 10)
+      over(first!, second!)
+      vi.advanceTimersByTime(REST_MS - 10)
+      over(second!, third!)
+      expect(readAhead).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(REST_MS)
+      expect(readAhead.mock.calls).toEqual([['c0002']])
+      over(third!, host)
+      await act(async () => fourth!.querySelector<HTMLElement>('.yl-crow__main')!.focus())
+      vi.advanceTimersByTime(REST_MS)
+      expect(readAhead.mock.calls).toEqual([['c0002'], ['c0003']])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('pins a row dragged from far down the list', async () => {

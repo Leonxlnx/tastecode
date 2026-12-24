@@ -79,7 +79,7 @@ describe('Settings search index', () => {
   it('finds a setting by the words a person would type', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
-    expect(where('dark')).toContain('general:Appearance')
+    expect(where('dark')).toContain('appearance:Theme')
     expect(where('wallpaper')).toContain('appearance:Background')
     expect(where('mcp')).toContain('connections:Every agent’s servers')
     expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
@@ -104,8 +104,8 @@ describe('Settings search index', () => {
 describe('Settings search field', () => {
   it('lists matches grouped by page and never moves the page by typing', () => {
     type('theme')
-    expect(found()).toContain('Appearance')
-    expect(page.querySelector('.yl-set__group')?.textContent).toBe('General')
+    expect(found()).toContain('Theme')
+    expect(page.querySelector('.yl-set__group')?.textContent).toBe('Appearance')
     expect(shown()).toBe('About')
     expect(picked).toEqual([])
   })
@@ -116,7 +116,7 @@ describe('Settings search field', () => {
   })
 
   it('opens the page on Enter and again on a press, and clears the field', () => {
-    type('theme')
+    type('send a test')
     press('Enter')
     expect(shown()).toBe('General')
     expect(picked).toEqual(['general'])
@@ -178,20 +178,30 @@ describe('Settings search field', () => {
     expect(document.activeElement).not.toBe(field())
   })
 
-  it('brings the setting up with the found ring', async () => {
+  /** What wears the found ring a moment after Enter on what the words find. */
+  const broughtUp = async (words: string) => {
     vi.useFakeTimers()
     try {
-      type('dither')
+      type(words)
       press('Enter')
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(900)
+        await vi.advanceTimersByTimeAsync(1200)
       })
-      const marked = page.querySelector<HTMLElement>('[data-found]')
-      expect(marked).not.toBeNull()
-      expect(marked?.classList.contains('yl-set')).toBe(false)
-      expect(marked?.textContent).toContain('Effect')
+      return page.querySelector<HTMLElement>('[data-found]')
     } finally {
       vi.useRealTimers()
     }
+  }
+
+  it('brings the setting up with the found ring', async () => {
+    const marked = await broughtUp('behind chats')
+    expect(marked?.classList.contains('yl-set')).toBe(false)
+    expect(marked?.closest('.yl-set__card')?.textContent).toContain('Behind chats')
+  })
+
+  it('brings up what hides a setting while that is not on its page', async () => {
+    const marked = await broughtUp('dither')
+    expect(marked?.classList.contains('yl-set')).toBe(false)
+    expect(marked?.textContent).toBe('New chat page')
   })
 })

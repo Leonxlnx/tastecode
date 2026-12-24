@@ -16,6 +16,9 @@ import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ChatCheck, TurnCheckClientMessage, TurnCheckHostMessage } from './turn-check-extra'
+import type { ChatUntil, UntilClientMessage } from './until-extra'
+import type { ScriptsClientMessage, ScriptsHostMessage } from './scripts-extra'
 import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
@@ -31,11 +34,13 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras, PatchExtras } from './changes-extra'
+import type { PromptsClientMessage, PromptsHostMessage } from './prompts-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
 import type { BackgroundClientMessage, BackgroundHostMessage } from './background-extra'
 import type { TasksClientMessage, TasksHostMessage } from './tasks-extra'
+import type { ThemesClientMessage, ThemesHostMessage } from './themes-extra'
 import type { ParallelClientMessage, ParallelHostMessage } from './parallel-extra'
 
 export * from './agents-extra'
@@ -57,6 +62,9 @@ export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './turn-check-extra'
+export * from './until-extra'
+export * from './scripts-extra'
 export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
@@ -64,14 +72,17 @@ export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './prompts-extra'
 export * from './schedules-extra'
 export * from './tasks-extra'
+export * from './themes-extra'
 export * from './profile-extra'
 export * from './parallel-extra'
 
 /** Window → host. */
 export type ClientMessage =
-  | { type: 'pty.open'; id: string; cols: number; rows: number; cwd?: string }
+  /** `run`: a command line to run in place of a shell; the terminal ends with it. */
+  | { type: 'pty.open'; id: string; cols: number; rows: number; cwd?: string; run?: string }
   | { type: 'pty.input'; id: string; data: string }
   | { type: 'pty.resize'; id: string; cols: number; rows: number }
   | { type: 'pty.close'; id: string }
@@ -131,7 +142,9 @@ export type ClientMessage =
       person's own click. The app types nothing into it. */
   | { type: 'agents.openReset'; agent: AgentId; account: string }
   | { type: 'chat.watch' }
-  | { type: 'chat.open'; chat: string }
+  /** With `ahead` nothing shows it yet (`chat.shown`): the pointer rests on its row, and it is
+      read so the click finds it here. It stays unread. */
+  | { type: 'chat.open'; chat: string; ahead?: boolean }
   /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
@@ -183,11 +196,14 @@ export type ClientMessage =
   | { type: 'chat.queued'; chat: string; item: string }
   /** Your answer to what the agent asked (`item`: the tool call's or the question's id):
       may it use the tool (`always`: and not ask again for this kind of thing in this
-      chat), or the options you picked, by question. */
+      chat), or the options you picked, by question. `ask`: a request's own id
+      (`ChatWaiting.id`), for an answer given where the chat itself is not open; `item` is not
+      read then. */
   | {
       type: 'chat.answer'
       chat: string
       item: string
+      ask?: string
       allow: boolean
       always?: boolean
       answers?: Record<string, string>
@@ -243,6 +259,9 @@ export type ClientMessage =
   | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | TurnCheckClientMessage
+  | UntilClientMessage
+  | ScriptsClientMessage
   | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
@@ -255,7 +274,9 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | PromptsClientMessage
   | SchedulesClientMessage
+  | ThemesClientMessage
   | ChangesClientMessage
   | ProfileClientMessage
   | ImportsClientMessage
@@ -391,6 +412,8 @@ export type HostMessage =
   | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | TurnCheckHostMessage
+  | ScriptsHostMessage
   | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
@@ -402,7 +425,9 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | PromptsHostMessage
   | SchedulesHostMessage
+  | ThemesHostMessage
   | ProfileHostMessage
   | ImportsHostMessage
   | BackgroundHostMessage
@@ -487,19 +512,36 @@ export type ChatSetup = {
 
 export type ChatPart =
   /**
-   * `passedOn`: another agent's words, or a log's, which you send on (TasteCode's).
-   * `formReply`: `Label: answer` lines, your answers to a form the agent drew (TasteCode's).
+   * `passedOn`: another agent's words (chat/Check.tsx), or a log's, which you send on
+   * (TasteCode's). `formReply`: `Label: answer` lines, your answers to a form the agent drew
+   * (TasteCode's).
    */
   | { text: string; passedOn?: true; formReply?: true }
   /** `path`: where it is on disk, if it is a file there. */
   | { image: { name: string; mime: string; data: string; thumb?: string; path?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
-export type ChatCommand = { name: string; description: string; hint?: string; own?: boolean }
+export type ChatCommand = {
+  name: string
+  description: string
+  hint?: string
+  own?: boolean
+  /** A saved prompt of yours: what picking it puts into the box. */
+  text?: string
+}
 
 export type ChatState = 'idle' | 'running' | 'waiting' | 'failed'
 
 export type ChatKind = 'side' | 'inline'
+
+/** How the turn that ended last in a chat went (`ChatSummary.ended`). */
+export type ChatEnding = {
+  /** The first sentence of its answer, as plain text. */
+  said?: string
+  /** The agent began it by itself (a wake-up, background work that ended) and changed no file:
+      nothing worth calling anyone for. */
+  minor?: true
+}
 
 export type ChatSummary = {
   id: string
@@ -513,7 +555,18 @@ export type ChatSummary = {
   unread: boolean
   /** At rest after its last turn was cut when the app closed: it reads as stopped. */
   stopped?: boolean
+  /** What its agent goes on with outside its turn. Absent when nothing does, and from a host
+      that doesn't say. */
+  background?: ChatBackground
+  /** Background work of its agent that was lost (the app closed, the agent's process ended), and
+      that the agent hears of with your next message: how much, and what the first of it was. */
+  lost?: { count: number; names: string[] }
+  /** The other chats that change files in the folder this one changes files in, right now. */
+  beside?: string[]
   kind?: ChatKind
+  /** How its last turn ended, for its notification. Only where the host heard that turn end, and
+      until the next begins. */
+  ended?: ChatEnding
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
@@ -525,7 +578,26 @@ export type ChatSummary = {
   /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
       Absent when nothing does, and from a host that doesn't say. */
   waiting?: ChatWaiting[]
+  /** What the agent said last, on one short line of plain text. Absent when it has said nothing
+      yet, and from a host that doesn't say. */
+  said?: string
 } & ChatSummaryPlaces
+
+/**
+ * Work a chat's agent goes on with outside its turn (`ChatSummary.background`): helpers, and
+ * commands left running. `busy`: it counts as the chat's own work, which a helper always does
+ * and a command only while it is young: an old one is most likely a local server, which never
+ * ends by itself.
+ */
+export type ChatBackground = {
+  agents: number
+  commands: number
+  /** When the oldest of it started. */
+  since: number
+  /** When the newest command started. */
+  newestCommandAt?: number
+  busy: boolean
+}
 
 /** One thing a chat waits for you on (`ChatSummary.waiting`). */
 export type ChatWaiting = {
@@ -534,6 +606,9 @@ export type ChatWaiting = {
   kind: 'approval' | 'question' | 'plan'
   /** What is asked, on one line: the command, the file, the question; the plan's first line. */
   text: string
+  /** `text` is all there is to an ask: a command of one short line, run in the chat's own folder.
+      Only such an ask may be answered where nothing else of it is shown. */
+  whole?: true
   /** When it began to wait. */
   since: number
 }
@@ -654,15 +729,28 @@ export type ChatItem =
       kind: 'user'
       at: number
       /** An image's `path`: where it was saved on the computer the chat runs on, which
-          `chat.image` reads it from. */
+          `chat.image` reads it from. A file's: where it is there. */
       parts: (
-        { text: string } | { image: string; thumb?: string; path?: string } | { file: string }
+        | { text: string }
+        | { image: string; thumb?: string; path?: string }
+        /** `pasted`: the text of one that was pasted in and is no file on the disk, as long as
+            this window has it. */
+        | { file: string; path?: string; pasted?: string }
       )[]
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
     }
   | ({ id: string; kind: 'text'; text: string; live?: boolean } & ChatTextExtras)
-  | { id: string; kind: 'thinking'; live?: boolean; ms?: number }
+  /** `text`: what it wrote while it thought (a summary, for most agents), when it says any;
+      `cut`: there was more than is kept. */
+  | {
+      id: string
+      kind: 'thinking'
+      live?: boolean
+      ms?: number
+      text?: string
+      cut?: boolean
+    }
   | {
       id: string
       kind: 'tool'
@@ -674,12 +762,22 @@ export type ChatItem =
           an ask wants to be allowed. Shown inside the row, and always while it asks. */
       full?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
+      /** When it began, while it runs. */
+      at?: number
+      /** How long it took, once it has ended (what it waited for your answer left out). */
+      ms?: number
+      /** The code a command that failed ended with. */
+      exit?: number
+      /** Why it failed, in one line of what it gave. */
+      why?: string
       always?: string
       output?: string
       cut?: boolean
       /** `output`, `hunks` and a command's `full` are only the first and last part of it:
           `chat.whole` asks for the rest once it's looked at. */
       more?: boolean
+      /** The address of a page the command serves on this computer (a dev server's). */
+      page?: string
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string
@@ -712,6 +810,8 @@ export type ChatItem =
       /** Stopped by the account reaching a usage limit: the newest such turn says so, and when
           it's back. */
       limit?: boolean
+      /** What other agents, asked to check its changes, found: oldest first. */
+      checks?: ChatCheck[]
       /** It ran in another app, whose saved chat this is read from: its steps are folded
           however it ended, for nobody here saw them happen. */
       elsewhere?: boolean
@@ -723,6 +823,8 @@ export type ChatInfo = {
   session?: string
   model?: string
   doing?: string
+  /** When what runs now is past its own time limit (0: nothing runs, or something without one). */
+  overdue?: number
   since?: number
   tasks: ChatTask[]
   files: ChatFile[]
@@ -737,6 +839,8 @@ export type ChatInfo = {
   /** The chat has earlier turns that aren't here yet (a long chat comes newest turns
       first): `chat.older` asks for more of them. */
   older?: boolean
+  /** The command it works towards (`/until`); null or missing: none. */
+  until?: ChatUntil | null
 }
 
 export type ChatEvent =
@@ -809,6 +913,9 @@ export type DesktopBridge = {
   /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
   terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
+  /** The ground each look's theme gives the window, kept for the next start; a look that is not
+      named has the app's own. Missing in a desktop app from before themes. */
+  grounds?(colours: { dark?: string; light?: string }): void
   frame: {
     minimize(): void
     toggleMaximize(): void

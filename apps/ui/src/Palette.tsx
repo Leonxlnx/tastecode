@@ -10,6 +10,8 @@ export type PaletteItem = {
   detail?: string
   keys?: string
   icon: ReactNode
+  /** Found by searching only: not in the list before you type. */
+  quiet?: boolean
   run: () => void
 }
 
@@ -120,7 +122,7 @@ export function Palette({
       )
     : [
         ...items.filter((item) => item.group === 'Chats').slice(0, LATEST),
-        ...items.filter((item) => item.group === 'Actions'),
+        ...items.filter((item) => item.group === 'Actions' && !item.quiet),
       ]
   const current = Math.min(lit, Math.max(0, shown.length - 1))
 

@@ -28,6 +28,10 @@ import { askedTool, describe, oneLine, shown } from './items'
 export const PLANS_KEY = 'yolren.waiting.plans'
 /** The most of a line shown for an item. */
 const LINE_MAX = 160
+/** The longest command that may be answered from its one line alone (`ChatWaiting.whole`), and
+    what such a command is written with: letters every eye reads the same. */
+const WHOLE_MAX = 90
+const PLAIN = /^[\x20-\x7e]+$/
 
 type Waits = {
   asks: Map<string, ChatWaiting>
@@ -108,6 +112,14 @@ export function createWaiting(deps: {
     return oneLine(text, LINE_MAX)
   }
 
+  /** Whether an ask's line says all of it, so a yes to the line is a yes to the ask. */
+  function isWhole(threadId: string, { kind, command, cwd }: ApprovalRequest): boolean {
+    const text = command?.trim() ?? ''
+    if (kind !== 'command' || text.length > WHOLE_MAX || !PLAIN.test(text)) return false
+    // Run somewhere else than the chat works: the line does not say so.
+    return !cwd || cwd === cwdOf(threadId)
+  }
+
   const questionText = (request: UserInputRequest) =>
     oneLine(request.questions.map((one) => one.question).join(' · '), LINE_MAX)
 
@@ -124,6 +136,7 @@ export function createWaiting(deps: {
           id: request.id,
           kind: 'approval',
           text: askText(threadId, request),
+          ...(isWhole(threadId, request) ? { whole: true as const } : {}),
           since: request.createdAt,
         })
         return true

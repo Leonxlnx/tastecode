@@ -82,11 +82,14 @@ let made = 0
 const KEPT = 60
 const kept = new Map<string, SVGSVGElement | 'failed'>()
 
-const keyOf = (look: Look, source: string) => `${look}\n${source}`
+/** What a drawing is made in: the look, and the theme it is drawn with when one is chosen. */
+export type Paint = Look | `${Look} ${string}`
+
+const keyOf = (paint: Paint, source: string) => `${paint}\n${source}`
 
 /** What was drawn for this source and look before, if anything (a copy to put in a page). */
-export function keptDiagram(look: Look, source: string): SVGSVGElement | 'failed' | undefined {
-  const found = kept.get(keyOf(look, source))
+export function keptDiagram(paint: Paint, source: string): SVGSVGElement | 'failed' | undefined {
+  const found = kept.get(keyOf(paint, source))
   return found === undefined || found === 'failed'
     ? found
     : (found.cloneNode(true) as SVGSVGElement)
@@ -510,25 +513,25 @@ const lettersLoaded = (font: string, source: string) =>
   )
 
 /**
- * Draws a source in the given look. Resolves with the SVG (a copy to put in the page), or
+ * Draws a source in the given look and theme. Resolves with the SVG (a copy to put in the page), or
  * 'failed' when it doesn't parse or can't be drawn: then the source is shown as it is.
  * `width` is the room there is for it, 0 while there is none (the wide panel covers the chat).
  */
 export function drawDiagram(
-  look: Look,
+  paint: Paint,
   source: string,
   inks: Inks,
   width: number,
 ): Promise<SVGSVGElement | 'failed'> {
-  const key = keyOf(look, source)
-  const before = keptDiagram(look, source)
+  const key = keyOf(paint, source)
+  const before = keptDiagram(paint, source)
   if (before) return Promise.resolve(before)
   if (loadsSomething(source)) {
     keep(key, 'failed')
     return Promise.resolve('failed')
   }
   const job = turn.then(async (): Promise<SVGSVGElement | 'failed'> => {
-    const again = keptDiagram(look, source)
+    const again = keptDiagram(paint, source)
     if (again) return again
     const id = `yl-mermaid-${++made}`
     // Mermaid measures what it draws, so it draws in the page: on a desk where nothing moves
@@ -542,7 +545,7 @@ export function drawDiagram(
       const across = widths.get(source) ?? (width > 0 ? width : FULL)
       // Kept only from a column that is there, not from one covered or still sliding open.
       if (width >= NARROWEST) put(widths, source, across)
-      mermaid.initialize(configFor(look, inks, across))
+      mermaid.initialize(configFor(paint.startsWith('dark') ? 'dark' : 'light', inks, across))
       const handed = protectLabels(source)
       if (!(await mermaid.parse(handed, { suppressErrors: true }))) {
         keep(key, 'failed')
