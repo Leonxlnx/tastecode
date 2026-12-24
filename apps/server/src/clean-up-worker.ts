@@ -26,7 +26,7 @@ parentPort?.on('message', (request: CleanUpRequest) => {
   }
   let answer: CleanUpAnswer
   try {
-    answer = cleanUps.step(request)
+    answer = cleanUps.step(request.name, request.chat)
   } catch (error) {
     answer = { error: error instanceof Error ? error.message : String(error) }
   }

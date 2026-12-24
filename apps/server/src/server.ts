@@ -1048,6 +1048,12 @@ export function startServer(
     return firstHistoryScan
   }
 
+  store.onTurnsReturned((threadId) => {
+    if (historyClosing) return
+    orchestrator.invalidateImportedHistory(threadId)
+    push.broadcast('providerHistory.changed', { threadIds: [threadId] })
+  })
+
   // Background startup work starts CLIs for their versions, reads the Windows
   // PATH from the registry, scans every saved provider session, recovers
   // worktrees and removes what older builds kept. Any of it can hold the event
@@ -1069,6 +1075,9 @@ export function startServer(
   startWork.add('taking checkouts off the project list', () => {
     if (unlistCheckoutProjects(store)) announceListChange()
   })
+  // Turns that moving an imported chat to another provider hid in builds up to 0.5.1. Before
+  // the saved chats are read, which goes by the same rows, and before replaced ones are removed.
+  startWork.add('returning turns a move hid', (pause) => store.returnHiddenImports(pause))
   startWork.add(READING_SAVED_CHATS, () => startProviderHistory())
   startWork.add(
     'protecting checkpoints',
@@ -1131,6 +1140,8 @@ export function startServer(
    * again took seconds, and what that adds is announced like any other change.
    */
   async function loadProviderHistoryForRead(threadId: string): Promise<void> {
+    // Not waited for: the chat is shown as it is, and once more when turns came back.
+    void store.returnHiddenImportsOf(threadId)
     if (!initialProviderHistorySettled && !threadId.startsWith('external:')) {
       importsAfterInitialScan.add(threadId)
       return

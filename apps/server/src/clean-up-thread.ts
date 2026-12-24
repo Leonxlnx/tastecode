@@ -1,7 +1,7 @@
 import { Worker } from 'node:worker_threads'
 import type { CleanUpName, CleanUpStep } from './clean-ups.js'
 
-export type CleanUpRequest = CleanUpName | 'close'
+export type CleanUpRequest = { name: CleanUpName; chat?: string | undefined } | 'close'
 export type CleanUpAnswer = CleanUpStep | { error: string }
 
 /**
@@ -20,13 +20,13 @@ export class CleanUpThread {
     this.#ended = location === ':memory:'
   }
 
-  async step(name: CleanUpName): Promise<CleanUpStep | undefined> {
+  async step(name: CleanUpName, chat?: string): Promise<CleanUpStep | undefined> {
     if (this.#ended) return undefined
     const answer = await new Promise<CleanUpAnswer | undefined>((resolve) => {
       this.#answered = resolve
       try {
         this.#worker ??= this.#start()
-        this.#worker.postMessage(name satisfies CleanUpRequest)
+        this.#worker.postMessage({ name, chat } satisfies CleanUpRequest)
       } catch {
         this.#ended = true
         resolve(undefined)

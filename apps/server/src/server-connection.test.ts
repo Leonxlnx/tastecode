@@ -80,6 +80,10 @@ const state = vi.hoisted(() => ({
   composerDefaults: null as Record<string, unknown> | null,
   phoneAccessState: undefined as string | undefined,
   simulatorSettings: undefined as string | undefined,
+  /** Hears of a chat whose hidden turns came back. */
+  turnsReturned: (_threadId: string) => {},
+  /** In order: the start's two steps for old import rows, and the chats somebody opened. */
+  importCleanUps: [] as string[],
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
   /** Who sent each prompt, as the server told the orchestrator. */
@@ -243,7 +247,17 @@ vi.mock('./store.js', () => ({
       if (state.finishDeletesError) throw state.finishDeletesError
       await state.finishDeletes
     }
+    onTurnsReturned(listener: (threadId: string) => void) {
+      state.turnsReturned = listener
+    }
+    async returnHiddenImports() {
+      state.importCleanUps.push('returned')
+    }
+    async returnHiddenImportsOf(threadId: string) {
+      state.importCleanUps.push(threadId)
+    }
     async removeReplacedImports() {
+      state.importCleanUps.push('removed')
       return 0
     }
     async cleanUpSupersededEvents() {}
@@ -626,6 +640,7 @@ afterEach(async () => {
   state.prewarmed = 0
   state.startWorkDone = 0
   state.recovered = 0
+  state.importCleanUps.length = 0
   state.historyScans.clear()
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
@@ -2278,6 +2293,41 @@ describe('background startup work', () => {
     }
     expect(state.historySources).toHaveLength(1)
     expect(state.historyLoads).toEqual(['external:codex:s'])
+  })
+
+  it('returns hidden turns before it reads saved chats and removes replaced rows', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
+    state.historyPage.mockResolvedValue({ events: [], page: { olderCursor: null, snapshotSeq: 0 } })
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: unknown[] = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    try {
+      await once(client, 'message')
+      const open = { id: 'chat', method: 'thread.history', params: { threadId: 'local', page: {} } }
+      client.send(JSON.stringify(open))
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(expect.objectContaining({ id: 'chat' })),
+      )
+      // Only the chat somebody opens does not wait for the start.
+      expect(state.importCleanUps).toEqual(['local'])
+      await askForProjects(port)
+      await backgroundWork(() => expect(state.startWorkDone).toBe(1))
+      expect(state.importCleanUps).toEqual(['local', 'returned', 'removed'])
+
+      state.turnsReturned('external:codex:moved')
+      expect(state.invalidated).toEqual(['external:codex:moved'])
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            channel: 'providerHistory.changed',
+            data: { threadIds: ['external:codex:moved'] },
+          }),
+        ),
+      )
+    } finally {
+      client.terminate()
+    }
   })
 
   it('never starts once the server closed', async () => {

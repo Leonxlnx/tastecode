@@ -1,6 +1,7 @@
 import { Pace, STEP_MS } from './clean-up-steps.js'
 import { DELETE_RUNS_OF_EVENTS } from './history-order.js'
 import { HISTORY_STATE_EVENT_TYPES } from './history-tail.js'
+import { MovedImports, REMOVABLE_IMPORTS } from './moved-imports.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 import { SupersededEvents } from './superseded-events.js'
 import { ThreadDeletes } from './thread-deletes.js'
@@ -14,11 +15,21 @@ const QUEUED_TURN_LOG_BATCH = 10_000
 
 /**
  * The rows of deleted chats; entries of imported chats that a later read replaced; turn patches
- * a newer one repeats; and a log of queue changes that nothing ever read.
+ * a newer one repeats; and a log of queue changes that nothing ever read. `hiddenImports`
+ * removes nothing: it gives chats back what the move to another provider hid, and only then
+ * can the replaced entries be told from that.
  */
-export type CleanUpName = 'deletedChats' | 'replacedImports' | 'supersededEvents' | 'queuedTurnLog'
+export type CleanUpName =
+  'deletedChats' | 'hiddenImports' | 'replacedImports' | 'supersededEvents' | 'queuedTurnLog'
 /** How much a step removed, in rows or chats, and whether there is more to do. */
-export type CleanUpStep = { removed: number; more: boolean }
+export type CleanUpStep = {
+  removed: number
+  more: boolean
+  /** Chats whose search for hidden turns ended, and whether some came back or it failed. */
+  searched?: Array<{ threadId: string; returned?: boolean; failure?: string }>
+}
+
+const HIDDEN_IMPORT = 'SELECT 1 FROM provider_history_events WHERE active = 0'
 
 /** Remove imported events, given as a JSON array of sequences, with everything built from them. */
 export const DELETE_IMPORTED_EVENTS = [
@@ -43,6 +54,7 @@ export class CleanUps {
   #db: DatabaseSync
   #deletes: ThreadDeletes
   #superseded: SupersededEvents
+  #movedImports: MovedImports | undefined
   #replaced: StatementSync
   #deleteImported: StatementSync[]
   #deleteQueueLog: StatementSync
@@ -66,7 +78,7 @@ export class CleanUps {
     this.#superseded = new SupersededEvents(db)
     this.#replaced = db.prepare(
       `SELECT event_seq FROM provider_history_events
-       WHERE active = 0 AND event_seq > ? ORDER BY event_seq LIMIT ?`,
+       WHERE ${REMOVABLE_IMPORTS} AND event_seq > ? ORDER BY event_seq LIMIT ?`,
     )
     this.#deleteImported = DELETE_IMPORTED_EVENTS.map((statement) => db.prepare(statement))
     this.#deleteQueueLog = db.prepare(
@@ -77,20 +89,31 @@ export class CleanUps {
     this.#length = db.prepare('SELECT length(payload) AS length FROM events WHERE seq = ?')
   }
 
-  /** Whether there may be something to do, at the cost of a look-up. */
-  needed(name: CleanUpName): boolean {
+  /** Whether there may be something to do, at the cost of a look-up. `chat`: see `step`. */
+  needed(name: CleanUpName, chat?: string): boolean {
     if (name === 'deletedChats') return this.#deletes.hasWork()
+    if (name === 'hiddenImports') return this.#moved().needed(chat)
     if (name === 'supersededEvents') return this.#superseded.cleanUpNeeded()
-    if (name === 'replacedImports') return this.#nextReplaced(1).length > 0
-    return this.#db.prepare('SELECT 1 FROM queued_turn_events LIMIT 1').get() !== undefined
+    // Rows that stay, because nothing tells what they are, are for the thread to pass over.
+    const any = name === 'replacedImports' ? HIDDEN_IMPORT : 'SELECT 1 FROM queued_turn_events'
+    return this.#db.prepare(`${any} LIMIT 1`).get() !== undefined
   }
 
-  step(name: CleanUpName): CleanUpStep {
+  /** `chat`: the only one whose hidden turns to look for. */
+  step(name: CleanUpName, chat?: string): CleanUpStep {
     if (name === 'deletedChats') return this.#removeDeleted()
+    if (name === 'hiddenImports') return this.#moved().step(chat)
     if (name === 'replacedImports') return this.#removeReplaced()
     if (name === 'queuedTurnLog') return this.#removeQueueLog()
     if (this.#readsAhead) this.#readAhead(this.#superseded.upcoming())
     return { removed: 0, more: this.#superseded.cleanUpSlice() }
+  }
+
+  #moved(): MovedImports {
+    this.#movedImports ??= new MovedImports(this.#db, (seqs) =>
+      this.#readsAhead ? this.#readAhead(seqs) : seqs.length,
+    )
+    return this.#movedImports
   }
 
   #removeDeleted(): CleanUpStep {
@@ -102,7 +125,8 @@ export class CleanUps {
 
   /**
    * Builds before 0.6.4 kept every imported entry that a later read replaced, marked inactive.
-   * One Codex chat that was read twenty times held 2.4 GB of them.
+   * One Codex chat that was read twenty times held 2.4 GB of them. Turns that a move hid are
+   * marked the same way, see `MovedImports`: what may be one of them stays.
    */
   #removeReplaced(): CleanUpStep {
     const next = this.#nextReplaced(READ_AHEAD_ROWS)

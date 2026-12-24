@@ -78,13 +78,19 @@ import { BackgroundCheckpoints } from './background-checkpoints.js'
 import { orderedTurnId } from './provider-history-order.js'
 import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
-import { CleanUps, DELETE_IMPORTED_EVENTS, type CleanUpName } from './clean-ups.js'
+import {
+  CleanUps,
+  DELETE_IMPORTED_EVENTS,
+  type CleanUpName,
+  type CleanUpStep,
+} from './clean-ups.js'
 import {
   parseDomainEvent,
   searchableEntry,
   userSubmissionItemId,
   type SearchableEntry,
 } from './event-rows.js'
+import { MOVED_CHATS, REPLACED_IMPORT_KEY, UNSEARCHED_MOVES_SETTING } from './moved-imports.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
@@ -420,7 +426,8 @@ const CLEAN_UP_BUSY_MS = 30_000
 /** Built after the column migrations. Missing lookup indexes only affect query speed. */
 const OPTIONAL_INDEXES = [
   'provider_history_event_seq ON provider_history_events (event_seq)',
-  // Empty once `removeReplacedImports` is done; finds what an older build left.
+  // Hidden rows an older build left. After `removeReplacedImports`, only what may be more than
+  // replaced.
   'provider_history_events_replaced ON provider_history_events (event_seq) WHERE active = 0',
   'usage_events_thread_seq ON usage_events (thread_id, event_seq)',
   'usage_events_at ON usage_events (at)',
@@ -1225,6 +1232,10 @@ export class Store {
   #checkpoints: BackgroundCheckpoints
   /** Counts, per chat, the times rows went, so a read spread over time notices. */
   #historyEpochs = new Map<string, number>()
+  /** Chats that may get turns back which a move hid, see `returnHiddenImports`. */
+  #unsearchedMoves: Set<string>
+  #hiddenImportRuns = new Map<string, Promise<void>>()
+  #turnsReturned: (threadId: string) => void = () => {}
   #historyIndexing = new Map<string, { done: Promise<void>; pauseMs: number }>()
 
   /** `:memory:` in tests; a file under the user's data directory in the app. */
@@ -1560,6 +1571,7 @@ export class Store {
       }
     }
     this.#threadDeletes = new ThreadDeletes(this.#db)
+    this.#unsearchedMoves = this.#findUnsearchedMoves()
     this.#superseded = new SupersededEvents(this.#db)
     // Once the chat goes on, its restore cannot be undone, and what it removed is not needed.
     this.#dropPassedRestoreUndo = this.#db.prepare(
@@ -2539,6 +2551,7 @@ export class Store {
            VALUES (?, ?, ?, ?) ON CONFLICT(provider, session_id) DO NOTHING`,
         )
         const now = Date.now()
+        if (left.length) this.#markReplacedImports(threadId)
         for (const row of left) leave.run(row.provider, row.session_id, threadId, now)
         if (left.length)
           this.#db
@@ -2680,6 +2693,7 @@ export class Store {
     revision: string,
     entries: readonly ProviderHistoryEntry[],
   ): boolean {
+    this.#returnHiddenImportsNow(threadId)
     return this.#transaction(() => this.#mergeAll(threadId, revision, entries))
   }
 
@@ -2707,6 +2721,10 @@ export class Store {
       proceed: () => boolean
     },
   ): Promise<{ changed: boolean; finished: boolean }> {
+    if (this.#unsearchedMoves.has(threadId)) {
+      await this.returnHiddenImportsOf(threadId)
+      if (!options.proceed()) return { changed: false, finished: false }
+    }
     const merge = { changed: false, openTurn: options.openTurn, reopened: options.reopened }
     const steps = this.#mergeSteps(threadId, revision, entries, merge)
     const restores = this.#restores.get(threadId)
@@ -2920,6 +2938,102 @@ export class Store {
     await this.#cleanUp('queuedTurnLog', pause)
   }
 
+  /**
+   * The chats an older build moved, noted at the first open, before this build moves one: only
+   * an older build hid anything. Each leaves the list once it was searched.
+   */
+  #findUnsearchedMoves(): Set<string> {
+    const saved = sqliteRow<StringValueRow>(this.#readAppSetting, UNSEARCHED_MOVES_SETTING)?.value
+    if (saved !== undefined) return new Set(JSON.parse(saved) as string[])
+    const moved = sqliteRows<ThreadIdRow>(this.#db.prepare(MOVED_CHATS)).map(({ id }) => id)
+    try {
+      this.#writeAppSetting.run(UNSEARCHED_MOVES_SETTING, JSON.stringify(moved))
+    } catch {
+      // A full disk. Nothing is searched or removed in these chats until a later open notes them.
+    }
+    return new Set(moved)
+  }
+
+  /** `listener` hears of each chat that shows more than before, once all of it is back. */
+  onTurnsReturned(listener: (threadId: string) => void): void {
+    this.#turnsReturned = listener
+  }
+
+  /**
+   * Gives chats back the turns that moving them to another provider hid (moved-imports.ts):
+   * all of them one after the other, or only `threadId`, for whoever is about to read or change
+   * its rows. Costs nothing for a chat that was searched, or never moved.
+   */
+  returnHiddenImports(pause: Pause = oneTurn): Promise<void> {
+    return this.#cleanUp('hiddenImports', pause).then(() => undefined)
+  }
+
+  returnHiddenImportsOf(threadId: string): Promise<void> {
+    if (this.#closed || !this.#unsearchedMoves.has(threadId)) return Promise.resolve()
+    const running = this.#hiddenImportRuns.get(threadId)
+    if (running) return running
+    const run = this.#cleanUp('hiddenImports', oneTurn, threadId)
+      .then(() => undefined)
+      // The chat is there without those turns; the next start looks again.
+      .catch((error: unknown) => {
+        if (!this.#closed) this.#hiddenImportsFailed(threadId, error)
+      })
+      .finally(() => this.#hiddenImportRuns.delete(threadId))
+    this.#hiddenImportRuns.set(threadId, run)
+    return run
+  }
+
+  /** The same at once, for a change that cannot wait and would leave nothing to go by. */
+  #returnHiddenImportsNow(threadId: string): void {
+    if (!this.#unsearchedMoves.has(threadId)) return
+    const cleanUps = new CleanUps(this.#db, { deletes: this.#threadDeletes })
+    for (let more = true; more;) {
+      const step = cleanUps.step('hiddenImports', threadId)
+      this.#hiddenImportsSearched(step)
+      more = step.more
+    }
+  }
+
+  #hiddenImportsSearched({ searched = [] }: CleanUpStep): void {
+    for (const { threadId, returned, failure } of searched) {
+      // One that failed stays on the list in the database, for the next start.
+      this.#unsearchedMoves.delete(threadId)
+      if (failure !== undefined) this.#hiddenImportsFailed(threadId, failure)
+      if (!returned) continue
+      // The rows came back through another connection: what this one keeps of the chat is old.
+      this.#searchRevision += 1
+      this.#usageRewrites += 1
+      this.#threadTokens.delete(threadId)
+      this.#forgetReplaySnapshot(threadId)
+      this.#historyOrder.forget(threadId)
+      this.#historyRowsRemoved(threadId)
+      this.#turnsReturned(threadId)
+    }
+  }
+
+  #hiddenImportsFailed(threadId: string, error: unknown): void {
+    console.error(`[store] hidden turns of chat ${threadId} were not returned`, error)
+  }
+
+  /** Whether the chat ran on another provider session before. */
+  #hasMoved(threadId: string): boolean {
+    return this.#db.prepare(`${MOVED_CHATS} AND id = ?`).get(threadId) !== undefined
+  }
+
+  /**
+   * Before a chat leaves its first session: whatever is hidden in it until then was replaced by
+   * a later read. Afterwards the clean-up could not tell, and would leave it.
+   */
+  #markReplacedImports(threadId: string): void {
+    if (this.#hasMoved(threadId)) return
+    this.#db
+      .prepare(
+        `UPDATE provider_history_events SET event_key = '${REPLACED_IMPORT_KEY}'
+         WHERE active = 0 AND event_seq > 0 AND +thread_id = ?`,
+      )
+      .run(threadId)
+  }
+
   /** Removes the imported entries that a later read replaced. Returns how many went. */
   removeReplacedImports(pause: Pause = oneTurn): Promise<number> {
     return this.#cleanUp('replacedImports', pause)
@@ -2930,17 +3044,18 @@ export class Store {
    * thread does them, so that no request waits for the disk with them; the server does them only
    * when no thread starts. A start resumes what a quit left. Returns how much went.
    */
-  async #cleanUp(name: CleanUpName, pause: Pause): Promise<number> {
+  async #cleanUp(name: CleanUpName, pause: Pause, chat?: string): Promise<number> {
     const here = new CleanUps(this.#db, { deletes: this.#threadDeletes })
-    if (!here.needed(name)) return 0
+    if (!here.needed(name, chat)) return 0
     this.#db.exec(`PRAGMA busy_timeout = ${CLEAN_UP_BUSY_MS}`)
     const thread = new CleanUpThread(this.location)
     let removed = 0
     try {
       while (!this.#closed) {
-        const answer = await thread.step(name)
+        const answer = await thread.step(name, chat)
         if (this.#closed) break
-        const step = answer ?? here.step(name)
+        const step = answer ?? here.step(name, chat)
+        this.#hiddenImportsSearched(step)
         // Only then: any look into the database can wait for the disk the thread is busy with.
         if (name === 'deletedChats') this.#threadDeletes.followMarks()
         removed += step.removed
@@ -5097,9 +5212,12 @@ export class Store {
     }
     const indexing = { done: Promise.resolve(), pauseMs }
     this.#historyIndexing.set(threadId, indexing)
-    indexing.done = this.#indexHistoryRows(threadId, indexing).finally(() =>
-      this.#historyIndexing.delete(threadId),
-    )
+    const index = () => this.#indexHistoryRows(threadId, indexing)
+    // Not while turns come back through another connection, which this would not notice.
+    const indexed = this.#unsearchedMoves.has(threadId)
+      ? this.returnHiddenImportsOf(threadId).then(index)
+      : index()
+    indexing.done = indexed.finally(() => this.#historyIndexing.delete(threadId))
     return indexing.done
   }
 
@@ -5336,7 +5454,8 @@ export class Store {
 
   #writeUnsavedReplaySnapshot(threadId: string): void {
     const unsaved = this.#takeUnsavedReplaySnapshot(threadId)
-    if (!unsaved) return
+    // One without the turns a chat gets back would outlive a quit, and hide them again.
+    if (!unsaved || this.#unsearchedMoves.has(threadId)) return
     try {
       this.#writeReplaySnapshot.run(threadId, unsaved.seq, unsaved.payload)
       this.#pruneReplaySnapshots.run(REPLAY_SNAPSHOT_DISK_LIMIT)
@@ -5392,8 +5511,10 @@ export class Store {
       // keep the order the replays were read in, which decides which ones pruning keeps.
       for (const waiting of this.#unsavedReplaySnapshots.keys())
         this.#writeUnsavedReplaySnapshot(waiting)
-      this.#writeReplaySnapshot.run(threadId, seq, payload)
-      this.#pruneReplaySnapshots.run(REPLAY_SNAPSHOT_DISK_LIMIT)
+      if (!this.#unsearchedMoves.has(threadId)) {
+        this.#writeReplaySnapshot.run(threadId, seq, payload)
+        this.#pruneReplaySnapshots.run(REPLAY_SNAPSHOT_DISK_LIMIT)
+      }
     }
     this.#rememberReplaySnapshot(
       threadId,
@@ -6374,6 +6495,7 @@ export class Store {
     this.#transaction(() => {
       const left = current.providerSessionId ?? current.id
       if (left !== next.providerSessionId || current.provider !== next.provider) {
+        this.#markReplacedImports(threadId)
         this.#db
           .prepare(
             `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
@@ -6477,6 +6599,7 @@ export class Store {
     files?: readonly string[],
     restored?: string,
   ): string {
+    this.#returnHiddenImportsNow(threadId)
     const token = randomUUID()
     const events = sqliteRows<
       EventRow & { event_key: string | null; active: SqliteInteger | null }

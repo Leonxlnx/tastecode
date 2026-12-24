@@ -811,6 +811,9 @@ export class ProviderHistory {
     const started = performance.now()
     const reading = (async () => {
       let changed = false
+      // Turns a move by an older build hid come back as the chat's own: before anything is
+      // compared with the chat, and before a read changes the rows they are told apart by.
+      await this.store.returnHiddenImportsOf(threadId)
       while (entry && this.#needsRead(entry)) {
         const current: Imported = entry
         const request = this.#liveReads.get(threadId)
@@ -920,6 +923,7 @@ export class ProviderHistory {
           else this.#openTurns.delete(threadId)
           if (open !== openTurn) reopened = open
         }
+        if (duplicateId !== threadId) await this.store.returnHiddenImportsOf(duplicateId)
         const duplicate =
           duplicateId !== threadId &&
           this.store.thread(duplicateId) !== undefined &&
