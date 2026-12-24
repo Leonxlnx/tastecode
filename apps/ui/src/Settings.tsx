@@ -1125,25 +1125,31 @@ export function Settings({
 
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
-  // TasteCode's: drawn afresh when it comes back, it is put back where it was scrolled
-  // (settings/place.ts); another section starts at its top.
+  // TasteCode's: when it comes back, it is put back where it was scrolled (settings/place.ts);
+  // another section starts at its top.
   const place = useRef({ section, run })
   place.current = { section, run }
   const puttingBack = useRef<(() => void) | null>(null)
-  const drawn = useRef(false)
+  const drawn = useRef<SettingsSection | null>(null)
   useLayoutEffect(() => {
     const body = page.current?.closest<HTMLElement>('.nd-body')
     if (!body) return
     puttingBack.current?.()
-    const top = drawn.current ? 0 : settingsScrollFor(section, run)
-    drawn.current = true
-    if (top <= 0) {
-      body.scrollTo({ top: 0 })
-      return
+    // Its tab coming back runs this again for the section it left; only another one starts
+    // at its top.
+    const top =
+      drawn.current === null || drawn.current === section ? settingsScrollFor(section, run) : 0
+    drawn.current = section
+    if (top <= 0) body.scrollTo({ top: 0 })
+    else {
+      let stop = () => {}
+      puttingBack.current = () => stop()
+      stop = putBack(body, top, () => (puttingBack.current = null))
     }
-    let stop = () => {}
-    puttingBack.current = () => stop()
-    stop = putBack(body, top, () => (puttingBack.current = null))
+    return () => {
+      // Read before its tab hides it: hidden, it has no height left to be scrolled in.
+      if (!puttingBack.current) keepSettingsScroll(section, place.current.run, body.scrollTop)
+    }
   }, [section])
   useEffect(() => {
     const body = page.current?.closest<HTMLElement>('.nd-body')
