@@ -1,6 +1,5 @@
+import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
 import {
-  createCipheriv,
-  createDecipheriv,
   createHash,
   createHmac,
   createPrivateKey,
@@ -118,18 +117,19 @@ function nonceBytes(counter: bigint): Buffer {
   return nonce
 }
 
+/*
+ * ChaCha20-Poly1305 (RFC 8439) comes from @noble/ciphers, not from node:crypto: the server runs
+ * inside Electron in packaged builds, and Electron's BoringSSL has no 'chacha20-poly1305'
+ * cipher, so createCipheriv threw "Unknown cipher" there and no phone could ever link. The
+ * output is the same bytes: ciphertext followed by the 16-byte tag.
+ */
 export function encryptWithKey(
   key: Buffer,
   counter: bigint,
   associatedData: Buffer,
   plaintext: Buffer,
 ): Buffer {
-  const cipher = createCipheriv('chacha20-poly1305', key, nonceBytes(counter), {
-    authTagLength: TAG_BYTES,
-  })
-  cipher.setAAD(associatedData, { plaintextLength: plaintext.length })
-  const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
-  return Buffer.concat([body, cipher.getAuthTag()])
+  return Buffer.from(chacha20poly1305(key, nonceBytes(counter), associatedData).encrypt(plaintext))
 }
 
 export function decryptWithKey(
@@ -139,14 +139,10 @@ export function decryptWithKey(
   ciphertext: Buffer,
 ): Buffer {
   if (ciphertext.length < TAG_BYTES) throw new NoiseError('Message too short')
-  const body = ciphertext.subarray(0, ciphertext.length - TAG_BYTES)
-  const decipher = createDecipheriv('chacha20-poly1305', key, nonceBytes(counter), {
-    authTagLength: TAG_BYTES,
-  })
-  decipher.setAAD(associatedData, { plaintextLength: body.length })
-  decipher.setAuthTag(ciphertext.subarray(ciphertext.length - TAG_BYTES))
   try {
-    return Buffer.concat([decipher.update(body), decipher.final()])
+    return Buffer.from(
+      chacha20poly1305(key, nonceBytes(counter), associatedData).decrypt(ciphertext),
+    )
   } catch {
     throw new NoiseError('Message failed authentication')
   }
