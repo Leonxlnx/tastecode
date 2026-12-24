@@ -50,14 +50,11 @@ export function createQueue<C extends Queued>(deps: {
   localItems?: (chat: C) => readonly string[]
 }) {
   const { request, emit, chatOf, flush, note, why, localItems } = deps
-  /** Whether each chat's agent can be handed a waiting message now, as the server last said. */
-  const steerable = new Map<string, boolean>()
   /** Chats for which local-only queue updates were emitted before any server `thread.queue`. */
   const emittedLocal = new Set<string>()
 
   /** The server's list of a chat's waiting messages, as the window takes it. */
   function tell(chat: C, items: readonly QueuedTurn[], steer: boolean, held?: boolean) {
-    steerable.set(chat.ui, steer)
     const now = items.map((item) => item.id)
     const was = told.get(chat.ui)
     const away = was?.away ?? new Set<string>()
@@ -91,17 +88,14 @@ export function createQueue<C extends Queued>(deps: {
     })
   }
 
-  /** Re-emits `chat.queue` when locally pending queued items change (S026). */
+  /** Re-emits `chat.queue` when locally pending queued items change. */
   function refreshLocal(chat: C) {
     const said = told.get(chat.ui)
     if (said) return say(chat, said)
     const local = localItems?.(chat) ?? []
-    if (local.length > 0) {
-      emittedLocal.add(chat.ui)
-      emit({ type: 'chat.queue', chat: chat.ui, items: [...local], steer: false })
-    } else if (emittedLocal.delete(chat.ui)) {
-      emit({ type: 'chat.queue', chat: chat.ui, items: [], steer: false })
-    }
+    if (local.length > 0) emittedLocal.add(chat.ui)
+    else if (!emittedLocal.delete(chat.ui)) return
+    emit({ type: 'chat.queue', chat: chat.ui, items: [...local], steer: false })
   }
 
   /** Whether the server sends a chat's waiting messages by itself: no Stop holds them, and the
@@ -222,6 +216,6 @@ export function createQueue<C extends Queued>(deps: {
     away,
     began,
     nothingStarts,
-    canSteer: (chat: C) => steerable.get(chat.ui) === true,
+    canSteer: (chat: C) => told.get(chat.ui)?.steer === true,
   }
 }

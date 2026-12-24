@@ -1,24 +1,12 @@
 /**
- * Persistent outbox and local pending-send queue for messages between Send and server acceptance
- * (`thread.sendTurn`).
- *
- * - **Persistence (`keptOutbox`)**: Every outgoing message is written to storage on `chat.send`
- *   and forgotten once `thread.sendTurn` is accepted, cleanly refused, cancelled locally, or
- *   reconciled on the next start. Large inline attachments are compacted safely so storage quota
- *   is never exhausted and file paths on disk are preserved.
- * - **Reconciliation (`planOutboxRecovery`, `reconcileThreadEntries`)**: On the next start,
- *   leftover submissions are checked against both server history and server queue by
- *   `clientSubmissionId` before handing anything back as a draft. Nothing is ever auto-sent,
- *   duplicated, or handed back to the wrong chat.
- * - **Local pending queue (`createPendingQueue`)**: Tracks all unsent messages waiting locally
- *   (for `thread.start`, for a turn to end before `thread.changeProvider`, or chained behind an
- *   earlier unsent message) so cancel (`chat.unqueue`), edit, reorder (`chat.moveQueued`), and
- *   send-now (`chat.queued` / `chat.steer`) work locally until server ownership begins.
+ * Keep sends locally until the server accepts them. On restart, check the submission id
+ * against history and the queue before returning a draft. Never resend automatically.
  */
-import type { ChatPart, ChatSetup, ChatSummary, ChatWhere } from '@yolren/contracts'
+import type { ChatPart, ChatSetup } from '@yolren/contracts'
 import type { DomainEvent, QueuedTurn } from '../core/dev'
 import type { Kept, SourceId } from '../core/types'
-import { sanitizeWhere } from './failed-starts'
+import { isRecord, isString } from '../lib/fast-validation'
+import { parseSavedStart, type SavedStart } from './failed-starts'
 
 export const OUTBOX_KEY = 'tastecode.ui.outbox'
 /** Maximum persisted unsent submissions kept across restarts (newest stay). */
@@ -38,12 +26,7 @@ export const NOT_SENT_BEFORE_CLOSE_MOVE =
   "That message wasn't sent before the app closed (it was waiting to switch agents). Send it again when you're ready."
 
 /** Start options for a new chat that has not been created on the server yet. */
-export type OutboxStart = {
-  summary: ChatSummary
-  where?: ChatWhere
-  from?: string
-  account?: string
-}
+export type OutboxStart = SavedStart
 
 /** A message persisted from `chat.send` until the server owns it or it is cancelled/recovered. */
 export type OutboxEntry = {
@@ -67,151 +50,91 @@ export type OutboxEntry = {
   start?: OutboxStart
 }
 
-function isSummary(value: unknown): value is ChatSummary {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const row = value as Partial<ChatSummary>
-  return (
-    typeof row.id === 'string' &&
-    typeof row.title === 'string' &&
-    typeof row.cwd === 'string' &&
-    typeof row.agent === 'string' &&
-    typeof row.created === 'number' &&
-    typeof row.updated === 'number'
-  )
-}
-
 function parsePart(value: unknown): ChatPart | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const raw = value as Record<string, unknown>
-  if (typeof raw['text'] === 'string') {
+  if (!isRecord(value)) return undefined
+  const { text, passedOn, formReply, image, file } = value
+  if (isString(text)) {
     return {
-      text: raw['text'],
-      ...(raw['passedOn'] === true ? { passedOn: true as const } : {}),
-      ...(raw['formReply'] === true ? { formReply: true as const } : {}),
+      text,
+      ...(passedOn === true ? { passedOn } : {}),
+      ...(formReply === true ? { formReply } : {}),
     }
   }
-  if (raw['image'] && typeof raw['image'] === 'object' && !Array.isArray(raw['image'])) {
-    const img = raw['image'] as Record<string, unknown>
-    if (
-      typeof img['name'] === 'string' &&
-      typeof img['mime'] === 'string' &&
-      typeof img['data'] === 'string'
-    ) {
-      return {
-        image: {
-          name: img['name'],
-          mime: img['mime'],
-          data: img['data'],
-          ...(typeof img['path'] === 'string' && img['path'] ? { path: img['path'] } : {}),
-        },
-      }
+  if (isRecord(image)) {
+    const { name, mime, data, path } = image
+    if (isString(name) && isString(mime) && isString(data)) {
+      return { image: { name, mime, data, ...(isString(path) && path ? { path } : {}) } }
     }
   }
-  if (raw['file'] && typeof raw['file'] === 'object' && !Array.isArray(raw['file'])) {
-    const file = raw['file'] as Record<string, unknown>
-    if (typeof file['name'] === 'string') {
-      return {
-        file: {
-          name: file['name'],
-          ...(typeof file['path'] === 'string' && file['path'] ? { path: file['path'] } : {}),
-          ...(typeof file['text'] === 'string' ? { text: file['text'] } : {}),
-        },
-      }
+  if (isRecord(file) && isString(file.name)) {
+    const { name, path, text } = file
+    return {
+      file: {
+        name,
+        ...(isString(path) && path ? { path } : {}),
+        ...(isString(text) ? { text } : {}),
+      },
     }
   }
   return undefined
 }
 
-function parseStart(value: unknown): OutboxStart | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const raw = value as Partial<Record<keyof OutboxStart, unknown>>
-  if (!isSummary(raw.summary)) return undefined
-  const cleanWhere = sanitizeWhere(raw.where)
-  const cleanFrom = typeof raw.from === 'string' && raw.from ? raw.from : undefined
-  const cleanAccount = typeof raw.account === 'string' && raw.account ? raw.account : undefined
-  return {
-    summary: raw.summary,
-    ...(cleanWhere ? { where: cleanWhere } : {}),
-    ...(cleanFrom ? { from: cleanFrom } : {}),
-    ...(cleanAccount ? { account: cleanAccount } : {}),
-  }
-}
-
 function parseEntry(value: unknown): OutboxEntry | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const raw = value as Partial<Record<keyof OutboxEntry, unknown>>
+  if (!isRecord(value)) return undefined
+  const { id, chat, thread, setup, at, asked, move } = value
   if (
-    typeof raw.id !== 'string' ||
-    !raw.id ||
-    typeof raw.chat !== 'string' ||
-    !raw.chat ||
-    !Array.isArray(raw.parts) ||
-    !raw.setup ||
-    typeof raw.setup !== 'object' ||
-    typeof (raw.setup as Partial<ChatSetup>).agent !== 'string' ||
-    typeof raw.at !== 'number'
+    !isString(id) ||
+    !id ||
+    !isString(chat) ||
+    !chat ||
+    !Array.isArray(value.parts) ||
+    !isRecord(setup) ||
+    !isString(setup.agent) ||
+    typeof at !== 'number'
   )
     return undefined
-  const parts: ChatPart[] = []
-  for (const part of raw.parts) {
-    const parsed = parsePart(part)
-    if (parsed) parts.push(parsed)
-  }
+  const parts = value.parts.map(parsePart).filter((part) => part !== undefined)
   if (parts.length === 0) return undefined
-  const thread = typeof raw.thread === 'string' && raw.thread ? raw.thread : undefined
-  const move = typeof raw.move === 'string' && raw.move ? raw.move : undefined
-  const start = parseStart(raw.start)
+  const start = parseSavedStart(value.start)
   return {
-    id: raw.id,
-    chat: raw.chat,
-    ...(thread ? { thread } : {}),
+    id,
+    chat,
+    ...(isString(thread) && thread ? { thread } : {}),
     parts,
-    setup: raw.setup as ChatSetup,
-    at: raw.at,
-    ...(raw.asked === true ? { asked: true } : {}),
-    ...(move ? { move } : {}),
+    setup: setup as ChatSetup,
+    at,
+    ...(asked === true ? { asked } : {}),
+    ...(isString(move) && move ? { move } : {}),
     ...(start ? { start } : {}),
   }
 }
 
-/**
- * Compacts message parts so outbox persistence stays safely within browser storage limits.
- * Always drops image thumbnails (not needed to resend). Oversized inline images keep their
- * disk path as a file attachment when available so no file reference is lost.
- */
+/** Drop thumbnails, keeping disk paths even when an inline image is too large to keep. */
 export function compactPartsForStorage(parts: readonly ChatPart[], aggressive = false): ChatPart[] {
-  const out: ChatPart[] = []
-  for (const part of parts) {
+  const cap = aggressive ? PASTED_COMPACT_MAX : PASTED_STORAGE_MAX
+  return parts.map((part): ChatPart => {
     if ('text' in part) {
-      out.push({
+      return {
         text: part.text,
         ...(part.passedOn ? { passedOn: true } : {}),
         ...(part.formReply ? { formReply: true } : {}),
-      })
-      continue
+      }
     }
     if ('image' in part) {
       const { name, mime, data, path } = part.image
-      if (!aggressive && data.length <= INLINE_IMAGE_MAX) {
-        out.push({ image: { name, mime, data, ...(path ? { path } : {}) } })
-      } else if (path) {
-        out.push({ file: { name, path } })
-      } else {
-        out.push({ file: { name } })
-      }
-      continue
+      return !aggressive && data.length <= INLINE_IMAGE_MAX
+        ? { image: { name, mime, data, ...(path ? { path } : {}) } }
+        : { file: { name, ...(path ? { path } : {}) } }
     }
     const { name, path, text } = part.file
-    const cap = aggressive ? PASTED_COMPACT_MAX : PASTED_STORAGE_MAX
-    out.push({
+    return {
       file: {
         name,
         ...(path ? { path } : {}),
         ...(text !== undefined ? { text: text.slice(0, cap) } : {}),
       },
-    })
-  }
-  return out
+    }
+  })
 }
 
 function compactEntry(entry: OutboxEntry, aggressive: boolean): OutboxEntry {
@@ -225,13 +148,7 @@ export function keptOutbox(kept: Kept) {
   function read(): OutboxEntry[] {
     try {
       const saved: unknown = JSON.parse(kept.getItem(OUTBOX_KEY) ?? '[]')
-      if (!Array.isArray(saved)) return []
-      const out: OutboxEntry[] = []
-      for (const item of saved) {
-        const parsed = parseEntry(item)
-        if (parsed) out.push(parsed)
-      }
-      return out
+      return Array.isArray(saved) ? saved.map(parseEntry).filter((one) => one !== undefined) : []
     } catch {
       return []
     }
@@ -259,10 +176,14 @@ export function keptOutbox(kept: Kept) {
     }
   }
 
+  function forgetMatching(matches: (one: OutboxEntry) => boolean) {
+    const list = read()
+    const left = list.filter((one) => !matches(one))
+    if (left.length !== list.length) write(left)
+  }
+
   return {
-    all(): OutboxEntry[] {
-      return read()
-    },
+    all: read,
     forChat(chat: string): OutboxEntry[] {
       return read().filter((one) => one.chat === chat)
     },
@@ -276,13 +197,13 @@ export function keptOutbox(kept: Kept) {
       if (!thread) return
       const list = read()
       let changed = false
-      const next = list.map((one) => {
-        if (one.chat !== chat) return one
+      for (const one of list) {
+        if (one.chat !== chat) continue
+        delete one.start
+        one.thread = thread
         changed = true
-        const { start: _start, ...rest } = one
-        return { ...rest, thread }
-      })
-      if (changed) write(next)
+      }
+      if (changed) write(list)
     },
     /** Marks that `thread.sendTurn` was dispatched so recovery knows the server may have it. */
     markAsked(id: string) {
@@ -298,7 +219,7 @@ export function keptOutbox(kept: Kept) {
       let changed = false
       for (const one of list) {
         if (one.chat !== chat || !one.start) continue
-        one.start = { ...one.start, summary: { ...one.start.summary, title } }
+        one.start.summary.title = title
         changed = true
       }
       if (changed) write(list)
@@ -310,28 +231,19 @@ export function keptOutbox(kept: Kept) {
       if (chatEntries.length < 2) return
       const byId = new Map(chatEntries.map((one) => [one.id, one]))
       const ordered: OutboxEntry[] = []
-      const placed = new Set<string>()
       for (const id of ids) {
         const hit = byId.get(id)
-        if (!hit || placed.has(id)) continue
-        placed.add(id)
+        if (!hit) continue
         ordered.push(hit)
+        byId.delete(id)
       }
-      for (const one of chatEntries) if (!placed.has(one.id)) ordered.push(one)
+      for (const one of chatEntries) if (byId.has(one.id)) ordered.push(one)
       let at = 0
       const next = list.map((one) => (one.chat === chat ? ordered[at++]! : one))
       write(next)
     },
-    forget(id: string) {
-      const list = read()
-      const left = list.filter((one) => one.id !== id)
-      if (left.length !== list.length) write(left)
-    },
-    forgetChat(chat: string) {
-      const list = read()
-      const left = list.filter((one) => one.chat !== chat)
-      if (left.length !== list.length) write(left)
-    },
+    forget: (id: string) => forgetMatching((one) => one.id === id),
+    forgetChat: (chat: string) => forgetMatching((one) => one.chat === chat),
   }
 }
 
@@ -346,21 +258,16 @@ export function serverOwnsSubmission(
   historyEvents: readonly { event: DomainEvent }[],
   queueItems: readonly (QueuedTurn & { clientSubmissionId?: string })[],
 ): boolean {
-  for (const item of queueItems) {
-    if (item.id === id || item.clientSubmissionId === id) return true
-  }
-  for (const entry of historyEvents) {
-    const ev = entry.event
-    if (
-      (ev.type === 'item.started' || ev.type === 'item.completed') &&
-      ev.item.type === 'message' &&
-      ev.item.role === 'user' &&
-      ev.item.id === id
-    ) {
-      return true
-    }
-  }
-  return false
+  return (
+    queueItems.some((item) => item.id === id || item.clientSubmissionId === id) ||
+    historyEvents.some(
+      ({ event }) =>
+        (event.type === 'item.started' || event.type === 'item.completed') &&
+        event.item.type === 'message' &&
+        event.item.role === 'user' &&
+        event.item.id === id,
+    )
+  )
 }
 
 export type OutboxRecoveryPlan = {
@@ -383,32 +290,22 @@ export function planOutboxRecovery(
     hasSession(threadId: string): boolean
   },
 ): OutboxRecoveryPlan {
-  const unstartedMap = new Map<
-    string,
-    { chat: string; start: OutboxStart; entries: OutboxEntry[] }
-  >()
-  const reconcileMap = new Map<string, { chat: string; thread: string; entries: OutboxEntry[] }>()
+  const unstartedMap = new Map<string, OutboxRecoveryPlan['unstarted'][number]>()
+  const reconcileMap = new Map<string, OutboxRecoveryPlan['reconcile'][number]>()
   const orphans: OutboxEntry[] = []
 
   for (const entry of entries) {
-    const thread = entry.thread ?? lookup.threadOf(entry.chat)
-    if (thread) {
-      if (!lookup.hasSession(thread)) {
-        orphans.push(entry)
-        continue
-      }
+    const { chat, start } = entry
+    const thread = entry.thread ?? lookup.threadOf(chat)
+    if (thread && lookup.hasSession(thread)) {
       const group = reconcileMap.get(thread)
       if (group) group.entries.push(entry)
-      else reconcileMap.set(thread, { chat: entry.chat, thread, entries: [entry] })
-      continue
-    }
-    if (entry.start) {
-      const group = unstartedMap.get(entry.chat)
+      else reconcileMap.set(thread, { chat, thread, entries: [entry] })
+    } else if (!thread && start) {
+      const group = unstartedMap.get(chat)
       if (group) group.entries.push(entry)
-      else unstartedMap.set(entry.chat, { chat: entry.chat, start: entry.start, entries: [entry] })
-      continue
-    }
-    orphans.push(entry)
+      else unstartedMap.set(chat, { chat, start, entries: [entry] })
+    } else orphans.push(entry)
   }
 
   return {
@@ -484,13 +381,52 @@ export function createPendingQueue<M = unknown>() {
 
   const listOf = (chat: string) => byChat.get(chat) ?? []
 
-  function cleanup(chat: string) {
-    const list = byChat.get(chat)
-    if (list && list.length === 0) byChat.delete(chat)
+  const unsent = (item: PendingItem<M>) => !item.dispatched && !item.cancelled
+  const locked = (item: PendingItem<M>) => item.dispatched || (item.active && !item.wake)
+  const ids = (list: PendingItem<M>[]) => list.filter(unsent).map((item) => item.id)
+
+  function detach(item: PendingItem<M>) {
+    const wake = item.wake
+    item.wake = undefined
+    item.moveSign = undefined
+    return wake
   }
 
-  /** Whether an item is locked in flight (actively executing past its interruptible wait). */
-  const locked = (item: PendingItem<M>) => item.dispatched || (item.active && !item.wake)
+  function remove(chat: string, list: PendingItem<M>[], at: number) {
+    list.splice(at, 1)
+    if (!list.length) byChat.delete(chat)
+  }
+
+  function reorder(chat: string, id: string, direction: 'up' | 'down' | 'front'): ReorderResult {
+    const list = listOf(chat)
+    const at = list.findIndex((one) => one.id === id && unsent(one))
+    if (at < 0) return { ok: false }
+    const item = list[at]!
+    const target =
+      direction === 'front'
+        ? list.findIndex((one) => !locked(one))
+        : at + (direction === 'up' ? -1 : 1)
+    const other = list[target]
+    if (!other || at === target || locked(item) || locked(other))
+      return { ok: true, changed: false, order: ids(list) }
+
+    list.splice(at, 1)
+    list.splice(target, 0, item)
+    const displaced = at < target ? item : other
+    let yieldedSign: string | undefined
+    if (displaced.active && displaced.wake) {
+      displaced.yielded = true
+      yieldedSign = displaced.moveSign
+      const wake = detach(displaced)
+      wake?.()
+    }
+    return {
+      ok: true,
+      changed: true,
+      order: ids(list),
+      ...(yieldedSign ? { yieldedSign } : {}),
+    }
+  }
 
   return {
     enqueue(
@@ -512,8 +448,7 @@ export function createPendingQueue<M = unknown>() {
 
     /** Claims the next non-cancelled, non-dispatched item to deliver for `chat`. */
     next(chat: string): PendingItem<M> | undefined {
-      const list = listOf(chat)
-      const item = list.find((one) => !one.cancelled && !one.dispatched && !one.active)
+      const item = listOf(chat).find((one) => unsent(one) && !one.active)
       if (!item) return undefined
       item.active = true
       item.yielded = false
@@ -525,8 +460,7 @@ export function createPendingQueue<M = unknown>() {
       const item = listOf(chat).find((one) => one.id === id)
       if (!item) return
       item.dispatched = true
-      item.wake = undefined
-      item.moveSign = undefined
+      detach(item)
     },
 
     /** Releases an active item back into the queue at its current position after a yield. */
@@ -535,35 +469,26 @@ export function createPendingQueue<M = unknown>() {
       if (!item) return
       item.active = false
       item.yielded = false
-      item.wake = undefined
-      item.moveSign = undefined
+      detach(item)
     },
 
     /** Removes an item once delivery finishes (succeeded, failed, or aborted). */
     finish(chat: string, id: string) {
-      const list = byChat.get(chat)
-      if (!list) return
+      const list = listOf(chat)
       const at = list.findIndex((one) => one.id === id)
-      if (at >= 0) list.splice(at, 1)
-      cleanup(chat)
+      if (at >= 0) remove(chat, list, at)
     },
 
     /** Cancels a locally pending unsent item before dispatch (`chat.unqueue`). */
     cancel(chat: string, id: string): CancelResult<M> {
-      const list = byChat.get(chat)
-      if (!list) return { ok: false }
+      const list = listOf(chat)
       const at = list.findIndex((one) => one.id === id)
-      if (at < 0) return { ok: false }
-      const item = list[at]!
-      if (item.dispatched || item.cancelled) return { ok: false }
+      const item = list[at]
+      if (!item || !unsent(item)) return { ok: false }
       item.cancelled = true
-      const wasActive = item.active
-      const moveSign = item.moveSign
-      const wake = item.wake
-      item.wake = undefined
-      item.moveSign = undefined
-      list.splice(at, 1)
-      cleanup(chat)
+      const { active: wasActive, moveSign } = item
+      const wake = detach(item)
+      remove(chat, list, at)
       wake?.()
       return {
         ok: true,
@@ -586,9 +511,7 @@ export function createPendingQueue<M = unknown>() {
           continue
         }
         item.cancelled = true
-        const wake = item.wake
-        item.wake = undefined
-        item.moveSign = undefined
+        const wake = detach(item)
         removed.push(item)
         wake?.()
       }
@@ -597,102 +520,20 @@ export function createPendingQueue<M = unknown>() {
       return removed
     },
 
-    /** Reorders a locally pending unsent item (`chat.moveQueued`). */
-    move(chat: string, id: string, direction: 'up' | 'down'): ReorderResult {
-      const list = byChat.get(chat)
-      if (!list) return { ok: false }
-      const at = list.findIndex((one) => one.id === id && !one.dispatched && !one.cancelled)
-      if (at < 0) return { ok: false }
-      const target = direction === 'up' ? at - 1 : at + 1
-      const orderOf = () => list.filter((one) => !one.dispatched && !one.cancelled).map((o) => o.id)
-      if (target < 0 || target >= list.length) return { ok: true, changed: false, order: orderOf() }
-      const current = list[at]!
-      const other = list[target]!
-      if (locked(current) || locked(other)) return { ok: true, changed: false, order: orderOf() }
-      list[at] = other
-      list[target] = current
-      let yieldedSign: string | undefined
-      const yieldOne = (one: PendingItem<M>) => {
-        if (!one.active || !one.wake) return
-        one.yielded = true
-        yieldedSign = one.moveSign
-        const wake = one.wake
-        one.wake = undefined
-        one.moveSign = undefined
-        wake()
-      }
-      // If the front waiting item was swapped back, yield it so the new front runs first.
-      if (direction === 'up') yieldOne(other)
-      else yieldOne(current)
-      return {
-        ok: true,
-        changed: true,
-        order: orderOf(),
-        ...(yieldedSign ? { yieldedSign } : {}),
-      }
-    },
+    move: (chat: string, id: string, direction: 'up' | 'down') => reorder(chat, id, direction),
+    promote: (chat: string, id: string) => reorder(chat, id, 'front'),
 
-    /**
-     * Promotes any locally pending unsent item to the front so Send Now (`chat.queued` /
-     * `chat.steer`) interrupts the active turn and sends this item next — even if it was
-     * chained behind an earlier pending item.
-     */
-    promote(chat: string, id: string): ReorderResult {
-      const list = byChat.get(chat)
-      if (!list) return { ok: false }
-      const at = list.findIndex((one) => one.id === id && !one.dispatched && !one.cancelled)
-      if (at < 0) return { ok: false }
-      const orderOf = () => list.filter((one) => !one.dispatched && !one.cancelled).map((o) => o.id)
-      const item = list[at]!
-      if (locked(item)) return { ok: true, changed: false, order: orderOf() }
-      // Insert right after any locked in-flight item (normally index 0).
-      let front = 0
-      while (front < list.length && locked(list[front]!)) front += 1
-      if (at <= front) return { ok: true, changed: false, order: orderOf() }
-      const displaced = list[front]!
-      list.splice(at, 1)
-      list.splice(front, 0, item)
-      let yieldedSign: string | undefined
-      if (displaced.active && displaced.wake) {
-        displaced.yielded = true
-        yieldedSign = displaced.moveSign
-        const wake = displaced.wake
-        displaced.wake = undefined
-        displaced.moveSign = undefined
-        wake()
-      }
-      return {
-        ok: true,
-        changed: true,
-        order: orderOf(),
-        ...(yieldedSign ? { yieldedSign } : {}),
-      }
-    },
-
-    /** Whether `chat` has any locally pending unsent item (or a specific `id`). */
     hasPending(chat: string, id?: string): boolean {
-      const list = listOf(chat)
-      if (id === undefined) return list.some((one) => !one.dispatched && !one.cancelled)
-      return list.some((one) => one.id === id && !one.dispatched && !one.cancelled)
+      return listOf(chat).some((one) => (id === undefined || one.id === id) && unsent(one))
     },
 
-    /** Locally pending unsent ids shown as queued, in delivery order. */
     queuedIds(chat: string): string[] {
       return listOf(chat)
-        .filter((one) => !one.dispatched && !one.cancelled && one.queued)
+        .filter((one) => one.queued && unsent(one))
         .map((one) => one.id)
     },
 
-    /** All locally pending unsent ids for `chat`, in delivery order. */
-    allIds(chat: string): string[] {
-      return listOf(chat)
-        .filter((one) => !one.dispatched && !one.cancelled)
-        .map((one) => one.id)
-    },
-
-    /** Whether any remaining locally pending unsent item for `chat` requested a move. */
-    hasMove(chat: string): boolean {
-      return listOf(chat).some((one) => !one.dispatched && !one.cancelled && Boolean(one.move))
-    },
+    allIds: (chat: string) => ids(listOf(chat)),
+    hasMove: (chat: string) => listOf(chat).some((one) => unsent(one) && Boolean(one.move)),
   }
 }

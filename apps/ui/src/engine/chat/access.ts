@@ -35,8 +35,7 @@ export function runnableModeFor(source: Source | undefined, mode: ChatMode): Cha
 
 /** Whether `source` declares `model` in its model list (false when unknown or absent). */
 export function sourceHasModel(source: Source | undefined, model: string | undefined): boolean {
-  if (!model || !source || source.models.length === 0) return false
-  return source.models.some((one) => one.id === model)
+  return Boolean(model && source?.models.some((one) => one.id === model))
 }
 
 /**
@@ -56,13 +55,8 @@ export function resolvePendingMoveMode(options: {
       changeMode ?? (hadMove.mode ? runnableModeFor(targetSource, hadMove.mode) : undefined)
     return { mode, explicitMode: true }
   }
-  if (hadMove && changeMode !== undefined && changeMode === hadMove.mode) {
-    return { mode: runnableModeFor(targetSource, confirmedMode), explicitMode: false }
-  }
-  return {
-    mode: changeMode ?? runnableModeFor(targetSource, confirmedMode),
-    explicitMode: false,
-  }
+  const picked = changeMode === hadMove?.mode ? undefined : changeMode
+  return { mode: picked ?? runnableModeFor(targetSource, confirmedMode), explicitMode: false }
 }
 
 /**
@@ -74,31 +68,23 @@ export function foldSetupChanges(
   changes: readonly Partial<ChatSetup>[],
   sourceOf: (id: SourceId) => Source | undefined,
 ): ChatSetup {
-  let current: ChatSetup = { ...base }
-  let confirmedMode: ChatMode = base.mode
+  let current = { ...base }
+  let confirmedMode = base.mode
   let autoDowngradedMode: ChatMode | undefined
   for (const change of changes) {
-    const hasAgent =
-      typeof change.agent === 'string' && change.agent.length > 0 && !isLegacySource(change.agent)
-    if (hasAgent && change.agent !== current.agent) {
-      const target = sourceOf(change.agent!)
-      let nextMode: ChatMode
-      if (autoDowngradedMode !== undefined && change.mode === autoDowngradedMode) {
-        nextMode = runnableModeFor(target, confirmedMode)
-      } else if (change.mode) {
-        nextMode = change.mode
-      } else {
-        nextMode = runnableModeFor(target, confirmedMode)
-      }
-      autoDowngradedMode = nextMode !== confirmedMode ? nextMode : undefined
-      current = { ...current, ...change, mode: nextMode }
-      continue
-    }
-    if (!hasAgent && change.mode) {
-      confirmedMode = change.mode
+    const { agent, mode } = change
+    const hasAgent = typeof agent === 'string' && agent.length > 0 && !isLegacySource(agent)
+    const previousAgent = current.agent
+    current = { ...current, ...change }
+    if (hasAgent && agent !== previousAgent) {
+      const target = sourceOf(agent)
+      current.mode =
+        mode && mode !== autoDowngradedMode ? mode : runnableModeFor(target, confirmedMode)
+      autoDowngradedMode = current.mode !== confirmedMode ? current.mode : undefined
+    } else if (!hasAgent && mode) {
+      confirmedMode = mode
       autoDowngradedMode = undefined
     }
-    current = { ...current, ...change }
   }
   return current
 }
