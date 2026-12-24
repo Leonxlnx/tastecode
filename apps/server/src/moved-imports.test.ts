@@ -563,6 +563,82 @@ describe('turns that moving an imported chat hid', () => {
     expect(store.mergeProviderHistory(CHAT, '2', whole)).toBe(false)
   })
 
+  it('keeps the rows of a chat whose turns a newer reader tells apart', async () => {
+    // Codex before 0.100 saved no turns, and builds up to 0.5.1 took such a session for one.
+    const session = (split: boolean, last = 'two answer') => {
+      const events = transcript('codex', [])
+      const turnIds = split ? ['S:turn:0', 'S:turn:1'] : ['S:turn:0', 'S:turn:0']
+      for (const [index, name] of ['one', 'two'].entries()) {
+        const at = 10 * (index + 1)
+        const id = turnIds[index]!
+        if (split || index === 0)
+          events.push({
+            type: 'turn.started',
+            turn: { id, threadId: 'saved', status: 'running', createdAt: at },
+          })
+        const texts = [`${name} prompt`, 'src', index === 0 ? 'one answer' : last]
+        for (const [step, text] of texts.entries())
+          events.push({
+            type: 'item.completed',
+            item: {
+              id: `${id}:item:${index * 3 + step}`,
+              turnId: id,
+              status: 'completed',
+              createdAt: at + step,
+              ...(step === 1
+                ? { type: 'command', command: 'ls', text }
+                : { type: 'message', role: step === 0 ? 'user' : 'assistant', text }),
+            },
+          })
+        if (split || index === 1)
+          events.push({ type: 'turn.completed', turnId: id, status: 'completed' })
+      }
+      return importedEvents(events, CHAT, [])
+    }
+    const rows = (location: string) =>
+      stored<{ active: number; count: number }>(
+        location,
+        'SELECT active, count(*) AS count FROM provider_history_events GROUP BY active',
+      )
+    const asOne = (store: Store) => store.mergeProviderHistory(CHAT, '1', session(false, 'draft'))
+
+    const plain = opened(() => {})
+    asOne(plain.store)
+    // An older version of an entry, as an older build left it.
+    const raw = new DatabaseSync(plain.location)
+    const answer = "event_key = 'item:import:S:turn:0:item:5'"
+    raw.exec(`
+      INSERT INTO events (thread_id, at, payload) SELECT events.thread_id, at, payload FROM events
+        JOIN provider_history_events ON seq = event_seq WHERE ${answer};
+      INSERT INTO provider_history_events (thread_id, event_key, event_seq)
+        SELECT '${CHAT}', event_key, (SELECT MAX(seq) FROM events)
+        FROM provider_history_events WHERE ${answer};
+      UPDATE provider_history_events SET active = 0
+        WHERE ${answer} AND event_seq < (SELECT MAX(seq) FROM events)`)
+    raw.close()
+    plain.store.mergeProviderHistory(CHAT, '2', session(true, 'draft'))
+    expect(shown(plain.store)).toEqual(['one prompt', 'one answer', 'two prompt', 'draft'])
+    expect(await paged(plain.store)).toEqual(['one prompt', 'one answer', 'two prompt', 'draft'])
+    expect(plain.store.searchSessions({ query: 'answer' }).results).toHaveLength(1)
+    expect(await plain.store.removeReplacedImports()).toBe(1)
+    expect(rows(plain.location)).toEqual([{ active: 1, count: session(true).length }])
+    expect(plain.store.mergeProviderHistory(CHAT, '2', session(true, 'draft'))).toBe(false)
+
+    // What a read really lacks is still only hidden.
+    plain.store.mergeProviderHistory(CHAT, '3', session(false))
+    expect(hidden(plain.location)).toEqual(['draft'])
+
+    // A restore keeps out what was said before it, so nothing new takes the place of these.
+    const restored = opened(() => {})
+    asOne(restored.store)
+    const other = new DatabaseSync(restored.location)
+    new ReleasedBuild(other).restoredAt(50)
+    other.close()
+    restored.store.mergeProviderHistory(CHAT, '2', session(true, 'draft'))
+    expect(shown(restored.store)).toEqual(['one prompt', 'one answer', 'two prompt', 'draft'])
+    expect(hidden(restored.location)).toEqual([])
+  })
+
   it('shows what a restore left of an entry, until the restore is undone', async () => {
     let checkpoint = 0
     const { store, location } = opened((released) => {
