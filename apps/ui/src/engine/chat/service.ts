@@ -402,12 +402,17 @@ export function createChatService(deps: {
   function readWaitingAll() {
     if (!projects.known) return
     const listed = new Set<string>()
+    /** The list was read after the last reconnect. */
+    const since = projects.shownHeard() > missedAt
+    let gone = false
     for (const project of projects.projects())
       for (const session of project.sessions) {
         listed.add(session.id)
+        // At rest with nothing going on, a chat has no helper that could wait.
+        const helping = session.running || !!session.background?.agents
+        if (!helping && since && waiting.helpersRest(session.id)) gone = true
         if (!helpersRead.has(session.id)) {
-          // At rest with nothing going on, a chat has no helper that could wait.
-          if (session.running || session.background?.agents) readHelpers(session.id)
+          if (helping) readHelpers(session.id)
           else helpersRead.set(session.id, null)
         }
         const asks = session.status === 'approval' || session.status === 'input'
@@ -424,7 +429,6 @@ export function createChatService(deps: {
       if (listed.has(id)) readWaiting(id)
       else waiting.forget(id)
     for (const id of helpersRead.keys()) if (!listed.has(id)) helpersRead.delete(id)
-    let gone = false
     for (const id of waiting.ids()) if (!listed.has(id) && waiting.forget(id)) gone = true
     if (gone) tellList()
   }
@@ -849,8 +853,8 @@ export function createChatService(deps: {
     missedAt = projects.heard()
     for (const id of lives.keys()) missed.add(id)
     endings.clear()
-    // So may what waits: it is read again with the list.
-    waiting.clear()
+    // So may what waits: it is read again with the list. A helper that waits stays until then.
+    waiting.reconnected()
     helpersRead.clear()
     readForStatus.clear()
     for (const run of reading.values()) run.stale = true
