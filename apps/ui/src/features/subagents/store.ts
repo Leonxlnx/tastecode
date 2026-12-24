@@ -67,17 +67,20 @@ export function useHelpers(chat: string | null, watch: boolean): readonly ChatHe
  * Keeps a helper's conversation coming while `open`, and asks for it again when what can be
  * read of it changes (a helper TasteCode started gets its chat once it starts). Its items
  * are `useChat(talkId(chat, item))`; `chat.answer` and `chat.stop` for that id reach it.
+ * `asking` (`ChatHelper.asking`): the conversation of the helper below it that asks instead.
  */
 export function useHelperTalk(
   chat: string,
   item: string,
   open: boolean,
   transcript: ChatHelper['transcript'],
+  asking?: string,
 ): string {
-  const as = talkId(chat, item)
+  const as = talkId(chat, item, asking)
   useEffect(() => {
     if (!open || !transcript || !host.engine) return
-    return follow(as, (open) => host.send({ type: 'chat.helper', chat, item, as, open }))
-  }, [chat, item, as, open, transcript])
+    const asks = asking ? { asks: true as const } : {}
+    return follow(as, (open) => host.send({ type: 'chat.helper', chat, item, as, open, ...asks }))
+  }, [chat, item, as, open, transcript, asking])
   return as
 }

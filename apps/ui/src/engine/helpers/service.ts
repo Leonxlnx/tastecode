@@ -10,7 +10,9 @@
  *   chat each runs in) and their calls' snapshots as they come (`thread.event`).
  * - A helper TasteCode started runs in a hidden chat of its own: read with `thread.history`,
  *   followed on `subagent.event` (never on `thread.event`), its asks answered and its turn
- *   stopped there. An agent's own helper may have a saved copy (`thread.subagentTranscript`,
+ *   stopped there. One that waits because a helper of its own asks says which, and that one's
+ *   chat is opened the same way. An agent's own helper may have a saved copy
+ *   (`thread.subagentTranscript`,
  *   when the agent can say so), read again every few seconds while it runs and is open.
  *
  * Streamed text: `thread.event` deltas are dropped on the first comparison; a helper's own
@@ -65,7 +67,7 @@ type Talk = {
   kind: 'live' | 'saved' | 'none'
   /** The parent chat's server id. */
   thread: string | undefined
-  /** `live`: the helper's own chat. */
+  /** `live`: the helper's own chat, or that of the one below it that asks. */
   child: string | undefined
   cwd: string
   mirror: ChatMirror
@@ -420,8 +422,9 @@ export function createHelpersService(deps: {
     const thread = watch?.thread ?? threadOf(chat)
     const run = watch?.runs.get(item)
     const helper = watch?.list.find((one) => one.item === item)
-    const child = run?.subagent.threadId
-    const kind = child ? 'live' : helper?.transcript === 'saved' ? 'saved' : 'none'
+    const child = message.asks ? run?.subagent.askingThreadId : run?.subagent.threadId
+    const saved = !message.asks && helper?.transcript === 'saved'
+    const kind = child ? 'live' : saved ? 'saved' : 'none'
     const had = talks.get(as)
     // Open already, the same way: the window gets it whole again.
     if (had && had.kind === kind && had.child === child) {
