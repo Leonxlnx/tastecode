@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FindBar } from './FindBar'
+import { followEnd, PUT } from './follow'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -33,6 +34,13 @@ beforeEach(async () => {
     rect(at - scroller.scrollTop, 20),
   )
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {} }))
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
   root = createRoot(page.querySelector('#bar')!)
   await act(async () =>
     root.render(
@@ -64,6 +72,7 @@ const type = (text: string) =>
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
 const happens = (event: Event) => act(async () => void scroller.dispatchEvent(event))
+const follower = () => followEnd(scroller, scroller.querySelector('#column')!)
 const inView = () => at - scroller.scrollTop >= 0 && at - scroller.scrollTop < VIEW
 
 describe('Find in chat', () => {
@@ -83,12 +92,20 @@ describe('Find in chat', () => {
     expect(went).toHaveLength(2)
   })
 
-  it('leaves the view to the reader who takes it during the glide', async () => {
+  // Latest, the rail's marks, the steps to your messages and a message that is sent: none of them
+  // is pressed inside the view that scrolls (ChatView.navigator.test.tsx has them say so).
+  it.each([
+    ['takes it', () => scroller.dispatchEvent(new Event('wheel'))],
+    ['presses Latest', () => scroller.dispatchEvent(new Event(PUT))],
+    ['steps to a message', () => follower().hold()],
+    ['sends one', () => follower().toEnd(true)],
+  ])('leaves the view to the reader who %s during the glide', async (_how, take) => {
     at = 2000
     await type('needle')
     scroller.scrollTop = 300
-    await happens(new Event('wheel'))
+    await act(async () => void take())
+    went.length = 0
     await happens(new Event('scrollend'))
-    expect(went).toHaveLength(1)
+    expect(went).toEqual([])
   })
 })
