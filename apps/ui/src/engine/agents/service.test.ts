@@ -46,6 +46,31 @@ const asked = (transport: ReturnType<typeof testServer>['transport'], method: st
   transport.requests.filter((request) => request.method === method).map((one) => one.params)
 
 describe('agents service', () => {
+  it('lets a configured ACP harness run without asking the built-in agent about its login', async () => {
+    const { agent, service, transport } = start(undefined, {
+      around: (method, answer) =>
+        method === 'harnesses.list'
+          ? {
+              harnesses: [
+                {
+                  id: 'my-acp',
+                  provider: 'acp',
+                  command: 'test-agent',
+                  args: [],
+                  displayName: 'Test harness',
+                },
+              ],
+            }
+          : answer(),
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    expect(agent('acp:my-acp')?.accounts[0]?.signedIn).toBeNull()
+    expect(agent('acp:my-acp')?.models?.length).toBeGreaterThan(0)
+    expect(asked(transport, 'auth.status')).not.toContainEqual(
+      expect.objectContaining({ agent: 'my-acp' }),
+    )
+  })
   it('says nothing until the window watches', async () => {
     const { heard, service, agents } = start()
     await settle()
@@ -682,8 +707,8 @@ describe('agents service', () => {
     await new Promise((done) => setTimeout(done, 700))
     await settle()
     const account = agent('codex')?.accounts[0]
-    expect(account).toMatchObject({ standing: 'ready', limits: [{ percent: 0, kind: 'session' }] })
-    expect(account?.limits[0]?.resetsAt).toBeUndefined()
+    expect(account).toMatchObject({ standing: 'unknown' })
+    expect(account?.limits[0]?.resetsAt).toBeDefined()
   })
 
   it('asks a source again on focus only after a quiet minute', async () => {

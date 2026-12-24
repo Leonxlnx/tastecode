@@ -183,7 +183,7 @@ describe('the agent’s browser in the engine', () => {
     expect(t.results()).toEqual([
       { commandId: id(1), ok: false, error: expect.stringMatching(/Plain HTTP only works/) },
     ])
-    // Plain http on this machine goes to 127.0.0.1, where dev servers listen.
+    // Plain http on localhost keeps localhost as asked (0.0.0.0 still maps to 127.0.0.1).
     t.command(2, { action: 'navigate', url: 'http://localhost:5173/app' })
     expect(t.told).toEqual([
       {
@@ -192,10 +192,24 @@ describe('the agent’s browser in the engine', () => {
           id: id(2),
           chat: 'chat-1',
           action: 'navigate',
-          url: 'http://127.0.0.1:5173/app',
+          url: 'http://localhost:5173/app',
         },
       },
     ])
+    t.service.handle({
+      type: 'browser.answer',
+      answer: { id: id(2), ok: true, url: 'http://localhost:5173/app', title: '' },
+    })
+    t.command(3, { action: 'navigate', url: 'http://0.0.0.0:5173/app' })
+    expect(t.told.at(-1)).toEqual({
+      type: 'browser.command',
+      command: {
+        id: id(3),
+        chat: 'chat-1',
+        action: 'navigate',
+        url: 'http://127.0.0.1:5173/app',
+      },
+    })
   })
 
   it('after Stop, refuses the chat’s commands until its turn ends', async () => {

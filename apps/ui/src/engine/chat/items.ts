@@ -12,7 +12,7 @@ import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { plainOutput } from './ansi'
-import { capped, parseDiff } from './diff'
+import { capped, parseDiff, type FileDiff } from './diff'
 import { failureOf } from './failure'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
@@ -479,14 +479,7 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
   return shown.length > 0 ? { hunks: capped(shown) } : {}
 }
 
-/**
- * A command, a file change, a tool call, or something the adapter didn't recognise, as a
- * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
- * It says how it went without being opened: since when it runs or how long it took, and of one
- * that failed its exit code and a line of why (a helper's row says its own).
- */
-export function toolRow(id: string, item: Item, cwd: string): ToolRow {
-  const row = rowOf(id, item, cwd)
+function decorateToolRow(row: ToolRow, item: Item): ToolRow {
   // The log gave the first and last part of a long text. One that still runs changes anyway.
   const { text, summary, command } = item.shortened ?? {}
   if ((text ?? summary ?? command) !== undefined && item.status !== 'started') row.more = true
@@ -498,6 +491,78 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
   const why = failureOf(item.type, item.type === 'file_change' ? item.text : row.output)
   if (why) row.why = why
   return row
+}
+
+/** Merges multiple diff sections that touch the same file into one entry, preserving order. */
+function mergeParsedFiles(files: FileDiff[]): FileDiff[] {
+  if (files.length <= 1) return files
+  const byPath = new Map<string, FileDiff>()
+  for (const file of files) {
+    const key = slashes(file.path).toLowerCase()
+    const existing = byPath.get(key)
+    if (!existing) {
+      byPath.set(key, { ...file, hunks: [...file.hunks] })
+    } else {
+      existing.added += file.added
+      existing.removed += file.removed
+      if (file.created) existing.created = true
+      existing.hunks.push(...file.hunks)
+    }
+  }
+  return [...byPath.values()]
+}
+
+function fileChangeRow(id: string, item: Item, cwd: string, file: FileDiff): ToolRow {
+  const path = shown(file.path, cwd)
+  return {
+    id,
+    kind: 'tool',
+    tool: 'edit',
+    name: 'edit',
+    title: file.created ? TOOL.write : TOOL.edit,
+    ...(path ? { detail: label(file.path, cwd) } : {}),
+    state: stateOf(item),
+    ...(path
+      ? {
+          file: {
+            path,
+            added: file.added,
+            removed: file.removed,
+            ...(file.created ? { created: true } : {}),
+          },
+        }
+      : {}),
+    ...withLines(file.hunks),
+  }
+}
+
+/**
+ * A command, a file change, a tool call, or something the adapter didn't recognise, as a
+ * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
+ * It says how it went without being opened: since when it runs or how long it took, and of one
+ * that failed its exit code and a line of why (a helper's row says its own).
+ */
+export function toolRow(id: string, item: Item, cwd: string): ToolRow {
+  return decorateToolRow(rowOf(id, item, cwd), item)
+}
+
+/**
+ * Like `toolRow`, but expands a multi-file `file_change` item (e.g. a Codex patch touching
+ * several files) into one row per file so each file carries its own name, counts and hunks.
+ */
+export function toolRows(id: string, item: Item, cwd: string): ToolRow[] {
+  if (item.type === 'file_change' && item.text) {
+    const files = mergeParsedFiles(parseDiff(item.text))
+    if (files.length > 1) {
+      return files.map((file, index) =>
+        decorateToolRow(
+          fileChangeRow(index === 0 ? id : `${id}:file:${index}`, item, cwd, file),
+          item,
+        ),
+      )
+    }
+  }
+  return [toolRow(id, item, cwd)]
 }
 
 /** The exit code a command's output starts with where an agent says it there: the row says it. */

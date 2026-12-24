@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerProject, ServerSession } from '../core/types'
-import { summaryOf } from './summary'
+import { renewed, summaryOf, touchesActivity, track, type Live } from './summary'
 
 const project: ServerProject = {
   path: 'E:/work/app',
@@ -38,5 +38,57 @@ describe('summaryOf: the folder a chat works in', () => {
     expect(
       summaryOf(project, session({ worktreeBranch: 'tastecode/th-1' }), more),
     ).not.toHaveProperty('checkout')
+  })
+})
+
+describe('summaryOf: live turn activity time (S074)', () => {
+  it('raises updated from turn.started and turn.completed so a replied chat moves to the top', () => {
+    const lives = new Map<string, Live>()
+    const older = session({ id: 'older', lastActiveAt: 1_000 })
+    const newer = session({ id: 'newer', lastActiveAt: 2_000 })
+
+    track(
+      lives,
+      'older',
+      {
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'older', status: 'running', createdAt: 5_000 },
+      },
+      5_000,
+    )
+    const during = summaryOf(project, older, { ...more, id: 'older', live: lives.get('older') })
+    const other = summaryOf(project, newer, { ...more, id: 'newer', live: undefined })
+    expect(during.updated).toBe(5_000)
+    expect(during.updated).toBeGreaterThan(other.updated)
+
+    track(lives, 'older', { type: 'turn.completed', turnId: 't1', status: 'completed' }, 6_000)
+    const after = summaryOf(project, older, { ...more, id: 'older', live: lives.get('older') })
+    expect(after.updated).toBe(6_000)
+    expect(renewed(lives.get('older')).updated).toBe(6_000)
+  })
+
+  it('uses separately tracked live activity time even after transient live state clears', () => {
+    const older = session({ id: 'older', lastActiveAt: 1_000 })
+    const withSeparate = summaryOf(project, older, { ...more, id: 'older', updated: 7_500 })
+    expect(withSeparate.updated).toBe(7_500)
+
+    const caughtUp = session({ id: 'older', lastActiveAt: 9_000 })
+    expect(summaryOf(project, caughtUp, { ...more, id: 'older', updated: 7_500 }).updated).toBe(
+      9_000,
+    )
+  })
+
+  it('identifies turn activity events that advance sidebar time', () => {
+    expect(
+      touchesActivity({
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'th-1', status: 'running', createdAt: 1 },
+      }),
+    ).toBe(true)
+    expect(touchesActivity({ type: 'turn.completed', turnId: 't1', status: 'completed' })).toBe(
+      true,
+    )
+    expect(touchesActivity({ type: 'thread.error', threadId: 'th-1', message: 'boom' })).toBe(true)
+    expect(touchesActivity({ type: 'approval.resolved', id: 'a1' })).toBe(false)
   })
 })

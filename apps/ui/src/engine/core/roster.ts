@@ -253,7 +253,7 @@ export function createRosterStore(connection: Connection): Roster {
       add(
         { provider: harness.provider, agent: harness.id },
         harness.displayName,
-        { installed: true, auth: status.auth },
+        { installed: true, auth: 'unknown' },
         status.capabilities,
         { kind: 'harness', mark: markOfProvider(harness.provider) },
       )

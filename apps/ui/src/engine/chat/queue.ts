@@ -46,10 +46,14 @@ export function createQueue<C extends Queued>(deps: {
   /** A line of the engine's own in a chat. */
   note: (chat: C, text: string) => void
   why: (error: unknown) => string
+  /** Locally pending unsent items shown as queued (after server-queued items). */
+  localItems?: (chat: C) => readonly string[]
 }) {
-  const { request, emit, chatOf, flush, note, why } = deps
+  const { request, emit, chatOf, flush, note, why, localItems } = deps
   /** Whether each chat's agent can be handed a waiting message now, as the server last said. */
   const steerable = new Map<string, boolean>()
+  /** Chats for which local-only queue updates were emitted before any server `thread.queue`. */
+  const emittedLocal = new Set<string>()
 
   /** The server's list of a chat's waiting messages, as the window takes it. */
   function tell(chat: C, items: readonly QueuedTurn[], steer: boolean, held?: boolean) {
@@ -74,14 +78,30 @@ export function createQueue<C extends Queued>(deps: {
   const taking = new Set<string>()
   function say(chat: C, said: Told) {
     const held = said.back || said.held
+    const extra = localItems?.(chat).filter((id) => !said.items.includes(id)) ?? []
+    const items = extra.length > 0 ? [...said.items, ...extra] : said.items
+    emittedLocal.delete(chat.ui)
     emit({
       type: 'chat.queue',
       chat: chat.ui,
-      items: said.items,
+      items,
       steer: said.steer,
       // Whether they wait for you, where the server says.
       ...(held === undefined ? {} : { held }),
     })
+  }
+
+  /** Re-emits `chat.queue` when locally pending queued items change (S026). */
+  function refreshLocal(chat: C) {
+    const said = told.get(chat.ui)
+    if (said) return say(chat, said)
+    const local = localItems?.(chat) ?? []
+    if (local.length > 0) {
+      emittedLocal.add(chat.ui)
+      emit({ type: 'chat.queue', chat: chat.ui, items: [...local], steer: false })
+    } else if (emittedLocal.delete(chat.ui)) {
+      emit({ type: 'chat.queue', chat: chat.ui, items: [], steer: false })
+    }
   }
 
   /** Whether the server sends a chat's waiting messages by itself: no Stop holds them, and the
@@ -191,6 +211,7 @@ export function createQueue<C extends Queued>(deps: {
 
   return {
     tell,
+    refreshLocal,
     steer,
     handle,
     stopping,
