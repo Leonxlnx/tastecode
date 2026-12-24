@@ -917,6 +917,8 @@ export const ProviderLimitSchema = z.object({
   windowMinutes: z.number().int().positive().optional(),
   /** Non-percent rows (credit balances, reset counts) render this text instead of a bar. */
   valueLabel: z.string().min(1).max(160).optional(),
+  /** True for shared account-wide plan windows; false for model-scoped or overage rows. */
+  overall: z.boolean().optional(),
   /** Present when this row can be spent as a one-shot quota reset. */
   action: z.literal('consume-reset').optional(),
   /** Available reset details, when reported. Expiry is Unix milliseconds; null means no expiry. */

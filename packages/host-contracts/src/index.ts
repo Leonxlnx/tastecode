@@ -213,7 +213,7 @@ export type ClientMessage =
   | { type: 'chat.rename'; chat: string; title: string }
   | { type: 'chat.read'; chat: string; unread: boolean }
   | { type: 'chat.delete'; chat: string }
-  | { type: 'chat.commands'; cwd: string }
+  | { type: 'chat.commands'; cwd: string; agent?: string; account?: string; chat?: string }
   | { type: 'chat.search'; id: string; query: string }
   /** Opens a page (https only) in your browser: a link in a chat. */
   | { type: 'link.open'; url: string }
@@ -351,7 +351,14 @@ export type HostMessage =
   | ({ type: 'agents.state'; agents: Agent[] } & AgentsStateExtras)
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
-  | { type: 'chat.commands'; cwd: string; commands: ChatCommand[] }
+  | {
+      type: 'chat.commands'
+      cwd: string
+      agent?: string
+      account?: string
+      chat?: string
+      commands: ChatCommand[]
+    }
   /** `failed`: its log couldn't be read, and why. `items` says so too, over what came in
       since; `chat.open` reads it again. */
   | {
@@ -529,6 +536,8 @@ export type ChatCommand = {
   description: string
   hint?: string
   own?: boolean
+  /** Alternative names the provider accepts for this command (e.g. review for code-review). */
+  aliases?: string[]
   /** A saved prompt of yours: what picking it puts into the box. */
   text?: string
 }
