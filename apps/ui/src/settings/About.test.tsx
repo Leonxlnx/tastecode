@@ -84,6 +84,14 @@ describe('Settings › About › diagnostics', () => {
     await settle()
     expect(shell!.getDiagnosticsEnabled).toHaveBeenCalledOnce()
     expect(toggle()!.getAttribute('aria-checked')).toBe('false')
+    // Its own section: two cards in one sheet cut into each other's corners.
+    expect([...host.querySelectorAll('h2')].map((one) => one.textContent)).toEqual([
+      'About',
+      'Diagnostics',
+      'Source',
+    ])
+    for (const sheet of host.querySelectorAll('.yl-set__sheet'))
+      expect(sheet.querySelectorAll('.yl-set__card')).toHaveLength(1)
     expect(host.querySelector('.label')!.textContent).toBe(
       'Keep a diagnostics log on this computer',
     )
