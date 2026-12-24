@@ -9,6 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "dev.tastecode.mobile",
+      "buildNumber": "1",
       "icon": "./assets/tastecode.icon",
       "supportsTablet": true,
       "deploymentTarget": "26.0",
