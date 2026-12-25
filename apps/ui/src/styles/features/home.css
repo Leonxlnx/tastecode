@@ -76,8 +76,22 @@
   display: none;
 }
 
+/* Colors by name, so the line can go over from one look's to the other's. */
+@property --f-home-ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #f4f3ee;
+}
+
+@property --f-home-tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #9c9ca5;
+}
+
 .f-home-line__text {
   --f-home-ink: var(--home-ink, var(--th-text, light-dark(#1f1f22, #f4f3ee)));
+  --f-home-tint: var(--home-tint, var(--th-text-faint, light-dark(#77777f, #9c9ca5)));
 
   margin: 0;
   color: var(--f-home-ink);
@@ -103,14 +117,43 @@
   padding-right: 0.06em;
   /* The interface's font reaches further down than its line. */
   padding-bottom: 0.16em;
-  background: linear-gradient(
-    100deg in oklab,
-    var(--f-home-ink) 6%,
-    var(--home-tint, var(--th-text-faint, light-dark(#77777f, #9c9ca5))) 94%
-  );
+  background: linear-gradient(100deg in oklab, var(--f-home-ink) 6%, var(--f-home-tint) 94%);
   background-clip: text;
   color: transparent;
   text-shadow: none;
+}
+
+/* In another look the page has its colors at once, but the picture in it only when it is decoded
+   (Crossfade.tsx). Until then the line keeps to the look of the picture that still stands there, */
+.nd-body:has(> .yl-backdrop-layer:not([data-shown], [data-leaving])):has(
+    > .yl-backdrop-layer[data-shown][data-leaving='under'][data-look='dark']
+  )
+  > .f-home-line {
+  color-scheme: dark;
+}
+
+.nd-body:has(> .yl-backdrop-layer:not([data-shown], [data-leaving])):has(
+    > .yl-backdrop-layer[data-shown][data-leaving='under'][data-look='light']
+  )
+  > .f-home-line {
+  color-scheme: light;
+}
+
+/* and goes over into the new one in the time the new picture takes (backdrop.css). */
+.nd-body:has(> .yl-backdrop-layer[data-shown]:not([data-leaving])):has(
+    > .yl-backdrop-layer[data-leaving='under']
+  )
+  > .f-home-line
+  > .f-home-line__text {
+  transition:
+    --f-home-ink 700ms var(--ease-in-out),
+    --f-home-tint 700ms var(--ease-in-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-body > .f-home-line > .f-home-line__text {
+    transition-duration: 200ms;
+  }
 }
 
 /* Two lines, evenly, before the sentence would touch the edges. */

@@ -253,6 +253,24 @@ describe('where the line stands', () => {
     )
   })
 
+  // In light the line turned dark at once, on the dark picture that stands until the light one is there.
+  it('keeps the look of the picture behind it until the next one comes, and changes with it', () => {
+    const layer = '> .yl-backdrop-layer'
+    for (const look of ['dark', 'light'])
+      expect(plain).toContain(
+        `.nd-body:has(${layer}:not([data-shown], [data-leaving])):has( ${layer}[data-shown][data-leaving='under'][data-look='${look}'] ) > .f-home-line { color-scheme: ${look}; }`,
+      )
+    const backdrop = readFileSync('src/styles/features/backdrop.css', 'utf8')
+    const fade = /\.yl-backdrop-layer \{[^}]*opacity (\d+ms var\(--[\w-]+\))/.exec(backdrop)?.[1]
+    expect(fade).toBeDefined()
+    expect(plain).toContain(
+      `.nd-body:has(${layer}[data-shown]:not([data-leaving])):has( ${layer}[data-leaving='under'] ) > .f-home-line > .f-home-line__text { transition: --f-home-ink ${fade}, --f-home-tint ${fade}; }`,
+    )
+    // Its colors follow the look set there: none is chosen by the page's own.
+    expect(backdrop).not.toMatch(/data-theme[^{]*\{\s*--home-tint/)
+    expect(backdrop.match(/--home-tint: light-dark\(/g)).toHaveLength(4)
+  })
+
   it('arrives by opacity and transform only, within 900 ms, and not under reduced motion', () => {
     const frames = css.match(/@keyframes f-home-line-in\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
     expect(frames).toMatch(/opacity/)
