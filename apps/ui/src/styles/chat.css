@@ -2056,6 +2056,11 @@ html[data-render='soft'] .yl-thread__scroll {
   line-height: 20px;
 }
 
+/* The next message stands as far from its box as from an answer's last line. */
+.yl-thread__col > :not(:last-child) > .yl-turn[data-state='failed'] {
+  margin-bottom: 16px;
+}
+
 /* A failed turn: its way on is a real secondary button, not a word. */
 .yl-turn[data-state='failed'] .yl-set__btn {
   background: rgb(var(--yl-fg) / 7%);
