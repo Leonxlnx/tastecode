@@ -536,6 +536,26 @@ describe('ignoredCheckoutFiles (S005)', () => {
     expect(reportedCache).toContain('__pycache__/a.pyc')
   })
 
+  it('counts no folder that an install or a build makes again, unless told of a file in it', async () => {
+    writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\ndist/\n.env\n')
+    git(repo, 'add', '.gitignore')
+    git(repo, 'commit', '-q', '-m', 'ignore rules')
+    const worktree = await createWorktree(repo, 'thread-s005-rebuilt1', root)
+    const write = (...file: string[]) => {
+      mkdirSync(path.join(worktree.path, ...file.slice(0, -1)), { recursive: true })
+      writeFileSync(path.join(worktree.path, ...file), 'x\n')
+    }
+    write('node_modules', 'left-pad', 'index.js')
+    write('packages', 'web', 'node_modules', 'left-pad', 'index.js')
+    write('dist', 'app.js')
+    expect(await ignoredCheckoutFiles(worktree.path)).toEqual([])
+    expect(await ignoredCheckoutFiles(worktree.path, { reportedPaths: ['dist/app.js'] })).toEqual([
+      'dist/app.js',
+    ])
+    write('.env')
+    expect(await ignoredCheckoutFiles(worktree.path)).toEqual(['.env'])
+  })
+
   it('returns undefined when git cannot inspect the folder so callers keep it safely', async () => {
     const plain = mkdtempSync(path.join(os.tmpdir(), 'harness-notrepo-ign-'))
     try {

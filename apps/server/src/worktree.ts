@@ -620,7 +620,10 @@ async function isDetachedHead(checkoutPath: string): Promise<boolean | undefined
   }
 }
 
-/** Pure tool/OS caches that should not by themselves keep an unreported sub-agent checkout. */
+/**
+ * Pure tool/OS caches that should not by themselves keep an unreported sub-agent checkout. Each
+ * kept checkout stays for good, with all that an install put into it.
+ */
 const EPHEMERAL_IGNORED_SEGMENTS = new Set([
   '.ds_store',
   'thumbs.db',
@@ -632,6 +635,21 @@ const EPHEMERAL_IGNORED_SEGMENTS = new Set([
   '.cache',
 ])
 
+/** Whole ignored folders that an install or a build makes again. */
+const REBUILT_FOLDERS = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'target',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.gradle',
+  '.venv',
+  'venv',
+])
+
 function isEphemeralIgnoredEntry(relativePosixPath: string): boolean {
   const trimmed = relativePosixPath.replace(/\/+$/, '')
   if (!trimmed) return true
@@ -640,6 +658,7 @@ function isEphemeralIgnoredEntry(relativePosixPath: string): boolean {
     return true
   }
   const base = segments.at(-1)!.toLowerCase()
+  if (relativePosixPath.endsWith('/') && REBUILT_FOLDERS.has(base)) return true
   return base.endsWith('.pyc') || base.endsWith('.pyo') || base.endsWith('.tsbuildinfo')
 }
 
