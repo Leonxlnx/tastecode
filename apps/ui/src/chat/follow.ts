@@ -27,9 +27,13 @@ export const GREW = 'yl-grew'
 
 /** Far behind the end (a chunk of text laid out at once), the follower has blocks wait with
     their walk (glide.tsx) and takes their share of the frame itself: FAR_STEP instead of
-    STEP, from the frame after it asked, when no block walks any more. */
+    STEP, from the frame after it asked, when no block walks any more. It gets there by degrees,
+    all of it FAR_ALL px past where that starts: at once, a view a line further behind than
+    usual (a code block's first line) leapt 36 px in one frame. */
 export const walks = { held: false }
 const FAR_STEP = 36
+const FAR_FROM = 3 * STEP
+const FAR_ALL = 120
 /** What a walking block moves in a frame (glide.tsx). */
 const WALK = 16
 
@@ -136,12 +140,13 @@ export function followEnd(
     const pulled = speed - gap * PULL
     const even = Math.min(gap, gap + (pulled * passed - gap) * decay)
     const move = sent ? gap * (1 - Math.exp(-passed / FOLLOW_MS)) : even
-    const behind = gap > 3 * STEP
+    const behind = gap > FAR_FROM
     const free = behind && walks.held
     walks.held = behind
     // Behind with the walks waiting, it moves at FAR_STEP per 60th of a second whatever the
     // display's frame rate (at 120 Hz the curve alone gave 12 px a frame).
-    const fast = free ? Math.max(move, Math.min(gap, (FAR_STEP * passed) / 16)) : move
+    const far = FAR_STEP * Math.min(1, (gap - FAR_FROM) / FAR_ALL)
+    const fast = free ? Math.max(move, Math.min(gap, (far * passed) / 16)) : move
     // While blocks still walk (not held yet), they may add their WALK to this frame after it: its
     // own step leaves room for that under 40 px, and a pixel for the view snapping to the
     // screen's pixels (sent to the end, it goes an eighth of the way).
