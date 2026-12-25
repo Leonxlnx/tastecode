@@ -165,7 +165,9 @@ export function followEnd(
     if (frame) return
     at = box.scrollTop
     speed = 0
-    last = performance.now() - 16
+    // From now, not from a frame ago: its first step was that of two frames, so it began with a
+    // small jerk.
+    last = performance.now()
     frame = requestAnimationFrame(tick)
   }
   const letGo = () => {
