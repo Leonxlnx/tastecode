@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Noise_IK_25519_ChaChaPoly_SHA256, the phone's side of the TasteCode link.
+/// Noise_IK_25519_AESGCM_SHA256, the phone's side of the TasteCode link.
 ///
 ///   <- s
 ///   ...
@@ -11,7 +11,8 @@ import Foundation
 /// The computer's static key comes from the pairing code, so the first message
 /// is readable only by that computer and the phone's own key travels encrypted.
 /// The server half lives in `apps/server/src/phone-noise.ts`; both reproduce the
-/// cacophony test vector for this protocol name.
+/// cacophony test vector for this protocol name. The cipher is AES-256-GCM because
+/// the desktop's server runs inside Electron, whose crypto has no ChaCha20-Poly1305.
 enum NoiseError: Error {
   case messageTooShort
   case invalidKey
@@ -20,19 +21,20 @@ enum NoiseError: Error {
   case invalidLength
 }
 
-let noiseProtocolName = "Noise_IK_25519_ChaChaPoly_SHA256"
+let noiseProtocolName = "Noise_IK_25519_AESGCM_SHA256"
 let linkPrologue = Data("tastecode-link/1".utf8)
 private let keyBytes = 32
 private let tagBytes = 16
 
-private func nonce(_ counter: UInt64) throws -> ChaChaPoly.Nonce {
+/// Noise's AESGCM nonce: 32 zero bits, then the counter big-endian.
+private func nonce(_ counter: UInt64) throws -> AES.GCM.Nonce {
   var bytes = Data(count: 4)
-  withUnsafeBytes(of: counter.littleEndian) { bytes.append(contentsOf: $0) }
-  return try ChaChaPoly.Nonce(data: bytes)
+  withUnsafeBytes(of: counter.bigEndian) { bytes.append(contentsOf: $0) }
+  return try AES.GCM.Nonce(data: bytes)
 }
 
 private func seal(_ key: SymmetricKey, _ counter: UInt64, _ ad: Data, _ plaintext: Data) throws -> Data {
-  let box = try ChaChaPoly.seal(plaintext, using: key, nonce: nonce(counter), authenticating: ad)
+  let box = try AES.GCM.seal(plaintext, using: key, nonce: nonce(counter), authenticating: ad)
   return box.ciphertext + box.tag
 }
 
@@ -41,8 +43,8 @@ private func open(_ key: SymmetricKey, _ counter: UInt64, _ ad: Data, _ message:
   let body = message.prefix(message.count - tagBytes)
   let tag = message.suffix(tagBytes)
   do {
-    let box = try ChaChaPoly.SealedBox(nonce: nonce(counter), ciphertext: body, tag: tag)
-    return try ChaChaPoly.open(box, using: key, authenticating: ad)
+    let box = try AES.GCM.SealedBox(nonce: nonce(counter), ciphertext: body, tag: tag)
+    return try AES.GCM.open(box, using: key, authenticating: ad)
   } catch {
     throw NoiseError.authenticationFailed
   }
@@ -141,8 +143,11 @@ private struct SymmetricState {
 
   init(prologue: Data) {
     let name = Data(noiseProtocolName.utf8)
-    // Exactly HASHLEN bytes, so the name itself is the initial hash.
-    hash = name.count == keyBytes ? name : Data(SHA256.hash(data: name))
+    // Noise §5.2: a name of at most HASHLEN bytes is the initial hash, zero-padded; a longer
+    // one is hashed.
+    hash =
+      name.count <= keyBytes
+      ? name + Data(count: keyBytes - name.count) : Data(SHA256.hash(data: name))
     chainingKey = hash
     mixHash(prologue)
   }
