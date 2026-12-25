@@ -78,13 +78,15 @@ describe('a long text', () => {
 
 describe('which side a word is held on', () => {
   // happy-dom lays nothing out: `grows` says what the box does with the width it is given.
-  const swap = async (grows: 'left' | 'right' | 'not') => {
+  const swap = async (grows: 'left' | 'right' | 'not' | 'late') => {
     const real = HTMLElement.prototype.getBoundingClientRect
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       const letters = this.querySelector('.nd-swap__ch') ? this.textContent!.length : 0
       if (this.classList.contains('nd-swap__measure')) return new DOMRect(0, 0, letters * 8, 20)
-      const width = grows === 'not' ? 40 : parseFloat(this.style.width) || 40
-      return new DOMRect(grows === 'left' ? 200 - width : 100, 0, width, 20)
+      // At rest the model's name is as wide as the word in it, whatever width it is given.
+      const held = grows === 'not' || (grows === 'late' && this.dataset['easing'] === undefined)
+      const width = held ? 40 : parseFloat(this.style.width) || 40
+      return new DOMRect(grows === 'left' || grows === 'late' ? 200 - width : 100, 0, width, 20)
     }
     try {
       await act(async () => root.render(<SwapText text="Plan" />))
@@ -97,6 +99,11 @@ describe('which side a word is held on', () => {
 
   it('is the right one only for a box that grows to the left', async () => {
     expect(await swap('left')).toBe('end')
+  })
+
+  // The model's name in the chat box: held on the left, a longer one slid in from the right, cut.
+  it('is the right one for a box that grows to the left only once it eases', async () => {
+    expect(await swap('late')).toBe('end')
   })
 
   // A tab's title: held on the right, the old one jumped across the tab before it rolled away.

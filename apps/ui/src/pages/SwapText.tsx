@@ -85,8 +85,13 @@ export function SwapText({
       const from = el.getBoundingClientRect()
       const to = measure.current?.getBoundingClientRect().width ?? from.width
       el.style.transition = 'none'
-      delete el.dataset['easing']
       el.style.width = `${to}px`
+      // Its new place as it ends up in: at rest some boxes give way to the word that is still in
+      // them, and would not show which side the new one grows to.
+      el.style.setProperty('--yl-swap-to', `${to}px`)
+      el.style.setProperty('--yl-swap-d', `${to - from.width}px`)
+      el.style.setProperty('--yl-swap-p', '1')
+      el.dataset['easing'] = ''
       if (Math.abs(to - from.width) > 0.1) {
         // Only what grew to the left is held on the right: with no room to grow neither side moves.
         const now = el.getBoundingClientRect()
@@ -94,11 +99,8 @@ export function SwapText({
           el.dataset['anchor'] = 'end'
         } else delete el.dataset['anchor']
       }
-      el.style.setProperty('--yl-swap-to', `${to}px`)
-      el.style.setProperty('--yl-swap-d', `${to - from.width}px`)
       el.style.setProperty('--yl-swap-p', '0')
       el.style.setProperty('--yl-swap-step', `${stepOf(longest)}ms`)
-      el.dataset['easing'] = ''
       void el.offsetWidth
       el.style.transition = ''
       el.style.setProperty('--yl-swap-p', '1')
