@@ -275,12 +275,17 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
   })
 
   it('also between two turns of what the server sends by itself', async () => {
-    const h = await openChat(oneWaits)
+    let runs = true
+    const h = await openChat({
+      ...oneWaits,
+      'thread.history': () => ({ ...runningHistory(), running: runs }),
+    })
     h.send('for Claude', { setup: CLAUDE })
     await wait()
     h.pushEvent(turnCompleted(), 4)
     await wait()
     stop(h)
+    runs = false
     await wait()
     expect(h.asked('thread.interrupt')).toHaveLength(1)
     expect(h.of('chat.list').at(-1)!.chats[0]!.state).toBe('idle')
