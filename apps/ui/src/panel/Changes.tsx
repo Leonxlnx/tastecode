@@ -83,6 +83,8 @@ const NONE: ReadonlySet<string> = new Set()
 export function ChangesPane({ active, open }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
+  /** The folder `data` is of: the last one's is still here for a moment after a switch. */
+  const [dataOf, setDataOf] = useState(folder.path)
   /** `data` was read since the tool came up. */
   const [upToDate, setUpToDate] = useState(false)
   const [openFiles, setOpenFiles] = useState<string[]>([])
@@ -179,6 +181,7 @@ export function ChangesPane({ active, open }: PaneProps) {
       }
       setUnread(null)
       setUpToDate(true)
+      setDataOf(path)
       const sign = JSON.stringify(next)
       if (sign !== last.current || opened.current.length > 0) setRound(++rounds.current)
       if (sign === last.current) return
@@ -332,14 +335,15 @@ export function ChangesPane({ active, open }: PaneProps) {
   const inPart = files.some((one) => parts[one.file] !== undefined)
   const reviewed = hunks.files
   useEffect(() => {
-    if (picking === null) return
+    // The hunks of the folder before say nothing about what is left out here.
+    if (picking === null || dataOf !== picking) return
     for (const [file, { hunks: all }] of reviewed)
       keepHunks(
         picking,
         file,
         all.map((one) => one.id),
       )
-  }, [picking, reviewed])
+  }, [picking, dataOf, reviewed])
 
   const at = folder.path
 
@@ -582,7 +586,7 @@ export function ChangesPane({ active, open }: PaneProps) {
           path={folder.path}
           changes={data}
           active={active}
-          upToDate={upToDate}
+          upToDate={upToDate && dataOf === folder.path}
           onChanged={() => setSpins((n) => n + 1)}
           onRun={
             at && open

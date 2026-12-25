@@ -72,6 +72,7 @@ vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { ChangesPane } = await import('./Changes')
+const { footOf, forgetFeet } = await import('../features/commit/foot')
 
 let root: Root
 let place: HTMLDivElement
@@ -313,6 +314,53 @@ it('takes hunks out of the commit one by one, and the file with the last of them
   expect(ticks('.yl-chg')).toEqual(['false', 'false', 'false'])
   await press(boxes('.yl-diff')[0]!)
   expect(ticks('.yl-chg')).toEqual(['mixed', 'true', 'false'])
+})
+
+it('keeps what was left out while a chat in another folder is looked at', async () => {
+  desktop.engine = true
+  localStorage.clear()
+  forgetFeet()
+  const file = (name: string) => ({ ...STARTED.files[0]!, file: name })
+  const reviewed = (ids: string[]) => [
+    {
+      path: 'a.ts',
+      status: 'modified',
+      binary: false,
+      hunks: ids.map((id, n) => ({
+        id,
+        header: `@@ -${n * 19 + 1},1 +${n * 19 + 1},1 @@`,
+        added: 1,
+        removed: 1,
+      })),
+    },
+  ]
+  const openDiff = async () => {
+    await act(async () => place.querySelector<HTMLElement>('.yl-chg__row')!.click())
+    await settle()
+  }
+  const press = (selector: string) =>
+    act(async () => [...place.querySelectorAll<HTMLElement>(selector)].at(-1)!.click())
+  answers.patch = '@@ -1,1 +1,1 @@\n-a\n+b\n@@ -20,1 +20,1 @@\n-c\n+d\n'
+  answers.changes = { ...STARTED, files: [file('a.ts'), file('b.ts')] }
+  answers.review = reviewed(['h1', 'h2'])
+  await draw()
+  await press('.yl-chg [role=checkbox]')
+  await openDiff()
+  await press('.yl-diff .f-pick')
+  const left = { out: ['b.ts'], parts: { 'a.ts': ['h2'] } }
+  expect(footOf(FOLDER)).toMatchObject(left)
+  // The same file in another copy of the project, its diff open, and no b.ts there.
+  chat.checkout = 'E:/checkouts/c1/notes'
+  answers.changes = { ...STARTED, files: [file('a.ts')] }
+  answers.review = reviewed(['x1', 'x2'])
+  await draw()
+  await openDiff()
+  expect(footOf(FOLDER)).toMatchObject(left)
+  delete chat.checkout
+  answers.changes = { ...STARTED, files: [file('a.ts'), file('b.ts')] }
+  answers.review = reviewed(['h1', 'h2'])
+  await draw()
+  expect(footOf(FOLDER)).toMatchObject(left)
 })
 
 it('a drafted message outlives a switch to a window tab whose Changes has an older list', async () => {
