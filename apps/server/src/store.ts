@@ -289,6 +289,9 @@ export type StoredUsageEvent = {
   usage: Usage
 }
 
+/** A prompt read from a saved session: when it was written, and its words. */
+export type SavedPrompt = { at: number; text: string }
+
 export type StoredQueuedTurn = {
   id: string
   threadId: string
@@ -2285,6 +2288,22 @@ export class Store {
       id,
     )
     return row?.at == null ? undefined : Number(row.at)
+  }
+
+  /** The prompts read into the chat from its source, in the order they were read. */
+  importedPrompts(id: string): SavedPrompt[] {
+    return sqliteRows<{ at: SqliteInteger | null; text: string | null }>(
+      this.#db.prepare(
+        `SELECT json_extract(e.payload, '$.item.createdAt') AS at,
+                json_extract(e.payload, '$.item.text') AS text
+         FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
+         WHERE p.thread_id = ? AND p.active = 1
+           AND json_extract(e.payload, '$.item.type') = 'message'
+           AND json_extract(e.payload, '$.item.role') = 'user'
+         ORDER BY p.event_seq`,
+      ),
+      id,
+    ).map(({ at, text }) => ({ at: Number(at ?? 0), text: text ?? '' }))
   }
 
   /** An intentional restore to an empty transcript is still a completed import. */
@@ -7113,6 +7132,22 @@ export class Store {
   /** The handover did not reach the new session after all; the next prompt carries it again. */
   rearmThreadHandover(threadId: string): void {
     this.#db.prepare('UPDATE threads SET handover_pending = 1 WHERE id = ?').run(threadId)
+  }
+
+  /** Whether the user deleted the chat of this id, or the one that ran on this session. */
+  wasChatDeleted(
+    threadId: string,
+    session?: { provider: ProviderId; sessionId: string } | undefined,
+  ): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM left_provider_sessions l
+           WHERE (l.thread_id = ? OR (l.provider = ? AND l.session_id = ?))
+             AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = l.thread_id) LIMIT 1`,
+        )
+        .get(threadId, session?.provider ?? null, session?.sessionId ?? null) !== undefined
+    )
   }
 
   /** Sessions of this provider that chats ran on before they moved elsewhere. */

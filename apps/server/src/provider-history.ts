@@ -1272,7 +1272,7 @@ export function importedEvents(
 }
 
 /** The same with other work in between; one saved session can hold 90,000 events. */
-async function importedEventsInSlices(
+export async function importedEventsInSlices(
   events: DomainEvent[],
   threadId: string,
   local: DomainEvent[],
