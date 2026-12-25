@@ -1099,20 +1099,22 @@ async function restoreFileKeys(
   const keys = new Set(cleaned.map(fileKey))
   if (files.length === 0) return keys
   const between = await renamePairsBetween(root, from, to, scope)
-  await addNamedMoves(root, from, to, cleaned, between, keys)
-
   const gone = [...between.deleted, ...between.renames.map((pair) => pair.from)]
+  await addNamedMoves(root, from, to, cleaned, { ...between, gone }, keys)
+
   for (const removed of cleanFileNames(files.filter((file) => file.endsWith('/')))) {
     const inside = (file: string) => fileKey(file).startsWith(`${fileKey(removed)}/`)
     const foreign = (file: string) => !matchesFileSet(file, keys)
     const held = gone.filter(inside)
     const there = standsAt(root, removed)
+    const writtenAgain = between.changed.some((file) => inside(file) && foreign(file))
     if (held.length === 0) {
-      // It was a file.
-      if (there !== 'folder') keys.add(fileKey(removed))
+      // It was a file, which a folder of the chat's own can have replaced.
+      const wasFile = gone.some((file) => fileKey(file) === fileKey(removed))
+      if (there !== 'folder' || (wasFile && !writtenAgain)) keys.add(fileKey(removed))
       continue
     }
-    if (there === 'file' || between.changed.some((file) => inside(file) && foreign(file))) continue
+    if (writtenAgain || (there === 'file' && foreign(removed))) continue
     // Made again, but ignored since: the snapshot has it as gone.
     if (there === 'folder' && held.some((file) => foreign(file) && standsAt(root, file))) continue
     const movedOut = ({ renames }: { renames: readonly Rename[] }) =>
@@ -1120,6 +1122,8 @@ async function restoreFileKeys(
         (pair) =>
           inside(pair.from) &&
           foreign(pair.to) &&
+          // `cp it folder` names the folder only.
+          foreign(path.posix.dirname(pair.to)) &&
           path.posix.basename(pair.from) === path.posix.basename(pair.to),
       )
     // To git any new empty file is the one that went away, an __init__.py for one.
@@ -1133,13 +1137,17 @@ async function restoreFileKeys(
   return keys
 }
 
-/** Whether the names in `keys` say it: `mv it folder`, or the same of a folder it was in. */
-function isNamedMove({ from, to }: Rename, keys: ReadonlySet<string>): boolean {
-  return [from, ...foldersAbove(from)].some((moved) => {
-    if (!matchesFileSet(moved, keys)) return false
-    const rest = `/${path.posix.basename(moved)}${from.slice(moved.length)}`
-    return to.endsWith(rest) && matchesFileSet(to.slice(0, -rest.length), keys)
-  })
+/** What moved when the names in `keys` say it: `mv it folder`, or the same of a folder it was in. */
+function namedMove({ from, to }: Rename, keys: ReadonlySet<string>): Rename | undefined {
+  for (const moved of [from, ...foldersAbove(from)]) {
+    if (!matchesFileSet(moved, keys)) continue
+    const rest = from.slice(moved.length)
+    const target = `/${path.posix.basename(moved)}`
+    if (!to.endsWith(target + rest)) continue
+    if (matchesFileSet(to.slice(0, -(target + rest).length), keys))
+      return { from: moved, to: to.slice(0, to.length - rest.length) }
+  }
+  return undefined
 }
 
 /** Adds the files that moved by a command that named where from and where to. */
@@ -1148,15 +1156,34 @@ async function addNamedMoves(
   from: string,
   to: string,
   cleaned: readonly string[],
-  { renames, folders }: { renames: readonly Rename[]; folders: ReadonlySet<string> },
+  {
+    renames,
+    folders,
+    gone,
+  }: { renames: readonly Rename[]; folders: ReadonlySet<string>; gone: readonly string[] },
   keys: Set<string>,
 ): Promise<void> {
+  const movedInto = new Map<string, Rename>()
   for (const pair of renames) {
     if (matchesFileSet(pair.to, keys)) {
       keys.add(fileKey(pair.from))
-    } else if (isNamedMove(pair, keys)) {
+    } else {
+      const moved = namedMove(pair, keys)
+      if (!moved) continue
       keys.add(fileKey(pair.from))
       keys.add(fileKey(pair.to))
+      if (moved.from !== pair.from) movedInto.set(`${moved.from}\0${moved.to}`, moved)
+    }
+  }
+  // The rest of such a folder: Git pairs no file with one that was there before, and an empty
+  // one with any other.
+  for (const moved of movedInto.values()) {
+    for (const file of gone) {
+      if (!file.startsWith(`${moved.from}/`)) continue
+      const target = moved.to + file.slice(moved.from.length)
+      if (standsAt(root, target) !== 'file') continue
+      keys.add(fileKey(file))
+      keys.add(fileKey(target))
     }
   }
 

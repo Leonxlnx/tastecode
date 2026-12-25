@@ -500,6 +500,7 @@ describe('files that went away while the chat worked', () => {
     'src/c.ts': 'c\n',
     'src/old/__init__.py': '',
     'src/old/a.ts': 'first file\n',
+    'src/old/deep/__init__.py': '',
     'src/old/deep/b.ts': 'second file\n',
   }
   const write = (repo: string, file: string, text: string) => {
@@ -548,6 +549,23 @@ describe('files that went away while the chat worked', () => {
         own: ['src/old/deep', 'src', 'src/old/'],
       },
       {
+        when: 'the chat copied a file out before',
+        change: (repo) => {
+          remove(repo)
+          write(repo, 'src/a.ts', 'first file\n')
+        },
+        own: ['src', 'src/old/'],
+        theirs: 'src/a.ts',
+      },
+      {
+        when: 'the chat put a file of its own in its place',
+        change: (repo) => {
+          remove(repo)
+          write(repo, 'src/old', 'a file now\n')
+        },
+        own: ['src/old/', 'src/old'],
+      },
+      {
         when: 'an empty file came up elsewhere',
         change: (repo) => {
           remove(repo)
@@ -585,6 +603,30 @@ describe('files that went away while the chat worked', () => {
     expect(await changedSinceFor(repo, c0.commit, own)).toEqual([])
     await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
     expect((await takeSnapshot(repo)).commit).toBe(now.commit)
+  })
+
+  it('come back with a folder that was moved to where a removed one stood', async () => {
+    const repo = makeRepo({
+      'src/old/a.ts': 'first file\n',
+      'src/old/b.ts': 'second file\n',
+      'lib/old/a.ts': 'third words\n',
+    })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'lib/old'), { recursive: true })
+    renameSync(path.join(repo, 'src/old'), path.join(repo, 'lib/old'))
+
+    const own = ownedBy(repo, 'rm -rf lib/old && mv src/old lib')
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    expect(await changedSinceFor(repo, c0.commit)).toEqual([])
+  })
+
+  it('are named when a file goes to the folder the shell stands in', () => {
+    expect(commandWrittenPaths('mv old/keep.ts .')).toEqual(['old/keep.ts', 'keep.ts'])
+    expect(commandWrittenPaths('cd src && mv old/keep.ts ..')).toEqual([
+      'src/old/keep.ts',
+      'keep.ts',
+    ])
+    expect(commandWrittenPaths('mv keep.ts ..')).toEqual(['keep.ts'])
   })
 
   it('are a move when its command names the folder with a slash at the end', async () => {
