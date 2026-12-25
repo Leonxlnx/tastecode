@@ -1825,7 +1825,7 @@ export function createChatService(deps: {
     if (earlierChanges && !earlierChanges.carried) {
       note(
         chat,
-        `The earlier chat's uncommitted changes are still in ${earlierChanges.keptIn}. They could not be copied here.`,
+        `The earlier chat’s uncommitted changes are still in ${earlierChanges.keptIn}. They could not be copied here.`,
       )
     }
     threads.set(threadId, chat)

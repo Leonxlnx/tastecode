@@ -270,7 +270,7 @@ describe('what waits for you, in the chat list', () => {
     service.handle({ type: 'chat.answer', chat: 'th-1', item: '', ask: 'a1', allow: true })
     await wait()
     expect(out.filter((one) => one.type === 'engine.notice')).toEqual([
-      { type: 'engine.notice', text: "That answer didn't go through: It has ended" },
+      { type: 'engine.notice', text: 'That answer didn’t go through: It has ended' },
     ])
   })
 

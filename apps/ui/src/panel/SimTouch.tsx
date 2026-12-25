@@ -153,7 +153,7 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
       className="yl-phone__touch"
       tabIndex={0}
       role="application"
-      aria-label="The simulator's screen: click, drag, scroll and type"
+      aria-label="The simulator’s screen: click, drag, scroll and type"
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.preventDefault()

@@ -1513,7 +1513,7 @@ describe('chat.send', () => {
     expect(last?.items).toEqual([
       expect.objectContaining({
         kind: 'notice',
-        text: "That message wasn't sent: This chat is moving to another provider.",
+        text: 'That message wasn’t sent: This chat is moving to another provider.',
       }),
     ])
     // Everything that was written, attachments and all, in order.
@@ -1522,7 +1522,7 @@ describe('chat.send', () => {
         type: 'chat.draft',
         chat: 'th-1',
         parts,
-        why: "That message wasn't sent: This chat is moving to another provider.",
+        why: 'That message wasn’t sent: This chat is moving to another provider.',
       },
     ])
   })
@@ -2013,7 +2013,7 @@ describe('a chat being started', () => {
         type: 'chat.draft',
         chat: 'ui-1',
         parts: [{ text: 'go' }],
-        why: "That message wasn't sent: Codex is not installed.",
+        why: 'That message wasn’t sent: Codex is not installed.',
       },
     ])
     expect(
@@ -2026,7 +2026,7 @@ describe('a chat being started', () => {
   })
 
   it('keeps a chat whose start failed past a restart, and starts it when it is sent again', async () => {
-    const said = "That message wasn't sent: Codex is not installed."
+    const said = 'That message wasn’t sent: Codex is not installed.'
     const first = engine({
       'projects.createChatFolder': folder,
       'projects.remove': () => ({}),
@@ -3471,7 +3471,7 @@ describe('a message on its way when the connection goes', () => {
       expect.objectContaining({
         chat: 'th-1',
         parts,
-        why: "That message may not have been sent: the connection was lost. Send it again if it isn't here.",
+        why: 'That message may not have been sent: the connection was lost. Send it again if it isn’t here.',
       }),
     ])
     expect(users(of('chat.history').at(-1)?.items)).toEqual([])
@@ -3541,7 +3541,7 @@ describe('a message on its way when the connection goes', () => {
       expect.objectContaining({
         chat: 'th-1',
         parts,
-        why: expect.stringContaining("That message wasn't sent: "),
+        why: expect.stringContaining('That message wasn’t sent: '),
       }),
     ])
   })
@@ -3556,7 +3556,7 @@ describe('a message on its way when the connection goes', () => {
     await wait(FLUSH_MS)
     expect(asked('attachments.saveImage')).toEqual([])
     expect(of('chat.draft')[0]!.why).toBe(
-      "That message wasn't sent: the picture “shot.png” is larger than 25 MB",
+      'That message wasn’t sent: the picture “shot.png” is larger than 25 MB',
     )
     expect(of('chat.draft')[0]!.parts).toEqual(big)
   })
