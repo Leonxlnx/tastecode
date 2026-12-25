@@ -768,15 +768,22 @@ export function ImportPicker({
             </div>
           )}
         </div>
+      ) : unlisted ? (
+        // Nothing to choose from: what went wrong and the way on, in one line.
+        <div className="yl-ip__lost">
+          <p className="yl-set__note yl-set__note--error" role="alert">
+            {imports.failed}
+          </p>
+          <button className="yl-set__btn" onClick={scanImports}>
+            Try again
+          </button>
+        </div>
       ) : looking ? (
         <p className="yl-ip__looking" role="status">
           <RunningIcon kind="chase" /> Looking for chats
         </p>
       ) : (
-        nothing &&
-        !workspace &&
-        !unlisted &&
-        imports.known && <p className="yl-ip__empty">{nothing}</p>
+        nothing && !workspace && imports.known && <p className="yl-ip__empty">{nothing}</p>
       )}
 
       {empty.length > 0 && shownLines.length > 0 && !busy && (
@@ -792,16 +799,12 @@ export function ImportPicker({
           Nothing yet
         </p>
       )}
-      {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
-      {unlisted && (
-        <div className="yl-ip__foot">
-          <button className="yl-set__btn" onClick={scanImports}>
-            Try again
-          </button>
-        </div>
+      {/* While it looks again with nothing listed yet, the last failure is not the news. */}
+      {imports.failed && !unlisted && (!looking || shownLines.length > 0) && (
+        <p className="yl-ip__note yl-set__note yl-set__note--error">{imports.failed}</p>
       )}
       {finished && finished.failed > 0 && (
-        <p className="yl-set__note yl-set__note--error">
+        <p className="yl-ip__note yl-set__note yl-set__note--error">
           {plural(finished.failed, 'chat')} could not be read
           {finished.failedChats?.length
             ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`

@@ -540,6 +540,23 @@ describe('Settings › Import chats', () => {
     expect(agents()).toHaveLength(2)
   })
 
+  it('only says it looks while it looks again, not that the last search failed', async () => {
+    fake.imports = {
+      known: false,
+      scanning: true,
+      sources: [],
+      chats: [],
+      folders: [],
+      failed: 'The server is busy.',
+    }
+    await draw()
+    expect(text()).toContain('Looking for chats')
+    expect(text()).not.toContain('The server is busy.')
+    // With chats on the page the failure still shows: it says why the list may not be whole.
+    await act(async () => setImports({ ...SCANNED, scanning: true, failed: 'The server is busy.' }))
+    expect(text()).toContain('The server is busy.')
+  })
+
   it('says so too when an earlier answer had only named the sources, never that there are none', async () => {
     fake.imports = {
       known: true,

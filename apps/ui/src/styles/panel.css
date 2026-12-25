@@ -429,8 +429,10 @@
   container-type: inline-size;
 }
 
+/* The name is there while a few letters of it fit; under that only the icon stays (a sliver of
+   the first letter read as a flaw). */
 .yl-ptab:not([data-on]) .yl-ptab__label {
-  opacity: clamp(0, (100cqw - 44px) / 18px, 1);
+  opacity: clamp(0, (100cqw - 66px) / 16px, 1);
   transition: --yl-cut 120ms ease-out;
 }
 

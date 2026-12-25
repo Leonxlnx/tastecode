@@ -664,6 +664,20 @@
 }
 
 /* The agents found with nothing to bring: their marks and two words. */
+/* The search failed with nothing listed: the reason and Try again on one line. */
+.yl-ip__lost {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 0 var(--yl-ip-pad);
+}
+
+.yl-ip__note {
+  padding: 0 var(--yl-ip-pad);
+}
+
 .yl-ip__nothing {
   display: flex;
   align-items: center;
@@ -685,9 +699,9 @@
   align-items: center;
   gap: 6px;
   margin: 0;
-  padding: 0 4px;
+  padding: 0 var(--yl-ip-pad);
   color: var(--nd-text-2);
-  font: 400 13px / 16px var(--font-ui);
+  font: 400 13px / 18px var(--font-ui);
 }
 
 /* Settings' own actions under the card (the first start draws its own). */
