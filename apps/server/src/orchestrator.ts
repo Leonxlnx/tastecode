@@ -4569,6 +4569,8 @@ export class Orchestrator {
       try {
         await removeWorktree(worktree)
       } catch (error) {
+        // It stays, so it can be worked in again: with the project's settings.
+        await this.#bringLocalFiles(local)
         return {
           branch,
           text: `Its work is on the branch ${branch}; its checkout stays at ${folder}: ${errorMessage(error)}`,
