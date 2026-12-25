@@ -56,6 +56,7 @@
 
 .f-home-line__text {
   transition:
+    margin-bottom var(--dur-page-in) var(--ease-out),
     opacity var(--dur-page-in) ease,
     visibility var(--dur-page-in);
 }

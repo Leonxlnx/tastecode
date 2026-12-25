@@ -72,3 +72,32 @@ describe('a long text', () => {
     expect(await pace('Low', 'Extra high')).toBe(22)
   })
 })
+
+describe('which side a word is held on', () => {
+  // happy-dom lays nothing out: `grows` says what the box does with the width it is given.
+  const swap = async (grows: 'left' | 'right' | 'not') => {
+    const real = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const letters = this.querySelector('.nd-swap__ch') ? this.textContent!.length : 0
+      if (this.classList.contains('nd-swap__measure')) return new DOMRect(0, 0, letters * 8, 20)
+      const width = grows === 'not' ? 40 : parseFloat(this.style.width) || 40
+      return new DOMRect(grows === 'left' ? 200 - width : 100, 0, width, 20)
+    }
+    try {
+      await act(async () => root.render(<SwapText text="Plan" />))
+      await act(async () => root.render(<SwapText text="Release notes" />))
+      return page.querySelector<HTMLElement>('.nd-swap')!.dataset['anchor']
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = real
+    }
+  }
+
+  it('is the right one only for a box that grows to the left', async () => {
+    expect(await swap('left')).toBe('end')
+  })
+
+  // A tab's title: held on the right, the old one jumped across the tab before it rolled away.
+  it('is the left one for a box with no room to grow', async () => {
+    expect(await swap('not')).toBeUndefined()
+  })
+})

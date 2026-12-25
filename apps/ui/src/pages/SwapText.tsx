@@ -67,7 +67,9 @@ export function SwapText({
       delete el.dataset['easing']
       el.style.width = `${to}px`
       if (Math.abs(to - from.width) > 0.1) {
-        if (Math.abs(el.getBoundingClientRect().right - from.right) < 0.1) {
+        // Only what grew to the left is held on the right: with no room to grow neither side moves.
+        const now = el.getBoundingClientRect()
+        if (Math.abs(now.right - from.right) < 0.1 && Math.abs(now.left - from.left) > 0.1) {
           el.dataset['anchor'] = 'end'
         } else delete el.dataset['anchor']
       }
