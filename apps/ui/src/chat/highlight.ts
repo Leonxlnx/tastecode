@@ -31,8 +31,15 @@ export type Painted = {
   whole?: boolean
 }
 
-/** How long a block that's still arriving waits between two paintings. */
-export const STREAM_MS = 400
+/** How long a block that's still arriving waits between two paintings: less than the words take
+    to show after they arrive (reveal-clock.ts, 100 ms at least), so they show in their colours. */
+export const STREAM_MS = 80
+/** A long block takes longer to read, so it waits longer: once more for every so many
+    characters, up to `STREAM_MAX_MS`. */
+const STREAM_CHARS = 8_000
+const STREAM_MAX_MS = 400
+export const streamWait = (length: number, wait = STREAM_MS) =>
+  Math.min(Math.max(wait, STREAM_MAX_MS), wait * (1 + Math.floor(length / STREAM_CHARS)))
 
 /** Longer than this, a block stays plain: reading it would hold the window up. */
 export const MAX_PAINT = 200_000
@@ -337,7 +344,7 @@ export async function paint(lang: string, text: string, keepIt = true, from = 0)
 /**
  * Decides when one block is painted. `want` is told every time its text changes (as it
  * streams, once per piece); `see` when it comes into view. A block out of view isn't painted;
- * a closed one is painted at once; one still arriving waits `STREAM_MS` from the first change
+ * a closed one is painted at once; one still arriving waits (`streamWait`) from the first change
  * after its last painting, then is painted as it is by then (the time doesn't start over on
  * every change, so the colours keep up as it streams).
  */
@@ -385,10 +392,13 @@ export class Painter {
       this.timer = undefined
       return void this.start()
     }
-    this.timer ??= setTimeout(() => {
-      this.timer = undefined
-      void this.start()
-    }, this.wait)
+    this.timer ??= setTimeout(
+      () => {
+        this.timer = undefined
+        void this.start()
+      },
+      streamWait(this.text.length, this.wait),
+    )
   }
 
   private async start() {

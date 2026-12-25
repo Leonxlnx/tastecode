@@ -1,6 +1,15 @@
 import { languages } from '@codemirror/language-data'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { counted, fileOf, labelOf, paint, Painter, STREAM_MS, type Painted } from './highlight'
+import {
+  counted,
+  fileOf,
+  labelOf,
+  paint,
+  Painter,
+  STREAM_MS,
+  streamWait,
+  type Painted,
+} from './highlight'
 
 const grammar = (name: string) => languages.find((one) => one.name === name)!
 const joined = (pieces: readonly (readonly [string, string])[]) =>
@@ -136,6 +145,13 @@ describe('Painter: when a block is painted', () => {
     expect(runs.length).toBeLessThanOrEqual(Math.ceil(1000 / STREAM_MS) + 1)
     // Each painting took the text as it was by then, not the first piece.
     expect(runs.at(-1)!.length).toBeGreaterThan(runs[0]!.length)
+  })
+
+  it('paints before the words show, and a long block less often', () => {
+    // The reveal clock shows a word 100 ms after it arrived at the earliest.
+    expect(streamWait(0)).toBeLessThan(100)
+    expect(streamWait(40_000)).toBeGreaterThan(300)
+    expect(streamWait(200_000)).toBe(400)
   })
 
   it('paints a block at once when its fence closes, and only once', async () => {
