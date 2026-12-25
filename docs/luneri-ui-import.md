@@ -1454,6 +1454,40 @@ fixed colour of his gets the same treatment.
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
 
+### `apps/ui/src` editor, context and quotes (2026-12-25)
+
+- `chat/ChatView.tsx`: the folder in the header is `FolderChip` (`features/editors`, ours), a small
+  menu with the code editors on this computer, the file manager and Copy path, in place of a press
+  that showed the folder. It opens the chat's own checkout. After the header's changes comes
+  `ContextChip` (`features/context`, ours) once the context is 70% full, and beside the transcript
+  `Quote` (`features/quote`, ours) over words selected in a reply.
+- `panel/Files.tsx`: a row's menu and an open file have "Open in" with the editor used last.
+- `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
+- `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
+
+### `apps/ui/src` keyboard shortcuts a person can change (2026-12-25)
+
+- `Settings.tsx`: the page Keyboard shortcuts is `ShortcutsPage` (`features/shortcuts`, ours): the
+  same rows and key caps, and the keys of the window, the tabs and the right panel can be pressed
+  to change them. `appKeys.ts` gives its rows an `id` and turns a chosen press into the one the
+  window's handler knows (`ownPress`).
+- `pages/NewDesign.tsx`: the handler reads `ownPress(event)`; its hints, and those of `PageTabs.tsx`,
+  `RightPanel.tsx`, `ProfileMenu.tsx` and `chat/ChatView.tsx`, go through `useKeys`, which gives the
+  key chosen or the one written there.
+- `Terminal.tsx`: `leftToApp` also leaves a chosen key to the app, unless it is a plain Ctrl and a
+  letter.
+
+### `apps/ui/src` a new project and a new branch in fewer steps (2026-12-25)
+
+- `NewProject.tsx`: what is put in to clone may be `owner/name`, a page of the repository or a whole
+  `git clone` line (`features/projects/address.ts`, ours); something else says why it is none. The
+  folder the last project went to is offered for the next.
+- `NewProject.tsx`, `projectDialog.ts`: choosing "Existing folder" asks for the folder at once, the
+  keyboard then stands on Add, and New project opens on the kind used last.
+- `Composer.tsx`: the Branch menu of a new chat makes a branch with TasteCode's server too
+  (`startBranch`, `features/git/where.ts`), not where a private checkout starts.
+- `ChoiceMenu.tsx`: in a menu that can make something new, Enter takes the best match first.
+
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
 - `ChatList.tsx`: Snooze in a chat's menu, under Archive's rule (`archivable`), with the times that

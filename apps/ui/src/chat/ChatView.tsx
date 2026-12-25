@@ -29,7 +29,7 @@ import type { ChatFile, ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/c
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
 import { GoalCard, keepGoal, useGoal } from '../OverCards'
-import { host, revealEntry } from '../host'
+import { host } from '../host'
 import {
   BranchIcon,
   CollapseIcon,
@@ -79,6 +79,10 @@ import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
+import { ContextChip } from '../features/context/ContextChip'
+import { FolderChip } from '../features/editors/FolderChip'
+import { Quote } from '../features/quote/Quote'
+import { useKeys } from '../features/shortcuts/keys'
 import {
   chatNow,
   folderOf,
@@ -135,7 +139,6 @@ import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
 import { atWork, awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
-import { REVEAL } from '../system'
 
 /**
  * How far the chat box's notes (.yl-chat__note: why it can't send, a message taken back, a
@@ -713,6 +716,7 @@ const HeadChanges = memo(
     items: ChatItem[]
     onChanges: () => void
   }) {
+    const keys = useKeys()
     const paths = new Set<string>()
     let [added, removed] = [0, 0]
     for (const item of items) {
@@ -734,7 +738,7 @@ const HeadChanges = memo(
         <ChangesIcon size={14} />
         <span className="yl-thread__name">{files}</span>
         <Counts file={{ added, removed }} />
-        <Tip label="Changes" keys={CHANGES_KEYS} />
+        <Tip label="Changes" keys={keys('tool:changes', CHANGES_KEYS)} />
       </button>
     )
   },
@@ -766,6 +770,7 @@ export function ChatView({
   onFork: (fork: string) => void
 }) {
   const known = useChatsKnown()
+  const keys = useKeys()
   const summary = useSummary(id)
   const data = useChat(id)
   const info = data.info
@@ -1420,15 +1425,7 @@ export function ChatView({
               <span className="yl-thread__name">No folder</span>
             </span>
           ) : host.available ? (
-            <button
-              className="yl-thread__chip yl-hov"
-              aria-label={`Folder: ${folderOf(summary.cwd)}`}
-              onClick={() => revealEntry(summary.cwd)}
-            >
-              <FolderIcon size={14} />
-              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
-              <Tip label={REVEAL} />
-            </button>
+            <FolderChip name={folderOf(summary.cwd)} folder={chatFolder(summary) ?? summary.cwd} />
           ) : (
             <span className="yl-thread__chip">
               <FolderIcon size={14} />
@@ -1443,7 +1440,7 @@ export function ChatView({
             >
               <BranchIcon size={14} />
               <span className="yl-thread__name">{summary.branch}</span>
-              <Tip label="Changes" keys={CHANGES_KEYS} />
+              <Tip label="Changes" keys={keys('tool:changes', CHANGES_KEYS)} />
             </button>
           )}
           <HeadChanges
@@ -1454,6 +1451,7 @@ export function ChatView({
             items={data.items}
             onChanges={onChanges}
           />
+          <ContextChip context={info?.context} onInfo={onInfo} />
           {/* Which agent works right now, last so nothing moves; gone when the turn ends
               (WorkingMark.tsx). */}
           {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
@@ -1498,7 +1496,7 @@ export function ChatView({
             }}
           />
         )}
-        <HeadTool label="Chat info" keys={INFO_KEYS} onClick={onInfo}>
+        <HeadTool label="Chat info" keys={keys('tool:info', INFO_KEYS)} onClick={onInfo}>
           <InfoIcon />
         </HeadTool>
       </header>
@@ -1539,6 +1537,7 @@ export function ChatView({
           </Folds>
         </div>
       </div>
+      <Quote />
       {!rested && (
         <ChatRail
           marks={marks}

@@ -1,17 +1,22 @@
 /**
  * The right button on a named file or folder (a reply's name, a tool row, the card of changed
- * files, Changes): the four ways `open.ts` knows, each with its keys, and Copy path. A place
+ * files, Changes): the four ways `open.ts` knows, each with its keys, the person's own code
+ * editor (features/editors), and Copy path. A place
  * that names files takes `useFileMenu()` and spreads `menuOn(file)` on the element; the menu
  * itself is drawn only once it's first asked for, so a long chat with many names costs nothing.
  */
-import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { copyText } from '../../clipboard'
 import { BrowserIcon, ExternalIcon, FileIcon, PathIcon } from '../../icons'
 import { FolderOpenIcon } from '../../pages/NavIcons'
+import type { EditorInfo } from '@yolren/contracts'
 import { joinPath } from '../../paths'
 import { REVEAL, WINDOWS } from '../../system'
+import { openInEditor, useEditors } from '../editors/editors'
+import { EditorIcon } from '../editors/EditorIcon'
 import {
+  inEditor,
   openFile,
   opensInBrowser,
   opensWithApp,
@@ -26,8 +31,9 @@ type Shown = { file: OpenFile; point: { x: number; y: number }; open: boolean }
 
 const TARGETS: OpenTarget[] = ['files', 'browser', 'reveal', 'system']
 
-/** The menu's rows for one file: only the ways that fit it. */
-export function fileChoices(file: OpenFile, clickOpens = true): Choice[] {
+/** The menu's rows for one file: only the ways that fit it. `editor` is the code editor the
+    person uses, where one is installed. */
+export function fileChoices(file: OpenFile, clickOpens = true, editor?: EditorInfo): Choice[] {
   const rows: Record<OpenTarget, Choice | null> = {
     // A folder's Open shows it in Files' tree.
     files: { id: 'files', label: 'Open', icon: <FileIcon /> },
@@ -49,6 +55,8 @@ export function fileChoices(file: OpenFile, clickOpens = true): Choice[] {
     // Where a plain click unfolds the row (a patch, a tool's output), Open has no key of its own.
     return [target === 'files' && !clickOpens ? row : { ...row, end: TARGET_KEYS[target] }]
   })
+  if (editor && inEditor(file))
+    ways.splice(1, 0, { id: 'editor', label: `Open in ${editor.name}`, icon: <EditorIcon /> })
   return [...ways, { id: 'copy-path', label: 'Copy path', icon: <PathIcon /> }]
 }
 
@@ -88,23 +96,57 @@ export function useFileMenu(
   }
 
   const menu: ReactNode = shown && (
-    <ChoiceMenu
-      open={shown.open}
-      fromKeys={false}
+    <FileSheet
+      shown={shown}
       anchor={anchor}
-      point={shown.point}
-      label={shown.file.path.split('/').pop() || 'File'}
-      width={WINDOWS ? 300 : 260}
-      choices={fileChoices(shown.file, clickOpens)}
-      value=""
-      onPick={(id) => {
-        const file = shown.file
-        if (id === 'copy-path') void copyText(joinPath(file.root, file.path)).catch(() => {})
-        else go(file, id as OpenTarget)
-      }}
+      clickOpens={clickOpens}
+      onGo={go}
       onClose={() => setShown((now) => now && { ...now, open: false })}
     />
   )
 
   return { menuOn, keyedClick, open: go, menu }
+}
+
+/** The menu itself, on its own so that only an open one looks for the code editors. */
+function FileSheet({
+  shown: { file, point, open },
+  anchor,
+  clickOpens,
+  onGo,
+  onClose,
+}: {
+  shown: Shown
+  anchor: RefObject<HTMLElement | null>
+  clickOpens: boolean
+  onGo: (file: OpenFile, target: OpenTarget) => void
+  onClose: () => void
+}) {
+  const [editor] = useEditors(open)
+  const full = joinPath(file.root, file.path)
+  return (
+    <ChoiceMenu
+      open={open}
+      fromKeys={false}
+      anchor={anchor}
+      point={point}
+      label={file.path.split('/').pop() || 'File'}
+      width={WINDOWS ? 300 : 260}
+      choices={fileChoices(file, clickOpens, editor)}
+      value=""
+      onPick={(id) => {
+        if (id === 'copy-path') void copyText(full).catch(() => {})
+        else if (id === 'editor') {
+          const { root, line, col } = file
+          void openInEditor({
+            root,
+            file: full,
+            ...(line ? { line } : {}),
+            ...(col ? { col } : {}),
+          })
+        } else onGo(file, id as OpenTarget)
+      }}
+      onClose={onClose}
+    />
+  )
 }
