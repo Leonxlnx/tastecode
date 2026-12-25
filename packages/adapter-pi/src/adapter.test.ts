@@ -448,6 +448,61 @@ describe('Pi adapter', () => {
     await adapter.dispose()
   })
 
+  it('ends the turn of an older Pi that compacts and sends no agent_settled', async () => {
+    const child = new FakeChild()
+    const frames: object[] = [
+      { type: 'agent_start' },
+      { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'One' } },
+      { type: 'message_end', message: { stopReason: 'stop' } },
+      { type: 'agent_end' },
+      { type: 'compaction_start' },
+    ]
+    attachRpc(child, frames)
+    const adapter = new PiAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const ends = () => events.filter((event) => event.type === 'turn.completed').length
+    const send = async (...sent: object[]) => {
+      child.stdout.write(sent.map((event) => JSON.stringify(event)).join('\n') + '\n')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'First')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ends()).toBe(0)
+    await send({ type: 'compaction_end', willRetry: false })
+    expect(ends()).toBe(1)
+
+    // Before it starts on a prompt it can compact too: the turn goes on until its answer.
+    frames.splice(0, frames.length, { type: 'compaction_start' }, { type: 'compaction_end' })
+    await adapter.sendTurn(thread.id, 'Second')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ends()).toBe(1)
+    await send(
+      { type: 'agent_start' },
+      { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Two' } },
+      { type: 'message_end', message: { stopReason: 'stop' } },
+      { type: 'agent_end' },
+    )
+    expect(ends()).toBe(2)
+    await adapter.dispose()
+  })
+
+  it('ends a stopped turn that Pi has nothing left to do for', async () => {
+    const child = new FakeChild()
+    attachRpc(child, [])
+    const adapter = new PiAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Go')
+    await adapter.interrupt()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'interrupted' })
+    await adapter.dispose()
+  })
+
   it('waits for agent_settled during post-answer threshold compaction before accepting follow-up (S120)', async () => {
     const child = new FakeChild()
     let streaming = false

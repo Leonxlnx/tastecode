@@ -164,6 +164,8 @@ export class PiAdapter extends EventEmitter<Events> {
   #interrupting = false
   #sendsAgentSettled = false
   #compacting = false
+  /** The agent stopped, and has not started again since. */
+  #agentEnded = false
   #agentRunSeq = 0
   #instructions: string | undefined
   #instructionsPending = false
@@ -244,6 +246,7 @@ export class PiAdapter extends EventEmitter<Events> {
     this.#pendingError = undefined
     this.#interrupting = false
     this.#compacting = false
+    this.#agentEnded = false
     this.#agentRunSeq += 1
     this.#itemCounter = 0
     this.#items.clear()
@@ -275,10 +278,16 @@ export class PiAdapter extends EventEmitter<Events> {
 
   async interrupt(): Promise<void> {
     if (!this.#activeTurnId) return
+    const turnId = this.#activeTurnId
     this.#interrupting = true
-    await this.#request('abort').catch((cause) => {
+    try {
+      await this.#request('abort')
+    } catch (cause) {
       this.#failTurn(cause instanceof Error ? cause.message : String(cause))
-    })
+      return
+    }
+    // Pi waits for its agent before it answers; with none left to stop, no event ends the turn.
+    if (this.#activeTurnId === turnId) this.#finishWhenIdle(turnId)
   }
 
   respondToApproval(_approvalId: string, _decision: ApprovalDecision): void {}
@@ -520,13 +529,14 @@ export class PiAdapter extends EventEmitter<Events> {
     const turnId = this.#activeTurnId
     if (!turnId) return
     if (event.type === 'agent_start') {
+      this.#agentEnded = false
       this.#agentRunSeq += 1
       return
     }
     if (event.type === 'compaction_start' || event.type === 'auto_compaction_start') {
       // Pi 0.84 runs auto-compaction after agent_end and closes the whole run with agent_settled.
+      // Before 0.80.4 nothing follows its end, so this alone promises no agent_settled.
       this.#compacting = true
-      this.#sendsAgentSettled = true
       this.#agentRunSeq += 1
       return
     }
@@ -535,6 +545,9 @@ export class PiAdapter extends EventEmitter<Events> {
       if (event.willRetry === true) {
         this.#pendingError = undefined
         this.#agentRunSeq += 1
+      } else if (this.#agentEnded && !this.#sendsAgentSettled) {
+        // An older Pi also compacts before it starts on a prompt; that ends no turn.
+        this.#finishWhenIdle(turnId)
       }
       return
     }
@@ -582,34 +595,9 @@ export class PiAdapter extends EventEmitter<Events> {
       // `agent_end` and `agent_settled` while `isStreaming` stays true. Only
       // finish on `agent_end` when Pi reports it is no longer streaming or
       // compacting (older Pi that never emits `agent_settled`).
+      this.#agentEnded = true
       if (this.#sendsAgentSettled || this.#compacting) return
-      const seq = this.#agentRunSeq
-      void this.#requestParsed('get_state', {}, PiStateSchema)
-        .then((state) => {
-          if (
-            this.#activeTurnId !== turnId ||
-            this.#agentRunSeq !== seq ||
-            this.#compacting ||
-            this.#sendsAgentSettled
-          ) {
-            return
-          }
-          if (state.isStreaming === true || state.isCompacting === true) {
-            this.#sendsAgentSettled = true
-            return
-          }
-          this.#finishTurn()
-        })
-        .catch(() => {
-          if (
-            this.#activeTurnId === turnId &&
-            this.#agentRunSeq === seq &&
-            !this.#compacting &&
-            !this.#sendsAgentSettled
-          ) {
-            this.#finishTurn()
-          }
-        })
+      this.#finishWhenIdle(turnId)
       return
     }
     if (event.type === 'agent_settled') {
@@ -617,6 +605,26 @@ export class PiAdapter extends EventEmitter<Events> {
       this.#compacting = false
       this.#finishTurn()
     }
+  }
+
+  /** Ends the turn unless Pi says that it still works on it, or went on by the time it answers. */
+  #finishWhenIdle(turnId: string): void {
+    const seq = this.#agentRunSeq
+    const settled = () =>
+      this.#activeTurnId === turnId && this.#agentRunSeq === seq && !this.#compacting
+    void this.#requestParsed('get_state', {}, PiStateSchema)
+      .then((state) => {
+        if (!settled()) return
+        if (state.isStreaming === true) {
+          // Streaming after its agent ended: the Pi that closes the run with agent_settled.
+          if (this.#agentEnded) this.#sendsAgentSettled = true
+          return
+        }
+        if (state.isCompacting !== true) this.#finishTurn()
+      })
+      .catch(() => {
+        if (settled()) this.#finishTurn()
+      })
   }
 
   #deltaItem(type: 'message' | 'reasoning', role: 'assistant' | undefined, delta: string): void {
