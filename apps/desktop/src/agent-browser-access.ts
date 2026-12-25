@@ -547,13 +547,14 @@ export async function settledPage(
     })
   // Electron: did-start-navigation(event, url, isInPlace, isMainFrame).
   const started =
-    guest.isLoading() ||
+    guest.isLoadingMainFrame() ||
     (await wait(['did-start-navigation'], startMs, (event, url, isInPlace, isMainFrame) => {
       const info = navStartInfo(event, url, isInPlace, isMainFrame)
       return info.isMainFrame && !info.isInPlace
     }))
   if (signal?.aborted) throw new Error(ACT_CANCELLED)
-  if (started && guest.isLoading()) {
+  // The page itself: a frame in it that keeps loading ends in none of these.
+  if (started && guest.isLoadingMainFrame()) {
     const ended = await wait(['did-navigate', 'did-fail-load', 'did-stop-loading'], maxMs)
     if (signal?.aborted) throw new Error(ACT_CANCELLED)
     if (!ended) return { url: '', title: guest.getTitle() }

@@ -290,6 +290,12 @@ describe('cancelling agent acts before they execute on a slow-loading page (S094
     expect(await runAgentAct(guest, { kind: 'script', code: '1' })).toBe('page world')
   })
 
+  it('says where the page stands after a click while a frame in it keeps loading', async () => {
+    const guest = new EventGuest(agentSession)
+    guest.frameLoading = true
+    expect(await settledPage(guest, 5, 5_000)).toEqual({ url: guest.url, title: guest.title })
+  }, 2_000)
+
   it('aborts settledPage immediately when its command is cancelled', async () => {
     const guest = new EventGuest(agentSession)
     guest.loading = true
