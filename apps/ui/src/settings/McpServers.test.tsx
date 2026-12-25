@@ -68,7 +68,7 @@ describe('Settings › Connections: an agent without MCP', () => {
     shown.state = state('pi', 'Pi', { listed: false, add: false, hide: false })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
     expect(page.textContent).toContain('Pi can’t use MCP servers.')
-    expect(page.textContent).not.toContain('No MCP servers yet.')
+    expect(page.textContent).not.toContain('Nothing connected yet.')
     expect(page.textContent).not.toContain('can’t be shown here')
   })
 
@@ -140,9 +140,9 @@ describe('Settings › Connections: an agent without MCP', () => {
     expect(page.textContent).not.toContain('in the sidebar')
   })
 
-  it('keeps "No MCP servers yet." for an agent that can add them', () => {
+  it('says "Nothing connected yet." for an agent that can add them', () => {
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: true })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
-    expect(page.textContent).toContain('No MCP servers yet.')
+    expect(page.textContent).toContain('Nothing connected yet.')
   })
 })

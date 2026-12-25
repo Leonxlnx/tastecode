@@ -44,6 +44,15 @@ function start() {
   const still = () => tell({ type: 'still', still: calm.matches })
   still()
   calm.addEventListener('change', still)
+  // The breathing logos (.yl-working) go by the attribute.
+  const away = () => {
+    const now = !document.hasFocus()
+    document.documentElement.toggleAttribute('data-away', now)
+    tell({ type: 'away', away: now })
+  }
+  away()
+  addEventListener('focus', away)
+  addEventListener('blur', away)
   seen = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       const id = ids.get(entry.target as HTMLCanvasElement)

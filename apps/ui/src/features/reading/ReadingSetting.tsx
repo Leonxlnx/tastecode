@@ -1,5 +1,6 @@
 /** Settings › Appearance, last: how large a chat is read, with a few lines of one to see it on. */
 import { Heading, Segments } from '../../Settings'
+import { SettingRow } from '../../settings/parts'
 import { CodeBlock } from '../../chat/CodeBlock'
 import { READ_SIZES, setReadSize, useReadSize, type ReadSize } from './size'
 import '../../styles/chat.css'
@@ -12,18 +13,15 @@ export function ReadingSetting() {
     <>
       <Heading title="Chats" />
       <div className="yl-set__sheet">
-        <div className="yl-set__card yl-bg__card">
-          <div className="yl-bg__row">
-            <span className="yl-set__words">
-              <span className="yl-set__label">Text size</span>
-            </span>
+        <div className="yl-set__card">
+          <SettingRow label="Text size">
             <Segments<ReadSize>
               label="Text size"
               value={useReadSize()}
               onChange={setReadSize}
               options={READ_SIZES}
             />
-          </div>
+          </SettingRow>
           <div className="f-reading" aria-hidden inert>
             <div className="yl-md">
               <p>
