@@ -659,3 +659,9 @@
 .yl-backdrop-chat:is([data-kind='theme'], [data-kind='picture']) {
   opacity: 0.15;
 }
+
+/* The fade at the chat's top edge is the plain page's colour, a dark band over the background. The
+   words fade by themselves there (chat.css, .yl-thread__scroll's mask). */
+.yl-backdrop-chat ~ .yl-thread .yl-edge::after {
+  display: none;
+}
