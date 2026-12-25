@@ -875,15 +875,15 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     await act(async () =>
       tell({
         type: 'browser.command',
-        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-95-open'),
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-closed-open'),
       }),
     )
     await flush()
     await act(async () => root.render(null))
     expect(answers()).toEqual([
-      { id: 'c-95-open', ok: false, error: 'The browser tab was closed.' },
+      { id: 'c-closed-open', ok: false, error: 'The browser tab was closed.' },
     ])
-    expect(shell.cancelAgentBrowser).toHaveBeenCalledWith('c-95-open')
+    expect(shell.cancelAgentBrowser).toHaveBeenCalledWith('c-closed-open')
   })
 
   it('keeps console entries across the 4 s bar linger and clears on view or chat change (S095)', async () => {
