@@ -669,6 +669,33 @@ describe('S106: Grok wake turns after background commands', () => {
     )
   })
 
+  it('counts a follow-up that ran inside the turn of the user, or never came', async () => {
+    const { adapter, fake, events, thread } = await startGrok('full')
+    await adapter.sendTurn(thread.id, 'Start bg command')
+    fake.taskBg('task-1', 'npm test', 'run tests')
+    fake.taskBg('task-2', 'npm run lint', 'run lint')
+    fake.endPrompt()
+    await tick()
+
+    // Its message goes out before the first word of the follow-up.
+    fake.taskDone('task-1', 'npm test', 'run tests', true)
+    await adapter.sendTurn(thread.id, 'Something else')
+    fake.text('Tests are green. ', { promptId: 'task-completed-task-1' })
+    fake.turnDone('task-completed-task-1')
+    fake.turnDone('task-completed-task-1')
+    fake.taskDone('task-2', 'npm run lint', 'run lint', true)
+    fake.endPrompt()
+    await tick()
+    // The second one was promised during this turn, so it is still to come.
+    expect(adapter.hasBackgroundWork()).toBe(true)
+
+    await adapter.sendTurn(thread.id, 'And one more thing')
+    fake.endPrompt()
+    await tick()
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(events.filter((event) => event.type === 'turn.started')).toHaveLength(3)
+  })
+
   it('does not open a spurious wake turn during session/load history replay', async () => {
     const { adapter, events } = await resumeGrok('sess-replay', (rpc) => {
       rpc.onLoad = () => {

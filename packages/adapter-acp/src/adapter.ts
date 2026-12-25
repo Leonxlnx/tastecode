@@ -406,6 +406,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #lastHasBackgroundWork = false
   /** Background task/subagent completions that promised an agent-initiated wake turn. */
   #pendingWakes = 0
+  /** The promises already open when the user's running turn started. */
+  #wakesBeforeTurn = 0
   /** Prompt id advertised by `_x.ai/queue/changed` for an incoming wake turn. */
   #queuedWakePromptId: string | undefined
   /** Prompt ids already reported finished, so late frames never reopen a closed turn. */
@@ -1329,18 +1331,23 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   #onXaiTurnCompleted(data: Extract<XaiSessionUpdate, { sessionUpdate: 'turn_completed' }>): void {
     const promptId = data.prompt_id
+    const turn = this.#activeTurn
     if (promptId) {
+      // A follow-up that ran inside the user's own turn opened none of its own, where it
+      // would have been counted. Counted once: Grok can report the same prompt again.
+      const counted =
+        this.#completedPromptIds.has(promptId) ||
+        (turn?.providerInitiated === true &&
+          (turn.wakePromptId === undefined || turn.wakePromptId === promptId))
       this.#recordCompletedPrompt(promptId)
       if (this.#queuedWakePromptId === promptId) this.#queuedWakePromptId = undefined
-    }
-    const turn = this.#activeTurn
-    if (!turn?.providerInitiated) {
-      if (!turn && promptId && isWakePromptId(promptId) && this.#pendingWakes > 0) {
+      if (!counted && isWakePromptId(promptId) && this.#pendingWakes > 0) {
         this.#pendingWakes -= 1
+        this.#wakesBeforeTurn = Math.max(0, this.#wakesBeforeTurn - 1)
         this.#emitBackgroundState()
       }
-      return
     }
+    if (!turn?.providerInitiated) return
     if (turn.wakePromptId && promptId && turn.wakePromptId !== promptId) return
 
     let errorMessage: string | undefined
@@ -1374,6 +1381,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const streamer = new Streamer(turnId)
     this.#streamer = streamer
     this.#activeTurn = { threadId, turnId, ...extra }
+    this.#wakesBeforeTurn = extra?.providerInitiated ? 0 : this.#pendingWakes
     if (extra?.providerInitiated) this.#emitBackgroundState()
     this.emit('event', {
       type: 'turn.started',
@@ -1449,6 +1457,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#reportedBackgroundAgents.clear()
     this.#spawnedBackgroundAgents.clear()
     this.#pendingWakes = 0
+    this.#wakesBeforeTurn = 0
     this.#queuedWakePromptId = undefined
     this.#emitBackgroundState()
     if (lost.length > 0) this.emit('backgroundTasksLost', lost)
@@ -1724,6 +1733,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         : stopReason === 'error' || stopReason === 'refusal'
           ? 'failed'
           : 'completed'
+    // A follow-up promised before the user's message and not begun by the end of its answer
+    // was taken into that answer. One that still comes opens its turn by its own prompt id.
+    if (status === 'completed') {
+      this.#pendingWakes = Math.max(0, this.#pendingWakes - this.#wakesBeforeTurn)
+    }
+    this.#wakesBeforeTurn = 0
     this.#clearTurn(
       status === 'completed' ? 'completed' : 'failed',
       status === 'interrupted' ? 'all' : 'main',
