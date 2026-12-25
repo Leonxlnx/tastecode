@@ -38,7 +38,7 @@ vi.mock('./imports', async (real) => {
   }
 })
 
-const { ImportOffer, OFFER_KEY } = await import('./ImportOffer')
+const { answerImportOffer, ImportOffer, OFFER_KEY } = await import('./ImportOffer')
 const { offerOf, countsOf, foundNone } = await import('./imports')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -227,15 +227,10 @@ describe('the first-start offer', () => {
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
   })
 
-  it('is answered once the workspace was brought in from Settings', async () => {
-    const job = { state: 'finished', done: 1, total: 1, workspace: 't3-code' }
-    fake.imports = { ...SCANNED, job: { ...job, stopped: true } }
+  it('goes at once when an import in Settings has answered it', async () => {
     await draw()
     expect(open()).toBe(true)
-    act(() => root.unmount())
-    root = createRoot(el)
-    fake.imports = { ...SCANNED, job }
-    await draw()
+    await act(async () => answerImportOffer())
     expect(card()).toBeNull()
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
   })

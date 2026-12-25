@@ -28,6 +28,7 @@ import {
   ago,
   FIRST,
   foldChats,
+  isPutAway,
   listed,
   loadChats,
   loadView,
@@ -77,7 +78,13 @@ import { NO_FOLDER, type Project } from './places'
 import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
 import { WorkingMark } from './WorkingMark'
-import { ArchiveIcon, BellIcon, UnarchiveIcon } from './features/sidebar/icons'
+import {
+  ArchiveIcon,
+  BellIcon,
+  SnoozeIcon,
+  UnarchiveIcon,
+  WakeIcon,
+} from './features/sidebar/icons'
 import { setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
@@ -89,12 +96,15 @@ import {
 } from './features/sidebar/order'
 import { restOff, restOn } from './features/sidebar/rest'
 import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
+import { backLong, backShort, snoozeTimes } from './features/sidebar/snooze'
 import {
   archiveChat,
   pinChat,
   placed,
   renamePlace,
+  sayNotice,
   shelved,
+  snoozeChat,
   usePlaces,
   useWishes,
 } from './features/sidebar/store'
@@ -228,6 +238,7 @@ export function ChatList({
   const [renamingProject, setRenamingProject] = useState<string | null>(null)
   // Archived opens on demand, as the classic client's did.
   const [archivedOpen, setArchivedOpen] = useState(false)
+  const [snoozedOpen, setSnoozedOpen] = useState(false)
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null)
   const [menuKeys, setMenuKeys] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -261,6 +272,7 @@ export function ChatList({
   const {
     pinned: pins,
     sections,
+    snoozed,
     archived,
   } = organize(
     chats,
@@ -323,6 +335,8 @@ export function ChatList({
   const pin = (id: string, at?: number, place?: Snapshot) => {
     moving(place)
     if (!pinned.includes(id) && keptThere(id)) pinChat(id, true)
+    // In sight for good now, so no longer snoozed.
+    if (chats.find((chat) => chat.id === id)?.snoozed !== undefined) snoozeChat(id, null)
     setChats(({ chats, pinned }) => {
       const rest = pinned.filter((one) => one !== id)
       const index = at === undefined ? rest.length : Math.min(at, rest.length)
@@ -338,7 +352,7 @@ export function ChatList({
 
   /** The chats of a chat's project as the Projects view lists them (none in other views). */
   const projectChatsOf = (chat: Chat) => {
-    if (view.organize !== 'project' || chat.archived || pinned.includes(chat.id)) return null
+    if (view.organize !== 'project' || isPutAway(chat) || pinned.includes(chat.id)) return null
     const section = sections.find(
       (one) => one.kind === 'project' && one.project.id === chat.project,
     )
@@ -361,6 +375,28 @@ export function ChatList({
     return true
   }
 
+  /** Archives a chat, or snoozes it `until` then, and offers to take that back. */
+  const putAway = (id: string, until?: number) => {
+    moving()
+    if (hold?.id === id) setHold(null)
+    if (until === undefined) archiveChat(id, true)
+    else snoozeChat(id, until)
+    sayNotice(
+      until === undefined ? 'Chat archived' : `Snoozed until ${backLong(until, Date.now())}`,
+      (byKeys) => {
+        moving()
+        if (byKeys) refocus.current = id
+        if (until === undefined) archiveChat(id, false, true)
+        else snoozeChat(id, null, true)
+      },
+    )
+  }
+
+  const snooze = (id: string, time: string) => {
+    const until = snoozeTimes(Date.now()).find((one) => one.id === time)?.at
+    if (until !== undefined) putAway(id, until)
+  }
+
   // The desktop menu's Pin or Unpin Chat and Archive Chat: the chat that's up (desktopMenu.ts).
   // Archive does what the row's Archive does, and only where the row's menu offers it.
   useEffect(() =>
@@ -371,10 +407,7 @@ export function ChatList({
         else pin(selected)
       } else if (command === 'archiveSession') {
         const here = chats.find((chat) => chat.id === selected)
-        if (!archivable(here, pinned.includes(selected))) return
-        moving()
-        if (hold?.id === selected) setHold(null)
-        archiveChat(selected, true)
+        if (archivable(here, pinned.includes(selected))) putAway(selected)
       }
     }),
   )
@@ -527,8 +560,11 @@ export function ChatList({
             ]
           : []),
         ...(menuReady ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }] : []),
-        // Archive: where the server keeps it, and not a chat that's pinned, in a turn or
-        // waiting for you (`archivable`).
+        // Archive (and Snooze, in the tray below): where the server keeps it, and not a chat
+        // that's pinned, in a turn or waiting for you (`archivable`).
+        ...(menuOf.snoozed !== undefined
+          ? [{ id: 'wake', label: 'Wake now', icon: <WakeIcon /> }]
+          : []),
         ...(menuOf.archived === undefined
           ? []
           : menuOf.archived
@@ -555,10 +591,13 @@ export function ChatList({
       setStatus(menuOf.id, marks === 'read' ? 'idle' : 'ready')
     } else if (choice === 'mute') {
       setMuted(menuOf.id, !menuMuted)
-    } else if (choice === 'archive') {
+    } else if (choice === 'wake') {
       moving()
-      if (hold?.id === menuOf.id) setHold(null)
-      archiveChat(menuOf.id, !menuOf.archived)
+      snoozeChat(menuOf.id, null)
+    } else if (choice === 'archive') {
+      if (!menuOf.archived) return putAway(menuOf.id)
+      moving()
+      archiveChat(menuOf.id, false)
     } else if (choice === 'markdown') {
       const { id, title, project } = menuOf
       void wholeChat(id)
@@ -1188,7 +1227,7 @@ export function ChatList({
           aria-current={current ? 'page' : undefined}
           tabIndex={isRenaming ? -1 : undefined}
           aria-keyshortcuts={
-            isPinned || (view.organize === 'project' && !chat.archived)
+            isPinned || (view.organize === 'project' && !isPutAway(chat))
               ? 'Alt+ArrowUp Alt+ArrowDown F2'
               : 'F2'
           }
@@ -1216,7 +1255,16 @@ export function ChatList({
           </span>
           <span className="yl-crow__end">
             <span className="yl-crow__room" aria-hidden />
-            <span className="yl-crow__meta">{meta}</span>
+            <span className="yl-crow__meta">
+              {chat.snoozed === undefined ? (
+                meta
+              ) : (
+                <>
+                  <span className="yl-sr">Snoozed until {backLong(chat.snoozed, now)}</span>
+                  <span aria-hidden>{backShort(chat.snoozed, now)}</span>
+                </>
+              )}
+            </span>
           </span>
         </button>
         {isRenaming && (
@@ -1327,6 +1375,7 @@ export function ChatList({
 
   const pinsRoom = drag && drag.from === null && drag.over !== null ? STEP : 0
   const archivedShown = archivedOpen || archived.some((chat) => chat.id === selected)
+  const snoozedShown = snoozedOpen || snoozed.some((chat) => chat.id === selected)
 
   return (
     <nav ref={scroller} className="yl-chats" aria-label="Chats">
@@ -1564,6 +1613,33 @@ export function ChatList({
           })}
         </section>
 
+        {/* Snoozed, before Archived and like it: each row says when it comes back. */}
+        {snoozed.length > 0 && (
+          <section className="yl-chats__section" aria-label="Snoozed">
+            <div className="yl-chats__group yl-chats__group--label">
+              <button
+                className="yl-cgroup"
+                data-flip="snoozed"
+                aria-expanded={snoozedShown}
+                onClick={() => setSnoozedOpen(!snoozedShown)}
+              >
+                <span className="yl-cgroup__icon">
+                  <ChevronIcon className="yl-cgroup__chevron" />
+                </span>
+                <span className="yl-cgroup__name">Snoozed</span>
+                <Count n={snoozed.length} />
+              </button>
+              <div className="yl-acc" data-open={snoozedShown || undefined} inert={!snoozedShown}>
+                <div className="yl-acc__inner">
+                  <FoldedRows open={snoozedShown}>
+                    {() => rowsOf('snoozed', snoozed, FIRST.group)}
+                  </FoldedRows>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Archived, at the end: a group like Activity's, folded until you open it (the
             chat you're on is never folded away). */}
         {archived.length > 0 && (
@@ -1632,6 +1708,17 @@ export function ChatList({
         actions={
           menuOf?.real
             ? [
+                ...(archivable(menuOf, pinned.includes(menuOf.id))
+                  ? [
+                      {
+                        id: 'snooze',
+                        label: 'Snooze',
+                        icon: <SnoozeIcon />,
+                        options: snoozeTimes(now),
+                        onChange: (time: string) => snooze(menuOf.id, time),
+                      },
+                    ]
+                  : []),
                 {
                   id: 'delete',
                   label: 'Delete chat…',

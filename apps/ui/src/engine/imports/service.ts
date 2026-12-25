@@ -6,7 +6,7 @@
  *
  * A first scan of a large history outlasts one request, so while any source still says
  * `scanning` the list is asked again by itself, one ask at a time, until none does; a source
- * that says `failed` is asked for again too, every RETRY_FAILED_MS, until it lists, and so is a
+ * that says `failed` is asked for again too, after RETRY_FAILED_MS and then ever later, until it lists, and so is a
  * list that could not be read at all (`failed` is said meanwhile, not `scanning`). When an
  * import finishes the list is read again, so what came in is marked as here.
  */
@@ -29,6 +29,8 @@ type ServerJob = NonNullable<Scan['job']>
 export const RESCAN_MS = 1500
 /** How long to wait before asking again while a source's listing failed: the server retries it. */
 export const RETRY_FAILED_MS = 10_000
+/** The longest that wait grows to while it keeps failing: each ask reads every source again. */
+export const RETRY_FAILED_MAX_MS = 5 * 60_000
 
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -88,6 +90,8 @@ export function createImportsService(deps: {
   let asking = false
   let again = false
   let waiting = false
+  /** How long the next ask after a failure waits. */
+  let retry = RETRY_FAILED_MS
 
   const scanning = () => scan?.sources.some((source) => source.state === 'scanning') ?? false
   const failing = () => scan?.sources.some((source) => source.state === 'failed') ?? false
@@ -160,8 +164,12 @@ export function createImportsService(deps: {
     if (waiting) return
     // A source that failed to list is asked for again too, more slowly: left alone, a count
     // that leaves a tool out would stand until the list happened to be read again.
-    const wait =
-      !readFailed && scanning() ? RESCAN_MS : readFailed || failing() ? RETRY_FAILED_MS : undefined
+    let wait: number | undefined
+    if (!readFailed && scanning()) wait = RESCAN_MS
+    else if (readFailed || failing()) {
+      wait = retry
+      retry = Math.min(retry * 2, RETRY_FAILED_MAX_MS)
+    } else retry = RETRY_FAILED_MS
     if (wait === undefined) return
     waiting = true
     later(() => {
@@ -199,6 +207,7 @@ export function createImportsService(deps: {
           failed = undefined
           startFailed = false
           readFailed = false
+          retry = RETRY_FAILED_MS
           say()
           read()
           return

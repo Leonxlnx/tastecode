@@ -637,6 +637,46 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     expect(existsSync(path.join(backups, group.id))).toBe(true)
   })
 
+  it('puts back what the Keep before could not, and never deletes the only copy of it', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const lines = (first: string, last: string) =>
+      [first, ...Array.from({ length: 20 }, (_, at) => `line ${at}`), last, ''].join('\n')
+    mkdirSync(path.join(repo, 'sub'))
+    const file = path.join(repo, 'sub', 'long.txt')
+    writeFileSync(file, lines('top', 'end'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'long')
+    const fake = chats(repo, trees)
+    let breaks = true
+    const flaky: GitCommand = async (cwd, args, options) => {
+      if (!breaks || !isRealApply(args) || !isFolder(cwd, repo))
+        return runGitCommand(cwd, args, options)
+      // The apply took the file away and stopped, and its folder cannot be written.
+      rmSync(path.join(repo, 'sub'), { recursive: true })
+      writeFileSync(path.join(repo, 'sub'), 'in the way')
+      return { code: 1, stdout: '', stderr: 'error: unable to write' }
+    }
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, git: flaky },
+      { backups },
+    )
+    const group = await startGroup(groups, fake, repo, 2)
+    const chosen = group.runs[0]!
+    writeFileSync(path.join(chosen.checkout!, 'sub', 'long.txt'), lines('run', 'end'))
+    // Not committed: this edit exists nowhere but in the file.
+    writeFileSync(file, lines('top', 'mine'))
+
+    await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(/could not be put back/)
+    breaks = false
+    // Still in the way: refused, and the copy stays.
+    await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(/could not be put back/)
+    rmSync(path.join(repo, 'sub'))
+    await groups.keep(group.id, chosen.threadId!)
+    expect(readFileSync(file, 'utf8')).toBe(lines('run', 'mine'))
+    expect(existsSync(path.join(backups, group.id))).toBe(false)
+  })
+
   it('never overwrites an edit saved while the apply ran', async () => {
     const { repo, trees, database, backups } = fixture()
     const fake = chats(repo, trees)
