@@ -242,9 +242,9 @@ describe('checkout pull-request contracts', () => {
     expect(params.parse(some)).toEqual(some)
     const part = { ...some, without: [{ path: 'src/one.ts', hunks: ['h1'] }] }
     expect(params.parse(part)).toEqual(part)
-    expect(params.safeParse({ ...some, without: [{ path: 'src/one.ts', hunks: [] }] }).success).toBe(
-      false,
-    )
+    expect(
+      params.safeParse({ ...some, without: [{ path: 'src/one.ts', hunks: [] }] }).success,
+    ).toBe(false)
     expect(params.safeParse({ ...some, files: [] }).success).toBe(false)
     expect(params.safeParse({ ...some, files: [''] }).success).toBe(false)
     expect(params.safeParse({ ...some, files: undefined }).success).toBe(false)
