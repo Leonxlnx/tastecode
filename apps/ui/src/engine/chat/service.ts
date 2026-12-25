@@ -2280,7 +2280,14 @@ export function createChatService(deps: {
       // Stopped while it was being made, or waited: at rest, and its turn stopped as it starts.
       else if (stopping(lives, threadId, true)) tellList()
       started = threadId
-      // An account move requested right before this message was refused: never send on the old account.
+      // Pending setup choices made while the chat's log loaded apply before any send, also when
+      // it could not be read.
+      if (chat.later.length > 0) {
+        if (chat.loading && chat.reading) await chat.reading.catch(() => undefined)
+        if (!chat.loading) applyDeferredSetup(chat)
+      }
+      // An account move requested right before this message was refused, maybe only now that the log
+      // is read: never send on the old account.
       if (waitAccount?.failed !== undefined) {
         owed = false
         chat.onTheWay--
@@ -2290,12 +2297,6 @@ export function createChatService(deps: {
         if (number >= chat.stopTo && stopping(lives, threadId, false)) tellList()
         if (chat.removed) return
         return returnDraft(chat, id, parts, notSent(why(waitAccount.failed)), false)
-      }
-      // Pending setup choices made while the chat's log loaded apply before any send, also when
-      // it could not be read.
-      if (chat.later.length > 0) {
-        if (chat.loading && chat.reading) await chat.reading.catch(() => undefined)
-        if (!chat.loading) applyDeferredSetup(chat)
       }
       const modeChange = chat.modeChange ?? waitMode
       await chat.approvalChain
