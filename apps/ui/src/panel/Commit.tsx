@@ -100,7 +100,7 @@ export const COMMIT_WORDS = {
   into: 'into',
   title: 'Title',
   body: 'What it changes and why',
-  asDraft: 'Draft',
+  asDraft: 'As a draft',
   cancel: 'Cancel',
   create: 'Create',
   opened: (number: number) => `Opened pull request #${number}`,

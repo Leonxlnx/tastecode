@@ -396,6 +396,11 @@
   padding-left: 30px;
 }
 
+/* The boxes stand under the first words of the head, in the files' rows and the scope's. */
+:is(.yl-chg, .yl-chgs__scope) > .f-pick {
+  padding-left: 6px;
+}
+
 /* Words in place of lines start under the file's name. */
 .yl-chg:has(> .f-pick) .yl-diff__quiet {
   margin-left: 55px;

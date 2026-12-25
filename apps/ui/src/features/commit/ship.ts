@@ -56,7 +56,7 @@ export const SHIP_WORDS = {
   newBranch: 'New branch',
   branchHint: (base: string) => `Goes on a new branch, so ${base} stays as it is.`,
   message: 'Commit message and pull request',
-  asDraft: 'Draft',
+  asDraft: 'As a draft',
   cancel: 'Cancel',
   steps: {
     branch: 'Start branch',
