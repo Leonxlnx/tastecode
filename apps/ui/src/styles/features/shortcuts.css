@@ -31,7 +31,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 26px;
+  height: 26px;
 }
 
 .yl-keys__say {
@@ -59,10 +59,6 @@
 .yl-set__caps:has(> .yl-keys__asking) {
   flex: 0 1 auto;
   min-width: 0;
-}
-
-.yl-keys__asking {
-  padding: 3px 0;
 }
 
 .yl-set__keyrow:has(.yl-keys__asking) > :first-child {

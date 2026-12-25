@@ -169,7 +169,10 @@ export function ShortcutsPage({
                 <div key={label} className="yl-set__keyrow">
                   <span>
                     {label}
-                    {note && <span className="yl-keys__note"> {note}</span>}
+                    {/* Gives its room to what the row says while it asks: the rows below stay put. */}
+                    {note && (id === undefined || asking !== id) && (
+                      <span className="yl-keys__note"> {note}</span>
+                    )}
                   </span>
                   <span className="yl-set__caps">
                     {id === undefined ? (

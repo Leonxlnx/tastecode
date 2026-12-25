@@ -186,6 +186,9 @@ describe('Settings › Keyboard shortcuts', () => {
     expect(ui.queryByRole('button', { name: 'Reset all' })).toBeNull()
     fireEvent.click(key(SIDEBAR))
     expect(document.activeElement?.textContent).toBe('Press keys')
+    // What it says needs the room: a second line would push the rows below down.
+    const row = document.activeElement!.closest('.yl-set__keyrow')!
+    expect(row.firstElementChild!.textContent).toBe(SIDEBAR)
     send(press('Control', 'ControlLeft'))
     send(press('l', 'KeyL'))
     // The keys were a choice: nothing in the window acted on them.
