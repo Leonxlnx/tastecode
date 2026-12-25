@@ -10,6 +10,7 @@
  *
  * Desktop app only: the shell keeps both (apps/desktop browser-profile.ts).
  */
+import { Fold, FoldEach } from '../Fold'
 import { useEffect, useState } from 'react'
 import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
@@ -167,12 +168,12 @@ export function BrowserSettings() {
           ) : extensions.length === 0 ? (
             <p className="yl-set__loading">None yet.</p>
           ) : (
-            extensions.map((extension) => (
-              <ExtensionRow key={extension.folder} extension={extension} onAnswer={take} />
-            ))
+            <FoldEach items={extensions} keyOf={(extension) => extension.folder}>
+              {(extension) => <ExtensionRow extension={extension} onAnswer={take} />}
+            </FoldEach>
           )}
         </div>
-        {error && <p className="yl-set__note">{error}</p>}
+        <Fold>{error && <p className="yl-set__note">{error}</p>}</Fold>
         <button
           className="yl-set__add"
           aria-busy={busy || undefined}
@@ -198,30 +199,32 @@ export function BrowserSettings() {
               No site has asked for the camera, microphone or notifications.
             </p>
           ) : (
-            sites.map((entry) => (
-              <div key={entry.site} className="yl-set__line">
-                <span className="yl-set__row yl-set__row--two">
-                  <span className="yl-set__icon">
-                    <GlobeIcon />
+            <FoldEach items={sites} keyOf={(entry) => entry.site}>
+              {(entry) => (
+                <div className="yl-set__line">
+                  <span className="yl-set__row yl-set__row--two">
+                    <span className="yl-set__icon">
+                      <GlobeIcon />
+                    </span>
+                    <span className="yl-set__words">
+                      <span className="yl-set__name">{entry.site.replace(/^https:\/\//, '')}</span>
+                      <span className="yl-set__about">{siteWords(entry)}</span>
+                    </span>
                   </span>
-                  <span className="yl-set__words">
-                    <span className="yl-set__name">{entry.site.replace(/^https:\/\//, '')}</span>
-                    <span className="yl-set__about">{siteWords(entry)}</span>
-                  </span>
-                </span>
-                <button
-                  className="yl-set__btn"
-                  onClick={() =>
-                    void shell
-                      .forgetBrowserSite?.(entry.site)
-                      .then(setSites)
-                      .catch(() => {})
-                  }
-                >
-                  Forget
-                </button>
-              </div>
-            ))
+                  <button
+                    className="yl-set__btn"
+                    onClick={() =>
+                      void shell
+                        .forgetBrowserSite?.(entry.site)
+                        .then(setSites)
+                        .catch(() => {})
+                    }
+                  >
+                    Forget
+                  </button>
+                </div>
+              )}
+            </FoldEach>
           )}
         </div>
       </div>

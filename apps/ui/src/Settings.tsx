@@ -1,3 +1,4 @@
+import { Fold } from './Fold'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, AgentAccount, AgentLimit, GitHubStatus } from '@yolren/contracts'
@@ -112,6 +113,8 @@ const MAC = navigator.userAgent.includes('Mac')
 /** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
 
 const SignInScreen = lazy(() => import('./settings/SignInScreen'))
+/** The terminal's place while it loads, as high as it will be (its 12 lines). */
+const SCREEN_ROOM = <div className="f-agentset-signin" style={{ minHeight: 242 }} />
 
 /** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
     point of the line; the name gives way instead), so it is said short, as the sidebar's
@@ -269,27 +272,33 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         )}
       </div>
 
-      {resetAsk && account.resetInAgent && !account.resetTerminal && (
-        <div className="f-agentset-signin">
-          <p className="yl-set__note f-agentset-signin__step">{resetAsk}</p>
-        </div>
-      )}
-      {account.signingIn && account.signInTerminal && (
-        <Suspense fallback={null}>
-          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
-        </Suspense>
-      )}
-      {!account.signingIn && account.resetTerminal && (
-        <Suspense fallback={null}>
-          <SignInScreen
-            agent={agent.id}
-            account={account.id}
-            terminal={account.resetTerminal}
-            label={`${possessive(agent.name)} limit reset`}
-            note={RESET_IN_AGENT_WORDS.terminal(possessive(agent.name), PRODUCT_NAME)}
-          />
-        </Suspense>
-      )}
+      <Fold>
+        {resetAsk && account.resetInAgent && !account.resetTerminal && (
+          <div className="f-agentset-signin">
+            <p className="yl-set__note f-agentset-signin__step">{resetAsk}</p>
+          </div>
+        )}
+      </Fold>
+      <Fold>
+        {account.signingIn && account.signInTerminal && (
+          <Suspense fallback={SCREEN_ROOM}>
+            <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+          </Suspense>
+        )}
+      </Fold>
+      <Fold>
+        {!account.signingIn && account.resetTerminal && (
+          <Suspense fallback={SCREEN_ROOM}>
+            <SignInScreen
+              agent={agent.id}
+              account={account.id}
+              terminal={account.resetTerminal}
+              label={`${possessive(agent.name)} limit reset`}
+              note={RESET_IN_AGENT_WORDS.terminal(possessive(agent.name), PRODUCT_NAME)}
+            />
+          </Suspense>
+        )}
+      </Fold>
 
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -327,7 +336,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             {account.problem && isRawProblem(account.problem) && (
               <p className="yl-set__note">{account.problem}</p>
             )}
-            {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
+            <Fold>
+              {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
+            </Fold>
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
@@ -364,7 +375,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 )}
               </>
             ) : removing ? (
-              <div className="yl-set__ask">
+              <div className="yl-set__ask yl-arrive" key="asks">
                 {/* TasteCode's: the server keeps the account's folder and its sign-in unless
                     asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
                 <span>
@@ -383,7 +394,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 </button>
               </div>
             ) : (
-              <div className="yl-set__ask">
+              <div className="yl-set__ask yl-arrive" key="acts">
                 {canRename && (
                   <button className="yl-set__btn" onClick={startRename}>
                     Rename
@@ -432,7 +443,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           )
         ) : (
           <>
-            {agent.problem && <p className="yl-set__note">{agent.problem}</p>}
+            <Fold>{agent.problem && <p className="yl-set__note">{agent.problem}</p>}</Fold>
             {agent.accounts.map((account) => (
               <AccountRow key={account.id} agent={agent} account={account} now={now} />
             ))}
@@ -448,17 +459,19 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           Add account
         </button>
       )}
-      {agent.addProblem && (
-        <p
-          className="yl-set__note yl-set__note--error"
-          role="alert"
-          title={isRawProblem(agent.addProblem) ? agent.addProblem : undefined}
-        >
-          {isRawProblem(agent.addProblem)
-            ? 'The account could not be added. Try again.'
-            : agent.addProblem}
-        </p>
-      )}
+      <Fold>
+        {agent.addProblem && (
+          <p
+            className="yl-set__note yl-set__note--error"
+            role="alert"
+            title={isRawProblem(agent.addProblem) ? agent.addProblem : undefined}
+          >
+            {isRawProblem(agent.addProblem)
+              ? 'The account could not be added. Try again.'
+              : agent.addProblem}
+          </p>
+        )}
+      </Fold>
     </div>
   )
 }
@@ -1037,7 +1050,9 @@ function GitHub() {
           />
         )}
       </div>
-      {error && <p className="yl-set__hint yl-set__hint--after yl-set__hint--high">{error}</p>}
+      <Fold>
+        {error && <p className="yl-set__hint yl-set__hint--after yl-set__hint--high">{error}</p>}
+      </Fold>
       {status && status.accounts.length > 0 && (
         <p className="yl-set__hint yl-set__hint--after">
           The sign-in is gh’s, shared with your terminal. To sign out, run{' '}

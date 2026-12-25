@@ -10,6 +10,7 @@
  * turn one of the agent's own off here or back on, remove. Answered by the engine's `mcp`
  * service (engine/mcp/service.ts), as the classic client's Settings › MCP servers did.
  */
+import { Fold, FoldEach } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
@@ -180,18 +181,24 @@ function ServerRow({
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
-            {server.error && <p className="yl-set__note yl-set__note--error">{server.error}</p>}
-            {signIn?.state === 'failed' && (
-              <p className="yl-set__note yl-set__note--error">
-                The sign-in didn’t finish{signIn.error ? `: ${signIn.error}` : '.'}
-              </p>
-            )}
-            {signIn?.state === 'done' && <p className="yl-set__note">Signed in.</p>}
-            {waiting && (
-              <p className="yl-set__note">
-                Its page opened in your browser. Sign in there, then come back.
-              </p>
-            )}
+            <Fold>
+              {server.error && <p className="yl-set__note yl-set__note--error">{server.error}</p>}
+            </Fold>
+            <Fold>
+              {signIn?.state === 'failed' && (
+                <p className="yl-set__note yl-set__note--error">
+                  The sign-in didn’t finish{signIn.error ? `: ${signIn.error}` : '.'}
+                </p>
+              )}
+            </Fold>
+            <Fold>{signIn?.state === 'done' && <p className="yl-set__note">Signed in.</p>}</Fold>
+            <Fold>
+              {waiting && (
+                <p className="yl-set__note">
+                  Its page opened in your browser. Sign in there, then come back.
+                </p>
+              )}
+            </Fold>
             {server.signInElsewhere && (
               <p className="yl-set__note">
                 It needs you to sign in, in {agentName} itself: {PRODUCT_NAME} can’t start this one.
@@ -230,10 +237,10 @@ function ServerRow({
                   .join(' · ')}
               </p>
             )}
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
-            {said && <p className="yl-set__note">{said}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
+            <Fold>{said && <p className="yl-set__note">{said}</p>}</Fold>
             {removing ? (
-              <div className="yl-set__ask">
+              <div className="yl-set__ask yl-arrive" key="asks">
                 <span>
                   {ours
                     ? `Remove ${server.name} from this project?`
@@ -262,7 +269,7 @@ function ServerRow({
                 </button>
               </div>
             ) : again && !waiting ? (
-              <div className="yl-set__ask">
+              <div className="yl-set__ask yl-arrive" key="again">
                 <span>
                   Sign in to {server.name} again? The sign-in it has now may end, also if you
                   cancel.
@@ -286,7 +293,7 @@ function ServerRow({
               </div>
             ) : (
               Object.keys(server.can).length > 0 && (
-                <div className="yl-set__ask">
+                <div className="yl-set__ask yl-arrive" key="acts">
                   {server.can.signIn && server.auth !== 'needed' && !waiting && (
                     <button
                       className="yl-set__btn"
@@ -431,7 +438,7 @@ function AddServer({
                 Add
               </button>
             </div>
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
           </form>
         </div>
       </div>
@@ -512,7 +519,7 @@ function TurnOffByName({
                 Turn off
               </button>
             </div>
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
           </form>
         </div>
       </div>
@@ -597,22 +604,25 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
               </p>
             )
           ) : (
-            servers.map((server) => (
-              <ServerRow
-                key={`${state.agent}:${server.id}`}
-                server={server}
-                state={current!}
-                agentName={agentName}
-                onDone={setMade}
-              />
-            ))
+            <FoldEach key={state.agent} items={servers} keyOf={(server) => server.id}>
+              {(server) => (
+                <ServerRow
+                  server={server}
+                  state={current!}
+                  agentName={agentName}
+                  onDone={setMade}
+                />
+              )}
+            </FoldEach>
           )}
         </div>
-        {made && (
-          <div className="yl-set__made" key={made}>
-            <span>{made}</span>
-          </div>
-        )}
+        <Fold>
+          {made && (
+            <div className="yl-set__made" key={made}>
+              <span>{made}</span>
+            </div>
+          )}
+        </Fold>
         {current?.known && current.can.add && (
           <AddServer
             key={`add:${state.agent}`}
