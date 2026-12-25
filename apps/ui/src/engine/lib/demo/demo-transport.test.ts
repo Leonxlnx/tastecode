@@ -1,5 +1,6 @@
 import type { DataOf, DomainEvent } from '@harness/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DemoServer } from './demo-server.js'
 import { DemoTransport } from './demo-transport.js'
 
 const TIMING = { stepMs: 10, wordMs: 5, thinkingWordMs: 2, toolMs: 20 }
@@ -184,6 +185,12 @@ describe('DemoTransport', () => {
       expect(history.events.at(-1)?.event.type).toBe('turn.completed')
     }
     await call(transport.request('usage.history', { range: '30d' }))
+    const totals = await call(transport.request('profile.stats', {}))
+    expect(totals.days.length).toBeGreaterThan(0)
+    const { chats } = await call(transport.request('chatImport.scan', {}))
+    expect(chats.length).toBeGreaterThan(0)
+    const { schedules } = await call(transport.request('schedules.list', {}))
+    expect(schedules.length).toBeGreaterThan(0)
     await call(transport.request('backgroundModel.settings', {}))
     await call(transport.request('accounts.list', {}))
     // A method the sandbox does not model answers when its reply is empty.
@@ -192,10 +199,70 @@ describe('DemoTransport', () => {
     ).resolves.toEqual({})
   })
 
+  // It said so only for chats it streams itself, so the window ended the arranged ones: a chat
+  // that asked read "Not allowed", and Waiting had no Allow and Deny.
+  it('says a chat that asks or works is running, until it is answered', async () => {
+    const server = new DemoServer({ chats: 'busy', platform: 'linux', push: () => {} })
+    const running = async (threadId: string) =>
+      (await server.handle('thread.history', { threadId }))?.running
+    expect(await running('demo-sidebar-audit')).toBe(true)
+    expect(await running('demo-transcript-jump')).toBe(true)
+    await server.handle('thread.respondToApproval', {
+      threadId: 'demo-sidebar-audit',
+      approvalId: 'demo-busy-approval',
+      decision: 'deny',
+    })
+    expect(await running('demo-sidebar-audit')).toBe(false)
+    server.dispose()
+  })
+
   it('fails requests still waiting when it closes, like the socket transport', async () => {
     const pending = transport.request('providers.list', {})
     transport.close()
     await expect(pending).rejects.toThrow('closed')
     await expect(transport.request('providers.list', {})).rejects.toThrow('closed')
+  })
+})
+
+describe('the scenes', () => {
+  const play = async (text: string) => {
+    const threadId = await newChat()
+    await call(transport.request('thread.sendTurn', { threadId, text }))
+    return threadId
+  }
+
+  it('waits for the answer to its ask, then goes on', async () => {
+    const threadId = await play('approve: go')
+    await vi.advanceTimersByTimeAsync(5_000)
+    const asked = events.find((entry) => entry.event.type === 'approval.requested')?.event
+    expect(asked).toBeDefined()
+    expect(completedTurn(threadId)).toEqual([])
+    const approvalId = asked!.type === 'approval.requested' ? asked!.request.id : ''
+    await call(
+      transport.request('thread.respondToApproval', {
+        threadId,
+        approvalId,
+        decision: 'approve',
+      }),
+    )
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(completedTurn(threadId).map((turn) => turn.status)).toEqual(['completed'])
+  })
+
+  it('ends a failing turn as failed', async () => {
+    const threadId = await play('fail: go')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(completedTurn(threadId).map((turn) => turn.status)).toEqual(['failed'])
+  })
+
+  it('hands over all of a text that comes in bursts', async () => {
+    const threadId = await play('bursts: go')
+    await vi.advanceTimersByTimeAsync(120_000)
+    const said = events
+      .filter((entry) => entry.threadId === threadId && entry.event.type === 'item.delta')
+      .map((entry) => (entry.event.type === 'item.delta' ? entry.event.textDelta : ''))
+      .join('')
+    expect(said).toContain('I will start with the storage layer and its tests.')
+    expect(completedTurn(threadId)).toHaveLength(1)
   })
 })

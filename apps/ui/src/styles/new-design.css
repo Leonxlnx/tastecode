@@ -9,7 +9,7 @@
   --nd-card-shadow: 0 1px 2px rgb(0 0 0 / 3%), 0 6px 20px -10px rgb(0 0 0 / 8%);
   --nd-surface: #ffffff;
   --nd-text: #1f1f22;
-  --nd-text-2: #6b6b70;
+  --nd-text-2: #606065;
   --nd-accent: #e04f0e;
   --nd-line: #f0f0f0;
   --nd-line-highlight: #ffffff;
@@ -33,7 +33,7 @@
   --nd-card-shadow: none;
   --nd-surface: #101011;
   --nd-text: #ededee;
-  --nd-text-2: #a1a1a6;
+  --nd-text-2: #a2a2a6;
   --nd-accent: #ff6230;
   --nd-line: #262626;
   --nd-line-highlight: transparent;
@@ -201,7 +201,7 @@
 }
 
 .nd-frame__c {
-  transition: transform 520ms var(--nd-spring-soft);
+  transition: transform 520ms var(--nd-glide);
 }
 
 .nd-hicon__glass,
@@ -210,11 +210,11 @@
 }
 
 .nd-hicon__glass {
-  transition: transform 520ms var(--nd-spring-soft);
+  transition: transform 520ms var(--nd-glide);
 }
 
 .nd-top__icon:hover .nd-frame__c {
-  transition: transform 440ms var(--nd-spring);
+  transition: transform 440ms var(--nd-glide);
 }
 
 .nd-top__icon:hover .nd-frame__c--tl {
@@ -238,7 +238,7 @@
 
 .nd-top__icon:hover .nd-hicon__glass {
   transform: translate(-0.4px, -0.4px) scale(0.94);
-  transition: transform 420ms var(--nd-spring);
+  transition: transform 420ms var(--nd-glide);
 }
 
 .nd-top__icon:hover .nd-lens {
@@ -249,11 +249,8 @@
   0% {
     rotate: 0deg;
   }
-  35% {
-    rotate: -12deg;
-  }
-  70% {
-    rotate: 5deg;
+  45% {
+    rotate: -10deg;
   }
   100% {
     rotate: 0deg;
@@ -373,7 +370,7 @@
   scale: 1 1;
   transition:
     translate 320ms var(--nd-glide) 50ms,
-    scale 520ms var(--nd-spring) 70ms,
+    scale 320ms var(--nd-glide) 50ms,
     opacity 140ms ease-out 50ms;
 }
 
@@ -400,35 +397,30 @@
 
 .nd-icon--new-chat .nd-icon__front {
   transform-origin: 25% 90%;
-  transition: transform 640ms var(--nd-spring-soft);
+  transition: transform 640ms var(--nd-glide);
 }
 
 .nd-icon--new-chat .nd-icon__cut {
   transform-origin: 50% 43.75%;
-  transition: transform 680ms var(--nd-spring-soft);
+  transition: transform 680ms var(--nd-glide);
 }
 
 .nd-nav__item:hover .nd-icon--new-chat .nd-icon__back {
   opacity: 1;
   transform: translate(1.5px, -1.5px) rotate(10deg) scale(1);
   transition:
-    transform 460ms var(--nd-spring) 40ms,
+    transform 460ms var(--nd-glide) 40ms,
     opacity 120ms ease 40ms;
 }
 
 .nd-nav__item:hover .nd-icon--new-chat .nd-icon__front {
   transform: translate(-0.5px, 0.5px) rotate(-8deg);
-  transition: transform 460ms var(--nd-spring);
+  transition: transform 460ms var(--nd-glide);
 }
 
 .nd-nav__item:hover .nd-icon--new-chat .nd-icon__cut {
   transform: rotate(90deg);
   transition: transform 420ms var(--nd-glide);
-}
-
-.nd-nav__item:active .nd-icon--new-chat .nd-icon__front {
-  transform: translate(-0.5px, 0.5px) rotate(-8deg) scale(0.88);
-  transition-duration: 120ms;
 }
 
 .nd-icon--new-project .nd-icon__front,
@@ -442,7 +434,7 @@
 
 .nd-icon--new-project .nd-icon__front {
   transform-origin: 50% 100%;
-  transition: transform 620ms var(--nd-spring-soft) 120ms;
+  transition: transform 620ms var(--nd-glide) 120ms;
 }
 
 .nd-icon--new-project .nd-icon__cut {
@@ -467,7 +459,7 @@
 
 .nd-nav__item:hover .nd-icon--new-project .nd-icon__front {
   transform: scale(1.04, 0.92);
-  transition: transform 420ms var(--nd-spring);
+  transition: transform 420ms var(--nd-glide);
 }
 
 .nd-nav__item:hover .nd-icon--new-project .nd-icon__cut {
@@ -479,17 +471,17 @@
   opacity: 1;
   transform: translate(0, 0) scale(1) rotate(90deg);
   transition:
-    transform 520ms var(--nd-spring) 60ms,
+    transform 520ms var(--nd-glide) 60ms,
     opacity 140ms ease 60ms;
 }
 
 .nd-nav__item:hover .nd-icon--new-project .nd-folder__clearance {
   transform: scale(1);
-  transition: transform 420ms var(--nd-spring) 60ms;
+  transition: transform 420ms var(--nd-glide) 60ms;
 }
 
 .nd-icon--pr .nd-inbox__card {
-  transition: transform 600ms var(--nd-spring-soft);
+  transition: transform 600ms var(--nd-glide);
 }
 
 .nd-icon--pr .nd-inbox {
@@ -499,25 +491,6 @@
 .nd-nav__item:hover .nd-icon--pr .nd-inbox__card {
   transform: translateY(2.6px);
   transition: transform 300ms var(--ease-in-out);
-}
-
-.nd-nav__item:hover .nd-icon--pr .nd-inbox {
-  animation: nd-tray-catch 420ms var(--nd-spring) 180ms both;
-}
-
-@keyframes nd-tray-catch {
-  0% {
-    transform: scale(1, 1);
-  }
-  35% {
-    transform: scale(1.06, 0.88);
-  }
-  70% {
-    transform: scale(0.98, 1.03);
-  }
-  100% {
-    transform: scale(1, 1);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -591,7 +564,7 @@
 }
 
 .nd-top__toggle .nd-hicon--panel {
-  transition: scale 380ms var(--nd-spring-soft);
+  transition: scale 380ms var(--nd-glide);
 }
 
 .nd[data-rail='closed'][data-peek] .nd-top__toggle .nd-hicon--panel {
@@ -635,7 +608,7 @@
 }
 
 .nd-main {
-  transition: margin-left 360ms cubic-bezier(0.35, 0, 0.65, 1);
+  transition: margin-left 300ms cubic-bezier(0.35, 0, 0.65, 1);
 }
 
 .nd[data-rail='closed'] .nd-main {

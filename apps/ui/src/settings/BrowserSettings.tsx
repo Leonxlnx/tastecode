@@ -10,6 +10,8 @@
  *
  * Desktop app only: the shell keeps both (apps/desktop browser-profile.ts).
  */
+import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useEffect, useState } from 'react'
 import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
@@ -22,6 +24,8 @@ import {
 import { Heading } from '../Settings'
 import { useEscapeCloses } from './escape'
 import '../styles/features/browser-page.css'
+
+const NONE: never[] = []
 
 const KIND_WORDS = { camera: 'Camera', microphone: 'Microphone', notifications: 'Notifications' }
 
@@ -77,7 +81,7 @@ function ExtensionRow({
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             {removing ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>Remove {extension.name}?</span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
@@ -89,13 +93,13 @@ function ExtensionRow({
                 >
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask">
+              <Acts at="acts">
                 <button className="yl-set__btn" onClick={() => setRemoving(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>
@@ -154,25 +158,26 @@ export function BrowserSettings() {
     <>
       <Heading title="Extensions" />
       <p className="yl-set__hint">
-        Unpacked Chrome extensions for the Browser tool. Content scripts and background work run;
-        toolbar buttons and their pop-ups don’t show.
+        Chrome extensions for the Browser tool, added from a folder. Their toolbar buttons don’t
+        show.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {extensions === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Reading them…
-            </p>
-          ) : extensions.length === 0 ? (
-            <p className="yl-set__loading">None yet.</p>
-          ) : (
-            extensions.map((extension) => (
-              <ExtensionRow key={extension.folder} extension={extension} onAnswer={take} />
-            ))
-          )}
+          <Fold>
+            {extensions === null ? (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Reading them…
+              </p>
+            ) : extensions.length === 0 ? (
+              <p className="yl-set__loading">No extensions yet.</p>
+            ) : null}
+          </Fold>
+          <FoldEach items={extensions ?? NONE} keyOf={(extension) => extension.folder}>
+            {(extension) => <ExtensionRow extension={extension} onAnswer={take} />}
+          </FoldEach>
         </div>
-        {error && <p className="yl-set__note">{error}</p>}
+        <Fold>{error && <p className="yl-set__note">{error}</p>}</Fold>
         <button
           className="yl-set__add"
           aria-busy={busy || undefined}
@@ -182,24 +187,25 @@ export function BrowserSettings() {
           <span className="yl-set__icon yl-set__plus">
             <PlusIcon />
           </span>
-          Add unpacked extension
+          Add from a folder…
         </button>
       </div>
       <Heading title="Site permissions" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {sites === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Reading them…
-            </p>
-          ) : sites.length === 0 ? (
-            <p className="yl-set__loading">
-              No site has asked for the camera, microphone or notifications.
-            </p>
-          ) : (
-            sites.map((entry) => (
-              <div key={entry.site} className="yl-set__line">
+          <Fold>
+            {sites === null ? (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Reading them…
+              </p>
+            ) : sites.length === 0 ? (
+              <p className="yl-set__loading">No site has asked for anything yet.</p>
+            ) : null}
+          </Fold>
+          <FoldEach items={sites ?? NONE} keyOf={(entry) => entry.site}>
+            {(entry) => (
+              <div className="yl-set__line">
                 <span className="yl-set__row yl-set__row--two">
                   <span className="yl-set__icon">
                     <GlobeIcon />
@@ -221,13 +227,13 @@ export function BrowserSettings() {
                   Forget
                 </button>
               </div>
-            ))
-          )}
+            )}
+          </FoldEach>
         </div>
       </div>
       <Heading title="Browsing data" />
       <p className="yl-set__hint">
-        Sign-ins, cookies and site data of pages in the Browser tool stay after a restart.
+        The Browser tool keeps your sign-ins and cookies after a restart.
       </p>
       <div className="yl-set__sheet">
         {clearing === 'ask' ? (

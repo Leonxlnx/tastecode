@@ -274,6 +274,21 @@ describe('Escape in the address field', () => {
   })
 })
 
+it('takes Ctrl+L to the address field, and leaves Ctrl+Shift+L and a press that is spent', async () => {
+  await act(async () => root.render(<BrowserPane active />))
+  await openPage('http://127.0.0.1:4703/page')
+  const press = async (more: KeyboardEventInit, spent = false) => {
+    await act(async () => field().blur())
+    const key = new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, cancelable: true, ...more })
+    if (spent) key.preventDefault()
+    await act(async () => void document.dispatchEvent(key))
+    return document.activeElement === field()
+  }
+  expect(await press({})).toBe(true)
+  expect(await press({ key: 'L', shiftKey: true })).toBe(false)
+  expect(await press({}, true)).toBe(false)
+})
+
 describe('Enter in the address field of an agent’s page', () => {
   const AGENTS = 'https://shop.test/cart?ref=agent'
 
@@ -466,7 +481,7 @@ describe('Enter in the address field of an agent’s page', () => {
 })
 
 describe('the address field says whose session the page runs in', () => {
-  const TIP = "This page runs in the agent's own browser session, without your sign-ins."
+  const TIP = 'This page runs in the agent’s own browser session, without your sign-ins.'
   const word = () => host.querySelector<HTMLElement>('.yl-address__session')
   /** The word shown, the field's name and its description, in one breath. */
   const said = () => {
@@ -556,7 +571,7 @@ describe('the address field says whose session the page runs in', () => {
         }),
       )
     })
-    expect(host.textContent).toContain("Can't find this site")
+    expect(host.textContent).toContain('Can’t find this site')
     expect(said()).toEqual(AGENT)
   })
 
@@ -1008,18 +1023,18 @@ describe('a page whose process crashed or stopped answering', () => {
 describe('what the Browser says over a page that failed to load', () => {
   it('names a certificate the site has wrong', () => {
     expect(loadFailure(-202, 'ERR_CERT_AUTHORITY_INVALID', 'https://127.0.0.1:4965/a')).toEqual({
-      title: "This site's certificate isn't trusted",
-      detail: "127.0.0.1:4965/a · the connection isn't private, so the page wasn't opened",
+      title: 'This site’s certificate isn’t trusted',
+      detail: '127.0.0.1:4965/a · the connection isn’t private, so the page wasn’t opened',
     })
     expect(loadFailure(-201, 'ERR_CERT_DATE_INVALID', 'https://x.test/').title).toBe(
-      "This site's certificate isn't trusted",
+      'This site’s certificate isn’t trusted',
     )
   })
 
   it('says which addresses the Browser opens when its rules refused one', () => {
     for (const code of [-20, -10, -300, -301])
       expect(loadFailure(code, 'ERR_BLOCKED_BY_CLIENT', 'file:///C:/Windows/win.ini')).toEqual({
-        title: "This address can't open here",
+        title: 'This address can’t open here',
         detail:
           'file:///C:/Windows/win.ini · the Browser opens https pages, and http pages on this computer',
       })
@@ -1027,11 +1042,11 @@ describe('what the Browser says over a page that failed to load', () => {
 
   it('says it plainly when nothing answered, the site is unknown or there is no connection', () => {
     expect(loadFailure(-102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:4969/x')).toEqual({
-      title: "Can't reach this page",
-      detail: '127.0.0.1:4969/x · nothing answered',
+      title: 'Can’t reach this page',
+      detail: 'Nothing answered at 127.0.0.1:4969/x',
     })
     expect(loadFailure(-105, 'ERR_NAME_NOT_RESOLVED', 'https://nope.invalid/').title).toBe(
-      "Can't find this site",
+      'Can’t find this site',
     )
     expect(loadFailure(-106, 'ERR_INTERNET_DISCONNECTED', 'https://a.test/').title).toBe(
       'No internet connection',
@@ -1040,7 +1055,7 @@ describe('what the Browser says over a page that failed to load', () => {
 
   it('keeps the engine’s words for any other failure', () => {
     expect(loadFailure(-118, 'ERR_CONNECTION_TIMED_OUT', 'https://a.test/')).toEqual({
-      title: "Can't reach this page",
+      title: 'Can’t reach this page',
       detail: 'a.test · connection timed out',
     })
   })
@@ -1060,7 +1075,7 @@ describe('an address the Browser’s own rules refuse', () => {
       throw blocked()
     })
     await openAddress('file:///C:/Windows/win.ini')
-    expect(host.textContent).toContain("This address can't open here")
+    expect(host.textContent).toContain('This address can’t open here')
     expect(field().value).toBe('file:///C:/Windows/win.ini')
   })
 
@@ -1073,7 +1088,7 @@ describe('an address the Browser’s own rules refuse', () => {
       )
     })
     await openAddress('http://192.168.1.1/')
-    expect(host.textContent).toContain("This address can't open here")
+    expect(host.textContent).toContain('This address can’t open here')
   })
   it('says nothing for a load that failed in another way (did-fail-load speaks for those)', async () => {
     await act(async () => root.render(<BrowserPane active />))
@@ -1082,7 +1097,7 @@ describe('an address the Browser’s own rules refuse', () => {
       throw Object.assign(new Error('ERR_ABORTED (-3)'), { errno: -3, code: 'ERR_ABORTED' })
     })
     await openAddress('http://127.0.0.1:4703/notes')
-    expect(host.textContent).not.toContain("This address can't open here")
+    expect(host.textContent).not.toContain('This address can’t open here')
   })
 
   it('ignores a refusal that comes after the next address was asked for', async () => {
@@ -1095,7 +1110,7 @@ describe('an address the Browser’s own rules refuse', () => {
     await openAddress('http://192.168.1.1/')
     await openAddress('http://127.0.0.1:4703/notes')
     await act(async () => refuse(blocked()))
-    expect(host.textContent).not.toContain("This address can't open here")
+    expect(host.textContent).not.toContain('This address can’t open here')
   })
 })
 
@@ -1111,7 +1126,7 @@ describe('an address refused on the start page', () => {
     await act(async () => root.render(<BrowserPane active />))
     await openAddress('file:///C:/Windows/win.ini')
     await refuseAtAttach()
-    expect(host.textContent).toContain("This address can't open here")
+    expect(host.textContent).toContain('This address can’t open here')
     expect(field().value).toBe('file:///C:/Windows/win.ini')
   })
 
@@ -1123,14 +1138,16 @@ describe('an address refused on the start page', () => {
     const next = view()!
     expect(next).not.toBe(refused)
     expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
-    expect(host.textContent).not.toContain("This address can't open here")
+    // What it said fades off the page that opens, out of reach.
+    const said = [...host.querySelectorAll('.yl-browser__over')]
+    expect(said.every((one) => one.hasAttribute('inert'))).toBe(true)
   })
 
   it('still goes back to the start page when a loaded page closes itself', async () => {
     await act(async () => root.render(<BrowserPane active />))
     const page = await openPage('http://127.0.0.1:4703/page')
     await act(async () => page.closeItself())
-    expect(host.textContent).not.toContain("This address can't open here")
+    expect(host.textContent).not.toContain('This address can’t open here')
     expect(host.querySelector('webview')).toBeNull()
   })
 })
@@ -1179,7 +1196,7 @@ describe('a link on the page to an address the Browser doesn’t open', () => {
     await navigated(page, 'https://docs.test/')
     expect(pageLine()).toBeNull()
     await tellPage(7, 'refused', 'http://old.test/guide')
-    expect(pageLine()!.textContent).toContain("This link can't open here")
+    expect(pageLine()!.textContent).toContain('This link can’t open here')
     expect(pageLine()!.querySelector('[title]')!.getAttribute('title')).toBe(
       'http://old.test/guide',
     )
@@ -1207,7 +1224,7 @@ describe('a link on the page to an address the Browser doesn’t open', () => {
     // The shell refuses the redirect before the window has the page's id.
     await tellPage(7, 'refused', 'http://old.test/guide')
     await act(async () => view()!.dispatchEvent(new Event('did-attach')))
-    expect(host.textContent).toContain("This address can't open here")
+    expect(host.textContent).toContain('This address can’t open here')
     expect(host.textContent).toContain('old.test/guide')
     await press('Open in your browser')
     expect(outsideOpened).toEqual(['http://old.test/guide'])
@@ -1226,7 +1243,7 @@ describe('an address that is a file to download', () => {
       `Error invoking remote method 'GUEST_VIEW_MANAGER_CALL': Error: ERR_FAILED (-2) loading '${FILE}'`,
     )
   }
-  const refusal = () => host.textContent!.includes("This address can't open here")
+  const refusal = () => host.textContent!.includes('This address can’t open here')
 
   it('leaves the page on screen with its own address, and says nothing over it', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

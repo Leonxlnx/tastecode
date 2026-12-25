@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
 /** Which rows were drawn again, by their item. */
 const drawn = vi.hoisted(() => [] as string[])
+const sent = vi.hoisted(() => [] as unknown[])
 
 vi.mock('../host', async (original) => ({
   ...(await original<typeof import('../host')>()),
@@ -17,7 +18,7 @@ vi.mock('../host', async (original) => ({
     available: true,
     engine: false,
     demo: false,
-    send: () => {},
+    send: (message: unknown) => sent.push(message),
     on: (listener: (message: unknown) => void) => {
       heard.add(listener)
       return () => heard.delete(listener)
@@ -51,6 +52,7 @@ vi.mock('./items', async (original) => {
 })
 
 const { ChatView } = await import('./ChatView')
+const { stalls } = await import('./reveal-clock')
 
 const tell = (message: unknown) => act(() => heard.forEach((listener) => listener(message)))
 const turn = (n: number): ChatItem[] => [
@@ -79,6 +81,100 @@ afterEach(async () => {
   await act(() => root?.unmount())
   root = null
   page.remove()
+})
+
+const nothing = () => {}
+const draw = (active: boolean, fading = false) =>
+  act(() =>
+    root!.render(
+      <ChatView
+        id="c1"
+        active={active}
+        fading={fading}
+        onInfo={nothing}
+        onChanges={nothing}
+        onNew={nothing}
+        onFork={nothing}
+      />,
+    ),
+  )
+const list = (state: 'idle' | 'running') =>
+  tell({
+    type: 'chat.list',
+    chats: [
+      {
+        id: 'c1',
+        title: 'A chat',
+        cwd: '',
+        agent: 'codex',
+        created: 0,
+        updated: 0,
+        state,
+        unread: false,
+      },
+    ],
+  })
+const piece = (text: string) =>
+  tell({ type: 'chat.events', chat: 'c1', events: [{ add: 'x99', text }] })
+const answer = () => page.querySelector('[data-item="x99"]')!.textContent
+
+describe('an answer that streams in a tab out of sight', () => {
+  beforeEach(async () => {
+    stalls.at = Number.NEGATIVE_INFINITY
+    await list('running')
+    await tell({
+      type: 'chat.history',
+      chat: 'c1',
+      items: [
+        ...turn(1),
+        { id: 'u99', kind: 'user', at: 0, parts: [{ text: 'And now?' }] },
+        { id: 'x99', kind: 'text', text: 'So', live: true },
+      ],
+      info: { setup: {}, tasks: [] },
+    })
+    await draw(true)
+    await piece(' it')
+    sent.length = 0
+    await draw(false)
+    drawn.length = 0
+  })
+
+  it('draws nothing for its pieces, and all of them at once when the tab is back', async () => {
+    for (let n = 0; n < 10; n++) await piece(` ${n}`)
+    expect(drawn).toEqual([])
+    expect(page.querySelector('.yl-now')).not.toBeNull()
+    expect(page.querySelector('.yl-now .yl-run')).toBeNull()
+    expect(answer()).toBe('So it')
+    expect(stalls.at).toBe(Number.NEGATIVE_INFINITY)
+    await draw(true)
+    expect(answer()).toBe('So it 0 1 2 3 4 5 6 7 8 9')
+    expect(page.querySelector('.yl-now .yl-run')).not.toBeNull()
+    // Shown at once, not revealed as if it had just arrived.
+    expect(stalls.at).toBeGreaterThan(0)
+    drawn.length = 0
+    await piece(' and on')
+    expect(answer()).toBe('So it 0 1 2 3 4 5 6 7 8 9 and on')
+    expect(drawn).toEqual(['x99'])
+  })
+
+  it('is told to the server as out of sight by the tab just left', () => {
+    expect(sent).toContainEqual({ type: 'chat.shown', chat: 'c1', shown: false })
+  })
+
+  it('keeps its mark while the page that was left still fades', async () => {
+    await draw(true)
+    await draw(false, true)
+    expect(page.querySelector('.yl-now .yl-run')).not.toBeNull()
+    await draw(false)
+    expect(page.querySelector('.yl-now .yl-run')).toBeNull()
+  })
+
+  it('draws the whole answer once its turn has ended, still out of sight', async () => {
+    await piece(' is')
+    expect(answer()).toBe('So it')
+    await list('idle')
+    expect(answer()).toBe('So it is')
+  })
 })
 
 describe('a piece of a streaming answer', () => {

@@ -6,7 +6,14 @@
 /* A heading's second tool sits with the first at the end (the heading spreads its children). */
 .f-agentset-tool {
   margin-left: auto;
-  margin-right: 6px;
+}
+
+/* A button at work: the spinner stands before the words. In a plain button it is an inline box
+   without a width, and was drawn over the first letter. */
+.yl-set__btn:has(> .yl-run) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* An install or update in an agent's sheet: a row like an account's, in the icon column
@@ -17,7 +24,7 @@
   align-items: center;
   gap: 9px;
   min-height: 32px;
-  padding: 4px 4px 4px 10px;
+  padding: 4px 12px 4px 14px;
 }
 
 .f-agentset-run__words {
@@ -46,7 +53,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--nd-text-3);
-  font: 400 11.5px / 16px var(--font-mono);
+  font: 400 12px / 16px var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -68,7 +75,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 2px 4px 8px 30px;
+  padding: 2px 12px 8px 39px;
 }
 
 .f-agentset-signin__step {
@@ -81,7 +88,7 @@
 
 .f-agentset-signin__code {
   color: var(--nd-text);
-  font: 500 12.5px / 18px var(--font-mono);
+  font: 500 13px / 18px var(--font-mono);
   letter-spacing: 0.04em;
   user-select: all;
 }
@@ -161,7 +168,7 @@
   align-items: center;
   gap: 9px;
   min-height: 44px;
-  padding: 6px 8px 6px 10px;
+  padding: 6px 12px 6px 14px;
 }
 
 .f-agentset-pick > .yl-set__btn {
@@ -230,7 +237,7 @@
   align-items: center;
   gap: 9px;
   min-height: 44px;
-  padding: 6px 8px 6px 10px;
+  padding: 6px 12px 6px 14px;
 }
 
 .f-agentset-found .yl-set__about {
@@ -240,7 +247,7 @@
 }
 
 .f-agentset-found__error {
-  padding: 0 12px 8px 35px;
+  padding: 0 12px 8px 39px;
 }
 
 /* An account's name being changed (Settings.tsx AccountRow): a field over the row from its
@@ -254,7 +261,7 @@
   position: absolute;
   /* Over the row's own button at its end (Use, Sign in), which is positioned too. */
   z-index: 1;
-  inset: 2px 4px 2px 30px;
+  inset: 2px 4px 2px 34px;
   box-sizing: border-box;
   min-width: 0;
   margin: 0;

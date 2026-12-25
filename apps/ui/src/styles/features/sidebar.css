@@ -11,6 +11,11 @@
   margin: 0 8px;
 }
 
+/* The line's own margins count in the height it glides to (Gliding.tsx). */
+.f-sidebar-foot__line {
+  display: flow-root;
+}
+
 .f-sidebar-line {
   display: flex;
   align-items: flex-start;
@@ -43,6 +48,17 @@
 
 .f-sidebar-line__text {
   min-width: 0;
+}
+
+/* What you just did, with Undo at the line's end: the button is taller than a line of text, and
+   takes no room for it. */
+.f-sidebar-line[data-tone='done'] {
+  color: var(--nd-text-2);
+}
+
+.f-sidebar-line__undo {
+  margin: -4px -6px -4px auto;
+  color: var(--nd-text);
 }
 
 /* A new line rises in, as a row arriving in a form does (yl-np-row). */
@@ -105,6 +121,16 @@
   padding: 10px 8px 10px;
 }
 
+.yl-foot .yl-room {
+  --yl-room-gap: 2px;
+}
+
+.yl-foot > .yl-room > .yl-acc__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .yl-foot__settings {
   width: 100%;
 }
@@ -155,8 +181,10 @@
   margin-right: 9px;
 }
 
+/* A line as high as its letters: with the row's own line height the clip cut p, g and y. */
 .yl-foot__text {
   overflow: hidden;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

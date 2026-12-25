@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+const said = vi.hoisted(() => ({ all: ['fix the header', 'and the footer', 'start here'] }))
 
 vi.mock('../../host', async (original) => ({
   ...(await original<typeof import('../../host')>()),
@@ -26,7 +27,8 @@ vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../../Tip', () => ({ Tip: () => null }))
 vi.mock('../../chat/store', async (original) => ({
   ...(await original<typeof import('../../chat/store')>()),
-  lastSaid: () => 'fix the header',
+  lastSaid: () => said.all[0],
+  allSaid: () => said.all,
 }))
 
 const { Composer } = await import('../../Composer')
@@ -71,10 +73,13 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  // happy-dom has no editing commands: insertText puts the words at the end of the focused field.
+  // happy-dom has no editing commands: insertText puts the words at the end of the focused field,
+  // in place of what is selected in it.
   document.execCommand = ((command: string, _ui: boolean, text?: string) => {
     const field = document.activeElement as HTMLElement | null
     if (command !== 'insertText' || !field) return false
+    const selected = getSelection()
+    if (selected?.rangeCount && !selected.isCollapsed) field.replaceChildren()
     field.append(document.createTextNode(text ?? ''))
     field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
     return true
@@ -82,6 +87,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  said.all = ['fix the header', 'and the footer', 'start here']
   await act(async () => root.unmount())
   host.remove()
   document.execCommand = realExec
@@ -93,6 +99,9 @@ const draw = async () => {
     for (const listener of heard)
       listener({ type: 'agents.state', complete: true, agents: [agent] })
     for (let i = 0; i < 20; i += 1) await Promise.resolve()
+    // Not the words the test before left in this chat's box.
+    field().replaceChildren()
+    field().dispatchEvent(new InputEvent('input', { bubbles: true }))
   })
 }
 const field = () => host.querySelector<HTMLElement>('.yl-chat__field')!
@@ -114,6 +123,59 @@ describe('Arrow Up and Escape in an empty chat box', () => {
     expect(field().textContent).toBe('')
     // Spent on the box: the chat's own Escape (stop the turn) leaves it alone.
     expect(escape.defaultPrevented).toBe(true)
+  })
+
+  it('goes further back with each Arrow Up, and forward again to an empty box', async () => {
+    await draw()
+    field().focus()
+    for (const said of ['fix the header', 'and the footer', 'start here', 'start here']) {
+      await press('ArrowUp')
+      expect(field().textContent).toBe(said)
+    }
+    for (const said of ['and the footer', 'fix the header', '']) {
+      await press('ArrowDown')
+      expect(field().textContent).toBe(said)
+    }
+  })
+
+  it('goes past a message that starts with a command', async () => {
+    said.all = ['/review the header', 'and the footer']
+    await draw()
+    field().focus()
+    for (const words of said.all) {
+      await press('ArrowUp')
+      expect(field().textContent).toBe(words)
+    }
+  })
+
+  it('walks up the lines of a longer message before it goes further back', async () => {
+    said.all = ['one\ntwo', 'and the footer']
+    await draw()
+    field().focus()
+    await press('ArrowUp')
+    expect(field().textContent).toBe('one\ntwo')
+    getSelection()!.collapse(field().firstChild, 7)
+    expect((await press('ArrowUp')).defaultPrevented).toBe(false)
+    expect(field().textContent).toBe('one\ntwo')
+    getSelection()!.collapse(field().firstChild, 2)
+    await press('ArrowUp')
+    expect(field().textContent).toBe('and the footer')
+  })
+
+  it('leaves your own words alone though they are the same as one put back before', async () => {
+    await draw()
+    field().focus()
+    await press('ArrowUp')
+    await act(async () => {
+      field().replaceChildren()
+      field().dispatchEvent(new InputEvent('input', { bubbles: true }))
+      field().append(document.createTextNode('fix the header'))
+      field().dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    await press('ArrowDown')
+    expect(field().textContent).toBe('fix the header')
+    await press('ArrowUp')
+    expect(field().textContent).toBe('fix the header')
   })
 
   it('leaves words that were changed after Arrow Up, and their Escape, alone', async () => {

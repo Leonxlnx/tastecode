@@ -10,6 +10,7 @@
  * picker asks for it; in a plain browser its path is typed). Answered by the engine's
  * `skills` service (engine/skills/service.ts), as the classic client's Settings › Skills did.
  */
+import { Fold } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { AgentSkill, AgentSkillsState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
@@ -114,7 +115,7 @@ function SkillRow({
                 It needs {one.dependency}: {one.message}
               </p>
             ))}
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             <p className="yl-set__note">
               {skill.path ? (
                 <span className="yl-set__path">{skill.path}</span>
@@ -199,7 +200,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
                   Install
                 </button>
               </div>
-              {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+              <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             </form>
           </div>
         </div>
@@ -229,7 +230,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
 
   return (
     <>
-      <Heading title="Every agent’s skills">
+      <Heading title="Skills">
         <span className="f-mcp-tools-head">
           <AgentPicker agents={state.agents} value={state.agent} onPick={pick} />
           <button
@@ -246,8 +247,8 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
       </Heading>
       <p className="yl-set__hint">
         {agentName
-          ? `The skills ${agentName} finds${project ? ` in ${project}` : ''}. One that’s off stays in its folder, but ${possessive(agentName)} chats don’t use it.`
-          : `Each agent’s skills, as ${PRODUCT_NAME} finds them.`}
+          ? `Instructions ${agentName} reads when a task calls for them${project ? `, in ${project}` : ''}.`
+          : 'Instructions an agent reads when a task calls for them.'}
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -268,10 +269,10 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
             )
           ) : !current.listed ? (
             <p className="yl-set__loading">
-              {possessive(agentName)} own skills load in its chats, but can’t be shown here.
+              {agentName} uses its own skills in its chats, but they can’t be shown here.
             </p>
           ) : current.skills.length === 0 ? (
-            <p className="yl-set__loading">{current.error || 'No skills in this project yet.'}</p>
+            <p className="yl-set__loading">{current.error || 'No skills yet.'}</p>
           ) : (
             current.skills.map((skill) => (
               <SkillRow
@@ -303,9 +304,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
       {current?.known && current.included.length > 0 && (
         <>
           <Heading title={`Included with ${PRODUCT_NAME}`} />
-          <p className="yl-set__hint">
-            Every agent’s chats can use these. An agent opens one only when the task calls for it.
-          </p>
+          <p className="yl-set__hint">Every agent can use these.</p>
           <div className="yl-set__sheet">
             <div className="yl-set__card">
               {current.included.map((skill) => (

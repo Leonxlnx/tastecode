@@ -56,7 +56,11 @@ let host: HTMLElement
 const row = () => host.querySelector<HTMLButtonElement>('.yl-foot__update')
 const settings = () => host.querySelector<HTMLButtonElement>('.yl-foot__settings')!
 /** The line over the row, when something went wrong. */
-const why = () => host.querySelector('[role="alert"]')?.textContent?.trim()
+/** The reason on screen, not one whose room is closing (Fold.tsx). */
+const why = () =>
+  [...host.querySelectorAll('[role="alert"]')]
+    .find((one) => !one.closest('[inert]'))
+    ?.textContent?.trim()
 const menuText = () => document.body.textContent ?? ''
 const toggle = vi.fn()
 
@@ -100,6 +104,14 @@ describe('the update row at the sidebar foot', () => {
     await act(async () => row()!.click())
     await settle()
     expect(fake.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes its place when the news is gone, and cannot be pressed meanwhile', async () => {
+    await push(READY)
+    await push({ status: 'current', currentVersion: '0.4.2' })
+    expect(row()!.closest<HTMLElement>('.yl-room')!.inert).toBe(true)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 260)))
+    expect(row()).toBeNull()
   })
 
   it('says how far a download is, and cannot be pressed meanwhile', async () => {
@@ -158,7 +170,7 @@ describe('the update row at the sidebar foot', () => {
       error: 'ENOSPC: no space left on device, write',
     })
     expect(row()!.dataset.state).toBe('error')
-    expect(row()!.textContent).toBe('Retry update')
+    expect(row()!.textContent).toBe('Try the update again')
     expect(why()).toBe('There isn’t enough free disk space for the update.')
     await act(async () => row()!.click())
     await settle()
@@ -174,7 +186,7 @@ describe('the update row at the sidebar foot', () => {
     expect(row()!.disabled).toBe(true)
     await push({ status: 'error', currentVersion: '0.4.2', error: 'net::ERR_FAILED' })
     expect(row()!.disabled).toBe(false)
-    expect(row()!.textContent).toBe('Retry update')
+    expect(row()!.textContent).toBe('Try the update again')
     expect(why()).toBe('Check your connection, then try again.')
   })
 

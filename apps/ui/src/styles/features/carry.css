@@ -1,0 +1,8 @@
+/* The note over New chat's box while it carries on an earlier chat (features/carry): one line,
+   a long title cut at its end so Start fresh keeps its place. */
+.f-carry__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

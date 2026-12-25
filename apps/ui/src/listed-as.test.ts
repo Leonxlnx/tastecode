@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listedAs } from './listed-as'
+import { listedAs, usedNames } from './listed-as'
 
 const list = (...models: [id: string, name: string][]) => models.map(([id, name]) => ({ id, name }))
 const GEMINI = list(
@@ -46,5 +46,28 @@ describe('listedAs', () => {
     expect(listedAs(CODEX, 'gpt-5.6-terra')).toBeUndefined()
     expect(listedAs(CLAUDE, 'my-own-model')).toBeUndefined()
     expect(listedAs([], 'opus')).toBeUndefined()
+  })
+})
+
+describe('usedNames', () => {
+  const names = (models: typeof CLAUDE, ...used: string[]) =>
+    usedNames(
+      models,
+      used.map((name) => ({ name })),
+    )
+
+  it('names a used model as the menu does, and never as a newer one', () => {
+    expect(names(CLAUDE, 'claude-opus-5-6', 'claude-haiku-4-5', 'claude-opus-4-1')).toEqual([
+      'Opus 5.6',
+      'Haiku 4.5',
+      'claude-opus-4-1',
+    ])
+  })
+
+  it('keeps the ids of two that would go by one name', () => {
+    expect(names(GEMINI, 'gemini-4-carbon-low', 'gemini-4-carbon-high')).toEqual([
+      'gemini-4-carbon-low',
+      'gemini-4-carbon-high',
+    ])
   })
 })

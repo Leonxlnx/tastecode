@@ -19,6 +19,7 @@ import {
 } from 'react'
 import { host } from '../host'
 import { useImageMenu } from '../ImageMenu'
+import { Glide } from './glide'
 import { whenSeen } from './highlight'
 import { Lightbox, pictureNow, pictureOf, pictureScope } from './Lightbox'
 import '../styles/features/code.css'
@@ -93,6 +94,24 @@ export function picturesOf(text: string): { alt: string; path: string }[] | null
 const RETRIES = 5
 const RETRY_MS = 1000
 
+/** How large the pictures drawn so far are: one drawn again has its place before it is decoded,
+    and the text under it stays where it is. */
+const sizes = new Map<string, readonly [width: number, height: number]>()
+const sizeKey = (chat: string, path: string, url: string) => [chat, path, url.length].join('\n')
+/** The most a picture takes of the reply's height (code.css, `.f-code-shot img`). */
+const TALLEST = 320
+
+/** Waits until a picture can be drawn, and keeps its size. One that can't be read here is left to
+    the page's own <img>. */
+async function decoded(key: string, url: string) {
+  const picture = new Image()
+  if (typeof picture.decode !== 'function') return
+  picture.src = url
+  await picture.decode().catch(() => undefined)
+  if (picture.naturalWidth > 0 && picture.naturalHeight > 0)
+    sizes.set(key, [picture.naturalWidth, picture.naturalHeight])
+}
+
 const fileOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || 'Picture'
 const nameOf = (alt: string, path: string) => alt.trim() || fileOf(path)
 
@@ -103,6 +122,8 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
     itemContext ? pictureNow(chat, path, itemContext) : undefined,
   )
   const [open, setOpen] = useState(false)
+  // Its name stood there first: the picture fades in where that was.
+  const [came, setCame] = useState(false)
   const imageMenu = useImageMenu()
   useLayoutEffect(() => {
     setUrl(pictureNow(chat, path, itemContext ?? pictureScope(box.current)))
@@ -116,8 +137,10 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
     let tries = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const read = () => {
-      void pictureOf(chat, path, scope).then((got) => {
+      void pictureOf(chat, path, scope).then(async (got) => {
+        if (got) await decoded(sizeKey(chat, path, got), got)
         if (!alive) return
+        if (got) setCame(true)
         if (got || tries >= RETRIES) return setUrl(got)
         timer = setTimeout(read, RETRY_MS * 2 ** tries)
         tries += 1
@@ -131,6 +154,7 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
     }
   }, [chat, path, itemContext])
   const name = nameOf(alt, path)
+  const size = url ? sizes.get(sizeKey(chat, path, url)) : undefined
   return (
     <>
       <button
@@ -141,9 +165,24 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
         disabled={!url}
         {...(url && imageMenu.menuOn(url))}
         data-state={url === undefined ? 'wait' : url ? undefined : 'failed'}
+        data-came={came || undefined}
         onClick={() => setOpen(true)}
       >
-        {url ? <img src={url} alt={name} draggable={false} /> : <span>{name}</span>}
+        {url ? (
+          <img
+            src={url}
+            alt={name}
+            draggable={false}
+            style={
+              size && {
+                width: Math.min(size[0], (TALLEST * size[0]) / size[1]),
+                aspectRatio: `${size[0]} / ${size[1]}`,
+              }
+            }
+          />
+        ) : (
+          <span>{name}</span>
+        )}
       </button>
       {imageMenu.menu}
       {open && url && (
@@ -160,10 +199,13 @@ export function ReplyPictures({ text, children }: { text: string; children: Reac
   const pictures = chat && host.engine ? picturesOf(text) : null
   if (!chat || !pictures) return children
   return (
-    <p className="f-code-shots">
-      {pictures.map((one, i) => (
-        <ReplyPicture key={i} chat={chat} alt={one.alt} path={one.path} />
-      ))}
-    </p>
+    // From a name's line to a picture's height in steps, not in one jump (glide.tsx).
+    <Glide of="code">
+      <p className="f-code-shots">
+        {pictures.map((one, i) => (
+          <ReplyPicture key={i} chat={chat} alt={one.alt} path={one.path} />
+        ))}
+      </p>
+    </Glide>
   )
 }

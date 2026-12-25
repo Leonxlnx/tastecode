@@ -27,11 +27,24 @@ const productName: Plugin = {
   transformIndexHtml: (html) => html.replaceAll('__PRODUCT_NAME__', PRODUCT_NAME),
 }
 
+/** Asks for the letters of New chat's one big sentence (features/home/HomeLine.tsx) with the page itself,
+    before any script runs, so they are there when the page is. */
+const startFont: Plugin = {
+  name: 'start-font',
+  transformIndexHtml(_html, { bundle }) {
+    const file = Object.keys(bundle ?? {}).find((name) => name.includes('mona-sans-latin-wdth'))
+    if (!file) return []
+    const attrs = { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: true }
+    return [{ tag: 'link', attrs: { ...attrs, href: `./${file}` }, injectTo: 'head' }]
+  },
+}
+
 export default defineConfig({
   base: './',
   plugins: [
     contentSecurityPolicy,
     productName,
+    startFont,
     react(),
     babel({ presets: [reactCompilerPreset()] }),
   ],

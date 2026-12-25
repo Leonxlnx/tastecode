@@ -8,15 +8,36 @@
   flex-wrap: wrap;
 }
 
-/* Narrower than its four levels, the access control scrolls sideways instead of overflowing:
-   its pill only moves along one line, so it must not wrap. */
-.f-sched-wrap > .yl-seg {
-  max-width: 100%;
-  overflow-x: auto;
+/* In the form a row's words start where the fields' own do. */
+.yl-set__form > :is(.yl-set__option, .yl-set__toggle),
+.yl-set__form > .yl-room > .yl-acc__inner > .yl-set__toggle {
+  min-height: 36px;
+  /* A control ends where the fields do. */
+  padding: 4px 0 4px 10px;
 }
 
-.f-sched-wrap > .yl-seg::-webkit-scrollbar {
-  display: none;
+.f-sched-step > .yl-set__toggle {
+  min-height: 32px;
+  padding: 4px 4px 4px 10px;
+}
+
+.f-sched-days {
+  padding-left: 10px;
+}
+
+.f-sched-about {
+  margin: 0;
+  padding: 2px 4px 4px 10px;
+}
+
+.f-sched-unread {
+  min-height: 44px;
+  padding: 6px 12px 6px 14px;
+}
+
+/* The pickers a date and a time bring with them, in the look on screen. */
+.yl-np__input:is([type='date'], [type='time']) {
+  color-scheme: light dark;
 }
 
 /* A further step of a run: its fields read as one block, set off from the schedule's own by a

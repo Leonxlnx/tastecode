@@ -15,7 +15,7 @@ export const TOOL = {
   run: 'Run',
   edit: 'Edit',
   write: 'Write',
-  agent: 'Agent',
+  agent: 'Helper',
   read: 'Read',
   search: 'Search',
   fetch: 'Fetch',
@@ -37,7 +37,7 @@ export const TOOL = {
   browserScroll: 'Scroll in the Browser',
   browserRead: 'Read the page in the Browser',
   browserLook: 'Look at the page in the Browser',
-  browserConsole: "Read the Browser's console",
+  browserConsole: 'Read the Browser’s console',
   computerLook: 'Look at the screen',
   computerClick: 'Click on the computer',
   computerType: 'Type on the computer',
@@ -105,7 +105,7 @@ const UNNAMED: Record<string, { row?: string; doing: string }> = {
   [TOOL.browserScroll]: { doing: 'Scrolling in the Browser' },
   [TOOL.browserRead]: { doing: 'Reading the page in the Browser' },
   [TOOL.browserLook]: { doing: 'Looking at the page in the Browser' },
-  [TOOL.browserConsole]: { doing: "Reading the Browser's console" },
+  [TOOL.browserConsole]: { doing: 'Reading the Browser’s console' },
   [TOOL.computerLook]: { doing: 'Looking at the screen' },
   [TOOL.computerClick]: { doing: 'Clicking on the computer' },
   [TOOL.computerType]: { doing: 'Typing on the computer' },
@@ -155,7 +155,7 @@ export const EXTRA_ACCESS = 'Grant extra access'
 
 /** Under a tool's input that did not come whole, on an ask: "… and more" (a step's cut output,
     items.tsx) alone would read as shown elsewhere. New. */
-export const INPUT_CUT = "… and more that isn't shown"
+export const INPUT_CUT = '… and more that isn’t shown'
 
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
@@ -200,22 +200,24 @@ export const newSession = (where: string) =>
   `New ${where} session: the saved one could not be reopened, so the chat so far was carried over`
 
 /** A message the server didn't take, with what it said. New. */
-export const notSent = (why: string) => `That message wasn't sent: ${why}`
+export const notSent = (why: string) => `That message wasn’t sent: ${why}`
 /** Why a message with a picture over the server's limit isn't sent (`notSent`). New. */
 export const tooBig = (name: string) => `the picture “${name}” is larger than 25 MB`
 /** The connection went while a message was on its way, and it isn't in the chat. New. */
 export const MAYBE_NOT_SENT =
-  "That message may not have been sent: the connection was lost. Send it again if it isn't here."
+  'That message may not have been sent: the connection was lost. Send it again if it isn’t here.'
 /** A chat whose messages couldn't be read from the server. New. */
 /** The row that says so. */
 export const NOT_READ = 'note:load'
-export const notRead = (why: string) => `This chat couldn't be read: ${why}`
+/** The row that says why a new chat was not started. */
+export const FAILED_START = 'note:failed-start'
+export const notRead = (why: string) => `This chat couldn’t be read: ${why}`
 /** An answer to an ask or a question the server didn't take. New. */
-export const notAnswered = (why: string) => `That answer didn't go through: ${why}`
+export const notAnswered = (why: string) => `That answer didn’t go through: ${why}`
 /** A change of model, effort or permissions the server didn't take. New. */
-export const notChanged = (why: string) => `That change didn't go through: ${why}`
+export const notChanged = (why: string) => `That change didn’t go through: ${why}`
 /** Stop that didn't work (the turn runs in the agent's own app, say). The server's words follow. New. */
-export const notStopped = (why: string) => `The turn wasn't stopped: ${why}`
+export const notStopped = (why: string) => `The turn wasn’t stopped: ${why}`
 /** A chat on an agent can't move to an API connection (the server has no way to). New. */
 export const NO_MOVE_TO_CONNECTION =
   'a chat can’t move to an API connection. Start a new chat to use it.'
@@ -223,13 +225,13 @@ export const NO_MOVE_TO_CONNECTION =
 export const ACCOUNT_LATER =
   'The chat stays on its account while a turn is under way. Pick the other one again when it has ended.'
 /** Sending an earlier message again in other words isn't there on the server yet. New. */
-export const NO_EDIT = "Changing an earlier message isn't available yet."
+export const NO_EDIT = 'Changing an earlier message isn’t available yet.'
 /** What an answered question shows for an answer typed hidden (a password, a key). New. */
 export const SECRET_ANSWER = '••••••'
 /** An image the agent can't take. The host's words (host/chat/index.ts). */
 export const IMAGE_NOT_ATTACHED = '(not attached: this agent takes no images here)'
 /** A pasted file too big to send as text. The host's words. */
-export const FILE_NOT_ATTACHED = "it couldn't be attached"
+export const FILE_NOT_ATTACHED = 'it couldn’t be attached'
 /** A new chat's name until it has one. The interface's own (chat/store.ts). */
 export const NEW_CHAT = 'New chat'
 /** When the server gave no reason. New. */

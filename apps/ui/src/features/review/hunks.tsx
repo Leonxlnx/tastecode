@@ -16,6 +16,7 @@
  */
 import type { ClientMessage, ReviewDecision, ReviewFile, ReviewHunk } from '@yolren/contracts'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Gliding } from '../../Gliding'
 import { host, request } from '../../host'
 import '../../styles/features/hunks.css'
 
@@ -349,8 +350,13 @@ export function useHunkReview(
     updateNotes(chat, (all) => all.filter((one) => one.id !== target.id))
   }
 
-  /** The folder changed: no lines an action sent are kept. */
-  const forget = useCallback(() => setFresh((all) => (all.size ? new Map() : all)), [])
+  /** The folder changed, maybe under the same chat: neither its hunks, nor a read of them on
+      its way, nor lines an action sent are kept. */
+  const forget = useCallback(() => {
+    latest.current++
+    setFiles((all) => (all.size ? new Map() : all))
+    setFresh((all) => (all.size ? new Map() : all))
+  }, [])
 
   /**
    * Changes read `path` itself (or tried to), asked at `askedAt`: lines an action sent before
@@ -396,29 +402,32 @@ export function HunkNotes({
   onPutBack: (note: HunkNote) => void
   onDismiss: (note: HunkNote) => void
 }) {
-  if (notes.length === 0) return null
   return (
-    <div className="f-hunk-notes" role="status">
-      {notes.map((note) => (
-        <div key={note.id} className="f-hunk-note" data-tone={note.tone}>
-          <span className="f-hunk-note__text">{note.text}</span>
-          {note.undo !== undefined && (
-            <button
-              type="button"
-              className="yl-set__btn"
-              disabled={busy || running}
-              title={running ? HUNK_WORDS.waits : undefined}
-              onClick={() => onPutBack(note)}
-            >
-              {HUNK_WORDS.putBack}
-            </button>
-          )}
-          <button type="button" className="yl-set__btn" onClick={() => onDismiss(note)}>
-            {HUNK_WORDS.dismiss}
-          </button>
+    <Gliding className="f-hunk-notes-room" of={notes.map((note) => note.id).join(' ')}>
+      {notes.length > 0 && (
+        <div className="f-hunk-notes" role="status">
+          {notes.map((note) => (
+            <div key={note.id} className="f-hunk-note" data-tone={note.tone}>
+              <span className="f-hunk-note__text">{note.text}</span>
+              {note.undo !== undefined && (
+                <button
+                  type="button"
+                  className="yl-set__btn"
+                  disabled={busy || running}
+                  title={running ? HUNK_WORDS.waits : undefined}
+                  onClick={() => onPutBack(note)}
+                >
+                  {HUNK_WORDS.putBack}
+                </button>
+              )}
+              <button type="button" className="yl-set__btn" onClick={() => onDismiss(note)}>
+                {HUNK_WORDS.dismiss}
+              </button>
+            </div>
+          ))}
         </div>
-      ))}
-    </div>
+      )}
+    </Gliding>
   )
 }
 
@@ -452,7 +461,7 @@ export function FileActions({
   return (
     <div className="f-hunk-file">
       <span className="f-hunk-file__state">
-        {fileKept ? HUNK_WORDS.kept : hunks > 1 ? HUNK_WORDS.reviewed(kept, hunks) : ''}
+        {fileKept ? HUNK_WORDS.kept : hunks > 1 && kept > 0 ? HUNK_WORDS.reviewed(kept, hunks) : ''}
       </span>
       <span className="yl-side__gap" />
       {seenButton}

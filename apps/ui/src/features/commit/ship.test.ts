@@ -109,6 +109,15 @@ describe('ship: commit, push and open a pull request', () => {
     expect(result.done).toEqual(['commit', 'push', 'pr'])
   })
 
+  it('commits only the files that were chosen, and says nothing of files when all go', async () => {
+    const some = engine(happy)
+    await ship({ message: 'm', draft: false, files: ['a.ts', 'b.ts'] }, PLACE, some.ask)
+    expect(some.sent[0]).toMatchObject({ type: 'repo.commit', files: ['a.ts', 'b.ts'] })
+    const every = engine(happy)
+    await ship({ message: 'm', draft: false }, PLACE, every.ask)
+    expect(every.sent[0]).not.toHaveProperty('files')
+  })
+
   it('a branch that can’t be started stops everything before the commit', async () => {
     const { ask, types } = engine({
       ...happy,

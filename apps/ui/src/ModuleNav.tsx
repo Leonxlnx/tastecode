@@ -6,8 +6,10 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { useLinger } from './linger'
 import { NewProjectIcon, PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
+import { SwapText } from './pages/SwapText'
 import { useChats } from './chat/store'
 import { WaitingIcon } from './icons'
 import { usePullRequestNeeds } from './features/commit/needs'
@@ -39,6 +41,8 @@ const ORDER_KEY = 'yolren.modules.order'
 const SLOT = 30
 const DRAG_FROM = 4
 const SETTLE_MS = 180
+/** --dur-page-out. */
+const COUNT_GONE_MS = 120
 
 function loadOrder(): string[] {
   const ids = MODULES.map((m) => m.id)
@@ -91,7 +95,8 @@ export function ModuleNav({
     const el = card.current
     const row = el?.parentElement?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!el) return
-    el.style.visibility = row ? '' : 'hidden'
+    // With no row's page up (a chat is) it fades where it last was.
+    el.toggleAttribute('data-away', !row)
     if (!row) return
     const first = el.dataset['ready'] === undefined
     const jump = first || placedOrder.current !== order
@@ -164,6 +169,13 @@ export function ModuleNav({
     commit(moved(order, index, to))
   }
 
+  // A count that goes fades with the last number it had.
+  const counts = useLinger(
+    order.filter((id) => needs[id]).map((id) => `${id} ${needs[id]}`),
+    (one) => one.split(' ')[0]!,
+    COUNT_GONE_MS,
+  )
+
   return (
     <nav
       className="nd-nav"
@@ -195,7 +207,14 @@ export function ModuleNav({
               <Icon />
               <span className="nd-nav__label">{label}</span>
             </span>
-            {!!needs[id] && <span className="nd-nav__count">{needs[id]}</span>}
+            {counts.map(
+              ({ key, item, gone }) =>
+                key === id && (
+                  <span key={key} className="nd-nav__count" data-gone={gone || undefined}>
+                    <SwapText text={item.split(' ')[1]!} />
+                  </span>
+                ),
+            )}
           </button>
         )
       })}

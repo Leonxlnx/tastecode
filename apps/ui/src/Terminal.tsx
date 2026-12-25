@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react'
 import { plainOutput } from './engine/chat/ansi'
 import { host, windowsPty } from './host'
 import { PRODUCT_NAME } from './product'
+import { chosenInTerminal } from './features/shortcuts/keys'
 import { terminalPaint } from './features/themes/store'
 import { copiesByKey, terminalMenu } from './terminalCopy'
 import { onLook, shownLook, type Look } from './theme'
@@ -88,11 +89,13 @@ export function followLook(term: XTerm, refit: () => void) {
  * and a keyboard user could not leave it. No shell reads Ctrl+Tab or Ctrl+Shift+Tab, so they
  * switch tabs here too, as do Ctrl+1 to Ctrl+9 (xterm sent Ctrl+3 to Ctrl+7 to the shell as
  * old control codes that have keys of their own, Esc among them). Keys a shell does use (Ctrl+K,
- * Ctrl+B, Ctrl+T, Ctrl+W) stay with the shell.
+ * Ctrl+B, Ctrl+T, Ctrl+W) stay with the shell. A key the person chose themselves for a shortcut
+ * is the app's, unless it is a plain Ctrl and a letter.
  */
 export function leftToApp(
   e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
 ) {
+  if (chosenInTerminal(e)) return true
   if (!e.ctrlKey || e.metaKey || e.altKey) return false
   if (e.key === 'Tab') return true
   return !e.shiftKey && /^Digit[1-9]$/.test(e.code)
@@ -109,6 +112,7 @@ export function Terminal({
   takesFocus = true,
   tookOver,
   onExit,
+  onAgain,
 }: {
   /** The terminal's id in the host, for a pane that stops it. */
   id?: string
@@ -124,14 +128,18 @@ export function Terminal({
   /** `mute`: it ended within its first seconds and had written nothing. `typing`: it had the
       typing as it ended. */
   onExit?: (code: number, mute: boolean, typing: boolean) => void
+  /** Enter was pressed in a terminal that ended. */
+  onAgain?: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const term = useRef<XTerm | null>(null)
   const exit = useRef(onExit)
+  const again = useRef(onAgain)
   const activeNow = useRef(active)
   const focuses = useRef(takesFocus)
   useEffect(() => {
     exit.current = onExit
+    again.current = onAgain
     focuses.current = takesFocus
   })
 
@@ -149,8 +157,11 @@ export function Terminal({
     void document.fonts.load(`12px ${terminalLook().fontFamily}`).finally(() => {
       document.removeEventListener('focusin', onFocusIn, true)
       if (disposed) return
-      const made = mount(container, { id, cwd, run }, (code, mute) =>
-        exit.current?.(code, mute, container.contains(document.activeElement)),
+      const made = mount(
+        container,
+        { id, cwd, run },
+        (code, mute) => exit.current?.(code, mute, container.contains(document.activeElement)),
+        () => again.current?.(),
       )
       term.current = made.term
       unmount = made.dispose
@@ -182,6 +193,7 @@ function mount(
     run,
   }: { id: string | undefined; cwd: string | undefined; run: string | undefined },
   onExit: (code: number, mute: boolean) => void,
+  onAgain: () => void,
 ) {
   const term = new XTerm({
     ...terminalLook(),
@@ -234,6 +246,7 @@ function mount(
   const id = idIn ?? crypto.randomUUID()
   const since = performance.now()
   let wrote = false
+  let over = false
   const off = host.on((message) => {
     if (message.type === 'ready') term.options.windowsPty = windowsPty() ?? {}
     else if (message.type === 'pty.data' && message.id === id) {
@@ -241,11 +254,16 @@ function mount(
       wrote ||= plainOutput(message.data).trim() !== ''
       term.write(message.data)
     } else if (message.type === 'pty.exit' && message.id === id) {
-      term.write(`\r\n\x1b[90m[process exited with code ${message.code}]\x1b[0m\r\n`)
+      over = true
+      const how = message.code === 0 ? 'Ended' : `Ended with error ${message.code}`
+      term.write(`\r\n\x1b[90m${how}. Press Enter to start again.\x1b[0m\r\n`)
       onExit(message.code, !wrote && performance.now() - since < MUTE_MS)
     }
   })
-  const input = term.onData((data) => host.send({ type: 'pty.input', id, data }))
+  const input = term.onData((data) => {
+    if (!over) host.send({ type: 'pty.input', id, data })
+    else if (data === '\r') onAgain()
+  })
   const resize = term.onResize(({ cols, rows }) =>
     host.send({ type: 'pty.resize', id, cols, rows }),
   )

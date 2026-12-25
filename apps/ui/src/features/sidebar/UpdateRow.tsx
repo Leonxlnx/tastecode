@@ -11,14 +11,18 @@
 import { useRef } from 'react'
 import { LaterIcon, UpdateIcon } from '../shell/icons'
 import { RefreshIcon, RunningIcon } from '../../icons'
+import { Fold } from '../../Fold'
 import { UpdateQuestion, useUpdateOffer } from '../../UpdateOffer'
 import { chatCount } from '../../updates'
 import '../../styles/features/sidebar.css'
 
 export function UpdateRow() {
   const offer = useUpdateOffer()
+  return <Fold>{offer && <Update offer={offer} />}</Fold>
+}
+
+function Update({ offer }: { offer: NonNullable<ReturnType<typeof useUpdateOffer>> }) {
   const row = useRef<HTMLButtonElement>(null)
-  if (!offer) return null
   const { busy, retry, waiting, asking, state } = offer
   // At the right: the new version once it is ready, or how far the download is. The sentence
   // the menu and Settings use while it waits ("Installs when 2 chats finish") does not fit the
@@ -30,14 +34,19 @@ export function UpdateRow() {
       ? 'Downloading update'
       : offer.text
 
+  // Its icon and words come in as the state turns, not with each percent.
+  const turn = `${state}${busy ? ' busy' : ''}${waiting ? ' waits' : ''}`
+
   return (
     <>
-      {offer.problem && (
-        <p className="f-sidebar-line" data-tone={retry ? 'error' : 'high'} role="alert">
-          <span className="f-sidebar-line__mark" aria-hidden />
-          <span className="f-sidebar-line__text">{offer.problem}</span>
-        </p>
-      )}
+      <Fold>
+        {offer.problem && (
+          <p className="f-sidebar-line" data-tone={retry ? 'error' : 'high'} role="alert">
+            <span className="f-sidebar-line__mark" aria-hidden />
+            <span className="f-sidebar-line__text">{offer.problem}</span>
+          </p>
+        )}
+      </Fold>
       <button
         ref={row}
         className="nd-nav__item yl-foot__update"
@@ -50,7 +59,7 @@ export function UpdateRow() {
         onClick={(e) => void offer.press(e.detail === 0)}
       >
         <span className="nd-nav__content">
-          <span className="yl-foot__icon" aria-hidden>
+          <span key={`icon ${turn}`} className="yl-foot__icon yl-arrive" aria-hidden>
             {busy && !waiting ? (
               <RunningIcon kind="chase" />
             ) : retry ? (
@@ -61,10 +70,12 @@ export function UpdateRow() {
               <UpdateIcon />
             )}
           </span>
-          <span className="nd-nav__label yl-foot__text">{text}</span>
+          <span key={turn} className="nd-nav__label yl-foot__text yl-arrive">
+            {text}
+          </span>
         </span>
         {aside && (
-          <span className="yl-foot__version" aria-hidden>
+          <span key={`aside ${turn}`} className="yl-foot__version yl-arrive" aria-hidden>
             {aside}
           </span>
         )}

@@ -1,5 +1,5 @@
 import type { DomainEvent, Item, PlanStep } from '@harness/contracts'
-import { effectiveToolKind } from './approvals.js'
+import { commandOf, effectiveToolKind } from './approvals.js'
 import { changedRegions, type ChangedRegion } from './line-diff.js'
 import type { SessionUpdate, ToolCallContent, ToolCallFields, ToolKind } from './protocol.js'
 import { pathsOfToolCall } from './workspace-paths.js'
@@ -27,6 +27,10 @@ const KIND_TO_ITEM = new Map<ToolKind, Item['type']>([
 type ToolState = {
   itemId: string
   kind?: ToolKind
+  /** The kind is read from what the call carries: the agent named none. */
+  inferred?: boolean
+  /** The command its input named. */
+  command?: string
   title?: string
   /** What the tool has produced so far, as the last update that carried any had it. */
   output?: string
@@ -40,7 +44,7 @@ type ToolState = {
 }
 
 /** What a tool call does, as far as its frames have said. */
-type NamedCall = { kind?: ToolKind; title?: string }
+type NamedCall = Pick<ToolCallFields, 'kind' | 'title' | 'rawInput'>
 
 type WebSearch = { query?: string; sources?: string[] }
 
@@ -95,11 +99,23 @@ export class Streamer {
    */
   note(toolCallId: string, call: ToolCallFields): NamedCall {
     const known = this.#call(toolCallId, true)
-    const kind = call.kind ?? known.kind
+    const ownCommand = commandOf(call.rawInput)
+    const command = ownCommand ?? known.command
+    // An edit only by the look of an earlier frame is none once the call names a command:
+    // passed on as the agent's own word, Auto would allow the command without a question.
+    const kind = call.kind ?? (known.inferred && command ? undefined : known.kind)
     const title = call.title ?? known.title
     const named = { ...(kind ? { kind } : {}), ...(title ? { title } : {}) }
-    this.#tools.set(toolCallId, { ...known, ...named, ...changeOf(call, known) })
-    return named
+    this.#tools.set(toolCallId, {
+      ...known,
+      ...named,
+      ...(command ? { command } : {}),
+      ...changeOf(call, known),
+    })
+    if (ownCommand || !command) return named
+    const input = call.rawInput
+    const fields = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
+    return { ...named, rawInput: { ...fields, command } }
   }
 
   /** Called when a turn ends, so the next one does not append to a stale item. */
@@ -212,7 +228,10 @@ export class Streamer {
     const kind = effectiveToolKind({
       kind: update.kind ?? known.kind,
       ...(Array.isArray(update.content) ? { content: update.content } : {}),
+      ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
     })
+    const inferred = !update.kind && (known.inferred || !known.kind)
+    const command = commandOf(update.rawInput) ?? known.command
     const title = update.title ?? known.title
     const output = outputOf(update.content) || known.output
     const finished = update.status === 'completed' || update.status === 'failed'
@@ -227,7 +246,8 @@ export class Streamer {
     )
     this.#tools.set(id, {
       itemId: known.itemId,
-      ...(kind ? { kind } : {}),
+      ...(kind ? { kind, ...(inferred ? { inferred } : {}) } : {}),
+      ...(command ? { command } : {}),
       ...(title ? { title } : {}),
       ...(output ? { output } : {}),
       ...(finished ? { finished } : {}),
@@ -254,9 +274,11 @@ export class Streamer {
         ...(search.sources ?? []),
       ].join('\n')
     } else if (type === 'command') {
-      // The title is the only place the command line appears; `rawInput` is
-      // agent-specific and not reliably present.
-      item.command = title ?? 'command'
+      // The title is where the command line appears; `rawInput` is agent-specific and not
+      // reliably present. It is needed where the title is only the start of it ("npm"), or the
+      // chat could not say later what was allowed.
+      item.command =
+        command && (!title || command.startsWith(title)) ? command : (title ?? 'command')
     } else if (type === 'file_change') {
       item.path = change.path ?? title ?? ''
     } else {

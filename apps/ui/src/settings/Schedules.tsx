@@ -8,12 +8,14 @@
  *   stands, with Go on and End run where it waits for you; one that a webhook starts shows its
  *   address when asked, since that is a secret.
  * - The tray's "New schedule" unfolds the form where it stands: name, prompt, further steps,
- *   project, when (once, every day, chosen weekdays; a date and a time typed, no calendar; or
- *   a webhook), model (the chat box's picker) and access. Full access asks for a confirmation, since nobody is there to
- *   watch the run.
+ *   project, when (once, every day, chosen weekdays, or when another program starts it: a
+ *   webhook), model (the chat box's picker) and access. Full access asks for a confirmation,
+ *   since nobody is there to watch the run.
  *
  * The server keeps and runs them, also with no window open (engine/schedules/service.ts).
  */
+import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   ChatMode,
@@ -52,16 +54,17 @@ import { ModelPicker } from '../ModelPicker'
 import { modelById, modelKey, defaultModel, parseModelKey } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName, PERMISSIONS } from '../places'
-import { Field, Heading, Segments } from '../Settings'
+import { Field, Heading, Segments, Toggle } from '../Settings'
 import { allProjects, useWorkspace } from '../workspace'
 import { useEscapeCloses } from './escape'
+import { Pick, SettingRow } from './parts'
 import '../styles/features/schedules.css'
 
 const KINDS: { id: ScheduleWhen['kind']; label: string }[] = [
   { id: 'once', label: 'Once' },
   { id: 'daily', label: 'Every day' },
-  { id: 'weekdays', label: 'On days' },
-  { id: 'webhook', label: 'Webhook' },
+  { id: 'weekdays', label: 'On some days' },
+  { id: 'webhook', label: 'By a program' },
 ]
 /** What the server takes after the prompt (SCHEDULE_STEPS_MAX of the server's contracts). */
 const MOST_STEPS = 9
@@ -85,7 +88,11 @@ export function Schedules() {
   const schedules = useSchedules()
   const only = useSchedulesProject()
   const { opened } = useWorkspace()
-  const [editing, setEditing] = useState<ScheduledChat | null>(null)
+  const [chosen, setEditing] = useState<ScheduledChat | null>(null)
+  // One that is removed meanwhile takes its form with it: there is nothing left to save.
+  const editing = schedules.list.some((one) => one.id === chosen?.id) ? chosen : null
+  /** Counts the openings of the form: one that is still closing is not the next one. */
+  const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
   const closeForm = useCallback(() => {
     setAdding(false)
@@ -101,7 +108,7 @@ export function Schedules() {
         <div className="yl-set__sheet">
           <div className="yl-set__card">
             {unread ? (
-              <div className="yl-set__ask">
+              <div className="yl-set__ask f-sched-unread" role="alert">
                 <span>Your schedules could not be read. {unread}</span>
                 <button className="yl-set__btn" onClick={readSchedules}>
                   Try again
@@ -122,9 +129,7 @@ export function Schedules() {
     return (
       <>
         <Heading title="Schedules" />
-        <p className="yl-set__hint">
-          Schedules need the app’s server, which this window doesn’t have.
-        </p>
+        <p className="yl-set__hint">Schedules work in the desktop app only.</p>
       </>
     )
   }
@@ -141,9 +146,8 @@ export function Schedules() {
     <>
       <Heading title="Schedules" />
       <p className="yl-set__hint">
-        A schedule starts a new chat in a project by itself, at a set time or when another program
-        calls its webhook, and sends its prompt. The app has to be running then; a run missed while
-        it was closed runs when it next starts, if that is within 12 hours.
+        Start a chat by itself at a set time. The app has to be open then. If it was closed, the
+        chat starts when you open it again, up to 12 hours later.
       </p>
       {onlyName && (
         <div className="yl-set__ask f-sched-wrap">
@@ -155,12 +159,9 @@ export function Schedules() {
       )}
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {shown.length === 0 ? (
-            <p className="yl-set__loading">No schedule yet.</p>
-          ) : (
-            shown.map((schedule) => (
+          <FoldEach items={shown} keyOf={(schedule) => schedule.id}>
+            {(schedule) => (
               <ScheduleRow
-                key={schedule.id}
                 schedule={schedule}
                 busy={schedules.busy?.id === schedule.id ? schedules.busy.action : undefined}
                 error={
@@ -171,17 +172,22 @@ export function Schedules() {
                 started={schedules.started?.id === schedule.id}
                 address={schedules.webhook?.id === schedule.id ? schedules.webhook.url : undefined}
                 onEdit={() => {
+                  setRun(run + 1)
                   setAdding(false)
                   setEditing(schedule)
                 }}
               />
-            ))
-          )}
+            )}
+          </FoldEach>
+          <Fold>
+            {shown.length === 0 && <p className="yl-set__loading">Nothing scheduled yet.</p>}
+          </Fold>
         </div>
         <button
           className="yl-set__add"
           aria-expanded={formOpen}
           onClick={() => {
+            if (!formOpen) setRun(run + 1)
             setEditing(null)
             setAdding(!formOpen)
           }}
@@ -189,28 +195,28 @@ export function Schedules() {
           <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
             <PlusIcon />
           </span>
-          New schedule
+          {editing ? 'Edit schedule' : 'New schedule'}
         </button>
-        <div className="yl-acc" data-open={formOpen || undefined} inert={!formOpen}>
-          <div className="yl-acc__inner">
-            {formOpen && (
-              <ScheduleForm
-                key={editing?.id ?? 'new'}
-                editing={editing}
-                project={only}
-                saving={schedules.busy?.action === 'save'}
-                failed={failedSave}
-                stamp={schedules}
-                onDone={closeForm}
-              />
-            )}
-          </div>
-        </div>
-        {failedHere && (
-          <p className="yl-set__note yl-set__note--error" role="alert">
-            {failedHere}
-          </p>
-        )}
+        <Fold>
+          {formOpen && (
+            <ScheduleForm
+              key={run}
+              editing={editing}
+              project={only}
+              saving={schedules.busy?.action === 'save'}
+              failed={failedSave}
+              stamp={schedules}
+              onDone={closeForm}
+            />
+          )}
+        </Fold>
+        <Fold>
+          {failedHere && (
+            <p className="yl-set__note yl-set__note--error" role="alert">
+              {failedHere}
+            </p>
+          )}
+        </Fold>
       </div>
     </>
   )
@@ -247,7 +253,7 @@ function ScheduleRow({
         : schedule.next !== undefined
           ? `Next ${runTime(schedule.next)}`
           : schedule.when.kind === 'webhook'
-            ? 'Webhook'
+            ? 'Started by a program'
             : 'Done'
   return (
     <div className="yl-set__account" data-open={open || undefined}>
@@ -314,10 +320,10 @@ function ScheduleRow({
               <Webhook id={schedule.id} address={address} busy={busy !== undefined} />
             )}
             {schedule.last && <p className="yl-set__note">{lastText(schedule.last)}</p>}
-            {started && <p className="yl-set__note">Started a new chat.</p>}
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{started && <p className="yl-set__note">Started a new chat.</p>}</Fold>
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking || busy === 'remove' ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>Remove {schedule.name}? The chats it started stay.</span>
                 <button
                   className="yl-set__btn"
@@ -335,9 +341,9 @@ function ScheduleRow({
                   {busy === 'remove' && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask f-sched-wrap">
+              <Acts at="acts" className="f-sched-wrap">
                 <button
                   className="yl-set__btn"
                   disabled={busy !== undefined}
@@ -363,7 +369,7 @@ function ScheduleRow({
                 >
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>
@@ -387,7 +393,7 @@ function Webhook({
   if (address === undefined)
     return (
       <div className="yl-set__ask f-sched-wrap">
-        <span>Programs on this computer start it with a POST to its address.</span>
+        <span>A program on this computer starts it by sending a POST to its address.</span>
         <button className="yl-set__btn" disabled={busy} onClick={() => askWebhook(id)}>
           Show address
         </button>
@@ -411,7 +417,7 @@ function Webhook({
         <button className="yl-set__btn" disabled={busy} onClick={() => askWebhook(id, true)}>
           New address
         </button>
-        <span>Anyone with it can start this schedule. A new one ends the old.</span>
+        <span>Whoever has it can start this schedule. A new address ends the old one.</span>
       </div>
     </div>
   )
@@ -576,76 +582,93 @@ function ScheduleForm({
             New step
           </button>
           <span className="yl-set__about">
-            {steps.length === 0
-              ? 'What the run does next, once the prompt’s turn has ended well.'
-              : ''}
+            {steps.length === 0 ? 'What to do next, once that is done.' : ''}
           </span>
         </div>
       )}
-      <label className="yl-np__field">
-        <span className="yl-np__label">Project</span>
-        <select className="yl-np__input" value={cwd} onChange={(e) => setCwd(e.target.value)}>
-          {projects.length === 0 && cwd === '' && <option value="">Open a project first</option>}
-          {/* Without its own row the list would show another project than the one saved. */}
-          {cwd !== '' && !projects.some((one) => one.id === cwd) && (
-            <option value={cwd}>{folderName(cwd)} (removed)</option>
-          )}
-          {projects.map((one) => (
-            <option key={one.id} value={one.id}>
-              {one.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="yl-set__form-row">
+      <SettingRow
+        label="Project"
+        detail={projects.length === 0 && cwd === '' && 'Open a project first'}
+      >
+        <Pick
+          label="Project"
+          value={cwd}
+          disabled={projects.length === 0}
+          options={[
+            // Without its own row the list would show another project than the one saved.
+            ...(cwd !== '' && !projects.some((one) => one.id === cwd)
+              ? [{ id: cwd, label: `${folderName(cwd)} (removed)` }]
+              : []),
+            ...projects.map((one) => ({ id: one.id, label: one.name })),
+          ]}
+          onChange={setCwd}
+        />
+      </SettingRow>
+      <SettingRow label="When">
         <Segments value={kind} options={KINDS} onChange={setKind} label="When" />
-      </div>
-      {kind === 'weekdays' && (
-        <div className="yl-set__form-row f-sched-wrap" role="group" aria-label="Days">
-          {WEEK.map((day) => {
-            const on = days.includes(day)
-            return (
-              <button
-                key={day}
-                type="button"
-                className="yl-set__btn"
-                data-ink={on ? '' : undefined}
-                aria-pressed={on}
-                onClick={() =>
-                  setDays(on ? days.filter((one) => one !== day) : [...days, day].sort())
-                }
-              >
-                {dayName(day)}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      </SettingRow>
+      <Fold>
+        {kind === 'weekdays' && (
+          <div
+            className="yl-set__form-row f-sched-wrap f-sched-days"
+            role="group"
+            aria-label="Days"
+          >
+            {WEEK.map((day) => {
+              const on = days.includes(day)
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className="yl-set__btn"
+                  data-ink={on ? '' : undefined}
+                  aria-pressed={on}
+                  onClick={() =>
+                    setDays(on ? days.filter((one) => one !== day) : [...days, day].sort())
+                  }
+                >
+                  {dayName(day)}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </Fold>
       {kind === 'webhook' ? (
-        <p className="yl-set__about">
-          Runs when a program on this computer calls the schedule’s address, which you find in its
-          row once it is saved. What the program sends goes to the agent along with the prompt.
+        <p className="yl-set__about f-sched-about">
+          Save it first. It then has an address (a webhook) that a program on this computer can call
+          to start it. What the program sends goes to the agent with the prompt.
         </p>
       ) : (
         <div className="yl-set__form-row">
           {kind === 'once' && (
-            <Field label="Date" value={date} placeholder="2026-12-18" onChange={setDate} />
+            <Field
+              label="Date"
+              type="date"
+              value={date}
+              placeholder="2026-12-18"
+              onChange={setDate}
+            />
           )}
-          <Field label="Time" value={time} placeholder="09:00" onChange={setTime} />
+          <Field label="Time" type="time" value={time} placeholder="09:00" onChange={setTime} />
         </div>
       )}
-      <div className="yl-set__form-row f-sched-wrap">
+      <SettingRow label="Model">
         <button
           ref={modelButton}
           type="button"
-          className="yl-set__btn"
+          className="yl-set__btn yl-set__pick"
           aria-haspopup="listbox"
           aria-expanded={picking}
           onClick={() => setPicking(!picking)}
         >
-          {picked ? modelName(picked.agent, picked.model) : (entry.name ?? 'Choose a model')}
-          <ChevronIcon className="yl-dd__chevron" />
+          <span>
+            {picked ? modelName(picked.agent, picked.model) : (entry.name ?? 'Choose a model')}
+          </span>
+          <ChevronIcon size={12} />
         </button>
+      </SettingRow>
+      <SettingRow label="Mode">
         <Segments
           value={mode}
           options={ACCESS}
@@ -654,9 +677,9 @@ function ScheduleForm({
             if (next !== mode) setConfirmFull(false)
             setMode(next)
           }}
-          label="Access"
+          label="Mode"
         />
-      </div>
+      </SettingRow>
       <ModelPicker
         open={picking}
         fromKeys={false}
@@ -668,26 +691,26 @@ function ScheduleForm({
         }}
         onClose={() => setPicking(false)}
       />
-      {mode === 'full' && (
-        <label className="yl-set__form-row">
-          <input
-            type="checkbox"
-            checked={confirmFull}
-            onChange={(e) => setConfirmFull(e.target.checked)}
+      <Fold>
+        {mode === 'full' && (
+          <Toggle
+            label="Let it work without asking"
+            detail="It changes files and runs commands by itself, also while you are away"
+            on={confirmFull}
+            onChange={setConfirmFull}
           />
-          <span className="yl-set__about">
-            Runs may change files and run commands without asking, with nobody watching.
-          </span>
-        </label>
-      )}
-      {failed && phase === 'idle' && (
-        <p className="yl-set__note yl-set__note--error" role="alert">
-          {failed}
-        </p>
-      )}
+        )}
+      </Fold>
+      <Fold>
+        {failed && phase === 'idle' && (
+          <p className="yl-set__note yl-set__note--error" role="alert">
+            {failed}
+          </p>
+        )}
+      </Fold>
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span className="yl-set__about">
-          {kind === 'webhook' ? '' : 'Times are this computer’s.'}
+          {mode === 'full' && !confirmFull ? 'Full access has to be allowed above first.' : ''}
         </span>
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
           {saving && <RunningIcon kind="chase" />}
@@ -743,13 +766,15 @@ function StepFields({
         <button
           ref={button}
           type="button"
-          className="yl-set__btn"
+          className="yl-set__btn yl-set__pick"
           aria-haspopup="listbox"
           aria-expanded={picking}
           onClick={() => setPicking(!picking)}
         >
-          {step.agent ? `New chat on ${modelName(step.agent, step.model ?? '')}` : 'Same chat'}
-          <ChevronIcon className="yl-dd__chevron" />
+          <span>
+            {step.agent ? `New chat on ${modelName(step.agent, step.model ?? '')}` : 'Same chat'}
+          </span>
+          <ChevronIcon size={12} />
         </button>
         {step.agent && (
           <button
@@ -763,18 +788,15 @@ function StepFields({
             Use the same chat
           </button>
         )}
-        <label className="yl-set__form-row">
-          <input
-            type="checkbox"
-            checked={step.ask === true}
-            onChange={(e) => {
-              const { ask: _ask, ...rest } = plain
-              onChange(e.target.checked ? { ...rest, ask: true } : rest)
-            }}
-          />
-          <span className="yl-set__about">Ask me first</span>
-        </label>
       </div>
+      <Toggle
+        label="Ask me first"
+        on={step.ask === true}
+        onChange={(on) => {
+          const { ask: _ask, ...rest } = plain
+          onChange(on ? { ...rest, ask: true } : rest)
+        }}
+      />
       <ModelPicker
         open={picking}
         fromKeys={false}

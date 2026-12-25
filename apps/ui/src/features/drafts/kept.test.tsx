@@ -107,6 +107,8 @@ describe('the classic client’s drafts', () => {
     'pending:x': { text: 'being started', attachments: [], resources: [] },
     'thread-b': { text: '   ', attachments: ['C:\\a.png'], resources: [] },
     'thread-c': { text: 'older', attachments: [], resources: [] },
+    'thread-d': { text: '', attachments: [], resources: [{ kind: 'skill', token: '$docs' }] },
+    'thread-e': { text: '\u2003\u2060\u2061docs\u2060 go', attachments: [], resources: [] },
   }
 
   it('are taken over once, read only, never over a draft made here', () => {
@@ -118,12 +120,22 @@ describe('the classic client’s drafts', () => {
     expect(keptDraft('pending:x')).toBe('')
     expect(keptDraft('thread-b')).toBe('')
     expect(keptDraft('thread-c')).toBe('newer, typed here')
+    // What was only picked, beside the words or in them, comes with its sign.
+    expect(keptDraft('thread-d')).toBe('$docs ')
+    expect(keptDraft('thread-e')).toBe('$docs go')
     // The classic key is left as it was, for a rollback to 0.5.1.
     expect(localStorage.getItem('harness.composerDrafts.v1')).toBe(saved)
     // Once: a classic draft sent here (forgotten) doesn't come back.
     keepDraft('thread-a', '')
     takeClassicDrafts()
     expect(keptDraft('thread-a')).toBe('')
+  })
+
+  it('that 0.6.0 took over as they were get their signs when they are read', () => {
+    const text = '\u2003\u2060\u2061docs\u2060 go'
+    localStorage.setItem('yolren.drafts.classic', '1')
+    localStorage.setItem('yolren.drafts', JSON.stringify({ 'thread-f': { text, at: 0 } }))
+    expect(keptDraft('thread-f')).toBe('$docs go')
   })
 
   it('that can’t be read are left alone', () => {
@@ -272,6 +284,20 @@ describe('useKeptDraft in a box', () => {
     partsOf(box!)
       .map((part) => ('text' in part ? part.text : `[${files.get(part.attachment)?.name}]`))
       .join('')
+
+  it('has the files a draft had in 0.5.1, also when they were all there was', async () => {
+    const kept = {
+      'thread-a': { text: 'look at', attachments: ['C:/work/plan.pdf'], resources: [] },
+      'thread-b': { text: ' ', attachments: ['C:/work/a.png', 'C:/work/b.txt'], resources: [] },
+    }
+    localStorage.setItem('harness.composerDrafts.v1', JSON.stringify(kept))
+    await show('thread-a')
+    expect(reads()).toBe('look at[plan.pdf]')
+    await show('thread-b')
+    expect(reads()).toBe('[a.png][b.txt]')
+    const paths = [...files.values()].map((item) => 'file' in item && pathOf(item.file))
+    expect(paths.toSorted()).toEqual(['C:/work/a.png', 'C:/work/b.txt'])
+  })
 
   // Walk through 0.6.9, W069-8: a restart gave the words back and not the picture beside them.
   it('has its files and pictures again, each where it stood', async () => {

@@ -120,6 +120,7 @@
 }
 
 .f-browser-notes__field {
+  animation: yl-dd-in var(--dur-popup-in) var(--ease-out) backwards;
   position: absolute;
   z-index: 2;
   display: flex;
@@ -177,6 +178,12 @@
   flex-direction: column;
   gap: 1px;
   padding: 0 8px 16px;
+}
+
+.f-browser-devices__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .f-browser-device__row {

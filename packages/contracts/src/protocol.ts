@@ -1401,6 +1401,17 @@ export const ProjectSessionsChangeSchema = z.object({
 })
 export type ProjectSessionsChange = z.infer<typeof ProjectSessionsChangeSchema>
 
+/** Hunks of changed files that stay out of a commit, by the ids of the folder's diff. */
+const leftOutHunks = z
+  .array(
+    z.object({
+      path: z.string().min(1).max(4096),
+      hunks: z.array(z.string().min(1).max(200)).min(1).max(10_000),
+    }),
+  )
+  .min(1)
+  .max(10_000)
+
 export const methods = {
   'fleet.status': { params: z.strictObject({}), result: FleetStateSchema },
   'fleet.act': { params: FleetActionSchema, result: FleetAnswerSchema },
@@ -2104,6 +2115,46 @@ export const methods = {
     }),
   },
   /**
+   * Commit only these files of the active checkout, as they are on disk, new and
+   * deleted ones included; everything else stays as it was. The paths are the
+   * repository's own, from its top folder, a renamed file by both its names. A
+   * method of its own, so that a server from before it refuses and never commits
+   * more than was asked. `without` keeps hunks of some of these files out; a hunk
+   * that isn't there any more refuses the whole commit.
+   */
+  'workspace.commitFiles': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+      message: z
+        .string()
+        .min(1)
+        .max(10_000)
+        .refine((value) => value.trim().length > 0, 'expected a commit message'),
+      files: z.array(z.string().min(1).max(4096)).min(1).max(50_000),
+      without: leftOutHunks.optional(),
+    }),
+    result: z.object({
+      /** Full hash of the new commit. */
+      commit: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'expected a commit hash'),
+      branch: z.string().min(1).optional(),
+    }),
+  },
+  /**
+   * Take back the commit made last: its changes are uncommitted again, in place.
+   * Refused when `commit` is not the last one any more, is on a remote already,
+   * or is a merge.
+   */
+  'workspace.undoCommit': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+      /** Full hash of the commit, as `workspace.commit` gave it. */
+      commit: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'expected a commit hash'),
+    }),
+    result: z.object({}),
+  },
+  /**
    * Start a new local branch at the checkout's HEAD and switch to it, keeping
    * every uncommitted change in place (`git switch -c`). Refused when the name
    * is not a valid branch name or a branch of that name already exists.
@@ -2216,6 +2267,9 @@ export const methods = {
     params: z.object({
       projectPath: z.string().min(1),
       threadId: z.string().min(1).optional(),
+      /** Only these files' changes, as `workspace.commitFiles` names them; absent: all. */
+      files: z.array(z.string().min(1).max(4096)).min(1).max(50_000).optional(),
+      without: leftOutHunks.optional(),
     }),
     result: z.object({ message: z.string().min(1).max(2_000) }),
   },
@@ -2478,7 +2532,9 @@ export const methods = {
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.unsettle': {
-    params: z.object({ threadId: z.string().min(1) }),
+    /** `undo`: the archiving is taken back, so the chat keeps the place it had in the list
+        instead of counting as just used. Older servers ignore it. */
+    params: z.object({ threadId: z.string().min(1), undo: z.boolean().optional() }),
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.snooze': {
@@ -2489,7 +2545,8 @@ export const methods = {
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.unsnooze': {
-    params: z.object({ threadId: z.string().min(1) }),
+    /** `undo`: as for `thread.unsettle`. */
+    params: z.object({ threadId: z.string().min(1), undo: z.boolean().optional() }),
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.setKeepActive': {
@@ -2652,6 +2709,16 @@ export const methods = {
         .min(1)
         .max(64 * 1024 * 1024),
     }),
+    /** `undo`: what `thread.putBackTurnChanges` takes to put the changes back, while it can. */
+    result: z.object({ undo: z.string().min(1).optional() }),
+  },
+  /**
+   * Puts back what `thread.undoTurnChanges` took out, with the `undo` it answered. Good until
+   * the chat's next turn starts; refused, with nothing written, when the files changed since so
+   * that it no longer applies.
+   */
+  'thread.putBackTurnChanges': {
+    params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({}),
   },
   'thread.reviewHunk': {
@@ -3584,6 +3651,10 @@ export const channels = {
   'thread.lifecycle': z.object({
     threadId: z.string().min(1),
     lifecycle: ThreadLifecycleSchema,
+    /** The chat's row as the change left it: one that comes back may be unread and first in
+        the list. Absent from older servers. */
+    unread: z.boolean().optional(),
+    lastActiveAt: z.number().int().nonnegative().optional(),
   }),
   'sidebar.settings': SidebarSettingsSchema,
   /**

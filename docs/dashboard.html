@@ -297,6 +297,9 @@
           Settings → Devices to manage access and workflows. A trusted desktop can also control a
           <a href="./headless-host.md">headless host</a>. The compact interface and chat, file and
           import fixes are on dev (#3365, #3367).<br />
+          2026-12-25 night/1225 (#3369) · The night to 25 December brings a new start page, snooze
+          and Undo, opening in the code editor, own keyboard shortcuts, quotes, soft movement, more
+          speed and many corrections; not released.<br />
           2026-12-24 dev 03bce7156 · Local changes merged on 24 December cover native text editing,
           macOS development startup, provider streams, chat history and rendering, Settings, tab
           controls, plan limits, the sidebar, sub-agent worktrees and recovery, and schedules with
@@ -1624,6 +1627,25 @@
           one real turn is recorded (<a href="https://github.com/Leonxlnx/tastecode/pull/3221"
             >#3221</a
           >).
+        </p>
+        <p class="sub">
+          The night to 25 December, branch <code>night/1225</code> on dev efec27b4f, not released.
+          New: the start page with one wide sentence, a glass chat box and four backgrounds;
+          snoozing a chat, Undo after Archive and Snooze, and carrying a chat on in another project;
+          a folder or file opened in the code editor; quoting a reply; own keyboard shortcuts; a
+          mark when a chat’s memory fills up; single files and blocks chosen for a commit, and Undo
+          of the last commit; easier cloning, a branch from a new chat, and a project’s local
+          settings files in a private checkout. Smoother: pages, notes, forms, lists and an arriving
+          answer move instead of jumping. Faster: chats that work out of sight are no longer drawn,
+          and the installed server starts in about half the processor time. Corrected: Restore and
+          Undo of files, sub-agents’ checkouts, imports from T3 Code, approvals that left something
+          out, messages that hung or came twice, and what 0.5.1 leaves behind. Taken in from the
+          open drafts: <a href="https://github.com/Leonxlnx/tastecode/pull/2985">#2985</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2992">#2992</a> and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3003">#3003</a>. Tested on GitHub
+          (Windows and macOS) and by hand in a packaged Windows copy with stand-in agents. Not
+          verified: a real agent, a packaged macOS or Linux build, and the speed on a real graphics
+          card.
         </p>
         <p class="sub">
           23 December, dev 97319e149: four packages of corrections landed after
@@ -3229,8 +3251,8 @@
                 <span
                   >What agents are told, five drafts, and an adapter fix
                   <span class="d"
-                    >#2985, #2998, #2992, #2993, #2995, #2982; Leon's yes, after a run with a real
-                    agent</span
+                    >#2998, #2993, #2995, #2982; Leon's yes, after a run with a real agent; #2985
+                    and #2992 came in on December 25, still without that run</span
                   >
                 </span>
               </li>
@@ -3250,7 +3272,10 @@
                 <i class="tick"></i>
                 <span
                   >The package
-                  <span class="d">#3003 (node-pty prebuilds; waits for the Mac build)</span>
+                  <span class="d"
+                    >#3003 (node-pty prebuilds) came in on December 25; a packaged Mac build of it
+                    is not checked</span
+                  >
                 </span>
               </li>
               <li>
@@ -3364,6 +3389,113 @@
             </ul>
           </div>
 
+          <div class="lane l-done">
+            <header>The night to December 25, not released <span class="count">11</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The start page
+                  <span class="d"
+                    >one wide sentence and a calm glass chat box, four backgrounds of the app’s own
+                    (Clouds, Dunes, Horizon, Syntax) to choose from pictures in Settings ›
+                    Appearance</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Snooze, Undo and Continue in project in the chat list
+                  <span class="d"
+                    >later today, tomorrow morning or next week; Undo after Archive and Snooze; a
+                    chat carried on in another project</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Open a folder or a file in the code editor
+                  <span class="d">the header’s folder, menus, the palette, Ctrl/Cmd+O</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Quote part of a reply, a mark when a chat’s memory fills up
+                  <span class="d">from 70 % on in the chat’s header</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Own keyboard shortcuts
+                  <span class="d">Settings › Keyboard shortcuts, with Reset</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >New project, branches and checkouts
+                  <span class="d"
+                    >clone from owner/name or a pasted line, Create branch in a new chat, local
+                    settings files in a private checkout</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Choose what goes into a commit, and undo it
+                  <span class="d"
+                    >single files and blocks of a file; Undo until the commit is pushed; a refused
+                    push says why</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Soft movement
+                  <span class="d"
+                    >pages, notes, forms, lists and the arriving answer; nothing cuts in or
+                    jumps</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Settings, profile and import made even
+                  <span class="d"
+                    >one kind of row, plainer words, quiet greys that read at 4.5:1</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Speed
+                  <span class="d"
+                    >chats out of sight are not drawn, the installed server starts in about half the
+                    processor time, shorter instructions for agents (#2985, #2992, #3003)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Corrections from reading the whole app
+                  <span class="d"
+                    >Restore and Undo of files, sub-agents’ checkouts, imports from T3 Code,
+                    approvals, messages on their way, the takeover from 0.5.1</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
           <div class="lane l-todo">
             <header>Still open from December 10 <span class="count">6</span></header>
             <ul>
@@ -3379,9 +3511,9 @@
                 <span
                   >Smaller remainders of closed gap rows
                   <span class="d"
-                    >no countdown on a question that answers itself (row 22), no snooze or keep
-                    active (row 44), no edit for an MCP server (row 68); account rename on screen
-                    (row 59) came with #2936</span
+                    >no countdown on a question that answers itself (row 22), no keep active (row
+                    44; snooze came on December 25), no edit for an MCP server (row 68); account
+                    rename on screen (row 59) came with #2936</span
                   >
                 </span>
               </li>

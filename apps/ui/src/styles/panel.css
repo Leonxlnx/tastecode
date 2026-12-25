@@ -115,9 +115,11 @@
   width: 100%;
 }
 
-.nd .nd-body,
-.nd .nd-views {
-  transition: opacity 260ms ease 240ms;
+/* Shown again (Show chat): its words come in once the panel has given it most of its width. Only
+   while the panel is still over it: a page that gives way to another has its own pace (desktop.css,
+   .yl-page), which this rule must never slow down. */
+.nd[data-wide] :is(.nd-body, .nd-views) {
+  transition: opacity 200ms ease 140ms;
 }
 
 .nd[data-chat='hidden'] :is(.nd-body, .nd-views) {
@@ -182,6 +184,18 @@
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
+}
+
+/* The strip and the tool list take each other's place as the first tool opens and the last closes. */
+.yl-ptabs,
+.yl-launch__list {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.yl-ptabs[data-gone],
+.yl-launch[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
 }
 
 .yl-ptabs {
@@ -429,8 +443,10 @@
   container-type: inline-size;
 }
 
+/* The name is there while a few letters of it fit; under that only the icon stays (a sliver of
+   the first letter read as a flaw). */
 .yl-ptab:not([data-on]) .yl-ptab__label {
-  opacity: clamp(0, (100cqw - 44px) / 18px, 1);
+  opacity: clamp(0, (100cqw - 66px) / 16px, 1);
   transition: --yl-cut 120ms ease-out;
 }
 
@@ -525,9 +541,9 @@
   translate: round(-50%, 1px) 0;
   scale: 1;
   transition:
-    opacity 100ms ease var(--yl-tip-delay),
-    translate 460ms var(--yl-pop) var(--yl-tip-delay),
-    scale 460ms var(--yl-pop) var(--yl-tip-delay);
+    opacity var(--dur-popup-in) ease var(--yl-tip-delay),
+    translate var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay),
+    scale var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay);
 }
 
 .nd :is(.yl-ptabs__add, .yl-ptabs__more) {
@@ -660,6 +676,20 @@
   letter-spacing: 0.06em;
 }
 
+:where(.yl-files__tree) > * {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.yl-news,
+.yl-tree__mark,
+.yl-tree__dot,
+.yl-filter__changed,
+.yl-terms,
+.yl-pane__tools > .yl-tool,
+.yl-side__send > svg {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
 .yl-news {
   display: inline-flex;
   gap: 5px;
@@ -739,6 +769,34 @@
 
 .yl-pane:not([data-on]) {
   visibility: hidden;
+}
+
+/* One tool gives way to another as one page does (desktop.css, .yl-page): the new one comes in over
+   the old, which is still whole under it for as long as that takes. */
+.yl-panel__card > .yl-pane {
+  transition: opacity var(--dur-page-in) var(--ease-out);
+}
+
+.yl-panel__card > .yl-pane:not([data-on]) {
+  opacity: 0;
+  transition:
+    opacity 0s var(--dur-page-in),
+    visibility 0s var(--dur-page-in);
+}
+
+@starting-style {
+  .yl-panel__card > .yl-pane[data-on] {
+    opacity: 0;
+  }
+}
+
+/* A closed tab's tool goes over what is under it: the next tool, or the list of tools. */
+.yl-panel__card > .yl-pane[data-gone] {
+  z-index: 2;
+  opacity: 0;
+  transition:
+    opacity var(--dur-page-out) ease,
+    visibility 0s var(--dur-page-out);
 }
 
 .yl-pane__head {
@@ -1021,13 +1079,14 @@
   scale: 0.7;
 }
 
-:is(.yl-tree__row:hover, .yl-task__main:hover)
+/* A row that opens nothing keeps its mark. */
+:is(.yl-tree__row:hover, .yl-task__main[aria-expanded]:enabled:hover)
   :is(.yl-tree__folder, .yl-task__mark > :first-child) {
   opacity: 0;
   scale: 0.7;
 }
 
-:is(.yl-tree__row:hover, .yl-task__main:hover) .yl-row__chevron {
+:is(.yl-tree__row:hover, .yl-task__main[aria-expanded]:enabled:hover) .yl-row__chevron {
   opacity: 1;
   scale: 1;
 }
@@ -1069,7 +1128,7 @@
 .yl-empty__detail {
   max-width: 270px;
   margin: 3px 0 0;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 400 13px / 18px var(--font-ui);
   text-wrap: pretty;
 }
@@ -1225,6 +1284,14 @@
   color: var(--nd-text-3);
   white-space: nowrap;
   mask-image: linear-gradient(to left, transparent, #000 14px);
+  container-type: inline-size;
+}
+
+/* Two or three letters of a folder tell nothing: it's left out then. */
+@container (max-width: 40px) {
+  .yl-chg__dir > span {
+    display: none;
+  }
 }
 
 .yl-chg__end {
@@ -1236,37 +1303,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.yl-chg__binary {
-  color: var(--nd-text-3);
-  font-family: var(--font-ui);
-  font-weight: 400;
-}
-
 .yl-chg__letter {
   width: 12px;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 600 10.5px / 1 var(--font-mono);
   text-align: center;
-}
-
-.yl-bar {
-  display: flex;
-  gap: 1.5px;
-}
-
-.yl-bar i {
-  width: 5px;
-  height: 5px;
-  border-radius: 1.4px;
-  background: var(--th-fill, light-dark(#e2e3e7, rgb(255 255 255 / 10%)));
-}
-
-.yl-bar i[data-kind='add'] {
-  background: var(--yl-add);
-}
-
-.yl-bar i[data-kind='del'] {
-  background: var(--yl-del);
 }
 
 .yl-diff {
@@ -1365,6 +1406,12 @@
   color: var(--nd-text-3);
 }
 
+.yl-diff__line[data-kind='hunk'] .yl-diff__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .yl-diff__quiet {
   margin: 4px 0 10px 36px;
   color: var(--nd-text-3);
@@ -1408,8 +1455,8 @@
   position: absolute;
   inset: 0;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 420ms var(--nd-glide);
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-in) var(--nd-glide);
 }
 
 .yl-files__tree {
@@ -1434,8 +1481,8 @@
   height: 80px;
   pointer-events: none;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 420ms var(--nd-glide);
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-in) var(--nd-glide);
 }
 
 .yl-files__foot::after {
@@ -1571,14 +1618,17 @@
   padding: 0 14px 0 8px;
 }
 
-/* Folders keep their names whole; where the header is narrow the outer folders slide out on
-   the left (end-aligned, clipped) and the file's own name stays, shortened last. */
+/* Folders and the file's own name are never cut in the middle: what doesn't fit wraps onto lines
+   above the last one, which is the only one seen, so the outer folders go first and the name
+   stays, shortened only where it alone is too long. */
 .yl-view__crumbs {
   display: flex;
   flex: 0 1 auto;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-content: flex-end;
   align-items: center;
   min-width: 0;
+  height: 22px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -1594,7 +1644,7 @@
   flex: none;
   max-width: 120px;
   height: 22px;
-  padding: 0 4px;
+  padding: 0 3px;
   border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -1616,7 +1666,7 @@
 
 .yl-view__sep {
   flex: none;
-  padding: 0 5px 0 1px;
+  padding: 0 1px;
   color: var(--nd-text-3);
   opacity: 0.6;
   font: 400 13px / 16px var(--font-ui);
@@ -1628,11 +1678,12 @@
 }
 
 .yl-view__name {
-  flex: 0 1 auto;
-  min-width: 48px;
+  flex: none;
+  max-width: 100%;
+  padding: 0 3px;
   overflow: hidden;
   color: var(--nd-text);
-  font: 500 13px / 16px var(--font-ui);
+  font: 500 13px / 22px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1652,6 +1703,17 @@
   color: var(--nd-text-3);
   font: 400 12px / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
+}
+
+/* A narrow header is the name's: a text's length also stands in its line numbers. */
+.yl-view__head {
+  container: yl-view-head / inline-size;
+}
+
+@container yl-view-head (max-width: 460px) {
+  .yl-view__size[data-text] {
+    display: none;
+  }
 }
 
 .yl-view__body {
@@ -1705,7 +1767,7 @@
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
+  animation: yl-pop-soft 220ms var(--nd-glide) backwards;
 }
 
 @keyframes yl-pop-soft {
@@ -1719,7 +1781,8 @@
   display: flex;
   flex: none;
   gap: 2px;
-  padding: 0 10px 6px 12px;
+  /* A tab's name, the head's words and the terminal's text start on one line. */
+  padding: 0 10px 6px 8px;
   overflow-x: auto;
 }
 
@@ -1790,7 +1853,7 @@
 
 .yl-term {
   position: absolute;
-  inset: 0 6px 8px 16px;
+  inset: 0 6px 8px 18px;
 }
 
 .yl-term:not([data-current]) {
@@ -1826,10 +1889,18 @@
   color: var(--nd-text-3);
   position: relative;
   overflow: hidden;
+  container: yl-address / inline-size;
 }
 
 .yl-address svg {
   flex: none;
+}
+
+/* A narrow panel's room is the address's. */
+@container yl-address (max-width: 150px) {
+  .yl-address > svg {
+    display: none;
+  }
 }
 
 .yl-address__field {
@@ -1984,8 +2055,20 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: #fff;
+  /* The page's paper is white, but not before there is a page: until then the app's own, so a dark
+     window never flashes. */
+  background: var(--nd-main-bg);
+  transition: background-color 160ms ease;
   animation: yl-fade 240ms ease backwards;
+}
+
+/* A page's own white would show through at the rounded corners. */
+.yl-browser:has(> .yl-browser__over) > .yl-browser__view {
+  opacity: 0;
+}
+
+.yl-browser__view[data-painted] {
+  background: #fff;
 }
 
 .yl-browser__over {
@@ -2003,6 +2086,26 @@
   min-height: 100%;
   padding: 44px 8px 24px;
   overflow: auto;
+}
+
+/* On their way off the page under them. */
+.yl-start[data-gone] {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: var(--nd-main-bg);
+}
+
+.yl-start[data-gone],
+.yl-browser__over[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
+}
+
+/* Reload and Stop take each other's place; an agent's page says so. */
+.yl-browser__head .nd-icon,
+.yl-address__session {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 .yl-start__intro {
@@ -2061,8 +2164,8 @@
   display: flex;
   flex-direction: column;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 420ms var(--nd-glide);
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-in) var(--nd-glide);
 }
 
 .yl-side[data-history] .yl-side__main {
@@ -2194,6 +2297,25 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
+.yl-side__gone {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 4px 20px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.yl-side__gone > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .yl-side__group {
   margin: 0;
   padding: 12px 8px 5px;
@@ -2221,8 +2343,8 @@
 
 .yl-hist,
 .yl-side__group {
-  animation: yl-hist-in 360ms var(--nd-glide) backwards;
-  animation-delay: calc(80ms + var(--i, 0) * 24ms);
+  animation: yl-hist-in 220ms var(--nd-glide) backwards;
+  animation-delay: calc(60ms + var(--i, 0) * 16ms);
 }
 
 @keyframes yl-hist-in {
@@ -2254,6 +2376,7 @@
 
 .yl-hist__text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
@@ -2321,6 +2444,7 @@
 }
 
 .yl-side__thread {
+  position: relative;
   --yl-fade-top: 0px;
   --yl-fade-end: 0px;
   display: flex;
@@ -2365,7 +2489,17 @@
 }
 
 .yl-side__start[data-enter] :is(.yl-side__hello, .yl-side__sub, .yl-starter) {
-  animation: yl-msg-in 380ms var(--nd-glide) backwards;
+  animation: yl-msg-in 220ms var(--nd-glide) backwards;
+}
+
+/* Sent: it fades where it was, under the first message. */
+.yl-side__start[data-gone] {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  left: 18px;
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
 }
 
 .yl-side__start[data-enter] .yl-side__sub {
@@ -2409,7 +2543,7 @@
 
 .yl-msg:is(.yl-msg--you, .yl-msg--agent) {
   margin: 0;
-  animation: yl-msg-in 340ms var(--nd-glide) backwards;
+  animation: yl-msg-in 220ms var(--nd-glide) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
 
@@ -2624,7 +2758,7 @@
 .yl-side__steps,
 .yl-side__card {
   margin: 0 -8px;
-  animation: yl-msg-in 340ms var(--nd-glide) backwards;
+  animation: yl-msg-in 220ms var(--nd-glide) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
 
@@ -2640,7 +2774,7 @@
 }
 
 /* Over the box, for a side chat that didn't start: in line with the words in the box. */
-.yl-side__main > .yl-side__failed {
+.yl-side__main > .yl-room .yl-side__failed {
   flex: none;
   margin: 0 12px 10px 26px;
   color: var(--nd-text-2);
@@ -2787,6 +2921,23 @@
   color: var(--yl-error);
 }
 
+/* What Keep will do, under the run it was pressed on, with its yes and no. */
+.yl-prun__ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 10px 35px;
+}
+
+.yl-prun__question {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
 .yl-prun__name {
   overflow: hidden;
   color: var(--nd-text);
@@ -2807,12 +2958,32 @@
   margin-right: 6px;
 }
 
-.yl-prun .yl-task__main:disabled {
+/* What a run did follows its state, as one sentence would. */
+.yl-prun .yl-task__meta {
+  gap: 0;
+}
+
+.yl-prun .yl-task__when {
+  margin-left: 0;
+}
+
+/* The state stays whole; a long reason or branch gives way. */
+.yl-prun .yl-task__from[data-long='false'] {
+  flex: none;
+}
+
+.yl-prun .yl-task__when::before {
+  content: '·';
+  margin: 0 5px;
+}
+
+.yl-task__main:disabled {
   cursor: default;
 }
 
 /* Where a run's work is after Keep (its branch), or why its checkout stayed. */
 .yl-prun__where {
+  flex: 0 1 auto;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -4200,6 +4371,10 @@
 }
 
 .yl-view__failed {
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: 1.4;
+  text-overflow: ellipsis;
   color: var(--yl-del);
 }
 
@@ -4746,7 +4921,7 @@ section + section > .yl-filter__group {
 }
 
 .yl-filter__dir {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--nd-text-3);

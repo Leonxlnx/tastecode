@@ -41,3 +41,39 @@
 .yl-say::highlight(yl-fresh-3) {
   color: rgb(var(--yl-fg) / 74%);
 }
+
+/* An answer that comes in while it is read. Lines evened out (`pretty`, `balance`) are broken
+   again with every word that arrives, so words already read moved to another line: these fill up
+   one after the other and stay, also once the answer is finished. */
+.yl-say[data-came] .yl-md :is(p, li, h2, h3, h4, h5, h6) {
+  text-wrap: wrap;
+}
+
+/* What the veil can't hide (a card, a rule, a quote's line, a table's lines) comes in softly. */
+.yl-say[data-came] .yl-md :is(.yl-md__code, .yl-md__sheet, .yl-md__note, blockquote, hr) {
+  animation: yl-came 240ms ease backwards;
+}
+
+.yl-say[data-came] .yl-md tbody > tr > td {
+  animation: yl-came-line 240ms ease backwards;
+}
+
+@keyframes yl-came {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes yl-came-line {
+  from {
+    border-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-say[data-came]
+    .yl-md
+    :is(.yl-md__code, .yl-md__sheet, .yl-md__note, blockquote, hr, tbody > tr > td) {
+    animation: none;
+  }
+}

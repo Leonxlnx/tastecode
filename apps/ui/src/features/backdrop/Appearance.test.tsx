@@ -108,38 +108,77 @@ describe('Settings › Appearance', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
 
-  it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
+  it('shows every background as a small picture of itself; one press or an arrow key chooses', async () => {
     const config = await open()
-    await choose('Gradient')
-    const tiles = [...page.querySelectorAll<HTMLElement>('[aria-label="Gradient"] .yl-bg__look')]
-    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
-    // By day they are drawn, pale as the page is; at night the kept pictures are the same.
-    const drawn = () =>
-      tiles.map((t) => t.querySelector<HTMLElement>('.yl-backdrop')?.dataset['look'])
-    expect(drawn()).toEqual(['logo', 'right', 'horizon'])
     const { setThemeChoice } = await import('../../theme')
+    const tiles = () => [
+      ...page.querySelectorAll<HTMLElement>('[aria-label="Background"] .yl-bg__look'),
+    ]
+    expect(tiles().map((t) => t.textContent)).toEqual([
+      'Clouds',
+      'Dunes',
+      'Horizon',
+      'Syntax',
+      'Gradient',
+      'Pattern',
+      'Picture',
+      'Off',
+    ])
+    expect(checked('Background')).toBe('Clouds')
+    const shown = () => tiles().map((t) => t.querySelector('img')?.getAttribute('src'))
     await act(async () => setThemeChoice('dark'))
-    expect(drawn()).toEqual([undefined, undefined, undefined])
-    expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
-    await act(async () => {
-      tiles[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    })
-    expect(config.backdrop().look).toBe('right')
-    expect(checked('Gradient')).toBe('Right')
-    // The gradient lives unless Motion is off; Drift is a picture's effect only.
-    const motion = named('switch', 'Motion')
-    expect(motion?.getAttribute('aria-checked')).toBe('true')
-    await press(motion!)
-    expect(config.backdrop().still).toBe(true)
-    expect(named('radio', 'Drift')).toBeNull()
+    expect(shown().slice(0, 6)).toEqual(
+      ['clouds', 'dunes', 'horizon', 'syntax', 'gradient', 'pattern'].map((name) =>
+        expect.stringContaining(`${name}-dark-small`),
+      ),
+    )
+    // Off is said by a mark, not by an empty frame.
+    expect(tiles()[7]!.querySelector('svg')).not.toBeNull()
+    await act(async () => setThemeChoice('light'))
+    expect(shown()[1]).toContain('dunes-light-small')
+    await choose('Dunes')
+    expect(config.backdrop()).toMatchObject({ source: 'scene', scene: 'dunes' })
+    const arrow = (key: string) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      })
+    // Nothing is laid out here: four in a row, as on a page with room.
+    for (const [at, tile] of tiles().entries())
+      Object.defineProperty(tile, 'offsetTop', { value: Math.floor(at / 4) * 120 })
+    tiles()[1]!.focus()
+    await arrow('ArrowRight')
+    expect(config.backdrop().scene).toBe('horizon')
+    expect(document.activeElement?.textContent).toBe('Horizon')
+    await arrow('ArrowDown')
+    expect(config.backdrop().source).toBe('picture')
+    await arrow('ArrowUp')
+    // A picture of the app's has its two switches and nothing to tune.
+    expect(checked('Background')).toBe('Horizon')
+    expect(named('radiogroup', 'Effect')).toBeNull()
+    expect(named('radiogroup', 'Position')).toBeNull()
+    await press(named('switch', 'Motion')!)
+    await press(named('switch', 'Behind chats')!)
+    expect(config.backdrop()).toMatchObject({ still: true, behindChats: true })
   })
 
-  it('uses the original gradient even with the retired layout saved', async () => {
+  it('shows the page in small over the chosen background, and fades it to the next one', async () => {
+    await open()
+    const names = () =>
+      [...page.querySelectorAll<HTMLElement>('.yl-bg__preview .yl-backdrop-layer')].map(
+        (el) => el.dataset['scene'] ?? el.dataset['kind'],
+      )
+    expect(names()).toEqual(['clouds'])
+    await choose('Syntax')
+    expect(names()).toEqual(['clouds', 'syntax'])
+    expect(page.querySelector('.yl-bg__preview canvas')).toBeNull()
+  })
+
+  it('uses the default even with the retired layout saved', async () => {
     localStorage.setItem('yolren.home', 'bands')
     localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'bands' }))
     const config = await open()
-    expect(config.backdrop().source).toBe('gradient')
-    expect(checked('Background')).toBe('Gradient')
+    expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
+    expect(checked('Background')).toBe('Clouds')
     expect(named('radiogroup', 'New chat page')).toBeNull()
     await press(named('switch', 'Behind chats'))
     expect(config.backdrop().behindChats).toBe(true)
@@ -152,14 +191,18 @@ describe('Settings › Appearance', () => {
     expect(checked('Background')).toBe('Off')
   })
 
-  it('offers the gradient with its look and one effect', async () => {
+  it('offers the gradient with its position, one effect and Motion', async () => {
     const config = await open()
+    await choose('Gradient')
     expect(config.backdrop().source).toBe('gradient')
-    expect(checked('Gradient')).toBe('Logo')
+    expect(checked('Position')).toBe('Left')
     expect(q('.yl-bg__presets')).toBeNull()
-    await choose('Horizon')
+    await choose('Low')
     expect(config.backdrop().look).toBe('horizon')
     expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"horizon"')
+    // The gradient lives unless Motion is off; Drift is a picture's effect only.
+    expect(named('switch', 'Motion')?.getAttribute('aria-checked')).toBe('true')
+    expect(named('radio', 'Drift')).toBeNull()
     // One effect, with one strength.
     expect(checked('Effect')).toBe('None')
     expect(q('input[aria-label="Effect amount"]')).toBeNull()
@@ -171,7 +214,7 @@ describe('Settings › Appearance', () => {
     // The animation instead: its own choices, no gradient look and no effect.
     await choose('Pattern')
     expect(config.backdrop().source).toBe('pattern')
-    expect(named('radiogroup', 'Gradient')).toBeNull()
+    expect(named('radiogroup', 'Position')).toBeNull()
     expect(named('radiogroup', 'Effect')).toBeNull()
     expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(config.BACKDROP_PRESETS.length)
     expect(checkedPreset()).toBe('Quiet')
@@ -211,7 +254,7 @@ describe('Settings › Appearance', () => {
   it('leaves Motion and Behind chats as they were set', async () => {
     localStorage.setItem(
       'yolren.backdrop',
-      JSON.stringify({ source: 'pattern', still: true, behindChats: true }),
+      JSON.stringify({ version: 2, source: 'pattern', still: true, behindChats: true }),
     )
     const config = await open()
     await press(
@@ -277,7 +320,7 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the gradient', async () => {
+  it('resets to the default', async () => {
     const config = await open()
     await choose('Pattern')
     await press(named('radio', 'Mint'))
@@ -287,7 +330,7 @@ describe('Settings › Appearance', () => {
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(checked('Background')).toBe('Gradient')
+    expect(checked('Background')).toBe('Clouds')
     await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })
@@ -310,7 +353,7 @@ describe('Settings › Appearance › Picture', () => {
     expect(page.textContent).toContain('Drop a picture here')
     expect(q('input[aria-label="Picture blur"]')).toBeNull()
     expect(named('radiogroup', 'Effect')).toBeNull()
-    expect(named('radiogroup', 'Gradient')).toBeNull()
+    expect(named('radiogroup', 'Position')).toBeNull()
     await press(named('radio', 'Gradient'))
     expect(config.backdrop().source).toBe('gradient')
     expect(q('input[aria-label="Picture blur"]')).toBeNull()

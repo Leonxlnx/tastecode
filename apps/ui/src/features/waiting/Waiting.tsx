@@ -26,10 +26,12 @@ import {
   type RefObject,
 } from 'react'
 import { ago } from '../../chats'
+import { Flipping } from '../../Flipping'
+import { Gliding } from '../../Gliding'
 import { Question, Steps, type QuestionKeys } from '../../chat/items'
 import { PlanCard } from '../../chat/PlanCard'
 import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
-import { ChatIcon, ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
+import { ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
 import { baseName } from '../../paths'
 import { FleetJobs } from '../fleet/FleetJobs'
 import { useFleet } from '../fleet/store'
@@ -59,6 +61,11 @@ function useNow() {
 
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && !!target.closest('input, textarea, [contenteditable]')
+
+/** The list, and in it the row picked: never the fading picture of one that was answered. */
+const rowsIn = (page: HTMLElement | null) =>
+  page?.querySelector<HTMLElement>('.yl-prs__rows') ?? null
+const PICKED = '[data-on]:not([inert]) > .yl-pr'
 
 /** In a step between devices, which answers for itself. */
 const inFleet = (target: EventTarget | null) =>
@@ -159,10 +166,22 @@ function Asked({
       answers.current = null
     }
   })
-  if (!row) return null
-  if (row.kind === 'question') return <Question chat={chat} item={row} keys={question} />
-  if (row.kind === 'tool') return <Steps chat={chat} items={[row]} live={false} />
-  return <PlanCard chat={chat} item={row} info={info} ready onRevise={onRevise} />
+  // A chat not read yet has its card a moment later: what stands under it makes room, not way.
+  return (
+    <Gliding of={shown ?? ''}>
+      {row && (
+        <div key={row.id} className="yl-arrive">
+          {row.kind === 'question' ? (
+            <Question chat={chat} item={row} keys={question} />
+          ) : row.kind === 'tool' ? (
+            <Steps chat={chat} items={[row]} live={false} />
+          ) : (
+            <PlanCard chat={chat} item={row} info={info} ready onRevise={onRevise} />
+          )}
+        </div>
+      )}
+    </Gliding>
+  )
 }
 
 function Mark({ kind }: { kind: WaitingEntry['item']['kind'] }) {
@@ -189,7 +208,7 @@ export function Waiting({
   const now = useNow()
   const [picked, setPicked] = useState<string | null>(null)
   const lastAt = useRef(0)
-  const rows = useRef<HTMLDivElement>(null)
+  const page = useRef<HTMLDivElement>(null)
   const answers = useRef<Answers | null>(null)
   /** The card a digit picked on last, with nothing pressed since. */
   const digit = useRef<string | null>(null)
@@ -221,23 +240,30 @@ export function Waiting({
     shown.current = next
   }, [on?.key])
 
+  // A change of the list brings its row into view before the rows glide (Flipping's onSettle).
+  const bring = () => {
+    if (!active) return
+    rowsIn(page.current)?.querySelector<HTMLElement>(PICKED)?.scrollIntoView({ block: 'nearest' })
+  }
+  useLayoutEffect(bring, [active])
   useLayoutEffect(() => {
     if (!active) return
-    const row = rows.current?.querySelector<HTMLElement>('[data-on] > .yl-pr')
-    row?.scrollIntoView({ block: 'nearest' })
+    const rows = rowsIn(page.current)
+    const row = rows?.querySelector<HTMLElement>(PICKED)
     // The focus goes with the row picked. One that was answered took it along: it is on the page's
     // body then, where no key reaches the list. Words being typed, or another pane, keep it.
     const held = document.activeElement
     const lost = !held || held === document.body
-    if (lost || (rows.current?.contains(held) && !typing(held)))
-      (row ?? rows.current)?.focus({ preventScroll: true })
+    if (lost || (rows?.contains(held) && !typing(held)))
+      (row ?? rows)?.focus({ preventScroll: true })
   }, [active, on?.key])
 
   // A step between devices that was answered took the focus along: back to the page, for its keys.
   useLayoutEffect(() => {
     if (!active || (document.activeElement && document.activeElement !== document.body)) return
-    const row = rows.current?.querySelector<HTMLElement>('[data-on] > .yl-pr')
-    ;(row ?? rows.current)?.focus({ preventScroll: true })
+    const rows = rowsIn(page.current)
+    const row = rows?.querySelector<HTMLElement>(PICKED)
+    ;(row ?? rows)?.focus({ preventScroll: true })
   }, [active, asks])
 
   // The steps between devices stand under the chats' rows and move as those come and go: a click
@@ -252,9 +278,10 @@ export function Waiting({
 
   useEffect(() => {
     if (!active) return
+    const rows = rowsIn(page.current)
     const held = document.activeElement
-    if (rows.current?.contains(held) || inFleet(held)) return
-    rows.current?.querySelector<HTMLElement>('[data-on] > .yl-pr')?.focus({ preventScroll: true })
+    if (rows?.contains(held) || inFleet(held)) return
+    rows?.querySelector<HTMLElement>(PICKED)?.focus({ preventScroll: true })
     // Once when the page comes up, and when it had nothing and now has something.
   }, [active, list.length > 0])
 
@@ -270,9 +297,9 @@ export function Waiting({
     const next = list[(Math.max(0, at) + step + list.length) % list.length]!
     pick(next.key)
     requestAnimationFrame(() => {
-      const section = [...(rows.current?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].find(
-        (one) => one.dataset['key'] === next.key,
-      )
+      const section = [
+        ...(rowsIn(page.current)?.querySelectorAll<HTMLElement>('[data-key]') ?? []),
+      ].find((one) => one.dataset['key'] === next.key)
       section?.querySelector<HTMLElement>(':scope > .yl-pr')?.focus({ preventScroll: true })
     })
   }
@@ -312,7 +339,7 @@ export function Waiting({
   }
 
   return (
-    <div className="yl-prs yl-waiting" onKeyDown={onKey}>
+    <div className="yl-prs yl-waiting" ref={page} onKeyDown={onKey}>
       <div className="yl-prs__side">
         <div className="yl-prs__top">
           <header className="yl-prs__head">
@@ -321,10 +348,16 @@ export function Waiting({
         </div>
         <div className="yl-prs__list">
           <div className="yl-edge" aria-hidden />
-          <div className="yl-prs__rows" ref={rows} role="list" tabIndex={-1}>
+          <Flipping
+            of={`${list.map((entry) => entry.key).join(' ')} ${on?.key ?? ''}`}
+            onSettle={bring}
+            className="yl-prs__rows"
+            role="list"
+            tabIndex={-1}
+          >
             {list.length === 0 && asks === 0 && (
               <div className="yl-prs__empty">
-                <ChatIcon />
+                <WaitingIcon size={16} />
                 <p>{WAITING_WORDS.empty}</p>
               </div>
             )}
@@ -337,6 +370,7 @@ export function Waiting({
                   className="yl-waiting__item"
                   role="listitem"
                   data-key={entry.key}
+                  data-flip={entry.key}
                   data-kind={item.kind}
                   data-on={here || undefined}
                 >
@@ -361,7 +395,7 @@ export function Waiting({
                   </button>
                   {here && (
                     <div
-                      className="yl-waiting__card"
+                      className="yl-waiting__card yl-arrive"
                       onPointerDownCapture={(e) => {
                         if (!(e.target instanceof Element && e.target.closest('.yl-waiting__open')))
                           pointerAt.current = performance.now()
@@ -398,7 +432,7 @@ export function Waiting({
                 </section>
               )
             })}
-          </div>
+          </Flipping>
           {asks > 0 && (
             <div
               className="f-fleet-waiting"

@@ -138,6 +138,7 @@ import {
   type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
+import { packagedServerEntry } from './server-entry.js'
 import { startupSettleDelay, summarizeAppMetrics } from './startup-metrics.js'
 import { StartupIdleGate } from './startup-idle.js'
 import { restoreMainWindowPresence } from './window-presence.js'
@@ -898,7 +899,7 @@ function startOwnedServer(): boolean {
   ownServerToken = randomBytes(24).toString('base64url')
   serverEnv = { ...serverEnv, HARNESS_INSTANCE_TOKEN: ownServerToken }
   const serverEntry = app.isPackaged
-    ? require.resolve('@harness/server')
+    ? packagedServerEntry(require.resolve('@harness/server'))
     : path.join(here, '../../server/dist/main.js')
   const supervisorCallbacks = {
     onLog: (line: string) => {

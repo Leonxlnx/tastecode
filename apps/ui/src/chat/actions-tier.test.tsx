@@ -31,6 +31,12 @@ vi.mock('./store', async (actual) => ({
   useSummary: () => summaryState.current,
 }))
 
+const git = vi.hoisted(() => ({ read: null as { repo: boolean; failed?: boolean } | null }))
+vi.mock('../features/git/where', async (actual) => ({
+  ...(await actual<typeof import('../features/git/where')>()),
+  useRepo: () => git.read,
+}))
+
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { withTier } = await import('./setupTier')
@@ -131,6 +137,14 @@ describe('follow-up senders keep Ultracode and Fast active (S065)', () => {
     ).toMatchObject({ tier: 'custom' })
   })
 
+  it('leaves the tier the chat ran on last once its switch is off', () => {
+    const last = { agent: 'codex', model: 'gpt-5', effort: 'high', mode: 'auto' } as const
+    setFast(true)
+    expect(withTier({ ...last, tier: 'priority' })).toEqual({ ...last, tier: 'priority' })
+    setFast(false)
+    expect(withTier({ ...last, tier: 'priority' })).toEqual(last)
+  })
+
   it('sends Ultracode on Send review (ReviewBar)', async () => {
     setMode('ultracode', true)
     chatInfoState.current = {
@@ -209,5 +223,39 @@ describe('follow-up senders keep Ultracode and Fast active (S065)', () => {
       tier: 'ultracode',
     })
     await act(async () => root.unmount())
+  })
+
+  it('offers no Commit and no Create PR in InfoPane for a folder git does not know', async () => {
+    summaryState.current = {
+      id: 'c1',
+      title: 'Fix',
+      cwd: 'E:/plain',
+      agent: 'claude-code',
+      created: 1,
+      updated: 2,
+      state: 'idle',
+      unread: false,
+    }
+    chatInfoState.current = {
+      setup: { agent: 'claude-code', model: 'opus', effort: 'high', mode: 'auto' },
+      files: [{ path: 'a.ts', added: 1, removed: 0 }],
+      tokens: { in: 0, cached: 0, out: 0 },
+      tasks: [],
+    } as unknown as ChatInfo
+    const shown = async (read: typeof git.read) => {
+      git.read = read
+      const box = document.createElement('div')
+      document.body.append(box)
+      const root = createRoot(box)
+      await act(async () => root.render(<InfoPane active close={() => {}} open={() => {}} />))
+      const names = [...box.querySelectorAll('.yl-info__actions button')].map((b) => b.textContent)
+      await act(async () => root.unmount())
+      git.read = null
+      return names
+    }
+    expect(await shown({ repo: false })).toEqual(['Review changes'])
+    expect(await shown({ repo: true })).toEqual(['Review changes', 'Commit', 'Create PR'])
+    // Git could not be asked: nothing is taken away on a guess.
+    expect(await shown({ repo: false, failed: true })).toContain('Commit')
   })
 })

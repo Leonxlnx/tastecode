@@ -28,7 +28,11 @@ import {
 import { PRODUCT_NAME } from '@harness/contracts'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
-import { mapProviderSession, StartupCleanupError } from './provider-session.js'
+import {
+  isProviderSessionMissing,
+  mapProviderSession,
+  StartupCleanupError,
+} from './provider-session.js'
 
 const loadAcpAdapter = retryableLazy(() => import('@harness/adapter-acp'))
 const loadAntigravityAdapter = retryableLazy(() => import('@harness/adapter-antigravity'))
@@ -58,6 +62,11 @@ export type StartOptions = {
   agent?: string | undefined
   /** Provider-owned history should not retain product-internal background work. */
   ephemeral?: boolean | undefined
+  /**
+   * A writing job that must not use tools (a title, a commit message). An engine
+   * that can start without its tools does, so their definitions are not sent.
+   */
+  toolless?: boolean | undefined
   /**
    * Run this session in a private git worktree rather than in the project
    * folder itself, so two agents cannot overwrite each other.
@@ -570,7 +579,11 @@ async function customHarnessOperation<T>(
     return await customHarnessDeadline(harness, phase, operation)
   } catch (cause) {
     const error = actionableLaunchError(harness, cause)
-    throw new Error(`${harness.displayName} could not ${phase}: ${error.message}`)
+    const told = new Error(`${harness.displayName} could not ${phase}: ${error.message}`, { cause })
+    // The chat starts a new session where its saved one is gone, whoever runs the agent.
+    throw isProviderSessionMissing(cause)
+      ? Object.assign(told, { code: 'provider_session_missing' })
+      : told
   }
 }
 
@@ -1245,6 +1258,7 @@ function claudeRuntime(
           approval: options.approval,
           instructions: options.instructions,
           ephemeral: options.ephemeral,
+          toolless: options.toolless,
           mcpServers: options.mcpServers,
           mcpCredentials: options.mcpCredentials,
           context: options.context,

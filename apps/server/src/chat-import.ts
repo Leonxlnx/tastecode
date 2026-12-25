@@ -15,13 +15,13 @@ import type {
 } from '@harness/contracts'
 import { withKeptPictures } from './imported-pictures.js'
 import {
-  importedEvents,
+  importedEventsInSlices,
   folderKey,
   ProjectFolders,
   savedFolder,
   type ProviderHistory,
 } from './provider-history.js'
-import type { Store } from './store.js'
+import type { SavedPrompt, Store } from './store.js'
 
 /** A chat another app saved, in the shape provider history already uses. */
 export type SavedChat = ProviderHistorySession & {
@@ -94,10 +94,10 @@ type Dependencies = {
   readers: readonly ChatImportReader[]
   /** Where the pictures of saved prompts are kept. Absent: they stay in the chat's rows. */
   attachmentsDir?: string
-  /** A chat with a turn under way is left as it is. */
+  /** A chat with a turn under way, or a prompt on its way, is left as it is. */
   isBusy?(threadId: string): boolean
-  /** Deletes chats as a user would: their saved sessions stay on disk and out of the list. */
-  remove?(threadIds: string[]): Promise<void>
+  /** Deletes a chat as a user would: its saved session stays on disk and out of the list. */
+  remove?(threadId: string): Promise<void>
   changed(threadIds: string[]): void
   progress(job: ChatImportJob): void
   log(message: string): void
@@ -106,8 +106,15 @@ type Dependencies = {
 /** How often a running import reports. Each report repaints a progress bar. */
 const REPORT_EVERY_MS = 120
 
+/** What a message says in place of a file that could not be copied, before its name. */
+export const UNAVAILABLE_ATTACHMENT = '[Attachment unavailable:'
+/** Prompts this close together are one, whatever words each app saved for it. */
+const SENT_AS_ONE_MS = 5_000
 /** How far apart two apps may date the same message. */
 const SAME_MESSAGE_MS = 60_000
+
+/** A prompt this long is the same one in both apps by its words alone; "go on" is not. */
+const TELLING_CHARACTERS = 24
 
 /** How many chats that could not be imported a job names; `failed` counts them all. */
 const FAILED_NAMED = 50
@@ -309,7 +316,10 @@ export class ChatImportService {
     const workspace = this.#workspaces.get(source)
     if (!workspace || (!workspace.projects.size && !workspace.chats.length))
       throw new Error('This workspace is no longer listed. Scan again.')
-    return this.#start(workspace.chats, source, workspace.projects)
+    // Newest first, so the chats in use are there while the rest still come in. Chosen chats
+    // keep the order they were sent in: the window tells its rows apart by it.
+    const chats = [...workspace.chats].sort((a, b) => b.chat.updatedAt - a.chat.updatedAt)
+    return this.#start(chats, source, workspace.projects)
   }
 
   #start(chosen: Listed[], source?: string, projects?: Map<string, SavedProject>): ChatImportJob {
@@ -324,12 +334,7 @@ export class ChatImportService {
     }
     this.#job = job
     this.#stopping = false
-    // Newest first, so the chats in use are there while the rest still come in.
-    void this.#run(
-      [...chosen].sort((a, b) => b.chat.updatedAt - a.chat.updatedAt),
-      job,
-      projects,
-    )
+    void this.#run(chosen, job, projects)
     return { ...job }
   }
 
@@ -349,6 +354,11 @@ export class ChatImportService {
    * own turns and date, as one the provider dated keeps that date.
    */
   async #update(threadId: string, saved: SavedChat, reader?: ChatImportReader): Promise<void> {
+    // A file that was locked or not on this computer can be there now.
+    const lacksFile = () =>
+      this.deps.store
+        .importedPrompts(threadId)
+        .some(({ text }) => text.includes(UNAVAILABLE_ATTACHMENT))
     const { store } = this.deps
     const at = store.thread(threadId)?.lastActiveAt
     if (at === undefined || this.deps.isBusy?.(threadId) || store.hasLocalHistory(threadId)) return
@@ -356,12 +366,22 @@ export class ChatImportService {
     if (
       copy &&
       (at !== saved.updatedAt ||
-        (store.importedUntil(threadId) ?? 0) < (saved.lastMessageAt ?? saved.updatedAt))
+        (store.importedUntil(threadId) ?? 0) < (saved.lastMessageAt ?? saved.updatedAt) ||
+        lacksFile())
     ) {
       const entries = await this.#entries(reader, saved, threadId)
       const proceed = () => !this.#closed && !this.deps.isBusy?.(threadId)
       // An app that lost a chat's messages must not empty the copy.
       if (!entries.length || !proceed()) return
+      // Its app went back to an older state, as from a backup: the copy keeps what came after.
+      const newest = entries.reduce(
+        (last, { event }) =>
+          event.type === 'item.completed' && event.item.type === 'message'
+            ? Math.max(last, event.item.createdAt)
+            : last,
+        0,
+      )
+      if ((store.importedUntil(threadId) ?? 0) > newest + SAME_MESSAGE_MS) return
       const merged = await store.mergeProviderHistoryInSlices(threadId, saved.revision, entries, {
         proceed,
       })
@@ -375,7 +395,8 @@ export class ChatImportService {
   /**
    * Provider history lists each session of a folder as a chat, and a chat of another app can
    * have run on several. Those an imported copy holds in full are taken off the list. One
-   * answered here, or continued elsewhere after the copy ends, has more and stays.
+   * answered here, or with a prompt the copy lacks, has more and stays. Each goes right after
+   * it was judged: over many chats, minutes later, the person can have written in it.
    */
   async #removeDuplicates(
     copies: ReadonlyMap<string, SavedChat>,
@@ -383,8 +404,10 @@ export class ChatImportService {
     history: ProviderHistory,
   ): Promise<number> {
     const { store, remove } = this.deps
-    if (!remove) return 0
-    const found = new Set<string>()
+    if (!remove || !copies.size) return 0
+    // A turn that ended elsewhere since the last listing is in no list and no chat yet.
+    await history.refresh()
+    let removed = 0
     for (const [copy, saved] of copies) {
       if (this.#closed || this.#stopping) break
       const sessions = [
@@ -397,34 +420,39 @@ export class ChatImportService {
       const read = store.importedUntil(copy) ?? 0
       const whole = read + SAME_MESSAGE_MS >= (saved.lastMessageAt ?? saved.updatedAt)
       const until = (whole ? saved.updatedAt : read) + SAME_MESSAGE_MS
+      let prompts: SavedPrompt[] | undefined
       for (const { provider, sessionId } of sessions) {
         const id = `external:${provider}:${sessionId}`
         const thread = store.thread(id)
         const kept = () =>
           this.deps.isBusy?.(id) || store.queuedTurns(id).length > 0 || store.hasLocalHistory(id)
-        if (!thread || thread.worktreePath || used.has(id) || found.has(id) || kept()) continue
-        if (thread.lastActiveAt > until) {
-          // A provider also writes to a session when it only closes it: its messages decide.
-          const loaded = await history.load(id).then(
-            () => true,
-            () => false,
-          )
-          const last = store.importedUntil(id)
-          // Its file was deleted before it was ever read: the copy is all there is of it.
-          const lost =
-            !loaded &&
-            last === undefined &&
-            history.savedSessions(provider)?.every(({ session }) => session.id !== sessionId)
-          if (!lost && (!loaded || last === undefined || last > until)) continue
-          if (kept()) continue
+        if (!thread || thread.worktreePath || used.has(id) || kept()) continue
+        // Its messages decide, not its date: a provider also writes to a session when it only
+        // closes it, and the person can have gone on in it elsewhere before the copy ends.
+        const loaded = await history.load(id).then(
+          () => true,
+          () => false,
+        )
+        const last = store.importedUntil(id)
+        // Its file was deleted before it was ever read: the copy is all there is of it.
+        const lost =
+          !loaded &&
+          last === undefined &&
+          history.savedSessions(provider)?.every(({ session }) => session.id !== sessionId)
+        if (!lost) {
+          if (!loaded || !history.isReadInFull(id) || last === undefined || last > until) continue
+          prompts ??= store.importedPrompts(copy)
+          if (!holdsPrompts(prompts, store.importedPrompts(id))) continue
         }
-        if (thread.pinned) store.setThreadPinned(copy, true, saved.pinOrder)
-        found.add(id)
+        const pinned = store.thread(id)?.pinned
+        if (this.#closed || kept()) continue
+        await remove(id)
+        removed += 1
+        if (pinned) store.setThreadPinned(copy, true, saved.pinOrder)
       }
       await nextTurn()
     }
-    if (found.size) await remove([...found])
-    return found.size
+    return removed
   }
 
   /** A repeat import can precede a rescan or outlive the provider's source file. */
@@ -432,14 +460,31 @@ export class ChatImportService {
     const { store } = this.deps
     const copy = importedThreadId(source, saved.id)
     if (store.hasImportedChat(copy)) return copy
-    if (known && store.thread(known)) return known
+    // A session archived at its provider is a closed chat here, in no list, and cannot be gone on
+    // with. A chat its app still shows is not here with that: it comes in as a copy.
+    const hidden = (id: string) =>
+      !saved.archived &&
+      store.thread(id)?.closedAt !== undefined &&
+      id.startsWith('external:') &&
+      !store.hasLocalHistory(id)
+    if (known && store.thread(known)) return hidden(known) ? undefined : known
     if (!saved.nativeSession || saved.mergedSessions?.length) return undefined
     const external = store.thread(`external:${saved.provider}:${saved.nativeSession}`)
     return external &&
       samePath(external.projectPath, saved.workspacePath) &&
-      store.hasImportedChat(external.id)
+      store.hasImportedChat(external.id) &&
+      !hidden(external.id)
       ? external.id
       : undefined
+  }
+
+  #deletedHere(source: string, saved: SavedChat): boolean {
+    return this.deps.store.wasChatDeleted(
+      importedThreadId(source, saved.id),
+      saved.nativeSession && !saved.mergedSessions?.length
+        ? { provider: saved.provider, sessionId: saved.nativeSession }
+        : undefined,
+    )
   }
 
   async #run(
@@ -469,11 +514,18 @@ export class ChatImportService {
           break
         }
         try {
+          const { store } = this.deps
           const { saved, chat, session } = listed
           const existing =
             projects && saved ? this.#existing(chat.source, saved, listed.existing) : undefined
+          // Everything again adds what is new. A chat deleted here stays deleted; choosing it
+          // by itself still brings it back.
+          if (projects && saved && !existing && this.#deletedHere(chat.source, saved)) {
+            job.deleted = (job.deleted ?? 0) + 1
+            job.done += 1
+            continue
+          }
           const thread = existing ?? (await this.#importChat(listed, history))
-          const { store } = this.deps
           if (saved?.pinOrder) store.setThreadPinned(thread, true, saved.pinOrder)
           // Legacy copies were closed and invisible. Archived chats belong in the
           // sidebar's manual archive. Leave an existing chat the user reopened alone.
@@ -486,8 +538,8 @@ export class ChatImportService {
             store.settleThread(thread, 'manual', saved.archivedAt ?? saved.updatedAt)
           }
           if (existing) {
-            job.matched = (job.matched ?? 0) + 1
             if (saved) await this.#update(existing, saved, listed.reader)
+            job.matched = (job.matched ?? 0) + 1
             // A provider can discover a chat before T3 is imported. Upgrade
             // its automatic title only if it still has the provider's name.
             if (
@@ -633,7 +685,7 @@ export class ChatImportService {
 
   async #entries(reader: ChatImportReader, saved: SavedChat, threadId: string) {
     return withKeptPictures(
-      importedEvents(await reader.read(saved), threadId, []),
+      await importedEventsInSlices(await reader.read(saved), threadId, []),
       this.deps.attachmentsDir,
       this.deps.log,
     )
@@ -696,6 +748,36 @@ function folderLabel(folder: string, home = os.homedir()): string {
   const relative = path.relative(home, folder)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return folder
   return path.join('~', relative)
+}
+
+/** Whether each prompt of a saved session has one of its own in the copy. */
+function holdsPrompts(copy: readonly SavedPrompt[], session: readonly SavedPrompt[]): boolean {
+  const free = [...copy]
+  const without = (
+    prompts: readonly SavedPrompt[],
+    same: (left: SavedPrompt, right: SavedPrompt) => boolean,
+  ) =>
+    prompts.filter((prompt) => {
+      // A picture the copy lost is still in the session.
+      const at = free.findIndex((one) => one.files >= prompt.files && same(one, prompt))
+      if (at !== -1) free.splice(at, 1)
+      return at === -1
+    })
+  const near = (left: SavedPrompt, right: SavedPrompt) =>
+    Math.abs(left.at - right.at) <= SAME_MESSAGE_MS
+  const words = (left: SavedPrompt, right: SavedPrompt) => left.text.trim() === right.text.trim()
+  const within = (left: SavedPrompt, right: SavedPrompt) =>
+    left.text.includes(right.text.trim()) || right.text.includes(left.text.trim())
+  let rest = without(session, (left, right) => near(left, right) && words(left, right))
+  // The other app puts context around what it sends, and can word a short request anew.
+  rest = without(rest, (left, right) => near(left, right) && within(left, right))
+  rest = without(rest, (left, right) => Math.abs(left.at - right.at) <= SENT_AS_ONE_MS)
+  // It can also hold a prompt back for longer, such as while it sets up a checkout.
+  rest = without(
+    rest,
+    (left, right) => right.text.trim().length >= TELLING_CHARACTERS && words(left, right),
+  )
+  return !rest.length
 }
 
 function samePath(left: string, right: string): boolean {

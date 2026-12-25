@@ -9,12 +9,15 @@ import {
   type CSSProperties,
 } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
-import { readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
+import { Fold } from '../Fold'
+import { host, readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon, CheckIcon } from '../pages/NavIcons'
 import { useFileMenu } from '../features/links/FileMenu'
 import type { OpenFile } from '../features/links/open'
 import type { PaneProps } from '../RightPanel'
+import { choose, chooseHunk, keepHunks, useLeftOut, useLeftParts } from '../features/commit/foot'
+import { Pick, type Mark } from '../features/commit/Pick'
 import { LeftComments, ReviewBar, useLineComments } from '../features/review/Review'
 import {
   FileActions,
@@ -29,13 +32,16 @@ import { DiffLine, useDiffInk } from '../chat/DiffLine'
 import { chatNow, useCurrentChat, useSummary } from '../chat/store'
 import { Segments } from '../Segments'
 import { CommitBox } from './Commit'
+import { askRun } from './scripts'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
 const POLL_MS = 4000
 /** The longest pause between two looks at a folder that git needs long for. */
 const SLOW_POLL_MS = 60_000
-const UNREAD = "Git couldn't read the changes"
+const UNREAD = 'Git couldn’t read the changes'
 const FOLD_MS = 240
+/** How long a file's lines may take before the wait for them shows. */
+const WAIT_MS = 150
 const FIRST_ROWS = 400
 const FIRST_LINES = 1200
 /** How long "Mark all seen" can be taken back. */
@@ -77,9 +83,11 @@ type Scope = 'new' | 'turn' | 'all'
 
 const NONE: ReadonlySet<string> = new Set()
 
-export function ChangesPane({ active }: PaneProps) {
+export function ChangesPane({ active, open }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
+  /** The folder `data` is of: the last one's is still here for a moment after a switch. */
+  const [dataOf, setDataOf] = useState(folder.path)
   /** `data` was read since the tool came up. */
   const [upToDate, setUpToDate] = useState(false)
   const [openFiles, setOpenFiles] = useState<string[]>([])
@@ -176,6 +184,7 @@ export function ChangesPane({ active }: PaneProps) {
       }
       setUnread(null)
       setUpToDate(true)
+      setDataOf(path)
       const sign = JSON.stringify(next)
       if (sign !== last.current || opened.current.length > 0) setRound(++rounds.current)
       if (sign === last.current) return
@@ -321,6 +330,25 @@ export function ChangesPane({ active }: PaneProps) {
   const removed = files.reduce((sum, one) => sum + one.removed, 0)
   const shown = more ? files : files.slice(0, FIRST_ROWS)
   const listed = every.map((one) => one.file)
+  // What goes into the next commit: every file until you leave it out.
+  const picking = host.engine ? folder.path : null
+  const out = new Set(useLeftOut(picking))
+  const parts = useLeftParts(picking)
+  const leftOut = files.filter((one) => out.has(one.file)).length
+  const inPart = files.some((one) => parts[one.file] !== undefined)
+  const reviewed = hunks.files
+  useEffect(() => {
+    // The hunks of the folder before say nothing about what is left out here.
+    if (picking === null || dataOf !== picking) return
+    for (const [file, { hunks: all }] of reviewed)
+      keepHunks(
+        picking,
+        file,
+        all.map((one) => one.id),
+      )
+  }, [picking, dataOf, reviewed])
+
+  const at = folder.path
 
   return (
     <>
@@ -332,9 +360,9 @@ export function ChangesPane({ active }: PaneProps) {
             UNREAD
           ) : (
             <>
-              {files.length} {files.length === 1 ? 'file' : 'files'}
-              <span className="yl-plus">+{added.toLocaleString()}</span>
-              <span className="yl-minus">−{removed.toLocaleString()}</span>
+              {files.length.toLocaleString('en-US')} {files.length === 1 ? 'file' : 'files'}
+              <span className="yl-plus">+{added.toLocaleString('en-US')}</span>
+              <span className="yl-minus">−{removed.toLocaleString('en-US')}</span>
             </>
           ))
         }
@@ -365,23 +393,40 @@ export function ChangesPane({ active }: PaneProps) {
           </span>
         </Tool>
       </PaneHead>
-      {scoped && (
-        <div className="yl-chgs__scope" ref={scopeBox}>
-          <Segments
-            label="Which changes"
-            value={scope}
-            options={[
-              { id: 'new', label: 'New', ...(seen.files ? { count: unseen.length } : {}) },
-              { id: 'turn', label: 'This turn', count: inTurn.length },
-              { id: 'all', label: 'All', count: every.length },
-            ]}
-            onChange={(next) => {
-              keepPlaces()
-              setScope(next)
-            }}
-          />
-        </div>
-      )}
+      <Fold>
+        {scoped && (
+          <div className="yl-chgs__scope" ref={scopeBox}>
+            {picking && files.length > 0 && (
+              <Pick
+                mark={leftOut === files.length ? 'none' : leftOut > 0 || inPart ? 'some' : 'all'}
+                label={
+                  leftOut === 0 && !inPart ? 'Leave all out of the commit' : 'Commit all of these'
+                }
+                onPick={(on) =>
+                  choose(
+                    picking,
+                    files.map((one) => one.file),
+                    on,
+                  )
+                }
+              />
+            )}
+            <Segments
+              label="Which changes"
+              value={scope}
+              options={[
+                { id: 'new', label: 'New', ...(seen.files ? { count: unseen.length } : {}) },
+                { id: 'turn', label: 'This turn', count: inTurn.length },
+                { id: 'all', label: 'All', count: every.length },
+              ]}
+              onChange={(next) => {
+                keepPlaces()
+                setScope(next)
+              }}
+            />
+          </div>
+        )}
+      </Fold>
       <div className="yl-pane__body">
         <HunkNotes
           notes={hunks.notes}
@@ -390,28 +435,30 @@ export function ChangesPane({ active }: PaneProps) {
           onPutBack={hunks.putBack}
           onDismiss={hunks.dismiss}
         />
-        {cleared && (
-          <div className="f-hunk-notes" role="status">
-            <div className="f-hunk-note">
-              <span className="f-hunk-note__text">
-                Marked {cleared.was.length} {cleared.was.length === 1 ? 'file' : 'files'} as seen
-              </span>
-              <button
-                type="button"
-                className="yl-set__btn"
-                ref={takeBack}
-                onClick={() => {
-                  keepPlaces()
-                  seen.takeBack(cleared)
-                  focusScope()
-                  setCleared(null)
-                }}
-              >
-                Take back
-              </button>
+        <Fold>
+          {cleared && (
+            <div className="f-hunk-notes" role="status">
+              <div className="f-hunk-note">
+                <span className="f-hunk-note__text">
+                  Marked {cleared.was.length} {cleared.was.length === 1 ? 'file' : 'files'} as seen
+                </span>
+                <button
+                  type="button"
+                  className="yl-set__btn"
+                  ref={takeBack}
+                  onClick={() => {
+                    keepPlaces()
+                    seen.takeBack(cleared)
+                    focusScope()
+                    setCleared(null)
+                  }}
+                >
+                  Undo
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </Fold>
         {!folder.path ? (
           <NoFolder what="changes" />
         ) : folder.gone ? (
@@ -420,18 +467,31 @@ export function ChangesPane({ active }: PaneProps) {
             detail={`${folder.display} was moved or deleted. Put it back, or start a new chat in another project.`}
           />
         ) : unread && files.length === 0 ? (
-          <Empty title={UNREAD} detail={unread} />
+          <Empty
+            title={UNREAD}
+            detail={<WhyUnread error={unread} />}
+            action={{
+              label: 'Try again',
+              icon: <RefreshIcon />,
+              onClick: () => setSpins((n) => n + 1),
+            }}
+          />
         ) : !data ? (
           <Skeleton />
         ) : data.git === 'missing' ? (
           <Empty
-            title="Git isn't installed."
+            title="Git isn’t installed"
             detail={
               <>
-                Install it in a terminal, then check again:{' '}
+                Install it with this line in a terminal:{' '}
                 <code>{MAC ? 'xcode-select --install' : 'winget install Git.Git'}</code>
               </>
             }
+            action={{
+              label: 'Check again',
+              icon: <RefreshIcon />,
+              onClick: () => setSpins((n) => n + 1),
+            }}
           />
         ) : !data.repo ? (
           <Empty
@@ -473,12 +533,7 @@ export function ChangesPane({ active }: PaneProps) {
         ) : files.length === 0 ? (
           <LeftComments
             files={listed}
-            empty={
-              <Empty
-                title="No changes"
-                detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
-              />
-            }
+            empty={<Empty title="No changes" detail="Everything is committed." />}
           />
         ) : (
           <div className="yl-chgs" ref={list}>
@@ -489,6 +544,20 @@ export function ChangesPane({ active }: PaneProps) {
                 open={openFiles.includes(change.file)}
                 patch={freshPatch(change.file) ?? patches[keyOf(change)]}
                 review={hunks.review(change.file)}
+                picked={
+                  !picking
+                    ? undefined
+                    : out.has(change.file)
+                      ? 'none'
+                      : parts[change.file]
+                        ? 'some'
+                        : 'all'
+                }
+                left={parts[change.file]}
+                onPick={(on) => picking && choose(picking, [change.file], on)}
+                onPickHunk={(all, hunk, on) =>
+                  picking && chooseHunk(picking, change.file, all, hunk, on)
+                }
                 chat={chat}
                 seen={scoped ? seen.files?.get(change.file) : undefined}
                 onSeen={() => look(change.file)}
@@ -524,24 +593,19 @@ export function ChangesPane({ active }: PaneProps) {
           path={folder.path}
           changes={data}
           active={active}
-          upToDate={upToDate}
+          upToDate={upToDate && dataOf === folder.path}
           onChanged={() => setSpins((n) => n + 1)}
+          onRun={
+            at && open
+              ? (run) => {
+                  askRun(at, { name: 'git', run })
+                  open('terminal')
+                }
+              : undefined
+          }
         />
       )}
     </>
-  )
-}
-
-function Bar({ added, removed }: { added: number; removed: number }) {
-  const total = added + removed
-  const plus = total ? Math.round((added / total) * 5) : 0
-  const minus = total ? Math.min(5 - plus, Math.round((removed / total) * 5)) : 0
-  return (
-    <span className="yl-bar" aria-hidden>
-      {Array.from({ length: 5 }, (_, i) => (
-        <i key={i} data-kind={i < plus ? 'add' : i < plus + minus ? 'del' : undefined} />
-      ))}
-    </span>
   )
 }
 
@@ -550,6 +614,10 @@ function ChangeRow({
   open,
   patch,
   review: reviewed,
+  picked,
+  left,
+  onPick,
+  onPickHunk,
   chat,
   seen,
   onSeen,
@@ -561,6 +629,12 @@ function ChangeRow({
   open: boolean
   patch: Patch | undefined
   review: FileReview | undefined
+  /** It goes into the next commit; undefined where nothing can be committed. */
+  picked: Mark | undefined
+  /** The hunks of it that don't, when the rest does. */
+  left: readonly string[] | undefined
+  onPick: (on: boolean) => void
+  onPickHunk: (hunks: readonly string[], hunk: string, on: boolean) => void
   chat: string | null
   /** What you looked at of it; undefined where that can't be told. */
   seen: SeenFile | undefined
@@ -580,6 +654,24 @@ function ChangeRow({
       if (decision === 'accept' && !hunk && seen) onSeen()
     }) satisfies FileReview['decide'],
   }
+  // Only a file changed in several places can go in part: a new one or a renamed one is one thing.
+  const places = reviewed?.file
+  const pickHunk: PickHunk | undefined =
+    picked !== undefined &&
+    places &&
+    places.status === 'modified' &&
+    !places.binary &&
+    places.hunks.length > 1
+      ? {
+          on: (hunk) => picked === 'all' || (picked === 'some' && !left?.includes(hunk)),
+          pick: (hunk, on) =>
+            onPickHunk(
+              places.hunks.map((one) => one.id),
+              hunk,
+              on,
+            ),
+        }
+      : undefined
   const { menuOn, keyedClick, menu } = useFileMenu(undefined, false)
   const { dir, name } = split(change.file)
   const [drawn, setDrawn] = useState(open)
@@ -589,12 +681,24 @@ function ChangeRow({
     const timer = window.setTimeout(() => setDrawn(false), FOLD_MS)
     return () => clearTimeout(timer)
   }, [open, drawn])
+  // Its room opens onto its lines, at their height, not onto the wait for them: that only shows
+  // where they take a while.
+  const read = isRead(patch, since)
+  const [room, setRoom] = useState(open && read)
+  if (open && read && !room) setRoom(true)
+  if (!open && room) setRoom(false)
+  useEffect(() => {
+    if (!open || read) return
+    const timer = window.setTimeout(() => setRoom(true), WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [open, read])
   return (
     <div
       className="yl-chg"
       data-flip={change.file}
       data-seen={seen?.state === 'seen' ? '' : undefined}
     >
+      {picked !== undefined && <Pick mark={picked} label={`Commit ${name}`} onPick={onPick} />}
       <button
         className="yl-row yl-chg__row"
         aria-expanded={open}
@@ -611,16 +715,15 @@ function ChangeRow({
         <span className="yl-chg__name" data-status={change.status}>
           {name}
         </span>
-        <span className="yl-chg__dir">{dir}</span>
+        <span className="yl-chg__dir">
+          <span>{dir}</span>
+        </span>
         <span className="yl-chg__end">
-          {change.binary ? (
-            <span className="yl-chg__binary">Binary</span>
-          ) : (
-            <>
-              {change.added > 0 && <span className="yl-plus">+{change.added}</span>}
-              {change.removed > 0 && <span className="yl-minus">−{change.removed}</span>}
-              <Bar added={change.added} removed={change.removed} />
-            </>
+          {change.added > 0 && (
+            <span className="yl-plus">+{change.added.toLocaleString('en-US')}</span>
+          )}
+          {change.removed > 0 && (
+            <span className="yl-minus">−{change.removed.toLocaleString('en-US')}</span>
           )}
           <span className="yl-chg__letter" title={WORD[change.status]}>
             {LETTER[change.status]}
@@ -628,7 +731,7 @@ function ChangeRow({
         </span>
       </button>
       {menu}
-      <div className="yl-acc" data-open={open || undefined}>
+      <div className="yl-acc" data-open={(open && room) || undefined}>
         <div className="yl-acc__inner">
           {drawn && (
             <Diff
@@ -636,6 +739,7 @@ function ChangeRow({
               patch={patch}
               since={since}
               review={review}
+              pickHunk={pickHunk}
               seen={
                 seen && {
                   on: seen.state === 'seen',
@@ -647,6 +751,19 @@ function ChangeRow({
         </div>
       </div>
     </div>
+  )
+}
+
+/** Git's words for a folder it wouldn't read, without its own prefix. The one refusal with a known
+    way out says it: git reads no repository that another user of the computer owns. */
+function WhyUnread({ error }: { error: string }) {
+  const [, owned] = /detected dubious ownership in repository at '(.+?)'/.exec(error) ?? []
+  if (owned === undefined) return error.replace(/^(?:fatal|error): /, '')
+  return (
+    <>
+      The folder belongs to another user of this computer. If you trust it, run this in a terminal:{' '}
+      <code>git config --global --add safe.directory {JSON.stringify(owned)}</code>
+    </>
   )
 }
 
@@ -668,11 +785,14 @@ function parse(patch: string): Line[] {
       const match = /@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)/.exec(line)
       old = Number(match?.[1] ?? 1)
       now = Number(match?.[3] ?? 1)
-      const span = Number(match?.[4] ?? 1)
+      // Where it only took lines away, it is named by those.
+      const gone = match?.[4] === '0'
+      const span = Number(match?.[gone ? 2 : 4] ?? 1)
+      const from = gone ? old : now
       const where = match?.[5]?.trim()
       lines.push({
         kind: 'hunk',
-        text: where || (span > 1 ? `Lines ${now}–${now + span - 1}` : `Line ${now}`),
+        text: where || (span > 1 ? `Lines ${from}–${from + span - 1}` : `Line ${from}`),
         raw: line,
       })
     } else if (line.startsWith('+')) lines.push({ kind: 'add', text: line.slice(1), n: now++ })
@@ -691,14 +811,21 @@ const NO_LINES: Record<NonNullable<Patch['nothing']>, string> = {
   empty: 'An empty file: no lines to show.',
   mode: 'Only its permissions changed.',
   same: 'No lines changed.',
-  unread: "Couldn't read this file's changes.",
+  unread: 'Couldn’t read this file’s changes.',
 }
+
+/** Which hunks of a file go into the next commit, and what changes that. */
+type PickHunk = { on: (hunk: string) => boolean; pick: (hunk: string, on: boolean) => void }
+
+const isRead = (patch: Patch | undefined, since: string | null | undefined) =>
+  patch !== undefined && (patch.patch !== '' || !!patch.nothing) && since !== undefined
 
 function Diff({
   change,
   patch,
   since,
   review: hunks,
+  pickHunk,
   seen,
 }: {
   change: Change
@@ -707,6 +834,7 @@ function Diff({
       the whole diff to show. */
   since: string | null | undefined
   review?: FileReview | undefined
+  pickHunk?: PickHunk | undefined
   seen?: FileSeen | undefined
 }) {
   const [all, setAll] = useState(false)
@@ -720,7 +848,7 @@ function Diff({
   const cut = typeof since === 'string' && !whole
   const shown = cut ? undefined : hunks
   const actions = (shown || seen) && <FileActions review={shown} seen={seen} />
-  if (!patch || (patch.patch === '' && !patch.nothing) || since === undefined) {
+  if (!patch || !isRead(patch, since)) {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
         <i />
@@ -733,7 +861,7 @@ function Diff({
     return (
       <>
         {actions}
-        <p className="yl-diff__quiet">A binary file: no lines to show.</p>
+        <p className="yl-diff__quiet">Not a text file: no lines to show.</p>
       </>
     )
   return (
@@ -763,6 +891,7 @@ function Diff({
           part={cut}
           truncated={patch.truncated === true && !cut}
           hunks={shown}
+          pickHunk={pickHunk}
           review={review}
           all={all}
           onAll={() => setAll(true)}
@@ -781,6 +910,7 @@ function DiffLines({
   part,
   truncated,
   hunks,
+  pickHunk,
   review,
   all,
   onAll,
@@ -793,6 +923,7 @@ function DiffLines({
   part: boolean
   truncated: boolean
   hunks: FileReview | undefined
+  pickHunk: PickHunk | undefined
   review: ReturnType<typeof useLineComments>
   all: boolean
   onAll: () => void
@@ -818,12 +949,23 @@ function DiffLines({
           <Fragment key={i}>
             <DiffLine
               kind={line.kind}
-              number={marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
+              number={
+                hunk && pickHunk ? (
+                  <Pick
+                    mark={pickHunk.on(hunk.id) ? 'all' : 'none'}
+                    label={`Commit ${line.text}`}
+                    onPick={(on) => pickHunk.pick(hunk.id, on)}
+                  />
+                ) : (
+                  (marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>)
+                )
+              }
               picked={marks?.picked(i)}
               text={line.text}
               {...at(i)}
             >
-              {hunk && hunks && (
+              {/* A file's only change has the file's own Keep and Undo, right over it. */}
+              {hunk && hunks && (hunks.file.hunks.length > 1 || hunk.decision === 'accept') && (
                 <HunkActions
                   review={hunks}
                   hunk={hunk}
@@ -845,7 +987,7 @@ function DiffLines({
       {marks?.rest}
       {!all && lines.length > FIRST_LINES && (
         <button className="yl-more" onClick={onAll}>
-          Show all {lines.length.toLocaleString()} lines
+          Show all {lines.length.toLocaleString('en-US')} lines
         </button>
       )}
       {truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}

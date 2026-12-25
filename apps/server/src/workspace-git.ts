@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { GitError, runGit } from '@harness/proc/git'
@@ -12,11 +13,13 @@ const READ_TIMEOUT_MS = 10_000
 // Hooks run linters, tests and builds, and a first push can be gigabytes. The window waits a
 // little longer than each of these (timeoutOf in its transport.ts), so it hears the answer.
 /** A whole commit, staging included. */
-const COMMIT_TIMEOUT_MS = 10 * 60_000
+export const COMMIT_TIMEOUT_MS = 10 * 60_000
 /** A push without a word: neither progress nor output of its hook. */
 const PUSH_QUIET_MS = 10 * 60_000
 const PUSH_TIMEOUT_MS = 60 * 60_000
 const OUTPUT_LIMIT = 4 * 1024 * 1024
+/** For a list of files, as long as the one behind Changes may be. */
+const LIST_LIMIT = 256 * 1024 * 1024
 const ERROR_LINES = 20
 const ERROR_LENGTH = 2000
 /** Files named in one message. */
@@ -29,12 +32,14 @@ export type GitCommand = (
   cwd: string,
   args: string[],
   options?: {
-    stdin?: string
+    stdin?: string | Uint8Array
     timeoutMs?: number
     /** Also ended after this long without output. */
     quietMs?: number
     signal?: AbortSignal | undefined
     env?: Record<string, string | undefined>
+    /** More output than this ends it, in bytes. */
+    maxBuffer?: number
     /** The user asked for this command, so the repository's hooks and settings apply. */
     userAction?: boolean
   },
@@ -47,7 +52,7 @@ export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
     const { stdout, stderr } = await runGit(args, {
       cwd,
       timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
-      maxBuffer: OUTPUT_LIMIT,
+      maxBuffer: options.maxBuffer ?? OUTPUT_LIMIT,
       stopAtExit: true,
       ...(options.quietMs === undefined ? {} : { quietMs: options.quietMs }),
       ...(signal ? { signal } : {}),
@@ -72,6 +77,14 @@ export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
 }
 
 const STOPPED = 'Stopped.'
+
+export const MERGE_IS_WHOLE = 'A merge is committed whole. Choose every file, then commit again.'
+export const CHANGED_MEANWHILE =
+  'Some of these files changed in the meantime. Look at them, then commit again.'
+
+/** File names as git reads them from a list: from the repository's top, any character in them. */
+export const namesForGit = (names: string[]) =>
+  names.map((name) => `:(top,literal)${name}\0`).join('')
 
 /** The commits and pushes that run now, by their checkout. */
 const running = new Map<string, Set<AbortController>>()
@@ -135,6 +148,76 @@ export async function commitCheckout(
     stdin: request.message,
     ...write(),
   })
+  return madeCommit(cwd, committed, git)
+}
+
+/**
+ * Commit only `files`, as they are on disk; what else changed or was staged stays as it was.
+ * The names are the repository's own, from its top folder, and reach git in a list, never as
+ * argv: there can be thousands, and any character can be in one.
+ */
+export async function commitFiles(
+  cwd: string,
+  request: { message: string; files: string[] },
+  git: GitCommand = runGitCommand,
+  signal?: AbortSignal,
+): Promise<{ commit: string; branch?: string }> {
+  const until = Date.now() + COMMIT_TIMEOUT_MS
+  const untracked = await git(
+    cwd,
+    ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/'],
+    { timeoutMs: COMMIT_TIMEOUT_MS, maxBuffer: LIST_LIMIT, signal },
+  )
+  if (untracked.code === -1) throw new Error(untracked.stderr)
+  if (untracked.code !== 0) throw notACheckout(cwd, untracked)
+  await refuseConflicts(cwd, git)
+
+  const write = () => ({ timeoutMs: Math.max(1, until - Date.now()), userAction: true, signal })
+
+  // Git takes a changed or deleted file by its name alone; a new one it has to know first.
+  const unknown = new Set(untracked.stdout.split('\0'))
+  const added = request.files.filter((name) => unknown.has(name))
+  if (added.length > 0) {
+    const staged = await git(cwd, ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+      stdin: namesForGit(added),
+      ...write(),
+    })
+    if (staged.code === -1) throw await cutOff(cwd, staged, git)
+    if (staged.code !== 0) throw gitError(staged, 'Git could not stage the changes.')
+  }
+
+  // The message is on stdin, so the names are in a file.
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'tastecode-commit-'))
+  try {
+    const list = path.join(folder, 'files')
+    await writeFile(list, namesForGit(request.files))
+    const committed = await git(
+      cwd,
+      [
+        'commit',
+        '--quiet',
+        '--file=-',
+        '--only',
+        `--pathspec-from-file=${list}`,
+        '--pathspec-file-nul',
+      ],
+      { stdin: request.message, ...write() },
+    )
+    if (/cannot do a partial commit during/i.test(committed.stderr)) throw new Error(MERGE_IS_WHOLE)
+    if (/pathspec .* did not match any file/i.test(committed.stderr))
+      throw new Error(CHANGED_MEANWHILE)
+    return await madeCommit(cwd, committed, git)
+  } finally {
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
+  }
+}
+
+/** The commit git just made, or why it made none. */
+export async function madeCommit(
+  cwd: string,
+  committed: GitCommandResult,
+  git: GitCommand,
+): Promise<{ commit: string; branch?: string }> {
   if (committed.code === -1) throw await cutOff(cwd, committed, git)
   if (committed.code !== 0) {
     if (/nothing (?:added )?to commit|no changes added to commit/i.test(output(committed))) {
@@ -153,6 +236,44 @@ export async function commitCheckout(
   }
   const branch = branchOf(ref)
   return { commit, ...(branch ? { branch } : {}) }
+}
+
+/**
+ * Take back the commit made last: the branch goes back to the one before it, files and index
+ * stay, so its changes are there to commit again. Refused where that would lose or rewrite
+ * anything: another commit came on top, a remote has it, or it is a merge.
+ */
+export async function undoCommit(
+  cwd: string,
+  commit: string,
+  git: GitCommand = runGitCommand,
+): Promise<void> {
+  const [head, sent] = await Promise.all([
+    git(cwd, ['rev-list', '--parents', '--max-count=1', 'HEAD']),
+    git(cwd, [
+      'for-each-ref',
+      '--count=1',
+      '--format=%(refname)',
+      '--contains',
+      commit,
+      'refs/remotes',
+    ]),
+  ])
+  if (head.code !== 0) throw notACheckout(cwd, head)
+  const [last, parent, second] = head.stdout.trim().split(' ')
+  if (last !== commit) throw new Error('There is a newer commit, so this one stays.')
+  if (sent.code !== 0) throw gitError(sent, 'Git could not read the branch.')
+  if (sent.stdout.trim()) throw new Error('This commit is pushed already, so it stays.')
+  if (second) throw new Error('A merge can’t be undone here.')
+  // Only from `commit`: git refuses when the branch moved in the meantime.
+  const moved = await git(
+    cwd,
+    parent
+      ? ['update-ref', '-m', 'undo: back before the last commit', 'HEAD', parent, commit]
+      : ['update-ref', '-d', 'HEAD', commit],
+    { userAction: true },
+  )
+  if (moved.code !== 0) throw gitError(moved, 'Git could not undo the commit.')
 }
 
 /** A git that was ended in the middle of its work can leave the index locked. */
@@ -175,7 +296,7 @@ const CONFLICT_MARK = /^(?:<{7,}|\|{7,}|>{7,})(?: |\r?$)/m
  * binary file, or one that a side deleted, staging would silently pick the version that
  * happens to lie there.
  */
-async function refuseConflicts(cwd: string, git: GitCommand): Promise<void> {
+export async function refuseConflicts(cwd: string, git: GitCommand): Promise<void> {
   const unmerged = await git(cwd, ['ls-files', '--unmerged', '-z', '--', ':/'])
   if (unmerged.code !== 0) throw gitError(unmerged, 'Git could not read the changes.')
   /** Each file with the sides of it that are ordinary files. */
@@ -305,16 +426,50 @@ export async function pushCheckout(
     ['push', '--progress', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
     { timeoutMs: PUSH_TIMEOUT_MS, quietMs: PUSH_QUIET_MS, userAction: true, signal },
   )
-  if (pushed.code !== 0) throw pushFailure(pushed, remote)
+  if (pushed.code !== 0) throw pushFailure(pushed, remote, branch)
   return { branch, remote }
 }
 
-function pushFailure(pushed: GitCommandResult, remote: string): Error {
-  return /\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)
-    ? new Error(
-        `${remote} has commits this branch does not have. Pull them first, then push again.`,
-      )
-    : gitError(pushed, 'Git could not push the branch.')
+/** A name that means the same in every shell, so a command can hold it as it is. */
+const PLAIN_NAME = /^\w[\w./-]*$/
+
+/** Git's own last word when the remote gave no answer. Without it, what stands before it can be
+    a hook's: tests it ran say "Connection refused" too. */
+const UNANSWERED = /^fatal: (?:unable to access|Could not read from remote repository)/m
+const OFFLINE =
+  /Could not resolve host|Failed to connect to|Temporary failure in name resolution|Network is unreachable|No route to host|Connection (?:timed out|refused|reset)|Operation timed out/i
+/** GitHub's and GitLab's words for a branch that takes no direct push. */
+const PROTECTED = /\[remote rejected\][^\n]*protected branch|GH006/i
+const NO_SIGN_IN = /^fatal: (?:Authentication failed|could not read (?:Username|Password))/m
+const NO_ACCESS =
+  /Permission (?:denied \(|to \S+ denied)|requested URL returned error: 40[13]|Repository not found/i
+
+/** `branch`: the remote's branch, when its commits can be pulled by name. */
+function pushFailure(pushed: GitCommandResult, remote: string, branch?: string): Error {
+  const said = pushed.stderr
+  const unanswered = UNANSWERED.test(said)
+  if (unanswered && OFFLINE.test(said))
+    return new Error(`Could not reach ${remote}. Check your connection, then push again.`)
+  if (PROTECTED.test(said))
+    return new Error(
+      `${branch ?? 'This branch'} is protected on ${remote}. Start a new branch, then open a pull request.`,
+    )
+  if (NO_SIGN_IN.test(said) || (unanswered && NO_ACCESS.test(said))) {
+    // Which account or key was refused is only in git's own words: they stay, under ours.
+    const git = gitError(pushed, '').message
+    return new Error(
+      `${remote} did not accept your sign-in, or you may not push there.${git ? `\n${git}` : ''}`,
+    )
+  }
+  if (!/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(said))
+    return gitError(pushed, 'Git could not push the branch.')
+  const reason = `${remote} has commits this branch does not have. Pull them first, then push again.`
+  // Merging, whatever git is set to: nothing already committed here is rewritten.
+  return new Error(
+    branch && PLAIN_NAME.test(remote) && PLAIN_NAME.test(branch)
+      ? `${reason}\ngit pull --no-rebase --no-edit ${remote} ${branch}`
+      : reason,
+  )
 }
 
 /**

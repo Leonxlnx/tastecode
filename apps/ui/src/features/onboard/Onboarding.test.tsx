@@ -61,6 +61,9 @@ vi.mock('../../workspace', () => ({
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
 vi.mock('../../ProviderLogo', () => ({ ProviderLogo: () => null }))
+/** What is picked in the chats step, as it comes up. */
+const PICKED = { label: 'Import 1 chat', disabled: false }
+let picked = PICKED
 vi.mock('../imports/ImportPicker', async () => {
   const { useEffect } = await import('react')
   type Actions = { label: string; disabled: boolean; bring: () => void; done: boolean }
@@ -72,14 +75,14 @@ vi.mock('../imports/ImportPicker', async () => {
       fake.picker.push(props)
       const bring = () => fake.started.push(['picked'])
       useEffect(() => {
-        props.onActions?.({ label: 'Bring in 1 chat', disabled: false, bring, done: false })
+        props.onActions?.({ ...picked, bring, done: false })
       }, [])
       return (
         <div className="picker">
           <button
             onClick={() => {
               props.onFinished?.({ state: 'finished' })
-              props.onActions?.({ label: 'Bring in', disabled: true, bring, done: true })
+              props.onActions?.({ label: 'Import', disabled: true, bring, done: true })
             }}
           >
             finish
@@ -102,7 +105,7 @@ vi.mock('../../icons', async (real) => ({
 const { Onboarding } = await import('./Onboarding')
 const { PRODUCT_NAME } = await import('../../product')
 const state = await import('./state')
-const { rowState } = await import('./steps')
+const { inPlace, rowState } = await import('./steps')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -177,12 +180,15 @@ describe('the steps', () => {
     }
     draw()
     expect(title()).toBe('Every coding agent you use, in one calm place.')
+    // A space in a word's own box would push a line that ends with it off the middle.
+    for (const word of host.querySelectorAll('.f-onboard__word'))
+      expect(word.textContent).toMatch(/^\S+$/)
     expect(host.textContent).toContain('Step 1 of 4')
     press('Get started')
     expect(title()).toBe('Your agents')
     press('Continue')
     expect(title()).toBe('Bring your chats along')
-    press('Not now')
+    press('Skip')
     expect(title()).toBe('Pick a first project')
     expect(host.textContent).toContain('Step 4 of 4')
     press('Skip')
@@ -198,6 +204,22 @@ describe('the steps', () => {
     expect(title()).toBe('Pick a first project')
     expect(host.textContent).toContain('Step 3 of 3')
     expect(host.querySelectorAll('.f-onboard__dot')).toHaveLength(3)
+  })
+
+  it('keeps the place of the way on while nothing is chosen, so Not now stays where it is', () => {
+    picked = { label: 'Import', disabled: true }
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
+    draw()
+    press('Get started')
+    press('Continue')
+    picked = PICKED
+    expect(host.querySelector('.f-onboard__end .f-onboard__go')).toBeNull()
+    expect(host.querySelectorAll('.f-onboard__end .f-onboard__go-slot')).toHaveLength(1)
   })
 
   it('every step has one main action in the same place, and a way past it where it is not the same', () => {
@@ -219,7 +241,7 @@ describe('the steps', () => {
     check(0)
     press('Continue')
     check()
-    press('Not now')
+    press('Skip')
     // The project step: choosing is the action, so only the quiet way past.
     check(1, 0)
   })
@@ -248,6 +270,24 @@ describe('the steps', () => {
     expect(button('Start')).toBeUndefined()
     expect(button('Skip')).toBeDefined()
     expect(host.querySelectorAll('.f-onboard__choice')).toHaveLength(3)
+  })
+
+  it('shows where a recent folder is, with the slashes this computer uses', () => {
+    fake.imports = {
+      ...fake.imports,
+      chats: [
+        { ...chat('a', 'claude', '/home/me/work/a'), imported: true },
+        { ...chat('b', 'claude', 'E:\\w\\b'), imported: true, updatedAt: 1 },
+      ],
+      folders: [
+        { path: '/home/me/work/a', name: 'a', label: '~/work/a', missing: false },
+        { path: 'E:\\w\\b', name: 'b', label: 'E:\\w\\b', missing: false },
+      ],
+    }
+    state.goToStep('project')
+    draw()
+    const where = [...host.querySelectorAll('.f-onboard__pick-path')].map((one) => one.textContent)
+    expect(where).toEqual(['~/work', 'E:\\w'])
   })
 
   it('Skip setup on the welcome skips the whole flow, for good', () => {
@@ -292,7 +332,7 @@ describe('the steps', () => {
     draw()
     press('Get started')
     press('Continue')
-    press('Not now')
+    press('Skip')
     press('Skip')
     expect(fake.sent).toEqual([])
     expect(fake.started).toEqual([])
@@ -306,7 +346,7 @@ describe('the earlier chats step', () => {
     draw()
     expect(host.textContent).toContain('Looking…')
     expect(host.textContent).not.toMatch(/\d+ chats?/)
-    expect(button('Not now')).toBeDefined()
+    expect(button('Skip')).toBeDefined()
   })
 
   it('hands a search that failed to the picker, which says so, instead of looking on', () => {
@@ -316,7 +356,7 @@ describe('the earlier chats step', () => {
     expect(host.textContent).not.toContain('Looking…')
     expect(host.textContent).not.toContain('No chats from other agents')
     expect(host.querySelector('.picker')).not.toBeNull()
-    expect(button('Not now')).toBeDefined()
+    expect(button('Skip')).toBeDefined()
   })
 
   it('does not take a search that failed after its first answer for one that found nothing', () => {
@@ -338,7 +378,7 @@ describe('the earlier chats step', () => {
     expect(fake.answered).toBe(0)
   })
 
-  it("hosts the picker: its Bring in is the step's main action, and nothing starts by itself", () => {
+  it("hosts the picker: its Import is the step's main action, and nothing starts by itself", () => {
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -349,7 +389,7 @@ describe('the earlier chats step', () => {
     draw()
     expect(host.querySelector('.picker')).not.toBeNull()
     expect(fake.started).toEqual([])
-    press('Bring in 1 chat')
+    press('Import 1 chat')
     expect(fake.started).toEqual([['picked']])
     press('finish')
     expect(fake.answered).toBe(1)
@@ -357,7 +397,7 @@ describe('the earlier chats step', () => {
     expect(title()).toBe('Pick a first project')
   })
 
-  it("keeps the bar while chats come in: what is under way in the main action's place, no button", () => {
+  it('lets the person go on while chats come in: the server brings in the rest behind it', () => {
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -367,10 +407,11 @@ describe('the earlier chats step', () => {
     }
     state.goToStep('chats')
     draw()
-    const working = host.querySelector('.f-onboard__foot [role="status"]')
-    expect(working?.textContent).toContain('Bringing in')
-    expect(working?.tagName).not.toBe('BUTTON')
-    expect(button('Not now')).toBeUndefined()
+    expect(button('Skip')).toBeUndefined()
+    press('Continue')
+    expect(title()).toBe('Pick a first project')
+    // Answered: the sidebar's card does not ask again for what is already coming in.
+    expect(fake.answered).toBe(1)
   })
 
   it('keeps the step and its picker mounted when the chats are in: nothing enters again', () => {
@@ -385,7 +426,7 @@ describe('the earlier chats step', () => {
     const step = host.querySelector('.f-onboard__step')
     const picker = host.querySelector('.picker')
     const entered = (step as HTMLElement).dataset.enter
-    press('Bring in 1 chat')
+    press('Import 1 chat')
     // The chats are in: nothing is left to offer, and the picker shows its done state itself.
     fake.imports = {
       ...fake.imports,
@@ -549,6 +590,23 @@ describe('an agent row: few words, one action', () => {
     )
     expect(row.act?.label).toBe('Get it')
     expect(JSON.stringify(row)).not.toContain('npm')
+  })
+})
+
+describe('the recent folders of the project step', () => {
+  const folder = (path: string) => ({ path })
+  it('stay where they are while more chats come in', () => {
+    const first = inPlace([], [folder('/a'), folder('/b')])
+    expect(first.map((one) => one.path)).toEqual(['/a', '/b'])
+    // A newer chat of another folder came in: it goes under the two, not over them.
+    const later = inPlace(
+      first.map((one) => one.path),
+      [folder('/new'), folder('/b'), folder('/a'), folder('/c'), folder('/d')],
+    )
+    expect(later.map((one) => one.path)).toEqual(['/a', '/b', '/new', '/c'])
+  })
+  it('leave out one that is gone', () => {
+    expect(inPlace(['/a', '/b'], [folder('/b')])).toEqual([folder('/b')])
   })
 })
 

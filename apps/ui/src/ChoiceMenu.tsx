@@ -15,7 +15,15 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
-import { EDGE, keepInside, placeOver, placeSheet, unfoldedHeight, type Place } from './menuPlace'
+import {
+  EDGE,
+  EDGE_RIGHT,
+  keepInside,
+  placeOver,
+  placeSheet,
+  unfoldedHeight,
+  type Place,
+} from './menuPlace'
 
 export type Choice = {
   id: string
@@ -39,6 +47,9 @@ type Confirmation = {
   title?: string
 }
 
+/** One of an action's options; `end`: a few words at the row's end. */
+type Option = { id: string; label: string; end?: string }
+
 export type Action =
   | {
       id: string
@@ -53,8 +64,9 @@ export type Action =
       id: string
       label: string
       icon: ReactNode
-      options: { id: string; label: string }[]
-      value: string
+      options: Option[]
+      /** The option that holds now. None: the options are things to do, none of them chosen. */
+      value?: string
       step?: boolean
       onChange: (id: string) => void
     }
@@ -69,7 +81,7 @@ type Row =
   | { key: string; kind: 'choice'; choice: Choice }
   | { key: string; kind: 'create' }
   | { key: string; kind: 'action'; action: Action }
-  | { key: string; kind: 'option'; action: Select; option: { id: string; label: string } }
+  | { key: string; kind: 'option'; action: Select; option: Option }
 
 function narrow(choices: Choice[], query: string) {
   const q = query.trim().toLowerCase()
@@ -181,6 +193,9 @@ export function ChoiceMenu({
   const expanded = open && opened ? actions.find((action) => action.id === unfolded) : opened
   const prompt = expanded && 'confirm' in expanded && expanded.confirm?.title ? expanded : undefined
   const showingPrompt = !!prompt
+  /** The row whose question is unfolded under it. */
+  const asking =
+    !prompt && expanded && 'confirm' in expanded && expanded.confirm ? expanded : undefined
 
   const kept = narrow(choices, query)
   const checks = choices.some((choice) => choice.id === value)
@@ -205,10 +220,9 @@ export function ChoiceMenu({
   ]
   const firstFor = (text: string) => {
     if (!text.trim()) return null
-    const name = create ? create.name(text) : ''
-    if (create && name && !choices.some((choice) => choice.label === name)) return 'create'
+    // One there is comes before a new one: Enter after a few letters of it must not make another.
     const best = narrow(choices, text)[0]
-    return best ? `choice:${best.id}` : null
+    return best ? `choice:${best.id}` : create?.name(text) ? 'create' : null
   }
 
   useEffect(() => {
@@ -248,7 +262,7 @@ export function ChoiceMenu({
       : centred
         ? at.left + (at.width - width) / 2
         : at.left + iconMid - ICON_MID
-    const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
+    const left = Math.round(Math.max(Math.min(from, innerWidth - width - EDGE_RIGHT), EDGE))
     const height = box.offsetHeight
     const frame = height - list.offsetHeight
     const whole = over?.current?.getBoundingClientRect()
@@ -382,7 +396,11 @@ export function ChoiceMenu({
     }
   }
 
+  /** The keys back on the rows, from a question's buttons. */
+  const focusRows = () => (input.current ?? sheet.current)?.focus({ preventScroll: true })
+
   const cancel = (action: Action) => {
+    focusRows()
     setOpened(null)
     setActive(`action:${action.id}`)
   }
@@ -427,8 +445,10 @@ export function ChoiceMenu({
       pick({ key: `choice:${numberedChoice.id}`, kind: 'choice', choice: numberedChoice }, true)
     else if (e.key === 'ArrowDown') go(at < 0 ? 0 : at + 1)
     else if (e.key === 'ArrowUp') go(at < 0 ? keys.length - 1 : at - 1)
-    else if ((e.key === 'Enter' || (!search && e.key === ' ')) && at >= 0) pick(rows[at]!, true)
-    else if (
+    else if ((e.key === 'Enter' || (!search && e.key === ' ')) && at >= 0) {
+      // Held, the press that opened a question must not answer it as well.
+      if (!e.repeat || !asking || active !== `action:${asking.id}`) pick(rows[at]!, true)
+    } else if (
       (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
       rows[at]?.kind === 'action' &&
       'options' in rows[at].action &&
@@ -453,12 +473,39 @@ export function ChoiceMenu({
         setQuery('')
         setActive(null)
       } else onClose(true)
+    } else if (e.key === 'Tab' && asking) {
+      const buttons = sheet.current?.querySelectorAll<HTMLElement>(
+        '.yl-acc[data-open] .yl-cm__btn:not(:disabled)',
+      )
+      buttons?.[e.shiftKey ? buttons.length - 1 : 0]?.focus({ preventScroll: true })
     } else if (e.key === 'Tab') onClose(true)
     else handled = false
     if (handled) {
       e.preventDefault()
       e.stopPropagation()
     }
+  }
+
+  /** Keys on Cancel or the confirming button of a question unfolded under its row. */
+  const onAnswerKey = (e: KeyboardEvent<HTMLElement>, action: Action) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      // The button takes the press by itself, and only a new one.
+      e.stopPropagation()
+      if (e.repeat) e.preventDefault()
+      return
+    }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      focusRows()
+      return onKeyDown(e)
+    }
+    if (e.key === 'Escape') cancel(action)
+    else if (e.key === 'Tab' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const [back, accept] = e.currentTarget.querySelectorAll('button')
+      ;(e.target === back ? accept : back)?.focus({ preventScroll: true })
+    } else return
+    e.preventDefault()
+    e.stopPropagation()
   }
 
   if (!shown || !host) return null
@@ -658,7 +705,12 @@ export function ChoiceMenu({
                   {row}
                   <div className="yl-acc" data-open={asking || undefined} inert={!asking}>
                     <div className="yl-acc__inner">
-                      <div className="yl-cm__confirm" role="group" aria-label={action.label}>
+                      <div
+                        className="yl-cm__confirm"
+                        role="group"
+                        aria-label={action.label}
+                        onKeyDown={(e) => onAnswerKey(e, action)}
+                      >
                         <p className="yl-cm__confirm-text">{confirm.detail}</p>
                         {confirmButtons(action, confirm)}
                       </div>
@@ -725,10 +777,14 @@ export function ChoiceMenu({
                 >
                   <span className="yl-dd__icon">{action.icon}</span>
                   <span className="yl-dd__label">{action.label}</span>
-                  <span className="yl-cm__pill">
-                    <SwapText text={current?.label ?? ''} />
+                  {action.value === undefined ? (
                     <ChevronIcon size={12} className="yl-cm__pill-chevron" />
-                  </span>
+                  ) : (
+                    <span className="yl-cm__pill">
+                      <SwapText text={current?.label ?? ''} />
+                      <ChevronIcon size={12} className="yl-cm__pill-chevron" />
+                    </span>
+                  )}
                 </div>
                 <div className="yl-acc" data-open={isOpen || undefined} inert={!isOpen}>
                   <div className="yl-acc__inner" role="group" aria-label={action.label}>
@@ -740,14 +796,17 @@ export function ChoiceMenu({
                           key={option.id}
                           {...rowProps(optionKey)}
                           className="yl-dd__item yl-cm__option"
-                          role="menuitemradio"
-                          aria-checked={chosen}
+                          role={action.value === undefined ? 'menuitem' : 'menuitemradio'}
+                          aria-checked={action.value === undefined ? undefined : chosen}
                           onClick={() =>
                             pick({ key: optionKey, kind: 'option', action, option }, false)
                           }
                         >
                           <span className="yl-dd__label">{option.label}</span>
-                          <span className="yl-mp__check">{chosen && <CheckIcon />}</span>
+                          {option.end && <span className="yl-dd__end">{option.end}</span>}
+                          {action.value !== undefined && (
+                            <span className="yl-mp__check">{chosen && <CheckIcon />}</span>
+                          )}
                         </div>
                       )
                     })}

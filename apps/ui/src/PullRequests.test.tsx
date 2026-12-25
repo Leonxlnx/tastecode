@@ -702,6 +702,9 @@ describe('everything that can be done on a pull request’s page', () => {
     await click($('.yl-cm__btn--ink'))
     expect(pr.mergedBy).toBe('squash')
     expect(chip()).toBe('Merged')
+    // What can no longer be done closes, out of reach.
+    expect(button('Merge')?.closest('[inert]')).toBeTruthy()
+    await settle(300)
     expect(button('Merge')).toBeUndefined()
   })
 
@@ -840,6 +843,8 @@ describe('everything that can be done on a pull request’s page', () => {
     github.refusing = false
     await click(button('Comment'))
     expect(pr.comments).toEqual(['Half a thought'])
+    // The words fade as their room closes.
+    await settle(300)
     expect(words()).not.toContain('network is unreachable')
   })
 

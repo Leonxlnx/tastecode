@@ -94,15 +94,18 @@ import {
   temporaryAttachments,
 } from './uploaded-attachment.js'
 import type { UsageHistoryService } from './usage-history.js'
+import { commitParts } from './commit-parts.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import {
   commitCheckout,
+  commitFiles,
   createCheckoutBranch,
   pushCheckout,
   runGitCommand,
   stoppable,
   stopWrites,
+  undoCommit,
 } from './workspace-git.js'
 import { lastTurnFailure, lastTurnState, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
@@ -696,8 +699,14 @@ export function startServer(
         ...(agent === undefined ? {} : { agent }),
         ...(accountId ? { accountId } : {}),
       }),
-    onLifecycle: (threadId, lifecycle) =>
-      push.broadcast('thread.lifecycle', { threadId, lifecycle }),
+    onLifecycle: (threadId, lifecycle) => {
+      const thread = store.thread(threadId)
+      push.broadcast('thread.lifecycle', {
+        threadId,
+        lifecycle,
+        ...(thread ? { unread: thread.unread, lastActiveAt: thread.lastActiveAt } : {}),
+      })
+    },
     onLifecycleScheduleChanged: (hint) => notifyLifecycleScheduleChanged(hint),
     onTerminalOutput: (terminalId, data, outputOffset) =>
       push.broadcast('terminal.output', { terminalId, data, outputOffset }),
@@ -761,6 +770,7 @@ export function startServer(
         return event && lastTurnState([event])
       },
       removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
+      leftBehind: (threadId) => orchestrator.checkoutLeftBehind(threadId),
       interrupt: (threadId) => orchestrator.interrupt(threadId),
       failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
       folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
@@ -1420,10 +1430,10 @@ export function startServer(
     },
     progress: (job) => push.broadcast('chatImport.progress', job),
     isBusy: (threadId) =>
-      orchestrator.isTurnRunning(threadId) || orchestrator.hasBackgroundWork(threadId),
-    remove: async (threadIds) => {
-      for (const threadId of threadIds) await deleteChat(threadId)
-    },
+      orchestrator.isTurnRunning(threadId) ||
+      orchestrator.isSubmissionIncoming(threadId) ||
+      orchestrator.hasBackgroundWork(threadId),
+    remove: deleteChat,
     log: (message) => console.log(`[import] ${message}`),
   })
 
@@ -2311,6 +2321,30 @@ export function startServer(
         )
       }
 
+      case 'workspace.commitFiles': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        const { message, files, without } = p
+        return stoppable(checkout, (signal) =>
+          orchestrator.whileCheckoutIdle(checkout, () =>
+            without
+              ? commitParts(checkout, { message, files, without }, runGitCommand, signal)
+              : commitFiles(checkout, { message, files }, runGitCommand, signal),
+          ),
+        )
+      }
+
+      case 'workspace.undoCommit': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        try {
+          await orchestrator.whileCheckoutIdle(checkout, () => undoCommit(checkout, p.commit))
+          return {}
+        } finally {
+          checkoutChanged(checkout)
+        }
+      }
+
       case 'workspace.createBranch': {
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
@@ -2360,7 +2394,19 @@ export function startServer(
 
       case 'backgroundModel.generateCommitMessage': {
         const p = parseParams(method, params)
-        const diff = await readWorkspaceDiff(workspaceForRequest(store, p))
+        const all = await readWorkspaceDiff(workspaceForRequest(store, p))
+        const only = p.files && new Set(p.files)
+        const left = new Set(p.without?.flatMap((one) => one.hunks))
+        const diff = {
+          ...all,
+          files: all.files
+            .filter((one) => !only || only.has(one.path))
+            .map((one) =>
+              left.size === 0
+                ? one
+                : { ...one, hunks: one.hunks.filter((hunk) => !left.has(hunk.id)) },
+            ),
+        }
         return { message: await orchestrator.generateBackgroundCommitMessage(diff, p.threadId) }
       }
 
@@ -2608,7 +2654,7 @@ export function startServer(
 
       case 'thread.unsettle': {
         const p = parseParams(method, params)
-        return { lifecycle: orchestrator.unsettleThread(p.threadId) }
+        return { lifecycle: orchestrator.unsettleThread(p.threadId, p.undo) }
       }
 
       case 'thread.snooze': {
@@ -2618,7 +2664,7 @@ export function startServer(
 
       case 'thread.unsnooze': {
         const p = parseParams(method, params)
-        return { lifecycle: orchestrator.unsnoozeThread(p.threadId) }
+        return { lifecycle: orchestrator.unsnoozeThread(p.threadId, p.undo) }
       }
 
       case 'thread.setKeepActive': {
@@ -2738,7 +2784,13 @@ export function startServer(
 
       case 'thread.undoTurnChanges': {
         const p = parseParams(method, params)
-        await orchestrator.undoTurnChanges(p.threadId, p.turnId, p.expectedDiff)
+        const undo = await orchestrator.undoTurnChanges(p.threadId, p.turnId, p.expectedDiff)
+        return undo ? { undo } : {}
+      }
+
+      case 'thread.putBackTurnChanges': {
+        const p = parseParams(method, params)
+        await orchestrator.putBackTurnChanges(p.threadId, p.undo)
         return {}
       }
 
@@ -3436,10 +3488,15 @@ export function startServer(
       await usageHistory?.then((service) => service.dispose()).catch(() => undefined)
       const orchestratorClosed = orchestrator.disposeAll()
       clearTimeout(listChange)
+      // Before the first wait: a window must not be told that a message was refused which the
+      // database keeps for the next start. It would hand the words back, and they go out twice.
+      // Closed to new ones with that: the hidden window asks for its socket again at once, and
+      // one let in now would be waited for until the desktop ends this process.
+      const windowsClosed = new Promise<void>((resolve) => wss.close(() => resolve()))
+      for (const socket of wss.clients) socket.terminate()
       await phoneAccess.close().catch(() => undefined)
       simulatorProxy.close()
       simulatorMcp.clear()
-      for (const socket of wss.clients) socket.terminate()
       const results = await Promise.allSettled([
         orchestratorClosed,
         simulator.dispose(),
@@ -3448,7 +3505,7 @@ export function startServer(
         // before its database is closed, and the next start does the rest of this anyway.
         Promise.race([checkpointProtection, sleep(1_000, undefined, { ref: false })]),
         startWorkClosed,
-        new Promise<void>((resolve) => wss.close(() => resolve())),
+        windowsClosed,
         new Promise<void>((resolve) => {
           httpServer.closeAllConnections()
           httpServer.close(() => resolve())

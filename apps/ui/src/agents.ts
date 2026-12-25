@@ -11,6 +11,7 @@ import { notifyLevel, showNotification } from './chat/store'
 import { isElapsed } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { host } from './host'
+import { CLOCK, WORDS } from './locale'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -53,7 +54,7 @@ function tellLimits(was: Agent[], now: Agent[]) {
       const back = account.until ?? full?.resetsAt
       showNotification(
         `${agent.name} reached its limit`,
-        `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''} Chats on it stop until then.`,
+        `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''}`,
         '',
       )
     }
@@ -227,7 +228,7 @@ export const accountOf = (agent: Agent, id = agent.active) =>
 
 /** What an account is called without a name or an address: its plan, its agent, or new. */
 function plainName(agent: Agent, account: AgentAccount) {
-  if (account.signedIn) return account.plan ?? agent.name
+  if (account.signedIn) return planName(account.plan) || agent.name
   return account.builtIn ? agent.name : 'New account'
 }
 
@@ -286,14 +287,11 @@ export function tightest(account: AgentAccount, now = Date.now()): AgentLimit | 
   )
 }
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-const day = new Intl.DateTimeFormat(undefined, { weekday: 'long' })
-const dated = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  month: 'short',
-  hour: 'numeric',
-  minute: '2-digit',
-})
+// The app speaks English: the names of days and months do too.
+const clock = new Intl.DateTimeFormat(WORDS, CLOCK)
+const day = new Intl.DateTimeFormat(WORDS, { weekday: 'long' })
+const shortDay = new Intl.DateTimeFormat(WORDS, { weekday: 'short' })
+const dated = new Intl.DateTimeFormat(WORDS, { day: 'numeric', month: 'short' })
 
 /** From this many days ahead a weekday alone reads as this week's, so the date is said. */
 const WEEKDAY_DAYS = 6
@@ -305,19 +303,27 @@ function daysAhead(date: Date, now: number) {
   return (midnight(date) - midnight(from)) / 86_400_000
 }
 
-export function when(at: number, now = Date.now()) {
+export function when(at: number, now = Date.now(), short = false) {
   const date = new Date(Math.round(at / 60_000) * 60_000)
   const days = daysAhead(date, now)
   if (days === 0) return clock.format(date)
-  if (days >= WEEKDAY_DAYS) return dated.format(date)
-  return `${day.format(date)} ${clock.format(date)}`
+  if (days >= WEEKDAY_DAYS) return `${dated.format(date)}, ${clock.format(date)}`
+  return `${(short ? shortDay : day).format(date)} ${clock.format(date)}`
 }
 
-export function resets(at: number | undefined, now = Date.now()) {
+/** `short`: where a line is narrow, the day is "Mon". */
+export function resets(at: number | undefined, now = Date.now(), short = false) {
   if (!at) return ''
   const mins = Math.round((at - now) / 60_000)
   if (mins < 1) return 'Resets in under a minute'
   if (mins < 60) return `Resets in ${mins} min`
   if (mins < 24 * 60) return `Resets in ${Math.floor(mins / 60)}h ${mins % 60}m`
-  return `Resets ${when(at, now)}`
+  return `Resets ${when(at, now, short)}`
 }
+
+/** A plan as its agent's own site writes it: a tool that says `max` or `free_workspace` means
+    Max and Free workspace; a name with capitals of its own (SuperGrok) stays as it is. */
+export const planName = (plan: string | undefined) =>
+  !plan || /[A-Z]/.test(plan)
+    ? (plan ?? '')
+    : (plan[0]!.toUpperCase() + plan.slice(1)).replaceAll('_', ' ')

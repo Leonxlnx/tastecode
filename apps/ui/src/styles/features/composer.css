@@ -2,6 +2,72 @@
    Built from the box's own parts (.yl-chat__btn, .yl-chat__note, the slash menu's sheet);
    what's here is only what those don't have. Imported by features/composer/index.tsx. */
 
+/* New chat's box over a background: one calm piece of glass. What is behind it comes through as a
+   faint, wide-blurred light, bent a little along the rim (BarLens.tsx, the filter), under a tone
+   of the look's own: dark enough, or light enough, that every word in the box keeps 4.5:1 over a
+   white picture and over a black one. The upper part is one breath lighter than the foot.
+   Without the lens (a theme, whose own colours the box then has, or less transparency asked for),
+   without a background, drawn in software and in a chat, where what is behind scrolls, the box is
+   its solid self (desktop.css): the same shape, hairline and shade. */
+.f-composer-lens {
+  position: absolute;
+  pointer-events: none;
+}
+
+.nd-body:has(.yl-backdrop) > .yl-chat:has(> .f-composer-lens) {
+  --yl-chat-hint: light-dark(#55555b, #b2b2b8);
+  --yl-chat-hover: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
+  --yl-chat-tray-hover: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
+  --nd-text: light-dark(#1a1a1d, #f2f2f4);
+  --nd-text-2: light-dark(#424248, #c8c8cd);
+  --nd-text-3: light-dark(#55555b, #b2b2b8);
+}
+
+html:not([data-render='soft'])
+  .nd-body:has(.yl-backdrop)
+  > .yl-chat:has(> .f-composer-lens)::before {
+  background: light-dark(rgb(246 246 249 / 73%), rgb(16 16 18 / 82%));
+  backdrop-filter: url('#f-composer-lens') saturate(1.35);
+}
+
+html:not([data-render='soft'])
+  .nd-body:has(.yl-backdrop)
+  > .yl-chat:has(> .f-composer-lens)
+  .yl-chat__paper::after {
+  background: light-dark(rgb(255 255 255 / 38%), rgb(255 255 255 / 4%));
+}
+
+/* /status's band tucks under the glass, not into it. */
+.nd-body > .yl-chat:has(> .f-composer-lens) > .yl-chat__top {
+  z-index: -3;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html .nd-body:has(.yl-backdrop) > .yl-chat:has(> .f-composer-lens)::before {
+    background: light-dark(#f4f4f6, #161617);
+    backdrop-filter: none;
+  }
+
+  html .nd-body:has(.yl-backdrop) > .yl-chat:has(> .f-composer-lens) .yl-chat__paper::after {
+    background: var(--yl-paper);
+  }
+}
+
+/* The system's own colours: a plain sheet with a plain line. */
+@media (forced-colors: active) {
+  html .nd-body > .yl-chat::before,
+  .yl-chat::before {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    backdrop-filter: none;
+  }
+
+  html .nd-body > .yl-chat .yl-chat__paper::after,
+  .yl-chat__paper::after {
+    display: none;
+  }
+}
+
 /* Creatify on: in ink, its hover card left showing, as the row's buttons keep theirs while
    their menu is open. */
 .f-composer-creatify[aria-pressed='true'] {
@@ -80,6 +146,11 @@
 .f-composer-busy .yl-run {
   width: 14px;
   height: 14px;
+}
+
+/* The box's note fades in once the room for it over the box is there (chat.css). */
+.yl-chat__note {
+  animation: f-composer-in 160ms ease 80ms backwards;
 }
 
 /* What went wrong with a recording: the box's note, as error text. */

@@ -20,6 +20,8 @@ const answers = {
   start: { ok: true } as Done,
   patch: '' as string,
   nothing: undefined as Patch['nothing'],
+  /** The files of the chat's review, with their hunks. */
+  review: undefined as unknown,
 }
 /** Set: git takes until this is done to answer. */
 const hold: { wait?: (() => Promise<void>) | undefined } = {}
@@ -41,8 +43,11 @@ vi.mock('../host', () => ({
     patch: answers.patch,
     ...(answers.nothing ? { nothing: answers.nothing } : {}),
   }),
-  request: async (make: (id: string) => ClientMessage) =>
-    make('ask').type === 'repo.draft' ? { message: 'fix: keep the thing' } : {},
+  request: async (make: (id: string) => ClientMessage) => {
+    const { type } = make('ask')
+    if (type === 'repo.draft') return { message: 'fix: keep the thing' }
+    return type === 'chat.diff' ? { files: answers.review } : {}
+  },
   startRepository: async (path: string) => {
     started.push(path)
     if (answers.start.ok) answers.changes = STARTED
@@ -61,12 +66,14 @@ vi.mock('../workspace', () => ({
   useWorkspace: () => ({}),
   projectOf: () => ({ id: '', name: '', path: '', opened: false }),
   openFolder: async () => {},
+  placeName: (path: string) => path,
 }))
 vi.mock('../flip', () => ({ snapshot: () => null, play: () => {} }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { ChangesPane } = await import('./Changes')
+const { footOf, forgetFeet } = await import('../features/commit/foot')
 
 let root: Root
 let place: HTMLDivElement
@@ -86,6 +93,7 @@ beforeEach(() => {
   answers.start = { ok: true }
   answers.patch = ''
   answers.nothing = undefined
+  answers.review = undefined
   started.length = 0
   read.length = 0
   delete chat.checkout
@@ -103,13 +111,31 @@ describe('Changes in a folder git cannot read', () => {
   it('says git is not installed, with the line that installs it, and offers no repository', async () => {
     answers.changes = { ...NO_REPO, git: 'missing' }
     await draw()
-    expect(text()).toContain("Git isn't installed.")
+    expect(text()).toContain('Git isn’t installed')
     const line = place.querySelector('code')?.textContent
     expect(line).toBe(
       navigator.userAgent.includes('Mac') ? 'xcode-select --install' : 'winget install Git.Git',
     )
     expect(text()).not.toContain('Not a git repository')
     expect(button('Start a repository here')).toBeUndefined()
+    answers.changes = STARTED
+    await act(async () => button('Check again')!.click())
+    await settle()
+    expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
+  })
+
+  it('says how a folder of another user can be read, and tries again when asked', async () => {
+    const error = "fatal: detected dubious ownership in repository at 'E:/work/notes'"
+    answers.changes = { ...NO_REPO, git: 'failed', error }
+    await draw()
+    expect(text()).not.toContain('dubious')
+    expect(place.querySelector('code')?.textContent).toBe(
+      'git config --global --add safe.directory "E:/work/notes"',
+    )
+    answers.changes = { ...answers.changes, error: 'fatal: bad object HEAD' }
+    await act(async () => button('Try again')!.click())
+    await settle()
+    expect(place.querySelector('.yl-empty__detail')?.textContent).toBe('bad object HEAD')
   })
 
   it('starts a repository in a folder that has none, then lists its files', async () => {
@@ -145,7 +171,7 @@ describe('Changes while git gives no answer', () => {
   it('never says that everything is committed, or that there is no repository', async () => {
     answers.changes = SILENT
     await draw()
-    expect(text()).toContain("Git couldn't read the changes")
+    expect(text()).toContain('Git couldn’t read the changes')
     expect(text()).not.toContain('No changes')
     expect(text()).not.toContain('Not a git repository')
     answers.changes = { ...SILENT, error: 'detected dubious ownership' }
@@ -153,7 +179,7 @@ describe('Changes while git gives no answer', () => {
     expect(text()).toContain('detected dubious ownership')
     answers.changes = STARTED
     await look()
-    expect(text()).not.toContain("Git couldn't read the changes")
+    expect(text()).not.toContain('Git couldn’t read the changes')
     expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
   })
 
@@ -163,7 +189,7 @@ describe('Changes while git gives no answer', () => {
     answers.changes = SILENT
     await look()
     expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
-    expect(text()).toContain("Git couldn't read the changes")
+    expect(text()).toContain('Git couldn’t read the changes')
   })
 
   it('never has two looks at a folder under way at once', async () => {
@@ -202,7 +228,7 @@ describe('A diff without lines', () => {
     ['renamed', 'Renamed from old.md. No lines changed.'],
     ['empty', 'An empty file'],
     ['mode', 'Only its permissions changed.'],
-    ['unread', "Couldn't read this file's changes."],
+    ['unread', 'Couldn’t read this file’s changes.'],
   ] as const)('says so for %s, and does not look as if it still loads', async (nothing, words) => {
     const change = { file: 'new.md', from: 'old.md', status: 'renamed', added: 0, removed: 0 }
     answers.changes = { ...STARTED, files: [change as Changes['files'][number]] }
@@ -242,6 +268,102 @@ describe('A diff edited outside the app', () => {
   })
 })
 
+it('leaves files out of the commit, one by one or all that is listed', async () => {
+  desktop.engine = true
+  const files = ['a.ts', 'b.ts'].map((file) => ({ ...STARTED.files[0]!, file }))
+  answers.changes = { ...STARTED, files }
+  await draw()
+  const picks = () => [...place.querySelectorAll<HTMLElement>('.yl-chg [role=checkbox]')]
+  const ticked = () => picks().map((one) => one.getAttribute('aria-checked'))
+  const press = (one: HTMLElement) => act(async () => one.click())
+  expect(ticked()).toEqual(['true', 'true'])
+  await press(picks()[0]!)
+  expect(ticked()).toEqual(['false', 'true'])
+  expect(button('Commit 1 of 2')).toBeDefined()
+  // Ticking says nothing about opening the file.
+  expect(place.querySelector('.yl-chg__row')?.getAttribute('aria-expanded')).toBe('false')
+  await press(picks()[0]!)
+  expect(button('Commit 2 files')).toBeDefined()
+})
+
+it('takes hunks out of the commit one by one, and the file with the last of them', async () => {
+  desktop.engine = true
+  const two = '@@ -1,1 +1,1 @@\n-a\n+b\n@@ -20,1 +20,1 @@\n-c\n+d\n'
+  const hunk = (id: string, header: string) => ({ id, header, added: 1, removed: 1 })
+  answers.review = [
+    {
+      path: 'a.ts',
+      status: 'modified',
+      binary: false,
+      hunks: [hunk('h1', '@@ -1,1 +1,1 @@'), hunk('h2', '@@ -20,1 +20,1 @@')],
+    },
+  ]
+  answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, file: 'a.ts' }] }
+  answers.patch = two
+  await draw()
+  await act(async () => place.querySelector<HTMLElement>('.yl-chg__row')!.click())
+  await act(async () => undefined)
+  const boxes = (where: string) => [...place.querySelectorAll<HTMLElement>(`${where} .f-pick`)]
+  const ticks = (where: string) => boxes(where).map((one) => one.getAttribute('aria-checked'))
+  const press = (one: HTMLElement) => act(async () => one.click())
+  expect(ticks('.yl-diff')).toEqual(['true', 'true'])
+  await press(boxes('.yl-diff')[1]!)
+  expect(ticks('.yl-diff')).toEqual(['true', 'false'])
+  expect(ticks('.yl-chg')[0]).toBe('mixed')
+  expect(button('Commit selected')).toBeDefined()
+  await press(boxes('.yl-diff')[0]!)
+  expect(ticks('.yl-chg')).toEqual(['false', 'false', 'false'])
+  await press(boxes('.yl-diff')[0]!)
+  expect(ticks('.yl-chg')).toEqual(['mixed', 'true', 'false'])
+})
+
+it('keeps what was left out while a chat in another folder is looked at', async () => {
+  desktop.engine = true
+  localStorage.clear()
+  forgetFeet()
+  const file = (name: string) => ({ ...STARTED.files[0]!, file: name })
+  const reviewed = (ids: string[]) => [
+    {
+      path: 'a.ts',
+      status: 'modified',
+      binary: false,
+      hunks: ids.map((id, n) => ({
+        id,
+        header: `@@ -${n * 19 + 1},1 +${n * 19 + 1},1 @@`,
+        added: 1,
+        removed: 1,
+      })),
+    },
+  ]
+  const openDiff = async () => {
+    await act(async () => place.querySelector<HTMLElement>('.yl-chg__row')!.click())
+    await settle()
+  }
+  const press = (selector: string) =>
+    act(async () => [...place.querySelectorAll<HTMLElement>(selector)].at(-1)!.click())
+  answers.patch = '@@ -1,1 +1,1 @@\n-a\n+b\n@@ -20,1 +20,1 @@\n-c\n+d\n'
+  answers.changes = { ...STARTED, files: [file('a.ts'), file('b.ts')] }
+  answers.review = reviewed(['h1', 'h2'])
+  await draw()
+  await press('.yl-chg [role=checkbox]')
+  await openDiff()
+  await press('.yl-diff .f-pick')
+  const left = { out: ['b.ts'], parts: { 'a.ts': ['h2'] } }
+  expect(footOf(FOLDER)).toMatchObject(left)
+  // The same file in another copy of the project, its diff open, and no b.ts there.
+  chat.checkout = 'E:/checkouts/c1/notes'
+  answers.changes = { ...STARTED, files: [file('a.ts')] }
+  answers.review = reviewed(['x1', 'x2'])
+  await draw()
+  await openDiff()
+  expect(footOf(FOLDER)).toMatchObject(left)
+  delete chat.checkout
+  answers.changes = { ...STARTED, files: [file('a.ts'), file('b.ts')] }
+  answers.review = reviewed(['h1', 'h2'])
+  await draw()
+  expect(footOf(FOLDER)).toMatchObject(left)
+})
+
 it('a drafted message outlives a switch to a window tab whose Changes has an older list', async () => {
   desktop.engine = true
   answers.changes = STARTED
@@ -273,4 +395,23 @@ it('a drafted message outlives a switch to a window tab whose Changes has an old
   await act(async () => window.dispatchEvent(new Event('focus')))
   await settle()
   expect(message()).toBe('')
+})
+
+it('a drafted message outlives a switch to a chat in another folder', async () => {
+  desktop.engine = true
+  answers.changes = STARTED
+  await draw()
+  await act(async () => place.querySelector<HTMLElement>('[aria-label="Draft a message"]')!.click())
+  await settle()
+  const message = () => place.querySelector<HTMLTextAreaElement>('textarea')?.value
+  expect(message()).toBe('fix: keep the thing')
+  chat.checkout = 'E:/checkouts/c1/notes'
+  answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, added: 9 }] }
+  await draw()
+  expect(message()).toBe('')
+  // Back: the other folder's list still stands for a moment, and says nothing about this one.
+  delete chat.checkout
+  answers.changes = STARTED
+  await draw()
+  expect(message()).toBe('fix: keep the thing')
 })

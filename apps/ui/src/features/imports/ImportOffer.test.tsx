@@ -38,7 +38,7 @@ vi.mock('./imports', async (real) => {
   }
 })
 
-const { ImportOffer, OFFER_KEY } = await import('./ImportOffer')
+const { answerImportOffer, ImportOffer, OFFER_KEY } = await import('./ImportOffer')
 const { offerOf, countsOf, foundNone } = await import('./imports')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -143,7 +143,7 @@ describe('the first-start offer', () => {
     await draw()
     expect(open()).toBe(true)
     expect(el.querySelector('.yl-agents__line')!.textContent).toBe(
-      'Found 2 Claude Code and 1 Codex sessions in 2 projects.',
+      'Found 2 Claude Code and 1 Codex chats in 2 projects.',
     )
     expect(localStorage.getItem(OFFER_KEY)).toBe('due')
   })
@@ -188,7 +188,7 @@ describe('the first-start offer', () => {
     await draw()
     expect(open()).toBe(true)
     expect([...el.querySelectorAll('.yl-agents__line')].map((one) => one.textContent)).toEqual([
-      'Found 1 Codex session in 1 project.',
+      'Found 1 Codex chat in 1 project.',
       'Claude Code’s chats could not be read.',
     ])
   })
@@ -211,6 +211,10 @@ describe('the first-start offer', () => {
   it('Not now puts it away for good; nothing is imported', async () => {
     await draw()
     await act(async () => button('Not now').click())
+    // Its room closes first, out of reach.
+    expect(open()).toBe(false)
+    expect(card()?.inert).toBe(true)
+    await act(async () => new Promise((done) => setTimeout(done, 300)))
     expect(card()).toBeNull()
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
     expect(fake.asked).toEqual([])
@@ -220,10 +224,18 @@ describe('the first-start offer', () => {
     expect(card()).toBeNull()
   })
 
-  it('Bring in opens Settings › Import chats', async () => {
+  it('Import opens Settings › Import chats', async () => {
     await draw()
-    await act(async () => button('Bring in').click())
+    await act(async () => button('Import').click())
     expect(fake.asked).toEqual(['import'])
+    expect(localStorage.getItem(OFFER_KEY)).toBe('done')
+  })
+
+  it('goes at once when an import in Settings has answered it', async () => {
+    await draw()
+    expect(open()).toBe(true)
+    await act(async () => answerImportOffer())
+    expect(card()).toBeNull()
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
   })
 

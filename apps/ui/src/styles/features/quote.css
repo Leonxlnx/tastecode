@@ -1,0 +1,24 @@
+/* Quote, over what is selected in a reply (features/quote/Quote.tsx). It floats as Jump to latest
+   does (.yl-thread__jump). */
+.f-quote {
+  position: fixed;
+  inset: auto;
+  height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0.5px solid var(--yl-card-line);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-paper);
+  background-clip: padding-box;
+  box-shadow: var(--yl-card-float);
+  color: var(--nd-text);
+  font: 500 12.5px / 1 var(--font-ui);
+  translate: round(-50%, 1px) 0;
+  user-select: none;
+}
+
+.f-quote:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: 1px;
+}

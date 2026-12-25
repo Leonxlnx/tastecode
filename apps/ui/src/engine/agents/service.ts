@@ -360,6 +360,7 @@ export function createAgentsService(deps: {
     }
     // The provider's CLI signs in, in a terminal on the server; its first link is opened. One
     // that opens its page itself has the link only kept, or one press made two browser tabs.
+    const before = auth.get(key)
     signing.set(key, { phase: 'starting', cli: true })
     say()
     try {
@@ -374,16 +375,25 @@ export function createAgentsService(deps: {
     }
     watchCli()
     say()
-    if (signing.get(key)?.cli) watchCliSignIn(source, account)
+    if (signing.get(key)?.cli)
+      watchCliSignIn(
+        source,
+        account,
+        before !== undefined && 'signedIn' in before && before.signedIn,
+      )
   }
 
   /**
    * A CLI sign-in is read while it runs, and once the account reads signed in its terminal is
    * ended: some tools stay open after signing in (agy goes on into its own session), and the
    * row then said "Signing in" until the person pressed Cancel. One read at a time.
+   * An account that was signed in as it began ("Sign in again") reads so all along, which says
+   * nothing of the new sign-in: ended after the first read, nobody could finish one. Its
+   * terminal goes on until its tool ends, or the account has read signed out in between.
    */
-  function watchCliSignIn(source: Source, account: string) {
+  function watchCliSignIn(source: Source, account: string, wasSignedIn: boolean) {
     const key = accountKey(source.id, account)
+    let already = wasSignedIn
     let reading = false
     const timer = setInterval(() => {
       const state = signing.get(key)
@@ -396,7 +406,9 @@ export function createAgentsService(deps: {
       void readAuth(source, account)
         .then(() => {
           const read = auth.get(key)
-          if (signing.get(key)?.cli && read && 'signedIn' in read && read.signedIn === true) {
+          if (!signing.get(key)?.cli || !read || !('signedIn' in read)) return
+          if (!read.signedIn) already = false
+          else if (!already) {
             clearInterval(timer)
             return cancel(source, account)
           }

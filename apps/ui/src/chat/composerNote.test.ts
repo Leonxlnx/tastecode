@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askLost, composerNote, goneFolderNote } from './composerNote'
+import { askLost, composerNote, goneFolderNote, goneProjectNote } from './composerNote'
 
 const ready = { agent: true, runner: true, example: false, switchFailed: false }
 
@@ -17,8 +17,11 @@ describe('composerNote', () => {
     expect(composerNote({ ...ready, gone: true })).toBe('folder-gone')
     expect(composerNote({ ...ready, agent: false, gone: true })).toBe('folder-gone')
     expect(composerNote({ ...ready, switchFailed: true, gone: true })).toBe('switch-failed')
+    expect(goneProjectNote('E:/work/app')).toBe(
+      'This project’s folder E:/work/app is gone (moved or deleted). Choose another project, or open a folder.',
+    )
     expect(goneFolderNote('E:/work/app')).toBe(
-      "This chat's folder E:/work/app is gone (moved or deleted). Put it back, or start a new chat in another project.",
+      'This chat’s folder E:/work/app is gone (moved or deleted). Put it back, or start a new chat in another project.',
     )
   })
 

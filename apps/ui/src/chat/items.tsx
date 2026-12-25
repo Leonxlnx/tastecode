@@ -62,6 +62,7 @@ import {
   verbAndObject,
   type ReadLine,
 } from './step-text'
+import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -69,7 +70,8 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
-import { gliding, readFrom } from './follow'
+import { whyFailed } from './whyFailed'
+import { gliding, MEASURED, readFrom } from './follow'
 import {
   answerAsk,
   arrivesQuietly,
@@ -96,7 +98,7 @@ import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
-import { useRepo } from '../features/git/where'
+import { useCommits, useRepo } from '../features/git/where'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
@@ -406,8 +408,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // (what an ask wants to be allowed) comes under it.
   const whole = item.tool === 'run' ? (item.full ?? full) : full
   const more = item.tool === 'run' ? undefined : item.full
-  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well.
-  const cut = short !== whole || short !== shortDetail(item.tool, full, pathy ? full : undefined)
+  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well. A
+  // reason that is asked about takes the lines it needs, so it is not said again below; a file is.
+  const cut =
+    short !== whole ||
+    ((!asking || pathy) && short !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
@@ -1262,9 +1267,11 @@ export function UserMessage({
           <PromptFold long={long}>
             {item.parts.map((part, i) =>
               'text' in part ? (
-                <span key={i}>
-                  {promptLines(bullets ? part.text.replace(BULLET, '$1• ') : part.text)}
-                </span>
+                <PromptWords
+                  key={i}
+                  text={bullets ? part.text.replace(BULLET, '$1• ') : part.text}
+                  under={i > 0 && !('text' in item.parts[i - 1]!)}
+                />
               ) : 'image' in part ? (
                 <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
               ) : (
@@ -1329,6 +1336,13 @@ function lineKind(line: string, next: string | undefined): string {
     its Show more stay whole under it); a short one as it was. */
 function PromptFold({ long, children }: { long: boolean; children: ReactNode }) {
   return long ? <div className="yl-msg__fold">{children}</div> : children
+}
+
+/** Words of a prompt. `under` a picture or a file they start a row of their own (chat.css), where
+    the space that kept them apart in the box would only push them in. */
+export function PromptWords({ text, under }: { text: string; under: boolean }) {
+  const words = under ? text.trimStart() : text
+  return words || !under ? <span>{promptLines(words)}</span> : null
 }
 
 /** A prompt this long folds to its first lines, with Show more under it (after Sable: more
@@ -1443,6 +1457,7 @@ export function Question({
         ],
         { duration: 300, easing: GLIDE },
       )
+      el.dispatchEvent(new Event(MEASURED, { bubbles: true }))
     }
     if (closing.current?.playState !== 'running') height.current = el.getBoundingClientRect().height
   })
@@ -1608,6 +1623,7 @@ export function Turn({
   onAgain,
   more,
   undo,
+  undone,
   checks,
   folded,
 }: {
@@ -1628,6 +1644,8 @@ export function Turn({
   more?: (hints: boolean) => ReactNode
   /** Undo for its files, in their card's head (TasteCode's: chat/Restore.tsx). */
   undo?: ReactNode
+  /** Its changes were taken out of the files again: there is nothing of it to commit. */
+  undone?: boolean
   /** What other agents found in its changes, under its line (TasteCode's: chat/Check.tsx). */
   checks?: ReactNode
   /** The chat's agent and the account it runs on, for a turn stopped at a limit. */
@@ -1657,14 +1675,18 @@ export function Turn({
   // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
   const armedHere = useArmedTurn(chat, item.id)
   const limit = !!item.limit || atLimit || armedHere
+  // A cut turn and one stopped at a limit get a card that says it all (and has Continue): the
+  // line under it would say the same again, and only holds Copy and Fork there.
   const card = last && !busy && (!!item.cut || limit)
-  // The cut card says it all (and has Continue): the line under it would say the same again.
-  const cutCard = card && !!item.cut
-  // Commit and Create PR only where the chat's folder is a Git repository (read once for the
-  // last turn's card; a folder without one has nothing to commit to).
+  const why = whyFailed(item.error)
+  // Commit and Create PR only where the chat's folder is a Git repository (read for the last
+  // turn's card; a folder without one has nothing to commit to), and Commit only while something
+  // in it is uncommitted: read again after a commit in Changes, and once the turn's changes are
+  // undone or put back.
   const folder = useContext(ChatFolder)
-  const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
-  const git = repo?.repo === true
+  const offers = last && item.files.length > 0
+  const repo = useRepo(offers ? folder : null, useCommits(offers) + (undone ? 1 : 0))
+  const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
   const allId = `files:${item.id}`
   const [allFiles, setAllFiles] = useOpen(allId)
@@ -1713,8 +1735,13 @@ export function Turn({
               </button>
               {undo}
               <span className="yl-files__gap" />
-              {git && (
-                <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
+              {git && !repo.clean && (
+                <button
+                  className="yl-set__btn"
+                  title={COMMIT_HINT}
+                  disabled={busy}
+                  onClick={() => onSay(COMMIT)}
+                >
                   Commit
                 </button>
               )}
@@ -1728,6 +1755,7 @@ export function Turn({
                   <button
                     className="yl-set__btn"
                     data-ink=""
+                    title={PULL_REQUEST_HINT}
                     disabled={busy}
                     onClick={() => onSay(PULL_REQUEST)}
                   >
@@ -1751,15 +1779,14 @@ export function Turn({
           onSay={onSay}
         />
       )}
-      {(!cutCard || said || onFork || more) && (
+      {(!card || said || onFork || more) && (
         <p
           className="yl-turn"
-          data-state={item.state}
-          data-folded={folded || undefined}
-          hidden={card || undefined}
+          data-state={card ? undefined : item.state}
+          data-folded={folded || card || undefined}
           {...on}
         >
-          {cutCard ? null : item.cut ? (
+          {card ? null : item.cut ? (
             item.ms >= 1000 ? (
               `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
             ) : (
@@ -1770,7 +1797,11 @@ export function Turn({
           ) : item.state === 'failed' ? (
             <>
               <FailedIcon />
-              <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>
+              <span className="yl-turn__error">
+                {why.said}
+                {last && why.next && ` ${why.next}`}
+                {why.own && <span className="yl-turn__own">{why.own}</span>}
+              </span>
               {signedOut && (
                 <button className="yl-set__btn" onClick={() => askSettings('agents')}>
                   Accounts

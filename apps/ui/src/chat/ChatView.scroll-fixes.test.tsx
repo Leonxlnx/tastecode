@@ -27,9 +27,17 @@ vi.mock('../Composer', () => ({ Composer: () => null }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
-vi.mock('./FindBar', () => ({
-  FindBar: ({ onClose }: { onClose: () => void }) => <button data-close-find onClick={onClose} />,
-}))
+// Find with words to look for from the start.
+vi.mock('./FindBar', async () => {
+  const { useEffect } = await import('react')
+  type Props = { onClose: () => void; onSearch: (on: boolean) => void }
+  return {
+    FindBar: ({ onClose, onSearch }: Props) => {
+      useEffect(() => onSearch(true), [])
+      return <button data-close-find onClick={onClose} />
+    },
+  }
+})
 vi.mock('./Markdown', () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }))
 vi.mock('./items', async (original) => {
   const items = await original<typeof import('./items')>()

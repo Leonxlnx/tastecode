@@ -7,13 +7,29 @@
  *
  * The first-start offer (features/imports/ImportOffer.tsx) opens this page.
  */
-import { HistoryIcon } from '../icons'
 import { Heading } from '../Settings'
+import { answerImportOffer } from '../features/imports/ImportOffer'
 import { ImportPicker } from '../features/imports/ImportPicker'
 import { offerOf, useImports } from '../features/imports/imports'
 
+/** Something coming in: Schedules, two rows down, has the clock. */
 export function ImportNavIcon() {
-  return <HistoryIcon />
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M8 2v7M5.25 6.5 8 9.25l2.75-2.75" />
+      <path d="M2.25 9.75v1.5a2.5 2.5 0 0 0 2.5 2.5h6.5a2.5 2.5 0 0 0 2.5-2.5v-1.5" />
+    </svg>
+  )
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>
@@ -37,8 +53,8 @@ export function ImportChats() {
     ;(copy ? copied : goOn).push(source.name)
   }
   const carries = [
-    goOn.length ? `${listOf(goOn)} chats go on in the same session.` : '',
-    copied.length ? `${listOf(copied)} chats come in as a copy for a new session.` : '',
+    goOn.length ? `${listOf(goOn)} chats pick up where they left off.` : '',
+    copied.length ? `${listOf(copied)} chats come in as a copy.` : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -46,7 +62,7 @@ export function ImportChats() {
   return (
     <>
       <Heading title="Import chats" />
-      <ImportPicker />
+      <ImportPicker onFinished={answerImportOffer} />
       {carries && <p className="yl-set__hint yl-set__hint--after">{carries}</p>}
       {offer.archived > 0 && (
         <p className="yl-set__hint yl-set__hint--after">

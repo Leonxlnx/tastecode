@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ScheduleDraft, ScheduledChat, SchedulesState, ScheduleWhen } from '@yolren/contracts'
 import { host } from '../../host'
+import { CLOCK, WORDS } from '../../locale'
 import { askSettings } from '../../settingsAsk'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
@@ -78,26 +79,40 @@ const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const WEEK = [1, 2, 3, 4, 5, 6, 0] as const
 export const dayName = (day: number) => DAY_NAMES[day] ?? ''
 
-/** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, 2026-12-18 at 09:00". */
+/** "2026-12-18" as "Fri, Dec 18, 2026"; what isn't a date stays as it is. */
+function dateText(date: string): string {
+  const day = new Date(`${date}T12:00:00`)
+  if (!DATE_PATTERN.test(date) || Number.isNaN(day.getTime())) return date
+  return day.toLocaleDateString(WORDS, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+/** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, on Fri, Dec 18, 2026 at 09:00". */
 export function whenText(when: ScheduleWhen): string {
-  if (when.kind === 'webhook') return 'When its webhook is called'
+  if (when.kind === 'webhook') return 'When a program starts it'
   if (when.kind === 'daily') return `Every day at ${when.time}`
-  if (when.kind === 'once') return `Once, ${when.date} at ${when.time}`
+  if (when.kind === 'once') return `Once, on ${dateText(when.date)} at ${when.time}`
   const days = WEEK.filter((day) => when.days.includes(day))
   if (days.length === 7) return `Every day at ${when.time}`
   if (days.length === 5 && !days.includes(0) && !days.includes(6)) return `Weekdays at ${when.time}`
   return `${days.map(dayName).join(', ')} at ${when.time}`
 }
 
-/** "Fri 18 Dec, 09:00": a run's time, in the system's own way of writing dates. */
-export function runTime(at: number): string {
+const NEAR: Record<number, string> = { [-1]: 'yesterday', 0: 'today', 1: 'tomorrow' }
+
+/** "today, 09:00", else "Fri, Dec 18, 09:00": a run's time, on the computer's own clock. */
+export function runTime(at: number, now = Date.now()): string {
   const date = new Date(at)
-  const day = date.toLocaleDateString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })
-  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const from = new Date(now)
+  const midnight = (one: Date) => Date.UTC(one.getFullYear(), one.getMonth(), one.getDate())
+  const day =
+    NEAR[(midnight(date) - midnight(from)) / 86_400_000] ??
+    date.toLocaleDateString(WORDS, { weekday: 'short', day: 'numeric', month: 'short' })
+  const time = date.toLocaleTimeString(WORDS, CLOCK)
   return `${day}, ${time}`
 }
 

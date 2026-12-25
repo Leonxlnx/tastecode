@@ -5,11 +5,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
@@ -17,7 +18,7 @@ import path from 'node:path'
 import { PRODUCT_NAME, type ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RunGroups, type RunCheckout, type RunGroupStarts } from './run-groups.js'
-import { gitSentence, restoreBackup } from './run-keep.js'
+import { gitSentence, restoreBackup, saveWork } from './run-keep.js'
 import { Store } from './store.js'
 import { createWorktree, removeWorktree } from './worktree.js'
 import { runGitCommand, type GitCommand } from './workspace-git.js'
@@ -637,6 +638,67 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     expect(existsSync(path.join(backups, group.id))).toBe(true)
   })
 
+  it('saves an edit of the same length made in the second the checkout was written', async () => {
+    const { repo } = fixture()
+    git(repo, 'switch', '-c', 'harness/run')
+    // Only the second a file was written in tells git here, as where it knows no finer time.
+    git(repo, 'config', 'core.trustctime', 'false')
+    const file = path.join(repo, 'file.txt')
+    const second = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
+    utimesSync(file, second, second)
+    git(repo, 'update-index', '--refresh')
+    writeFileSync(file, 'changed!\n')
+    utimesSync(file, second, second)
+    utimesSync(path.join(repo, '.git', 'index'), second, second)
+    const saved = await saveWork(runGitCommand, repo, 'save')
+    expect(saved && git(repo, 'show', `${saved.commit}:file.txt`)).toBe('changed!')
+  })
+
+  it('puts back what the Keep before could not, and never deletes the only copy of it', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const lines = (first: string, last: string) =>
+      [first, ...Array.from({ length: 20 }, (_, at) => `line ${at}`), last, ''].join('\n')
+    mkdirSync(path.join(repo, 'sub'))
+    const file = path.join(repo, 'sub', 'long.txt')
+    writeFileSync(file, lines('top', 'end'))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'long')
+    const fake = chats(repo, trees)
+    let breaks = true
+    const flaky: GitCommand = async (cwd, args, options) => {
+      if (!breaks || !isRealApply(args) || !isFolder(cwd, repo))
+        return runGitCommand(cwd, args, options)
+      // The apply took the file away and stopped, and its folder cannot be written.
+      rmSync(path.join(repo, 'sub'), { recursive: true })
+      writeFileSync(path.join(repo, 'sub'), 'in the way')
+      return { code: 1, stdout: '', stderr: 'error: unable to write' }
+    }
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, git: flaky },
+      { backups },
+    )
+    const group = await startGroup(groups, fake, repo, 2)
+    const chosen = group.runs[0]!
+    writeFileSync(path.join(chosen.checkout!, 'sub', 'long.txt'), lines('run', 'end'))
+    // Not committed: this edit exists nowhere but in the file.
+    writeFileSync(file, lines('top', 'mine'))
+
+    await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(/could not be put back/)
+    // The second one puts that back and then breaks in the same way itself.
+    rmSync(path.join(repo, 'sub'))
+    await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(
+      /could not be applied.*could not be put back/,
+    )
+    breaks = false
+    // Still in the way: refused, and the copy stays.
+    await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(/could not be put back/)
+    rmSync(path.join(repo, 'sub'))
+    await groups.keep(group.id, chosen.threadId!)
+    expect(readFileSync(file, 'utf8')).toBe(lines('run', 'mine'))
+    expect(readdirSync(backups)).toEqual([])
+  })
+
   it('never overwrites an edit saved while the apply ran', async () => {
     const { repo, trees, database, backups } = fixture()
     const fake = chats(repo, trees)
@@ -661,6 +723,50 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     )
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('saved by my editor meanwhile\n')
     expect(existsSync(path.join(repo, 'new.txt'))).toBe(false)
+
+    // The other files were put back, so the next Keep leaves what the person did with them.
+    writeFileSync(path.join(repo, 'new.txt'), 'new\n')
+    await expect(groups.keep(group.id, group.runs[0]!.threadId!)).rejects.toThrow(/do not fit/)
+    expect(readFileSync(path.join(repo, 'new.txt'), 'utf8')).toBe('new\n')
+    expect(existsSync(path.join(backups, group.id))).toBe(true)
+  })
+
+  it('leaves the copies of a Keep that could not put a file back when Keep is pressed again', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const lines = Array.from({ length: 12 }, (_, at) => `line ${at + 1}`)
+    writeFileSync(path.join(repo, 'long.txt'), `${lines.join('\n')}\n`)
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'long')
+    // In no commit: once the file is damaged, the copy is the only place this is left in.
+    const mine = `${['mine', ...lines.slice(1)].join('\n')}\n`
+    writeFileSync(path.join(repo, 'long.txt'), mine)
+    const fake = chats(repo, trees)
+    const flaky: GitCommand = async (cwd, args, options) => {
+      const result = await runGitCommand(cwd, args, options)
+      if (isRealApply(args) && isFolder(cwd, repo)) {
+        writeFileSync(path.join(cwd, 'long.txt'), 'half of it\n')
+        return { code: 1, stdout: '', stderr: 'error: unable to write' }
+      }
+      return result
+    }
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, git: flaky },
+      { backups },
+    )
+    const group = await startGroup(groups, fake, repo, 2)
+    const checkout = group.runs[0]!.checkout!
+    writeFileSync(path.join(checkout, 'long.txt'), `${[...lines.slice(0, 11), 'run'].join('\n')}\n`)
+    const said = await groups.keep(group.id, group.runs[0]!.threadId!).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    const copies = path.join(backups, group.id)
+    expect(said).toContain(`The earlier copies are in ${copies}.`)
+    expect(readFileSync(path.join(copies, '0.bin'), 'utf8')).toBe(mine)
+
+    await expect(groups.keep(group.id, group.runs[0]!.threadId!)).rejects.toThrow(/do not fit/)
+    expect(readFileSync(path.join(copies, '0.bin'), 'utf8')).toBe(mine)
   })
 
   it('refuses to keep a run stopped in the middle of a merge, and leaves such a run alone', async () => {

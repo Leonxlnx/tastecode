@@ -156,6 +156,10 @@ const isTasks = (message: ClientMessage): message is TasksClientMessage =>
 const isParallel = (message: ClientMessage): message is ParallelClientMessage =>
   message.type.startsWith('parallel.')
 
+/** Whether this page is the side chat popped out into a window of its own. */
+const isSideChat = (): boolean =>
+  typeof location !== 'undefined' && location.hash.startsWith('#side-chat')
+
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
   const kept = new Map<string, string>()
@@ -238,6 +242,7 @@ export function startEngine(
     roster,
     emit,
     kept,
+    recovers: !isSideChat(),
     places,
     onTurnFailed: (source, account) => agents.check(source, account),
   })

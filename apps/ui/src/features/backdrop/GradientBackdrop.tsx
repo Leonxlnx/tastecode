@@ -1,16 +1,21 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
-import horizon from '../../assets/backdrop/horizon.png'
-import logo from '../../assets/backdrop/logo.png'
-import right from '../../assets/backdrop/right.png'
+import low from '../../assets/backdrop/gradient-low.webp'
+import left from '../../assets/backdrop/gradient-left.webp'
+import right from '../../assets/backdrop/gradient-right.webp'
 import type { GradientLook } from './config'
 import { FRAMINGS } from './ground'
-import { Ground } from './ground-gl'
+import { groundPainter } from './ground-gl'
+import { LiveCanvas } from './live'
 // `.yl-backdrop` and its gradient live with the other backdrop rules; this loads them without the
 // animation's lazy chunk.
 import '../../styles/features/backdrop.css'
 
 /** The stills, made from the icon by scripts/backdrop-logo.mjs (first paint, and under Dither). */
-export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, right, horizon }
+export const GRADIENT_PICTURES: Record<GradientLook, string> = {
+  logo: left,
+  right,
+  horizon: low,
+}
 
 let bloomed = false
 
@@ -21,14 +26,15 @@ let bloomed = false
  */
 export function GradientBackdrop({ look, alive = false }: { look: GradientLook; alive?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const ground = useRef<Ground | null>(null)
-  const framing = FRAMINGS[look]
+  const ground = useRef<LiveCanvas | null>(null)
+  /** Read by the painter at every frame. */
+  const framing = useRef(FRAMINGS[look])
   const picture = GRADIENT_PICTURES[look]
 
   useEffect(() => {
     const el = canvas.current
     if (!el) return
-    const g = Ground.create(el, { framing, alive })
+    const g = LiveCanvas.create(el, (gl) => groundPainter(gl, () => framing.current), { alive })
     if (!g) return
     ground.current = g
     g.onFirst = () => (el.dataset['ready'] = 'true')
@@ -47,13 +53,14 @@ export function GradientBackdrop({ look, alive = false }: { look: GradientLook; 
       g.dispose()
       ground.current = null
     }
-    // Created once; framing and aliveness reach it below.
+    // Created once; the look and aliveness reach it below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
-    ground.current?.set({ framing, alive })
-  }, [framing, alive])
+    framing.current = FRAMINGS[look]
+    ground.current?.live(alive)
+  }, [look, alive])
 
   return (
     <div

@@ -246,7 +246,7 @@ export function loadRecent(): string[] {
 }
 
 /** The models you picked lately as kept: none when you haven't picked any. */
-function savedRecent(): string[] {
+export function savedRecent(): string[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
     if (Array.isArray(saved))
@@ -341,9 +341,14 @@ export const levelsOf = (efforts: string[]) => efforts.filter((one) => !isEffort
 
 const LEVEL_KEY = 'yolren.models.level'
 const levelListeners = new Set<() => void>()
+/** The same for each chat it was turned on in since the window opened. */
+const levelIn = new Map<string, string>()
 
-/** The level under a mode of effort: what comes back when it is turned off. '' for none yet. */
-export function levelUnder(): string {
+/** The level under a mode of effort: what comes back when it is turned off. '' for none yet. A
+    chat has its own; where it isn't known, the last one kept anywhere is the best guess. */
+export function levelUnder(chat?: string): string {
+  const own = chat === undefined ? undefined : levelIn.get(chat)
+  if (own !== undefined) return own
   try {
     return localStorage.getItem(LEVEL_KEY) ?? ''
   } catch {
@@ -351,7 +356,8 @@ export function levelUnder(): string {
   }
 }
 
-export function keepLevelUnder(level: string) {
+export function keepLevelUnder(level: string, chat?: string) {
+  if (chat !== undefined) levelIn.set(chat, level)
   try {
     localStorage.setItem(LEVEL_KEY, level)
   } catch {}
@@ -371,10 +377,15 @@ export function onLevelUnder(listener: () => void) {
     top, a level both have stays, else the same place on the new scale, else its default. A mode
     of effort stays on a model that has it and gives way to the level under it on one that
     doesn't; no level ever turns into one. */
-export function carryEffort(effort: string, from: Model | undefined, to: Model): string {
+export function carryEffort(
+  effort: string,
+  from: Model | undefined,
+  to: Model,
+  chat?: string,
+): string {
   if (isEffortMode(effort)) {
     if (to.efforts.includes(effort)) return effort
-    effort = levelUnder()
+    effort = levelUnder(chat)
   }
   const next = levelsOf(to.efforts)
   if (next.length === 0) return ''

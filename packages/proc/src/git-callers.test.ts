@@ -24,6 +24,7 @@ const NOT_SHIPPED = /\.(?:test|test-support|bench|d)\.[cm]?tsx?$/
 const STARTS_PROCESSES = [
   'apps/desktop/src/crash-agent.ts',
   'apps/desktop/src/dmg-update.ts',
+  'apps/desktop/src/host/editors.ts',
   'apps/desktop/src/host/panel.ts',
   'apps/desktop/src/host/sim-input.ts',
   'apps/desktop/src/host/tools.ts',
@@ -44,11 +45,12 @@ const STARTS_PROCESSES = [
 /**
  * Starts whose program is a variable, by its name. Each of them holds a full path: the macOS
  * tools an update needs, written out where `run` is called; the app's own simulator helper;
- * the user's login shell; an Office program, refused without a full path; reg.exe in the
+ * the code editor found in one of its known folders; the user's login shell; an Office program, refused without a full path; reg.exe in the
  * system folder; what `programFile` found.
  */
 const STARTS_A_VARIABLE = [
   'apps/desktop/src/dmg-update.ts file',
+  'apps/desktop/src/host/editors.ts file',
   'apps/desktop/src/host/sim-input.ts HELPER',
   'apps/desktop/src/host/tools.ts shell',
   'apps/desktop/src/open-project-file.ts program',

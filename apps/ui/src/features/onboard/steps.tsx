@@ -469,12 +469,17 @@ function AgentList() {
 function useAgentsView(moves: StepMoves): StepView {
   const setup = useSetup()
   const { agents } = useAgents()
-  const any = firstStartRoster(setup.roster).some((choice) =>
+  const shown = firstStartRoster(setup.roster)
+  const signed = shown.filter((choice) =>
     agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signedIn),
   )
+  const any = signed.length > 0
   return {
     title: 'Your agents',
-    lead: 'Sign in to the ones you use.',
+    lead:
+      any && signed.length === shown.length
+        ? 'You are signed in to all of them.'
+        : 'Sign in to the ones you use.',
     body: <AgentList />,
     // With nobody signed in yet, going on is the quiet way past, not a done.
     primary: { label: 'Continue', run: moves.next, quiet: !any },
@@ -518,18 +523,20 @@ function useChatsView(moves: StepMoves): StepView {
     answerImportOffer()
     moves.next()
   }
-  const skip: StepAction = { label: 'Not now', aria: 'Skip this step', run: leave }
+  const skip: StepAction = { label: 'Skip', aria: 'Skip this step', run: leave }
   if (looking && !actions)
     return {
       title,
       aside,
-      lead: 'Looking for chats other agents saved on this computer.',
+      lead: 'From the agents you already use.',
       body: (
         <p className="f-onboard__looking" role="status">
           <RunningIcon kind="loop" /> Looking…
         </p>
       ),
       skip,
+      // The place of the way on is kept from the start: Not now never moves.
+      reserve: true,
     }
   // Once the picker is up it stays up: when the chats are in, the offer is empty, but the picker
   // shows its done state in place (swapping it out here remounted the whole step's content).
@@ -554,17 +561,17 @@ function useChatsView(moves: StepMoves): StepView {
         onFinished={() => answerImportOffer()}
       />
     ),
-    // While chats come in, the picker's own line says how far; the foot waits without a button.
+    // While chats come in, the picker's own line says how far. The server goes on with them, and
+    // Settings › Import chats shows it: nobody has to wait here for hundreds of chats.
     primary: done
       ? { label: 'Continue', run: leave }
       : running
-        ? { label: 'Bringing in', run: () => {}, working: true }
+        ? { label: 'Continue', run: leave, quiet: true }
         : actions
           ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
           : undefined,
     ...(done || running ? {} : { skip }),
     reserve: true,
-    busy: running,
   }
 }
 
@@ -584,7 +591,13 @@ export function recentFolders(imports: ReturnType<typeof useImports>, limit = 5)
   return list
 }
 
-function useProjectView(moves: StepMoves): StepView {
+/** The folders already shown stay where they are; what the import finds later comes after them. */
+export function inPlace<T extends { path: string }>(shown: string[], found: T[], limit = 4): T[] {
+  const kept = shown.flatMap((path) => found.find((folder) => folder.path === path) ?? [])
+  return [...kept, ...found.filter((folder) => !shown.includes(folder.path))].slice(0, limit)
+}
+
+function useProjectView(moves: StepMoves, up: boolean): StepView {
   const imports = useImports()
   const workspace = useWorkspace()
   const dialog = useNewProject()
@@ -598,7 +611,11 @@ function useProjectView(moves: StepMoves): StepView {
         label: workspace.project.split(/[\\/]/).filter(Boolean).at(-1) ?? 'project',
       })
   }
-  const recent = recentFolders(imports)
+  // Chats still come in while this step is up: a row never moves from under the pointer.
+  const [shown, setShown] = useState<string[]>([])
+  const recent = inPlace(shown, recentFolders(imports, Infinity))
+  if (up && recent.some((folder, at) => folder.path !== shown[at]))
+    setShown(recent.map((folder) => folder.path))
   const viaDialog = (kind: 'empty' | 'clone') => {
     setWaiting({ before: workspace.project, kind })
     openNewProject(kind)
@@ -649,9 +666,9 @@ function useProjectView(moves: StepMoves): StepView {
     moves.finish()
   }, [picked])
   const ways = rows.slice(0, 3)
-  const recentRows = rows.slice(3, 7)
-  /** A folder's parent, as the designer's lists show it under the name. */
-  const parentOf = (label: string) => label.split(/[\\/]/).slice(0, -1).join('\\') || label
+  const recentRows = rows.slice(3)
+  /** The folder it is in, written as this computer writes paths. */
+  const parentOf = (label: string) => label.replace(/[\\/]?[^\\/]*$/, '')
   return {
     title: 'Pick a first project',
     aside: <ReadyGroup />,
@@ -699,7 +716,7 @@ function useProjectView(moves: StepMoves): StepView {
 export function useStepView(step: Step, moves: StepMoves): StepView {
   const chats = useChatsView(moves)
   const agentsStep = useAgentsView(moves)
-  const project = useProjectView(moves)
+  const project = useProjectView(moves, step !== 'welcome' && step !== 'agents' && step !== 'chats')
   if (step === 'welcome') return welcomeView(moves)
   if (step === 'agents') return agentsStep
   if (step === 'chats') return chats

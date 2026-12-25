@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { followEnd, GREW, walks } from './follow'
+import { followEnd, GREW, keepViews, MEASURED, walks } from './follow'
 import { stalls } from './reveal-clock'
 
 /** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
@@ -39,6 +39,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -107,6 +108,34 @@ describe('followEnd', () => {
       was = size.top
     }
     expect(size.top).toBe(550)
+    follower.stop()
+  })
+
+  it('moves on evenly while lines arrive one after the other', () => {
+    // The follower reads the same clock as these frames: started anew by the real one, its first
+    // step after a rest would be several frames long.
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    const steps: number[] = []
+    let was = size.top
+    // A line of 23 px every 15 frames, as a fast answer has them.
+    for (let i = 0; i < 90; i++) {
+      if (i % 15 === 0) {
+        size.tall += 23
+        layout()
+      }
+      frame()
+      steps.push(size.top - was)
+      was = size.top
+    }
+    // From one frame to the next it never speeds up or slows down by more than a pixel and a half
+    // (eased to each line alone, every line began with a step of 5 px).
+    const change = steps.slice(1).map((step, i) => Math.abs(step - steps[i]!))
+    expect(Math.max(...change)).toBeLessThan(1.5)
+    expect(steps[0]).toBeLessThan(1.5)
+    for (let i = 0; i < 30; i++) frame()
+    expect(size.top).toBe(size.tall - size.view)
     follower.stop()
   })
 
@@ -186,6 +215,30 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('stays at the end when a card is measured at its shorter height before it walks there', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    // An answered question: 170 px shorter while it is measured, so the browser pulls the view
+    // up, then as tall as before for the first frame of its walk.
+    const card = document.createElement('div')
+    inner.append(card)
+    size.top = 330
+    card.dispatchEvent(new Event(MEASURED, { bubbles: true }))
+    expect(size.top).toBe(500)
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    size.tall += 100
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(600)
+    // The reader who scrolled up stays where they are.
+    size.top = 200
+    box.dispatchEvent(new Event('scroll'))
+    card.dispatchEvent(new Event(MEASURED, { bubbles: true }))
+    expect(size.top).toBe(200)
+    follower.stop()
+  })
+
   it('leaves the reader who scrolled up where they are', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)
@@ -197,6 +250,142 @@ describe('followEnd', () => {
     layout()
     frame()
     expect(size.top).toBe(200)
+    follower.stop()
+  })
+
+  it('lets go at the first turn of the wheel upwards, however little it moved yet', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 60
+    layout()
+    frame()
+    const at = size.top
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    // A smooth scroll's first step: a pixel, less than the follower's own.
+    size.top = at - 1
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 10; i++) frame()
+    expect(size.top).toBe(at - 1)
+    size.tall += 60
+    layout()
+    for (let i = 0; i < 10; i++) frame()
+    expect(size.top).toBe(at - 1)
+    // Scrolled back down to the end, it follows again.
+    size.top = size.tall - size.view - 10
+    box.dispatchEvent(new Event('scroll'))
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(size.tall - size.view)
+    follower.stop()
+  })
+
+  it('stays let go after a small step up, however long ago it was', () => {
+    vi.useFakeTimers()
+    try {
+      const { box, inner, size } = scroller(1000, 500)
+      const follower = followEnd(box, inner)
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+      size.top -= 30
+      box.dispatchEvent(new Event('scroll'))
+      vi.advanceTimersByTime(1000)
+      for (let i = 0; i < 10; i++) frame()
+      expect(size.top).toBe(470)
+      size.tall += 60
+      layout()
+      for (let i = 0; i < 10; i++) frame()
+      expect(size.top).toBe(470)
+      follower.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('follows again when the column got shorter up to the reader who had scrolled up', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    size.top = 400
+    box.dispatchEvent(new Event('scroll'))
+    // A turn's work folds up: the browser puts the view at the new end, above where it was.
+    size.tall = 850
+    size.top = 350
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    size.tall += 60
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(410)
+    follower.stop()
+  })
+
+  it('goes on following when what is under it was small for a moment', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    // The chat box is emptied: laid out 100 px smaller, the browser pulls the view up, and the box
+    // is drawn at its old height again, from where it glides.
+    size.top = 400
+    keepViews()
+    box.dispatchEvent(new Event('scroll'))
+    expect(size.top).toBe(500)
+    size.tall += 60
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(560)
+    // Not one the reader scrolled up in.
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    size.top = 300
+    box.dispatchEvent(new Event('scroll'))
+    keepViews()
+    expect(size.top).toBe(300)
+    follower.stop()
+  })
+
+  it('stays where the wheel went when it hears of it only after the scroll', () => {
+    vi.useFakeTimers()
+    try {
+      const { box, inner, size } = scroller(1000, 500)
+      const follower = followEnd(box, inner)
+      size.top = 210
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -300 }))
+      box.dispatchEvent(new Event('scroll'))
+      vi.advanceTimersByTime(1000)
+      size.tall += 60
+      layout()
+      for (let i = 0; i < 10; i++) frame()
+      expect(size.top).toBe(210)
+      follower.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('goes on following when a turn of the wheel upwards moved nothing', () => {
+    vi.useFakeTimers()
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    vi.advanceTimersByTime(300)
+    vi.useRealTimers()
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
+    follower.stop()
+  })
+
+  it('keeps following while the wheel turns a long output inside the chat', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const output = document.createElement('div')
+    output.style.overflowY = 'auto'
+    inner.append(output)
+    output.scrollTop = 40
+    const follower = followEnd(box, inner)
+    output.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
     follower.stop()
   })
 
@@ -266,6 +455,20 @@ describe('followEnd', () => {
     const was = size.top
     frame()
     expect(size.top - was).toBeLessThanOrEqual(23.001)
+    follower.stop()
+  })
+
+  it('is at the end as soon when only every third frame is drawn', () => {
+    const { box, inner, size } = scroller(8000, 500)
+    const follower = followEnd(box, inner)
+    size.top = 0
+    box.dispatchEvent(new Event('scroll'))
+    follower.toEnd(true)
+    for (let i = 0; i < 22; i++) {
+      clock += 32
+      frame()
+    }
+    expect(size.top).toBeGreaterThan(7490)
     follower.stop()
   })
 

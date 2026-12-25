@@ -17,6 +17,7 @@
  * What happened is said in the page's own notice; why something didn't is a line under the
  * card. Shown only with the engine, and only once the server has answered.
  */
+import { Fold } from '../Fold'
 import { useEffect, useRef, useState } from 'react'
 import type { PrAction, PrMergeMethod, PrState, PullRequest } from '@yolren/contracts'
 import { ChoiceMenu, type Action, type Choice } from '../ChoiceMenu'
@@ -45,7 +46,6 @@ type Line = {
 
 function lineOf(state: PrState, method: PrMergeMethod, repo: string): Line {
   const into = `Merge into ${state.base}`
-  const how = METHOD_WORDS[method].label
   if (state.state === 'closed')
     return {
       title: 'Closed',
@@ -105,7 +105,7 @@ function lineOf(state: PrState, method: PrMergeMethod, repo: string): Line {
     }
   return {
     title: into,
-    about: state.deletesBranch ? `${how} · its branch is deleted after` : how,
+    about: state.deletesBranch ? 'Its branch is deleted afterwards' : METHOD_WORDS[method].detail,
     methods: true,
     act: { kind: 'merge' },
   }
@@ -163,31 +163,34 @@ export function PrActions({
   }
 
   const mine = known?.key === key ? known : null
-  if (!real() || !mine) return null
+  // Its answer comes after the page's: its room opens over what is under it.
+  if (!real() || !mine) return <Fold />
   const failed = error?.key === key ? error.text : null
 
   if (mine.error || !mine.state)
     return (
-      <section className="yl-prd__section f-git-pr">
-        <h3 className="yl-prd__heading">Merge</h3>
-        <p className="f-git-pr-error" role="alert">
-          {mine.error}
-          <button
-            className="yl-set__btn"
-            onClick={() => {
-              again()
-              // Details and Review had no answer either: the page reads again, and they with it.
-              onChanged?.()
-            }}
-          >
-            Try again
-          </button>
-        </p>
-      </section>
+      <Fold>
+        <section className="yl-prd__section f-git-pr">
+          <h3 className="yl-prd__heading">Merge</h3>
+          <p className="f-git-pr-error" role="alert">
+            {mine.error}
+            <button
+              className="yl-set__btn"
+              onClick={() => {
+                again()
+                // Details and Review had no answer either: the page reads again, and they with it.
+                onChanged?.()
+              }}
+            >
+              Try again
+            </button>
+          </p>
+        </section>
+      </Fold>
     )
 
   const state = mine.state
-  if (state.state === 'merged') return null
+  if (state.state === 'merged') return <Fold />
   const chosen: PrMergeMethod =
     method && state.methods.includes(method) ? method : (state.methods[0] ?? 'merge')
   const line = lineOf(state, chosen, pr.repo)
@@ -286,155 +289,161 @@ export function PrActions({
   const hasMore = moreChoices.length + moreActions.length > 0
 
   return (
-    <section className="yl-prd__section f-git-pr">
-      <h3 className="yl-prd__heading">
-        Merge
-        {hasMore && (
-          <button
-            ref={more}
-            className="nd-top__icon yl-tool f-git-pr-more"
-            aria-label="More"
-            aria-haspopup="menu"
-            aria-expanded={menu?.which === 'more' || undefined}
-            disabled={busy}
-            onClick={(e) =>
-              setMenu((was) =>
-                was?.which === 'more' ? null : { which: 'more', fromKeys: e.detail === 0 },
-              )
-            }
-          >
-            <DotsIcon />
-            <Tip label="More" end />
-          </button>
-        )}
-      </h3>
-      <div className="yl-prd__box">
-        <div className="yl-prd__status" data-open={ask ? '' : undefined}>
-          <div className="yl-prd__statusrow">
-            <span className="yl-prd__mark">
-              {busy ? (
-                <RunningIcon kind="chase" />
-              ) : state.state === 'closed' ? (
-                <PrClosedIcon size={14} />
-              ) : (
-                <MergedIcon size={14} />
-              )}
-            </span>
-            <span className="yl-prd__words">
-              <span className="yl-prd__what">{line.title}</span>
-              <span className="yl-prd__about">{line.about}</span>
-            </span>
-            {/* While the question is asked, its buttons stand in for these. */}
-            {!ask && line.methods && state.methods.length > 1 && (
-              <button
-                ref={chip}
-                className="yl-chip yl-hov"
-                aria-label={`How it merges: ${METHOD_WORDS[chosen].label}`}
-                aria-haspopup="menu"
-                aria-expanded={menu?.which === 'method' || undefined}
-                disabled={busy}
-                onClick={(e) =>
-                  setMenu((was) =>
-                    was?.which === 'method' ? null : { which: 'method', fromKeys: e.detail === 0 },
-                  )
-                }
-              >
-                {METHOD_WORDS[chosen].label}
-                <ChevronIcon size={14} className="yl-chip__chevron" />
-              </button>
-            )}
-            {line.act?.kind === 'merge' ? (
-              !ask && (
+    <Fold>
+      <section className="yl-prd__section f-git-pr">
+        <h3 className="yl-prd__heading">
+          Merge
+          {hasMore && (
+            <button
+              ref={more}
+              className="nd-top__icon yl-tool f-git-pr-more"
+              aria-label="More"
+              aria-haspopup="menu"
+              aria-expanded={menu?.which === 'more' || undefined}
+              disabled={busy}
+              onClick={(e) =>
+                setMenu((was) =>
+                  was?.which === 'more' ? null : { which: 'more', fromKeys: e.detail === 0 },
+                )
+              }
+            >
+              <DotsIcon />
+              <Tip label="More" end />
+            </button>
+          )}
+        </h3>
+        <div className="yl-prd__box">
+          <div className="yl-prd__status" data-open={ask ? '' : undefined}>
+            <div className="yl-prd__statusrow">
+              <span className="yl-prd__mark">
+                {busy ? (
+                  <RunningIcon kind="chase" />
+                ) : state.state === 'closed' ? (
+                  <PrClosedIcon size={14} />
+                ) : (
+                  <MergedIcon size={14} />
+                )}
+              </span>
+              <span className="yl-prd__words">
+                <span className="yl-prd__what">{line.title}</span>
+                <span className="yl-prd__about">{line.about}</span>
+              </span>
+              {/* While the question is asked, its buttons stand in for these. */}
+              {!ask && line.methods && state.methods.length > 1 && (
                 <button
-                  className="yl-np__btn f-git-pr-go"
-                  data-ink=""
+                  ref={chip}
+                  className="yl-chip yl-hov"
+                  aria-label={`How it merges: ${METHOD_WORDS[chosen].label}`}
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.which === 'method' || undefined}
                   disabled={busy}
-                  aria-expanded={ask !== null}
-                  onClick={() => setAsk({ head: state.head, busy: false })}
+                  onClick={(e) =>
+                    setMenu((was) =>
+                      was?.which === 'method'
+                        ? null
+                        : { which: 'method', fromKeys: e.detail === 0 },
+                    )
+                  }
                 >
-                  Merge
+                  {METHOD_WORDS[chosen].label}
+                  <ChevronIcon size={14} className="yl-chip__chevron" />
                 </button>
-              )
-            ) : line.act?.kind === 'do' ? (
-              <button
-                className={`yl-np__btn f-git-pr-go${line.act.ink ? '' : ' f-git-pr-quiet yl-hov'}`}
-                {...(line.act.ink ? { 'data-ink': '' } : {})}
-                disabled={busy}
-                onClick={() => {
-                  if (line.act?.kind === 'do') void run(line.act.action, 'line')
-                }}
-              >
-                {line.act.label}
-              </button>
-            ) : null}
-          </div>
-          <div className="yl-acc" data-open={ask ? '' : undefined} inert={!ask}>
-            <div className="yl-acc__inner">
-              <div className="f-git-pr-ask" role="group" aria-label="Merge">
-                <p className="yl-cm__confirm-text">
-                  Merge #{pr.number} into {state.base}? {METHOD_WORDS[chosen].detail}.
-                  {state.deletesBranch ? ` ${state.branch} is deleted after.` : ''}
-                </p>
-                <div className="yl-cm__confirm-actions">
-                  <button className="yl-cm__btn" disabled={busy} onClick={() => setAsk(null)}>
-                    Cancel
-                  </button>
+              )}
+              {line.act?.kind === 'merge' ? (
+                !ask && (
                   <button
-                    className="yl-cm__btn yl-cm__btn--ink"
+                    className="yl-np__btn f-git-pr-go"
+                    data-ink=""
                     disabled={busy}
-                    aria-label={ask?.busy ? 'Merging…' : undefined}
-                    data-busy={ask?.busy ? '' : undefined}
-                    onClick={() => ask && void merge(ask.head)}
+                    aria-expanded={ask !== null}
+                    onClick={() => setAsk({ head: state.head, busy: false })}
                   >
-                    <span className="yl-cm__btn-text">Merge</span>
-                    {ask?.busy && <RunningIcon kind="chase" />}
+                    Merge
                   </button>
+                )
+              ) : line.act?.kind === 'do' ? (
+                <button
+                  className={`yl-np__btn f-git-pr-go${line.act.ink ? '' : ' f-git-pr-quiet yl-hov'}`}
+                  {...(line.act.ink ? { 'data-ink': '' } : {})}
+                  disabled={busy}
+                  onClick={() => {
+                    if (line.act?.kind === 'do') void run(line.act.action, 'line')
+                  }}
+                >
+                  {line.act.label}
+                </button>
+              ) : null}
+            </div>
+            <div className="yl-acc" data-open={ask ? '' : undefined} inert={!ask}>
+              <div className="yl-acc__inner">
+                <div className="f-git-pr-ask" role="group" aria-label="Merge">
+                  <p className="yl-cm__confirm-text">
+                    Merge #{pr.number} into {state.base}? {METHOD_WORDS[chosen].detail}.
+                    {state.deletesBranch ? ` ${state.branch} is deleted after.` : ''}
+                  </p>
+                  <div className="yl-cm__confirm-actions">
+                    <button className="yl-cm__btn" disabled={busy} onClick={() => setAsk(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      className="yl-cm__btn yl-cm__btn--ink"
+                      disabled={busy}
+                      aria-label={ask?.busy ? 'Merging…' : undefined}
+                      data-busy={ask?.busy ? '' : undefined}
+                      onClick={() => ask && void merge(ask.head)}
+                    >
+                      <span className="yl-cm__btn-text">Merge</span>
+                      {ask?.busy && <RunningIcon kind="chase" />}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
-      {failed && (
-        <p className="f-git-pr-error" role="alert">
-          {failed}
-        </p>
-      )}
-      <ChoiceMenu
-        open={menu?.which === 'method'}
-        fromKeys={menu?.fromKeys ?? false}
-        anchor={chip}
-        label="How it merges"
-        width={264}
-        twoLine
-        choices={state.methods.map((one) => ({
-          id: one,
-          label: METHOD_WORDS[one].label,
-          detail: METHOD_WORDS[one].detail,
-          icon: <MergedIcon />,
-        }))}
-        value={chosen}
-        onPick={(id) => setMethod(id as PrMergeMethod)}
-        onClose={(returnFocus) => {
-          setMenu(null)
-          if (returnFocus) chip.current?.focus({ preventScroll: true })
-        }}
-      />
-      <ChoiceMenu
-        open={menu?.which === 'more'}
-        fromKeys={menu?.fromKeys ?? false}
-        anchor={more}
-        label="More"
-        width={248}
-        choices={moreChoices}
-        value=""
-        actions={moreActions}
-        onPick={pickMore}
-        onClose={(returnFocus) => {
-          setMenu(null)
-          if (returnFocus) more.current?.focus({ preventScroll: true })
-        }}
-      />
-    </section>
+        <Fold>
+          {failed && (
+            <p className="f-git-pr-error" role="alert">
+              {failed}
+            </p>
+          )}
+        </Fold>
+        <ChoiceMenu
+          open={menu?.which === 'method'}
+          fromKeys={menu?.fromKeys ?? false}
+          anchor={chip}
+          label="How it merges"
+          width={264}
+          twoLine
+          choices={state.methods.map((one) => ({
+            id: one,
+            label: METHOD_WORDS[one].label,
+            detail: METHOD_WORDS[one].detail,
+            icon: <MergedIcon />,
+          }))}
+          value={chosen}
+          onPick={(id) => setMethod(id as PrMergeMethod)}
+          onClose={(returnFocus) => {
+            setMenu(null)
+            if (returnFocus) chip.current?.focus({ preventScroll: true })
+          }}
+        />
+        <ChoiceMenu
+          open={menu?.which === 'more'}
+          fromKeys={menu?.fromKeys ?? false}
+          anchor={more}
+          label="More"
+          width={248}
+          choices={moreChoices}
+          value=""
+          actions={moreActions}
+          onPick={pickMore}
+          onClose={(returnFocus) => {
+            setMenu(null)
+            if (returnFocus) more.current?.focus({ preventScroll: true })
+          }}
+        />
+      </section>
+    </Fold>
   )
 }

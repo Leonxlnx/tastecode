@@ -64,6 +64,18 @@ describe('CodeBlock', () => {
     expect(keptPaint('ts', text)).toBeDefined()
   })
 
+  it('takes its colours softly where it stood plain first, and at once where it was painted', async () => {
+    const text = 'const soft = 1'
+    await draw(<CodeBlock lang="ts" text={text} closed />)
+    await vi.waitFor(() => expect(page.querySelector('.f-code-k')).not.toBeNull())
+    expect(page.querySelector('.yl-md__code')!.hasAttribute('data-ink')).toBe(true)
+    await draw(null)
+    // Drawn again: its colours are kept, nothing changes under the eye.
+    await draw(<CodeBlock lang="ts" text={text} closed />)
+    expect(page.querySelector('.f-code-k')).not.toBeNull()
+    expect(page.querySelector('.yl-md__code')!.hasAttribute('data-ink')).toBe(false)
+  })
+
   it('draws a long block in groups of lines and leaves finished groups alone as it grows', async () => {
     vi.useFakeTimers()
     const line = (i: number) => `const v${i} = "s${i}" // ${i}\n`

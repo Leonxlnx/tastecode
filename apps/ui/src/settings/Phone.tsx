@@ -16,6 +16,8 @@
  * server says this one has it, `PhoneNavIcon` marks Settings' nav row and the stylesheet
  * leaves the row out. Styles: styles/features/phone.css.
  */
+import { Fold } from '../Fold'
+import { Gliding } from '../Gliding'
 import { useEffect, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
@@ -36,8 +38,6 @@ import { PRODUCT_NAME } from '../product'
 import { Heading, Toggle } from '../Settings'
 import '../styles/features/phone.css'
 import { copyText } from '../clipboard'
-
-const MAC = navigator.userAgent.includes('Mac')
 
 /** How long "Copied" stays before the button reads "Copy link" again. */
 const COPIED_MS = 1600
@@ -127,21 +127,23 @@ function Access({ phone }: { phone: PhoneState }) {
     <>
       <Heading title="Phone access" />
       <p className="yl-set__hint">
-        Use {PRODUCT_NAME} from your iPhone. Agents keep running here; the phone follows the same
-        chats, models and access levels, live.
+        Follow and answer your chats from your iPhone. The agents keep working on this computer.
       </p>
-      <div className="yl-set__sheet">
+      <Gliding
+        className="yl-set__sheet"
+        of={`${phone.enabled} ${phone.addresses.length} ${issue ?? ''}`}
+      >
         <div className="yl-set__card">
           <Toggle
             label="Phone access"
-            detail="Phones reach this computer over Wi-Fi or Tailscale, end-to-end encrypted, never through a server"
+            detail="Over your Wi-Fi or Tailscale, encrypted from end to end"
             on={on}
             onChange={setPhoneAccess}
           />
           {phone.enabled && phone.addresses.length > 0 && (
             <div className="f-phone-reach">
               <span className="yl-set__words">
-                <span className="yl-set__label">Reachable at</span>
+                <span className="yl-set__label">This computer’s address</span>
                 <span className="yl-set__about">Port {phone.port}</span>
               </span>
               <span className="f-phone-hosts">
@@ -160,7 +162,7 @@ function Access({ phone }: { phone: PhoneState }) {
             </p>
           )}
         </div>
-      </div>
+      </Gliding>
     </>
   )
 }
@@ -183,13 +185,15 @@ function Phones({ phone }: { phone: PhoneState }) {
     <>
       <Heading title="Paired phones" />
       <p className="yl-set__hint">
-        Open {PRODUCT_NAME} on your iPhone and scan the code shown here, or copy its link and paste
-        it in the app. One code pairs one phone.
+        Press Pair a phone, then scan the code with {PRODUCT_NAME} on your iPhone.
       </p>
-      <div className="yl-set__sheet">
+      <Gliding
+        className="yl-set__sheet"
+        of={[phone.devices.map((one) => one.id), phone.pairing ? 'code' : 'add', failed].join(' ')}
+      >
         <div className="yl-set__card">
           {phone.devices.length === 0 ? (
-            <p className="yl-set__loading">No phone is paired yet.</p>
+            <p className="yl-set__loading">No phone yet.</p>
           ) : (
             phone.devices.map((device) => (
               <PhoneRow
@@ -230,7 +234,7 @@ function Phones({ phone }: { phone: PhoneState }) {
             {failed}
           </p>
         )}
-      </div>
+      </Gliding>
     </>
   )
 }
@@ -276,7 +280,7 @@ function PhoneRow({
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             <p className="yl-set__note">Paired {pairedOn(device.pairedAt)}</p>
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking || removing ? (
               <div className="yl-set__ask">
                 <span>Remove {device.name}? It has to pair again to reach this computer.</span>
@@ -357,10 +361,8 @@ function Code({
       <div className="f-phone-words">
         <p className="yl-ghsign__lead">Scan with {PRODUCT_NAME} on your iPhone</p>
         <p className="f-phone-about">
-          The phone pairs with <b>{serverName}</b> and remembers it. No camera at hand? Copy the
-          link and paste it in the app
-          {MAC ? '; Universal Clipboard or AirDrop take it to the phone' : ''}. Anyone who gets the
-          code or the link in the next minutes can pair, so keep both to yourself.
+          It connects to <b>{serverName}</b>. No camera? Copy the link and paste it in the app. Keep
+          both to yourself: whoever has them can connect until the code expires.
         </p>
         <div className="yl-ghsign__acts">
           <button className="yl-np__btn" data-ink="" disabled={cancelling} onClick={copyLink}>

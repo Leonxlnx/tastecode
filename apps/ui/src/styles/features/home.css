@@ -1,71 +1,217 @@
-/* The line above the chat box on New chat (features/home/HomeLine.tsx).
-   The page's grid gets three rows: the line hangs from the bottom of the first, the chat box
-   keeps the middle one, and the two outer rows share what is left, so the box stays exactly where
-   it stood without the line. While the first-run sheet is up the page keeps its own layout and
-   the line is not shown. */
+/* The line above the chat box on New chat (features/home/HomeLine.tsx), and where the two stand.
+   Together they are in the middle of the page: --f-home-above, the room over the line, is half of
+   what the line and the box *at rest* leave free. It never follows the box as that grows, so the
+   line stays still and the box grows downwards; only where the page has no more room below does
+   the pair move up. While the first-run sheet is up the page keeps its own layout and the line is
+   not shown. */
+
+/* The latin letters only, with the width axis. The file ships with the app and is asked for with the
+   page itself (vite.config.ts, `startFont`); `block`: where the line waits for it (HomeLine.tsx), it is
+   never seen in another font first. */
+@font-face {
+  font-family: 'Mona Sans Variable';
+  font-style: normal;
+  font-display: block;
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  src: url('@fontsource-variable/mona-sans/files/mona-sans-latin-wdth-normal.woff2')
+    format('woff2-variations');
+}
 
 .nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) {
-  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  container: f-home / size;
+  /* The room over the line, the line, the box, the rest: the first gives way when the box needs it. */
+  grid-template-rows: minmax(0, auto) auto auto minmax(0, 1fr);
+  padding-block: 24px;
+}
+
+.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome))::before {
+  content: '';
+  grid-row: 1;
+  height: max(
+    0px,
+    (
+        100cqh - var(--f-home-size) * 1.1 * var(--f-home-lines) - var(--f-home-gap) -
+          var(--f-home-box)
+      ) /
+      2
+  );
 }
 
 .nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) > .yl-chat {
-  grid-row: 2;
+  grid-row: 3;
+}
+
+/* Never taller than the page: from there on the text scrolls in it, as it does in a tall one. */
+.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) .yl-chat__field {
+  max-height: clamp(66px, 100cqh - 190px, 240px);
+}
+
+/* What the box has to say stands under it here, clear of the line, and always has its room. */
+.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) > .yl-chat .yl-chat__note {
+  top: calc(100% + 14px);
+  bottom: auto;
+}
+
+.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)):has(.yl-chat__note) {
+  grid-template-rows: minmax(0, auto) auto auto minmax(32px, 1fr);
+}
+
+.f-home-line,
+.nd-body:has(> .f-home-line)::before {
+  --f-home-size: clamp(46px, 9.2cqw, 58px);
+  --f-home-lines: 1;
+  --f-home-gap: 36px;
+  /* The box at rest: one line of text, its row and its foot. */
+  --f-home-box: 152px;
 }
 
 .f-home-line {
-  container: f-home-line / size;
-  grid-row: 1;
-  grid-column: 1;
-  align-self: stretch;
+  grid-row: 2;
   justify-self: stretch;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  min-width: 0;
+  padding-bottom: var(--f-home-gap);
 }
 
 .nd-body:has(> .f-agentset-welcome) > .f-home-line {
   display: none;
 }
 
-/* The bottom margin keeps the room of the chat box's note (one line of `.yl-chat__note`, two
-   where the box is narrow), so a note coming or going moves nothing. */
 .f-home-line__text {
-  margin: 0 0 44px;
-  color: var(--nd-text);
-  font: 400 24px / 30px var(--font-ui);
-  letter-spacing: -0.015em;
+  --f-home-ink: var(--home-ink, var(--th-text, light-dark(#1f1f22, #f4f3ee)));
+
+  margin: 0;
+  color: var(--f-home-ink);
+  font:
+    500 var(--f-home-size) / 1.1 'Mona Sans Variable',
+    var(--font-ui);
+  font-stretch: 125%;
+  letter-spacing: -0.045em;
   text-align: center;
   white-space: nowrap;
 }
 
-@container f-home-line (width < 520px) {
+.f-home-line__word {
+  display: inline-block;
+}
+
+/* The last word runs into a tint of the background behind it, which names it in --home-tint; on
+   the plain page it goes a step quieter. The letter spacing after the last letter is taken back,
+   so the letters stand in the middle, and the word's box reaches past them: the fill is cut to it. */
+.f-home-line__word[data-last] {
+  margin-right: -0.015em;
+  margin-bottom: -0.16em;
+  padding-right: 0.06em;
+  /* The interface's font reaches further down than its line. */
+  padding-bottom: 0.16em;
+  background: linear-gradient(
+    100deg in oklab,
+    var(--f-home-ink) 6%,
+    var(--home-tint, var(--th-text-faint, light-dark(#77777f, #9c9ca5))) 94%
+  );
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+
+/* Two lines, evenly, before the sentence would touch the edges. */
+@container f-home (width < 500px) {
+  .f-home-line,
+  .nd-body:has(> .f-home-line)::before {
+    --f-home-size: clamp(30px, 15.5cqw, 46px);
+    --f-home-lines: 2;
+  }
+
   .f-home-line__text {
-    margin-bottom: 58px;
+    /* Room for "What are we", none for the last word beside it. */
+    max-width: 7.6em;
+    margin-inline: auto;
+    white-space: normal;
+    text-wrap: balance;
   }
 }
 
-/* Too low for the line and the note's room: the chat box wins. */
-@container f-home-line (height < 96px) {
-  .f-home-line__text {
-    visibility: hidden;
+/* A low page: smaller and closer first, and only where the box alone fills it, not at all. */
+@container f-home (height < 292px) {
+  .f-home-line,
+  .nd-body:has(> .f-home-line)::before {
+    --f-home-size: 36px;
+    --f-home-gap: 22px;
   }
 }
 
-.f-home-line__text[data-arrive] {
-  animation: f-home-line-in 400ms var(--nd-glide) backwards;
+@container f-home (width < 500px) and (height < 292px) {
+  .f-home-line,
+  .nd-body:has(> .f-home-line)::before {
+    --f-home-size: 28px;
+    --f-home-gap: 18px;
+  }
+}
+
+@container f-home (height < 216px) or ((width < 500px) and (height < 234px)) {
+  .f-home-line {
+    display: none;
+  }
+
+  .nd-body:has(> .f-home-line)::before {
+    --f-home-lines: 0;
+    --f-home-gap: 0px;
+  }
+}
+
+/* Its letters were not there in time: the interface's font, and it stays that until the page is
+   opened again. */
+.f-home-line__text[data-plain] {
+  font-family: var(--font-ui);
+}
+
+/* The first time in a window the line waits for its letters and for the picture behind it (at most
+   400 ms, HomeLine.tsx), and the picture waits for the line. Only the picture's own quiet tone is there
+   from the start. */
+.f-home-line__text[data-wait],
+.nd-body:has(> .f-home-line > .f-home-line__text[data-wait])
+  > .yl-backdrop-layer
+  :is(.yl-backdrop__pic, .yl-backdrop__gl) {
+  opacity: 0;
+  transition: none;
+}
+
+/* Then both arrive in one movement: word after word, each a little from below, still within 850 ms,
+   and the picture under them. */
+.f-home-line__text[data-arrive] > .f-home-line__word {
+  animation: f-home-line-in 640ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--at) * 70ms) backwards;
+}
+
+.nd-body:has(> .f-home-line > .f-home-line__text[data-arrive])
+  > .yl-backdrop-layer
+  :is(.yl-backdrop__pic, .yl-backdrop__gl) {
+  animation: f-home-picture-in 760ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+
+@keyframes f-home-picture-in {
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes f-home-line-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(0.34em);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .f-home-line__text[data-arrive] {
+  .f-home-line__text[data-arrive] > .f-home-line__word,
+  .nd-body:has(> .f-home-line > .f-home-line__text[data-arrive])
+    > .yl-backdrop-layer
+    :is(.yl-backdrop__pic, .yl-backdrop__gl) {
     animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .f-home-line__word[data-last] {
+    background: none;
+    color: CanvasText;
   }
 }

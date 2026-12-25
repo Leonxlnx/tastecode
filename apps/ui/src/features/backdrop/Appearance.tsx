@@ -7,6 +7,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react'
+import { Gliding } from '../../Gliding'
 import { PhotoIcon } from '../../icons'
 import { Heading, Segments, Toggle } from '../../Settings'
 import { ChevronIcon } from '../../pages/NavIcons'
@@ -27,7 +28,9 @@ import {
   type BackdropStyle,
   type BackdropEffect as EffectKind,
   type GradientLook,
+  type SceneId,
   GRADIENT_CHOICES,
+  SCENE_IDS,
 } from './config'
 import {
   PictureError,
@@ -38,10 +41,14 @@ import {
   useKeptPicture,
   usePictureLook,
 } from './picture'
-import { BackdropEffect } from './BackdropEffect'
-import { GRADIENT_PICTURES, GradientBackdrop } from './GradientBackdrop'
-import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
+import { HomeBackdrop } from './home'
+import { usePictureUrl } from './PictureBackdrop'
 import { inWords, Range } from './Range'
+import { SCENES } from './scenes'
+import gradientDark from '../../assets/backdrop/gradient-dark-small.webp'
+import gradientLight from '../../assets/backdrop/gradient-light-small.webp'
+import patternDark from '../../assets/backdrop/pattern-dark-small.webp'
+import patternLight from '../../assets/backdrop/pattern-light-small.webp'
 import {
   resetSliders,
   setOwnBackground,
@@ -68,14 +75,17 @@ export function Appearance() {
   const shown = source !== 'off' && (source !== 'picture' || picture !== undefined)
   /** What moves by itself; a picture only drifts when it is told to. */
   const moves =
+    source === 'scene' ||
     source === 'gradient' ||
     source === 'pattern' ||
     (source === 'theme' && wallpaper?.kind === 'program') ||
     (source === 'picture' && shown && effect === 'drift')
   const quietly = shown && !(source === 'theme' && wallpaper?.kind === 'colour')
-  const choose = (next: BackdropSource | 'theme') => {
+  const choose = (next: Choice) => {
     setOwnBackground(next !== 'theme')
-    if (next === 'theme') setBackdrop({ source: 'gradient' })
+    // The background of one's own stays as it was: the themes it was chosen for still have it.
+    if (next === 'theme') return
+    if (isScene(next)) setBackdrop({ source: 'scene', scene: next })
     else if (next === 'pattern' && cfg.amount <= 0)
       setBackdrop({ source: next, amount: DEFAULT_BACKDROP.amount })
     else setBackdrop({ source: next })
@@ -86,7 +96,6 @@ export function Appearance() {
         {differs && (
           <button
             className="yl-set__btn"
-            data-soft=""
             onClick={() => {
               setOwnBackground(false)
               resetSliders(theme.id)
@@ -98,29 +107,32 @@ export function Appearance() {
         )}
       </Heading>
       <div className="yl-set__sheet">
-        <div className="yl-set__card yl-bg__card">
-          <Row label="Background">
-            <Segments<BackdropSource | 'theme'>
-              label="Background"
-              value={source}
-              onChange={choose}
-              options={[
-                ...(wallpaper ? [{ id: 'theme' as const, label: 'Theme' }] : []),
-                { id: 'gradient', label: 'Gradient' },
-                { id: 'pattern', label: 'Pattern' },
-                { id: 'picture', label: 'Picture' },
-                { id: 'off', label: 'Off' },
-              ]}
-            />
-          </Row>
+        <Gliding
+          className="yl-set__card yl-bg__card"
+          of={[source, shown, moves, quietly, effect !== 'none'].join(' ')}
+        >
+          {source === 'pattern' ? <Preview cfg={cfg} /> : <PagePreview />}
+          <Choices
+            value={source === 'scene' ? cfg.scene : source}
+            theme={wallpaper?.still}
+            onChange={choose}
+          />
           {source === 'theme' && (
             <>
               {stoppedFor && <p className="yl-bg__hint">{stoppedFor}</p>}
               <ThemeSliders />
             </>
           )}
-          {source === 'gradient' && <LookTiles value={cfg.look} />}
-          {source === 'picture' && <PicturePreview cfg={cfg} />}
+          {source === 'gradient' && (
+            <Row label="Position">
+              <Segments<GradientLook>
+                label="Position"
+                value={cfg.look}
+                onChange={(look) => setBackdrop({ look })}
+                options={[...GRADIENT_CHOICES]}
+              />
+            </Row>
+          )}
           {source === 'picture' && <PictureRows />}
           {shown && (source === 'gradient' || source === 'picture') && (
             <Row label="Effect">
@@ -146,14 +158,13 @@ export function Appearance() {
               onChange={(effectAmount) => setBackdrop({ effectAmount })}
             />
           )}
-          {source === 'pattern' && <Preview cfg={cfg} />}
           {source === 'pattern' && <Presets cfg={cfg} />}
           {/* The same two for every background, in the same place. */}
           {moves && (
             <Toggle
               label="Motion"
               detail={
-                source === 'gradient'
+                source === 'gradient' || (source === 'scene' && SCENES[cfg.scene].answers)
                   ? 'The background moves slowly, and shows when an agent starts or finishes.'
                   : 'The background moves while the New chat page is open.'
               }
@@ -170,7 +181,7 @@ export function Appearance() {
             />
           )}
           {source === 'pattern' && <FineTuning cfg={cfg} />}
-        </div>
+        </Gliding>
       </div>
     </>
   )
@@ -180,7 +191,7 @@ export function Appearance() {
 function FineTuning({ cfg }: { cfg: BackdropConfig }) {
   return (
     <details className="yl-bg__fine">
-      <summary className="yl-bg__row">
+      <summary className="yl-set__option">
         <span className="yl-set__label">Fine tuning</span>
         <ChevronIcon size={14} />
       </summary>
@@ -210,9 +221,9 @@ function FineTuning({ cfg }: { cfg: BackdropConfig }) {
           ]}
         />
       </Row>
-      <Row label="Colour">
+      <Row label="Color">
         <Segments<BackdropColour>
-          label="Colour"
+          label="Color"
           value={cfg.colour}
           onChange={(colour) => setBackdrop({ colour })}
           options={[
@@ -284,26 +295,63 @@ export function AppearanceNavIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** The gradient's framings as small pictures of themselves, one to choose. */
-function LookTiles({ value }: { value: GradientLook }) {
-  // By day the page draws them pale, which the kept pictures do not show.
-  const day = useShownLook() === 'light'
+type Choice = SceneId | Exclude<BackdropSource, 'scene'> | 'theme'
+const isScene = (choice: Choice): choice is SceneId => SCENE_IDS.some((id) => id === choice)
+
+/** Nothing behind the page. */
+const OffMark = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden>
+    <circle cx="9" cy="9" r="6.25" strokeWidth="1.5" />
+    <path d="m4.7 13.3 8.6-8.6" strokeWidth="1.5" />
+  </svg>
+)
+
+/** Every background as a small picture of itself, one to choose. */
+function Choices({
+  value,
+  theme,
+  onChange,
+}: {
+  value: Choice
+  /** The still colour of the theme's wallpaper, where it brings one. */
+  theme: string | undefined
+  onChange: (next: Choice) => void
+}) {
+  const look = useShownLook()
+  const own = usePictureUrl()
   const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const picture = (src: string) => <img src={src} alt="" draggable={false} />
+  const dark = look === 'dark'
+  const choices: { id: Choice; name: string; shows?: ReactNode; ground?: string }[] = [
+    ...(theme === undefined ? [] : [{ id: 'theme' as const, name: 'Theme', ground: theme }]),
+    ...SCENE_IDS.map((id) => ({
+      id,
+      name: SCENES[id].name,
+      shows: picture(SCENES[id].small[look]),
+    })),
+    { id: 'gradient', name: 'Gradient', shows: picture(dark ? gradientDark : gradientLight) },
+    { id: 'pattern', name: 'Pattern', shows: picture(dark ? patternDark : patternLight) },
+    { id: 'picture', name: 'Picture', shows: own ? picture(own) : <PhotoIcon size={18} /> },
+    { id: 'off', name: 'Off', shows: <OffMark /> },
+  ]
   const at = Math.max(
     0,
-    GRADIENT_CHOICES.findIndex((one) => one.id === value),
+    choices.findIndex((one) => one.id === value),
   )
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    // As many as stand in the first row now: a narrow page has fewer beside each other.
+    const top = refs.current[0]?.offsetTop
+    const row = refs.current.filter((tile) => tile?.offsetTop === top).length
+    const step = { ArrowRight: 1, ArrowDown: row, ArrowLeft: -1, ArrowUp: -row }[e.key]
     if (!step) return
     e.preventDefault()
-    const next = (at + step + GRADIENT_CHOICES.length) % GRADIENT_CHOICES.length
-    setBackdrop({ look: GRADIENT_CHOICES[next]!.id })
-    refs.current[next]?.focus()
+    const next = choices[(at + step + choices.length) % choices.length]!
+    onChange(next.id)
+    refs.current[choices.indexOf(next)]?.focus()
   }
   return (
-    <div className="yl-bg__looks" role="radiogroup" aria-label="Gradient" onKeyDown={key}>
-      {GRADIENT_CHOICES.map((one, i) => (
+    <div className="yl-bg__looks" role="radiogroup" aria-label="Background" onKeyDown={key}>
+      {choices.map((one, i) => (
         <button
           key={one.id}
           ref={(el) => {
@@ -314,16 +362,16 @@ function LookTiles({ value }: { value: GradientLook }) {
           aria-checked={i === at}
           tabIndex={i === at ? 0 : -1}
           className="yl-bg__look"
-          onClick={() => setBackdrop({ look: one.id })}
+          onClick={() => onChange(one.id)}
         >
-          <span className="yl-bg__look-picture">
-            {day ? (
-              <GradientBackdrop look={one.id} />
-            ) : (
-              <img src={GRADIENT_PICTURES[one.id]} alt="" draggable={false} />
-            )}
+          <span
+            className="yl-bg__look-picture"
+            data-plain={one.id === 'off' || (one.id === 'picture' && !own) || undefined}
+            style={one.ground === undefined ? undefined : { background: one.ground }}
+          >
+            {one.shows}
           </span>
-          <span>{one.label}</span>
+          <span>{one.name}</span>
         </button>
       ))}
     </div>
@@ -333,7 +381,7 @@ function LookTiles({ value }: { value: GradientLook }) {
 /** A setting with a control at its end (not a button itself, so it has no hover card). */
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="yl-bg__row">
+    <div className="yl-set__option">
       <span className="yl-set__words">
         <span className="yl-set__label">{label}</span>
       </span>
@@ -367,7 +415,7 @@ function Stepper({
     onChange(Math.min(max, Math.max(0, next)))
   }
   return (
-    <div className="yl-bg__row" role="group" aria-label={label}>
+    <div className="yl-set__option" role="group" aria-label={label}>
       <span className="yl-set__words">
         <span className="yl-set__label">{label}</span>
       </span>
@@ -454,7 +502,7 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
   return (
     <div
       ref={stage}
-      className="yl-bg__preview"
+      className="yl-bg__preview yl-bg__preview--live"
       data-focusable={showFocus || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={(e) => dragging && moveTo(e)}
@@ -465,10 +513,7 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
       <Suspense fallback={null}>
         <Backdrop surface="preview" config={cfg} />
       </Suspense>
-      <div className="yl-bg__mini" aria-hidden>
-        <i className="yl-bg__mini-list" />
-        <i className="yl-bg__mini-box" />
-      </div>
+      <PageMini />
       {showFocus && <span className="yl-bg__drag">Drag to move the light</span>}
       {showFocus && (
         <button
@@ -610,7 +655,7 @@ function PictureRows() {
 
   return (
     <>
-      <div className="yl-bg__row">
+      <div className="yl-set__option">
         <span className="yl-set__words">
           <span className="yl-set__label">Your picture</span>
           <span className="yl-set__about" role={problem ? 'alert' : undefined}>
@@ -621,7 +666,6 @@ function PictureRows() {
           <button
             type="button"
             className="yl-set__btn"
-            data-soft=""
             disabled={busy}
             onClick={() => picker.current?.click()}
           >
@@ -630,7 +674,6 @@ function PictureRows() {
           <button
             type="button"
             className="yl-set__btn"
-            data-soft=""
             disabled={busy}
             onClick={() => {
               setProblem(null)
@@ -669,7 +712,7 @@ function useStoppedWallpaper(): string | undefined {
   // A mistake in a line is for whoever writes the program; the person hears what it means.
   return found?.key === undefined
     ? found?.reason
-    : 'Your theme’s wallpaper has a mistake in it, so its plain colour is shown.'
+    : 'Your theme’s wallpaper has a mistake in it, so its plain color is shown.'
 }
 
 /** Whether the person moved a slider of the theme on the page. */
@@ -701,18 +744,22 @@ function ThemeSliders() {
   ))
 }
 
-/** The page with the picture behind it as it is now, brightness, blur and effect included. */
-function PicturePreview({ cfg }: { cfg: BackdropConfig }) {
-  const url = usePictureUrl()
-  if (!url) return null
+/** The New chat page in small over the background as it is now; another one comes in a soft fade. */
+function PagePreview() {
   return (
     <div className="yl-bg__preview yl-bg__preview--live" aria-hidden>
-      <PictureBackdrop url={url} />
-      <BackdropEffect effect={cfg.effect} amount={cfg.effectAmount} src={url} fit="cover" />
-      <div className="yl-bg__mini">
-        <i className="yl-bg__mini-list" />
-        <i className="yl-bg__mini-box" />
-      </div>
+      <HomeBackdrop miniature />
+      <PageMini />
+    </div>
+  )
+}
+
+/** The page's sentence and its prompt bar, drawn. */
+function PageMini() {
+  return (
+    <div className="yl-bg__page" aria-hidden>
+      <span>What are we building?</span>
+      <i />
     </div>
   )
 }
@@ -737,7 +784,7 @@ function Slider({
 }) {
   const at = { value, min, max, step }
   return (
-    <div className="yl-bg__row">
+    <div className="yl-set__option">
       <span className="yl-set__label">{label}</span>
       <span className="yl-bg__slide">
         <Range {...at} label={label} first={first} onChange={onChange} />

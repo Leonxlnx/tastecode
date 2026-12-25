@@ -172,6 +172,19 @@ describe('the list of pull requests', () => {
     expect(await listPullRequests([])).toMatchObject({ state: 'ok', prs: [{ number: 1 }] })
   })
 
+  it('never gives the account for the reason when gh was cut off', async () => {
+    tools.runTool.mockResolvedValue({ code: null, stdout: 'you\n', stderr: 'a warning\n' })
+    const error = 'GitHub didn’t answer.'
+    expect(await listPullRequests([])).toEqual({ state: 'failed', prs: [], error })
+    // Nor what it had printed by then, where a search was cut off.
+    tools.runTool.mockImplementation(async (_tool, args) =>
+      args[1] === 'user'
+        ? { code: 0, stdout: 'you\n', stderr: '' }
+        : { code: null, stdout: '', stderr: 'a warning\n' },
+    )
+    expect(await listPullRequests([])).toMatchObject({ state: 'failed', error })
+  })
+
   it('says why when GitHub refused all of it', async () => {
     tools.runTool.mockImplementation(async (_tool, args) =>
       args[1] === 'user'

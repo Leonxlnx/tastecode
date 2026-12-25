@@ -59,7 +59,7 @@ afterEach(() => {
   host.remove()
 })
 
-it('says that a chat is being read, why it could not be, and reads it again on Retry', () => {
+it('says that a chat is being read, why it could not be, and reads it again on Try again', () => {
   expect(host.querySelector('[role=status]')!.textContent).toBe('Reading this chat…')
   const before = opens()
   tell({ failed: 'The saved session file is damaged.' })

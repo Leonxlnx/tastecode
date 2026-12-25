@@ -90,7 +90,20 @@ function open(value: string, tiers = false) {
   // The picker portals into the anchor's `.nd` once it has found it: render once more.
   act(() => root.render(<Harness />))
   const provider = host.querySelector<HTMLElement>('[data-row="provider:claude-code"]')!
-  act(() => provider.click())
+  if (provider.getAttribute('aria-expanded') === 'false') act(() => provider.click())
+}
+
+/** The rows found for what is typed into the search. */
+function search(text: string) {
+  const input = host.querySelector<HTMLInputElement>('.yl-mp__input')!
+  act(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    set.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  return [...host.querySelectorAll('[data-row^="found:"]')].map((row) =>
+    row.getAttribute('data-row'),
+  )
 }
 
 /** The model names in the open, uncollapsed part of the list, in order. */
@@ -199,6 +212,42 @@ describe('the Fast switch', () => {
   })
 })
 
+describe('the models there to pick from as it opens', () => {
+  const unfolded = () =>
+    host.querySelector('[data-row="provider:claude-code"]')!.getAttribute('aria-expanded')
+
+  it('are those of the agent in use, or else the ones used before', () => {
+    const inUse = modelKey('claude-code', 'opus-5-5')
+    const anchor = createRef<HTMLButtonElement>()
+    const draw = (shown: boolean) => {
+      const picker = (
+        <>
+          <button ref={anchor}>model</button>
+          <ModelPicker
+            open={shown}
+            fromKeys={false}
+            anchor={anchor}
+            value={inUse}
+            onSelect={() => {}}
+            onClose={onClose}
+          />
+        </>
+      )
+      act(() => root.render(picker))
+      act(() => root.render(picker))
+    }
+    draw(true)
+    expect(unfolded()).toBe('true')
+    expect(visible()).toEqual(['OPUS-5-5', 'SONNET-5-5'])
+    act(() => host.querySelector<HTMLElement>('[data-row^="model:"]')!.click())
+    draw(false)
+    draw(true)
+    // Used now: it stands under Recent, and the list stays short.
+    expect(host.querySelector(`[data-row="recent:${inUse}"]`)).not.toBeNull()
+    expect(unfolded()).toBe('false')
+  })
+})
+
 describe('the model picker’s older generations', () => {
   it('shows the current generation of each family and folds the rest under one row', () => {
     open(modelKey('claude-code', 'opus-5-5'))
@@ -225,14 +274,15 @@ describe('the model picker’s older generations', () => {
 
   it('finds older models by search', () => {
     open(modelKey('claude-code', 'opus-5-5'))
-    const input = host.querySelector<HTMLInputElement>('.yl-mp__input')!
-    act(() => {
-      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      set.call(input, '4-8')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(
-      [...host.querySelectorAll('[data-row^="found:"]')].map((row) => row.getAttribute('data-row')),
-    ).toEqual([`found:${modelKey('claude-code', 'opus-4-8')}`])
+    expect(search('4-8')).toEqual([`found:${modelKey('claude-code', 'opus-4-8')}`])
+  })
+
+  it('finds a model by its provider and its own name together', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    expect(search('claude sonnet')).toEqual([
+      `found:${modelKey('claude-code', 'sonnet-5-5')}`,
+      `found:${modelKey('claude-code', 'sonnet-4-6')}`,
+    ])
+    expect(search('claude gpt')).toEqual([])
   })
 })

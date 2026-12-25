@@ -9,7 +9,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { InvalidHistoryCursorError } from './history-page.js'
-import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
+import { Orchestrator } from './orchestrator.js'
+import { PHONE_ACCESS_UNAVAILABLE, PhoneAccess } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
 import {
   BACKGROUND_TASK_STOP_WINDOW_ONLY,
@@ -1675,6 +1676,52 @@ describe('server shutdown', () => {
 
     finishHistory()
     await closed
+  })
+
+  // The window took it for a refusal and gave the words back, and the next start sent them too.
+  it('refuses no message as it stops, which the database keeps for the next start', async () => {
+    let refuse!: (error: Error) => void
+    const starting = new Promise<never>((_, reject) => {
+      refuse = reject
+    })
+    const submit = vi.spyOn(Orchestrator.prototype, 'submitTurn').mockReturnValue(starting)
+    const spies = [
+      submit,
+      vi.spyOn(Orchestrator.prototype, 'disposeAll').mockImplementation(async () => {
+        refuse(new Error('turn cancelled by panic stop or shutdown'))
+      }),
+      // Phone access that is on closes a listener of its own first.
+      vi
+        .spyOn(PhoneAccess.prototype, 'close')
+        .mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 100))),
+    ]
+    try {
+      state.threads.set('t', { projectPath: process.cwd(), provider: 'codex' })
+      const { port } = await listen()
+      const client = new WebSocket(`ws://127.0.0.1:${port}`)
+      const heard: { id?: string }[] = []
+      client.on('message', (data) => heard.push(JSON.parse(String(data)) as { id?: string }))
+      await once(client, 'message')
+      const params = { threadId: 't', text: 'hello', attachments: [] }
+      client.send(JSON.stringify({ id: 'send', method: 'thread.sendTurn', params }))
+      await vi.waitFor(() => expect(submit).toHaveBeenCalled())
+      const gone = once(client, 'close')
+      const closed = running!.close()
+      running = undefined
+      await gone
+      // The hidden window dials again at once, while phone access still closes. Let in, it
+      // would keep the server from ending.
+      const again = new WebSocket(`ws://127.0.0.1:${port}`)
+      const answer = await new Promise((resolve) => {
+        again.once('open', () => resolve('let in'))
+        again.once('error', () => resolve('refused'))
+      })
+      expect(answer).toBe('refused')
+      await closed
+      expect(heard.filter(({ id }) => id === 'send')).toEqual([])
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
   })
 
   it('stops model listings that are still running', async () => {

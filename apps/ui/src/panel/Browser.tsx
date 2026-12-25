@@ -28,6 +28,7 @@ import {
 } from '../features/browser/PageNotes'
 import { critiqueParts, pageWidth } from '../features/browser/critique'
 import { handToBox } from '../features/answers/drafts'
+import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { openOutside, takeAsk, usePanelAsk } from '../features/links/open'
 import { webLinkKind } from '../features/links/refs'
 import { useChatTakesImages, useCurrentChat } from '../chat/store'
@@ -35,14 +36,19 @@ import { host, listPorts } from '../host'
 import {
   ArrowIcon,
   BrowserIcon,
+  ExternalIcon,
+  MoreIcon,
   NewTabIcon,
   PencilIcon,
   RefreshIcon,
   ReviewIcon,
+  SearchIcon,
   StopIcon,
 } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { BrowserTabState } from '../pageKinds'
+import { useLinger } from '../linger'
+import { reducedMotion } from '../pages/motion'
 import type { PaneProps } from '../RightPanel'
 import { askTab, canAskTab } from '../tabAsk'
 import { AgentBar } from './AgentBar'
@@ -55,6 +61,9 @@ import {
 } from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
+const MAC = window.yolren
+  ? window.yolren.platform === 'darwin'
+  : navigator.userAgent.includes('Mac')
 const PORTS_MS = 3000
 const DONE_MS = 420
 
@@ -147,22 +156,22 @@ export function loadFailure(
   // -200 to -299: the site's certificate.
   if (code <= -200 && code > -300)
     return {
-      title: "This site's certificate isn't trusted",
-      detail: `${where} · the connection isn't private, so the page wasn't opened`,
+      title: 'This site’s certificate isn’t trusted',
+      detail: `${where} · the connection isn’t private, so the page wasn’t opened`,
     }
   // Blocked by the Browser's own rules (only https, and http on this computer) or not a web address.
   if (code === -20 || code === -10 || code === -300 || code === -301)
     return {
-      title: "This address can't open here",
+      title: 'This address can’t open here',
       detail: `${where} · the Browser opens https pages, and http pages on this computer`,
     }
   if (code === -106) return { title: 'No internet connection', detail: where }
   if (code === -105 || code === -137)
-    return { title: "Can't find this site", detail: `${where} · check the address` }
+    return { title: 'Can’t find this site', detail: `${where} · check the address` }
   if (code === -102)
-    return { title: "Can't reach this page", detail: `${where} · nothing answered` }
+    return { title: 'Can’t reach this page', detail: `Nothing answered at ${where}` }
   return {
-    title: "Can't reach this page",
+    title: 'Can’t reach this page',
     detail: `${where} · ${reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`,
   }
 }
@@ -180,7 +189,7 @@ const sameUrl = (one: string, other: string) => {
 
 /** What the address field says of a page in the agent's session, before its address. */
 const AGENT_WORD = 'Agent'
-const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
+const AGENT_TIP = 'This page runs in the agent’s own browser session, without your sign-ins.'
 
 /**
  * A web page's address as the field shows it at rest, in two parts: the host, which is never cut
@@ -260,6 +269,7 @@ const notesCount = (count: number) => (count === 1 ? '1 note' : `${count} notes`
 const SAID_MS = 3_000
 /** What Critique says for a chat whose agent can't see a picture. */
 const CRITIQUE_NO_PICTURES = 'Critique needs an agent that takes pictures'
+const NO_PICTURES = 'Needs an agent that takes pictures'
 
 const MOST_ICON = 4096
 
@@ -715,7 +725,9 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     const sync = () => setNav({ back: el.canGoBack(), forward: el.canGoForward() })
     // This view was ready once (a page closing itself first says 'close', which resets `ready`).
     let wasReady = false
+    const mounted = page?.mount
     const onReady = () => {
+      if (mounted !== undefined) setPainted(mounted)
       wasReady = true
       ready.current = true
       setGuest(el.getWebContentsId())
@@ -762,6 +774,8 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       // Another document: its own icon comes with it (the title too, or the address stands).
       // A document came in: the page's process is up and answering.
       if (e.type === 'did-navigate') {
+        // Its paper comes with it: a long page paints words long before its DOM is ready.
+        if (mounted !== undefined) setPainted(mounted)
         asking.current = null
         repeat.current = null
         setRefusedLink(null)
@@ -847,6 +861,8 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       void document.exitFullscreen().catch(() => {})
   }, [active])
 
+  // The view has a page to show: its white paper comes with it, not before (panel.css).
+  const [painted, setPainted] = useState<number | null>(null)
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
     setWasLoading(loading)
@@ -858,11 +874,13 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     if (line !== 'done' || !el) return
     const from = getComputedStyle(el).translate
     const finish = el.animate(
-      [
-        { translate: from, opacity: 1 },
-        { translate: '0 0', opacity: 1, offset: 0.55 },
-        { translate: '0 0', opacity: 0 },
-      ],
+      reducedMotion()
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [
+            { translate: from, opacity: 1 },
+            { translate: '0 0', opacity: 1, offset: 0.55 },
+            { translate: '0 0', opacity: 0 },
+          ],
       { duration: DONE_MS, easing: 'ease', fill: 'forwards' },
     )
     const timer = window.setTimeout(() => setLine(null), DONE_MS)
@@ -890,14 +908,15 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'l') {
+      const held = (e.metaKey || e.ctrlKey) && !e.altKey
+      if (held && !e.shiftKey && !e.defaultPrevented && e.key.toLowerCase() === 'l') {
         e.preventDefault()
         field.current?.focus()
         field.current?.select()
       }
       // Find while focus is in this Browser's own bar (inside the page the shell sends it).
       const inPane = field.current?.closest('.yl-pane')?.contains(document.activeElement)
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f' && inPane && first) {
+      if (held && e.key.toLowerCase() === 'f' && inPane && first) {
         e.preventDefault()
         openFind()
       }
@@ -954,6 +973,43 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     }
   }
 
+  // What is wanted now and then stands in a menu: the bar keeps its room for the address.
+  const moreButton = useRef<HTMLButtonElement>(null)
+  const [more, setMore] = useState<{ fromKeys: boolean } | null>(null)
+  const extras: (Choice & { act: () => void })[] = [
+    ...(notable
+      ? [
+          {
+            id: 'critique',
+            label: 'Critique',
+            icon: <ReviewIcon />,
+            ...(images ? {} : { detail: NO_PICTURES }),
+            act: () => void critique(),
+          },
+          {
+            id: 'find',
+            label: 'Find on the page',
+            icon: <SearchIcon />,
+            end: MAC ? '⌘F' : 'Ctrl F',
+            act: openFind,
+          },
+        ]
+      : []),
+    ...(movable && !tab && canAskTab()
+      ? [{ id: 'tab', label: 'Open in a tab', icon: <NewTabIcon />, act: moveToTab }]
+      : []),
+    ...(movable
+      ? [
+          {
+            id: 'outside',
+            label: 'Open in your browser',
+            icon: <ExternalIcon />,
+            act: () => openOutside(url),
+          },
+        ]
+      : []),
+  ]
+
   const reload = () => {
     if (waiting && start) go(start.url, start.session)
     else if (trouble && real) restart()
@@ -964,6 +1020,10 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     else if (real) move(() => view.current?.reload())
     else if (frame.current) frame.current.src = url
   }
+
+  // What lies over the page, or stands for it, fades off it instead of being cut.
+  const over = useLinger(failed ? [failed] : NONE, overKey, OVER_OUT_MS)[0]
+  const starting = useLinger(first ? NONE : waiting ? HELD : START, startKey, OVER_OUT_MS)[0]
 
   return (
     <>
@@ -1047,30 +1107,44 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             </Tool>
           </span>
         )}
-        {real && (
-          <span className="yl-browser__close" data-shown={notable || undefined} inert={!notable}>
-            <Tool
-              label={images ? 'Critique' : CRITIQUE_NO_PICTURES}
-              disabled={critiquing}
-              onClick={() => void critique()}
-            >
-              <ReviewIcon />
-            </Tool>
-          </span>
-        )}
-        {!tab && canAskTab() && (
-          <span className="yl-browser__close" data-shown={movable || undefined} inert={!movable}>
-            <Tool label="Open in a tab" onClick={moveToTab}>
-              <NewTabIcon />
-            </Tool>
-          </span>
-        )}
+        <span
+          className="yl-browser__close"
+          data-shown={extras.length > 0 || undefined}
+          inert={extras.length === 0}
+        >
+          <Tool
+            ref={moreButton}
+            label="More"
+            menu={more !== null}
+            onClick={(e) => setMore(more ? null : { fromKeys: e.detail === 0 })}
+          >
+            <MoreIcon />
+          </Tool>
+        </span>
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
           <Tool label="Close page" onClick={closePage}>
             <CloseIcon />
           </Tool>
         </span>
       </header>
+      <ChoiceMenu
+        open={more !== null && extras.length > 0}
+        fromKeys={more?.fromKeys ?? false}
+        anchor={moreButton}
+        label="More for this page"
+        width={236}
+        twoLine
+        choices={extras}
+        value=""
+        onPick={(id) => {
+          setMore(null)
+          extras.find((one) => one.id === id)?.act()
+        }}
+        onClose={(returnFocus) => {
+          setMore(null)
+          if (returnFocus) moreButton.current?.focus({ preventScroll: true })
+        }}
+      />
       <AgentBar use={agent.use} onStop={agent.stop} />
       <PageBar
         says={
@@ -1085,7 +1159,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
               : refusedLink === null
                 ? null
                 : {
-                    words: "This link can't open here",
+                    words: 'This link can’t open here',
                     about: refusedLink,
                     act: outside(refusedLink, () => setRefusedLink(null)),
                   }
@@ -1113,6 +1187,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
                 view.current = el as Webview | null
               }}
               className="yl-browser__view"
+              data-painted={painted === page?.mount || undefined}
               src={first}
               partition={SESSION_PARTITION[session]}
             />
@@ -1120,9 +1195,13 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             <iframe
               ref={frame}
               className="yl-browser__view"
+              data-painted={painted === page?.mount || undefined}
               src={first}
               title="Browser"
-              onLoad={() => setLoading(false)}
+              onLoad={() => {
+                setLoading(false)
+                if (page) setPainted(page.mount)
+              }}
             />
           ))}
         {notesOn && notable && notesView && (
@@ -1134,15 +1213,20 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             onExit={endNotes}
           />
         )}
-        {failed && (
-          <div className="yl-browser__over">
+        {over && (
+          <div
+            key={over.key}
+            className="yl-browser__over"
+            data-gone={over.gone || undefined}
+            inert={over.gone}
+          >
             <Empty
-              {...loadFailure(failed.code, failed.reason, failed.url)}
+              {...loadFailure(over.item.code, over.item.reason, over.item.url)}
               action={
-                (failed.code === -20 && outside(failed.url)) || {
+                (over.item.code === -20 && outside(over.item.url)) || {
                   label: 'Try again',
                   icon: <RefreshIcon />,
-                  onClick: () => go(failed.url, session),
+                  onClick: () => go(over.item.url, session),
                 }
               }
             />
@@ -1157,7 +1241,14 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             />
           </div>
         )}
-        {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
+        {starting && (
+          <StartPage
+            ports={ports}
+            onOpen={go}
+            waiting={starting.item === 'held'}
+            gone={starting.gone}
+          />
+        )}
       </div>
       {real && <Downloads />}
       {real && <FullScreenNote view={view} />}
@@ -1183,28 +1274,45 @@ function ServerIcon({ port }: { port: number }) {
 export const WAITING_DETAIL =
   'This page froze the window last time, so it waits. Press Enter in the address or Reload to load it.'
 
+const NONE: readonly never[] = []
+const START: readonly string[] = ['start']
+const HELD: readonly string[] = ['held']
+/** One page either way, whose words are what it last said as it leaves. */
+const startKey = () => 'start'
+const overKey = (one: { url: string; code: number }) => `${one.code} ${one.url}`
+const OVER_OUT_MS = 120
+
 function StartPage({
   ports,
   onOpen,
   waiting,
+  gone,
 }: {
   ports: { port: number; command: string }[] | null
   onOpen: (url: string) => void
   waiting: boolean
+  /** On its way out, over the page that opens. */
+  gone: boolean
 }) {
   return (
-    <div className="yl-start">
+    <div className="yl-start" data-gone={gone || undefined} inert={gone}>
       <div className="yl-start__intro">
         <p className="yl-empty__title">Open a page</p>
         <p className="yl-empty__detail">
-          {waiting ? WAITING_DETAIL : 'Type an address above, or open a server on this machine.'}
+          {waiting
+            ? WAITING_DETAIL
+            : ports?.length
+              ? 'Type an address above, or pick what runs on this computer.'
+              : 'Type an address above.'}
         </p>
       </div>
       <h3 className="yl-start__heading">Running here</h3>
       {ports === null ? null : ports.length === 0 ? (
-        <p className="yl-start__none">No dev servers running.</p>
+        <p className="yl-start__none yl-arrive">
+          Nothing right now. A page you or the agent start on this computer shows up here.
+        </p>
       ) : (
-        <div className="yl-start__list">
+        <div className="yl-start__list yl-arrive">
           {ports.map(({ port, command }) => (
             <button
               key={port}

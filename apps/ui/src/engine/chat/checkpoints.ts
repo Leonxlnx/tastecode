@@ -1,10 +1,10 @@
 /**
  * Going back (`chat.checkpoints`, `chat.changedSince`, `chat.restore`, `chat.undoRestore`,
- * `chat.undoTurn`), on the server's checkpoints: before each turn that could write it keeps
+ * `chat.undoTurn`, `chat.putBackTurn`), on the server's checkpoints: before each turn that could write it keeps
  * where the chat's folder stood (`thread.checkpoints`), says what changed since one
  * (`thread.changedSince`), puts files and chat back to one (`thread.restore`, which hands
  * back what undoes it, `thread.undoRestore`), and undoes the newest turn's changes on their
- * own (`thread.undoTurnChanges`). The classic client's Restore and Undo do the same
+ * own (`thread.undoTurnChanges`, taken back by `thread.putBackTurnChanges`). The classic client's Restore and Undo do the same
  * (apps/web App.tsx, RollbackDialog.tsx, checkpoint-index.ts).
  *
  * A checkpoint is named by its prompt's first words; which of your messages it stands before
@@ -17,6 +17,9 @@ import type { ChatMirror } from './mirror'
 
 /** One of the server's checkpoints (`thread.checkpoints`). */
 export type ServerCheckpoint = { id: number; seq: number; label: string; createdAt: number }
+
+/** The server's words for an undo it no longer keeps. */
+const EXPIRED = /can[’']t be put back any more/i
 
 /** How long a checkpoint's name is at most: the server's (slice-code-units.ts). */
 const LABEL_UNITS = 60
@@ -126,12 +129,16 @@ export function createCheckpoints<C extends Restorable>(deps: {
   /** The checkpoints last read for a chat, by the window's id: its Undo is told again
       from them when a turn's change comes in after its end. */
   const known = new Map<string, ServerCheckpoint[]>()
+  /** What puts back the last undone turn of a chat (the server's `undo`), until its next turn. */
+  const putBacks = new Map<string, { turnId: string; undo: string }>()
 
   /** The newest turn's change, as the window's Undo takes it. */
-  function undoOf(chat: C): { undo?: string; undone?: string } {
+  function undoOf(chat: C): { undo?: string; undone?: string; putBack?: boolean } {
     const last = chat.mirror.lastDiff
     if (!last || !chat.mirror.has(`turn:${last.turnId}`) || chat.mirror.running) return {}
-    return last.diff ? { undo: `turn:${last.turnId}` } : { undone: `turn:${last.turnId}` }
+    if (last.diff) return { undo: `turn:${last.turnId}` }
+    const putBack = putBacks.get(chat.ui)?.turnId === last.turnId
+    return { undone: `turn:${last.turnId}`, ...(putBack ? { putBack } : {}) }
   }
 
   function tell(chat: C) {
@@ -160,6 +167,10 @@ export function createCheckpoints<C extends Restorable>(deps: {
 
   // A turn's change can come after its end (the server works it out then): its Undo then.
   deps.on('thread.event', ({ threadId, event }) => {
+    if (event.type === 'turn.started') {
+      const chat = deps.byThread(threadId)
+      if (chat) putBacks.delete(chat.ui)
+    }
     if (event.type !== 'diff.updated') return
     const chat = deps.byThread(threadId)
     // After the chat's own listener has taken the event in.
@@ -232,11 +243,42 @@ export function createCheckpoints<C extends Restorable>(deps: {
               throw new Error('These changes can’t be undone any more.')
             expectedDiff = diff
           }
-          await request('thread.undoTurnChanges', { threadId, turnId: last.turnId, expectedDiff })
+          const { undo } = await request('thread.undoTurnChanges', {
+            threadId,
+            turnId: last.turnId,
+            expectedDiff,
+          })
+          if (undo) putBacks.set(message.chat, { turnId: last.turnId, undo })
+          else putBacks.delete(message.chat)
+          return undefined
+        })
+      case 'chat.putBackTurn':
+        return void change(String(message.id), chat, async (threadId) => {
+          const undone = putBacks.get(message.chat)
+          if (!undone || `turn:${undone.turnId}` !== message.turn)
+            throw new Error('This undo can’t be put back any more.')
+          await request('thread.putBackTurnChanges', { threadId, undo: undone.undo }).catch(
+            (error: unknown) => {
+              // Refused for good (its token is gone, as after the server started again): the
+              // window's button goes. Files that changed since can be made to fit again.
+              if (EXPIRED.test(why(error))) {
+                putBacks.delete(message.chat)
+                if (chat) tell(chat)
+              }
+              throw error
+            },
+          )
+          putBacks.delete(message.chat)
           return undefined
         })
     }
   }
 
-  return { handle, forget: (ui: string) => known.delete(ui) }
+  return {
+    handle,
+    forget: (ui: string) => {
+      putBacks.delete(ui)
+      return known.delete(ui)
+    },
+  }
 }

@@ -3,6 +3,8 @@
  * (features/prompts/prompts.ts). Built from Settings' own sheets, rows and forms, as Schedules
  * is: a row for each opens to its text, Edit and Remove; "New prompt" unfolds the form.
  */
+import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PromptsState, SavedPrompt } from '@yolren/contracts'
 import { removePrompt, savePrompt, typedName, usePrompts } from '../features/prompts/prompts'
@@ -17,7 +19,11 @@ const TEXT_MAX = 20_000
 
 export function SavedPrompts() {
   const prompts = usePrompts()
-  const [editing, setEditing] = useState<SavedPrompt | null>(null)
+  const [chosen, setEditing] = useState<SavedPrompt | null>(null)
+  // One that is removed meanwhile takes its form with it.
+  const editing = prompts.list.some((one) => one.id === chosen?.id) ? chosen : null
+  /** Counts the openings of the form: one that is still closing is not the next one. */
+  const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
   const close = useCallback(() => {
     setAdding(false)
@@ -32,24 +38,29 @@ export function SavedPrompts() {
         Type / in the chat box and pick one to put its text there. You send it yourself.
       </p>
       <div className="yl-set__sheet">
-        {prompts.list.length > 0 && (
-          <div className="yl-set__card">
-            {prompts.list.map((prompt) => (
-              <PromptRow
-                key={prompt.id}
-                prompt={prompt}
-                onEdit={() => {
-                  setAdding(false)
-                  setEditing(prompt)
-                }}
-              />
-            ))}
-          </div>
-        )}
+        <Fold>
+          {prompts.list.length > 0 && (
+            <div className="yl-set__card">
+              <FoldEach items={prompts.list} keyOf={(prompt) => prompt.id}>
+                {(prompt) => (
+                  <PromptRow
+                    prompt={prompt}
+                    onEdit={() => {
+                      setRun(run + 1)
+                      setAdding(false)
+                      setEditing(prompt)
+                    }}
+                  />
+                )}
+              </FoldEach>
+            </div>
+          )}
+        </Fold>
         <button
           className="yl-set__add"
           aria-expanded={formOpen}
           onClick={() => {
+            if (!formOpen) setRun(run + 1)
             setEditing(null)
             setAdding(!formOpen)
           }}
@@ -57,25 +68,18 @@ export function SavedPrompts() {
           <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
             <PlusIcon />
           </span>
-          New prompt
+          {editing ? 'Edit prompt' : 'New prompt'}
         </button>
-        <div className="yl-acc" data-open={formOpen || undefined} inert={!formOpen}>
-          <div className="yl-acc__inner">
-            {formOpen && (
-              <PromptForm
-                key={editing?.id ?? 'new'}
-                editing={editing}
-                prompts={prompts}
-                onDone={close}
-              />
-            )}
-          </div>
-        </div>
-        {prompts.failed && !formOpen && (
-          <p className="yl-set__note yl-set__note--error" role="alert">
-            {prompts.failed}
-          </p>
-        )}
+        <Fold>
+          {formOpen && <PromptForm key={run} editing={editing} prompts={prompts} onDone={close} />}
+        </Fold>
+        <Fold>
+          {prompts.failed && !formOpen && (
+            <p className="yl-set__note yl-set__note--error" role="alert">
+              {prompts.failed}
+            </p>
+          )}
+        </Fold>
       </div>
     </>
   )
@@ -104,19 +108,26 @@ function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             <p className="yl-set__note f-prompts-text">{prompt.text}</p>
-            <div className="yl-set__ask">
-              {asking && <span>Remove {prompt.name}?</span>}
-              <button className="yl-set__btn" onClick={asking ? () => setAsking(false) : onEdit}>
-                {asking ? 'Cancel' : 'Edit'}
-              </button>
-              <button
-                className="yl-set__btn"
-                data-ink={asking ? '' : undefined}
-                onClick={asking ? () => removePrompt(prompt.id) : () => setAsking(true)}
-              >
-                Remove
-              </button>
-            </div>
+            {asking ? (
+              <Acts at="asks">
+                <span>Remove {prompt.name}?</span>
+                <button className="yl-set__btn" onClick={() => setAsking(false)}>
+                  Cancel
+                </button>
+                <button className="yl-set__btn" data-ink="" onClick={() => removePrompt(prompt.id)}>
+                  Remove
+                </button>
+              </Acts>
+            ) : (
+              <Acts at="acts">
+                <button className="yl-set__btn" onClick={onEdit}>
+                  Edit
+                </button>
+                <button className="yl-set__btn" onClick={() => setAsking(true)}>
+                  Remove
+                </button>
+              </Acts>
+            )}
           </div>
         </div>
       </div>
@@ -170,11 +181,13 @@ function PromptForm({
           onChange={(e) => setText(e.target.value)}
         />
       </label>
-      {prompts.failed && (
-        <p className="yl-set__note yl-set__note--error" role="alert">
-          {prompts.failed}
-        </p>
-      )}
+      <Fold>
+        {prompts.failed && (
+          <p className="yl-set__note yl-set__note--error" role="alert">
+            {prompts.failed}
+          </p>
+        )}
+      </Fold>
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span />
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>

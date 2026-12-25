@@ -16,6 +16,20 @@ import { createT3CodeReader } from './chat-import-t3.js'
 import { ProjectFolders, ProviderHistory, savedFolder } from './provider-history.js'
 import { Store } from './store.js'
 
+/** The file whose copy fails, as one another program has locked does. */
+const copying = vi.hoisted(() => ({ fails: undefined as string | undefined }))
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    copyFile: async (from: string, to: string, mode?: number) => {
+      if (to === copying.fails)
+        throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
+      return actual.copyFile(from, to, mode)
+    },
+  }
+})
+
 let root: string
 let store: Store
 let history: ProviderHistory
@@ -217,6 +231,8 @@ async function service(options: {
   t3?: string
   opencode?: string
   offered?: (provider: string) => boolean
+  /** Runs right after a duplicate was taken off the list. */
+  removed?: (id: string) => void
 }) {
   const source = options.source ?? codexSource(options.sessions ?? [])
   history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
@@ -238,8 +254,9 @@ async function service(options: {
       }),
       openCodeChatReader({ root: options.opencode ?? path.join(root, 'no-opencode') }),
     ],
-    remove: async (ids) => {
-      for (const id of ids) store.beginThreadDelete(id, { keepSessionOut: true })
+    remove: async (id) => {
+      store.beginThreadDelete(id, { keepSessionOut: true })
+      options.removed?.(id)
     },
     changed: () => {},
     progress: (job) => {
@@ -690,7 +707,11 @@ describe('T3 Code chats', () => {
     expect(statSync(path.join(userData, 'statev2.sqlite')).mtimeMs).toBe(stamp)
   })
 
-  it('reads the older database of a T3 Code that never migrated', async () => {
+  it.each([
+    ['there is no newer one', undefined],
+    ['the newer one is damaged', 'not a database'],
+    ['the newer one holds no chats', ''],
+  ])('reads the older database of T3 Code when %s', async (_when, newer) => {
     const site = folder('site')
     const userData = path.join(root, 't3', 'userdata')
     mkdirSync(userData, { recursive: true })
@@ -724,11 +745,12 @@ describe('T3 Code chats', () => {
     )
     message.run('m1', 'old', 't1', 'user', 'Hello', '2026-07-01T10:00:00.000Z', null)
     message.run('m2', 'old', 't1', 'reasoning', 'Thinking', '2026-07-01T10:00:01.000Z', null)
-    message.run('m3', 'old', 't1', 'assistant', 'Hi', '2026-07-01T10:00:02.000Z', null)
+    message.run('m3', 'old', 't1', 'assistant', 'Hi', '2026-07-02T10:00:00.000Z', null)
     db.exec(
       "ALTER TABLE projection_threads ADD pinned_at TEXT; ALTER TABLE projection_threads ADD pin_order_key TEXT; UPDATE projection_threads SET pinned_at='2026-07-01',pin_order_key='aZ'",
     )
     db.close()
+    if (newer !== undefined) writeFileSync(path.join(userData, 'statev2.sqlite'), newer)
 
     const { service: scanner, run } = await service({ t3: path.join(root, 't3') })
     const { chats } = await scanner.scan()
@@ -737,10 +759,25 @@ describe('T3 Code chats', () => {
     ])
     await run(['t3-code:old'])
     expect(store.sidebarThreads()[0]).toMatchObject({ pinned: true, pinOrder: 'aZ' })
-    const types = store
-      .history(importedThreadId('t3-code', 'old'))
-      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.type] : []))
-    expect(types).toEqual(['message', 'reasoning', 'message'])
+    const id = importedThreadId('t3-code', 'old')
+    const types = () =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.type] : []))
+    expect(types()).toEqual(['message', 'reasoning', 'message'])
+
+    // An older state of the same chat takes nothing out of the copy.
+    const active = store.thread(id)?.lastActiveAt
+    const older = new DatabaseSync(path.join(userData, 'state.sqlite'))
+    older.exec(`
+      DELETE FROM projection_thread_messages WHERE message_id = 'm3';
+      UPDATE projection_threads SET updated_at = '2026-07-01T10:00:01.000Z';
+    `)
+    older.close()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 1 })
+    expect(types()).toEqual(['message', 'reasoning', 'message'])
+    expect(store.thread(id)?.lastActiveAt).toBe(active)
   })
 })
 
@@ -925,8 +962,8 @@ describe('full T3 Code import', () => {
       source: codexSource(sessions, {
         read: async ({ id }) =>
           (id === 'lost' || id === 'unreadable' ? [] : transcript(id)).map((event) =>
-            id === 'went-on' && event.type === 'item.completed'
-              ? { ...event, item: { ...event.item, createdAt: later } }
+            event.type === 'item.completed'
+              ? { ...event, item: { ...event.item, createdAt: id === 'went-on' ? later : said } }
               : event,
           ),
       }),
@@ -961,6 +998,109 @@ describe('full T3 Code import', () => {
     await scanner.scan()
     expect(await run('t3-code')).not.toHaveProperty('duplicates')
     expect(ids()).toEqual(left)
+  })
+
+  it('keeps a provider chat with a prompt the copy lacks, and one written in meanwhile', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [{ id: 'chat', folder: site, native: 'last' }])
+    const said = Date.parse('2026-10-02T10:00:00.000Z')
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    const add = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)')
+    for (const id of ['terminal', 'busy'])
+      add.run(
+        `provider-${id}`,
+        JSON.stringify({ appThreadId: 'chat', nativeThreadRef: { nativeId: id } }),
+      )
+    db.close()
+    store.addProject(site)
+    const { service: scanner, run } = await service({
+      t3,
+      source: codexSource(
+        ['last', 'terminal', 'busy'].map((id) => ({ ...session(id, site), updatedAt: said })),
+        {
+          read: async ({ id }) =>
+            transcript(id).map((event) =>
+              event.type === 'item.completed'
+                ? {
+                    ...event,
+                    item: {
+                      ...event.item,
+                      // Written in a terminal an hour before the copy ends.
+                      createdAt: id === 'terminal' ? said - 3_600_000 : said,
+                    },
+                  }
+                : event,
+            ),
+        },
+      ),
+      // The person writes in the other one while the first duplicate goes.
+      removed: (id) => {
+        const other = id === 'external:codex:busy' ? 'external:codex:last' : 'external:codex:busy'
+        store.append(other, {
+          type: 'turn.started',
+          turn: { id: 'mine', threadId: other, status: 'running', createdAt: said },
+        })
+      },
+    })
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, duplicates: 1, failed: 0 })
+    expect(store.thread('external:codex:terminal')).toBeDefined()
+    expect(
+      ['busy', 'last'].filter((id) => store.thread(`external:codex:${id}`) !== undefined),
+    ).toHaveLength(1)
+  })
+
+  it('keeps a provider chat with a picture, a prompt of its own or a turn not read yet', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [{ id: 'chat', folder: site, native: 'same' }])
+    const said = Date.parse('2026-10-02T10:00:00.000Z')
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    const add = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)')
+    for (const id of ['picture', 'other', 'grown'])
+      add.run(
+        `provider-${id}`,
+        JSON.stringify({ appThreadId: 'chat', nativeThreadRef: { nativeId: id } }),
+      )
+    db.close()
+    const picture = path.join(root, 'shot.png')
+    writeFileSync(picture, 'picture')
+    store.addProject(site)
+    let grown = false
+    const sessions = ['same', 'picture', 'other', 'grown'].map((id) => session(id, site))
+    const { service: scanner, run } = await service({
+      t3,
+      source: codexSource(sessions, {
+        read: async ({ id }) =>
+          transcript(id).flatMap((event): DomainEvent[] => {
+            if (event.type !== 'item.completed') return [event]
+            const item = { ...event.item, createdAt: said }
+            if (item.role !== 'user') return [{ ...event, item }]
+            // The copy's one prompt, with the context its app put around it.
+            const text = id === 'other' ? 'Say in a terminal' : 'Context\nFix the header'
+            const prompt = { ...item, text, createdAt: said + 30_000 }
+            if (id === 'picture') return [{ ...event, item: { ...prompt, attachments: [picture] } }]
+            if (id !== 'grown' || !grown) return [{ ...event, item: prompt }]
+            const more = { ...item, id: 'more', text: 'And on', createdAt: said - 3_600_000 }
+            return [
+              { ...event, item: prompt },
+              { ...event, item: more },
+            ]
+          }),
+      }),
+    })
+    // Read before the person went on with it in a terminal.
+    await history.load('external:codex:grown')
+    grown = true
+    sessions[3]!.revision = '2'
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, duplicates: 1, failed: 0 })
+    expect(
+      sessions
+        .map(({ id }) => id)
+        .filter((id) => store.thread(`external:codex:${id}`) !== undefined),
+    ).toEqual(['picture', 'other', 'grown'])
   })
 
   it('adds what a chat went on with in T3 Code since it was imported', async () => {
@@ -998,6 +1138,147 @@ describe('full T3 Code import', () => {
     await scanner.scan()
     await run('t3-code')
     expect(texts()).toEqual(['Fix the header', 'Fixed.', 'And the footer'])
+  })
+
+  it('leaves out the chats deleted here, unless one is chosen by itself', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [
+      { id: 'kept', folder: site },
+      { id: 'copied', folder: site },
+      { id: 'resumed', folder: site, native: 'native' },
+    ])
+    const { service: scanner, run } = await service({ t3, sessions: [session('native', site)] })
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 3 })
+    for (const id of [importedThreadId('t3-code', 'copied'), 'external:codex:native'])
+      store.beginThreadDelete(id, { keepSessionOut: true })
+
+    await history.refresh()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({
+      imported: 0,
+      matched: 1,
+      deleted: 2,
+      done: 3,
+      failed: 0,
+    })
+    expect(store.threads()).toHaveLength(1)
+
+    await scanner.scan()
+    await expect(run(['t3-code:copied'])).resolves.toMatchObject({ imported: 1 })
+    expect(store.thread(importedThreadId('t3-code', 'copied'))).toBeDefined()
+    // Back again, it counts as here.
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 2, deleted: 1 })
+  })
+
+  it('copies a chat whose session is archived at its provider, which is in no list here', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [{ id: 'chat', folder: site, native: 'native' }])
+    store.addProject(site)
+    const { service: scanner, run } = await service({
+      t3,
+      sessions: [{ ...session('native', site), archived: true }],
+    })
+    expect(store.thread('external:codex:native')?.closedAt).toBeDefined()
+    const { chats } = await scanner.scan()
+    expect(chats).toEqual([
+      expect.objectContaining({ id: 't3-code:chat', imported: false, continuation: 'copy' }),
+    ])
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, matched: 0, failed: 0 })
+    expect(store.thread(importedThreadId('t3-code', 'chat'))?.closedAt).toBeUndefined()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 1 })
+  })
+
+  it('keeps a chat whose file cannot be copied, and a file T3 Code no longer has', async () => {
+    const t3 = path.join(root, 't3')
+    const attached = (id: string) => ({
+      type: 'user_message',
+      payload: {
+        text: `With ${id}`,
+        attachments: [{ id, name: `${id}.pdf`, mimeType: 'application/pdf' }],
+      },
+    })
+    const dir = t3Database(t3, [
+      { id: 'chat', folder: folder('site'), items: [attached('paper'), attached('locked')] },
+    ])
+    for (const id of ['paper', 'locked'])
+      writeFileSync(path.join(dir, 'attachments', `${id}.pdf`), id)
+    const kept = path.join(root, 'kept-pictures', 't3-code')
+    copying.fails = path.join(kept, 'locked.pdf')
+    const { service: scanner, run } = await service({ t3 })
+    const id = importedThreadId('t3-code', 'chat')
+    const items = () =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
+    try {
+      await scanner.scan()
+      await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, failed: 0 })
+    } finally {
+      copying.fails = undefined
+    }
+    expect(items().map(({ text, attachments }) => ({ text, attachments }))).toEqual([
+      { text: 'With paper', attachments: [path.join(kept, 'paper.pdf')] },
+      { text: 'With locked\n[Attachment unavailable: locked.pdf]', attachments: undefined },
+    ])
+
+    // The next import brings the file that was only locked.
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 1, failed: 0 })
+    expect(items()[1]).toMatchObject({
+      text: 'With locked',
+      attachments: [path.join(kept, 'locked.pdf')],
+    })
+
+    // T3 Code cleared its files, and the chat went on there: the copy here still has its own.
+    rmSync(path.join(dir, 'attachments', 'paper.pdf'))
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    db.prepare(
+      "INSERT INTO orchestration_v2_projection_turn_items VALUES ('chat-2', 'chat', NULL, 2, 'user_message', 'completed', ?, ?)",
+    ).run('2026-10-05T10:00:00.000Z', JSON.stringify({ text: 'And on' }))
+    db.exec(
+      "UPDATE orchestration_v2_projection_threads SET updated_at = '2026-10-05T10:00:00.000Z'",
+    )
+    db.close()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 1, failed: 0 })
+    expect(items()[0]).toMatchObject({
+      text: 'With paper',
+      attachments: [path.join(kept, 'paper.pdf')],
+    })
+    expect(items().at(-1)?.text).toBe('And on')
+  })
+
+  it('shortens a very long command output, as it does a tool result', async () => {
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [
+      {
+        id: 'chat',
+        folder: folder('site'),
+        items: [
+          { type: 'user_message', payload: { text: 'Build it' } },
+          {
+            type: 'command_execution',
+            payload: { input: 'build', output: `${'x'.repeat(200_000)} failed` },
+          },
+        ],
+      },
+    ])
+    const { service: scanner, run } = await service({ t3 })
+    await scanner.scan()
+    await run('t3-code')
+    const command = store
+      .history(importedThreadId('t3-code', 'chat'))
+      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
+      .find((item) => item.type === 'command')
+    expect(command?.command).toBe('build')
+    expect(command?.text?.length).toBeLessThan(65_000)
+    expect(command?.text).toContain('shortened on import')
+    expect(command?.text).toMatch(/x failed$/)
   })
 
   it('can import only an empty project', async () => {
@@ -1133,6 +1414,20 @@ describe('importing chosen chats', () => {
     expect(chats.find(({ id }) => id === 'codex:left-out')?.imported).toBe(false)
     await expect(run(['codex:left-out'])).resolves.toMatchObject({ imported: 1, projects: [] })
     expect(store.thread('external:codex:left-out')).toBeDefined()
+  })
+
+  it('brings chosen chats in in the order they were sent', async () => {
+    const site = folder('site')
+    const { service: scanner, run } = await service({
+      sessions: [
+        { ...session('older', site), updatedAt: 3000 },
+        { ...session('newer', site), updatedAt: 4000 },
+      ],
+    })
+    await scanner.scan()
+    await run(['codex:older', 'codex:newer'])
+    const added = ['older', 'newer'].map((id) => store.history(`external:codex:${id}`)[0]!.seq)
+    expect(added[0]).toBeLessThan(added[1]!)
   })
 
   it('names the most recently used chat it imported, for the way there', async () => {

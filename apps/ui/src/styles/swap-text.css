@@ -56,7 +56,6 @@
 @keyframes nd-swap-in-up {
   from {
     opacity: 0;
-    filter: blur(4px);
     translate: 0 70%;
   }
 }
@@ -64,7 +63,6 @@
 @keyframes nd-swap-in-down {
   from {
     opacity: 0;
-    filter: blur(4px);
     translate: 0 -70%;
   }
 }
@@ -72,7 +70,6 @@
 @keyframes nd-swap-out-up {
   to {
     opacity: 0;
-    filter: blur(4px);
     translate: 0 -70%;
   }
 }
@@ -80,7 +77,6 @@
 @keyframes nd-swap-out-down {
   to {
     opacity: 0;
-    filter: blur(4px);
     translate: 0 70%;
   }
 }
@@ -92,5 +88,10 @@
 
   .nd-swap__ch {
     animation: none !important;
+  }
+
+  /* Its letters don't roll away: it is gone at once, not drawn under the new word until then. */
+  .nd-swap__word[data-out] {
+    visibility: hidden;
   }
 }

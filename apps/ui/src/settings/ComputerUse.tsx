@@ -4,6 +4,7 @@
  * on, an agent still asks before its first action in each turn, unless the chat was allowed
  * for good ("Always"). Shown only where the server can do it (Windows for now).
  */
+import { Fold } from '../Fold'
 import { COMPUTER_USE_STOP_LABEL } from '@harness/contracts/computer-stop-key'
 import { Heading, Toggle } from '../Settings'
 import { setComputerUse, useComputerUse } from '../features/computer/computer'
@@ -21,24 +22,20 @@ export function ComputerUse() {
     <>
       <Heading title="Computer use" />
       <p className="yl-set__hint">
-        An agent asks before it first uses the computer in a turn, unless you chose Always for that
-        chat. {COMPUTER_USE_STOP_LABEL} stops it at any time.
+        An agent asks first, unless you chose Always in that chat. {COMPUTER_USE_STOP_LABEL} stops
+        it at any time.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Toggle
             label="Let agents use this computer"
-            detail={
-              shown
-                ? 'On: agents can see the screen and use the mouse and keyboard'
-                : 'Off: agents don’t get the screen, mouse and keyboard tools'
-            }
+            detail="They can see the screen and use the mouse and keyboard"
             on={shown}
             onChange={setComputerUse}
           />
         </div>
       </div>
-      {failed && <p className="yl-set__note yl-set__note--error">{failed}</p>}
+      <Fold>{failed && <p className="yl-set__note yl-set__note--error">{failed}</p>}</Fold>
     </>
   )
 }

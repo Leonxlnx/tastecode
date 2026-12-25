@@ -131,6 +131,77 @@ describe('S052: Codex edit approvals match their file_change step by item id', (
   })
 })
 
+describe('the files an edit asks about', () => {
+  it('names a moved file by both names, and an empty one', () => {
+    const text = [
+      'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b',
+      'diff --git a/from.ts b/to.ts\n--- a/from.ts\n+++ b/to.ts',
+      'diff --git a/empty.ts b/empty.ts\n--- a/empty.ts\n+++ /dev/null',
+    ].join('\n')
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-moved', { path: 'a.ts', text })),
+      approvalRequested({ id: 'fc-moved', kind: 'file_change', createdAt: 1002 }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ full: 'a.ts\nfrom.ts\nto.ts\nempty.ts' })
+  })
+})
+
+describe('a step told before its ask, which says less', () => {
+  it('shows the command that is asked for, not the title of the step', () => {
+    const asked = 'npm install left-pad\n/repo/a.ts'
+    const chat = applyAll([turnStarted(), cmdStart('c1', 'npm'), cmdAsk('c1', asked)])
+    expect(chat.history().items).toHaveLength(1)
+    expect(chat.history().items[0]).toMatchObject({
+      id: 'c1',
+      state: 'asking',
+      detail: 'npm install left-pad …',
+      full: asked,
+    })
+    chat.settleApproval('c1', true)
+    expect(chat.history().items[0]).toMatchObject({ state: 'running', detail: 'npm' })
+    expect(chat.history().items[0]).not.toHaveProperty('full')
+  })
+
+  it('names the file that only the ask has', () => {
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-1', { path: '', text: '' })),
+      approvalRequested({ id: 'fc-1', kind: 'file_change', path: '/etc/hosts', createdAt: 1002 }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ state: 'asking', detail: '/etc/hosts' })
+  })
+
+  it('names a file outside the folder once', () => {
+    const outside = '/home/k/settings.json'
+    const text = '--- a/home/k/settings.json\n+++ b/home/k/settings.json\n@@ -1 +1 @@\n-a\n+b\n'
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-1', { path: outside, text })),
+      approvalRequested({ id: 'fc-1', kind: 'file_change', path: outside, createdAt: 1002 }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ state: 'asking', detail: outside })
+    expect(chat.history().items[0]).not.toHaveProperty('full')
+  })
+
+  it.each([
+    ['a.ts', undefined],
+    ['/w/app/a.ts', undefined],
+    ['/etc', 'a.ts\n/etc'],
+    ['Delete file: a.ts', 'a.ts\nDelete file: a.ts'],
+    ['a.ts, /etc/hosts', 'a.ts\n/etc/hosts'],
+  ])('names what an edit asks for besides its file: %s', (path, full) => {
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-1')),
+      approvalRequested({ id: 'fc-1', kind: 'file_change', path, createdAt: 1002 }),
+    ])
+    const [row] = chat.history().items
+    expect(row).toMatchObject({ id: 'fc-1', state: 'asking', detail: 'a.ts' })
+    expect(row && 'full' in row ? row.full : undefined).toBe(full)
+  })
+})
+
 describe('S053: a second Codex approval reusing the same id shows again', () => {
   it('reopens the approval on the live command row after an earlier Allow + resolve', () => {
     const chat = applyAll([
@@ -360,5 +431,44 @@ describe('S077: multi-file file_change expands to one row per file', () => {
     const secretRow = chat.history().items.find((i) => i.id === 'fc-s:file:2')
     expect(secretRow?.kind === 'tool' && secretRow.more).toBeUndefined()
     expect(secretRow?.kind === 'tool' && secretRow.hunks?.[0]?.lines).toContain('+KEY=restored')
+  })
+
+  describe('a patch whose middle files the log left out', () => {
+    const section = (name: string) =>
+      [`--- a/${name}.ts`, `+++ b/${name}.ts`, '@@ -1,1 +1,2 @@', ' kept', `+new in ${name}`].join(
+        '\n',
+      )
+    const patch = (...names: string[]) => names.map(section).join('\n')
+    const whole = fileChange('fc-m', { path: '', text: patch('a', 'b', 'c', 'd') })
+    const events = [
+      turnStarted(),
+      itemCompleted({ ...whole, text: patch('a', 'd'), shortened: { text: 9_000 } }),
+      turnCompleted('t1', 'completed', 1005),
+    ]
+    const rowsOf = (chat: ChatMirror) =>
+      chat
+        .history()
+        .items.flatMap((one) =>
+          one.kind === 'tool' ? [[one.file?.path, one.hunks?.[0]?.lines.at(-1), one.more]] : [],
+        )
+    const each = ['a', 'b', 'c', 'd'].map((name) => [`${name}.ts`, `+new in ${name}`, undefined])
+
+    it('shows each file its own lines, and the files left out, once a row is opened', () => {
+      const chat = replayAll(events)
+      const [{ row, item }] = chat.shortened('turn:t1', 'd.ts') as [{ row: string; item: string }]
+      expect(item).toBe('fc-m')
+      chat.whole(row, whole)
+      expect(rowsOf(chat)).toEqual(each)
+      expect(new Set(chat.history().items.map((one) => one.id)).size).toBe(
+        chat.history().items.length,
+      )
+    })
+
+    it('does so on an older page too', () => {
+      const chat = replayAll([turnStarted('t2'), turnCompleted('t2', 'completed', 2005)])
+      chat.join(replayAll(events))
+      chat.whole(chat.shortened('turn:t1', 'd.ts')[0]!.row, whole)
+      expect(rowsOf(chat)).toEqual(each)
+    })
   })
 })

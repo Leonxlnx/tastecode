@@ -37,6 +37,8 @@ export type Chat = {
   pinOrder?: string
   /** Archived: listed under Archived, at the end, not in its project. */
   archived?: boolean
+  /** Snoozed until then: listed under Snoozed, at the end, not in its project. */
+  snoozed?: number
 }
 
 /** What its row says. One of its helpers waiting for you is the chat waiting for you, whatever
@@ -79,6 +81,7 @@ export function listed(chat: ChatSummary): Chat {
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
     ...(chat.pinOrder ? { pinOrder: chat.pinOrder } : {}),
     ...(chat.archived === undefined ? {} : { archived: chat.archived }),
+    ...(chat.snoozed === undefined ? {} : { snoozed: chat.snoozed }),
   }
 }
 
@@ -100,6 +103,10 @@ export function pinsOf(kept: string[], chats: Chat[]): string[] {
     .map((one) => one.id)
   return more.length ? [...own, ...more] : own
 }
+
+/** Put away: archived or snoozed, so not in its project. */
+export const isPutAway = (chat: Pick<Chat, 'archived' | 'snoozed'>) =>
+  chat.archived === true || chat.snoozed !== undefined
 
 /** The projects the chats are in: a folder for each place the host's chats run, the one with
     the newest chat by the `sort` first, No folder for those that have none, then
@@ -140,7 +147,7 @@ export function projectsOf(
   const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
   const newest = new Map<string, number>()
   for (const chat of chats)
-    if (!chat.archived)
+    if (!isPutAway(chat))
       newest.set(chat.project, Math.max(newest.get(chat.project) ?? 0, timeOf(chat, sort)))
   const named = [...folders.values()].sort(
     (a, b) => (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0) || a.name.localeCompare(b.name),
@@ -353,7 +360,8 @@ function dayOf(time: number, now: number): (typeof DAYS)[number] {
 
 /**
  * The list as it's drawn: the pinned chats (in your order, whatever the organizing), then
- * the rest in sections, newest first by the sort, then the archived ones. Projects come in
+ * the rest in sections, newest first by the sort, then the snoozed ones (the next to come back
+ * first) and the archived ones. Projects come in
  * the order `projectsOf` gives them. In the
  * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order).
  */
@@ -365,14 +373,17 @@ export function organize(
   hold: Hold | null,
   projects: Project[],
   order: ChatOrder = {},
-): { pinned: Chat[]; sections: Section[]; archived: Chat[] } {
+): { pinned: Chat[]; sections: Section[]; snoozed: Chat[]; archived: Chat[] } {
   const pins = pinned.flatMap((id) => chats.find((chat) => chat.id === id) ?? [])
   const all = chats
     .filter((chat) => !pinned.includes(chat.id))
     .sort((a, b) => timeOf(b, view.sort) - timeOf(a, view.sort) || a.id.localeCompare(b.id))
-  // Archived ones wait at the end, whatever the organizing (a pinned one stays pinned).
-  const rest = all.filter((chat) => !chat.archived)
+  // Those put away wait at the end, whatever the organizing (a pinned one stays pinned).
+  const rest = all.filter((chat) => !isPutAway(chat))
   const archived = all.filter((chat) => chat.archived)
+  const snoozed = all
+    .filter((chat) => !chat.archived && chat.snoozed !== undefined)
+    .sort((a, b) => a.snoozed! - b.snoozed!)
   const statusOf = (chat: Chat) => (hold?.id === chat.id ? hold.status : chat.status)
 
   let sections: Section[]
@@ -406,7 +417,7 @@ export function organize(
   } else {
     sections = rest.length ? [{ kind: 'flat', key: 'list', chats: rest }] : []
   }
-  return { pinned: pins, sections, archived }
+  return { pinned: pins, sections, snoozed, archived }
 }
 
 export type RunningLook = { kind: RunningKind; phase: number; pace: number }

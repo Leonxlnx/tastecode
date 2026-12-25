@@ -39,6 +39,8 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { DemoImports, demoProfile, DemoSchedules } from './demo-pages.js'
+import { burstsOf, sceneOf, scenePartsOf, type ScenePart } from './demo-scenes.js'
 import { DemoThemes } from './demo-themes.js'
 
 /**
@@ -74,9 +76,10 @@ export type DemoServerOptions = {
 }
 
 /** none: a first start. one: a single chat. busy: one asks for approval, one works.
-    long: titles that are hard to set. */
-export type DemoChats = 'none' | 'one' | 'busy' | 'long'
-export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long']
+    long: titles that are hard to set. huge: one chat of 1,000 turns (2,000 messages). */
+export type DemoChats = 'none' | 'one' | 'busy' | 'long' | 'huge'
+export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long', 'huge']
+const HUGE_TURNS = 1_000
 
 const LONG_TITLES = [
   'Why does the transcript lose its place when an answer streams',
@@ -124,13 +127,16 @@ type DemoProjectState = {
   chat?: true
 }
 
-type Step = { delay: number; run: () => void }
+/** `asks`: the turn goes on once this approval is answered. */
+type Step = { delay: number; run: () => void; asks?: string }
 type Run = {
   turnId: string
   steps: Step[]
   /** Items started and not completed yet, with the text streamed so far. */
   open: Map<string, Item>
   timer: ReturnType<typeof setTimeout> | undefined
+  /** The approval it waits for. */
+  asks?: string | undefined
 }
 
 /** What a check of a turn finds in the sandbox. */
@@ -184,6 +190,8 @@ export class DemoServer {
   #contextSettings: ProviderContextSettingsMap = {}
   #backgroundModel: BackgroundModelPreference = { mode: 'automatic' }
   #skillOverrides = new Map<string, boolean>()
+  readonly #imports: DemoImports
+  readonly #schedules: DemoSchedules
   readonly #handlers: Handlers
 
   constructor(options: DemoServerOptions) {
@@ -232,6 +240,9 @@ export class DemoServer {
       })
     }
     if (options.chats) this.#arrange(options.chats)
+    const world = { platform: this.platform, home: this.home, now: this.#now }
+    this.#imports = new DemoImports(world)
+    this.#schedules = new DemoSchedules(world)
     this.#handlers = this.#createHandlers()
   }
 
@@ -318,6 +329,17 @@ export class DemoServer {
       LONG_TITLES.forEach((title, i) => {
         if (latest[i]) latest[i].title = title
       })
+    } else if (chats === 'huge') {
+      const thread = this.#thread('demo-focus-ring')
+      const turns = DEMO_PROJECTS.flatMap((project) => project.chats)
+        .flatMap((chat) => chat.turns)
+        .filter((turn) => !turn.error)
+      thread.log = []
+      for (let i = 0; i < HUGE_TURNS; i += 1) {
+        const turn = turns[i % turns.length]!
+        const agoMs = (HUGE_TURNS - i) * 6 * 60_000
+        this.#seedTurn(thread, { ...turn, prompt: `${i + 1}. ${turn.prompt}`, agoMs }, i, now)
+      }
     } else {
       const asks = this.#thread('demo-sidebar-audit')
       this.#beginTurn(asks, 'demo-busy-ask', now - 3 * 60_000)
@@ -499,6 +521,7 @@ export class DemoServer {
     const turnId = `turn-${randomId()}`
     thread.lastActiveAt = now
     thread.unread = false
+    if (thread.lifecycle.state !== 'active') this.#setLifecycle(thread.id, ACTIVE)
     this.#record(thread, {
       type: 'turn.started',
       turn: { id: turnId, threadId: thread.id, status: 'running', createdAt: now },
@@ -528,6 +551,11 @@ export class DemoServer {
     const provider = demoProvider(thread.provider)
     const reply = demoReply(prompt, provider?.status.displayName ?? thread.provider)
     const steps: Step[] = []
+    const scene = sceneOf(prompt)
+    if (scene)
+      return scenePartsOf(scene, demoReply('specimen', '').answer).flatMap((part) =>
+        this.#sceneSteps(thread, run, part),
+      )
     if (provider?.status.capabilities?.reasoningItems) {
       steps.push(
         ...this.#streamSteps(thread, run, { type: 'reasoning' }, reply.thinking, {
@@ -547,6 +575,76 @@ export class DemoServer {
     })
     steps.push(...this.#answerSteps(thread, run, reply.answer))
     return steps
+  }
+
+  #sceneSteps(thread: DemoThread, run: Run, part: ScenePart): Step[] {
+    const { stepMs, wordMs, thinkingWordMs } = this.#timing
+    if ('think' in part)
+      return this.#streamSteps(thread, run, { type: 'reasoning' }, part.think, {
+        wordMs: thinkingWordMs,
+      })
+    const id = `item-${randomId()}`
+    if ('say' in part) {
+      const base = { type: 'message', role: 'assistant' } as const
+      if (!part.bursts) return this.#streamSteps(thread, run, base, part.say, { wordMs })
+      return [
+        { delay: stepMs, run: () => this.#startItem(thread, run, id, base) },
+        ...burstsOf(part.say).map(({ text, wait }) => ({
+          delay: wait,
+          run: () => this.#delta(thread, run, id, text),
+        })),
+        { delay: stepMs, run: () => this.#completeItem(thread, run, id) },
+      ]
+    }
+    if ('step' in part)
+      return [
+        { delay: stepMs, run: () => this.#startItem(thread, run, id, part.step) },
+        { delay: part.ms, run: () => this.#completeItem(thread, run, id, part.done) },
+      ]
+    if ('ask' in part)
+      return [
+        {
+          delay: stepMs,
+          run: () => this.#startItem(thread, run, id, { type: 'command', command: part.ask }),
+        },
+        {
+          delay: stepMs,
+          asks: id,
+          run: () =>
+            this.#record(thread, {
+              type: 'approval.requested',
+              request: {
+                id,
+                kind: 'command',
+                command: part.ask,
+                cwd: thread.projectPath,
+                createdAt: this.#now(),
+              },
+            }),
+        },
+        {
+          delay: this.#timing.toolMs,
+          run: () =>
+            this.#completeItem(thread, run, id, {
+              text: part.output,
+              exitCode: 0,
+              durationMs: this.#timing.toolMs,
+            }),
+        },
+      ]
+    return [
+      {
+        delay: stepMs,
+        run: () => {
+          this.#record(thread, {
+            type: 'thread.error',
+            threadId: thread.id,
+            message: part.fail,
+          })
+          this.#finishTurn(thread, run, 'failed')
+        },
+      },
+    ]
   }
 
   #answerSteps(thread: DemoThread, run: Run, text: string): Step[] {
@@ -626,11 +724,12 @@ export class DemoServer {
       run.timer = undefined
       if (this.#runs.get(thread.id) !== run) return
       step.run()
-      this.#advance(thread, run)
+      if (step.asks) run.asks = step.asks
+      else this.#advance(thread, run)
     }, step.delay)
   }
 
-  #finishTurn(thread: DemoThread, run: Run, status: 'completed' | 'interrupted'): void {
+  #finishTurn(thread: DemoThread, run: Run, status: 'completed' | 'interrupted' | 'failed'): void {
     clearTimeout(run.timer)
     run.timer = undefined
     // A stopped turn keeps what streamed so far; a tool cut off mid-call failed.
@@ -642,6 +741,8 @@ export class DemoServer {
     }
     run.open.clear()
     const now = this.#now()
+    if (run.asks) this.#record(thread, { type: 'approval.resolved', id: run.asks })
+    run.asks = undefined
     if (status === 'completed') {
       thread.tokens += 2_600
       const window = demoProvider(thread.provider)?.status.capabilities?.context?.windows[0]
@@ -731,6 +832,13 @@ export class DemoServer {
 
   /** The arranged ask is answered: its chat works on, or its turn ends. */
   #answer(thread: DemoThread, approvalId: string, allow: boolean): void {
+    const run = this.#runs.get(thread.id)
+    if (run?.asks === approvalId) {
+      if (!allow) return this.#finishTurn(thread, run, 'interrupted')
+      run.asks = undefined
+      this.#record(thread, { type: 'approval.resolved', id: approvalId })
+      return this.#advance(thread, run)
+    }
     if (thread.at !== 'approval') return
     this.#record(thread, { type: 'approval.resolved', id: approvalId })
     thread.lastActiveAt = this.#now()
@@ -769,7 +877,8 @@ export class DemoServer {
   }
 
   #sessionStatus(thread: DemoThread) {
-    if (this.#runs.has(thread.id)) return 'working' as const
+    const run = this.#runs.get(thread.id)
+    if (run) return run.asks ? ('approval' as const) : ('working' as const)
     if (thread.at) return thread.at
     if (thread.queue.length > 0) return 'queued' as const
     return thread.unread ? ('ready' as const) : ('idle' as const)
@@ -778,8 +887,27 @@ export class DemoServer {
   #setLifecycle(threadId: string, lifecycle: ThreadLifecycle): ResultOf<'thread.settle'> {
     const thread = this.#thread(threadId)
     thread.lifecycle = lifecycle
-    this.#push('thread.lifecycle', { threadId, lifecycle })
+    const { unread, lastActiveAt } = thread
+    this.#push('thread.lifecycle', { threadId, lifecycle, unread, lastActiveAt })
     return { lifecycle }
+  }
+
+  /** Back from its shelf: just used, or (`undo`) as if it had never gone. */
+  #unshelve(threadId: string, undo = false): ResultOf<'thread.settle'> {
+    if (!undo) this.#thread(threadId).lastActiveAt = this.#now()
+    return this.#setLifecycle(threadId, ACTIVE)
+  }
+
+  #snooze(threadId: string, wakeAt: number): ResultOf<'thread.settle'> {
+    const now = this.#now()
+    const lifecycle = { state: 'snoozed' as const, snoozedAt: now, wakeAt }
+    this.#later(wakeAt - now, () => {
+      const thread = this.#threads.get(threadId)
+      if (thread?.lifecycle !== lifecycle) return
+      thread.unread = true
+      this.#unshelve(threadId)
+    })
+    return this.#setLifecycle(threadId, lifecycle)
   }
 
   #search(params: ParamsOf<'search.sessions'>): ResultOf<'search.sessions'> {
@@ -1104,6 +1232,41 @@ export class DemoServer {
         }
       },
       'usage.history': ({ range }) => this.#usageHistory(range),
+      'profile.stats': () => demoProfile(this.#now()),
+      'chatImport.scan': () => this.#imports.scan(),
+      'chatImport.start': (params) => {
+        const job = this.#imports.start('chats' in params ? params.chats : [])
+        const step = () => {
+          const next = this.#imports.step(3)
+          if (!next) return
+          this.#push('chatImport.progress', next)
+          if (next.state === 'running') this.#later(this.#timing.stepMs, step)
+        }
+        this.#later(this.#timing.stepMs, step)
+        return job
+      },
+      'chatImport.stop': () => {
+        const job = this.#imports.step(0, true)
+        if (job) this.#push('chatImport.progress', job)
+        return job ?? null
+      },
+      'schedules.list': () => ({ schedules: this.#schedules.list() }),
+      'schedules.save': ({ id, setup }) => {
+        const saved = this.#schedules.save(id, setup)
+        this.#push('schedules.changed', { schedules: this.#schedules.list() })
+        return saved
+      },
+      'schedules.setPaused': ({ id, paused }) => {
+        const saved = this.#schedules.setPaused(id, paused)
+        if (!saved) throw new Error('This schedule does not exist in the design sandbox.')
+        this.#push('schedules.changed', { schedules: this.#schedules.list() })
+        return saved
+      },
+      'schedules.remove': ({ id }) => {
+        this.#schedules.remove(id)
+        this.#push('schedules.changed', { schedules: this.#schedules.list() })
+        return {}
+      },
       'usage.consumeReset': () => ({ outcome: 'nothingToReset' }),
       // A stand-in for an engine's own limit-reset dialog: it spends nothing and ends on any key.
       'usage.openLimitReset': () => {
@@ -1158,7 +1321,7 @@ export class DemoServer {
               title: thread.title,
               provider: thread.provider,
               createdAt: thread.createdAt,
-              running: this.#runs.has(thread.id),
+              running: this.#runs.has(thread.id) || thread.at !== undefined,
               pinned: thread.pinned,
               status: this.#sessionStatus(thread),
               unread: thread.unread,
@@ -1277,7 +1440,7 @@ export class DemoServer {
         return {
           events:
             after === undefined ? thread.log : thread.log.filter((entry) => entry.seq > after),
-          running: this.#runs.has(thread.id),
+          running: this.#runs.has(thread.id) || thread.at !== undefined,
           approval: thread.approval,
         }
       },
@@ -1380,10 +1543,9 @@ export class DemoServer {
       },
       'thread.settle': ({ threadId }) =>
         this.#setLifecycle(threadId, { state: 'settled', settledAt: now(), reason: 'manual' }),
-      'thread.unsettle': ({ threadId }) => this.#setLifecycle(threadId, ACTIVE),
-      'thread.snooze': ({ threadId, wakeAt }) =>
-        this.#setLifecycle(threadId, { state: 'snoozed', snoozedAt: now(), wakeAt }),
-      'thread.unsnooze': ({ threadId }) => this.#setLifecycle(threadId, ACTIVE),
+      'thread.unsettle': ({ threadId, undo }) => this.#unshelve(threadId, undo),
+      'thread.snooze': ({ threadId, wakeAt }) => this.#snooze(threadId, wakeAt),
+      'thread.unsnooze': ({ threadId, undo }) => this.#unshelve(threadId, undo),
       'thread.setKeepActive': ({ threadId, keepActive }) =>
         this.#setLifecycle(threadId, { state: 'active', keepActive }),
       'thread.until': ({ threadId }) => ({ until: this.#until.get(threadId) ?? null }),

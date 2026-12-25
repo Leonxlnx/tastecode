@@ -5,7 +5,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const git = vi.hoisted(() => ({ repo: false, asked: [] as (string | null)[] }))
+const git = vi.hoisted(() => ({
+  repo: false,
+  clean: false,
+  asked: [] as (string | null)[],
+  reads: [] as unknown[],
+}))
 vi.mock('../agents', async (actual) => ({
   ...(await actual<typeof import('../agents')>()),
   useAccountOut: () => false,
@@ -17,10 +22,17 @@ vi.mock('../icons', async (actual) => ({
 }))
 vi.mock('../features/git/where', async (actual) => ({
   ...(await actual<typeof import('../features/git/where')>()),
-  useRepo: (path: string | null) => {
+  useRepo: (path: string | null, fresh?: unknown) => {
     git.asked.push(path)
+    if (fresh !== git.reads.at(-1)) git.reads.push(fresh)
     return path
-      ? { path, repo: git.repo, branch: null, changed: { files: 0, added: 0, removed: 0 } }
+      ? {
+          path,
+          repo: git.repo,
+          branch: null,
+          changed: { files: 0, added: 0, removed: 0 },
+          ...(git.clean ? { clean: true } : {}),
+        }
       : null
   },
 }))
@@ -45,6 +57,8 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   git.asked = []
+  git.reads = []
+  git.clean = false
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -53,7 +67,7 @@ afterEach(() => {
 
 const buttons = () => [...host.querySelectorAll('button')].map((b) => b.textContent)
 
-function render() {
+function render(undone = false) {
   act(() =>
     root.render(
       <FilesRoot value="/work/chat">
@@ -64,6 +78,7 @@ function render() {
           item={DONE}
           patches={new Map()}
           last
+          undone={undone}
           busy={false}
           pr={undefined}
           said=""
@@ -91,5 +106,41 @@ describe('the card of changed files', () => {
     render()
     expect(buttons()).toContain('Commit')
     expect(buttons()).toContain('Create PR')
+  })
+
+  it('says before the press that both ask the agent', () => {
+    git.repo = true
+    render()
+    const hint = (name: string) =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent === name)?.title
+    expect(hint('Commit')).toBe('Asks the agent to commit')
+    expect(hint('Create PR')).toBe('Asks the agent to open a pull request')
+  })
+
+  it('offers no Commit once everything is committed, but still a pull request', () => {
+    git.repo = true
+    git.clean = true
+    render()
+    expect(buttons()).not.toContain('Commit')
+    expect(buttons()).toContain('Create PR')
+  })
+
+  it('offers neither once its changes were undone', () => {
+    git.repo = true
+    render(true)
+    expect(buttons()).toContain('Review changes')
+    expect(buttons()).not.toContain('Commit')
+    expect(buttons()).not.toContain('Create PR')
+  })
+
+  it('reads the folder again when its changes are undone and when they are put back', () => {
+    git.repo = true
+    render(true)
+    expect(git.reads).toHaveLength(1)
+    render()
+    expect(git.reads).toHaveLength(2)
+    expect(buttons()).toContain('Commit')
+    render(true)
+    expect(git.reads).toHaveLength(3)
   })
 })

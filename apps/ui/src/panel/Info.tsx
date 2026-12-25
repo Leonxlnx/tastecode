@@ -6,6 +6,9 @@ import { pickerModel } from '../chat/outgoing'
 import { withTier } from '../chat/setupTier'
 import '../chat/tierResolver'
 import { sameSource } from '../engine/core/sources'
+import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
+import { useRepo } from '../features/git/where'
+import { inFolder, openFileLink } from '../features/links/open'
 import { showLimit, useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
@@ -29,6 +32,7 @@ import {
 import { effortName, modelById } from '../models'
 import { PERMISSIONS } from '../places'
 import type { PaneProps } from '../RightPanel'
+import { Fold } from '../Fold'
 import { Empty } from './parts'
 import { baseName, dirName, shortPath } from '../paths'
 import '../styles/chat.css'
@@ -110,6 +114,11 @@ export function modelShown(
   return fallback ? name(fallback) : ''
 }
 
+/** The name as the agents stand now. They are an argument so that it is read again when their
+    list comes in: the compiler keeps a call's result for as long as its arguments. */
+const modelNow = (_agents: unknown, setup: { agent: string; model: string }, said?: string) =>
+  modelShown(setup, said)
+
 export function InfoPane({ open }: PaneProps) {
   const id = useCurrentChat()
   const chat = useSummary(id)
@@ -117,6 +126,9 @@ export function InfoPane({ open }: PaneProps) {
   const { agents } = useAgents()
   const display = useLimitDisplay()
   const now = useNow()
+  // A folder git doesn't know has nothing to commit to: the two ways are left out there.
+  const repo = useRepo(info?.files.length ? (chat?.cwd ?? null) : null, 0)
+  const git = !repo || repo.repo || !!repo.failed
 
   if (!chat || !info) {
     return (
@@ -135,7 +147,7 @@ export function InfoPane({ open }: PaneProps) {
   const account = agent && accountOf(agent, info.account ?? agent.active)
   const limit = account && tightest(account)
   // A chat that names no model runs on its agent's default.
-  const model = modelShown(info.setup, info.model)
+  const model = modelNow(agents, info.setup, info.model)
   const mode = PERMISSIONS.find((one) => one.id === info.setup.mode)
   const full = info.context ? Math.round((info.context.used / info.context.max) * 100) : 0
   const busy = chat.state === 'running' || chat.state === 'waiting'
@@ -146,7 +158,7 @@ export function InfoPane({ open }: PaneProps) {
 
   return (
     <div className="yl-pane__body">
-      <div className="yl-info">
+      <div className="yl-info" key={chat.id}>
         <div>
           <h2 className="yl-info__title">{chat.title}</h2>
           <p className="yl-info__state">
@@ -161,12 +173,12 @@ export function InfoPane({ open }: PaneProps) {
           {limit && (
             <Row name={limit.label}>
               {showLimit(limit, display).text}
-              {limit.resetsAt ? ` · ${resets(limit.resetsAt, now).replace(/^R/, 'r')}` : ''}
+              {limit.resetsAt ? ` · ${resets(limit.resetsAt, now, true).replace(/^R/, 'r')}` : ''}
             </Row>
           )}
           <Row name="Model">{model}</Row>
           <Row name="Effort">{EFFORTS[info.setup.effort] ?? effortName(info.setup.effort)}</Row>
-          <Row name="Permissions">{mode?.label ?? info.setup.mode}</Row>
+          <Row name="Mode">{mode?.label ?? info.setup.mode}</Row>
         </section>
 
         <section className="yl-info__group" aria-label="Where it runs">
@@ -184,17 +196,19 @@ export function InfoPane({ open }: PaneProps) {
           )}
         </section>
 
-        {info.context && (
-          <section className="yl-info__group" aria-label="Context">
-            <h3 className="yl-info__label">Context</h3>
-            <div className="yl-info__bar" data-high={full >= 80 || undefined}>
-              <div className="yl-info__fill" style={{ scale: `${Math.min(1, full / 100)} 1` }} />
-            </div>
-            <Row name={`${full}% full`}>
-              {count(info.context.used)} of {count(info.context.max)} tokens
-            </Row>
-          </section>
-        )}
+        <Fold>
+          {info.context && (
+            <section className="yl-info__group" aria-label="Context">
+              <h3 className="yl-info__label">Context</h3>
+              <div className="yl-info__bar" data-high={full >= 80 || undefined}>
+                <div className="yl-info__fill" style={{ scale: `${Math.min(1, full / 100)} 1` }} />
+              </div>
+              <Row name={`${full}% full`}>
+                {count(info.context.used)} of {count(info.context.max)} tokens
+              </Row>
+            </section>
+          )}
+        </Fold>
 
         <section className="yl-info__group" aria-label="What it has used">
           <h3 className="yl-info__label">Used</h3>
@@ -211,30 +225,32 @@ export function InfoPane({ open }: PaneProps) {
           )}
         </section>
 
-        {info.tasks.length > 0 && (
-          <section className="yl-info__group" aria-label="Tasks">
-            <h3 className="yl-info__label">
-              Tasks · {info.tasks.filter((task) => task.state === 'done').length} of{' '}
-              {info.tasks.length}
-            </h3>
-            <ol className="yl-plan__list">
-              {info.tasks.map((task, i) => (
-                <li key={i} className="yl-plan__task" data-state={task.state}>
-                  <span className="yl-plan__mark">
-                    {task.state === 'done' ? (
-                      <TaskDoneIcon />
-                    ) : task.state === 'running' && busy ? (
-                      <RunningIcon kind="chase" />
-                    ) : (
-                      <TaskOpenIcon />
-                    )}
-                  </span>
-                  <span className="yl-plan__text">{task.text}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
+        <Fold>
+          {info.tasks.length > 0 && (
+            <section className="yl-info__group" aria-label="Tasks">
+              <h3 className="yl-info__label">
+                Tasks · {info.tasks.filter((task) => task.state === 'done').length} of{' '}
+                {info.tasks.length}
+              </h3>
+              <ol className="yl-plan__list">
+                {info.tasks.map((task, i) => (
+                  <li key={i} className="yl-plan__task" data-state={task.state}>
+                    <span className="yl-plan__mark">
+                      {task.state === 'done' ? (
+                        <TaskDoneIcon />
+                      ) : task.state === 'running' && busy ? (
+                        <RunningIcon kind="chase" />
+                      ) : (
+                        <TaskOpenIcon />
+                      )}
+                    </span>
+                    <span className="yl-plan__text">{task.text}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+        </Fold>
 
         <section className="yl-info__group" aria-label="Files changed">
           <h3 className="yl-info__label">
@@ -243,8 +259,10 @@ export function InfoPane({ open }: PaneProps) {
               : `${info.files.length} ${info.files.length === 1 ? 'file' : 'files'} changed`}
             {info.files.length > 0 && (
               <span className="yl-th__counts" style={{ marginLeft: 8 }}>
-                {added > 0 && <span className="yl-plus">+{added}</span>}
-                {removed > 0 && <span className="yl-minus">−{removed}</span>}
+                {added > 0 && <span className="yl-plus">+{added.toLocaleString('en-US')}</span>}
+                {removed > 0 && (
+                  <span className="yl-minus">−{removed.toLocaleString('en-US')}</span>
+                )}
               </span>
             )}
           </h3>
@@ -254,28 +272,49 @@ export function InfoPane({ open }: PaneProps) {
             </p>
           ) : (
             <>
-              {info.files.map((file) => (
-                <div key={file.path} className="yl-info__file" title={file.path}>
-                  <span className="yl-files__name">{baseName(file.path)}</span>
-                  <span className="yl-files__dir">{dirName(file.path)}</span>
-                  {file.created && <span className="yl-files__new">New</span>}
-                  <span className="yl-thread__gap" />
-                  <span className="yl-th__counts">
-                    {file.added > 0 && <span className="yl-plus">+{file.added}</span>}
-                    {file.removed > 0 && <span className="yl-minus">−{file.removed}</span>}
-                  </span>
-                </div>
-              ))}
+              {info.files.map((file) => {
+                const named = inFolder(chat.checkout || chat.cwd, file.path)
+                return (
+                  <button
+                    key={file.path}
+                    className="yl-info__file yl-hov"
+                    title={file.path}
+                    disabled={!named}
+                    onClick={(e) => named && openFileLink(named, e)}
+                  >
+                    <span className="yl-files__name">{baseName(file.path)}</span>
+                    <span className="yl-files__dir">{dirName(named?.path ?? file.path)}</span>
+                    {file.created && <span className="yl-files__new">New</span>}
+                    <span className="yl-thread__gap" />
+                    <span className="yl-th__counts">
+                      {file.added > 0 && (
+                        <span className="yl-plus">+{file.added.toLocaleString('en-US')}</span>
+                      )}
+                      {file.removed > 0 && (
+                        <span className="yl-minus">−{file.removed.toLocaleString('en-US')}</span>
+                      )}
+                    </span>
+                  </button>
+                )
+              })}
               <div className="yl-info__actions">
                 <button className="yl-button" onClick={() => open?.('changes')}>
                   Review changes
                 </button>
-                <button className="yl-button" disabled={busy} onClick={() => say(COMMIT)}>
-                  Commit
-                </button>
-                {!info.pr && (
+                {git && (
+                  <button
+                    className="yl-button"
+                    title={COMMIT_HINT}
+                    disabled={busy}
+                    onClick={() => say(COMMIT)}
+                  >
+                    Commit
+                  </button>
+                )}
+                {git && !info.pr && (
                   <button
                     className="yl-button yl-button--ink"
+                    title={PULL_REQUEST_HINT}
                     disabled={busy}
                     onClick={() => say(PULL_REQUEST)}
                   >

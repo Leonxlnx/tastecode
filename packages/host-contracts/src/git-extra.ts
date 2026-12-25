@@ -47,16 +47,38 @@ export type RepoState = {
 }
 
 /** Window → engine. */
+/** Hunks of a changed file that stay out of a commit, by the ids of the chat's review. */
+export type LeftOutHunks = { path: string; hunks: string[] }
+
 export type RepoClientMessage =
   /** What the folder's branch can do next (push, a pull request). `fresh`: ask GitHub again
       rather than take the server's last answer. Answered by `repo.state`. */
   | { type: 'repo.read'; id: string; path: string; inChat?: string; fresh?: boolean }
-  /** A commit message drafted from the folder's changes by the background model. Answered
-      by `repo.drafted`. */
-  | { type: 'repo.draft'; id: string; path: string; inChat?: string }
-  /** Commits every change Changes shows, new files included. Answered by
+  /** A commit message drafted from the folder's changes by the background model, or from
+      those of `files` only, less the hunks `without` names. Answered by `repo.drafted`. */
+  | {
+      type: 'repo.draft'
+      id: string
+      path: string
+      inChat?: string
+      files?: string[]
+      without?: LeftOutHunks[]
+    }
+  /** Commits every change Changes shows, new files included, or `files` only (by the names
+      Changes has them, a renamed one by both), less the hunks `without` names. Answered by
       `repo.committed`. */
-  | { type: 'repo.commit'; id: string; path: string; inChat?: string; message: string }
+  | {
+      type: 'repo.commit'
+      id: string
+      path: string
+      inChat?: string
+      message: string
+      files?: string[]
+      without?: LeftOutHunks[]
+    }
+  /** Takes back the commit made last, while it is on no remote: its changes are uncommitted
+      again. Answered by `repo.undone`. */
+  | { type: 'repo.undo'; id: string; path: string; inChat?: string; commit: string }
   /** Starts a new branch where the folder is and switches to it, its uncommitted changes
       kept. Answered by `repo.branched`. */
   | { type: 'repo.branch'; id: string; path: string; inChat?: string; branch: string }
@@ -86,6 +108,7 @@ export type RepoHostMessage =
   | { type: 'repo.state'; id: string; state: RepoState; error?: string }
   | { type: 'repo.drafted'; id: string; message?: string; error?: string }
   | { type: 'repo.committed'; id: string; commit?: string; branch?: string; error?: string }
+  | { type: 'repo.undone'; id: string; error?: string }
   | { type: 'repo.branched'; id: string; branch?: string; error?: string }
   | { type: 'repo.pushed'; id: string; branch?: string; remote?: string; error?: string }
   | {

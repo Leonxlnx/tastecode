@@ -22,6 +22,7 @@ const { searchSettings, SEARCH_INDEX } = await import('./SettingsSearch')
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
 Element.prototype.scrollIntoView ??= () => {}
+Element.prototype.animate ??= () => ({ finished: Promise.resolve() }) as unknown as Animation
 
 let root: Root
 let page: HTMLElement
@@ -80,8 +81,11 @@ describe('Settings search index', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
     expect(where('dark')).toContain('appearance:Theme')
+    // The switch between the two looks is a row of its own; the theme menu cannot do that.
+    expect(where('dark mode')).toEqual(['appearance:Light or dark'])
+    expect(where('high contrast')).toContain('appearance:Theme')
     expect(where('wallpaper')).toContain('appearance:Background')
-    expect(where('mcp')).toContain('connections:Every agent’s servers')
+    expect(where('mcp')).toContain('connections:Connections')
     expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
     expect(where('reply')).toContain('agents:Reply before working')
@@ -121,9 +125,20 @@ describe('Settings search field', () => {
     expect(shown()).toBe('General')
     expect(picked).toEqual(['general'])
     expect(field().value).toBe('')
+    // It fades with what it had, out of reach.
+    expect(page.querySelector('.yl-set__found')?.hasAttribute('inert')).toBe(true)
+    expect(found()).toContain('Send a test')
     type('wallpaper')
     act(() => page.querySelector<HTMLElement>('.yl-set__found [role="option"]')!.click())
     expect(shown()).toBe('Appearance')
+  })
+
+  it('keeps the mark on what was chosen while the list fades', () => {
+    type('chat')
+    press('ArrowDown')
+    press('Enter')
+    const rows = [...page.querySelectorAll('.yl-set__found [role="option"]')]
+    expect(rows.map((one) => one.getAttribute('aria-selected')).indexOf('true')).toBe(1)
   })
 
   it('moves with the arrow keys', () => {
@@ -171,7 +186,7 @@ describe('Settings search field', () => {
     press('Escape')
     expect(field().value).toBe('')
     expect(closed).toBe(0)
-    expect(page.querySelector('.yl-set__found')).toBeNull()
+    expect(page.querySelector('.yl-set__found:not([inert])')).toBeNull()
     act(() => {
       field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })

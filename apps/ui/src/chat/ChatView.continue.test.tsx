@@ -31,6 +31,7 @@ vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
 
 const { ChatView } = await import('./ChatView')
 const { CONTINUE } = await import('./resume')
+const { lastSaid } = await import('./store')
 
 const tell = (message: unknown) => act(() => line.heard.forEach((listener) => listener(message)))
 const state = (now: string) =>
@@ -150,4 +151,39 @@ describe('Continue after the app closed', () => {
     expect(sent('chat.send')).toHaveLength(1)
     expect(sent('chat.queued')).toEqual([{ type: 'chat.queued', chat: 'c1', item: 'go' }])
   })
+})
+
+describe('the messages that wait', () => {
+  it('closes the place of one that went, and only then lets go of it', async () => {
+    await state('running')
+    await tell({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [{ item: asked('q2', 'then ship', true) }],
+    })
+    await queue(['q1', 'q2'], false)
+    expect(waiting()).toEqual(['and the tests', 'then ship'])
+    await tell({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [{ item: asked('q1', 'and the tests') }],
+    })
+    await queue(['q2'], false)
+    const rows = [...page.querySelectorAll('.yl-queue__row')]
+    expect(rows.map((row) => row.closest('.yl-room')!.hasAttribute('inert'))).toEqual([true, false])
+    await act(() => new Promise((done) => setTimeout(done, 300)))
+    expect(waiting()).toEqual(['then ship'])
+  })
+})
+
+it('puts back the last message of words alone, past one with a file', async () => {
+  await tell({
+    type: 'chat.history',
+    chat: 'c1',
+    items: [
+      asked('u1', 'Build it'),
+      { ...asked('u2', ''), parts: [{ text: 'and this ' }, { file: 'a.csv' }] },
+    ],
+  })
+  expect(lastSaid('c1')).toBe('Build it')
 })

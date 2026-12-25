@@ -132,6 +132,18 @@ describe('a row of the waiting-messages card', () => {
     expect(field.textContent).toBe('')
   })
 
+  it('leaves the keys to the box, the caret after what is written there', async () => {
+    await draw(said([{ text: 'next' }]))
+    field.append('and then')
+    field.tabIndex = 0
+    button('Remove')!.focus()
+    await press('Remove')
+    expect(document.activeElement).toBe(field)
+    const at = getSelection()!.getRangeAt(0)
+    expect(at.collapsed && field.contains(at.startContainer)).toBe(true)
+    expect(at.startOffset).toBeGreaterThan(0)
+  })
+
   it('takes it back with Edit and puts its words in the box', async () => {
     await draw(said([{ text: 'fix the header' }]))
     await press('Edit')

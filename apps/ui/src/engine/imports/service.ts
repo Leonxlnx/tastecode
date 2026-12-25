@@ -6,7 +6,7 @@
  *
  * A first scan of a large history outlasts one request, so while any source still says
  * `scanning` the list is asked again by itself, one ask at a time, until none does; a source
- * that says `failed` is asked for again too, every RETRY_FAILED_MS, until it lists, and so is a
+ * that says `failed` is asked for again too, after RETRY_FAILED_MS and then ever later, until it lists, and so is a
  * list that could not be read at all (`failed` is said meanwhile, not `scanning`). When an
  * import finishes the list is read again, so what came in is marked as here.
  */
@@ -29,6 +29,8 @@ type ServerJob = NonNullable<Scan['job']>
 export const RESCAN_MS = 1500
 /** How long to wait before asking again while a source's listing failed: the server retries it. */
 export const RETRY_FAILED_MS = 10_000
+/** The longest that wait grows to while it keeps failing: each ask reads every source again. */
+export const RETRY_FAILED_MAX_MS = 5 * 60_000
 
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -87,7 +89,10 @@ export function createImportsService(deps: {
   let queued = false
   let asking = false
   let again = false
-  let waiting = false
+  /** The ask planned next. A sooner one takes its place. */
+  let waiting: { ms: number } | undefined
+  /** How long the next ask after a failure waits. */
+  let retry = RETRY_FAILED_MS
 
   const scanning = () => scan?.sources.some((source) => source.state === 'scanning') ?? false
   const failing = () => scan?.sources.some((source) => source.state === 'failed') ?? false
@@ -157,17 +162,23 @@ export function createImportsService(deps: {
       read()
       return
     }
-    if (waiting) return
     // A source that failed to list is asked for again too, more slowly: left alone, a count
     // that leaves a tool out would stand until the list happened to be read again.
-    const wait =
-      !readFailed && scanning() ? RESCAN_MS : readFailed || failing() ? RETRY_FAILED_MS : undefined
-    if (wait === undefined) return
-    waiting = true
+    const listing = !readFailed && scanning()
+    if (!listing && !readFailed && !failing()) {
+      retry = RETRY_FAILED_MS
+      return
+    }
+    const next = { ms: listing ? RESCAN_MS : retry }
+    // A long wait after failures gives way to a shorter one: the server may be back.
+    if (waiting && waiting.ms <= next.ms) return
+    if (!listing) retry = Math.min(retry * 2, RETRY_FAILED_MAX_MS)
+    waiting = next
     later(() => {
-      waiting = false
+      if (waiting !== next) return
+      waiting = undefined
       if (watching) read()
-    }, wait)
+    }, next.ms)
   }
 
   // Before the line is dialled: a push is only read for a channel someone listens to.
@@ -183,6 +194,7 @@ export function createImportsService(deps: {
     if (next.state === 'finished' && was !== 'finished') read()
   })
   connection.onResync(() => {
+    retry = RETRY_FAILED_MS
     if (watching) read()
   })
 
@@ -199,6 +211,7 @@ export function createImportsService(deps: {
           failed = undefined
           startFailed = false
           readFailed = false
+          retry = RETRY_FAILED_MS
           say()
           read()
           return

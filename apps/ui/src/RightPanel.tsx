@@ -11,11 +11,14 @@ import {
   type Ref,
 } from 'react'
 import type { Chord } from './appKeys'
+import { RecoverPart } from './Recover'
 import { ChoiceMenu } from './ChoiceMenu'
 import { usePanelAsks } from './features/links/open'
+import { useKeys, type Press } from './features/shortcuts/keys'
 import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
 import { MoreTabs } from './MoreTabs'
+import { early } from './pages/ahead'
 import {
   BrowserIcon,
   ChangesIcon,
@@ -31,6 +34,7 @@ import {
 import { browserHolds, useAgentBrowserPanel, type BrowserHolds } from './panel/AgentBrowser'
 import { paneKey } from './panel/leave'
 import { serverDevices, useDevicesPanel } from './panel/server-devices'
+import { useLinger } from './linger'
 import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
 import { useFolder } from './panel/parts'
@@ -40,19 +44,19 @@ import { useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
 import './styles/panel.css'
 
-const TerminalPane = lazy(() =>
+const TerminalPane = early(() =>
   import('./panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
-const BrowserPane = lazy(() => import('./panel/Browser').then((m) => ({ default: m.BrowserPane })))
-const ChangesPane = lazy(() => import('./panel/Changes').then((m) => ({ default: m.ChangesPane })))
-const FilesPane = lazy(() => import('./panel/Files').then((m) => ({ default: m.FilesPane })))
-const InfoPane = lazy(() => import('./panel/Info').then((m) => ({ default: m.InfoPane })))
+const BrowserPane = early(() => import('./panel/Browser').then((m) => ({ default: m.BrowserPane })))
+const ChangesPane = early(() => import('./panel/Changes').then((m) => ({ default: m.ChangesPane })))
+const FilesPane = early(() => import('./panel/Files').then((m) => ({ default: m.FilesPane })))
+const InfoPane = early(() => import('./panel/Info').then((m) => ({ default: m.InfoPane })))
 const SimulatorPane = lazy(() =>
   import('./panel/Simulator').then((m) => ({ default: m.SimulatorPane })),
 )
 const DevicesPane = lazy(() => import('./panel/Devices').then((m) => ({ default: m.DevicesPane })))
-const TasksPane = lazy(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
-const HelpersPane = lazy(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
+const TasksPane = early(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
+const HelpersPane = early(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
 const RunsPane = lazy(() => import('./panel/Runs').then((m) => ({ default: m.RunsPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -284,7 +288,7 @@ function keysAria(keys: Keys) {
   return `${shift}${MAC ? 'Meta' : 'Control'}+${keyOf(keys)}`
 }
 
-export function paneForKey(e: globalThis.KeyboardEvent): PaneId | null {
+export function paneForKey(e: Press): PaneId | null {
   if (!(e.metaKey || e.ctrlKey) || e.altKey) return null
   for (const tool of TOOLS) {
     const keys = tool.keys
@@ -364,8 +368,8 @@ function NewsNote({ id, news }: { id: PaneId; news: News }) {
   if (id === 'changes' && news && (news.added || news.removed)) {
     return (
       <span className="yl-news">
-        <span className="yl-plus">+{news.added.toLocaleString()}</span>
-        <span className="yl-minus">−{news.removed.toLocaleString()}</span>
+        <span className="yl-plus">+{news.added.toLocaleString('en-US')}</span>
+        <span className="yl-minus">−{news.removed.toLocaleString('en-US')}</span>
       </span>
     )
   }
@@ -388,12 +392,15 @@ export function useChosen(owner: string, up: TabId | null, chat?: string | null)
   return chosen
 }
 
-const ENTER_AT = 110
-const ENTER_STEP = 28
-const ENTER_MS = 420
+const ENTER_AT = 60
+const ENTER_STEP = 18
+const ENTER_MS = 240
 const ENTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const LEAVE_MS = 140
-const SHUT_MS = 300
+const SHUT_MS = 240
+/** How long a closed tab's tool stays drawn while it fades (--dur-page-out). */
+const GONE_MS = 120
+const NONE: string[] = []
 /** `shown`: open, or still sliding shut (the tools stay drawn until it's gone). */
 export function RightPanel({
   ref,
@@ -406,6 +413,7 @@ export function RightPanel({
   pane,
   onPane,
   onOpen,
+  onPick = onOpen,
   onClose,
   onMove,
 }: {
@@ -421,10 +429,13 @@ export function RightPanel({
   onPane: (tab: TabId) => void
   /** `tab`: which one of the tool's tabs, when it isn't the first. */
   onOpen: (tool: PaneId, another?: boolean, tab?: TabId) => void
+  /** One the person picked here: its field takes the typing. */
+  onPick?: (tool: PaneId, another?: boolean) => void
   onClose: (tab: TabId) => void
   onMove: (tab: TabId, to: number) => void
 }) {
   useKeyboardLabels()
+  const keys = useKeys()
   const holds = (tab: TabId) => browserHolds(paneKey(owner, tab))
   useAgentBrowserPanel((opens) => {
     const tab = agentTab(tabs, pane, opens, holds)
@@ -447,6 +458,11 @@ export function RightPanel({
   const kept = visited.filter((key) => live.has(key))
   if (shown && pane && !kept.includes(paneKey(owner, pane))) kept.push(paneKey(owner, pane))
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
+
+  const panes = useLinger(kept, String, GONE_MS)
+  const strip = useLinger(tabs.length > 0 ? ['strip'] : NONE, String, GONE_MS)[0]
+  // Only what was seen leaves: a chat whose panel was shut has none to show here.
+  const launcher = useLinger(shown && tabs.length === 0 ? ['launcher'] : NONE, String, GONE_MS)[0]
 
   const chosen = useChosen(owner, open ? pane : null, chat)
 
@@ -486,7 +502,7 @@ export function RightPanel({
           rise(
             el,
             ENTER_AT + Math.max(0, rows.indexOf(el)) * ENTER_STEP,
-            rows.includes(el) ? 8 : 12,
+            rows.includes(el) ? 6 : 8,
           ),
         ),
         ...[...tabsIn, ...plusIn].flatMap((els, i) =>
@@ -553,8 +569,8 @@ export function RightPanel({
         data-shown={shown || undefined}
       >
         <div className="yl-panel__slide">
-          {tabs.length > 0 && (
-            <div className="yl-ptabs">
+          {strip && (
+            <div className="yl-ptabs" data-gone={strip.gone || undefined} inert={strip.gone}>
               <div
                 ref={list}
                 className="yl-ptabs__list"
@@ -611,7 +627,7 @@ export function RightPanel({
                         role="tab"
                         aria-selected={on}
                         aria-controls={`yl-pane-${id}`}
-                        aria-keyshortcuts={keysAria(tool.keys)}
+                        aria-keyshortcuts={keys.aria(`tool:${tool.id}`, keysAria(tool.keys))}
                         tabIndex={on ? 0 : -1}
                         onClick={() => onPane(id)}
                       >
@@ -619,7 +635,10 @@ export function RightPanel({
                           <Icon />
                         </span>
                         <span className="yl-ptab__label">{tabLabel(id)}</span>
-                        <Tip label={tabLabel(id, false)} keys={keysLabel(tool.keys)} />
+                        <Tip
+                          label={tabLabel(id, false)}
+                          keys={keys(`tool:${tool.id}`, keysLabel(tool.keys))}
+                        />
                       </button>
                       <button
                         className="yl-ptab__close"
@@ -654,34 +673,37 @@ export function RightPanel({
             </div>
           )}
           <div ref={card} className="yl-panel__card">
-            {tabs.length === 0 && <Launcher news={news} onOpen={onOpen} />}
-            {kept.map((key) => {
+            {launcher && <Launcher news={news} onOpen={onPick} gone={launcher.gone} />}
+            {panes.map(({ key, gone }) => {
               const [who, tab] = key.split(' ') as [string, TabId]
               const Pane = toolOf(toolOfTab(tab)).pane
               const mine = who === owner
-              const on = mine && tab === pane
+              const on = mine && tab === pane && !gone
               return (
                 <section
                   key={key}
-                  id={mine ? `yl-pane-${tab}` : undefined}
+                  id={mine && !gone ? `yl-pane-${tab}` : undefined}
                   className="yl-pane"
                   role="tabpanel"
                   aria-label={tabLabel(tab, false)}
                   data-on={on || undefined}
+                  data-gone={gone || undefined}
                   inert={!on}
                 >
-                  <Suspense fallback={null}>
-                    <Pane
-                      active={open && on}
-                      chosen={chosen}
-                      {...(mine && chat !== undefined ? { chat } : {})}
-                      close={() => onClose(tab)}
-                      open={(tool) => {
-                        if (isTool(tool)) onOpen(tool)
-                      }}
-                      place={key}
-                    />
-                  </Suspense>
+                  <RecoverPart>
+                    <Suspense fallback={null}>
+                      <Pane
+                        active={open && on}
+                        chosen={chosen}
+                        {...(mine && chat !== undefined ? { chat } : {})}
+                        close={() => onClose(tab)}
+                        open={(tool) => {
+                          if (isTool(tool)) onOpen(tool)
+                        }}
+                        place={key}
+                      />
+                    </Suspense>
+                  </RecoverPart>
                 </section>
               )
             })}
@@ -703,11 +725,11 @@ export function RightPanel({
               label: tool.label,
               icon: <Icon />,
               note: <NewsNote id={tool.id as PaneId} news={news} />,
-              end: keysLabel(tool.keys),
+              end: keys(`tool:${tool.id}`, keysLabel(tool.keys)),
             }
           })}
           value=""
-          onPick={(id) => onOpen(id as PaneId, true)}
+          onPick={(id) => onPick(id as PaneId, true)}
           onClose={(returnFocus) => {
             setMenu(null)
             if (returnFocus) plus.current?.focus({ preventScroll: true })
@@ -718,7 +740,17 @@ export function RightPanel({
   )
 }
 
-function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void }) {
+function Launcher({
+  news,
+  onOpen,
+  gone,
+}: {
+  news: News
+  onOpen: (pane: PaneId) => void
+  /** A tool is up: it fades under it. */
+  gone: boolean
+}) {
+  const keys = useKeys()
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
     if (!step) return
@@ -730,7 +762,7 @@ function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void
     ]?.focus()
   }
   return (
-    <div className="yl-launch">
+    <div className="yl-launch" data-gone={gone || undefined} inert={gone}>
       <div className="yl-launch__list" aria-label="Open a tool" role="group" onKeyDown={onKey}>
         {TOOLS.map((tool) => {
           const Icon = tool.icon
@@ -738,7 +770,7 @@ function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void
             <button
               key={tool.id}
               className="yl-launch__row"
-              aria-keyshortcuts={keysAria(tool.keys)}
+              aria-keyshortcuts={keys.aria(`tool:${tool.id}`, keysAria(tool.keys))}
               onClick={() => onOpen(tool.id as PaneId)}
             >
               <span className="yl-launch__icon">
@@ -746,7 +778,7 @@ function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void
               </span>
               <span className="yl-launch__label">{tool.label}</span>
               <NewsNote id={tool.id as PaneId} news={news} />
-              <kbd className="yl-launch__keys">{keysLabel(tool.keys)}</kbd>
+              <kbd className="yl-launch__keys">{keys(`tool:${tool.id}`, keysLabel(tool.keys))}</kbd>
             </button>
           )
         })}

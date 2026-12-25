@@ -29,10 +29,12 @@ import { followEnd, type Follower } from '../chat/follow'
 import { Notice, Question, Steps } from '../chat/items'
 import { rowsOf } from '../chat/rows'
 import { stopChat, took, useChat, useCurrentChat, wordsOf } from '../chat/store'
+import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
 import { ArrowIcon, FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
 import { CheckIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { Flipping } from '../Flipping'
 import { Empty, PaneHead, Tool } from './parts'
 import { useHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
@@ -70,6 +72,7 @@ export function HelpersPane({ active }: PaneProps) {
       <HelperView chat={current} helper={shown} active={active} onBack={() => setOpened(null)} />
     )
 
+  // The groups count themselves; a header that said it again would say nothing more.
   const running = helpers?.filter((helper) => helper.state === 'running') ?? []
   const ended = helpers?.filter((helper) => helper.state !== 'running') ?? []
   const open = (item: string) => {
@@ -78,7 +81,6 @@ export function HelpersPane({ active }: PaneProps) {
 
   return (
     <>
-      <PaneHead title="Helpers" detail={running.length ? `${running.length} running` : undefined} />
       <div className="yl-pane__body">
         {!current ? (
           <Empty title="No chat open" detail="Open a chat to see the helpers its agent starts." />
@@ -88,10 +90,13 @@ export function HelpersPane({ active }: PaneProps) {
             detail="When the agent hands part of the work to a helper, it shows up here."
           />
         ) : (
-          <div className="f-subagents-list">
+          <Flipping
+            className="f-subagents-list"
+            of={[...running, null, ...ended].map((helper) => helper?.item ?? '|').join(' ')}
+          >
             <Group label="Running" helpers={running} now={now} onOpen={open} />
             <Group label="Done" helpers={ended} now={now} onOpen={open} />
-          </div>
+          </Flipping>
         )}
       </div>
     </>
@@ -112,7 +117,7 @@ function Group({
   if (helpers.length === 0) return null
   return (
     <>
-      <h3 className="f-subagents-group">
+      <h3 className="f-subagents-group" data-flip={`group ${label}`}>
         {label}
         <span className="f-subagents-count">{helpers.length}</span>
       </h3>
@@ -148,20 +153,15 @@ function When({ helper, now }: { helper: ChatHelper; now: number }) {
       <span className="f-subagents-when">{took(now - helper.at)}</span>
     )
   const since = ago(now - (helper.at + (helper.ms ?? 0)))
-  const failure = failureOf(helper)
   const words =
     helper.state === 'failed'
-      ? `Failed · ${since}${failure ? ` · ${failure.line}` : ''}`
+      ? `Failed · ${since}`
       : helper.state === 'stopped'
         ? `Stopped · ${since}`
         : helper.ms !== undefined && helper.ms >= 1000
           ? `Took ${took(helper.ms)} · ${since}`
           : since
-  return (
-    <span className="f-subagents-when" {...(failure ? { 'data-reason': '' } : {})}>
-      {words}
-    </span>
-  )
+  return <span className="f-subagents-when">{words}</span>
 }
 
 function HelperRow({
@@ -175,11 +175,12 @@ function HelperRow({
 }) {
   const about = [helper.on, helper.task].filter(Boolean).join(' · ')
   const work = workOf(helper).join(' · ')
-  // A failed one's row says the first line of why; the whole of it on hover.
+  // A failed one's row says the first line of why under its task; the whole of it on hover.
   const failure = failureOf(helper)
   return (
     <button
       className="f-subagents-row yl-hov"
+      data-flip={helper.item}
       data-state={helper.state}
       {...(failure ? { title: failure.whole } : {})}
       onClick={() => onOpen(helper.item)}
@@ -196,6 +197,7 @@ function HelperRow({
           <span className="f-subagents-task">{about}</span>
           <When helper={helper} now={now} />
         </span>
+        {failure && <span className="f-subagents-line f-subagents-why">{failure.line}</span>}
       </span>
     </button>
   )
@@ -372,7 +374,8 @@ function Talk({
   const { rows } = rowsOf(items)
   const last = items.at(-1)
   const writing = last?.kind === 'text' && last.live
-  const word = nowWord(items)
+  const thoughts = useThoughtsShown()
+  const word = nowWord(items, thoughts)
   return (
     <div className="yl-side__rows">
       {rows.map((row, i) => {

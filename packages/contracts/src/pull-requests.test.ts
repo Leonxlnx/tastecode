@@ -236,6 +236,29 @@ describe('checkout pull-request contracts', () => {
     expect(stop.result.parse({ stopped: true })).toEqual({ stopped: true })
   })
 
+  it('commits chosen files, at least one', () => {
+    const { params } = methods['workspace.commitFiles']
+    const some = { projectPath: 'D:\\project', message: 'fix: one', files: ['src/one.ts'] }
+    expect(params.parse(some)).toEqual(some)
+    const part = { ...some, without: [{ path: 'src/one.ts', hunks: ['h1'] }] }
+    expect(params.parse(part)).toEqual(part)
+    expect(
+      params.safeParse({ ...some, without: [{ path: 'src/one.ts', hunks: [] }] }).success,
+    ).toBe(false)
+    expect(params.safeParse({ ...some, files: [] }).success).toBe(false)
+    expect(params.safeParse({ ...some, files: [''] }).success).toBe(false)
+    expect(params.safeParse({ ...some, files: undefined }).success).toBe(false)
+    expect(params.safeParse({ ...some, message: ' ' }).success).toBe(false)
+  })
+
+  it('takes back a commit by its full hash only', () => {
+    const undo = methods['workspace.undoCommit']
+    const params = { projectPath: 'D:\\project', commit: 'a'.repeat(40) }
+    expect(undo.params.parse(params)).toEqual(params)
+    for (const bad of ['', 'aaaaaaa', 'HEAD', '--hard', 'A'.repeat(40)])
+      expect(undo.params.safeParse({ ...params, commit: bad }).success).toBe(false)
+  })
+
   it('starts a new branch by a plain name only', () => {
     const create = methods['workspace.createBranch']
     const params = { projectPath: 'D:\\project', branch: 'fix-the-login' }

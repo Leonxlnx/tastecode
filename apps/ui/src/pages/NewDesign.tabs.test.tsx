@@ -11,10 +11,12 @@ vi.mock('../chat/ChatView', () => ({
   ChatView: () => <textarea className="yl-chat__field" />,
 }))
 // The chat box stands in as its field alone: where the caret goes is under test.
+const composer = vi.hoisted(() => ({ sent: (_chat: string) => {} }))
 vi.mock('../Composer', () => ({
-  Composer: ({ draft }: { draft?: string }) => (
-    <textarea className="yl-chat__field" data-draft={draft} />
-  ),
+  Composer: ({ draft, onSent }: { draft?: string; onSent: (chat: string) => void }) => {
+    composer.sent = onSent
+    return <textarea className="yl-chat__field" data-draft={draft} />
+  },
 }))
 // One chat for the palette to offer.
 const listed = vi.hoisted(() => [{ id: 'c1', title: 'Fix the login loop', cwd: '', updated: 1 }])
@@ -197,6 +199,9 @@ const pickNew = async (kind: 'New chat' | 'Browser' | 'Terminal') => {
   else await fromPalette(kind === 'Browser' ? 'New Browser tab' : 'New Terminal tab')
 }
 
+/** The time a page that leaves takes to fade (NewDesign.tsx, PAGE_OUT_MS). */
+const faded = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 160)))
+
 describe('the strip’s +', () => {
   it('opens a New chat tab at once, with no menu, as New tab’s key does', async () => {
     await start()
@@ -293,6 +298,47 @@ describe('a chat picked in the palette', () => {
   })
 })
 
+describe('one page giving way to another', () => {
+  const pagesOf = (page: string) =>
+    host.querySelectorAll<HTMLElement>(`.nd-main > .yl-page[data-page="${page}"]`)
+
+  it('never has the same chat twice: the one that leaves goes at once', async () => {
+    await start()
+    await fromPalette('Fix the login loop')
+    await press('t')
+    await press('1')
+    expect(pagesOf('chat')).toHaveLength(1)
+    await press('w')
+    expect(pagesOf('chat')[0]!.inert).toBe(true)
+    await fromPalette('Fix the login loop')
+    expect(pagesOf('chat')).toHaveLength(1)
+    expect(pagesOf('chat')[0]!.matches('[data-on]')).toBe(true)
+  })
+
+  it('has a chat sent from New chat there at once, for the box that glides into it', async () => {
+    await start()
+    await act(async () => composer.sent('c1'))
+    expect(pagesOf('chat')[0]!.matches('[data-on][data-sent]')).toBe(true)
+    const left = [...host.querySelectorAll('.nd-main > .yl-page:not([data-on])')]
+    expect(left.map((page) => page.matches('[data-sent][inert]'))).toEqual([true])
+    await faded()
+    expect(host.querySelectorAll('.nd-main > .yl-page')).toHaveLength(1)
+    // For that once: come back to, it fades in as any other page.
+    await press('t')
+    await press('1')
+    expect(pagesOf('chat')[0]!.matches('[data-on]')).toBe(true)
+    expect(host.querySelector('[data-sent]')).toBeNull()
+  })
+
+  it('has only the page the window started with there without a fade, and only then', async () => {
+    await start()
+    expect(host.querySelectorAll('.yl-page[data-on][data-first]')).toHaveLength(1)
+    await press('t')
+    await press('1')
+    expect(host.querySelector('[data-first]')).toBeNull()
+  })
+})
+
 describe('a page chosen while the chat is hidden behind the right panel', () => {
   const hidden = () => host.querySelector('main')!.hasAttribute('inert')
   const button = (name: string) =>
@@ -384,8 +430,11 @@ describe('the close key with the panel’s Browser up', () => {
     })
     expect(document.activeElement).toBe(document.body)
     await press('w')
-    expect(panelBrowser()).toBeNull()
     expect(labels()).toEqual(['New chat', 'New chat'])
+    // It fades out, and cannot be used meanwhile.
+    expect(panelBrowser()!.closest('.yl-pane')!.matches('[data-gone][inert]')).toBe(true)
+    await faded()
+    expect(panelBrowser()).toBeNull()
   })
 
   it('closes the chat’s tab once the user is back in the chat', async () => {
@@ -466,6 +515,7 @@ describe('a Browser tab among the others', () => {
     await pickNew('Browser')
     await press('w')
     expect(labels()).toEqual(['New chat'])
+    await faded()
     expect(stubs()).toHaveLength(0)
     await pickNew('Browser')
     await act(async () =>
@@ -761,8 +811,25 @@ describe('a Terminal tab', () => {
     expect(terms()[0]!.dataset['n']).toBe('1')
     expect(terms()[0]!.dataset['active']).toBe('true')
     await press('w')
+    // Its page fades first: it is there for that long, and takes nothing any more.
+    expect(terms()[0]!.dataset['active']).toBe('false')
+    expect(terms()[0]!.closest<HTMLElement>('.nd-body')!.inert).toBe(true)
+    await faded()
     expect(terms()).toHaveLength(0)
     expect(terminals.gone).toBe(1)
+  })
+
+  it('leaves the page that was up drawn under the new one until it has faded', async () => {
+    await start()
+    const pageOf = (page: string) =>
+      host.querySelector<HTMLElement>(`.nd-main > .yl-page[data-page="${page}"]`)
+    await pickNew('Terminal')
+    await pickNew('Browser')
+    await press('w')
+    expect(pageOf('browser')!.hasAttribute('data-on')).toBe(false)
+    expect(host.querySelectorAll('.nd-main > .yl-page[data-on]')).toHaveLength(1)
+    await faded()
+    expect(pageOf('browser')).toBeNull()
   })
 
   it('ten tabs of mixed kinds come back after a restart in their order', async () => {

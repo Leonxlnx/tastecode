@@ -31,8 +31,8 @@ const BUDGET = {
   toolsSchedules: 6_601,
   /** The device tools, only for a chat of the user's with a paired device to send work to. */
   toolsDevices: 5_773,
-  toolsBrowser: 9_657,
-  toolsComputer: 15_177,
+  toolsBrowser: 7_928,
+  toolsComputer: 12_116,
 }
 
 type Modules = {

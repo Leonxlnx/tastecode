@@ -42,7 +42,8 @@
 }
 
 /* With no header over it (nothing running), the list keeps clear of the tab strip. */
-.yl-pane__body:first-child > .f-subagents-list {
+.yl-pane__body:first-child > .f-subagents-list,
+.yl-room:not([data-open]) + .yl-pane__body > .f-subagents-list {
   padding-top: 10px;
 }
 
@@ -147,11 +148,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A failed one's reason follows how it ended: whole while it fits in 70 % of the line (the
-   task gives way first), cut with an ellipsis past that. */
-.f-subagents-when[data-reason] {
-  max-width: 70%;
+/* Why a failed one did, on a line of its own under its task. */
+.f-subagents-why {
+  display: block;
   overflow: hidden;
+  color: var(--nd-text-2);
   white-space: nowrap;
   text-overflow: ellipsis;
 }

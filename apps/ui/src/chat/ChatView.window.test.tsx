@@ -31,12 +31,28 @@ vi.mock('../Composer', () => ({ Composer: () => null }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
-// Find itself searches the page; here only that it's open counts.
-vi.mock('./FindBar', () => ({
-  FindBar: ({ onClose, ask }: { onClose: () => void; ask?: { item: string } | null }) => (
-    <button data-close-find data-ask={ask?.item} onClick={onClose} />
-  ),
-}))
+// Find itself searches the page; here only that it's open and has words counts.
+vi.mock('./FindBar', async () => {
+  const { useEffect } = await import('react')
+  type Props = {
+    onClose: () => void
+    onSearch: (on: boolean) => void
+    ask?: { item: string } | null
+  }
+  return {
+    FindBar: ({ onClose, onSearch, ask }: Props) => {
+      useEffect(() => {
+        if (ask) onSearch(true)
+      }, [ask])
+      return (
+        <>
+          <button data-close-find data-ask={ask?.item} onClick={onClose} />
+          <button data-type-find onClick={() => onSearch(true)} />
+        </>
+      )
+    },
+  }
+})
 vi.mock('./Markdown', () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }))
 vi.mock('./items', async (original) => {
   const items = await original<typeof import('./items')>()
@@ -391,13 +407,17 @@ describe('a long chat in the column', () => {
     expect(drawn().at(-1)).toBe('u100')
   })
 
-  it('draws every turn with find open, and keeps the place when it closes', async () => {
+  it('draws every turn once find has words, and keeps the place when it closes', async () => {
     await open(turns(1, 100))
     for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
     await scrollTo(Math.round(total / 2))
     const seen = atTop()
     const height = total
     await act(() => document.querySelector<HTMLElement>('[aria-label="Find in chat"]')!.click())
+    await wait()
+    // Only open: a chat of 2,000 messages drawn for it froze the page.
+    expect(drawn().length).toBeLessThan(60)
+    await act(() => document.querySelector<HTMLElement>('[data-type-find]')!.click())
     await wait()
     expect(drawn()).toHaveLength(100)
     expect(atTop()).toEqual(seen)

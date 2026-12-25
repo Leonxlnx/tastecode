@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { createPortal } from 'react-dom'
 import { ChoiceMenu } from './ChoiceMenu'
 import { cloneProject, createProject, projectsHome } from './connect'
+import { keepHome, keepKind, lastHome, repoAddress, repoName } from './features/projects/address'
+import { Fold } from './Fold'
 import { pickFolder } from './host'
 import { BranchIcon, RunningIcon } from './icons'
 import { closeNewProject, type ProjectKind } from './projectDialog'
@@ -56,15 +58,23 @@ const KINDS: {
 
 const EXIT_MS = 100
 
-const cloneName = (url: string) =>
-  url
-    .trim()
-    .replace(/\/+$/, '')
-    .split(/[/:]/)
-    .pop()
-    ?.replace(/\.git$/, '') ?? ''
-
-const isAddress = (url: string) => /^(https:\/\/|git@|ssh:\/\/)\S+$/.test(url.trim())
+/** Tab goes round inside the sheet: behind it the app can't be used. */
+function keepInside(e: KeyboardEvent, sheet: HTMLElement | null) {
+  const stops = [...(sheet?.querySelectorAll<HTMLElement>('button, input') ?? [])].filter(
+    (one) => !one.closest('[inert]') && !one.matches(':disabled') && one.tabIndex >= 0,
+  )
+  const at = stops.indexOf(document.activeElement as HTMLElement)
+  const to = e.shiftKey
+    ? at <= 0
+      ? stops.length - 1
+      : null
+    : at < 0 || at === stops.length - 1
+      ? 0
+      : null
+  if (to === null) return
+  e.preventDefault()
+  stops[to]?.focus()
+}
 
 export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () => void }) {
   const [kind, setKind] = useState(start)
@@ -77,7 +87,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [git, setGit] = useState(true)
-  const [parent, setParent] = useState('')
+  const [parent, setParent] = useState(lastHome)
   const [folder, setFolder] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -89,8 +99,16 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const chooser = useRef<HTMLButtonElement>(null)
   const glyph = useRef<HTMLButtonElement>(null)
   const kindChip = useRef<HTMLButtonElement>(null)
+  const goButton = useRef<HTMLButtonElement>(null)
   // One per sheet: closing it while a project is being made calls that off.
   const [calledOff] = useState(() => new AbortController())
+  // Where the keyboard was, to give it back; and whether a project was made, which takes it.
+  const before = useRef<Element | null>(null)
+  const made = useRef(false)
+
+  useEffect(() => {
+    before.current = document.activeElement
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -106,18 +124,26 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     setClosing(true)
     setKindMenu(null)
     setIconMenu(null)
+    // The chat box of the new project takes the keyboard only now: behind an open sheet, what is
+    // typed would go there unseen.
+    if (made.current) onDone()
+    else if (before.current instanceof HTMLElement) before.current.focus({ preventScroll: true })
     setTimeout(closeNewProject, EXIT_MS)
   }
 
   useEffect(() => {
-    const target = kind === 'clone' ? urlField : kind === 'empty' ? nameField : chooser
+    // With its folder chosen there is only Add left: Enter does that, and doesn't ask again.
+    const target =
+      kind === 'clone' ? urlField : kind === 'empty' ? nameField : folder ? goButton : chooser
     const timer = setTimeout(() => target.current?.focus({ preventScroll: true }), 20)
     return () => clearTimeout(timer)
-  }, [kind])
+  }, [kind, folder])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing || kindMenu || iconMenu) return
+      if (kindMenu || iconMenu || e.isComposing) return
+      if (e.key === 'Tab') return keepInside(e, sheet.current)
+      if (e.key !== 'Escape') return
       e.preventDefault()
       e.stopPropagation()
       close()
@@ -130,17 +156,20 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (next === kind || busy) return
     setKind(next)
     setError('')
+    // There is nothing to do first but to choose the folder.
+    if (next === 'folder' && !folder) void pickExisting()
   }
 
   const the = KINDS.find((one) => one.id === kind)!
-  const suggested = kind === 'clone' ? cloneName(url) : ''
+  const address = kind === 'clone' ? repoAddress(url) : null
+  const suggested = address ? repoName(address) : ''
   const finalName = name.trim() || suggested
   const ready =
     !busy &&
     (kind === 'folder'
       ? !!folder
       : kind === 'clone'
-        ? isAddress(url) && !!parent
+        ? !!address && !!parent
         : !!finalName && !!parent)
 
   const pickParent = async () => {
@@ -157,29 +186,39 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   const submit = async () => {
     if (note) return close()
+    if (!busy && kind === 'clone' && url.trim() && !address)
+      return setError('That isn’t a repository. Paste its address, or owner/name for GitHub.')
     if (!ready) return
     setBusy(true)
     setError('')
-    const made =
+    const result =
       kind === 'folder'
         ? { path: folder }
         : kind === 'clone'
-          ? await cloneProject(parent, url.trim(), name.trim() || undefined, calledOff.signal)
+          ? await cloneProject(parent, address!, name.trim() || undefined, calledOff.signal)
           : await createProject(parent, finalName, git, calledOff.signal)
-    if (!made.path) {
+    if (!result.path) {
       // Cancelled meanwhile: the folder is gone again and the sheet is closed.
       if (calledOff.signal.aborted) return
+      // Where the last project went is no longer there (a drive that was unplugged).
+      const usual = 'noPlace' in result && result.noPlace ? await projectsHome() : parent
       setBusy(false)
-      setError(made.error ?? 'That didn’t work.')
+      if (usual !== parent) {
+        setParent(usual)
+        return setError(`${shortPath(parent)} is gone. The project goes to the folder above now.`)
+      }
+      setError(result.error ?? 'That didn’t work.')
       return
     }
+    if (kind !== 'folder') keepHome(parent)
+    keepKind(kind)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
-    await addFolder(made.path, icon, color)
+    await addFolder(result.path, icon, color)
     if (calledOff.signal.aborted) return
     setBusy(false)
-    onDone()
-    if ('note' in made && made.note) {
-      setNote(made.note)
+    made.current = true
+    if ('note' in result && result.note) {
+      setNote(result.note)
       return
     }
     close()
@@ -193,7 +232,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
         className="yl-np__scrim"
         data-closing={closing || undefined}
         onPointerDown={() => {
-          if (!kindMenu && !iconMenu) close()
+          // A stray click beside it doesn't call off a clone under way: Cancel and Escape do.
+          if (!kindMenu && !iconMenu && !busy) close()
         }}
       />
       <div
@@ -228,7 +268,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                   ref={urlField}
                   className="yl-mp__input"
                   value={url}
-                  placeholder="https://github.com/owner/name"
+                  placeholder="Address, or owner/name"
                   aria-label="Repository address"
                   spellCheck={false}
                   autoComplete="off"
@@ -246,7 +286,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
               ref={glyph}
               type="button"
               className="yl-np__glyph yl-hov yl-tipped"
-              aria-label="Icon and colour"
+              aria-label="Icon and color"
               data-color={colorValue(color) ? '' : undefined}
               style={
                 colorValue(color) ? ({ '--yl-pc': colorValue(color) } as CSSProperties) : undefined
@@ -262,7 +302,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
               >
                 <ProjectIcon id={icon} size={20} />
               </span>
-              {!iconMenu && <Tip label="Icon and colour" />}
+              {!iconMenu && <Tip label="Icon and color" />}
             </button>
 
             {kind === 'folder' ? (
@@ -333,13 +373,13 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             </div>
           </div>
 
-          <div className="yl-acc" data-open={error || note ? '' : undefined}>
-            <div className="yl-acc__inner">
+          <Fold>
+            {(error || note) && (
               <p className="yl-np__error" role="alert" data-note={(!error && note) || undefined}>
                 {error || note}
               </p>
-            </div>
-          </div>
+            )}
+          </Fold>
         </div>
 
         <footer className="yl-np__foot">
@@ -367,6 +407,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             Cancel
           </button>
           <button
+            ref={goButton}
             type="button"
             className="yl-np__go"
             data-ready={ready || busy || !!note || undefined}

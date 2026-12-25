@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -26,6 +26,7 @@ import {
   dirtySubmodules,
   gitSentence,
   hasBackup,
+  holdsLeftCopies,
   KEEP_GIT_TIMEOUT_MS,
   keepGit,
   KeepRestoreError,
@@ -38,6 +39,7 @@ import {
 } from './run-keep.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 import { runGitCommand, type GitCommand } from './workspace-git.js'
+import { WorktreeDirty } from './worktree.js'
 
 /**
  * Groups of runs: one prompt given to several chats at once, each in a private
@@ -382,6 +384,8 @@ export type RunGroupReads = {
   interrupt(threadId: string): Promise<void>
   /** Why the chat's last turn failed, in words to show, when that is known. */
   failure(threadId: string): string | undefined
+  /** A removal of the chat's checkout began and could not take its folder away. */
+  leftBehind?(threadId: string): Promise<boolean>
   /** The chat's own checkout, when it has one; a kept run's changes go there, else to the project. */
   folder(threadId: string): string | undefined
   /** Do this while no chat works in the folder and none may start to; refuses when one does. */
@@ -515,6 +519,19 @@ const describeFolder = (target: RunGroupFolder): string =>
     ? `${target.folder} on branch ${target.branch}`
     : `${target.folder} (not on a branch)`
 
+/**
+ * Tries again to put back what a Keep left behind. Copies of files somebody changed since stay
+ * where they are, as the message then said; a file that still cannot be written stops this Keep.
+ */
+function putBackEarlier(copies: string): void {
+  const result = restoreBackup(copies)
+  if (result.left.length > 0)
+    throw new Error(
+      `An earlier Keep is not undone yet. ${restoreTrouble(result, copies)} Close the programs that use these files, then keep again.`,
+    )
+  if (!holdsLeftCopies(copies)) rmSync(copies, { recursive: true, force: true })
+}
+
 export class RunGroups {
   readonly #table: RunGroupTable
   readonly #reads: RunGroupReads
@@ -574,6 +591,29 @@ export class RunGroups {
         if (backup) rmSync(backup, { recursive: true, force: true })
         this.#table.stopKeeping(group.id, KEEP_INTERRUPTED_UNTOUCHED)
       }
+    }
+  }
+
+  /** The copies earlier Keeps of the group left to put back, newest first, and a free folder. */
+  #copiesOf(groupId: string) {
+    const folder = (count: number) =>
+      path.join(this.#backups, count === 1 ? groupId : `${groupId}-${count}`)
+    const names = existsSync(this.#backups) ? readdirSync(this.#backups) : []
+    const counts = names
+      .flatMap((name) => {
+        if (name === groupId) return [1]
+        const count = name.startsWith(`${groupId}-`) ? name.slice(groupId.length + 1) : ''
+        return /^[1-9]\d*$/.test(count) ? [Number(count)] : []
+      })
+      .filter((count) => {
+        if (hasBackup(folder(count)) || holdsLeftCopies(folder(count))) return true
+        rmSync(folder(count), { recursive: true, force: true })
+        return false
+      })
+      .sort((left, right) => right - left)
+    return {
+      earlier: counts.map(folder).filter(hasBackup),
+      next: folder((counts[0] ?? 0) + 1),
     }
   }
 
@@ -750,9 +790,10 @@ export class RunGroups {
    * is discarded anywhere else: its chat is closed (it leaves the chat list, its
    * transcript is kept) and its branch stays, and so do the other runs. Its
    * uncommitted and untracked work is saved on its branch first; if that cannot
-   * be done, the checkout stays and this fails. `force` no longer throws work away.
+   * be done, the checkout stays and this fails. `force` no longer throws that work
+   * away: it only deletes the files an earlier removal could not.
    */
-  async removeCheckout(groupId: string, threadId: string, _force: boolean): Promise<RunGroup> {
+  async removeCheckout(groupId: string, threadId: string, force: boolean): Promise<RunGroup> {
     return this.#exclusive(groupId, async () => {
       const group = this.#table.get(groupId)
       if (!group) throw new Error('This group of runs no longer exists.')
@@ -760,7 +801,10 @@ export class RunGroups {
       if (!run) throw new Error('That chat is not a run of this group.')
       if (this.#isBusy(threadId)) throw new Error('This run is still working. Stop it first.')
       const checkout = this.#reads.checkout(threadId)
-      if (checkout) {
+      // A removal that began saved the work first. Git no longer knows the folder that is left,
+      // so nothing can be saved from it, and the removal itself asks about files that came since.
+      const left = checkout !== undefined && (await this.#reads.leftBehind?.(threadId)) === true
+      if (checkout && !left) {
         const saved = await saveWork(
           this.#git,
           checkout.path,
@@ -773,7 +817,12 @@ export class RunGroups {
         })
         await this.#recordBranchTip(groupId, run, checkout.path, saved)
       }
-      await this.#reads.removeCheckout(threadId, false)
+      await this.#reads.removeCheckout(threadId, left && force).catch((error: unknown) => {
+        if (!left || force || !(error instanceof WorktreeDirty)) throw error
+        throw new Error(
+          `Run ${run.position + 1}'s work is saved on its branch, but files are left in ${checkout!.path}. Remove it with force to delete them.`,
+        )
+      })
       return this.#view(this.#table.get(groupId)!)
     })
   }
@@ -852,14 +901,16 @@ export class RunGroups {
       )
     }
 
-    const backup = path.join(this.#backups, groupId)
-    rmSync(backup, { recursive: true, force: true })
+    // What an earlier Keep could not put back exists only in its copies. They are put back before
+    // this one starts, and it never writes over a folder that still holds some.
+    const { earlier, next: backup } = this.#copiesOf(groupId)
     let keepingStarted = false
     let restoreFailed = false
     try {
       // Checked while target is idle and before any other run is stopped, so a busy
       // folder, conflict, submodule change or unfinished merge leaves other runs working.
       const prepared = await this.#reads.whileIdle(target.folder, async () => {
+        for (const copies of earlier) putBackEarlier(copies)
         const tip = await this.#keptTip(stored, run)
         const submodules = await changedSubmodules(this.#git, tip.repo, run.baseCommit!, tip.commit)
         if (submodules.length > 0) throw submoduleRefusal(submodules)
@@ -965,7 +1016,8 @@ export class RunGroups {
   /** The commit holding everything the kept run left, its working tree saved on its branch first. */
   async #keptTip(group: StoredGroup, run: StoredRun): Promise<{ repo: string; commit: string }> {
     const checkout = this.#reads.checkout(run.threadId!)
-    if (!checkout) {
+    // What is left of a removal that began was saved before it (see removeCheckout).
+    if (!checkout || (await this.#reads.leftBehind?.(run.threadId!))) {
       const tipBranch = run.savedBranch ?? run.branch
       const tip = tipBranch
         ? await this.#git(group.projectPath, [
@@ -1029,13 +1081,16 @@ export class RunGroups {
     if (!checkout) return
     this.#table.clearCleanupError(groupId, run.position)
     try {
-      const saved = await saveWork(
-        this.#git,
-        checkout.path,
-        saveMessage(run.position, `run ${keptPosition + 1} was kept`),
-        run.branch,
-      )
-      await this.#recordBranchTip(groupId, run, checkout.path, saved)
+      // What is left of a removal that began was saved before it (see removeCheckout).
+      if (!(await this.#reads.leftBehind?.(run.threadId!))) {
+        const saved = await saveWork(
+          this.#git,
+          checkout.path,
+          saveMessage(run.position, `run ${keptPosition + 1} was kept`),
+          run.branch,
+        )
+        await this.#recordBranchTip(groupId, run, checkout.path, saved)
+      }
     } catch (error) {
       this.#table.update(groupId, run.position, {
         cleanupError: `Its work could not be saved, so its checkout stays: ${errorText(error)}`,

@@ -1,5 +1,5 @@
 import type { ChatSetup } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ResultOf } from '../core/dev'
 import type { ServerProject, ServerSession } from '../core/types'
 import {
@@ -110,19 +110,19 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     },
   )
 
-  it('preserves an Ask pick made during a failed history read and applies it on reopen', async () => {
+  it('tells an Ask pick made during a failed history read once, and keeps it on reopen', async () => {
     let fail = true
+    let approval: 'ask' | 'full' = 'full'
     const h = harness({
       'thread.history': () =>
-        fail ? Promise.reject(new Error('disk busy')) : emptyHistory({ approval: 'full' }),
-      'thread.settings': () => ({ model: 'opus', approval: 'full' }),
-      'thread.setApproval': () => ({}),
+        fail ? Promise.reject(new Error('disk busy')) : emptyHistory({ approval }),
+      'thread.settings': () => ({ model: 'opus', approval }),
+      'thread.setApproval': () => ((approval = 'ask'), {}),
     })
     await wait()
     h.open()
     h.setSetup({ mode: 'ask' })
-    await wait(FLUSH_MS)
-    expect(h.asked('thread.setApproval')).toEqual([])
+    await vi.waitFor(() => expect(h.asked('thread.setApproval')).toHaveLength(1))
 
     fail = false
     h.open()
@@ -130,6 +130,237 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
 
     expect(h.asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'ask' }])
     expect(h.latestInfo().setup?.mode).toBe('ask')
+  })
+
+  it('applies an Ask pick before the send when the history could not be read', async () => {
+    const order: string[] = []
+    const h = harness({
+      'thread.history': () => Promise.reject(new Error('disk busy')),
+      'thread.settings': () => Promise.reject(new Error('disk busy')),
+      'thread.setApproval': (p: { approval: string }) => (
+        order.push(`setApproval:${p.approval}`),
+        {}
+      ),
+      'thread.sendTurn': () => (order.push('sendTurn'), { queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    h.setSetup({ mode: 'ask' })
+    await wait(FLUSH_MS)
+    h.send('go on')
+    await wait(FLUSH_MS)
+    expect(order).toEqual(['setApproval:ask', 'sendTurn'])
+  })
+
+  it('shows and changes the real access of a chat whose history could not be read', async () => {
+    const h = harness({
+      'thread.history': () => Promise.reject(new Error('disk busy')),
+      'thread.settings': () => ({ model: 'opus', approval: 'full' }),
+      'thread.setApproval': () => ({}),
+    })
+    await wait()
+    h.open()
+    // Said after the history that could not be read, on its own turn.
+    await vi.waitFor(() => expect(h.latestInfo().setup?.mode).toBe('full'))
+    h.setSetup({ mode: 'ask' })
+    await vi.waitFor(() =>
+      expect(h.asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'ask' }]),
+    )
+  })
+
+  it('tells the server what was picked while a history was read that then failed', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.settings': () => ({ model: 'opus', approval: 'full' }),
+      'thread.setApproval': () => ({}),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ mode: 'ask' })
+    history.reject(new Error('disk busy'))
+    await vi.waitFor(() =>
+      expect(h.asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'ask' }]),
+    )
+  })
+
+  it('lets the last pick win when the first was made over a history that could not be read', async () => {
+    const history = deferred()
+    const settings = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.settings': () => settings.promise,
+      'thread.setApproval': () => ({}),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ mode: 'full' })
+    history.reject(new Error('disk busy'))
+    await vi.waitFor(() => expect(h.of('chat.history')).not.toHaveLength(0))
+    h.setSetup({ mode: 'ask' })
+    settings.resolve({ model: 'opus', approval: 'ask' })
+    h.send('go on')
+    await vi.waitFor(() => expect(h.asked('thread.sendTurn')).toHaveLength(1))
+    expect(h.asked('thread.setApproval').at(-1)).toEqual({ threadId: 'th-1', approval: 'ask' })
+  })
+
+  it('holds a message back when every change from full access was refused', async () => {
+    const change = deferred()
+    const h = await openReady({
+      'thread.settings': () => ({ model: 'opus', effort: 'medium', approval: 'full' }),
+      'thread.setApproval': () => change.promise,
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    h.setSetup({ mode: 'ask' })
+    h.setSetup({ mode: 'auto' })
+    h.send('go on')
+    await wait()
+    change.reject(new Error('not allowed now'))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
+  it.each([
+    { from: 'full' as const, to: 'ask' as const, sent: 0 },
+    { from: 'auto-review' as const, to: 'auto' as const, sent: 0 },
+    { from: 'ask' as const, to: 'full' as const, sent: 1 },
+  ])('a refused change from $from to $to sends $sent of what was written after it', async (c) => {
+    const change = deferred()
+    const h = await openReady({
+      'thread.settings': () => ({ model: 'opus', effort: 'medium', approval: c.from }),
+      'thread.setApproval': () => change.promise,
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    h.setSetup({ mode: c.to })
+    h.send('go on')
+    await wait()
+    change.reject(new Error('not allowed now'))
+    await wait(FLUSH_MS)
+    expect(h.asked('thread.sendTurn')).toHaveLength(c.sent)
+    expect(h.of('chat.draft')).toHaveLength(1 - c.sent)
+  })
+
+  it('hands back every message written after a pick during loading that is refused', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.settings': () => ({ model: 'opus', effort: 'medium', approval: 'full' }),
+      'thread.setApproval': () => Promise.reject(new Error('Stop the running turn first.')),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ mode: 'ask' })
+    h.setSetup({ mode: 'ask' })
+    h.send('one')
+    h.send('two')
+    history.resolve(emptyHistory({ approval: 'full' }))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(2))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    // What is written after that goes with the access the chat still has, as the box shows.
+    h.send('three')
+    await vi.waitFor(() => expect(h.asked('thread.sendTurn')).toHaveLength(1))
+  })
+
+  it('hands back every message written after an account picked during loading that is refused', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.changeProvider': () => Promise.reject(new Error(HELD_MOVE_ERROR)),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.send('one')
+    h.send('two')
+    history.resolve(emptyHistory({ approval: 'ask' }))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(2))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.asked('thread.changeProvider')).toHaveLength(1)
+  })
+
+  it('hands back a message for an account picked during loading that a running turn rules out', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.sendTurn': () => ({ queued: true, turnId: 't2' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.send('one')
+    history.resolve(runningHistory())
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.asked('thread.changeProvider')).toEqual([])
+  })
+
+  it('does not hand back a message that was taken back while the log was read', async () => {
+    const history = deferred()
+    const h = harness({ 'thread.history': () => history.promise })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    const made = vi.spyOn(crypto, 'randomUUID')
+    h.send('one')
+    const item = `local:${made.mock.results[0]!.value}`
+    made.mockRestore()
+    await wait()
+    h.service.handle({ type: 'chat.unqueue', id: 'u1', chat: 'th-1', item })
+    expect(h.of('chat.unqueued')).toEqual([{ type: 'chat.unqueued', id: 'u1', ok: true }])
+    history.resolve(runningHistory())
+    await wait(FLUSH_MS * 4)
+    expect(h.of('chat.draft')).toEqual([])
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
+  it('hands back every message written before a second account picked during loading', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.changeProvider': () => Promise.reject(new Error(HELD_MOVE_ERROR)),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.send('one')
+    h.send('two')
+    h.setSetup({ account: 'other' })
+    history.resolve(emptyHistory({ approval: 'ask' }))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(2))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
+  it('hands back a message behind two accounts picked during loading when the move is refused', async () => {
+    const history = deferred()
+    const move = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.changeProvider': () => move.promise,
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.setSetup({ account: 'other' })
+    history.resolve(emptyHistory({ approval: 'ask' }))
+    await vi.waitFor(() => expect(h.asked('thread.changeProvider')).toHaveLength(1))
+    h.send('one')
+    await wait()
+    move.reject(new Error(HELD_MOVE_ERROR))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
   })
 
   it('applies Ask picked while thread.start is in flight before sendTurn, and preserves it on failure', async () => {

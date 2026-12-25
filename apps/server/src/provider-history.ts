@@ -153,6 +153,12 @@ export class ProviderHistory {
     return this.#elsewhere.has(threadId) && !this.hooks.isBusy(threadId)
   }
 
+  /** Whether all that the last listing found in the chat's session was read, and none runs now. */
+  isReadInFull(threadId: string): boolean {
+    const entry = this.#byThread.get(threadId)
+    return entry !== undefined && !this.#needsRead(entry) && !this.#elsewhere.has(threadId)
+  }
+
   /**
    * The turn of a chat that runs outside TasteCode. Its saved transcript has no end
    * for it yet, so the reader ended it as interrupted; clients leave that end out.
@@ -1272,7 +1278,7 @@ export function importedEvents(
 }
 
 /** The same with other work in between; one saved session can hold 90,000 events. */
-async function importedEventsInSlices(
+export async function importedEventsInSlices(
   events: DomainEvent[],
   threadId: string,
   local: DomainEvent[],
@@ -1323,6 +1329,13 @@ function* importSteps(
   const localTurnStarts = new Map(
     local.flatMap((event) =>
       event.type === 'turn.started' ? [[event.turn.id, event.turn.createdAt] as const] : [],
+    ),
+  )
+  const localTurnEnds = new Map(
+    local.flatMap((event) =>
+      event.type === 'turn.completed' && event.completedAt !== undefined
+        ? [[event.turnId, event.completedAt] as const]
+        : [],
     ),
   )
   const localTurns = new Set(localTurnStarts.keys())
@@ -1413,7 +1426,14 @@ function* importSteps(
           )
           // Match prompts, not turns: a steer stays in the local turn it steered, while a
           // provider such as Claude saves it as a turn of its own.
-          return distance < 60_000 ? [{ local: item.id, native: native.turnId, distance }] : []
+          // An agent slow to start, or busy with a step as it is steered, saves the prompt long
+          // after it was sent. While our turn runs, the same words are still that prompt.
+          const ownRun =
+            native.createdAt >= item.createdAt &&
+            native.createdAt <= (localTurnEnds.get(item.turnId) ?? 0)
+          return distance < 60_000 || ownRun
+            ? [{ local: item.id, native: native.turnId, distance }]
+            : []
         }),
       )
       .sort((a, b) => a.distance - b.distance)

@@ -205,12 +205,12 @@ function GoToLine({
       />
       <span className="yl-goto__note" aria-live="polite">
         {!value
-          ? `Line 1–${lines.toLocaleString()}, or line:column`
+          ? `Line 1–${lines.toLocaleString('en-US')}, or line:column`
           : fits
-            ? `Line ${line.toLocaleString()}${col > 1 ? `, column ${col}` : ''}`
+            ? `Line ${line.toLocaleString('en-US')}${col > 1 ? `, column ${col}` : ''}`
             : line === null
               ? 'A line number, like 12 or 12:5'
-              : `There are ${lines.toLocaleString()} lines`}
+              : `There are ${lines.toLocaleString('en-US')} lines`}
       </span>
     </div>
   )
@@ -1023,14 +1023,16 @@ export default function CodeEditor({
           aria-expanded={goto === 'open'}
           onClick={() => (goto === 'open' ? closeGoto() : openGoto())}
         >
-          Ln {caret.line.toLocaleString()}, Col {caret.col}
+          Ln {caret.line.toLocaleString('en-US')}, Col {caret.col}
           <Tip label="Go to line" keys={GOTO_KEYS} above />
         </button>
         {caret.ranges > 1 ? (
           <span className="yl-status__text">{caret.ranges} selections</span>
         ) : (
           caret.chars > 0 && (
-            <span className="yl-status__text">({caret.chars.toLocaleString()} selected)</span>
+            <span className="yl-status__text">
+              ({caret.chars.toLocaleString('en-US')} selected)
+            </span>
           )
         )}
         <span className="yl-status__gap" />

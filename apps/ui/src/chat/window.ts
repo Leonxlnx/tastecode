@@ -12,14 +12,21 @@
  * - Turns this view never drew (a long chat that was all loaded before it was opened here)
  *   take no space: they're drawn STEP at a time as you near the top, the way a long chat's
  *   earlier turns come in from the server (ChatView's OLDER_NEAR).
- * - With find open every turn is drawn: FindBar searches the page.
+ * - With words to find every turn is drawn: FindBar searches the page.
  * - Chats of FIRST_TURNS or fewer are drawn whole, as before, unless their column is very
  *   tall (TALL_PX: a few long replies).
  *
  * Nothing here runs per streamed piece: `update` runs on scroll, when the number of turns
  * changes and when find closes.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { flushSync } from 'react-dom'
 
 /** Turns drawn when a long chat opens: more than the newest turns it comes with from the
@@ -139,17 +146,27 @@ function topOf(el: Element, base: number) {
  * All of them are found before any is finished: reading a CSS animation's timing brings the
  * page's style and layout up to date, so reading it after another one finished laid the page
  * out once per animation (55 times for five turns drawn back).
+ * Several turns are asked for at once, at their column: each question goes through every animation
+ * of the page, and 1,000 turns drawn for Find were 1,000 questions (13 s).
  */
 export function settled(wraps: Iterable<Element>) {
   if (typeof CSSAnimation === 'undefined') return
+  const own = new Set(wraps)
+  const [first] = own
+  const column = own.size > 1 ? first?.parentElement : null
+  const within = (animation: Animation) => {
+    let el = (animation.effect as KeyframeEffect | null)?.target ?? null
+    while (el && el.parentElement !== column) el = el.parentElement
+    return el !== null && own.has(el)
+  }
+  const running = column?.getAnimations
+    ? column.getAnimations({ subtree: true }).filter(within)
+    : [...own].flatMap((wrap) => wrap.getAnimations?.({ subtree: true }) ?? [])
   const ending: Animation[] = []
-  for (const wrap of wraps) {
-    if (!wrap.getAnimations) continue
-    for (const animation of wrap.getAnimations({ subtree: true })) {
-      if (!(animation instanceof CSSAnimation)) continue
-      if (animation.effect?.getTiming().iterations === Infinity) continue
-      ending.push(animation)
-    }
+  for (const animation of running) {
+    if (!(animation instanceof CSSAnimation)) continue
+    if (animation.effect?.getTiming().iterations === Infinity) continue
+    ending.push(animation)
   }
   for (const animation of ending) animation.finish()
 }
@@ -764,6 +781,8 @@ export function useTurnWindow({
   const expandAnchor = useRef<{
     key: string
     offset: number
+    /** The scroll place it was seen at. */
+    top: number
     wasDrawn: Set<string>
   } | null>(null)
   useLayoutEffect(() => {
@@ -788,9 +807,11 @@ export function useTurnWindow({
           )
           if (visible) anchor = { key: k, offset: topOf(first, base) - box.scrollTop }
         }
-        expandAnchor.current = anchor ? { ...anchor, wasDrawn } : null
+        expandAnchor.current = anchor ? { ...anchor, top: box.scrollTop, wasDrawn } : null
       }
-      setWin((was) => (was.all ? was : { ...was, all: true, fill: false }))
+      // In between other work: 2,000 messages drawn in one go froze the page for seconds, the
+      // words being typed with it.
+      startTransition(() => setWin((was) => (was.all ? was : { ...was, all: true, fill: false })))
       return
     }
     const kept = expandAnchor.current
@@ -803,7 +824,9 @@ export function useTurnWindow({
     )
     const at = turnTop(col, kept.key, box.getBoundingClientRect().top - box.scrollTop)
     if (at === null) return
-    const shift = at - box.scrollTop - kept.offset
+    // Scrolled meanwhile, the place to keep is where it is now.
+    const offset = kept.offset - (box.scrollTop - kept.top)
+    const shift = at - box.scrollTop - offset
     if (Math.abs(shift) >= 0.5) box.scrollTop += shift
     if (watch.current && watch.current.col !== col) {
       watch.current.observer.observe(col)
@@ -811,7 +834,7 @@ export function useTurnWindow({
     }
     settle.current = {
       key: kept.key,
-      offset: kept.offset,
+      offset,
       top: box.scrollTop,
       until: performance.now() + SETTLE_MS,
     }

@@ -39,7 +39,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
-import { dropFiles, filesOf, mergeFiles, parseDiff } from './diff'
+import { dropFiles, filesOf, headerPaths, mergeFiles, parseDiff } from './diff'
 import { Doing, overdueFrom } from './doing'
 import { leadOf } from './lead'
 import { withPaths } from './images'
@@ -290,6 +290,8 @@ export class ChatMirror {
   /** The row of a turn that ended on a stop just now: the server's restart notice, if it
       comes next, marks it cut off. */
   private endedOnStop: string | undefined
+  /** The turn a read log ended on the chat's error, until its own end says when that was. */
+  private untimed: { rowId: string; from: number } | undefined
   /** Whether the newest turn heard of only planned; none heard yet: undefined. */
   private lastTurnPlan: boolean | undefined
   /** The window turned plan mode on or off since the last turn it saw start: a later read of
@@ -841,34 +843,61 @@ export class ChatMirror {
   /** What an ask about a tool call wants to be allowed, as far as its row doesn't say it: the
       call's input, from the ask or, where that came without it or cut, from the call's own
       step. With neither whole, the ask's text as it came, and that there is more. For a
-      multi-file edit, lists every affected file so the approval card names them all. */
-  private wants(request: ApprovalRequest, row: ToolRow): { full?: string } {
-    if (request.kind === 'file_change') {
-      const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
-      if (step?.type === 'file_change' && step.text) {
-        const seen = new Set<string>()
-        const paths: string[] = []
-        for (const file of parseDiff(step.text, false)) {
-          const path = shown(file.path, this.cwd)
-          const key = path.replace(/\\/g, '/').toLowerCase()
-          if (!path || seen.has(key)) continue
-          seen.add(key)
-          paths.push(path)
-        }
-        if (paths.length > 1) return { full: paths.join('\n') }
-      }
-      return {}
+      multi-file edit, lists every affected file so the approval card names them all. A step
+      told before its ask may say less than that (only its tool's name, or no folder that is to
+      be allowed): then the ask's own command or place. */
+  private wants(request: ApprovalRequest, row: ToolRow): { detail?: string; full?: string } {
+    const own = this.devs.get(this.steps.get(row.id) ?? '')?.item
+    if (request.kind === 'command' && own?.type === 'command') {
+      const command = request.command?.trim()
+      if (!command || command === own.command?.trim()) return {}
+      return { ...commandWords(command), full: command }
     }
+    if (request.kind === 'file_change') return this.wantsFiles(request, own)
     const call = askedCall(request)
     if (!call) return {}
-    const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
-    const own = step?.type === 'tool_call' ? parseToolCall(step.text).args : undefined
-    const args = call.args ?? (Array.isArray(own) ? undefined : own)
+    const input = own?.type === 'tool_call' ? parseToolCall(own.text).args : undefined
+    const args = call.args ?? (Array.isArray(input) ? undefined : input)
     if (args) return askedWith(args, row.detail, this.cwd)
     const full = [call.rest, call.cut ? INPUT_CUT : '', request.command?.trim() ?? '']
       .filter(Boolean)
       .join('\n')
     return full ? { full } : {}
+  }
+
+  /** Every file of an edit's step, and what its ask names besides them. */
+  private wantsFiles(
+    request: ApprovalRequest,
+    step: Item | undefined,
+  ): { detail?: string; full?: string } {
+    if (step?.type !== 'file_change') return {}
+    const paths = new Map<string, string>()
+    const keyOf = (path: string) => shown(path, this.cwd).replace(/\\/g, '/').toLowerCase()
+    const add = (path: string) => {
+      const key = keyOf(path)
+      if (key && !paths.has(key)) paths.set(key, shown(path, this.cwd))
+    }
+    if (step.text) {
+      headerPaths(step.text).forEach(add)
+      parseDiff(step.text, false).forEach((file) => add(file.path))
+    }
+    // Of one file the step's own path: a diff's header can lack the "/" one outside starts with.
+    if (paths.size < 2 && step.path) {
+      paths.clear()
+      add(step.path)
+    }
+    const asked = request.path?.trim() ?? ''
+    // An ask can name several files at once ("a.ts, b.ts"), or say what is done to one.
+    const list = asked.split(', ')
+    const held = (one: string) => paths.has(keyOf(one))
+    const more =
+      !asked || held(asked) ? [] : list.some(held) ? list.filter((one) => !held(one)) : [asked]
+    const all = [...paths.values(), ...more.map((one) => shown(one, this.cwd))].filter(Boolean)
+    return {
+      // The step names none: its row would say that a file changes, and not which.
+      ...(paths.size === 0 && all[0] ? { detail: all[0] } : {}),
+      ...(all.length > 1 ? { full: all.join('\n') } : {}),
+    }
   }
 
   /** Tools and thinks whose text streamed since they were last told: told again, once each.
@@ -912,6 +941,7 @@ export class ChatMirror {
     // Said already (a chat's error ended it): the end itself adds nothing.
     if (this.at.has(rowId)) {
       if (this.turn?.id === id) this.turn = undefined
+      this.lengthOf(rowId, completedAt)
       return
     }
     const turn = this.turnFor(id)
@@ -967,6 +997,8 @@ export class ChatMirror {
       }),
     )
     this.turn = undefined
+    this.untimed =
+      this.quiet && completedAt === undefined && from !== undefined ? { rowId, from } : undefined
     this.tell({
       ...this.atRest(),
       since: 0,
@@ -974,6 +1006,19 @@ export class ChatMirror {
       worked: this.info.worked + ms,
       files: mergeFiles(this.info.files, files),
     })
+  }
+
+  /** Read back from its log, a turn that ended on the chat's error learns how long it ran only
+      from the end that follows: live, the clock said it. */
+  private lengthOf(rowId: string, completedAt: number | undefined): void {
+    const ended = this.untimed
+    if (ended?.rowId !== rowId || completedAt === undefined) return
+    this.untimed = undefined
+    const row = this.rowAt(rowId)
+    if (row?.kind !== 'turn') return
+    const ms = Math.max(0, completedAt - ended.from)
+    this.put({ ...row, ms })
+    this.tell({ worked: this.info.worked + ms - row.ms })
   }
 
   /**
@@ -1041,18 +1086,28 @@ export class ChatMirror {
    * checkpoint then, for an agent that reports none of its own. It knows which files were
    * there before, which the agent's own items may not (a whole-file Write reads as a new
    * file), so the turn's card and the chat's count go by it. An empty one (the change was
-   * undone since) leaves the card as it was.
+   * undone since) leaves the files on the card, which then no longer count for the chat;
+   * one put back counts again.
    */
   private diffAfterEnd(event: TurnDiff): void {
     const { turnId, diff } = event
     const rowId = `turn:${turnId}`
     const row = this.rowAt(rowId)
-    if (row?.kind !== 'turn' || !diff) return
+    if (row?.kind !== 'turn') return
+    if (!diff) {
+      if (row.undone) return
+      this.put({ ...row, undone: true })
+      this.tell({ files: dropFiles(this.info.files, row.files) })
+      return
+    }
     const files = this.shownFiles(filesOfTurn(event))
     if (files.length === 0) return
     this.countedBySteps.delete(turnId)
-    this.put({ ...row, files })
-    this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
+    const { undone, ...was } = row
+    this.put({ ...was, files })
+    // Undone, the ones on its card are out of the chat's count already.
+    const others = undone ? this.info.files : dropFiles(this.info.files, row.files)
+    this.tell({ files: mergeFiles(others, files) })
     this.countRows(turnId, files)
   }
 
@@ -1609,7 +1664,7 @@ export class ChatMirror {
         const files = this.countedBySteps.has(begun.id) ? written(begun) : []
         if (files.length > 0) {
           this.put({ ...end, files: mergeFiles(files, end.files) })
-          this.info.files = mergeFiles(files, this.info.files)
+          if (!end.undone) this.info.files = mergeFiles(files, this.info.files)
         }
       } else if (this.turn?.id === begun.id) {
         this.turn.files = mergeFiles(begun.files, this.turn.files)
@@ -1654,30 +1709,8 @@ export class ChatMirror {
     if (row?.kind !== 'tool' || !row.more) return
     const itemId = this.steps.get(id) ?? id
     const dev = this.devs.get(itemId)
-    const baseRow = dev?.row ?? id
-    const rebuilt = toolRows(baseRow, item, this.cwd)
-    if (rebuilt.length > 1) {
-      for (const next of rebuilt) {
-        const existing = this.rowAt(next.id)
-        if (existing?.kind !== 'tool') continue
-        const {
-          more: _more,
-          output: _output,
-          cut: _cut,
-          hunks: _hunks,
-          full: _full,
-          ...rest
-        } = existing
-        this.put({
-          ...rest,
-          ...(next.full === undefined ? {} : { full: next.full }),
-          ...(next.output === undefined ? {} : { output: next.output }),
-          ...(next.cut === undefined ? {} : { cut: next.cut }),
-          ...(next.hunks === undefined ? {} : { hunks: next.hunks }),
-        })
-      }
-      return
-    }
+    const rebuilt = toolRows(dev?.row ?? itemId, item, this.cwd)
+    if (rebuilt.length > 1) return this.wholePatch(itemId, rebuilt)
     const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = row
     const { output, cut, hunks, full } = rebuilt[0] ?? toolRow(id, item, this.cwd)
     this.put({
@@ -1687,6 +1720,43 @@ export class ChatMirror {
       ...(cut === undefined ? {} : { cut }),
       ...(hunks === undefined ? {} : { hunks }),
     })
+  }
+
+  /** The same for a patch of several files. The log may have named only some of them, so each row
+      is found by its file, not by its place, and the files without a row get theirs. */
+  private wholePatch(itemId: string, rebuilt: ToolRow[]): void {
+    const own = this.items.filter(
+      (one): one is ToolRow => one.kind === 'tool' && (this.steps.get(one.id) ?? one.id) === itemId,
+    )
+    const ids: string[] = []
+    for (const next of rebuilt) {
+      const was = own.find((one) => one.file?.path === next.file?.path)
+      if (was) {
+        const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = was
+        const { file, output, cut, hunks, full } = next
+        this.put({
+          ...rest,
+          ...(file === undefined ? {} : { file }),
+          ...(full === undefined ? {} : { full }),
+          ...(output === undefined ? {} : { output }),
+          ...(cut === undefined ? {} : { cut }),
+          ...(hunks === undefined ? {} : { hunks }),
+        })
+        ids.push(was.id)
+        continue
+      }
+      const id = this.at.has(next.id) ? `${next.id}:${next.file?.path ?? ''}` : next.id
+      this.put({ ...next, id, state: own[0]?.state ?? next.state })
+      this.steps.set(id, itemId)
+      const before = this.at.get(ids.at(-1) ?? '')
+      const place = before === undefined ? this.at.get(own[0]?.id ?? id)! : before + 1
+      this.items.splice(place, 0, ...this.items.splice(this.at.get(id)!, 1))
+      this.reindex()
+      this.resetOwed = true
+      ids.push(id)
+    }
+    const dev = this.devs.get(itemId)
+    if (dev) dev.rows = ids
   }
 
   /** A line of the engine's own in the chat (a message that couldn't be sent, say). */

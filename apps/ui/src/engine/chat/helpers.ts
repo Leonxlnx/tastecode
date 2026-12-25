@@ -10,6 +10,8 @@
  */
 import type { ChatEvent, ChatHelper, ChatItem } from '@yolren/contracts'
 import type { DomainEvent, Item, Subagent } from '../core/dev'
+import { describe } from './items'
+import { doingOf } from './words'
 
 export type ToolRowWithHelper = Extract<ChatItem, { kind: 'tool' }> & { helper: ChatHelper }
 
@@ -38,7 +40,7 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
     ...(agent.tokens ? { tokens: agent.tokens } : {}),
     at: item.createdAt,
     ...(!running && agent.durationMs !== undefined ? { ms: agent.durationMs } : {}),
-    ...(running && agent.lastTool ? { now: agent.lastTool } : {}),
+    ...(running && agent.lastTool ? { now: doingOf(describe(agent.lastTool, undefined, '')) } : {}),
     ...(running && agent.attention ? { needs: agent.attention } : {}),
     ...(running && agent.askingThreadId ? { asking: agent.askingThreadId } : {}),
     ...(running && agent.queued ? { queued: true as const } : {}),

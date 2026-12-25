@@ -24,7 +24,7 @@ const createProject = vi.hoisted(() =>
       name: string,
       git: boolean,
       signal?: AbortSignal,
-    ) => Promise<{ path?: string; error?: string; note?: string }>
+    ) => Promise<{ path?: string; error?: string; note?: string; noPlace?: boolean }>
   >(),
 )
 
@@ -34,7 +34,8 @@ vi.mock('./connect', () => ({
   projectsHome: vi.fn(async () => 'E:/code'),
 }))
 vi.mock('./workspace', () => ({ addFolder }))
-vi.mock('./host', () => ({ pickFolder: vi.fn() }))
+const pickFolder = vi.hoisted(() => vi.fn<() => Promise<string | null>>(async () => null))
+vi.mock('./host', () => ({ pickFolder }))
 vi.mock('./projectDialog', () => ({ closeNewProject }))
 // happy-dom has no popovers, and no workers for the busy spinner.
 vi.mock('./Tip', () => ({ Tip: () => null }))
@@ -43,6 +44,7 @@ vi.mock('./icons', async (actual) => ({
   RunningIcon: () => null,
 }))
 
+import { lastKind } from './features/projects/address'
 import { NewProject } from './NewProject'
 
 const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 150)))
@@ -52,6 +54,11 @@ describe('New project', () => {
   let root: Root
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    // happy-dom draws no animations.
+    Element.prototype.animate ??= (() => ({
+      cancel() {},
+      finished: Promise.resolve(),
+    })) as unknown as typeof Element.prototype.animate
     page = document.createElement('div')
     page.className = 'nd'
     document.body.append(page)
@@ -64,6 +71,7 @@ describe('New project', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     page.remove()
+    localStorage.clear()
   })
 
   const create = async () => {
@@ -90,7 +98,8 @@ describe('New project', () => {
     }
     const { done, go } = await create()
     expect(addFolder).toHaveBeenCalledOnce()
-    expect(done).toHaveBeenCalledOnce()
+    // The chat box behind the sheet takes the keyboard only once the sheet goes.
+    expect(done).not.toHaveBeenCalled()
     const note = page.querySelector('.yl-np__error')!
     expect(note.textContent).toBe('Git isn’t installed, so shop was made without a repository.')
     expect(note.hasAttribute('data-note')).toBe(true)
@@ -99,8 +108,37 @@ describe('New project', () => {
     expect(closeNewProject).not.toHaveBeenCalled()
     await act(async () => go.click())
     await settle()
+    expect(done).toHaveBeenCalledOnce()
     expect(closeNewProject).toHaveBeenCalledOnce()
     expect(addFolder).toHaveBeenCalledOnce()
+  })
+
+  const press = (key: string, more: KeyboardEventInit = {}) =>
+    act(async () => {
+      const on = document.activeElement ?? document.body
+      on.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
+      )
+    })
+
+  it('keeps Tab inside, and gives the keyboard back when it is closed', async () => {
+    const from = document.createElement('button')
+    page.before(from)
+    from.focus()
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
+    await settle()
+    const go = page.querySelector<HTMLButtonElement>('.yl-np__go')!
+    const glyph = page.querySelector<HTMLButtonElement>('.yl-np__glyph')!
+    go.focus()
+    await press('Tab')
+    expect(document.activeElement).toBe(glyph)
+    await press('Tab', { shiftKey: true })
+    expect(document.activeElement).toBe(go)
+    await press('Escape')
+    await settle()
+    expect(closeNewProject).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(from)
+    from.remove()
   })
 
   const typeInto = (input: HTMLInputElement, words: string) =>
@@ -122,6 +160,10 @@ describe('New project', () => {
     )
     await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
     const signal = cloneProject.mock.calls[0]![3]!
+    expect(signal.aborted).toBe(false)
+    // A stray click beside the sheet is no Cancel.
+    const beside = page.querySelector('.yl-np__scrim')!
+    await act(async () => beside.dispatchEvent(new Event('pointerdown', { bubbles: true })))
     expect(signal.aborted).toBe(false)
     await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__cancel')!.click())
     expect(signal.aborted).toBe(true)
@@ -186,10 +228,85 @@ describe('New project', () => {
     expect(addFolder).toHaveBeenCalledOnce()
   })
 
+  it('clones what a person has at hand, and says so when it is no repository', async () => {
+    cloneProject.mockResolvedValue({ error: 'Not now.' })
+    await act(async () => root.render(<NewProject start="clone" onDone={vi.fn()} />))
+    await settle()
+    const field = page.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!
+    const go = () => act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
+    await typeInto(field, 'shop')
+    await go()
+    expect(cloneProject).not.toHaveBeenCalled()
+    expect(page.querySelector('.yl-np__error')!.textContent).toMatch(/^That isn’t a repository/)
+    await typeInto(field, 'owner/shop')
+    // Its place closes, out of reach (Fold.tsx).
+    expect(page.querySelector('.yl-np__error')!.closest('[inert]')).not.toBeNull()
+    expect(page.querySelector('.yl-np__path')!.textContent).toMatch(/shop/)
+    await go()
+    expect(cloneProject.mock.calls[0]!.slice(0, 2)).toEqual([
+      'E:/code',
+      'https://github.com/owner/shop',
+    ])
+  })
+
+  it('puts the next project where the last one went', async () => {
+    made.value = { path: 'D:/work/shop' }
+    pickFolder.mockResolvedValue('D:/work')
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
+    await settle()
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__where--btn')!.click())
+    await typeInto(page.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, 'shop')
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
+    await settle()
+    expect(createProject.mock.calls[0]![0]).toBe('D:/work')
+    await act(async () => root.unmount())
+    root = createRoot(page)
+    createProject.mockClear()
+    await create()
+    expect(createProject.mock.calls[0]![0]).toBe('D:/work')
+  })
+
+  it('goes on in the usual place when the last one is gone', async () => {
+    localStorage.setItem('yolren.projects.home', 'F:/stick')
+    createProject.mockImplementation(async (parent) =>
+      parent === 'E:/code' ? { path: 'E:/code/shop' } : { error: 'No folder.', noPlace: true },
+    )
+    const { go } = await create()
+    expect(page.querySelector('.yl-np__error')!.textContent).toMatch(/stick is gone/)
+    expect(page.querySelector('.yl-np__path')!.textContent).toMatch(/code/)
+    await act(async () => go.click())
+    await settle()
+    expect(addFolder).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('yolren.projects.home')).toBe('E:/code')
+  })
+
+  const menuItem = (words: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"], [role="menuitemradio"]')].find(
+      (one) => one.textContent!.includes(words),
+    )!
+
+  it('asks for the folder as soon as an existing one is wanted, and is then one press from done', async () => {
+    pickFolder.mockClear().mockResolvedValue('D:/work/site')
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
+    await settle()
+    expect(pickFolder).not.toHaveBeenCalled()
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__kind')!.click())
+    await act(async () => menuItem('Existing folder').click())
+    await settle()
+    expect(pickFolder).toHaveBeenCalledOnce()
+    const go = page.querySelector<HTMLButtonElement>('.yl-np__go')!
+    expect(document.activeElement).toBe(go)
+    await act(async () => go.click())
+    await settle()
+    expect(addFolder).toHaveBeenCalledWith('D:/work/site', undefined, '')
+    // The next one is most likely such a folder too.
+    expect(lastKind()).toBe('folder')
+  })
+
   it('closes at once when there is nothing to say', async () => {
     made.value = { path: 'E:/code/shop' }
     await create()
-    expect(page.querySelector('.yl-np__error')!.textContent).toBe('')
+    expect(page.querySelector('.yl-np__error')).toBeNull()
     expect(closeNewProject).toHaveBeenCalledOnce()
   })
 })

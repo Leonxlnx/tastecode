@@ -289,6 +289,9 @@ export type StoredUsageEvent = {
   usage: Usage
 }
 
+/** A prompt read from a saved session: when it was written, and its words. */
+export type SavedPrompt = { at: number; text: string; files: number }
+
 export type StoredQueuedTurn = {
   id: string
   threadId: string
@@ -1036,6 +1039,13 @@ type RestoreUndoRow = {
   restored_before: SqliteInteger | null
   subagent_delivered_json: string | null
 }
+type RanCommandRow = {
+  id: string
+  command: string
+  cwd: string | null
+  status: string | null
+  exitCode: SqliteInteger | null
+}
 type SnapshotCommitRow = {
   snapshot_commit: string
   files_json: string | null
@@ -1776,7 +1786,7 @@ export class Store {
     )
     this.#wakeSnoozedThreadStatement = this.#db.prepare(
       `UPDATE threads SET lifecycle_state = 'active', lifecycle_at = NULL,
-       lifecycle_reason = NULL, wake_at = NULL, woke_at = ?, last_active_at = ?
+       lifecycle_reason = NULL, wake_at = NULL, woke_at = ?, last_active_at = ?, unread = 1
        WHERE id = ? AND closed_at IS NULL AND lifecycle_state = 'snoozed'
          AND ephemeral = 0 AND wake_at <= ? RETURNING woke_at, keep_active`,
     )
@@ -2285,6 +2295,31 @@ export class Store {
       id,
     )
     return row?.at == null ? undefined : Number(row.at)
+  }
+
+  /** The prompts read into the chat from its source, in the order they were read. */
+  importedPrompts(id: string): SavedPrompt[] {
+    return sqliteRows<{
+      at: SqliteInteger | null
+      text: string | null
+      files: SqliteInteger | null
+    }>(
+      this.#db.prepare(
+        `SELECT json_extract(e.payload, '$.item.createdAt') AS at,
+                json_extract(e.payload, '$.item.text') AS text,
+                json_array_length(e.payload, '$.item.attachments') AS files
+         FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
+         WHERE p.thread_id = ? AND p.active = 1
+           AND json_extract(e.payload, '$.item.type') = 'message'
+           AND json_extract(e.payload, '$.item.role') = 'user'
+         ORDER BY p.event_seq`,
+      ),
+      id,
+    ).map(({ at, text, files }) => ({
+      at: Number(at ?? 0),
+      text: text ?? '',
+      files: Number(files ?? 0),
+    }))
   }
 
   /** An intentional restore to an empty transcript is still a completed import. */
@@ -3524,6 +3559,7 @@ export class Store {
     return lifecycle
   }
 
+  /** Back from its shelf as if it had never gone: its last activity and unread stay. */
   activateThread(id: string, at = Date.now()): ThreadLifecycle {
     const row = sqliteRow<ActiveLifecycleRow>(this.#activateThreadStatement, at, id)
     if (!row) throw new Error('thread not found')
@@ -3535,12 +3571,14 @@ export class Store {
     return lifecycle
   }
 
+  /** Its time has come: first in the list and unread, so that the user notices. */
   wakeSnoozedThread(id: string, dueAt: number, at = Date.now()): ThreadLifecycle | undefined {
     const row = sqliteRow<ActiveLifecycleRow>(this.#wakeSnoozedThreadStatement, at, at, id, dueAt)
     if (!row) return undefined
     const lifecycle = toActiveLifecycle(row)
-    this.#updateCachedThread(id, (thread) => ({ ...thread, lifecycle, lastActiveAt: at }))
-    this.#updateSidebarThread(id, (thread) => ({ ...thread, lifecycle }))
+    const woken = { lifecycle, lastActiveAt: at, unread: true }
+    this.#updateCachedThread(id, (thread) => ({ ...thread, ...woken }))
+    this.#updateSidebarThread(id, (thread) => ({ ...thread, ...woken }))
     return lifecycle
   }
 
@@ -7112,6 +7150,22 @@ export class Store {
     this.#db.prepare('UPDATE threads SET handover_pending = 1 WHERE id = ?').run(threadId)
   }
 
+  /** Whether the user deleted the chat of this id, or the one that ran on this session. */
+  wasChatDeleted(
+    threadId: string,
+    session?: { provider: ProviderId; sessionId: string } | undefined,
+  ): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM left_provider_sessions l
+           WHERE (l.thread_id = ? OR (l.provider = ? AND l.session_id = ?))
+             AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = l.thread_id) LIMIT 1`,
+        )
+        .get(threadId, session?.provider ?? null, session?.sessionId ?? null) !== undefined
+    )
+  }
+
   /** Sessions of this provider that chats ran on before they moved elsewhere. */
   leftProviderSessions(provider: ProviderId): string[] {
     return sqliteRows<{ session_id: string }>(
@@ -7349,16 +7403,21 @@ export class Store {
 
   /**
    * What the latest stacked restore replaced; `files` when it put back only those (an older row:
-   * the folder), and `restored`, the commit it put back (an older row does not say). Only the
-   * newest restore on the stack can be undone next.
+   * the folder), `restored`, the commit it put back (an older row does not say), and the
+   * sub-agents it dismissed. Only the newest restore on the stack can be undone next.
    */
   restoreUndo(
     threadId: string,
     token: string,
-  ): { commit: string; files?: string[]; restored?: string } | undefined {
-    const row = sqliteRow<SnapshotCommitRow & { token: string }>(
+  ):
+    | { commit: string; files?: string[]; restored?: string; dismissedSubagents: string[] }
+    | undefined {
+    const row = sqliteRow<
+      SnapshotCommitRow & { token: string; subagent_delivered_json: string | null }
+    >(
       this.#db.prepare(
-        `SELECT token, snapshot_commit, files_json, restored_commit FROM restore_undos
+        `SELECT token, snapshot_commit, files_json, restored_commit, subagent_delivered_json
+         FROM restore_undos
          WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1`,
       ),
       threadId,
@@ -7370,7 +7429,46 @@ export class Store {
       commit: row.snapshot_commit,
       ...(files ? { files } : {}),
       ...(row.restored_commit ? { restored: row.restored_commit } : {}),
+      dismissedSubagents: RestoredSubagentDeliveredSchema.parse(
+        JSON.parse(row.subagent_delivered_json ?? '[]'),
+      ).map(({ itemId }) => itemId),
     }
+  }
+
+  /** Whether a chat's history holds a step, by its id. */
+  hasItem(threadId: string, itemId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM events WHERE thread_id = ? AND json_valid(payload)
+             AND json_extract(payload, '$.item.id') = ? LIMIT 1`,
+        )
+        .get(threadId, itemId) !== undefined
+    )
+  }
+
+  /** The shell commands a chat's agent ran up to `seq`, oldest first: they can have moved it. */
+  commandsUpTo(threadId: string, seq: number): RanCommandRow[] {
+    if (this.#deleting(threadId)) return []
+    return sqliteRows<RanCommandRow>(
+      this.#db.prepare(
+        `SELECT json_extract(e.payload, '$.item.id') AS id,
+           json_extract(e.payload, '$.item.command') AS command,
+           json_extract(e.payload, '$.item.cwd') AS cwd,
+           json_extract(e.payload, '$.item.status') AS status,
+           json_extract(e.payload, '$.item.exitCode') AS exitCode
+         FROM events e
+         LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+         WHERE e.thread_id = ? AND e.seq <= ? AND (p.active IS NULL OR p.active = 1)
+           AND json_valid(e.payload)
+           AND json_extract(e.payload, '$.type') = 'item.completed'
+           AND json_extract(e.payload, '$.item.type') = 'command'
+           AND json_extract(e.payload, '$.item.command') IS NOT NULL
+         ORDER BY e.seq`,
+      ),
+      threadId,
+      seq,
+    )
   }
 
   /**
@@ -7418,9 +7516,17 @@ export class Store {
       threadId,
     )
     if (!row || row.token !== token) throw new Error('restore can no longer be undone')
-    if (this.lastSeq(threadId) > Number(row.checkpoint_seq)) {
-      throw new Error('restore can only be undone before the session continues')
-    }
+    // The row of a sub-agent from before the restore moves on by itself; the chat has not.
+    const continued = this.#db
+      .prepare(
+        `SELECT 1 FROM events WHERE thread_id = ? AND seq > ?
+           AND NOT (json_valid(payload)
+             AND COALESCE(json_extract(payload, '$.type'), '') IN ('item.started', 'item.completed')
+             AND json_extract(payload, '$.item.subagent') IS NOT NULL)
+         LIMIT 1`,
+      )
+      .get(threadId, Number(row.checkpoint_seq))
+    if (continued) throw new Error('restore can only be undone before the session continues')
 
     const events = StoredEventRowsSchema.parse(JSON.parse(row.events_json))
     const checkpoints = StoredCheckpointRowsSchema.parse(JSON.parse(row.checkpoints_json))

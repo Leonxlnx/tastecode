@@ -165,6 +165,43 @@ it('switches to a shell in the new chat folder while keeping the earlier chat sh
   expect(activeShell()?.dataset['id']).toBe(firstId)
 })
 
+it('ends the shells nobody used in folders left behind, and starts one anew there', async () => {
+  const folders = ['a', 'b', 'c', 'd', 'e']
+  await list(folders.map((one) => chat(one, { cwd: `/tmp/${one}` })))
+  for (const one of folders) {
+    await renderSamePane(one)
+    // Gone on by keyboard: no key for the shell.
+    const init = { key: 'Tab', code: 'Tab', ctrlKey: true, bubbles: true }
+    await act(async () => activeShell()!.dispatchEvent(new KeyboardEvent('keydown', init)))
+  }
+  // The one in view and the last two before it.
+  expect(shells()).toEqual(['/tmp/c', '/tmp/d', '/tmp/e'])
+  await renderSamePane('a')
+  expect(activeShell()?.textContent).toBe('/tmp/a')
+  expect(shells()).toEqual(['/tmp/d', '/tmp/e', '/tmp/a'])
+})
+
+it.each([
+  { key: 'l', code: 'KeyL' },
+  { key: '{', code: 'Digit7', ctrlKey: true, altKey: true },
+])('keeps a shell $key was typed in, and one that was asked for, however far', async (typed) => {
+  const folders = ['a', 'b', 'c', 'd', 'e', 'f']
+  await list(folders.map((one) => chat(one, { cwd: `/tmp/${one}` })))
+  await renderSamePane('a')
+  await act(async () => {
+    activeShell()!.dispatchEvent(new KeyboardEvent('keydown', { ...typed, bubbles: true }))
+  })
+  const typedIn = activeShell()!.dataset['id']
+  await renderSamePane('b')
+  await act(async () =>
+    box.querySelector<HTMLButtonElement>('button[aria-label="New terminal"]')!.click(),
+  )
+  for (const one of folders.slice(2)) await renderSamePane(one)
+  expect(shells()).toEqual(['/tmp/a', '/tmp/b', '/tmp/b', '/tmp/d', '/tmp/e', '/tmp/f'])
+  await renderSamePane('a')
+  expect(activeShell()?.dataset['id']).toBe(typedIn)
+})
+
 it('cancels delayed terminal focus if the user moves focus while waiting for chat metadata', async () => {
   // Start with a chat whose summary has not arrived yet.
   await list([])

@@ -2,7 +2,7 @@
  * What Settings' agent pages say while the agents aren't known yet. They are read from
  * TasteCode's server, so when that server isn't reached they never come: the page then says
  * what the sidebar's foot says about the line to the server (ConnectionLine.tsx), with the same
- * Retry when this window's own server couldn't start, instead of looking for them for good.
+ * Try again when this window's own server couldn't start, instead of looking for them for good.
  */
 import { CONNECTING, GONE, OTHER_APP, RECONNECTING } from '../features/sidebar/ConnectionLine'
 import {
@@ -48,7 +48,7 @@ export function Looking({
         <>
           {' '}
           <button type="button" className="yl-set__btn" onClick={retryServer}>
-            Retry
+            Try again
           </button>
         </>
       )}

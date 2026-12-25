@@ -4,7 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { ProviderIdSchema, type DomainEvent, type Item, type ProviderId } from '@harness/contracts'
-import type { ChatImportReader, SavedChat, SavedProject } from './chat-import.js'
+import {
+  UNAVAILABLE_ATTACHMENT,
+  type ChatImportReader,
+  type SavedChat,
+  type SavedProject,
+} from './chat-import.js'
 import { DatabaseSync } from './sqlite.js'
 import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
 
@@ -16,8 +21,12 @@ import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
  */
 const V2_FILE = 'statev2.sqlite'
 const LEGACY_FILE = 'state.sqlite'
+/** What SQLite says of a file without the tables (1), a damaged one (11) and no database (26). */
+const UNREADABLE_DATABASE = new Set([1, 11, 26])
 /** What a tool step keeps. A preview tool saved whole screenshots as text. */
 const TOOL_TEXT_CHARACTERS = 64_000
+/** How much of that is its end, where a failed build says why. */
+const TOOL_TEXT_END_CHARACTERS = 24_000
 const ATTACHMENT_EXTENSIONS = new Map([
   ['image/png', '.png'],
   ['image/jpeg', '.jpg'],
@@ -45,8 +54,12 @@ type Turn = {
   status: 'failed' | 'interrupted' | 'completed'
   completedAt?: number
 }
-/** Where files are kept, and those a read found that still need copying there. */
-type Attachments = { saved: string; from: string; copies: Map<string, string> }
+/** Where files are kept, and those a read found that still need copying there, by their name there. */
+type Attachments = {
+  saved: string
+  from: string
+  copies: Map<string, { file: string; label: string }>
+}
 
 export function createT3CodeReader(options: {
   /** Attachments are copied here, so a chat keeps them if T3 Code is removed later. */
@@ -57,19 +70,41 @@ export function createT3CodeReader(options: {
     options.root ?? process.env['T3CODE_HOME'] ?? path.join(os.homedir(), '.t3'),
     'userdata',
   )
-  const database = () => {
-    if (existsSync(path.join(userData, V2_FILE))) return { file: V2_FILE, v2: true }
-    if (existsSync(path.join(userData, LEGACY_FILE))) return { file: LEGACY_FILE, v2: false }
-    return undefined
-  }
   const open = (file: string) =>
     new DatabaseSync(path.join(userData, file), { readOnly: true, allowExtension: false })
+  /** A newer file that is damaged, or that the chats never moved to, must not hide the older one. */
+  const holdsChats = () => {
+    try {
+      const db = open(V2_FILE)
+      try {
+        return (
+          db.prepare('SELECT 1 FROM orchestration_v2_projection_threads LIMIT 1').get() !==
+          undefined
+        )
+      } finally {
+        db.close()
+      }
+    } catch (error) {
+      // One in use or out of reach for a moment is no reason to list what is older.
+      const code = Number((error as { errcode?: unknown }).errcode)
+      if (UNREADABLE_DATABASE.has(code & 0xff)) return false
+      throw error
+    }
+  }
+  const find = () => {
+    const legacy = existsSync(path.join(userData, LEGACY_FILE))
+    if (existsSync(path.join(userData, V2_FILE)) && (!legacy || holdsChats()))
+      return { file: V2_FILE, v2: true }
+    return legacy ? { file: LEGACY_FILE, v2: false } : undefined
+  }
+  /** The file whose chats were listed: each is read from there. */
+  let listed: ReturnType<typeof find>
   return {
     id: 't3-code',
     name: 'T3 Code',
-    present: () => database() !== undefined,
+    present: () => [V2_FILE, LEGACY_FILE].some((file) => existsSync(path.join(userData, file))),
     projects() {
-      const found = database()
+      const found = find()
       if (!found) return []
       const db = open(found.file)
       try {
@@ -79,7 +114,7 @@ export function createT3CodeReader(options: {
       }
     },
     async list() {
-      const found = database()
+      const found = (listed = find())
       if (!found) return []
       const db = open(found.file)
       try {
@@ -89,7 +124,7 @@ export function createT3CodeReader(options: {
       }
     },
     async read(chat) {
-      const found = database()
+      const found = listed ?? find()
       if (!found) return []
       const files: Attachments = {
         saved: path.join(options.attachmentsDir, 't3-code'),
@@ -103,7 +138,7 @@ export function createT3CodeReader(options: {
       } finally {
         db.close()
       }
-      await copyAttachments(files)
+      withoutLost(turns, await copyAttachments(files))
       return transcriptEvents(chat, turns)
     },
   }
@@ -590,7 +625,8 @@ function v2Item(type: string, payload: Row, base: ItemBase): Item | undefined {
         ...item,
         type: 'command',
         command: text(payload['input']) ?? '',
-        ...(text(payload['output']) ? { text: text(payload['output'])! } : {}),
+        // As with tool steps: the output of a few builds made one chat hundreds of megabytes.
+        ...(text(payload['output']) ? { text: capped(text(payload['output'])!) } : {}),
         ...duration(payload),
       }
     case 'file_change':
@@ -676,7 +712,9 @@ function toolCall(
 function capped(value: string): string {
   if (value.length <= TOOL_TEXT_CHARACTERS) return value
   // A sliced V8 string keeps the full backing store alive. Copy only the preview.
-  return Buffer.from(value.slice(0, TOOL_TEXT_CHARACTERS)).toString() + '… (shortened on import)'
+  const part = (from: number, to?: number) => Buffer.from(value.slice(from, to)).toString()
+  const start = part(0, TOOL_TEXT_CHARACTERS - TOOL_TEXT_END_CHARACTERS)
+  return `${start}\n… (shortened on import)\n${part(-TOOL_TEXT_END_CHARACTERS)}`
 }
 
 function duration(payload: Row): Pick<Item, 'durationMs'> | undefined {
@@ -725,12 +763,16 @@ function attachments(source: Row, files: Attachments, missing: string[]): string
     const mimeType = text(attachment?.['mimeType'])?.split(';')[0]?.toLowerCase()
     const extension = mimeType ? ATTACHMENT_EXTENSIONS.get(mimeType) : undefined
     if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) return []
+    const label = text(attachment?.['name']) ?? id
     const unavailable = () => {
-      missing.push(`[Attachment unavailable: ${text(attachment?.['name']) ?? id}]`)
+      missing.push(unavailableLine(label))
       return []
     }
     if (!extension) return unavailable()
     const name = `${id}${extension}`
+    const kept = path.join(files.saved, name)
+    // Copied by an earlier import: that copy stays, also once T3 Code no longer has the file.
+    if (lstatSync(kept, { throwIfNoEntry: false })?.isFile()) return [kept]
     const file = path.join(files.from, name)
     try {
       const stats = lstatSync(file)
@@ -738,22 +780,47 @@ function attachments(source: Row, files: Attachments, missing: string[]): string
     } catch {
       return unavailable()
     }
-    files.copies.set(name, file)
-    return [path.join(files.saved, name)]
+    files.copies.set(name, { file, label })
+    return [kept]
   })
 }
 
-async function copyAttachments({ saved, copies }: Attachments): Promise<void> {
-  if (!copies.size) return
+function unavailableLine(label: string): string {
+  return `${UNAVAILABLE_ATTACHMENT} ${label}]`
+}
+
+/** Returns the files that could not be copied (locked, or only in the cloud), with their names. */
+async function copyAttachments({ saved, copies }: Attachments): Promise<Map<string, string>> {
+  const lost = new Map<string, string>()
+  if (!copies.size) return lost
   await mkdir(saved, { recursive: true })
-  for (const [name, file] of copies) {
+  for (const [name, { file, label }] of copies) {
+    const kept = path.join(saved, name)
     // Never overwrite a previously copied file when a second chat references it.
-    await copyFile(file, path.join(saved, name), constants.COPYFILE_EXCL).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error
-      },
-    )
+    await copyFile(file, kept, constants.COPYFILE_EXCL).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') lost.set(kept, label)
+    })
   }
+  return lost
+}
+
+/** One file that cannot be read must not keep its whole chat out. */
+function withoutLost(turns: Turn[], lost: ReadonlyMap<string, string>): void {
+  if (!lost.size) return
+  for (const turn of turns)
+    turn.items = turn.items.map((item) => {
+      const gone = item.attachments?.filter((file) => lost.has(file))
+      if (!gone?.length) return item
+      const { attachments, ...rest } = item
+      const left = attachments!.filter((file) => !lost.has(file))
+      return {
+        ...rest,
+        text: [item.text, ...gone.map((file) => unavailableLine(lost.get(file)!))]
+          .filter(Boolean)
+          .join('\n'),
+        ...(left.length ? { attachments: left } : {}),
+      }
+    })
 }
 
 function readLegacy(db: DatabaseSync, threadId: string, files: Attachments): Turn[] {

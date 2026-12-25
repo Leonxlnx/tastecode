@@ -6,12 +6,15 @@
  * which closes the runs' chats: Open is there only for a chat that still is in the chat list.
  * Stop all stops the runs that still work.
  */
+import { Flipping } from '../Flipping'
+import { Fold } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { ParallelFolder, ParallelGroup, ParallelRun } from '@yolren/contracts'
 import { useAgents } from '../agents'
 import { useCurrentChat, useSummary } from '../chat/store'
 import { runningLook } from '../chats'
 import { takeAsk, usePanelAsk } from '../features/links/open'
+import { beginRuns } from '../features/parallel/begin'
 import { useParallelEnabled } from '../features/parallel/parallel'
 import { groupBusy, keepRun, runBusy, stopGroup, useRunGroups } from '../features/parallel/store'
 import { FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
@@ -68,7 +71,7 @@ export function targetMoved(group: ParallelGroup): boolean {
 /** What the person is asked before a run is kept: where its changes go and what happens to the others. */
 export function keepQuestion(group: ParallelGroup): string {
   const others =
-    'The other runs stop and stay on their own branches. Files Git ignores in the runs are not kept.'
+    'The other runs stop, and their work stays on its own branches. Files Git ignores aren’t kept.'
   const target = group.target
   if (!target) return others
   if (targetMoved(group) && group.startTarget)
@@ -115,20 +118,25 @@ export function RunsPane({ active }: PaneProps) {
 
   return (
     <>
-      <PaneHead title="Parallel runs" detail={working ? `${working} working` : undefined} />
+      <Fold>{working > 0 && <PaneHead title="Parallel runs" detail={`${working} working`} />}</Fold>
       <div className="yl-pane__body">
         {!enabled ? (
-          <Empty title="Parallel runs are off" detail="This app's server has them turned off." />
+          <Empty title="Parallel runs are off" detail="This app’s server has them turned off." />
         ) : unread ? null : groups.length === 0 ? (
           <Empty
             title="No parallel runs here"
             detail={
               error ??
-              'Type /parallel 3 and a prompt in the chat box: three runs at once, each in its own checkout. Keep the one you like.'
+              'Type /parallel 3 before a prompt: three runs at once, each in its own copy of the project. Keep the one you like.'
             }
+            {...(error ? {} : { action: { label: 'Put it in the chat box', onClick: beginRuns } })}
           />
         ) : (
-          groups.map((group) => <GroupBlock key={group.id} group={group} />)
+          <Flipping of={groups.map((group) => group.id).join(' ')}>
+            {groups.map((group) => (
+              <GroupBlock key={group.id} group={group} />
+            ))}
+          </Flipping>
         )}
       </div>
     </>
@@ -159,7 +167,6 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
     })
   }
   const keep = (run: ParallelRun) => {
-    if (asking !== run.number) return setAsking(run.number)
     setAsking(null)
     setProblem(null)
     setPending('keep')
@@ -171,44 +178,47 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
   }
 
   return (
-    <section className="yl-runs__group" aria-label={`Runs of ${group.prompt}`}>
+    <section className="yl-runs__group" data-flip={group.id} aria-label={`Runs of ${group.prompt}`}>
       <div className="yl-runs__head">
         <span className="yl-runs__prompt" title={group.prompt}>
           {group.prompt}
         </span>
         {busy && (
-          <button className="yl-textbtn" disabled={!!pending} onClick={stop}>
+          <button className="yl-textbtn yl-arrive" disabled={!!pending} onClick={stop}>
             Stop all
           </button>
         )}
       </div>
-      {kept && (
-        <p className="yl-runs__said" role="status" title={group.keptInto?.folder}>
-          {group.keptInto
-            ? `Kept run ${kept.number}. Its changes are in ${folderWords(group.keptInto)}.`
-            : `Kept run ${kept.number}.`}
-        </p>
-      )}
-      {keeping && (
-        <p className="yl-runs__said" role="status">
-          Keeping…
-        </p>
-      )}
-      {!kept && asking !== null && (
-        <p className="yl-runs__said" role="status" title={group.target?.folder}>
-          {keepQuestion(group)}
-        </p>
-      )}
-      {group.keepNote && !kept && (
-        <p className="yl-runs__said" role="status">
-          {group.keepNote}
-        </p>
-      )}
-      {problem && !answered && (
-        <p className="yl-runs__said" role="alert" data-tone="bad">
-          {problem.why}
-        </p>
-      )}
+      <Fold>
+        {kept && (
+          <p className="yl-runs__said" role="status" title={group.keptInto?.folder}>
+            {group.keptInto
+              ? `Kept run ${kept.number}. Its changes are in ${folderWords(group.keptInto)}.`
+              : `Kept run ${kept.number}.`}
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {keeping && (
+          <p className="yl-runs__said" role="status">
+            Keeping…
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {group.keepNote && !kept && (
+          <p className="yl-runs__said" role="status">
+            {group.keepNote}
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {problem && !answered && (
+          <p className="yl-runs__said" role="alert" data-tone="bad">
+            {problem.why}
+          </p>
+        )}
+      </Fold>
       <div className="yl-tasks">
         {group.runs.map((run) => (
           <RunRow
@@ -225,6 +235,8 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
             }
             keepable={canKeep(group, run) && !pending}
             asking={asking === run.number}
+            question={{ words: keepQuestion(group), folder: group.target?.folder }}
+            onAsk={(on) => setAsking(on ? run.number : null)}
             onKeep={() => keep(run)}
           />
         ))}
@@ -249,6 +261,8 @@ function RunRow({
   onToggle,
   keepable,
   asking,
+  question,
+  onAsk,
   onKeep,
 }: {
   run: ParallelRun
@@ -256,14 +270,19 @@ function RunRow({
   open: boolean
   onToggle: () => void
   keepable: boolean
+  /** Keep was pressed: what comes of it stands under the run until it is said yes or no to. */
   asking: boolean
+  question: { words: string; folder: string | undefined }
+  onAsk: (on: boolean) => void
   onKeep: () => void
 }) {
   const name = `Run ${run.number}`
   const listed = useSummary(run.chat ?? null) !== null
   const what = useModelName(run.model) ?? run.provider
   // A kept run's changes are in the chat's folder now; its removed checkout has none to count.
-  const changes = kept ? undefined : changeWords(run)
+  // One that failed before it changed anything leaves its line to the reason.
+  const nothing = run.error && !run.result?.fileCount && !run.result?.commits
+  const changes = kept || nothing ? undefined : changeWords(run)
   const status = kept ? 'done' : run.state === 'done' ? 'done' : run.state
   const files = run.result?.files ?? []
   // Once its checkout is gone, its work lives on its branch: say which, so it can be found.
@@ -292,14 +311,19 @@ function RunRow({
               <span className="yl-prun__what"> · {what}</span>
             </span>
             <span className="yl-task__meta">
-              <span className="yl-task__from" title={run.error}>
+              <span
+                key={status}
+                className="yl-task__from yl-arrive"
+                title={run.error}
+                data-long={!!run.error}
+              >
                 {kept ? 'Kept' : STATE_WORDS[run.state]}
                 {run.error ? ` · ${run.error}` : ''}
               </span>
-              {changes && <span className="yl-task__when">{changes}</span>}
+              {changes && <span className="yl-task__when yl-arrive">{changes}</span>}
               {where && (
                 <span
-                  className="yl-task__when yl-prun__where"
+                  className="yl-task__when yl-prun__where yl-arrive"
                   title={where}
                   data-tone={run.cleanupError ? 'bad' : undefined}
                 >
@@ -312,25 +336,54 @@ function RunRow({
         <span className="yl-prun__acts">
           {listed && (
             <button
-              className="yl-textbtn"
+              className="yl-textbtn yl-arrive"
               aria-label={`Open ${name}`}
               onClick={() => askTab({ page: `chat:${run.chat}` })}
             >
               Open
             </button>
           )}
-          {keepable && (
+          {keepable && !asking && (
             <button
-              className="yl-textbtn"
-              data-asking={asking || undefined}
-              aria-label={asking ? `Keep ${name} and remove the others` : `Keep ${name}`}
-              onClick={onKeep}
+              className="yl-textbtn yl-arrive"
+              aria-label={`Keep ${name}`}
+              onClick={() => onAsk(true)}
             >
-              {asking ? 'Keep this one?' : 'Keep'}
+              Keep
             </button>
           )}
         </span>
       </div>
+      <Fold>
+        {keepable && asking && (
+          <div
+            className="yl-prun__ask"
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return
+              // The question goes, not the chat's turn (ChatView stops a turn on Escape).
+              e.preventDefault()
+              e.stopPropagation()
+              onAsk(false)
+            }}
+          >
+            <p className="yl-prun__question" role="status" title={question.folder}>
+              {question.words}
+            </p>
+            <span className="yl-side__gap" />
+            <button className="yl-set__btn" autoFocus onClick={() => onAsk(false)}>
+              Cancel
+            </button>
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              aria-label={`Keep ${name} and stop the others`}
+              onClick={onKeep}
+            >
+              Keep {name.toLowerCase()}
+            </button>
+          </div>
+        )}
+      </Fold>
       <div className="yl-acc" data-open={(open && files.length > 0) || undefined}>
         <div className="yl-acc__inner">
           <div className="yl-task__out">

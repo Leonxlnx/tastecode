@@ -20,10 +20,10 @@ const PASTED_COMPACT_MAX = 16_000
 
 /** Notice shown when a message did not reach the server before the window closed. */
 export const NOT_SENT_BEFORE_CLOSE =
-  "That message wasn't sent before the app closed. Send it again when you're ready."
+  'That message wasn’t sent before the app closed. Send it again when you’re ready.'
 /** Notice shown when a message waiting to move agents did not go out before the window closed. */
 export const NOT_SENT_BEFORE_CLOSE_MOVE =
-  "That message wasn't sent before the app closed (it was waiting to switch agents). Send it again when you're ready."
+  'That message wasn’t sent before the app closed (it was waiting to switch agents). Send it again when you’re ready.'
 
 /** Start options for a new chat that has not been created on the server yet. */
 export type OutboxStart = SavedStart
@@ -275,7 +275,7 @@ export type OutboxRecoveryPlan = {
   unstarted: Array<{ chat: string; start: OutboxStart; entries: OutboxEntry[] }>
   /** Existing threads present on the server: reconcile against history + queue before recovery. */
   reconcile: Array<{ chat: string; thread: string; entries: OutboxEntry[] }>
-  /** Entries whose target thread was deleted on the server (or invalid): forget without routing. */
+  /** Entries whose chat the server does not list: deleted, hidden with its project, or invalid. */
   orphans: OutboxEntry[]
 }
 
@@ -533,7 +533,16 @@ export function createPendingQueue<M = unknown>() {
         .map((one) => one.id)
     },
 
+    /** Counts every unsent item as waiting from now. Gives those that did not before. */
+    queueAll(chat: string): string[] {
+      const fresh = listOf(chat).filter((one) => unsent(one) && !one.queued)
+      for (const one of fresh) one.queued = true
+      return ids(fresh)
+    },
+
     allIds: (chat: string) => ids(listOf(chat)),
+    /** What waits here still, in order; also the one whose turn it is. */
+    waiting: (chat: string) => listOf(chat).filter(unsent),
     hasMove: (chat: string) => listOf(chat).some((one) => unsent(one) && Boolean(one.move)),
   }
 }

@@ -576,9 +576,17 @@ function show(chat: string) {
     send({ type: 'chat.shown', chat, shown: false })
   }
 }
-export function useChat(id: string | null) {
-  useEffect(() => (id ? show(id) : undefined), [id])
-  return useSyncExternalStore(subscribeTo(id), () => (id ? (state.open[id] ?? BLANK) : BLANK))
+/** A chat's rows as this window holds them now. */
+export const chatData = (id: string | null): ChatData => (id ? (state.open[id] ?? BLANK) : BLANK)
+/** `read`: what of the chat the view takes, the same object until it is to be drawn again
+    (heldChat.ts); by default all of it. `shown`: whether the view counts as showing it. */
+export function useChat(
+  id: string | null,
+  read: () => ChatData = () => chatData(id),
+  shown = true,
+) {
+  useEffect(() => (id && shown ? show(id) : undefined), [id, shown])
+  return useSyncExternalStore(subscribeTo(id), read)
 }
 /*
  * Narrow reads of an open chat for components outside the chat view. `useChat` hands back a
@@ -829,9 +837,22 @@ export function lastSaid(chat: string | null) {
   const items = state.open[chat]?.items ?? []
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!
-    if (item.kind === 'user') return item.parts.every((part) => 'text' in part) ? wordsOf(item) : ''
+    if (item.kind === 'user' && item.parts.every((part) => 'text' in part)) return wordsOf(item)
   }
   return ''
+}
+
+/** What you wrote in a chat, the newest first: its messages of words alone, one said twice in a
+    row once. */
+export function allSaid(chat: string | null): string[] {
+  if (!chat) return lastSent ? [lastSent] : []
+  const said: string[] = []
+  for (const item of (state.open[chat]?.items ?? []).toReversed()) {
+    if (item.kind !== 'user' || !item.parts.every((part) => 'text' in part)) continue
+    const words = wordsOf(item)
+    if (words && words !== said.at(-1)) said.push(words)
+  }
+  return said
 }
 
 const drafts = new Map<string, string>()

@@ -56,6 +56,7 @@ import { among, chatFiles } from '../features/review/seen'
 import { LETTER, Skeleton, WORD } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
 import {
+  inEditor,
   openFile,
   opensInBrowser,
   opensWithApp,
@@ -89,13 +90,15 @@ import {
 import { useAskToClose } from './leave'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
+import { openInEditor, useEditors } from '../features/editors/editors'
+import { EditorIcon } from '../features/editors/EditorIcon'
 import { copyText } from '../clipboard'
 import { useImageMenu } from '../ImageMenu'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
 const FIRST_ENTRIES = 400
-const PUSH_MS = 420
+const PUSH_MS = 300
 const OPEN_ON_HOVER_MS = 650
 const NOTICE_MS = 3200
 
@@ -104,7 +107,7 @@ const NOTICE_MS = 3200
 export const copyPath = (path: string, say: (text: string) => void): Promise<void> =>
   copyText(path).then(
     () => say('Path copied.'),
-    () => say("Couldn't copy the path."),
+    () => say('Couldn’t copy the path.'),
   )
 const DRAG_TYPE = 'application/x-yolren-path'
 const FRESH_MS = 1400
@@ -186,9 +189,21 @@ const inside = isInside
 const UNREAD = {
   gone: 'It may have moved.',
   locked: 'Another program has it open.',
-  denied: "You don't have permission to open it.",
+  denied: 'You don’t have permission to open it.',
   failed: 'The disk gave an error.',
 } as const
+
+/** Why a file wasn't written, from the system's code at the start of what it said. */
+const UNSAVED: [RegExp, string][] = [
+  [/^ENOSPC|^EDQUOT/, 'the disk is full'],
+  [/^EBUSY/, 'another program has it open'],
+  [/^E(?:ACCES|PERM|ROFS)/, 'you can’t change this file'],
+  [/^ENOENT/, 'its folder is gone'],
+]
+const unsavedWords = (error: string | undefined) => {
+  const why = UNSAVED.find(([code]) => code.test(error ?? ''))?.[1]
+  return why ? `Couldn’t save: ${why}` : 'Couldn’t save'
+}
 
 /** How often an open file is looked at while it is in view. */
 const CHECK_MS = 2000
@@ -238,6 +253,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const [onlyChanged, setOnlyChanged] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing | null>(null)
+  const [editor] = useEditors(active)
   const [menu, setMenu] = useState<{
     path: string
     dir: boolean
@@ -591,7 +607,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const create = async (dir: string, name: string, folderNew: boolean) => {
     const path = join(dir, name)
     const done = await createEntry(path, folderNew, root ?? '')
-    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't make it."
+    if (!done.ok) return nameProblem(name, done.error) ?? 'Couldn’t make it.'
     const top = join(dir, splitPath(name)[0]!)
     await settle(
       [dir],
@@ -602,13 +618,22 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
       },
       { key: top, from: fieldRow(), field: true },
     )
+    // Another chat's folder is up by now (a click on it takes the field's focus, which makes
+    // the file): opened there, it would be edited in the wrong chat.
+    if (shownRoot.current !== root) return null
     const parts = splitPath(name).slice(0, -1)
     let at = dir
     for (const part of parts) {
       at = join(at, part)
       await openDir(at)
     }
-    if (!folderNew) window.setTimeout(() => void show(path), reducedMotion() ? 0 : LANDED_MS)
+    if (!folderNew)
+      window.setTimeout(
+        () => {
+          if (shownRoot.current === root) void show(path)
+        },
+        reducedMotion() ? 0 : LANDED_MS,
+      )
     return null
   }
 
@@ -616,7 +641,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     if (hasSep(name)) return 'A name can’t have a / in it.'
     const to = join(parentOf(path), name)
     const done = await renameEntry(path, to, root ?? '')
-    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't rename it."
+    if (!done.ok) return nameProblem(name, done.error) ?? 'Couldn’t rename it.'
     await settle(
       [parentOf(path)],
       () => {
@@ -638,8 +663,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     if (!done.ok) {
       say(
         done.error === 'exists'
-          ? `There's already a “${baseOf(from)}” in ${into === root ? 'the top folder' : baseOf(into)}.`
-          : "Couldn't move it.",
+          ? `There’s already a “${baseOf(from)}” in ${into === root ? 'the top folder' : baseOf(into)}.`
+          : 'Couldn’t move it.',
       )
       return
     }
@@ -663,7 +688,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     for (let n = 1; !name || taken.has(name); n++)
       name = `${base.slice(0, dot)} copy${n > 1 ? ` ${n}` : ''}${base.slice(dot)}`
     const done = await copyEntry(path, join(at, name), root ?? '')
-    if (!done.ok) return say("Couldn't duplicate it.")
+    if (!done.ok) return say('Couldn’t duplicate it.')
     await settle([at], () => {
       setSelected(join(at, name))
       setFresh(join(at, name))
@@ -671,7 +696,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   }
 
   const trash = async (path: string) => {
-    if (!(await trashEntry(path))) return say(`Couldn't move it to the ${TRASH}.`)
+    if (!(await trashEntry(path))) return say(`Couldn’t move it to the ${TRASH}.`)
     if (file && inside(file.path, path)) {
       viewer.current?.drop()
       back()
@@ -681,6 +706,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
       setOpenDirs((all) => all.filter((one) => !inside(one, path)))
       setSelected(null)
     })
+    say(`“${baseOf(path)}” is in the ${TRASH}.`)
   }
 
   const isDirPath = (path: string) =>
@@ -690,6 +716,12 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     const top = path === root
     const all: (Choice | false)[] = [
       !dir && { id: 'open', label: 'Open', icon: <FileIcon />, end: TARGET_KEYS.files },
+      editor !== undefined &&
+        (top || inEditor({ path, dir })) && {
+          id: 'editor',
+          label: `Open in ${editor.name}`,
+          icon: <EditorIcon />,
+        },
       opensInBrowser({ path, dir }) && {
         id: 'browser',
         label: 'Open in Browser',
@@ -730,6 +762,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     else if (id === 'copy-path') void copyPath(path, say)
     else if (id === 'copy-relative') void copyPath(path.slice(root.length + 1), say)
     else if (id === 'reveal') revealEntry(path)
+    else if (id === 'editor') void openInEditor({ root, ...(path === root ? {} : { file: path }) })
     else if (id === 'browser' || id === 'system') openOther(path, dir, id)
   }
 
@@ -744,7 +777,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     void openFile(named, target).then((opened) => {
       // The desktop opens only what people open to look at; the rest it shows in its folder.
       if (opened === 'shown') say('Shown in its folder: this kind of file does not open from here.')
-      else if (opened) say("Couldn't open it.")
+      else if (opened) say('Couldn’t open it.')
     })
   }
 
@@ -874,7 +907,19 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const level = (dir: string, depth: number) => {
     const listing = tree[dir]
     if (!listing) return null
-    if (listing.error) return <p className="yl-tree__note">Can't read this folder.</p>
+    if (listing.error && dir === root)
+      return (
+        <Empty
+          title="Can’t read this folder"
+          detail="It may have moved, or you may not have access to it."
+          action={{
+            label: 'Try again',
+            icon: <RefreshIcon />,
+            onClick: () => setSpins((n) => n + 1),
+          }}
+        />
+      )
+    if (listing.error) return <p className="yl-tree__note">Can’t read this folder.</p>
     const field = newField(dir, depth)
     if (!listing.entries.length) {
       if (field) return field
@@ -1018,7 +1063,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   return (
     <>
       <PaneHead title="Files" detail={root ? <FittedPath path={folder.display} /> : undefined}>
-        {root && (
+        {/* With the tree up its filter finds files by name; the keys work in both. */}
+        <ToolFold shown={!!root && viewing}>
           <Tool
             label="Go to file"
             keys={`${MOD}P`}
@@ -1028,7 +1074,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           >
             <SearchIcon />
           </Tool>
-        )}
+        </ToolFold>
         <ToolFold shown={!!root && !viewing}>
           <Tool label="New file" onClick={() => void startNew(false)}>
             <FilePlusIcon />
@@ -1163,7 +1209,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         anchor={menuAnchor}
         point={menu?.point ?? null}
         label={menu ? baseOf(menu.path) : 'File'}
-        width={WINDOWS ? 264 : 232}
+        width={WINDOWS ? 300 : 260}
         choices={menu ? menuChoices(menu.path, menu.dir) : []}
         value=""
         actions={trashAction}
@@ -1336,6 +1382,7 @@ function Viewer({
   const [state, setState] = useState<
     'saving' | 'leaving' | 'changed' | 'letters' | 'failed' | null
   >(null)
+  const [why, setWhy] = useState('')
   const mtime = useRef<number | undefined>(undefined)
   /** What the file is written in, where that isn't UTF-8: a save keeps to it. */
   const [encoding, setEncoding] = useState<FileView['encoding']>()
@@ -1456,7 +1503,11 @@ function Viewer({
       setState(null)
       return true
     }
-    setState(done.error === 'changed' || done.error === 'letters' ? done.error : 'failed')
+    if (done.error === 'changed' || done.error === 'letters') setState(done.error)
+    else {
+      setWhy(unsavedWords(done.error))
+      setState('failed')
+    }
     return false
   }
 
@@ -1497,6 +1548,25 @@ function Viewer({
 
   /** This file another way (features/links/open.ts); the desktop decides what may open. */
   const openElsewhere = (target: OpenTarget) => void openFile({ root, path: relative }, target)
+
+  /** Where a file without text can be looked at: here in the Browser (a PDF), in its own app, or
+      at least in its folder. */
+  const elsewhere = () => {
+    const file = { path: relative }
+    if (opensInBrowser(file))
+      return {
+        label: 'Open in Browser',
+        icon: <BrowserIcon />,
+        onClick: () => openElsewhere('browser'),
+      }
+    if (opensWithApp(file))
+      return {
+        label: 'Open with default app',
+        icon: <ExternalIcon />,
+        onClick: () => openElsewhere('system'),
+      }
+    return { label: REVEAL, icon: <FolderOpenIcon />, onClick: () => openElsewhere('reveal') }
+  }
 
   const head = useRef<HTMLDivElement>(null)
   const leave = (next: () => void = onBack) => {
@@ -1569,7 +1639,9 @@ function Viewer({
                   </span>
                 </span>
               ))}
-          <span className="yl-view__name">{relative.slice(at + 1)}</span>
+          <span className="yl-view__name" title={relative}>
+            {relative.slice(at + 1)}
+          </span>
         </span>
         <span
           className="yl-view__dot"
@@ -1612,7 +1684,7 @@ function Viewer({
           </span>
         ) : state === 'letters' ? (
           <span className="yl-view__question" role="alert">
-            Some letters don't fit
+            Some letters don’t fit
             <button className="yl-view__action" data-ink onClick={() => void save(false, true)}>
               Save as UTF-8
             </button>
@@ -1620,13 +1692,21 @@ function Viewer({
         ) : (
           <>
             {state === 'failed' ? (
-              <span className="yl-view__size yl-view__failed">Couldn't save</span>
+              <span className="yl-view__size yl-view__failed" role="alert" title={why}>
+                {why}
+              </span>
             ) : (
               view &&
               view.kind !== 'missing' && (
-                <span className="yl-view__size" data-hidden={dirty || undefined}>
+                <span
+                  className="yl-view__size"
+                  data-text={text || undefined}
+                  data-hidden={dirty || undefined}
+                >
                   {size && `${size.w} × ${size.h} · `}
-                  {text ? `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ` : ''}
+                  {text
+                    ? `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'} · `
+                    : ''}
                   {bytes(view.size)}
                 </span>
               )
@@ -1716,18 +1796,12 @@ function Viewer({
           </div>
         ) : (
           <Empty
-            title={view.kind === 'binary' ? 'A binary file' : "Can't read this file"}
-            detail={
-              view.kind === 'binary' ? 'There are no lines to show.' : UNREAD[view.why ?? 'gone']
+            title={
+              view.kind === 'binary' ? 'This file can’t be shown here' : 'Can’t read this file'
             }
+            detail={view.kind === 'binary' ? undefined : UNREAD[view.why ?? 'gone']}
             {...(view.kind === 'binary'
-              ? {
-                  action: {
-                    label: REVEAL,
-                    icon: <FolderOpenIcon />,
-                    onClick: () => openElsewhere('reveal'),
-                  },
-                }
+              ? { action: elsewhere() }
               : view.why
                 ? { action: { label: 'Try again', icon: <RefreshIcon />, onClick: onRetry } }
                 : {})}

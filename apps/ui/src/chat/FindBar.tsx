@@ -587,7 +587,8 @@ export function FindBar({
         now.getBoundingClientRect().top - own.getBoundingClientRect().top - own.clientHeight / 2
     const r = now.getBoundingClientRect()
     const view = scroll.getBoundingClientRect()
-    if (r.top >= view.top + 24 && r.bottom <= view.bottom - 24) return
+    // Not under the fades at the chat's edges (chat.css).
+    if (r.top >= view.top + 56 && r.bottom <= view.bottom - 28) return
     onReveal([])
     // An answer that streams in is followed at the end: a slow start from there is taken back.
     const smooth = behavior === 'smooth' && !live
@@ -688,7 +689,7 @@ export function FindBar({
           <span
             className="yl-find__count"
             aria-live="polite"
-            data-none={(q && !ranges.length) || undefined}
+            data-none={(q && whole && !ranges.length) || undefined}
           >
             {q &&
               (ranges.length ? (
@@ -697,7 +698,8 @@ export function FindBar({
                   <span className="yl-find__of">/{ranges.length}</span>
                 </>
               ) : (
-                'None'
+                // Not while the rest of a long chat is still being drawn.
+                whole && 'None'
               ))}
           </span>
           <button

@@ -42,7 +42,7 @@ const told = (path: string, seen = server.seen): SeenFile => {
 }
 
 vi.mock('../host', () => ({
-  host: { engine: true, available: true },
+  host: { engine: true, available: true, on: () => () => {}, send: () => {} },
   readChanges: async (): Promise<Changes> => ({
     repo: true,
     root: ROOT,
@@ -102,6 +102,7 @@ vi.mock('../workspace', () => ({
   useWorkspace: () => ({}),
   projectOf: () => ({ id: '', name: '', path: '', opened: false }),
   openFolder: async () => {},
+  placeName: (path: string) => path,
 }))
 vi.mock('../flip', () => ({ snapshot: () => null, play: () => {} }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
@@ -135,7 +136,11 @@ const scope = async (name: string) => {
   )
   await settle()
 }
-const scopes = () => $$('[role="radio"]').map((one) => one.textContent)
+/** Those that can be chosen, not ones on their way out. */
+const scopes = () =>
+  $$('[role="radio"]')
+    .filter((one) => !one.closest('[inert]'))
+    .map((one) => one.textContent)
 /** Opens or closes a file's row; `after`: how long it stood. */
 const row = async (name: string, after = 0) => {
   clock += after
@@ -251,7 +256,7 @@ describe('New', () => {
     expect(place.textContent).toContain('Marked 3 files as seen')
     expect(place.textContent).toContain('Nothing new')
     expect(Object.keys(server.seen)).toHaveLength(3)
-    await press('Take back')
+    await press('Undo')
     expect(server.seen).toEqual({})
     expect(listed()).toHaveLength(3)
   })
@@ -261,7 +266,7 @@ describe('New', () => {
     await draw()
     await press('Mark all seen')
     expect(server.seen).toMatchObject({ 'a.ts': 'a1', 'b.ts': 'b1' })
-    await press('Take back')
+    await press('Undo')
     expect(server.seen).toEqual({ 'a.ts': 'a0' })
     await row('a.ts')
     expect(lines()).toEqual(['Line 1', 'seen', 'since'])
@@ -272,7 +277,7 @@ describe('New', () => {
     await draw()
     server.held = []
     await press('Mark all seen')
-    await press('Take back')
+    await press('Undo')
     expect(listed()).toHaveLength(3)
     const held = server.held
     server.held = null
@@ -340,14 +345,7 @@ describe('New', () => {
     expect(lines()).toEqual(['Line 1', 'seen', 'since'])
     expect(offered()).toEqual(['Mark seen', 'Show all'])
     await press('Show all')
-    expect(offered()).toEqual([
-      'Mark seen',
-      'Keep file',
-      'Undo file',
-      'Only what’s new',
-      'Keep',
-      'Undo',
-    ])
+    expect(offered()).toEqual(['Mark seen', 'Keep file', 'Undo file', 'Only what’s new'])
   })
 
   it('hands the keyboard on to the next file as one that was read leaves', async () => {
@@ -393,8 +391,8 @@ describe('New', () => {
     await draw()
     $$('[aria-label="Mark all seen"]')[0]!.focus()
     await press('Mark all seen')
-    expect(focused()).toBe('Take back')
-    await press('Take back')
+    expect(focused()).toBe('Undo')
+    await press('Undo')
     expect(focused()).toBe('New3')
   })
 })

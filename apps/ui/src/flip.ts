@@ -1,6 +1,9 @@
 import { reducedMotion } from './pages/motion'
 
-export type Snapshot = Map<string, { box: DOMRect; copy?: HTMLElement }>
+/** Where a row was, for a list that comes in anew: it fades in instead of gliding from there. */
+export const beforeKey = (key: string) => `before ${key}`
+
+export type Snapshot = Map<string, { box: DOMRect; copy?: HTMLElement; item?: HTMLElement }>
 
 const EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 const SHIFT: KeyframeAnimationOptions = { duration: 340, easing: EASE, id: 'flip' }
@@ -21,21 +24,25 @@ function shown(item: HTMLElement) {
 export function stillCopy(item: HTMLElement) {
   const copy = item.cloneNode(true) as HTMLElement
   for (const el of [copy, ...copy.querySelectorAll<HTMLElement>('[id], [data-flip]')]) {
-    el.removeAttribute('id')
+    // An icon finds its own mask by its id.
+    if (!el.closest('svg')) el.removeAttribute('id')
     el.removeAttribute('data-flip')
   }
   copy.removeAttribute('data-dragged')
-  copy.style.animation = 'none'
+  // Nothing in it comes in a second time (desktop.css).
+  copy.classList.add('yl-still')
   copy.setAttribute('aria-hidden', 'true')
   copy.inert = true
   return copy
 }
 
+/** Where the rows are. The still pictures come later (`play`), of the rows that left and only of
+    those: opening a chat took one of every row in the list, for nothing. */
 export function snapshot(root: HTMLElement, extra: Snapshot = new Map()): Snapshot {
   const from: Snapshot = new Map()
   for (const item of root.querySelectorAll<HTMLElement>('[data-flip]')) {
     if (!shown(item)) continue
-    from.set(item.dataset['flip']!, { box: item.getBoundingClientRect(), copy: stillCopy(item) })
+    from.set(item.dataset['flip']!, { box: item.getBoundingClientRect(), item })
   }
   for (const [key, place] of extra) from.set(key, place)
   return from
@@ -54,6 +61,17 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
     const key = item.dataset['flip']!
     const was = from.get(key)
     if (!was) {
+      const before = from.get(beforeKey(key))
+      const now = boxes[i]!
+      // It stood here before the list came in: it stays.
+      if (
+        before &&
+        Math.abs(before.box.left - now.left) < 0.5 &&
+        Math.abs(before.box.top - now.top) < 0.5
+      ) {
+        used.add(beforeKey(key))
+        continue
+      }
       item.animate(
         [
           { opacity: 0, translate: '0 -3px' },
@@ -62,7 +80,8 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
         {
           duration: 200,
           easing: 'ease-out',
-          delay: ARRIVE_AT + Math.min(arrived++, ARRIVE_MAX) * ARRIVE_STEP,
+          // One that stood elsewhere is seen going there: no gap before it is back.
+          delay: before ? 0 : ARRIVE_AT + Math.min(arrived++, ARRIVE_MAX) * ARRIVE_STEP,
           fill: 'backwards',
         },
       )
@@ -79,8 +98,11 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
       .animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], SHIFT)
       .finished.then(reset, reset)
   }
-  for (const [key, { box, copy }] of from) {
-    if (used.has(key) || !copy) continue
+  for (const [key, { box, item, copy: made }] of from) {
+    if (used.has(key)) continue
+    // React lets go of a row whole, so it still looks as it did when it was listed.
+    const copy = made ?? (item && stillCopy(item))
+    if (!copy) continue
     Object.assign(copy.style, {
       position: 'absolute',
       left: `${box.left - origin.left}px`,

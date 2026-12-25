@@ -15,7 +15,7 @@ import {
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
 import { COMMAND_HOLDS_MS } from '../shell/background'
-import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
+import { AWAY_MS, createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -934,6 +934,60 @@ describe('chat.open', () => {
     expect(asked('thread.history')).toHaveLength(3)
   })
 
+  it('tells streamed text once a second while nothing shows the chat, and all of it at once when something does', async () => {
+    const { service, transport, of } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+    })
+    let seq = 1
+    const stream = async (pieces: number) => {
+      for (let n = 0; n < pieces; n += 1) {
+        seq += 1
+        transport.emit('thread.event', {
+          threadId: 'th-1',
+          seq,
+          event: { type: 'item.delta', turnId: 't1', itemId: 'm1', textDelta: ` ${seq}` },
+        })
+        await wait(FLUSH_MS)
+      }
+    }
+    const said = () =>
+      of('chat.events')
+        .flatMap((message) => message.events)
+        .flatMap((event) => ('add' in event ? [event.text] : []))
+        .join('')
+    const all = () => Array.from({ length: seq - 1 }, (_, n) => ` ${n + 2}`).join('')
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    await stream(10)
+    expect(said()).toBe(all())
+    const shown = of('chat.events').length
+    expect(shown).toBeGreaterThanOrEqual(10)
+
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    await stream(Math.floor(AWAY_MS / FLUSH_MS))
+    expect(of('chat.events').length - shown).toBeLessThanOrEqual(2)
+    // Looked at again: nothing of it is waited for.
+    await stream(3)
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    expect(said()).toBe(all())
+    // What is no streamed text is told at once, shown or not.
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    await stream(1)
+    const before = of('chat.events').length
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: ++seq,
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.events').length).toBe(before + 1)
+  })
+
   it('leaves a chat unread that is read again while nothing shows it', async () => {
     const { service, transport, asked } = engine()
     await wait()
@@ -1513,7 +1567,7 @@ describe('chat.send', () => {
     expect(last?.items).toEqual([
       expect.objectContaining({
         kind: 'notice',
-        text: "That message wasn't sent: This chat is moving to another provider.",
+        text: 'That message wasn’t sent: This chat is moving to another provider.',
       }),
     ])
     // Everything that was written, attachments and all, in order.
@@ -1522,7 +1576,7 @@ describe('chat.send', () => {
         type: 'chat.draft',
         chat: 'th-1',
         parts,
-        why: "That message wasn't sent: This chat is moving to another provider.",
+        why: 'That message wasn’t sent: This chat is moving to another provider.',
       },
     ])
   })
@@ -2013,7 +2067,7 @@ describe('a chat being started', () => {
         type: 'chat.draft',
         chat: 'ui-1',
         parts: [{ text: 'go' }],
-        why: "That message wasn't sent: Codex is not installed.",
+        why: 'That message wasn’t sent: Codex is not installed.',
       },
     ])
     expect(
@@ -2026,7 +2080,7 @@ describe('a chat being started', () => {
   })
 
   it('keeps a chat whose start failed past a restart, and starts it when it is sent again', async () => {
-    const said = "That message wasn't sent: Codex is not installed."
+    const said = 'That message wasn’t sent: Codex is not installed.'
     const first = engine({
       'projects.createChatFolder': folder,
       'projects.remove': () => ({}),
@@ -2073,6 +2127,7 @@ describe('a chat being started', () => {
     expect(history?.missing).toBeUndefined()
     expect(JSON.stringify(history?.items)).toContain(said)
     // Retry: sent again from its own box, it starts and the message goes.
+    const retried = Date.now()
     again.service.handle({
       type: 'chat.send',
       chat: 'ui-1',
@@ -2083,6 +2138,12 @@ describe('a chat being started', () => {
     await wait(FLUSH_MS)
     expect(again.asked('thread.start')).toHaveLength(1)
     expect(again.asked('thread.sendTurn').at(-1)).toMatchObject({ threadId: 'th-new' })
+    // It works from now, not from the start that failed, and no longer says it was not sent.
+    expect(infoOf(again.out, 'ui-1').since).toBeGreaterThanOrEqual(retried)
+    again.service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait(FLUSH_MS)
+    expect(JSON.stringify(again.of('chat.history').at(-1)?.items)).toContain('go')
+    expect(JSON.stringify(again.of('chat.history').at(-1)?.items)).not.toContain(said)
     // Started: it is no longer kept as a failed start.
     expect(JSON.parse(first.kept.all.get('tastecode.ui.failedStarts') ?? '[]')).toEqual([])
     const third = engine({}, first.kept)
@@ -3471,7 +3532,7 @@ describe('a message on its way when the connection goes', () => {
       expect.objectContaining({
         chat: 'th-1',
         parts,
-        why: "That message may not have been sent: the connection was lost. Send it again if it isn't here.",
+        why: 'That message may not have been sent: the connection was lost. Send it again if it isn’t here.',
       }),
     ])
     expect(users(of('chat.history').at(-1)?.items)).toEqual([])
@@ -3541,7 +3602,7 @@ describe('a message on its way when the connection goes', () => {
       expect.objectContaining({
         chat: 'th-1',
         parts,
-        why: expect.stringContaining("That message wasn't sent: "),
+        why: expect.stringContaining('That message wasn’t sent: '),
       }),
     ])
   })
@@ -3556,7 +3617,7 @@ describe('a message on its way when the connection goes', () => {
     await wait(FLUSH_MS)
     expect(asked('attachments.saveImage')).toEqual([])
     expect(of('chat.draft')[0]!.why).toBe(
-      "That message wasn't sent: the picture “shot.png” is larger than 25 MB",
+      'That message wasn’t sent: the picture “shot.png” is larger than 25 MB',
     )
     expect(of('chat.draft')[0]!.parts).toEqual(big)
   })

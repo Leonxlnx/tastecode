@@ -326,8 +326,8 @@ describe('a mermaid block in a reply', () => {
       device.prefersReducedMotion = before
       sheet.remove()
     }
-    // What reduced motion gives everything else: a shape measured then is not yet in its place.
-    expect(elsewhere).toBe('0.01ms')
+    // What reduced motion gives everything else.
+    expect(elsewhere).toBe('0s')
     expect(onDesk).toBe('none')
     expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
     expect(document.querySelector('.f-mermaid-desk')).toBeNull()

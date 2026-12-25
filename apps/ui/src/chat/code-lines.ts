@@ -7,15 +7,16 @@
  * line as it was: the same pieces, the same objects, so React leaves their DOM alone. A line
  * once shown in colour never changes colour again, except within the last `RECOLOUR_TAIL`
  * lines (a grammar can only tell late what those were: the end of a string, a comment). The
- * unfinished last line stays plain until its newline arrives, or the block closes.
+ * unfinished last line is coloured as far as it was read; what came in since is plain after it.
+ * The words show a moment after they arrive (reveal-clock.ts), so they show in their colours.
  */
 import type { Painted, Piece } from './highlight'
 
 /** One line's pieces, without its newline. */
 export type Line = readonly Piece[]
 
-/** The colours a block shows: its complete lines from the first on, and the text they cover
-    (those lines, each with its newline; the whole text once the block has closed). */
+/** The colours a block shows: its lines from the first on, the last of them as far as it had
+    come in, and the text they cover. */
 export type Coloured = { lang: string; text: string; lines: readonly Line[] }
 
 /** How many of the last coloured lines a new painting may still colour differently. */
@@ -62,7 +63,6 @@ function lineAt(text: string, at: number): number {
 /** The colours after a painting: new ones for the lines it may change, the old ones kept. */
 export function mergePaint(prev: Coloured | null, painted: Painted): Coloured | null {
   const all = painted.text.split('\n')
-  const complete = painted.whole ? all.length : all.length - 1
   const first = painted.from ? lineAt(painted.text, painted.from) : 0
   const fresh = splitLines(painted.pieces)
   const kept =
@@ -70,9 +70,10 @@ export function mergePaint(prev: Coloured | null, painted: Painted): Coloured | 
   // A painting that starts past the lines kept leaves a gap: keep what was there.
   if (first > kept.length) return kept.length ? prev : null
   const lines: Line[] = []
-  for (let i = 0; i < complete; i++) {
+  for (let i = 0; i < all.length; i++) {
     const old = kept[i]
-    if (old && i < kept.length - RECOLOUR_TAIL) {
+    // Before the unfinished last line and the few before it.
+    if (old && i < kept.length - 1 - RECOLOUR_TAIL) {
       lines.push(old)
       continue
     }

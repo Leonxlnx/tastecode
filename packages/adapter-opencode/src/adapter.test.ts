@@ -647,6 +647,21 @@ describe('OpenCode adapter', () => {
     }
   })
 
+  it('names the attached files to a command, whose route takes none', async () => {
+    const mock = await serveOpenCode()
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    try {
+      const thread = await adapter.resumeThread('opencode-session-1', 'C:\\repo')
+      await adapter.sendTurn(thread.id, '/review the parser', ['C:\\shots\\one.png'])
+      const command = await mock.waitFor('/session/session-1/command')
+      expect(command.body).toMatchObject({
+        arguments: 'the parser\n\nAttached files:\n- C:\\shots\\one.png',
+      })
+    } finally {
+      adapter.dispose()
+    }
+  })
+
   it('sends an unlisted slash word as typed text', async () => {
     const mock = await serveOpenCode()
     const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })

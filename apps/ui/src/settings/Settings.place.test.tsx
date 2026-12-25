@@ -17,6 +17,7 @@ const { Settings } = await import('../Settings')
 const { forgetSettingsScroll } = await import('./place')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+Element.prototype.animate ??= () => ({ finished: Promise.resolve() }) as unknown as Animation
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
 

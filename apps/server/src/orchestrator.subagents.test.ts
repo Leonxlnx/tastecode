@@ -1564,10 +1564,165 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(git('show', `${report!.branch}:c.txt`)).toBe('late')
   })
 
-  it('leaves nothing behind when it changed nothing', async () => {
+  it('counts as working no longer once a Restore took its message back', async () => {
+    const h = harness({ worktrees: own })
+    repository(h)
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    await h.orchestrator.listModels('claude-code')
+    const session = h.sessions[0]!
+    await h.orchestrator.sendTurn(parent.id, 'Delegate it')
+    session.emit({
+      type: 'turn.started',
+      turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    await callTool(h.started[0]!.options, 'start_agent', { task: 'Try it', checkout: 'own' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(true)
+
+    const [point] = h.orchestrator.checkpoints(parent.id)
+    const { undo } = await h.orchestrator.restoreCheckpoint(parent.id, point!.id)
+    expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(false)
+
+    // The Undo brings its row back, which said that it works.
+    await h.orchestrator.undoRestore(parent.id, undo)
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent.state).toBe('interrupted')
+  })
+
+  it('starts no turn with its result while a Restore can still be undone', async () => {
+    const h = harness({ worktrees: own })
+    repository(h)
+    const { parent, child } = await isolatedChild(h)
+    const session = h.sessions[0]!
+    session.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    await h.orchestrator.sendTurn(parent.id, 'And then this.')
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    const point = h.orchestrator.checkpoints(parent.id).at(-1)!
+    const { undo } = await h.orchestrator.restoreCheckpoint(parent.id, point.id)
+
+    child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
+    await until(() => h.store.subagents.ofParent(parent.id)[0]!.state === 'completed')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(session.sent).toHaveLength(1)
+    await h.orchestrator.undoRestore(parent.id, undo)
+    // Now it does.
+    await until(() => session.sent.length === 2)
+  })
+
+  it('is saved on close although a sub-agent of its own takes longer to end there', async () => {
+    const h = harness({ worktrees: own })
+    const git = repository(h)
+    const { parent, child, folder } = await isolatedChild(h)
+    child.emit({
+      type: 'turn.started',
+      turn: { id: child.turnId, threadId: 'thread-2', status: 'running', createdAt: Date.now() },
+    })
+    await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it' })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    expect(h.started[2]!.workspacePath).toBe(folder)
+    const slow = h.sessions[2]!
+    slow.dispose = () => new Promise<void>((resolve) => setTimeout(resolve, 300))
+    writeFileSync(path.join(folder, 'b.txt'), 'not committed\n')
+
+    await h.orchestrator.close(parent.id)
+    expect(existsSync(folder)).toBe(false)
+    const [branch] = git('branch', '--list', 'harness/*').split(/\s+/).filter(Boolean)
+    expect(git('show', `${branch}:b.txt`)).toBe('not committed')
+  })
+
+  describe('with one below it in a checkout of its own', () => {
+    /** Both work, each with a file git does not have yet and a copy of the project's settings. */
+    async function nested(h: ReturnType<typeof harness>) {
+      const git = repository(h)
+      writeFileSync(path.join(h.directory, '.git', 'info', 'exclude'), '.env\n')
+      writeFileSync(path.join(h.directory, '.env'), 'KEY=1\n')
+      const { parent, child, folder } = await isolatedChild(h)
+      const starts = (session: FakeSession, threadId: string) =>
+        session.emit({
+          type: 'turn.started',
+          turn: { id: session.turnId, threadId, status: 'running', createdAt: Date.now() },
+        })
+      starts(child, 'thread-2')
+      await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it', checkout: 'own' })
+      await until(() => h.sessions[2]?.sent.length === 1)
+      const below = h.sessions[2]!
+      starts(below, 'thread-3')
+      below.interrupt = async () =>
+        below.emit({ type: 'turn.completed', turnId: below.turnId, status: 'interrupted' })
+      const belowFolder = h.started[2]!.workspacePath
+      expect(belowFolder).not.toBe(folder)
+      expect(readFileSync(path.join(belowFolder, '.env'), 'utf8')).toBe('KEY=1\n')
+      writeFileSync(path.join(folder, 'b.txt'), 'above\n')
+      writeFileSync(path.join(belowFolder, 'c.txt'), 'below\n')
+      const saved = () =>
+        git('log', '--branches=harness/*', '--name-only', '--format=').split(/\s+/).filter(Boolean)
+      return { parent, child, folder, belowFolder, saved }
+    }
+
+    it('leaves neither folder behind when the chat is closed', async () => {
+      const h = harness({ worktrees: own })
+      const { parent, folder, belowFolder, saved } = await nested(h)
+      await h.orchestrator.close(parent.id)
+      expect([existsSync(folder), existsSync(belowFolder)]).toEqual([false, false])
+      expect(saved()).toEqual(expect.arrayContaining(['b.txt', 'c.txt']))
+    })
+
+    it('leaves neither folder behind when its own went first because it failed', async () => {
+      const h = harness({ worktrees: own })
+      const { child, folder, belowFolder, saved } = await nested(h)
+      child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'failed' })
+      await until(() => !existsSync(folder))
+      await until(() => !existsSync(belowFolder))
+      expect(saved()).toEqual(expect.arrayContaining(['b.txt', 'c.txt']))
+    })
+  })
+
+  it('goes on only once it is saved, when it is told to while those below it still stop', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)
     const { options, child, folder } = await isolatedChild(h)
+    writeFileSync(path.join(folder, 'b.txt'), 'new\n')
+    const starts = (session: FakeSession, threadId: string) =>
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId, status: 'running', createdAt: Date.now() },
+      })
+    const ends = (session: FakeSession) =>
+      session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'interrupted' })
+    starts(child, 'thread-2')
+    await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it' })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    const below = h.sessions[2]!
+    starts(below, 'thread-3')
+    // It takes the Stop at once and ends its turn later.
+    below.interrupt = async () => {}
+    child.interrupt = async () => ends(child)
+
+    await callTool(options, 'stop_agent', { agent_id: 'a1' })
+    const told = callTool(options, 'message_agent', { agent_id: 'a1', message: 'Go on.' })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const toldTo = () =>
+      h.sessions.filter(({ sent }) => sent.some((text) => text.includes('Go on.')))
+    expect(toldTo()).toEqual([])
+    ends(below)
+    expect(await told).toMatchObject({ status: 'running' })
+    await until(() => toldTo().length === 1)
+    expect(git('log', '--all', '--format=%s')).toContain('Save the work of')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(toldTo()[0]!.disposed).toBe(false)
+    expect(existsSync(folder)).toBe(true)
+  })
+
+  it('leaves nothing behind when it changed nothing', async () => {
+    const h = harness({ worktrees: own })
+    const git = repository(h)
+    // The project's own settings are there too, and are no work that keeps the folder.
+    writeFileSync(path.join(h.directory, '.git', 'info', 'exclude'), '.env\n')
+    writeFileSync(path.join(h.directory, '.env'), 'KEY=1\n')
+    const { options, child, folder } = await isolatedChild(h)
+    expect(readFileSync(path.join(folder, '.env'), 'utf8')).toBe('KEY=1\n')
     child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
     const waited = (await callTool(options, 'wait_for_agents', {})) as {
       agents: Array<Record<string, unknown>>
@@ -1576,6 +1731,21 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(waited.agents[0]!['checkout']).toContain('left no changes')
     expect(existsSync(folder)).toBe(false)
     expect(git('branch', '--list', 'harness/*')).toBe('')
+  })
+
+  it('keeps the project settings in a checkout git will not remove', async () => {
+    const h = harness({ worktrees: own })
+    const git = repository(h)
+    writeFileSync(path.join(h.directory, '.git', 'info', 'exclude'), '.env\n')
+    writeFileSync(path.join(h.directory, '.env'), 'KEY=1\n')
+    const { options, child, folder } = await isolatedChild(h)
+    git('worktree', 'lock', folder)
+    child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
+    const waited = (await callTool(options, 'wait_for_agents', {})) as {
+      agents: Array<Record<string, unknown>>
+    }
+    expect(waited.agents[0]!['checkout']).toContain(`its checkout stays at ${folder}`)
+    expect(readFileSync(path.join(folder, '.env'), 'utf8')).toBe('KEY=1\n')
   })
 
   it('says why one cannot start outside a repository', async () => {

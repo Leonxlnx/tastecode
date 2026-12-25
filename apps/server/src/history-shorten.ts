@@ -9,6 +9,8 @@ import { countsLeftOut } from './turn-diff-limit.js'
  */
 const STEP_HEAD = 3_000
 const STEP_TAIL = 1_000
+/** The names of a patch's files whose lines are all left out: each file has a row of its own. */
+const STEP_NAMES = 8_000
 const COMMAND = 2_000
 /** A thought is read as it is on a phone, and few are longer. */
 const THOUGHT_HEAD = 12_000
@@ -35,7 +37,9 @@ export function shortenEvent(event: DomainEvent): DomainEvent {
         ? shortenItem(event.item, MESSAGE_HEAD, MESSAGE_TAIL)
         : type === 'reasoning'
           ? shortenItem(event.item, THOUGHT_HEAD, THOUGHT_TAIL)
-          : shortenItem(event.item, STEP_HEAD, STEP_TAIL, given, given)
+          : type === 'file_change' && given
+            ? shortenItem(event.item, MESSAGE_HEAD, MESSAGE_TAIL, given, given)
+            : shortenItem(event.item, STEP_HEAD, STEP_TAIL, given, given)
     return item === event.item ? event : { ...event, item }
   }
   if (event.type === 'diff.updated' && !event.shortened) {
@@ -65,7 +69,7 @@ function shortenItem(
   if (text !== undefined && text.length > head + tail) {
     if (item.type === 'file_change') {
       shortened.text = text.length
-      const change = shortenDiff(text, head, tail)
+      const change = shortenDiff(text, head, tail, STEP_NAMES)
       const total = (side: 'added' | 'removed') =>
         change.files.reduce((sum, file) => sum + file[side], 0)
       next = {
@@ -217,9 +221,12 @@ const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 /**
  * A unified diff's first and last part, still a diff: the last part gets the header of the
  * file and the hunk it begins in, with the right line numbers. `files` counts the whole of it.
+ * `named`: how much may be spent on naming the files between the two parts, with their counts.
  */
-export function shortenDiff(diff: string, head: number, tail: number): ShortenedDiff {
+export function shortenDiff(diff: string, head: number, tail: number, named = 0): ShortenedDiff {
   const files: ChangedFile[] = []
+  /** Each file's header, where its first hunk's lines begin and where the file ends. */
+  const sections: { file: ChangedFile; names: string[]; lines: number; end: number }[] = []
   const withoutLines = new Set<ChangedFile>()
   let file: ChangedFile | undefined
   /** The next line of each side, while inside a hunk. */
@@ -230,18 +237,25 @@ export function shortenDiff(diff: string, head: number, tail: number): Shortened
   let tailStart: number | undefined
   let tailHeader = ''
   const wantedTail = diff.length - tail
+  const endSection = (at: number) => {
+    const section = sections.at(-1)
+    if (section?.end === diff.length) section.end = at
+  }
   for (let at = 0; at < diff.length;) {
     let end = diff.indexOf('\n', at)
     if (end === -1) end = diff.length
     const next = Math.min(end + 1, diff.length)
     if (next <= head) headEnd = next
+    const first = diff.charCodeAt(at)
     if (tailStart === undefined && at >= wantedTail) {
       tailStart = at
       if (hunk) {
         tailHeader = [...names, `@@ -${hunk.before} +${hunk.after} @@`, ''].join('\n')
+      } else if (first === 64 || first === 43) {
+        // Between a file's name and its first line: what is above belongs to it.
+        tailHeader = names.map((name) => `${name}\n`).join('')
       }
     }
-    const first = diff.charCodeAt(at)
     const line = () => diff.slice(at, diff.charCodeAt(end - 1) === 13 ? end - 1 : end)
     const newFile = first === 45 && diff.startsWith('--- ', at) && diff.startsWith('+++ ', next)
     if (hunk && file && !newFile && (first === 43 || first === 45 || first === 32)) {
@@ -252,9 +266,12 @@ export function shortenDiff(diff: string, head: number, tail: number): Shortened
     } else if (first === 64 && diff.startsWith('@@', at)) {
       const found = HUNK.exec(line())
       hunk = { before: Number(found?.[1] ?? 1), after: Number(found?.[2] ?? 1) }
+      const section = sections.at(-1)
+      if (section && section.lines === diff.length) section.lines = next
       if (!file) files.push((file = { path: '', added: 0, removed: 0 }))
     } else if (first === 45 && diff.startsWith('--- ', at)) {
       const text = line()
+      endSection(at)
       from = pathOf(text)
       names = [text]
       hunk = undefined
@@ -269,9 +286,11 @@ export function shortenDiff(diff: string, head: number, tail: number): Shortened
       }
       files.push(file)
       names.push(text)
+      sections.push({ file, names, lines: diff.length, end: diff.length })
       hunk = undefined
       from = undefined
     } else if (first === 100 && diff.startsWith('diff ', at)) {
+      endSection(at)
       hunk = undefined
       file = undefined
       from = undefined
@@ -296,9 +315,16 @@ export function shortenDiff(diff: string, head: number, tail: number): Shortened
     const cut = cutText(diff, head, tail)
     return { text: cut.replace(/\n(… [\d,]+ more characters …)\n/, '\n\\ $1\n'), files: changed }
   }
+  let between = ''
+  for (const { file: one, names: header, lines, end } of sections) {
+    if (lines <= headEnd || end > tailStart) continue
+    const name = [...header, `Lines left out: +${one.added} -${one.removed}`, ''].join('\n')
+    if (between.length + name.length > named) break
+    between += name
+  }
   return {
     // A reader of diffs passes over a line that begins with a backslash.
-    text: `${diff.slice(0, headEnd)}\\ ${leftOut(tailStart - headEnd)}\n${tailHeader}${diff.slice(tailStart)}`,
+    text: `${diff.slice(0, headEnd)}\\ ${leftOut(tailStart - headEnd)}\n${between}${tailHeader}${diff.slice(tailStart)}`,
     files: changed,
   }
 }

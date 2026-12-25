@@ -9,7 +9,7 @@ import {
   stat,
   utimes,
 } from 'node:fs/promises'
-import { createReadStream, createWriteStream, realpathSync } from 'node:fs'
+import { createReadStream, createWriteStream, lstatSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -852,10 +852,15 @@ export async function restoreSnapshot(
   if (options?.guardUnpairedMoves && ownedKeys && removing.length > 0) {
     // A heavily rewritten move can look like an unrelated deletion and addition.
     // Refuse to remove a potential sole copy. Rollback uses an already verified file set.
-    const missing = rollbackAdded.find((file) => !listed(file))
-    if (missing) {
+    const move = await possibleMove(
+      repoPath,
+      commit,
+      rollbackAdded.filter((file) => !listed(file)),
+      removing,
+    )
+    if (move) {
       throw new Error(
-        `Restore stopped because "${missing}" is missing and "${removing[0]}" may be its only copy. Check both files before trying again.`,
+        `Restore stopped because "${move.from}" is missing and "${move.to}" may be its only copy. Check both files before trying again.`,
       )
     }
   }
@@ -931,6 +936,40 @@ async function treeFilesUnder(root: string, commit: string, dir: string): Promis
 
 type Rename = { from: string; to: string }
 
+/**
+ * An added file that could be all that is left of a deleted one: moved and then rewritten until
+ * git no longer sees it. The same name elsewhere counts when `commit` has it only once (many
+ * folders have an index.ts), and the only file gone beside the only one added, of the same kind.
+ * Any other deletion has nothing to do with the added files.
+ */
+async function possibleMove(
+  root: string,
+  commit: string,
+  deleted: readonly string[],
+  added: readonly string[],
+): Promise<Rename | undefined> {
+  const nameKey = (file: string) => fileKey(path.posix.basename(file))
+  const named = new Map(deleted.map((file) => [nameKey(file), file]))
+  const alike = added.flatMap((to) => {
+    const from = named.get(nameKey(to))
+    return from === undefined ? [] : [{ from, to }]
+  })
+  if (alike.length > 0) {
+    const tree = await git(root, ['ls-tree', '-r', '--name-only', '-z', commit])
+    if (tree === undefined) return alike[0]
+    const times = new Map<string, number>()
+    for (const file of tree.split('\0'))
+      times.set(nameKey(file), (times.get(nameKey(file)) ?? 0) + 1)
+    const move = alike.find(({ from }) => (times.get(nameKey(from)) ?? 0) <= 1)
+    if (move) return move
+  }
+  const [from, to] = [deleted[0], added[0]]
+  if (from === undefined || to === undefined || deleted.length > 1 || added.length > 1)
+    return undefined
+  const beside = fileKey(path.posix.dirname(from)) === fileKey(path.posix.dirname(to))
+  return beside && path.posix.extname(from) === path.posix.extname(to) ? { from, to } : undefined
+}
+
 /** A same-name rename can identify a folder move only if both directories have a unique peer. */
 async function movedFolders(root: string, from: string, to: string, renames: readonly Rename[]) {
   const sources = new Map<string, Set<string>>()
@@ -964,10 +1003,17 @@ async function movedFolders(root: string, from: string, to: string, renames: rea
   return verified
 }
 
-async function renamePairsBetween(root: string, from: string, to: string, scope: string) {
+async function renamePairsBetween(
+  root: string,
+  from: string,
+  to: string,
+  scope: string,
+  options: readonly string[] = [],
+) {
   const out = await git(root, [
     'diff',
     `--find-renames=${RENAME_THRESHOLD}`,
+    ...options,
     '--name-status',
     '-z',
     from,
@@ -980,18 +1026,22 @@ async function renamePairsBetween(root: string, from: string, to: string, scope:
   const renames: Rename[] = []
   const deleted = new Map<string, string>()
   const added: string[] = []
+  /** What `to` has that is not as it was in `from`. */
+  const changed: string[] = []
   for (let at = 0; at < fields.length;) {
     const code = fields[at++]!
     if (!code) continue
     const file = fields[at++]
     if (code.startsWith('R') || code.startsWith('C')) {
       const target = fields[at++]
+      if (target) changed.push(target)
       if (code.startsWith('R') && file && target) renames.push({ from: file, to: target })
       continue
     }
     if (!file) continue
     if (code.startsWith('D')) deleted.set(fileKey(file), file)
-    else if (code.startsWith('A')) added.push(file)
+    else changed.push(file)
+    if (code.startsWith('A')) added.push(file)
   }
 
   // Inside a verified folder move even a complete rewrite can be paired by relative path.
@@ -1016,10 +1066,28 @@ async function renamePairsBetween(root: string, from: string, to: string, scope:
     if (!file.includes('/')) continue
     for (const folder of foldersAbove(file)) folders.add(fileKey(folder))
   }
-  return { renames, folders }
+  return { renames, folders, changed, deleted: [...deleted.values()] }
 }
 
-/** Exact file keys for restore, including the verified other side of a move. */
+/** What is on the disk at `name` or in its way; undefined when there is nothing. */
+function standsAt(root: string, name: string): 'folder' | 'file' | undefined {
+  let at = root
+  for (const part of name.split('/')) {
+    at = path.join(at, part)
+    const found = lstatSync(at, { throwIfNoEntry: false })
+    if (!found) return undefined
+    if (!found.isDirectory()) return 'file'
+  }
+  return 'folder'
+}
+
+/**
+ * Exact file keys for restore, including the verified other side of a move. A name that ends in
+ * `/` was removed with all that was in it: it stands for all the files `from` has there, or for
+ * none when someone else wrote there again or moved one of them out. Brought back beside what
+ * took its place, the folder would be half old and half new. What the names themselves cover
+ * goes back too, and an ignored file that stayed (node_modules) is in nobody's way.
+ */
 async function restoreFileKeys(
   root: string,
   from: string,
@@ -1027,27 +1095,102 @@ async function restoreFileKeys(
   scope: string,
   files: readonly string[],
 ): Promise<ReadonlySet<string>> {
-  const cleaned = cleanFileNames(files)
+  const cleaned = cleanFileNames(files.filter((file) => !file.endsWith('/')))
   const keys = new Set(cleaned.map(fileKey))
   if (files.length === 0) return keys
+  const between = await renamePairsBetween(root, from, to, scope)
+  const gone = [...between.deleted, ...between.renames.map((pair) => pair.from)]
+  await addNamedMoves(root, from, to, cleaned, { ...between, gone }, keys)
 
-  const { renames, folders } = await renamePairsBetween(root, from, to, scope)
+  for (const removed of cleanFileNames(files.filter((file) => file.endsWith('/')))) {
+    const inside = (file: string) => fileKey(file).startsWith(`${fileKey(removed)}/`)
+    const foreign = (file: string) => !matchesFileSet(file, keys)
+    const held = gone.filter(inside)
+    const there = standsAt(root, removed)
+    const writtenAgain = between.changed.some((file) => inside(file) && foreign(file))
+    if (held.length === 0) {
+      // It was a file, which a folder of the chat's own can have replaced.
+      const wasFile = gone.some((file) => fileKey(file) === fileKey(removed))
+      if (there !== 'folder' || (wasFile && !writtenAgain)) keys.add(fileKey(removed))
+      continue
+    }
+    const parentGone = foldersAbove(removed).some((folder) => standsAt(root, folder) === 'file')
+    if (writtenAgain || parentGone || (there === 'file' && foreign(removed))) continue
+    // Made again, but ignored since: the snapshot has it as gone.
+    if (there === 'folder' && held.some((file) => foreign(file) && standsAt(root, file))) continue
+    const movedOut = ({ renames }: { renames: readonly Rename[] }) =>
+      renames.some(
+        (pair) =>
+          inside(pair.from) &&
+          foreign(pair.to) &&
+          // `cp it folder` names the folder only.
+          foreign(path.posix.dirname(pair.to)) &&
+          path.posix.basename(pair.from) === path.posix.basename(pair.to),
+      )
+    // To git any new empty file is the one that went away, an __init__.py for one.
+    if (
+      movedOut(between) &&
+      movedOut(await renamePairsBetween(root, from, to, scope, ['--no-rename-empty']))
+    )
+      continue
+    for (const file of held) keys.add(fileKey(file))
+  }
+  return keys
+}
+
+/** What moved when the names in `keys` say it: `mv it folder`, or the same of a folder it was in. */
+function namedMove({ from, to }: Rename, keys: ReadonlySet<string>): Rename | undefined {
+  for (const moved of [from, ...foldersAbove(from)]) {
+    if (!matchesFileSet(moved, keys)) continue
+    const rest = from.slice(moved.length)
+    const target = `/${path.posix.basename(moved)}`
+    if (!to.endsWith(target + rest)) continue
+    if (matchesFileSet(to.slice(0, -(target + rest).length), keys))
+      return { from: moved, to: to.slice(0, to.length - rest.length) }
+  }
+  return undefined
+}
+
+/** Adds the files that moved by a command that named where from and where to. */
+async function addNamedMoves(
+  root: string,
+  from: string,
+  to: string,
+  cleaned: readonly string[],
+  {
+    renames,
+    folders,
+    gone,
+  }: { renames: readonly Rename[]; folders: ReadonlySet<string>; gone: readonly string[] },
+  keys: Set<string>,
+): Promise<void> {
+  const movedInto = new Map<string, Rename>()
   for (const pair of renames) {
     if (matchesFileSet(pair.to, keys)) {
       keys.add(fileKey(pair.from))
-    } else if (
-      // `mv file src` names both the source and destination folder. Only include src/file.
-      matchesFileSet(pair.from, keys) &&
-      path.posix.basename(pair.from) === path.posix.basename(pair.to) &&
-      matchesFileSet(path.posix.dirname(pair.to), keys)
-    ) {
+    } else {
+      const moved = namedMove(pair, keys)
+      if (!moved) continue
+      keys.add(fileKey(pair.from))
       keys.add(fileKey(pair.to))
+      if (moved.from !== pair.from) movedInto.set(`${moved.from}\0${moved.to}`, moved)
+    }
+  }
+  // The rest of such a folder: Git pairs no file with one that was there before, and an empty
+  // one with any other.
+  for (const moved of movedInto.values()) {
+    for (const file of gone) {
+      if (!file.startsWith(`${moved.from}/`)) continue
+      const target = moved.to + file.slice(moved.from.length)
+      if (standsAt(root, target) !== 'file') continue
+      keys.add(fileKey(file))
+      keys.add(fileKey(target))
     }
   }
 
   // For `mv old-dir new-dir` require both names, a complete move and one matching destination.
   const namedFolders = cleaned.filter((entry) => folders.has(fileKey(entry)))
-  if (namedFolders.length < 2) return keys
+  if (namedFolders.length < 2) return
   const sources = new Map<string, string[]>()
   const destinations = new Map<string, Map<string, string>>()
   for (const dir of namedFolders) {
@@ -1078,7 +1221,6 @@ async function restoreFileKeys(
       }
     }
   }
-  return keys
 }
 
 async function overwrittenSkippedFiles(
@@ -1247,6 +1389,9 @@ async function blockingAncestor(root: string, file: string): Promise<string | un
  * `files` (with `only`) limits the write to those files; the ones `commit`
  * does not hold are among `added` and were removed already.
  *
+ * Git prints nothing here, so `quietMs` is its time limit, and one that also waits until a Git
+ * cut off has really ended: what puts the files back must not run beside one that still writes.
+ *
  * To take a restore back, `replacedNames` are the files and links that had to
  * make way. A link that still stands was not replaced by its folder, and a file
  * behind it is another one, which the restore did not write.
@@ -1293,7 +1438,7 @@ async function restoreTree(
       ],
       {
         cwd: repoPath,
-        timeoutMs: FILES_TIMEOUT_MS,
+        quietMs: FILES_TIMEOUT_MS,
         input: written.map((file) => `:(literal)${toGitPath(file, precompose)}\0`).join(''),
       },
     )
@@ -1331,7 +1476,7 @@ async function restoreTree(
       '--',
       `:(literal)${scope}`,
     ],
-    { cwd: repoPath, timeoutMs: FILES_TIMEOUT_MS },
+    { cwd: repoPath, quietMs: FILES_TIMEOUT_MS },
   )
 }
 
@@ -1555,27 +1700,40 @@ export async function patchSince(
     `:(literal)${rawScope}`,
   ])
   if (statusRaw === undefined) return undefined
+  const changes: string[] = []
   const exactChanged: string[] = []
-  let addedOwned: string | undefined
-  let unpairedDeleted: string | undefined
+  const addedOwned: string[] = []
+  const unpairedDeleted: string[] = []
   const statusFields = statusRaw.split('\0')
   for (let at = 0; at + 1 < statusFields.length; at += 2) {
     const code = statusFields[at]!
     const file = statusFields[at + 1]!
     if (!code || !file) continue
+    changes.push(file)
     if (matchesFileSet(file, expandedKeys)) {
       exactChanged.push(file)
-      if (code.startsWith('A')) addedOwned ??= file
+      if (code.startsWith('A')) addedOwned.push(file)
     } else if (code.startsWith('D')) {
-      unpairedDeleted ??= file
+      unpairedDeleted.push(file)
     }
   }
   if (exactChanged.length === 0) return ''
   // An unmatched deletion could make this new file the only surviving copy.
-  if (addedOwned && unpairedDeleted) {
+  const move = await possibleMove(root, commit, unpairedDeleted, addedOwned)
+  if (move) {
     throw new Error(
-      `Refusing to build an undo patch that deletes added file "${addedOwned}" while "${unpairedDeleted}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
+      `Refusing to build an undo patch that deletes added file "${move.to}" while "${move.from}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
     )
+  }
+  // A removed folder goes by its own name: its files' names may not fit on a command line.
+  let named = exactChanged
+  for (const removed of cleanFileNames(rootFiles.filter((file) => file.endsWith('/')))) {
+    const inside = `${fileKey(removed)}/`
+    const under = changes.filter((file) => fileKey(file).startsWith(inside))
+    if (!under[0] || !under.every((file) => matchesFileSet(file, expandedKeys))) continue
+    // As git writes it, which a command may not have.
+    const folder = under[0].split('/').slice(0, removed.split('/').length).join('/')
+    named = [...named.filter((file) => !fileKey(file).startsWith(inside)), folder]
   }
   const needsPrecompose = precompose || (await precomposeUnicode(root, exactChanged))
   const folderPrefix = toGitPath(realpathSync(repoPath), needsPrecompose)
@@ -1604,7 +1762,7 @@ export async function patchSince(
       commit,
       now.commit,
       '--',
-      ...exactChanged.map((file) => `:(literal)${toGitPath(file, needsPrecompose)}`),
+      ...named.map((file) => `:(literal)${toGitPath(file, needsPrecompose)}`),
     ],
     // A binary hunk ends in an empty line; trimmed, git apply calls the patch corrupt.
     { untrimmed: true },

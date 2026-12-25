@@ -586,7 +586,102 @@ describe('tools', () => {
     ])
     expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
       files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+      undone: true,
     })
+  })
+
+  it('counts the change of an ended turn again once it is put back', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: diff }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: '' },
+      { type: 'diff.updated', turnId: 't1', diff },
+    ])
+    const turn = chat.history().items.find((one) => one.kind === 'turn')
+    expect(turn).toMatchObject({ files: [{ path: 'src/a.ts', added: 1, removed: 1 }] })
+    expect(turn).not.toHaveProperty('undone')
+  })
+
+  it('leaves the files of an undone turn out of the chat’s own, also read again', () => {
+    const change = (path: string, more = '') =>
+      [
+        `--- a/${path}`,
+        `+++ b/${path}`,
+        more ? '@@ -1 +1,2 @@' : '@@ -1 +1 @@',
+        '-old',
+        `+new${more}`,
+      ].join('\n')
+    const patch = (path: string, more = '') =>
+      `diff --git a/${path} b/${path}\n${change(path, more)}`
+    const before: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: change('src/a.ts') }),
+      completed(),
+      started('t2'),
+      end({
+        id: 'f2',
+        turnId: 't2',
+        type: 'file_change',
+        path: 'src/a.ts',
+        text: change('src/a.ts', '\n+more'),
+      }),
+      end({
+        id: 'f3',
+        turnId: 't2',
+        type: 'file_change',
+        path: 'src/b.ts',
+        text: change('src/b.ts'),
+      }),
+      completed('t2'),
+    ]
+    const both = [
+      { path: 'src/a.ts', added: 3, removed: 2 },
+      { path: 'src/b.ts', added: 1, removed: 1 },
+    ]
+    // What the turn before it did to the same file still counts.
+    const first = [{ path: 'src/a.ts', added: 1, removed: 1 }]
+    const undo: DomainEvent = { type: 'diff.updated', turnId: 't2', diff: '' }
+    const putBack: DomainEvent = {
+      type: 'diff.updated',
+      turnId: 't2',
+      diff: `${patch('src/a.ts', '\n+more')}\n${patch('src/b.ts')}`,
+    }
+    const steps: [DomainEvent[], typeof both][] = [
+      [[], both],
+      [[undo], first],
+      [[undo, undo], first],
+      [[undo, putBack], both],
+      [[undo, putBack, undo], first],
+    ]
+    for (const [after, files] of steps) {
+      const events = [...before, ...after]
+      expect(run(events).info.files).toEqual(files)
+      const replayed = mirror()
+      replayed.replay(log(events))
+      expect(replayed.info.files).toEqual(files)
+    }
+  })
+
+  it('leaves them out as well when the turn began on an earlier page of the chat', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const wrote = (id: string, path: string) =>
+      end({ id, type: 'file_change', path, text: diff.replaceAll('src/a.ts', path) })
+    const read = (after: DomainEvent[]) => {
+      const newer = mirror()
+      const asked = end({ id: 'u1', type: 'message', role: 'user', text: 'hello' })
+      newer.replay(
+        log([started(), wrote('f2', 'src/b.ts'), completed(), ...after], 4),
+        log([asked]),
+      )
+      const older = mirror()
+      older.replay(log([asked, started(), wrote('f1', 'src/a.ts')]))
+      newer.join(older)
+      return newer.info.files.map((file) => file.path).sort()
+    }
+    expect(read([])).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(read([{ type: 'diff.updated', turnId: 't1', diff: '' }])).toEqual([])
   })
 
   it('reads a tool call by its name and arguments', () => {
@@ -604,7 +699,7 @@ describe('tools', () => {
       tool: 'search',
       name: 'Grep',
       title: 'Search',
-      detail: '"TODO" in the chat\'s folder',
+      detail: '"TODO" in the chat’s folder',
       state: 'done',
       output: 'src/a.ts:3: TODO',
     })
@@ -963,7 +1058,7 @@ describe('asks', () => {
       const chat = run([started(), cut])
       const row = chat.history().items[0] as { full?: string }
       expect(row).toMatchObject({ id: 'ask:p3', state: 'asking' })
-      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn't shown$/)
+      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn’t shown$/)
       // The braces of an example before the input are not the input.
       const example = `mcp__shell__run\nRuns a command, as in\n{"command":"ls"}\n${JSON.stringify(input)}`
       const described = run([
@@ -974,7 +1069,7 @@ describe('asks', () => {
         },
       ])
       expect(described.history().items[0]).toMatchObject({
-        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn't shown`,
+        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn’t shown`,
       })
       chat.apply(begin({ id: 'x1', type: 'tool_call', text }), 9)
       expect(chat.history().items).toEqual([
@@ -1314,6 +1409,24 @@ describe('a failure', () => {
       }),
     ])
     expect(chat.info.turns).toBe(1)
+  })
+
+  it('says how long the turn ran when it is read back from the log', () => {
+    const chat = mirror()
+    chat.replay(
+      log([
+        started(),
+        end({ id: 'u1', type: 'message', role: 'user', text: 'hello' }),
+        { type: 'thread.error', threadId: 'th', message: 'The agent stopped answering' },
+        completed('t1', 'failed', 45_000),
+      ]),
+    )
+    expect(chat.history().items.at(-1)).toMatchObject({
+      id: 'turn:t1',
+      state: 'failed',
+      ms: 44_000,
+    })
+    expect(chat.info.worked).toBe(44_000)
   })
 
   it('is a note when no turn is under way', () => {
