@@ -90,7 +90,8 @@ export function ModuleNav({
     const el = card.current
     const row = el?.parentElement?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!el) return
-    el.style.visibility = row ? '' : 'hidden'
+    // With no row's page up (a chat is) it fades where it last was.
+    el.toggleAttribute('data-away', !row)
     if (!row) return
     const first = el.dataset['ready'] === undefined
     const jump = first || placedOrder.current !== order
