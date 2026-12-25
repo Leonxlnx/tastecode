@@ -1317,7 +1317,9 @@ export class UndoStoppedError extends Error {
   constructor(left: readonly string[], cause: unknown) {
     super(
       left.length === 0
-        ? 'A file could not be written, so nothing was changed. Close it in other programs and try again.'
+        ? cause instanceof GitError && cause.timedOut
+          ? 'This took too long, so nothing was changed. Try again.'
+          : 'A file could not be written, so nothing was changed. Close it in other programs and try again.'
         : `Undo stopped part-way and could not put these files back: ${left.slice(0, 5).join(', ')}${left.length > 5 ? ', …' : ''}.`,
       { cause },
     )
@@ -1465,7 +1467,8 @@ async function runReverse(
   // Keep the messages in English so the subfolder check can read Git's verbose output.
   const env = { LC_ALL: 'C', ...(ceiling && { GIT_CEILING_DIRECTORIES: ceiling }) }
   try {
-    const { stderr } = await runGit(args, { cwd, env, timeoutMs: 30_000, input })
+    // Cut off by its silence: only then has Git ended for sure, and writes nothing more.
+    const { stderr } = await runGit(args, { cwd, env, quietMs: 30_000, input })
     return { code: 0, stderr }
   } catch (error) {
     if (error instanceof GitError && typeof error.code === 'number')
@@ -1613,10 +1616,55 @@ async function reversePatch(
         throw applyFailure(fromRoot)
     }
   }
-  if (!cached) await refuseFilledFolders(root, extra.length > 0 ? scope : '', sections)
-  if (keepEndings && (await apply(extra, 'false')).code === 0) return
-  const result = await apply(extra)
-  if (result.code !== 0) throw applyFailure(result)
+  const write = async () => {
+    if (keepEndings && (await apply(extra, 'false')).code === 0) return
+    const result = await apply(extra)
+    if (result.code !== 0) throw applyFailure(result)
+  }
+  if (cached) return write()
+  const prefix = extra.length > 0 ? scope : ''
+  await refuseFilledFolders(root, prefix, sections)
+  // Git takes away every file of the patch before it writes the first one. Cut off, or stopped by
+  // a file it cannot write, it leaves the rest gone, or all of it done and nobody told so.
+  const original = await readOriginals(root, scope, prefix, sections)
+  try {
+    await write()
+  } catch (error) {
+    if (error instanceof ApplyRefusedError && (await standsAsRead(root, original))) throw error
+    throw new UndoStoppedError(await putBackOriginals(root, [...original.keys()], original), error)
+  }
+}
+
+/** The files a patch names, as they are now. Git itself refuses those left out here. */
+async function readOriginals(
+  root: string,
+  scope: string,
+  prefix: string,
+  sections: readonly ParsedPatchSection[],
+): Promise<Map<string, StagedEntry>> {
+  const original = new Map<string, StagedEntry>()
+  for (const file of sections.flatMap(sectionPaths)) {
+    const rel = prefix ? `${prefix}/${file}` : file
+    if (original.has(rel) || !isSafeRelativePath(rel)) continue
+    if (scope && rel !== scope && !isParentPath(scope, rel)) continue
+    const abs = path.join(root, ...rel.split('/'))
+    if ((await throughLink(root, abs)) || !(await staysInside(root, abs))) continue
+    const entry = await readStagedEntry(abs)
+    if (entry !== 'unsupported') original.set(rel, entry)
+  }
+  return original
+}
+
+/** Whether files are still as they were read. */
+async function standsAsRead(
+  root: string,
+  original: ReadonlyMap<string, StagedEntry>,
+): Promise<boolean> {
+  for (const [rel, before] of original) {
+    const now = await readStagedEntry(path.join(root, ...rel.split('/')))
+    if (now === 'unsupported' || !sameStagedEntry(now, before)) return false
+  }
+  return true
 }
 
 type ParsedPatchSection = {

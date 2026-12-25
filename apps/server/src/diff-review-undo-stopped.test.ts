@@ -23,6 +23,23 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, writeFile, default: { ...actual, writeFile } }
 })
 
+/** All of its work, before it could say so. */
+const everything = vi.hoisted(() => () => undefined)
+/** What Git has done to the files when it is cut off while it reverses a patch. */
+const cutOff = vi.hoisted(() => ({ after: undefined as (() => Promise<void> | void) | undefined }))
+vi.mock('@harness/proc/git', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@harness/proc/git')>()
+  const runGit: typeof actual.runGit = async (args, options) => {
+    const { after } = cutOff
+    if (!after || !args.includes('apply') || args.includes('--check'))
+      return actual.runGit(args, options)
+    cutOff.after = undefined
+    if (after === everything) await actual.runGit(args, options)
+    else await after()
+    throw new actual.GitError('git apply printed nothing for 30 seconds', null, '', undefined, true)
+  }
+  return { ...actual, runGit }
+})
 const { reverseUnifiedDiff } = await import('./diff-review.js')
 
 let repo: string
@@ -37,6 +54,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   Object.assign(locked, { files: [], in: '', times: 0 })
+  cutOff.after = undefined
   removeTestFolder(repo)
 })
 
@@ -80,5 +98,43 @@ describe('an Undo that cannot write one of its files', () => {
     // The rest is as it was.
     expect(read('other.txt')).toBe('after\n')
     expect(existsSync(path.join(repo, 'old.txt'))).toBe(false)
+  })
+})
+
+describe('an Undo whose Git is cut off', () => {
+  /** The turn made new.txt and edited other.txt; the user has added a line to new.txt since. */
+  const patch = [
+    'diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+made\n+my own line',
+    'diff --git a/other.txt b/other.txt\n--- a/other.txt\n+++ b/other.txt\n@@ -1,1 +1,1 @@\n-before\n+after',
+    '',
+  ].join('\n')
+  beforeEach(() => {
+    writeFileSync(path.join(repo, 'new.txt'), 'made\nmy own line\n')
+    writeFileSync(path.join(repo, 'other.txt'), 'after\n')
+  })
+  const stands = () => {
+    expect(read('new.txt')).toBe('made\nmy own line\n')
+    expect(read('other.txt')).toBe('after\n')
+  }
+
+  it('puts back what Git had taken away when it was cut off in the middle', async () => {
+    cutOff.after = () => {
+      rmSync(path.join(repo, 'new.txt'))
+      rmSync(path.join(repo, 'other.txt'))
+    }
+    await expect(reverseUnifiedDiff(repo, patch)).rejects.toThrow('nothing was changed')
+    stands()
+  })
+
+  it('does not say nothing was changed while the files are gone', async () => {
+    cutOff.after = everything
+    await expect(reverseUnifiedDiff(repo, patch)).rejects.toThrow(
+      'This took too long, so nothing was changed. Try again.',
+    )
+    stands()
+
+    await reverseUnifiedDiff(repo, patch)
+    expect(existsSync(path.join(repo, 'new.txt'))).toBe(false)
+    expect(read('other.txt')).toBe('before\n')
   })
 })
