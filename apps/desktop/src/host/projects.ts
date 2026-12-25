@@ -60,7 +60,8 @@ export async function createProject(
   const trimmed = name.trim()
   const why = badName(trimmed)
   if (why) return { error: why }
-  if (!isAbsolute(parent) || !isFolder(parent)) return { error: 'That place isn’t a folder.' }
+  if (!isAbsolute(parent) || !isFolder(parent))
+    return { error: 'That place isn’t a folder.', noPlace: true }
   const made = await makeFolder(parent, trimmed)
   if ('error' in made) return made
   const { path } = made
@@ -157,7 +158,8 @@ export async function cloneProject(
   const folder = (name?.trim() || nameOf(address)).trim()
   const why = badName(folder)
   if (why) return { error: why }
-  if (!isAbsolute(parent) || !isFolder(parent)) return { error: 'That place isn’t a folder.' }
+  if (!isAbsolute(parent) || !isFolder(parent))
+    return { error: 'That place isn’t a folder.', noPlace: true }
   const made = await makeFolder(parent, folder)
   if ('error' in made) return made
   const { path } = made

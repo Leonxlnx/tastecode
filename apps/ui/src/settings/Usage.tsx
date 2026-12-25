@@ -13,6 +13,7 @@
  * Settings leaves the section out. State: features/usage/usage.ts. Styles:
  * styles/features/usage.css.
  */
+import { Fold } from '../Fold'
 import { useEffect, useRef, useState } from 'react'
 import type { UsageAgent, UsageHistory, UsageModel } from '@yolren/contracts'
 import { nameOf, useAgents, useNow } from '../agents'
@@ -440,11 +441,13 @@ function Rebuild() {
               </div>
             </div>
           </div>
-          {error && (
-            <p className="yl-set__note yl-set__note--error f-usage-error">
-              The index couldn’t be cleared. {error}
-            </p>
-          )}
+          <Fold>
+            {error && (
+              <p className="yl-set__note yl-set__note--error f-usage-error">
+                The index couldn’t be cleared. {error}
+              </p>
+            )}
+          </Fold>
         </div>
       </div>
     </>

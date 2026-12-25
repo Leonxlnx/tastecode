@@ -52,6 +52,15 @@ export function shownAddress(root: ParentNode | null | undefined): HTMLInputElem
   )
 }
 
+/** The address field of the right panel's Browser while it has no page yet: nothing else to do
+    there but type one. */
+export function emptyPanelAddress(root: ParentNode | null | undefined): HTMLInputElement | null {
+  const field = root?.querySelector<HTMLInputElement>(
+    '.yl-panel .yl-pane[data-on] .yl-address__field',
+  )
+  return field && !field.value && !field.closest('[inert]') ? field : null
+}
+
 /** What the shown page types into: its chat box, else its Browser's address field. (A
     Terminal tab's prompt takes the focus itself when its tab comes up: Terminal.tsx.) */
 export function shownField(root: ParentNode | null | undefined): HTMLElement | null {

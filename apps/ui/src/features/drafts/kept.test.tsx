@@ -273,6 +273,20 @@ describe('useKeptDraft in a box', () => {
       .map((part) => ('text' in part ? part.text : `[${files.get(part.attachment)?.name}]`))
       .join('')
 
+  it('has the files a draft had in 0.5.1, also when they were all there was', async () => {
+    const kept = {
+      'thread-a': { text: 'look at', attachments: ['C:/work/plan.pdf'], resources: [] },
+      'thread-b': { text: ' ', attachments: ['C:/work/a.png', 'C:/work/b.txt'], resources: [] },
+    }
+    localStorage.setItem('harness.composerDrafts.v1', JSON.stringify(kept))
+    await show('thread-a')
+    expect(reads()).toBe('look at[plan.pdf]')
+    await show('thread-b')
+    expect(reads()).toBe('[a.png][b.txt]')
+    const paths = [...files.values()].map((item) => 'file' in item && pathOf(item.file))
+    expect(paths.toSorted()).toEqual(['C:/work/a.png', 'C:/work/b.txt'])
+  })
+
   // Walk through 0.6.9, W069-8: a restart gave the words back and not the picture beside them.
   it('has its files and pictures again, each where it stood', async () => {
     await show('c1')

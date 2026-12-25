@@ -13,6 +13,7 @@ import {
 import type { Chord } from './appKeys'
 import { ChoiceMenu } from './ChoiceMenu'
 import { usePanelAsks } from './features/links/open'
+import { useKeys, type Press } from './features/shortcuts/keys'
 import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
 import { MoreTabs } from './MoreTabs'
@@ -31,6 +32,7 @@ import {
 import { browserHolds, useAgentBrowserPanel, type BrowserHolds } from './panel/AgentBrowser'
 import { paneKey } from './panel/leave'
 import { serverDevices, useDevicesPanel } from './panel/server-devices'
+import { useLinger } from './linger'
 import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
 import { useFolder } from './panel/parts'
@@ -284,7 +286,7 @@ function keysAria(keys: Keys) {
   return `${shift}${MAC ? 'Meta' : 'Control'}+${keyOf(keys)}`
 }
 
-export function paneForKey(e: globalThis.KeyboardEvent): PaneId | null {
+export function paneForKey(e: Press): PaneId | null {
   if (!(e.metaKey || e.ctrlKey) || e.altKey) return null
   for (const tool of TOOLS) {
     const keys = tool.keys
@@ -388,12 +390,14 @@ export function useChosen(owner: string, up: TabId | null, chat?: string | null)
   return chosen
 }
 
-const ENTER_AT = 110
-const ENTER_STEP = 28
-const ENTER_MS = 420
+const ENTER_AT = 60
+const ENTER_STEP = 18
+const ENTER_MS = 240
 const ENTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const LEAVE_MS = 140
-const SHUT_MS = 300
+const SHUT_MS = 240
+/** How long a closed tab's tool stays drawn while it fades (--dur-page-out). */
+const GONE_MS = 120
 /** `shown`: open, or still sliding shut (the tools stay drawn until it's gone). */
 export function RightPanel({
   ref,
@@ -406,6 +410,7 @@ export function RightPanel({
   pane,
   onPane,
   onOpen,
+  onPick = onOpen,
   onClose,
   onMove,
 }: {
@@ -421,10 +426,13 @@ export function RightPanel({
   onPane: (tab: TabId) => void
   /** `tab`: which one of the tool's tabs, when it isn't the first. */
   onOpen: (tool: PaneId, another?: boolean, tab?: TabId) => void
+  /** One the person picked here: its field takes the typing. */
+  onPick?: (tool: PaneId, another?: boolean) => void
   onClose: (tab: TabId) => void
   onMove: (tab: TabId, to: number) => void
 }) {
   useKeyboardLabels()
+  const keys = useKeys()
   const holds = (tab: TabId) => browserHolds(paneKey(owner, tab))
   useAgentBrowserPanel((opens) => {
     const tab = agentTab(tabs, pane, opens, holds)
@@ -447,6 +455,8 @@ export function RightPanel({
   const kept = visited.filter((key) => live.has(key))
   if (shown && pane && !kept.includes(paneKey(owner, pane))) kept.push(paneKey(owner, pane))
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
+
+  const panes = useLinger(kept, String, GONE_MS)
 
   const chosen = useChosen(owner, open ? pane : null, chat)
 
@@ -486,7 +496,7 @@ export function RightPanel({
           rise(
             el,
             ENTER_AT + Math.max(0, rows.indexOf(el)) * ENTER_STEP,
-            rows.includes(el) ? 8 : 12,
+            rows.includes(el) ? 6 : 8,
           ),
         ),
         ...[...tabsIn, ...plusIn].flatMap((els, i) =>
@@ -611,7 +621,7 @@ export function RightPanel({
                         role="tab"
                         aria-selected={on}
                         aria-controls={`yl-pane-${id}`}
-                        aria-keyshortcuts={keysAria(tool.keys)}
+                        aria-keyshortcuts={keys.aria(`tool:${tool.id}`, keysAria(tool.keys))}
                         tabIndex={on ? 0 : -1}
                         onClick={() => onPane(id)}
                       >
@@ -619,7 +629,10 @@ export function RightPanel({
                           <Icon />
                         </span>
                         <span className="yl-ptab__label">{tabLabel(id)}</span>
-                        <Tip label={tabLabel(id, false)} keys={keysLabel(tool.keys)} />
+                        <Tip
+                          label={tabLabel(id, false)}
+                          keys={keys(`tool:${tool.id}`, keysLabel(tool.keys))}
+                        />
                       </button>
                       <button
                         className="yl-ptab__close"
@@ -654,20 +667,21 @@ export function RightPanel({
             </div>
           )}
           <div ref={card} className="yl-panel__card">
-            {tabs.length === 0 && <Launcher news={news} onOpen={onOpen} />}
-            {kept.map((key) => {
+            {tabs.length === 0 && <Launcher news={news} onOpen={onPick} />}
+            {panes.map(({ key, gone }) => {
               const [who, tab] = key.split(' ') as [string, TabId]
               const Pane = toolOf(toolOfTab(tab)).pane
               const mine = who === owner
-              const on = mine && tab === pane
+              const on = mine && tab === pane && !gone
               return (
                 <section
                   key={key}
-                  id={mine ? `yl-pane-${tab}` : undefined}
+                  id={mine && !gone ? `yl-pane-${tab}` : undefined}
                   className="yl-pane"
                   role="tabpanel"
                   aria-label={tabLabel(tab, false)}
                   data-on={on || undefined}
+                  data-gone={gone || undefined}
                   inert={!on}
                 >
                   <Suspense fallback={null}>
@@ -703,11 +717,11 @@ export function RightPanel({
               label: tool.label,
               icon: <Icon />,
               note: <NewsNote id={tool.id as PaneId} news={news} />,
-              end: keysLabel(tool.keys),
+              end: keys(`tool:${tool.id}`, keysLabel(tool.keys)),
             }
           })}
           value=""
-          onPick={(id) => onOpen(id as PaneId, true)}
+          onPick={(id) => onPick(id as PaneId, true)}
           onClose={(returnFocus) => {
             setMenu(null)
             if (returnFocus) plus.current?.focus({ preventScroll: true })
@@ -719,6 +733,7 @@ export function RightPanel({
 }
 
 function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void }) {
+  const keys = useKeys()
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
     if (!step) return
@@ -738,7 +753,7 @@ function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void
             <button
               key={tool.id}
               className="yl-launch__row"
-              aria-keyshortcuts={keysAria(tool.keys)}
+              aria-keyshortcuts={keys.aria(`tool:${tool.id}`, keysAria(tool.keys))}
               onClick={() => onOpen(tool.id as PaneId)}
             >
               <span className="yl-launch__icon">
@@ -746,7 +761,7 @@ function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void
               </span>
               <span className="yl-launch__label">{tool.label}</span>
               <NewsNote id={tool.id as PaneId} news={news} />
-              <kbd className="yl-launch__keys">{keysLabel(tool.keys)}</kbd>
+              <kbd className="yl-launch__keys">{keys(`tool:${tool.id}`, keysLabel(tool.keys))}</kbd>
             </button>
           )
         })}

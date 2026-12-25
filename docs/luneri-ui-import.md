@@ -93,6 +93,8 @@ An imported chat reads like one made here: your message, one line for the work, 
   A hit of the palette waits for its message (`comes`) and keeps to its match when others come in
   above it.
 - `chat/follow.ts`: a view held where work was opened follows the end again once it is closed there.
+- `chat/items.tsx` (`Question`), `chat/VisualKinds.tsx` (`Tabs`): a card that walks to a new height says
+  `MEASURED` (`chat/follow.ts`, ours) once it was measured, and the chat stays at its end.
 - `chat/items.tsx`: `Steps`, `Work` and `Turn` have no default in their props: with Babel 8 the React
   compiler leaves such a component out (`chat/compiled.test.ts` watches the chat's files).
 - `panel/SideChat.tsx`: a side chat with no rows shows `Nothing` too.
@@ -1274,7 +1276,8 @@ place is ours (`settings/place.ts`).
 - `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
   `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
   it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
-- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
+- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`). `onPick` is a tool the
+  person picked there: an empty Browser's address takes the typing (`pickTool`, `pages/NewDesign.tsx`).
 - `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
@@ -1443,7 +1446,8 @@ fixed colour of his gets the same treatment.
   `chat/Queued.tsx`, `chat/composerNote.ts` and `chat/refill.ts` show unsent messages and retries.
 - `chat/ChatView.tsx`, `chat/FindBar.tsx`, `chat/KeepPlace.tsx`, `chat/rows.ts` and `chat/window.ts`
   keep text matches and the reader's place when only part of the chat is on screen.
-  `chat/items.tsx` keeps approvals tied to their requests. `chat/Restore.tsx` keeps earlier Undo steps.
+  `chat/items.tsx` keeps approvals tied to their requests, an approval card says a long reason
+  once, and a turn whose changes were undone offers no Commit (`undone`, from `ChatView.tsx`). `chat/Restore.tsx` keeps earlier Undo steps.
 - `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late
@@ -1453,6 +1457,45 @@ fixed colour of his gets the same treatment.
   `PullRequests.tsx`
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
+
+### `apps/ui/src` editor, context and quotes (2026-12-25)
+
+- `chat/ChatView.tsx`: the folder in the header is `FolderChip` (`features/editors`, ours), a small
+  menu with the code editors on this computer, the file manager and Copy path, in place of a press
+  that showed the folder. It opens the chat's own checkout. After the header's changes comes
+  `ContextChip` (`features/context`, ours) once the context is 70% full, and beside the transcript
+  `Quote` (`features/quote`, ours) over words selected in a reply.
+- `panel/Files.tsx`: a row's menu and an open file have "Open in" with the editor used last.
+- `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
+- `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
+
+### `apps/ui/src` keyboard shortcuts a person can change (2026-12-25)
+
+- `Settings.tsx`: the page Keyboard shortcuts is `ShortcutsPage` (`features/shortcuts`, ours): the
+  same rows and key caps, and the keys of the window, the tabs and the right panel can be pressed
+  to change them. `appKeys.ts` gives its rows an `id` and turns a chosen press into the one the
+  window's handler knows (`ownPress`).
+- `pages/NewDesign.tsx`: the handler reads `ownPress(event)`; its hints, and those of `PageTabs.tsx`,
+  `RightPanel.tsx`, `ProfileMenu.tsx` and `chat/ChatView.tsx`, go through `useKeys`, which gives the
+  key chosen or the one written there.
+- `Terminal.tsx`: `leftToApp` also leaves a chosen key to the app, unless it is a plain Ctrl and a
+  letter.
+- `pages/NewDesign.tsx`: a press the Mac's own menu would take (⌘W) is kept from it once its key is
+  given to something else. `Settings.tsx`: "(not in a Terminal)" stands
+  on the Mac as well.
+
+### `apps/ui/src` a new project and a new branch in fewer steps (2026-12-25)
+
+- `NewProject.tsx`: what is put in to clone may be `owner/name`, a page of the repository or a whole
+  `git clone` line (`features/projects/address.ts`, ours); something else says why it is none. The
+  folder the last project went to is offered for the next.
+  When that folder is gone, the usual one is taken and a line says so (`noPlace` in
+  `project.made`, `packages/host-contracts` and `connect.ts`).
+- `NewProject.tsx`, `projectDialog.ts`: choosing "Existing folder" asks for the folder at once, the
+  keyboard then stands on Add, and New project opens on the kind used last.
+- `Composer.tsx`: the Branch menu of a new chat makes a branch with TasteCode's server too
+  (`startBranch`, `features/git/where.ts`), not where a private checkout starts.
+- `ChoiceMenu.tsx`: in a menu that can make something new, Enter takes the best match first.
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 

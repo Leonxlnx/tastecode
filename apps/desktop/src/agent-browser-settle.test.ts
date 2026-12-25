@@ -12,7 +12,7 @@ class Page extends EventEmitter {
   loading = false
   getURL = () => this.url
   getTitle = () => this.url
-  isLoading = () => this.loading
+  isLoadingMainFrame = () => this.loading
   /** A navigation that starts after `startMs` and commits after `commitMs`. */
   navigate(to: string, startMs: number, commitMs: number, inPlace = false, mainFrame = true) {
     setTimeout(() => {

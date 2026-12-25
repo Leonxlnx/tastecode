@@ -64,16 +64,23 @@ export const useWorkspace = () => useSyncExternalStore(subscribe, () => state)
 /**
  * Every project: the folders you've opened, then the server's other projects (and in the
  * designer's demo, the examples). Once the server has listed its projects, a folder opened
- * here that it no longer lists (removed from the sidebar) is left out.
+ * here that it no longer lists (removed from the sidebar) is left out, and the others have the
+ * name it gives them, as the sidebar does (a project renamed there, or brought in from another
+ * app under its own name).
  */
 export const allProjects = (opened: Project[]) =>
   host.demo
     ? [...opened, ...EXAMPLE_PROJECTS]
     : [
-        ...opened.filter(
-          (mine) =>
-            !listed || waiting.has(mine.id) || state.known.some((one) => one.id === mine.id),
-        ),
+        ...opened
+          .filter(
+            (mine) =>
+              !listed || waiting.has(mine.id) || state.known.some((one) => one.id === mine.id),
+          )
+          .map((mine) => {
+            const name = state.known.find((one) => one.id === mine.id)?.name
+            return name && name !== mine.name ? { ...mine, name } : mine
+          }),
         ...state.known.filter((one) => !opened.some((mine) => mine.id === one.id)),
       ]
 

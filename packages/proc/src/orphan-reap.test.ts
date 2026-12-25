@@ -468,6 +468,57 @@ describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Win
     expect(result.skipped).toEqual([{ pid: 6002, reason: 'pid-reused' }])
   })
 
+  it('leaves a Windows program alone that only has the reused process id as its parent', async () => {
+    const child = (pid: number, after: number): LiveProcessInfo => ({
+      pid,
+      ppid: 6003,
+      startedAt: String(CHILD_START_MS + after),
+      startedAtMs: CHILD_START_MS + after,
+      comm: 'node.exe',
+    })
+    const { terminatePid } = await reapFixture({
+      platform: 'win32',
+      record: {
+        ownerStartedAt: String(Date.parse(OWNER_START)),
+        ownerRecordedAt: CHILD_START_MS + 60_000,
+        entries: [{ pid: 6003, command: 'cmd.exe', spawnedAtMs: CHILD_START_MS }],
+      },
+      snapshot: [child(6010, 30_000), child(6011, 5 * 60_000)],
+    })
+    expect(terminatePid.mock.calls).toEqual([[6010]])
+  })
+
+  it('clears records from before the boot without asking what runs', () => {
+    const dataDir = tempDir('harness-s019-boot-')
+    const dir = ownedProcessesDirectory(dataDir)
+    mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, 'owner-4000-aabbccddeeff.json')
+    const spawnedAtMs = BOOT - 3_600_000
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        ownerPid: 4000,
+        ownerRecordedAt: spawnedAtMs,
+        entries: [{ ...agent, spawnedAtMs }],
+      }),
+    )
+    // No process table can be read on a platform without one, so asking would leave the file.
+    const systemRoot = process.env['SystemRoot']
+    const searchPath = process.env['PATH']
+    process.env['SystemRoot'] = dataDir
+    process.env['PATH'] = dataDir
+    try {
+      const result = reapOrphanedProcessesSync(dataDir, { now: NOW, bootTimeMs: BOOT })
+      expect(result.skipped).toEqual([{ pid: 5000, pgid: 5000, reason: 'pre-boot' }])
+    } finally {
+      if (systemRoot === undefined) delete process.env['SystemRoot']
+      else process.env['SystemRoot'] = systemRoot
+      process.env['PATH'] = searchPath
+    }
+    expect(existsSync(file)).toBe(false)
+  })
+
   it('parses POSIX ps and Windows CIM process snapshots cleanly', () => {
     const posix = parsePosixProcessSnapshot(
       [

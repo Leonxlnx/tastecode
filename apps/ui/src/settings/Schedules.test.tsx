@@ -252,6 +252,20 @@ describe('Settings › Schedules', () => {
     await act(async () => button('New schedule').click())
     expect(el.querySelector('form')).not.toBeNull()
     await act(async () => expect(closeInnermost()).toBe(true))
+    // Still drawn while its place closes (Fold.tsx), and out of reach.
+    expect(el.querySelector('form')!.closest('[inert]')).not.toBeNull()
+    expect(closeInnermost()).toBe(false)
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    expect(el.querySelector('form')).toBeNull()
+  })
+
+  it('closes the form of a schedule that is removed meanwhile', async () => {
+    await draw()
+    await act(async () => button('Nightly').click())
+    await act(async () => button('Edit').click())
+    expect(el.querySelector('form')).not.toBeNull()
+    fake.schedules = state([])
+    await draw()
     expect(el.querySelector('form')).toBeNull()
     expect(closeInnermost()).toBe(false)
   })

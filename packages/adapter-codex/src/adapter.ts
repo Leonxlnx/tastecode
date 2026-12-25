@@ -724,26 +724,40 @@ type ParsedApprovalRequest =
   | { kind: 'permissions'; params: PermissionsRequestApprovalParams }
   | { kind: 'command' | 'file_change'; params: ApprovalParams }
 
+/**
+ * The model's reason for more access, never readable as a tool call: a card shows an ask whose
+ * first line is a tool's name alone as that call, and not the access asked for.
+ */
+function ownWords(reason: string): string {
+  return /^\s*[\w.:-]+\s*(?:\n|$)/.test(reason) ? `Reason: ${reason.trim()}` : reason
+}
+
 export function mapApprovalRequest(input: ParsedApprovalRequest): ApprovalRequest {
   const { kind, params } = input
   if (kind === 'permissions') {
     return {
       id: params.itemId,
       kind,
-      ...(params.reason ? { reason: params.reason } : {}),
+      ...(params.reason ? { reason: ownWords(params.reason) } : {}),
       command: `Requested access:\n${JSON.stringify(params.permissions, null, 2)}`,
       cwd: params.cwd,
       createdAt: Date.now(),
     }
   }
 
+  // A host to reach is more access, not a command: nothing runs by allowing it.
+  const network = params.networkApprovalContext
+  const reason = [
+    ...(network ? [`Connect to ${network.host} (${network.protocol})`] : []),
+    ...(params.reason ? [params.reason] : []),
+  ].join('\n')
   return {
     id:
       ('approvalId' in params ? params.approvalId : undefined) ??
       params.itemId ??
       crypto.randomUUID(),
-    kind,
-    ...(params.reason ? { reason: params.reason } : {}),
+    kind: network ? 'permissions' : kind,
+    ...(reason ? { reason } : {}),
     ...(params.command ? { command: params.command } : {}),
     ...(params.cwd ? { cwd: String(params.cwd) } : {}),
     ...(params.grantRoot ? { path: params.grantRoot } : {}),
@@ -2197,17 +2211,16 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         : { kind, params: ApprovalParamsSchema.parse(params) }
     const context = ServerRequestContextSchema.parse(params)
     const mapped = mapApprovalRequest(approval)
-    const target =
-      kind === 'file_change' && !mapped.path
-        ? this.#fileChangeTarget(context.turnId, mapped.id)
-        : undefined
-    const request: ApprovalRequest = target
-      ? {
-          ...mapped,
-          ...(target.path ? { path: target.path } : {}),
-          ...(!mapped.reason && target.reason ? { reason: target.reason } : {}),
-        }
-      : mapped
+    const files = kind === 'file_change' ? this.#filesOfChange(context.turnId, mapped.id) : []
+    // All of them, under the agent's own reason, unless the one there is stands as the path.
+    const listed = files.length > (mapped.path ? 0 : 1) ? files.join('\n') : ''
+    const reason = [mapped.reason, listed].filter(Boolean).join('\n')
+    const path = mapped.path ?? files[0]
+    const request: ApprovalRequest = {
+      ...mapped,
+      ...(path ? { path } : {}),
+      ...(reason ? { reason } : {}),
+    }
     const permission = approval.kind === 'permissions' ? approval.params : undefined
     const id = request.id
     // An id collision (a retried command reusing its itemId) would silently
@@ -2243,12 +2256,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.emit('event', { type: 'approval.requested', request })
   }
 
-  /** Target file path(s) of an open `file_change` item so Waiting and other clients have a file
-      name when Codex's `item/fileChange/requestApproval` omits `grantRoot`. */
-  #fileChangeTarget(
-    turnId: string | undefined,
-    itemId: string,
-  ): { path?: string; reason?: string } | undefined {
+  /** The files of an open `file_change` item: Codex's `item/fileChange/requestApproval` names
+      none, so Waiting and other clients would have no file to show. */
+  #filesOfChange(turnId: string | undefined, itemId: string): string[] {
     let item = turnId ? this.#openItems.get(turnId)?.get(itemId) : undefined
     if (!item) {
       for (const open of this.#openItems.values()) {
@@ -2256,11 +2266,16 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         if (item) break
       }
     }
-    if (item?.type !== 'file_change') return undefined
+    if (item?.type !== 'file_change') return []
     const paths: string[] = []
     const seen = new Set<string>()
+    // Both sides of each file: a deleted one has no new side, a moved one names two. Only a
+    // file's header counts, not a changed line that begins the same way.
+    let inHeader = false
     for (const line of (item.text ?? '').split(/\r?\n/)) {
-      if (!line.startsWith('+++ ')) continue
+      if (line.startsWith('diff --git ')) inHeader = true
+      else if (line.startsWith('@@')) inHeader = false
+      if (!inHeader || !/^(?:---|\+\+\+) /.test(line)) continue
       let file = line.slice(4).split('\t')[0]!.trim()
       if (!file || file === '/dev/null') continue
       if (/^[ab]\//.test(file)) file = file.slice(2)
@@ -2269,9 +2284,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       seen.add(key)
       paths.push(file)
     }
-    const primary = paths[0] ?? item.path
-    if (!primary) return undefined
-    return { path: primary, ...(paths.length > 1 ? { reason: paths.join('\n') } : {}) }
+    return paths.length > 0 ? paths : item.path ? [item.path] : []
   }
 
   /**

@@ -76,6 +76,9 @@ export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darw
       ctrlKey: !mac,
       shiftKey: chord.shift === true,
       altKey: chord.alt === true,
+      // Tells it from a real press (0): the person may have given the shortcut another key, and
+      // the menu's item still does what it says (apps/ui/src/appKeys.ts).
+      detail: 1,
       bubbles: true,
       cancelable: true,
       composed: true,
