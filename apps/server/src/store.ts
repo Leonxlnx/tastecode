@@ -7131,6 +7131,22 @@ export class Store {
     this.#db.prepare('UPDATE threads SET handover_pending = 1 WHERE id = ?').run(threadId)
   }
 
+  /** Whether the user deleted the chat of this id, or the one that ran on this session. */
+  wasChatDeleted(
+    threadId: string,
+    session?: { provider: ProviderId; sessionId: string } | undefined,
+  ): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM left_provider_sessions l
+           WHERE (l.thread_id = ? OR (l.provider = ? AND l.session_id = ?))
+             AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = l.thread_id) LIMIT 1`,
+        )
+        .get(threadId, session?.provider ?? null, session?.sessionId ?? null) !== undefined
+    )
+  }
+
   /** Sessions of this provider that chats ran on before they moved elsewhere. */
   leftProviderSessions(provider: ProviderId): string[] {
     return sqliteRows<{ session_id: string }>(

@@ -449,6 +449,15 @@ export class ChatImportService {
       : undefined
   }
 
+  #deletedHere(source: string, saved: SavedChat): boolean {
+    return this.deps.store.wasChatDeleted(
+      importedThreadId(source, saved.id),
+      saved.nativeSession && !saved.mergedSessions?.length
+        ? { provider: saved.provider, sessionId: saved.nativeSession }
+        : undefined,
+    )
+  }
+
   async #run(
     chosen: Listed[],
     job: ChatImportJob,
@@ -476,11 +485,18 @@ export class ChatImportService {
           break
         }
         try {
+          const { store } = this.deps
           const { saved, chat, session } = listed
           const existing =
             projects && saved ? this.#existing(chat.source, saved, listed.existing) : undefined
+          // Everything again adds what is new. A chat deleted here stays deleted; choosing it
+          // by itself still brings it back.
+          if (projects && saved && !existing && this.#deletedHere(chat.source, saved)) {
+            job.deleted = (job.deleted ?? 0) + 1
+            job.done += 1
+            continue
+          }
           const thread = existing ?? (await this.#importChat(listed, history))
-          const { store } = this.deps
           if (saved?.pinOrder) store.setThreadPinned(thread, true, saved.pinOrder)
           // Legacy copies were closed and invisible. Archived chats belong in the
           // sidebar's manual archive. Leave an existing chat the user reopened alone.

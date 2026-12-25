@@ -1054,6 +1054,39 @@ describe('full T3 Code import', () => {
     expect(texts()).toEqual(['Fix the header', 'Fixed.', 'And the footer'])
   })
 
+  it('leaves out the chats deleted here, unless one is chosen by itself', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [
+      { id: 'kept', folder: site },
+      { id: 'copied', folder: site },
+      { id: 'resumed', folder: site, native: 'native' },
+    ])
+    const { service: scanner, run } = await service({ t3, sessions: [session('native', site)] })
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 3 })
+    for (const id of [importedThreadId('t3-code', 'copied'), 'external:codex:native'])
+      store.beginThreadDelete(id, { keepSessionOut: true })
+
+    await history.refresh()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({
+      imported: 0,
+      matched: 1,
+      deleted: 2,
+      done: 3,
+      failed: 0,
+    })
+    expect(store.threads()).toHaveLength(1)
+
+    await scanner.scan()
+    await expect(run(['t3-code:copied'])).resolves.toMatchObject({ imported: 1 })
+    expect(store.thread(importedThreadId('t3-code', 'copied'))).toBeDefined()
+    // Back again, it counts as here.
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 2, deleted: 1 })
+  })
+
   it('can import only an empty project', async () => {
     const site = folder('site')
     const t3 = path.join(root, 't3')
