@@ -9,7 +9,7 @@ vi.mock('../../attention', () => ({
   workingCount: (list: { working: boolean }[]) => list.filter((c) => c.working).length,
 }))
 const cues = vi.hoisted(() => [] as string[])
-vi.mock('./ground-gl', () => ({ cueGround: (cue: string) => cues.push(cue) }))
+vi.mock('./live', () => ({ cueGround: (cue: string) => cues.push(cue) }))
 
 import { useGroundCues } from './cues'
 

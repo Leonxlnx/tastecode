@@ -10,7 +10,8 @@
 //      icon has no pixels, each ring's own mean colour),
 //   4. writes the table and the framings to src/features/backdrop/ground.ts (the wallpaper's shader reads it),
 //   5. renders each framing as a still at 1280 x 800 in floating point, converted to 8 bit with blue-noise
-//      dithering, to src/assets/backdrop/<look>.png (the first paint and the picture under Dither).
+//      dithering, to src/assets/backdrop/<look>.png (the first paint and the picture under Dither). The app keeps
+//      them as WebP (quality 92): gradient-left (logo), gradient-right and gradient-low (horizon).
 // A new icon only needs this run again. No dependencies: the PNG is read and written with node:zlib.
 import fs from 'node:fs'
 import path from 'node:path'
