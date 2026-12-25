@@ -1,5 +1,5 @@
 import type { ChatSetup } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ResultOf } from '../core/dev'
 import type { ServerProject, ServerSession } from '../core/types'
 import {
@@ -160,11 +160,12 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     })
     await wait()
     h.open()
-    await wait(FLUSH_MS)
-    expect(h.latestInfo().setup?.mode).toBe('full')
+    // Said after the history that could not be read, on its own turn.
+    await vi.waitFor(() => expect(h.latestInfo().setup?.mode).toBe('full'))
     h.setSetup({ mode: 'ask' })
-    await wait(FLUSH_MS)
-    expect(h.asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'ask' }])
+    await vi.waitFor(() =>
+      expect(h.asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'ask' }]),
+    )
   })
 
   it.each([
