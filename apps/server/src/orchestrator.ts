@@ -376,6 +376,8 @@ type PendingTurnStart = {
   stopsBefore: number
 }
 class BackgroundTurnStarted extends Error {}
+/** The agent of the prompt being prepared still has the old sign-in: the next try starts a new one. */
+class SignInChanged extends Error {}
 
 type QueueDrain = {
   queueId: string
@@ -4980,7 +4982,9 @@ export class Orchestrator {
             )
       this.#refuseTakenBack(submissionId)
       if (this.#staleSignIns.has(entry.session))
-        throw new Error('The account changed while the message was starting. Send it again.')
+        throw new SignInChanged(
+          'The account changed while the message was starting. Send it again.',
+        )
       if (this.#activeTurnIds.has(threadId) && this.#activeTurnIds.get(threadId) !== turnBefore)
         throw new BackgroundTurnStarted(
           'The agent started another turn while preparing the prompt.',
@@ -7156,11 +7160,12 @@ export class Orchestrator {
             drainNext = true
           }
           if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
+          const goesAgain = error instanceof BackgroundTurnStarted || error instanceof SignInChanged
           const refused =
             !draining.stoppedBy &&
             !this.#takenBack.has(next.id) &&
             disposeGeneration === this.#disposeGeneration &&
-            !(error instanceof BackgroundTurnStarted) &&
+            !goesAgain &&
             !isStorageFailure(error)
           // A failure to launch the session says nothing about the prompt. After
           // sign-in the original order still applies, as it does after a restart.
@@ -7178,8 +7183,7 @@ export class Orchestrator {
             this.#reportQueueNotResumed(threadId, reason)
             if (explicit) throw new Error(reason)
           }
-          if (error instanceof BackgroundTurnStarted && !this.isTurnRunning(threadId))
-            drainNext = true
+          if (goesAgain && !this.isTurnRunning(threadId)) drainNext = true
         }
       }
       this.#onLog(
