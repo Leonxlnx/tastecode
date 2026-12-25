@@ -49,7 +49,16 @@ const WALK = 16
 /** Each follower's answer to: is it still gliding to the end? (A finished turn's work folds up only
     once the view rests at the end, items.tsx Work: at rest the browser keeps the last words in
     place when the column gets shorter above them.) */
-const followers = new Map<HTMLElement, { glides: () => boolean; follows: () => boolean }>()
+const followers = new Map<
+  HTMLElement,
+  { glides: () => boolean; follows: () => boolean; keep: () => void }
+>()
+/**
+ * Something under the views (the chat box) was laid out smaller and is drawn at its old size again,
+ * from where it glides: the browser pulled each view up by the difference meanwhile, which read as
+ * the reader having scrolled away. Those that follow go back to where they were, in this frame.
+ */
+export const keepViews = () => followers.forEach((view) => view.keep())
 /** Some view is still gliding to its end. */
 export const gliding = () => [...followers.values()].some((view) => view.glides())
 /** Whether the reader has scrolled up from the end of the view `el` is in, to where it is in
@@ -109,6 +118,8 @@ export function followEnd(
   let sent = false
   // The column got shorter under the view: the scroll event the browser sends for it is ours.
   let clamped = false
+  /** Where it was on its way when the browser pulled it up (`keepViews`). */
+  let before = 0
   // Not following since `hold`, and the frame it looks in whether the view is at the end again.
   let held = false
   let settling = 0
@@ -128,6 +139,7 @@ export function followEnd(
   }
   const tick = (now: number) => {
     frame = 0
+    before = 0
     if (!stuck) return
     const gap = end() - at
     if (gap < 0.5) {
@@ -290,6 +302,7 @@ export function followEnd(
     }
     if (stuck && put > end() + 0.5) {
       clamped = true
+      before = at
       at = put = Math.round(box.scrollTop)
     }
     const now = box.clientHeight
@@ -315,7 +328,14 @@ export function followEnd(
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
   })
-  followers.set(box, { glides: () => stuck && frame !== 0, follows: () => stuck })
+  followers.set(box, {
+    glides: () => stuck && frame !== 0,
+    follows: () => stuck,
+    keep: () => {
+      if (stuck) place(frame ? Math.min(Math.max(at, before), end()) : end())
+      before = 0
+    },
+  })
   watch.observe(inner)
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)

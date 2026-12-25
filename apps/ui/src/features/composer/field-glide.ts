@@ -5,6 +5,7 @@
  * field's own height changes (a ResizeObserver), so typing within a line costs nothing.
  */
 import { useLayoutEffect, type RefObject } from 'react'
+import { keepViews } from '../../chat/follow'
 import { reducedMotion } from '../../pages/motion'
 
 /** A line more is there almost at once (it holds the caret); a box emptied takes a moment longer. */
@@ -39,6 +40,7 @@ export function useFieldGlide(field: RefObject<HTMLElement | null>) {
           easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
         },
       )
+      if (height < from) keepViews()
     })
     watch.observe(text)
     return () => {

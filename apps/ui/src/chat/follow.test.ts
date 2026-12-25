@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { followEnd, GREW, MEASURED, walks } from './follow'
+import { followEnd, GREW, keepViews, MEASURED, walks } from './follow'
 import { stalls } from './reveal-clock'
 
 /** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
@@ -316,6 +316,28 @@ describe('followEnd', () => {
     layout()
     for (let i = 0; i < 60; i++) frame()
     expect(size.top).toBe(410)
+    follower.stop()
+  })
+
+  it('goes on following when what is under it was small for a moment', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    // The chat box is emptied: laid out 100 px smaller, the browser pulls the view up, and the box
+    // is drawn at its old height again, from where it glides.
+    size.top = 400
+    keepViews()
+    box.dispatchEvent(new Event('scroll'))
+    expect(size.top).toBe(500)
+    size.tall += 60
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(560)
+    // Not one the reader scrolled up in.
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    size.top = 300
+    box.dispatchEvent(new Event('scroll'))
+    keepViews()
+    expect(size.top).toBe(300)
     follower.stop()
   })
 
