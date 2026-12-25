@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const model = (name: string, tokens: number) => ({ name, tokens, value: 1, pricing: 'listed' })
 vi.mock('../agents', () => ({
   useAgents: () => ({
-    agents: [{ id: 'codex', accounts: [], models: [{ id: 'gpt-5.5', name: 'GPT-5.5' }] }],
+    agents: [
+      { id: 'codex', accounts: [], models: [{ id: 'gpt-5.5', name: 'GPT-5.5' }] },
+      { id: 'claude', accounts: [], models: [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }] },
+    ],
   }),
   useNow: () => 0,
   nameOf: () => '',
@@ -41,6 +44,16 @@ vi.mock('../features/usage/usage', () => ({
           slots: [],
           models: [model('gpt-5.5', 20), model('gpt-of-old', 10)],
         },
+        {
+          // The histories name this agent in the long way, the model menu in the short one.
+          id: 'claude-code',
+          name: 'Claude Code',
+          sessions: 0,
+          tokens: 5,
+          value: 1,
+          slots: [],
+          models: [model('claude-opus-5-5', 5)],
+        },
       ],
     },
   }),
@@ -68,6 +81,6 @@ afterEach(() => {
 it('calls a model what the picker calls it, and one the agent no longer lists by its id', () => {
   act(() => root.render(<Usage />))
   const names = [...host.querySelectorAll('[role="cell"].f-usage-table__name')]
-  expect(names.map((one) => one.textContent)).toEqual(['GPT-5.5', 'gpt-of-old'])
+  expect(names.map((one) => one.textContent)).toEqual(['GPT-5.5', 'gpt-of-old', 'Opus 5.5'])
   expect(host.querySelector('.f-usage-totals')?.textContent).toContain('3 chats')
 })

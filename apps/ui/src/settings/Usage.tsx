@@ -288,7 +288,7 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
 function Models({ agent, models }: { agent: UsageAgent; models: UsageModel[] }) {
   const [all, setAll] = useState(false)
   // The histories know a model by its id: here it goes by the name the model menu gives it.
-  const listed = useAgents().agents.find((one) => one.id === agent.id)?.models ?? []
+  const listed = useAgents().agents.find((one) => sameSource(one.id, agent.id))?.models ?? []
   const names = usedNames(listed, models)
   if (models.length === 0) return null
   const shown = all ? models : models.slice(0, MODELS_SHOWN)
