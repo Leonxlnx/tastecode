@@ -80,7 +80,7 @@ export async function localFiles(top: string): Promise<string[]> {
   return [...found].sort()
 }
 
-/** Whether the folder a file goes to can be made without going through a link. */
+/** Whether a file's folder, there already or not, is reached without going through a link. */
 async function reachable(root: string, file: string): Promise<boolean> {
   let folder = root
   for (const part of file.split('/').slice(0, -1)) {
@@ -103,7 +103,10 @@ export async function copyLocalFiles(worktree: Worktree): Promise<string[]> {
     const from = path.join(top, file)
     const to = path.join(worktree.path, file)
     try {
-      if (!(await lstat(from)).isFile() || !(await reachable(worktree.path, file))) continue
+      // git reads through a folder link (a junction on Windows): what it finds there is not the
+      // project's.
+      if (!(await lstat(from)).isFile() || !(await reachable(top, file))) continue
+      if (!(await reachable(worktree.path, file))) continue
       await mkdir(path.dirname(to), { recursive: true })
       await copyFile(from, to, constants.COPYFILE_EXCL)
       copied.push(file)

@@ -101,13 +101,16 @@ describe('copyLocalFiles', () => {
     write('.env.local', 'secret\n', outside)
     // A folder link needs no rights on Windows.
     symlinkSync(outside, path.join(repo, 'local'), 'junction')
-    write('.worktreeinclude', 'local/\n')
+    // One git doesn't ignore as a whole: it lists the files behind it.
+    symlinkSync(outside, path.join(repo, 'shared'), 'junction')
+    write('.worktreeinclude', 'local/\nshared/\n')
     const worktree = await checkout()
     write('.env', 'KEY=own\n', worktree.path)
 
     expect(await copyLocalFiles(worktree)).toEqual([])
     expect(readFileSync(path.join(worktree.path, '.env'), 'utf8')).toBe('KEY=own\n')
     expect(existsSync(path.join(worktree.path, 'local'))).toBe(false)
+    expect(existsSync(path.join(worktree.path, 'shared'))).toBe(false)
   })
 })
 
