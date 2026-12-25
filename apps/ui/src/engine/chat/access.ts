@@ -19,16 +19,19 @@ export type AccountMove = {
   failed?: unknown
 }
 
-/** A permission change on its way to the server: a stricter one it refuses holds back what was
-    written after it, which would run with more access than was picked. */
+/** A permission change on its way to the server. */
 export type ModeChange = {
-  stricter: boolean
+  mode: ChatMode
   failed?: unknown
 }
 
-const FREEDOM: Record<ChatMode, number> = { ask: 0, auto: 1, review: 1, full: 2 }
+/** With Auto-review a reviewer lets pass what Auto would put to the person. */
+const FREEDOM: Record<ChatMode, number> = { ask: 0, auto: 1, review: 2, full: 3 }
 
-export const isStricter = (mode: ChatMode, than: ChatMode): boolean => FREEDOM[mode] < FREEDOM[than]
+/** Whether a change the server refused holds back what was written after it: the message would
+    run with more access than was picked. `has`: what the server has, unless that is not known. */
+export const holdsBack = (change: ModeChange, has: ChatMode | undefined): boolean =>
+  change.failed !== undefined && FREEDOM[change.mode] < FREEDOM[has ?? 'full']
 
 /** Whether a source's declared capabilities allow a permission mode. Unknown capabilities stay permissive. */
 export function sourceSupportsMode(source: Source | undefined, mode: ChatMode): boolean {

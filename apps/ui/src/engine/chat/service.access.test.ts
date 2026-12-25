@@ -168,8 +168,64 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     )
   })
 
+  it('tells the server what was picked while a history was read that then failed', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.settings': () => ({ model: 'opus', approval: 'full' }),
+      'thread.setApproval': () => ({}),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ mode: 'ask' })
+    history.reject(new Error('disk busy'))
+    await vi.waitFor(() =>
+      expect(h.asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'ask' }]),
+    )
+  })
+
+  it('lets the last pick win when the first was made over a history that could not be read', async () => {
+    const history = deferred()
+    const settings = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.settings': () => settings.promise,
+      'thread.setApproval': () => ({}),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ mode: 'full' })
+    history.reject(new Error('disk busy'))
+    await vi.waitFor(() => expect(h.of('chat.history')).not.toHaveLength(0))
+    h.setSetup({ mode: 'ask' })
+    settings.resolve({ model: 'opus', approval: 'ask' })
+    h.send('go on')
+    await vi.waitFor(() => expect(h.asked('thread.sendTurn')).toHaveLength(1))
+    expect(h.asked('thread.setApproval').at(-1)).toEqual({ threadId: 'th-1', approval: 'ask' })
+  })
+
+  it('holds a message back when every change from full access was refused', async () => {
+    const change = deferred()
+    const h = await openReady({
+      'thread.settings': () => ({ model: 'opus', effort: 'medium', approval: 'full' }),
+      'thread.setApproval': () => change.promise,
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    h.setSetup({ mode: 'ask' })
+    h.setSetup({ mode: 'auto' })
+    h.send('go on')
+    await wait()
+    change.reject(new Error('not allowed now'))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
   it.each([
     { from: 'full' as const, to: 'ask' as const, sent: 0 },
+    { from: 'auto-review' as const, to: 'auto' as const, sent: 0 },
     { from: 'ask' as const, to: 'full' as const, sent: 1 },
   ])('a refused change from $from to $to sends $sent of what was written after it', async (c) => {
     const change = deferred()

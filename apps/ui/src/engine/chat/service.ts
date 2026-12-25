@@ -51,6 +51,7 @@ import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import {
+  holdsBack,
   foldSetupChanges,
   isQueuedMoveError,
   isTurnBusyMoveError,
@@ -58,7 +59,6 @@ import {
   runnableModeFor,
   sourceHasModel,
   sourceSupportsMode,
-  isStricter,
   type AccountMove,
   type ModeChange,
   type PendingMove,
@@ -1443,12 +1443,17 @@ export function createChatService(deps: {
       sendHistory(chat)
       // Its access is not what an unread chat starts out showing: say what the server has.
       void settingsRead.then((read) => {
-        if (!read || chat.loading || chat.settings.approval || chats.get(chat.ui) !== chat) return
-        chat.settings = read.settings
-        if (read.settings.approval) chat.confirmedMode = modeOf(read.settings.approval)
-        const setup = setupOf(chat, projects.session(threadId))
-        chat.mirror.patchInfo({ setup: foldSetupChanges(setup, chat.later, sourceOf) })
-        schedule(chat)
+        if (chat.loading || chats.get(chat.ui) !== chat) return
+        if (read && !chat.settings.approval) {
+          chat.settings = read.settings
+          if (read.settings.approval) chat.confirmedMode = modeOf(read.settings.approval)
+          const setup = setupOf(chat, projects.session(threadId))
+          chat.mirror.patchInfo({ setup: foldSetupChanges(setup, chat.later, sourceOf) })
+          schedule(chat)
+        }
+        // What was picked while it was read is told to the server now, as after a read that
+        // went well: a turn that runs would go on with the access from before.
+        applyDeferredSetup(chat, true)
       })
     }
   }
@@ -2185,7 +2190,8 @@ export function createChatService(deps: {
       }
       const modeChange = chat.modeChange ?? waitMode
       await chat.approvalChain
-      if (modeChange?.stricter && modeChange.failed !== undefined) throw modeChange.failed
+      const has = chat.settings.approval ? chat.confirmedMode : undefined
+      if (modeChange && holdsBack(modeChange, has)) throw modeChange.failed
       if (item.cancelled) return finishPending()
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
@@ -2660,6 +2666,8 @@ export function createChatService(deps: {
       schedule(chat)
       return
     }
+    // What was picked before goes first, or it would win over this.
+    applyDeferredSetup(chat)
     applySetup(chat, change)
   }
 
@@ -2776,7 +2784,7 @@ export function createChatService(deps: {
       const approval = MODES[mode]
       const reqId = ++chat.approvalSeq
       chat.approvalPending++
-      const modeChange: ModeChange = { stricter: modeUnknown || isStricter(mode, currentMode) }
+      const modeChange: ModeChange = { mode }
       chat.modeChange = modeChange
       chat.approvalChain = chat.approvalChain.then(() =>
         request('thread.setApproval', { threadId, approval })
