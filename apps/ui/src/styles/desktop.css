@@ -579,8 +579,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .nd {
-  /* The quietest text still reads at 4.5:1 on the page (WCAG AA). */
-  --nd-text-3: #747479;
+  /* The quietest text still reads at 4.5:1 on the page, the sidebar and a card (WCAG AA), and the
+     step over it stays a step (contrast.test.ts). */
+  --nd-text-2: #606065;
+  --nd-text-3: #6e6e73;
   --yl-menu-hover: var(--yl-soft);
   --yl-menu-line: #eceef1;
   --yl-menu-tray: #ebebed;
@@ -1247,7 +1249,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --nd-surface: #131313;
   --nd-text: #e6e6e7;
   --nd-text-2: #a2a2a6;
-  --nd-text-3: #818186;
+  --nd-text-3: #86868b;
   --nd-accent: #e6e6e7;
   --nd-line: rgb(255 255 255 / 6%);
   --nd-line-highlight: transparent;
