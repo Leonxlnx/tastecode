@@ -29,8 +29,8 @@ const BUDGET = {
   toolsAgent: 4_422,
   /** The schedule tools, which only the desktop app's own server offers. */
   toolsSchedules: 6_601,
-  toolsBrowser: 9_657,
-  toolsComputer: 15_177,
+  toolsBrowser: 7_928,
+  toolsComputer: 12_116,
 }
 
 type Modules = {

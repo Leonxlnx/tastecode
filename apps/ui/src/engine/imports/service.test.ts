@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 // protocol, so what these tests feed the engine is what the server could send.
 import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
-import { createImportsService, RESCAN_MS, RETRY_FAILED_MS } from './service'
+import { createImportsService, RESCAN_MS, RETRY_FAILED_MAX_MS, RETRY_FAILED_MS } from './service'
 
 const chat = (id: string, folder: string, extra: Record<string, unknown> = {}) => ({
   id: `claude-code:${id}`,
@@ -133,13 +133,19 @@ describe('the imports half of the engine', () => {
     expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MS])
     t.timers.shift()!.run()
     await settle()
-    expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MS])
+    // Each ask reads every source again, so one that stays unreadable is asked for ever less.
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MS * 2])
+    for (let ask = 0; ask < 8; ask++) {
+      t.timers.shift()!.run()
+      await settle()
+    }
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MAX_MS])
     failed = false
     t.timers.shift()!.run()
     await settle()
     expect(t.last().chats).toHaveLength(1)
     expect(t.timers).toEqual([])
-    expect(t.methods()).toEqual(['chatImport.scan', 'chatImport.scan', 'chatImport.scan'])
+    expect(new Set(t.methods())).toEqual(new Set(['chatImport.scan']))
   })
 
   it('says a list that could not be read is no search any more, and asks again by itself', async () => {

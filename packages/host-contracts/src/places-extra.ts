@@ -50,8 +50,13 @@ export type ChatPlacesClientMessage =
   /** Pins a chat, or takes its pin away. */
   | { type: 'chat.pin'; chat: string; pinned: boolean }
   /** Puts a chat away (it leaves its project for Archived), or brings it back. A message
-      sent to an archived chat brings it back too. */
-  | { type: 'chat.archive'; chat: string; archived: boolean }
+      sent to an archived chat brings it back too. `undo`: an archiving just made is taken back,
+      and the chat has the place in the list it had. */
+  | { type: 'chat.archive'; chat: string; archived: boolean; undo?: boolean }
+  /** Puts a chat away until a time (epoch ms), when it comes back by itself, first in the list
+      and unread; null: brings it back now. A message sent to it or a question of its agent
+      brings it back sooner. `undo`: as for `chat.archive`. */
+  | { type: 'chat.snooze'; chat: string; until: number | null; undo?: boolean }
 
 /** Engine → window. */
 export type PlacesHostMessage =
@@ -71,4 +76,6 @@ export type ChatSummaryPlaces = {
   pinOrder?: string
   /** Put away: listed under Archived, not in its project. */
   archived?: boolean
+  /** Put away until then (epoch ms): listed under Snoozed. Absent: it isn't. */
+  snoozed?: number
 }

@@ -1474,6 +1474,19 @@ fixed colour of his gets the same treatment.
   months are written in English like the rest; the clock stays the computer's.
 - `places.ts`, `Composer.tsx`: where a chat runs is said without "checkout".
 
+### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
+
+- `ChatList.tsx`: Snooze in a chat's menu, under Archive's rule (`archivable`), with the times that
+  make sense at the hour (`features/sidebar/snooze.ts`, ours); a Snoozed group before Archived whose
+  rows say when they come back; Wake now. Archive and Snooze go through one `putAway`, which offers
+  to take it back on the sidebar's line (`features/sidebar/ConnectionLine.tsx`, ours). Pinning a
+  snoozed chat wakes it. Why: the server could snooze, but this interface had no way to ask.
+- `ChoiceMenu.tsx`: an action's options may have no `value`. They are then things to do: a chevron
+  without a pill, and no room kept for a check mark.
+- `chats.ts`: `snoozed` on a chat, `isPutAway`, and the snoozed ones from `organize`.
+- `desktopMenu.ts`: `archivable` is false for a snoozed chat.
+- `appKeys.ts`: Undo Archive or Snooze, Ctrl/⌘ Z outside a text field while the notice stays.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

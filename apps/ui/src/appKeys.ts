@@ -62,6 +62,13 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
           chords: [{ mod: 'primary', key: 'a', code: 'KeyA', shift: true }],
           fromPages: false,
         },
+        // While its notice is there, and not in a text field (ConnectionLine.tsx).
+        {
+          label: 'Undo Archive or Snooze',
+          keys: mod('Z'),
+          chords: [primary('z')],
+          fromPages: false,
+        },
         { label: 'Settings', keys: mod(','), chords: [primary(',')], fromPages: true },
         {
           label: 'Keyboard shortcuts',
