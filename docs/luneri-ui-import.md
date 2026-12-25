@@ -1463,6 +1463,7 @@ fixed colour of his gets the same treatment.
 Ours: `linger.ts` (what has gone stays drawn, unreachable, until it has faded), `Fold.tsx` (one
 thing, or each row of a list, in a room that opens and closes), `Flipping.tsx` (rows that change
 from outside glide), `Gliding.tsx` (a box whose parts change glides to its new height),
+`Crossfade.tsx` (one thing in the place of another: a section of Settings),
 `settings/Acts.tsx` (an action's question in the place of its button).
 
 His files use them, with no other change to what they show:
@@ -1471,6 +1472,7 @@ His files use them, with no other change to what they show:
   `swap-text.css`: the page and
   view tokens (`--dur-page-*`, `--dur-view-*`), `yl-arrive` for what comes in where it stands,
   `.yl-room`, soft edges where a list goes on, one pace for the large surfaces.
+- `pages/SwapText.tsx`: a title with no room to grow keeps its letters where they stand.
 - `ChatList.tsx`: the first list fades in where it stands. `pages/NewDesign.tsx` has the code of the
   pages and tools opened most before they are opened (`pages/ahead.ts`, ours).
 - `pages/NewDesign.tsx`: pages fade over each other, and the panel slides over the chat where there is
