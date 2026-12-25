@@ -293,36 +293,39 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-24 dev 03bce7156 · Local changes merged on 24 December cover native text editing,
-          macOS development startup, provider streams, chat history and rendering, Settings, tab
-          controls, plan limits, the sidebar, sub-agent worktrees and recovery, and schedules with
-          steps and webhooks. These changes are on dev only. The product name check now recognizes
-          the existing installer and data paths. On 23 December, four packages of corrections landed
-          (#3332 to #3335: long and imported chats, the start and updates, nothing typed gets lost,
-          pull requests), after the preview line of 20 December (#3329), chats of a very large
-          history (#3330) and the full code audit (#3331) on 22 December, none of it released; two
-          fixes of 21 December landed after f031b02c4 (a chat list that arrives keeps the chats that
-          did not change, and the chat reads its column height only when earlier turns go in); the
-          evening of 19 December and the night to 20 December landed 25 pull requests after #3264:
-          long chats that open and scroll without long frames, a message whose chat could not start
-          kept in that chat and over a restart, a change of agent that waits for the running turn,
-          100 % zoom on a fresh profile, Cursor and CLI sign-ins that end, formulas decided by
-          whether they read as mathematics, Grok web-search rows and a faster Undo; the 25 drafts of
-          that night came into dev with #3329, #3308 against main is still a draft; the fix rounds
-          of 19 December landed 47 pull requests after #3210: Office files opened marked as
-          downloaded, a limit reset that asks first, Background tasks with Stop, folders in replies
-          as links, charts drawn once, the chat's follow of a streaming answer, narrow widths,
-          first-start words and tests made deterministic; the night to 19 December (run 7) landed
-          seventeen pull requests: formulas in replies, "Reply before working", the app's tools
-          named by what they do, a folder dropped on the sidebar as a project and fixes to steps,
-          menus, imports, limits and Files; the 38 further drafts of that night merged through #3209
-          after Leon's yes on 19 December, and #3208 after them; phone pairing, the smoother follow
-          of a streaming answer and three more drafts wait (#3057, #3066, #3119, #3065, #3103,
-          #3104); run 6 landed Leon's items 2 to 8 and 100 pull requests from 05b8a72ca to
-          34d762802, the build of 18 December for Leon's machine, and these docs make dev newer than
-          97319e149 by their own commits, on dev since 3317d2ad6 the luneri-ui landing (PR #2712,
-          base 26f261e61) · the launch is delayed (Leon, 15 December, about 00:30) · parallel runs
-          #2806, #2808, #2809 in dev with #3329 · nightly 8a60342f · main dd8f4264</span
+          >2026-12-25 night/1225 eba64dda6 with night/ahead c94ed195f on dev efec27b4f · The night
+          to 25 December brings a new start page, snooze and Undo, opening in the code editor, own
+          keyboard shortcuts, quotes, soft movement, more speed and many corrections; not released.
+          Local changes merged on 24 December cover native text editing, macOS development startup,
+          provider streams, chat history and rendering, Settings, tab controls, plan limits, the
+          sidebar, sub-agent worktrees and recovery, and schedules with steps and webhooks. These
+          changes are on dev only. The product name check now recognizes the existing installer and
+          data paths. On 23 December, four packages of corrections landed (#3332 to #3335: long and
+          imported chats, the start and updates, nothing typed gets lost, pull requests), after the
+          preview line of 20 December (#3329), chats of a very large history (#3330) and the full
+          code audit (#3331) on 22 December, none of it released; two fixes of 21 December landed
+          after f031b02c4 (a chat list that arrives keeps the chats that did not change, and the
+          chat reads its column height only when earlier turns go in); the evening of 19 December
+          and the night to 20 December landed 25 pull requests after #3264: long chats that open and
+          scroll without long frames, a message whose chat could not start kept in that chat and
+          over a restart, a change of agent that waits for the running turn, 100 % zoom on a fresh
+          profile, Cursor and CLI sign-ins that end, formulas decided by whether they read as
+          mathematics, Grok web-search rows and a faster Undo; the 25 drafts of that night came into
+          dev with #3329, #3308 against main is still a draft; the fix rounds of 19 December landed
+          47 pull requests after #3210: Office files opened marked as downloaded, a limit reset that
+          asks first, Background tasks with Stop, folders in replies as links, charts drawn once,
+          the chat's follow of a streaming answer, narrow widths, first-start words and tests made
+          deterministic; the night to 19 December (run 7) landed seventeen pull requests: formulas
+          in replies, "Reply before working", the app's tools named by what they do, a folder
+          dropped on the sidebar as a project and fixes to steps, menus, imports, limits and Files;
+          the 38 further drafts of that night merged through #3209 after Leon's yes on 19 December,
+          and #3208 after them; phone pairing, the smoother follow of a streaming answer and three
+          more drafts wait (#3057, #3066, #3119, #3065, #3103, #3104); run 6 landed Leon's items 2
+          to 8 and 100 pull requests from 05b8a72ca to 34d762802, the build of 18 December for
+          Leon's machine, and these docs make dev newer than 97319e149 by their own commits, on dev
+          since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed
+          (Leon, 15 December, about 00:30) · parallel runs #2806, #2808, #2809 in dev with #3329 ·
+          nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -1620,6 +1623,25 @@
           one real turn is recorded (<a href="https://github.com/Leonxlnx/tastecode/pull/3221"
             >#3221</a
           >).
+        </p>
+        <p class="sub">
+          The night to 25 December, branch <code>night/1225</code> on dev efec27b4f, not released.
+          New: the start page with one wide sentence, a glass chat box and four backgrounds;
+          snoozing a chat, Undo after Archive and Snooze, and carrying a chat on in another project;
+          a folder or file opened in the code editor; quoting a reply; own keyboard shortcuts; a
+          mark when a chat’s memory fills up; single files and blocks chosen for a commit, and Undo
+          of the last commit; easier cloning, a branch from a new chat, and a project’s local
+          settings files in a private checkout. Smoother: pages, notes, forms, lists and an arriving
+          answer move instead of jumping. Faster: chats that work out of sight are no longer drawn,
+          and the installed server starts in about half the processor time. Corrected: Restore and
+          Undo of files, sub-agents’ checkouts, imports from T3 Code, approvals that left something
+          out, messages that hung or came twice, and what 0.5.1 leaves behind. Taken in from the
+          open drafts: <a href="https://github.com/Leonxlnx/tastecode/pull/2985">#2985</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2992">#2992</a> and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3003">#3003</a>. Tested on GitHub
+          (Windows and macOS) and by hand in a packaged Windows copy with stand-in agents. Not
+          verified: a real agent, a packaged macOS or Linux build, and the speed on a real graphics
+          card.
         </p>
         <p class="sub">
           23 December, dev 97319e149: four packages of corrections landed after
@@ -3225,8 +3247,8 @@
                 <span
                   >What agents are told, five drafts, and an adapter fix
                   <span class="d"
-                    >#2985, #2998, #2992, #2993, #2995, #2982; Leon's yes, after a run with a real
-                    agent</span
+                    >#2998, #2993, #2995, #2982; Leon's yes, after a run with a real agent; #2985
+                    and #2992 came in on December 25, still without that run</span
                   >
                 </span>
               </li>
@@ -3246,7 +3268,10 @@
                 <i class="tick"></i>
                 <span
                   >The package
-                  <span class="d">#3003 (node-pty prebuilds; waits for the Mac build)</span>
+                  <span class="d"
+                    >#3003 (node-pty prebuilds) came in on December 25; a packaged Mac build of it
+                    is not checked</span
+                  >
                 </span>
               </li>
               <li>
@@ -3360,6 +3385,113 @@
             </ul>
           </div>
 
+          <div class="lane l-done">
+            <header>The night to December 25, not released <span class="count">11</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The start page
+                  <span class="d"
+                    >one wide sentence and a calm glass chat box, four backgrounds of the app’s own
+                    (Clouds, Dunes, Horizon, Syntax) to choose from pictures in Settings ›
+                    Appearance</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Snooze, Undo and Continue in project in the chat list
+                  <span class="d"
+                    >later today, tomorrow morning or next week; Undo after Archive and Snooze; a
+                    chat carried on in another project</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Open a folder or a file in the code editor
+                  <span class="d">the header’s folder, menus, the palette, Ctrl/Cmd+O</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Quote part of a reply, a mark when a chat’s memory fills up
+                  <span class="d">from 70 % on in the chat’s header</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Own keyboard shortcuts
+                  <span class="d">Settings › Keyboard shortcuts, with Reset</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >New project, branches and checkouts
+                  <span class="d"
+                    >clone from owner/name or a pasted line, Create branch in a new chat, local
+                    settings files in a private checkout</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Choose what goes into a commit, and undo it
+                  <span class="d"
+                    >single files and blocks of a file; Undo until the commit is pushed; a refused
+                    push says why</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Soft movement
+                  <span class="d"
+                    >pages, notes, forms, lists and the arriving answer; nothing cuts in or
+                    jumps</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Settings, profile and import made even
+                  <span class="d"
+                    >one kind of row, plainer words, quiet greys that read at 4.5:1</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Speed
+                  <span class="d"
+                    >chats out of sight are not drawn, the installed server starts in about half the
+                    processor time, shorter instructions for agents (#2985, #2992, #3003)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Corrections from reading the whole app
+                  <span class="d"
+                    >Restore and Undo of files, sub-agents’ checkouts, imports from T3 Code,
+                    approvals, messages on their way, the takeover from 0.5.1</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
           <div class="lane l-todo">
             <header>Still open from December 10 <span class="count">6</span></header>
             <ul>
@@ -3375,9 +3507,9 @@
                 <span
                   >Smaller remainders of closed gap rows
                   <span class="d"
-                    >no countdown on a question that answers itself (row 22), no snooze or keep
-                    active (row 44), no edit for an MCP server (row 68); account rename on screen
-                    (row 59) came with #2936</span
+                    >no countdown on a question that answers itself (row 22), no keep active (row
+                    44; snooze came on December 25), no edit for an MCP server (row 68); account
+                    rename on screen (row 59) came with #2936</span
                   >
                 </span>
               </li>
