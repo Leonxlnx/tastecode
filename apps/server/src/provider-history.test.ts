@@ -1804,6 +1804,37 @@ describe('provider history integration', () => {
     ])
   })
 
+  it('knows a prompt of its own that a slow agent saved minutes after it was sent', async () => {
+    store.addProject(process.cwd())
+    store.addThread({
+      id: 'local',
+      provider: 'codex',
+      providerSessionId: 'native',
+      projectPath: process.cwd(),
+      title: 'Existing',
+    })
+    const ended = 1000 + 200_000
+    for (const event of transcript('local-turn', 'Local', 1000))
+      store.append(
+        'local',
+        event.type === 'turn.completed' ? { ...event, completedAt: ended } : event,
+      )
+    const { history, source } = setup()
+    vi.mocked(source.read).mockResolvedValue([
+      ...transcript('native', 'Local', 1000 + 150_000),
+      // The same words sent elsewhere once ours had ended are a turn of their own.
+      ...transcript('outside', 'Distinct', ended + 1).slice(1),
+    ])
+    await history.refresh()
+    await history.load('local')
+    expect(messages('local').map((item) => item.text)).toEqual([
+      'Hello',
+      'Local',
+      'Hello',
+      'Distinct',
+    ])
+  })
+
   it('deduplicates Design follow-up envelopes without hiding a genuine outside turn', async () => {
     const prompt = "dude it's NOT running start it at 4024"
     const wrapped =

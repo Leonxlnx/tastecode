@@ -15,8 +15,8 @@ export function setTierResolver(next: TierResolver | null) {
   resolver = next
 }
 
-/** Adds the active tier for `setup.agent` + `setup.model` when `setup.tier` is not set. */
+/** The setup on the tier that is active now for its agent and model. */
 export function withTier(setup: ChatSetup): ChatSetup {
-  if (setup.tier !== undefined || !setup.agent || !resolver) return setup
+  if (!setup.agent || !resolver) return setup
   return resolver(setup)
 }

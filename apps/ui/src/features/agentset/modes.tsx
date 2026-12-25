@@ -124,9 +124,14 @@ export const effortLevels = (model: Model) =>
 /** The model's effort as the control shows it: its levels, the one the slider stands at, and its
     mode as the switch beside them. It is one or the other: the level before it is kept while the
     mode is on, to come back when it is turned off, and picking a level turns it off too. `pick`
-    takes the effort to run at. */
-export function useEffortScale(model: Model, effort: string, pick: (effort: string) => void) {
-  const under = useSyncExternalStore(onLevelUnder, levelUnder)
+    takes the effort to run at; the level is kept for `chat`, where there is one. */
+export function useEffortScale(
+  model: Model,
+  effort: string,
+  pick: (effort: string) => void,
+  chat?: string,
+) {
+  const under = useSyncExternalStore(onLevelUnder, () => levelUnder(chat))
   const id = effortModeOf(model)
   const levels = effortLevels(model)
   const on = id !== undefined && effort === id
@@ -144,7 +149,7 @@ export function useEffortScale(model: Model, effort: string, pick: (effort: stri
           description: 'Keeps working on long-running tasks, in place of the level',
           on,
           set: (next) => {
-            if (next) keepLevelUnder(standing.current)
+            if (next) keepLevelUnder(standing.current, chat)
             pick(next ? id : standing.current)
           },
           instead: true,

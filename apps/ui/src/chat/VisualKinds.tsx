@@ -2,6 +2,7 @@ import { useContext, useId, useLayoutEffect, useRef, useState, type CSSPropertie
 import { glideHeight } from '../glide'
 import { CopyIcon, TaskDoneIcon, WarningIcon, InfoIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
+import { MEASURED } from './follow'
 import {
   beyond,
   lag,
@@ -697,8 +698,9 @@ export function Tabs({ spec }: Props) {
     setPill({ x, w: at.width, placed: pill !== null })
   })
   useLayoutEffect(() => {
-    if (panel.current)
-      height.current = glideHeight(panel.current, height.current, { duration: 320, easing: GLIDE })
+    if (!panel.current) return
+    height.current = glideHeight(panel.current, height.current, { duration: 320, easing: GLIDE })
+    panel.current.dispatchEvent(new Event(MEASURED, { bubbles: true }))
   }, [on])
   return (
     <div className="yl-vis__tabs">

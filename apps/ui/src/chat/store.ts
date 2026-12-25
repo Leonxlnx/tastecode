@@ -576,9 +576,17 @@ function show(chat: string) {
     send({ type: 'chat.shown', chat, shown: false })
   }
 }
-export function useChat(id: string | null) {
-  useEffect(() => (id ? show(id) : undefined), [id])
-  return useSyncExternalStore(subscribeTo(id), () => (id ? (state.open[id] ?? BLANK) : BLANK))
+/** A chat's rows as this window holds them now. */
+export const chatData = (id: string | null): ChatData => (id ? (state.open[id] ?? BLANK) : BLANK)
+/** `read`: what of the chat the view takes, the same object until it is to be drawn again
+    (heldChat.ts); by default all of it. `shown`: whether the view counts as showing it. */
+export function useChat(
+  id: string | null,
+  read: () => ChatData = () => chatData(id),
+  shown = true,
+) {
+  useEffect(() => (id && shown ? show(id) : undefined), [id, shown])
+  return useSyncExternalStore(subscribeTo(id), read)
 }
 /*
  * Narrow reads of an open chat for components outside the chat view. `useChat` hands back a
