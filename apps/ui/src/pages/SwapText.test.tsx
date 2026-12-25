@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -100,4 +102,10 @@ describe('which side a word is held on', () => {
   it('is the left one for a box with no room to grow', async () => {
     expect(await swap('not')).toBeUndefined()
   })
+})
+
+it('shows one word at a time with reduced motion', () => {
+  const css = readFileSync(resolve(import.meta.dirname, '../styles/swap-text.css'), 'utf8')
+  const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
+  expect(reduced).toMatch(/\.nd-swap__word\[data-out\]\s*\{\s*visibility:\s*hidden/)
 })
