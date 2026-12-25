@@ -1,0 +1,570 @@
+import { once } from 'node:events'
+import { connect } from 'node:net'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { WebSocket } from 'ws'
+import {
+  CALL_TIMEOUT_MS,
+  decodeInvite,
+  DEVICE_LINK_PATH,
+  DEVICE_LINK_PROLOGUE,
+  encodeInvite,
+  HANDSHAKE_TIMEOUT_MS,
+  isDeviceAddress,
+  MAX_DEVICE_MESSAGE_BYTES,
+  MessageReader,
+  sendMessage,
+  type DeviceHost,
+} from './device-link-wire.js'
+import {
+  createDeviceLink,
+  DEVICE_INVITE_TTL_MS,
+  DeviceLinkError,
+  type DeviceLink,
+  type DeviceLinkOptions,
+} from './device-link.js'
+import { generateNoiseKeyPair, NoiseInitiator, type NoiseKeyPair } from './phone-noise.js'
+
+type Disk = { state: string | undefined; key: string | undefined; keyWrites: number }
+type Device = { link: DeviceLink; disk: Disk; changes: () => number }
+
+const opened: DeviceLink[] = []
+
+/** One computer. Passing the disk of an earlier one is that computer restarted. */
+function device(label: string, options: Partial<DeviceLinkOptions> & { disk?: Disk } = {}): Device {
+  const disk: Disk = options.disk ?? { state: undefined, key: undefined, keyWrites: 0 }
+  let changes = 0
+  const link = createDeviceLink({
+    read: () => disk.state,
+    write: (value) => {
+      disk.state = value
+    },
+    keys: {
+      get: () => disk.key,
+      set: (value) => {
+        disk.key = value
+        disk.keyWrites += 1
+      },
+    },
+    label,
+    onRequest: async (_peerId, request) => ({ from: label, request }),
+    onChange: () => {
+      changes += 1
+    },
+    ...options,
+  })
+  opened.push(link)
+  return { link, disk, changes: () => changes }
+}
+
+function peerOf({ link }: Device, direction: 'incoming' | 'outgoing') {
+  const peer = link.status().peers.find((candidate) => candidate.direction === direction)
+  if (!peer) throw new Error(`No ${direction} peer`)
+  return peer
+}
+
+/** A Mac that may send requests to a PC. */
+async function pairedDevices(options: Partial<DeviceLinkOptions> = {}) {
+  const pc = device('Office PC', options)
+  const mac = device('Studio Mac')
+  await pc.link.listen('127.0.0.1', 0)
+  await mac.link.pair(pc.link.invite())
+  return { pc, mac, pcId: peerOf(mac, 'outgoing').id, macId: peerOf(pc, 'incoming').id }
+}
+
+/** Speaks the wire directly, as a program that is not this app could. */
+async function rawConnection(host: DeviceHost, identity: NoiseKeyPair, prologue: Buffer) {
+  const socket = new WebSocket(`ws://${host.address}:${host.port}${DEVICE_LINK_PATH}`)
+  const closed = new Promise<void>((resolve) => socket.on('close', () => resolve()))
+  await once(socket, 'open')
+  const initiator = new NoiseInitiator({
+    staticKey: identity,
+    remoteStaticKey: Buffer.from(host.publicKey, 'base64url'),
+    prologue,
+  })
+  return { socket, closed, initiator, hello: initiator.writeMessage1(Buffer.alloc(0)) }
+}
+
+afterEach(async () => {
+  vi.useRealTimers()
+  await Promise.all(opened.splice(0).map((link) => link.close()))
+})
+
+describe('device link', () => {
+  it('is off on loopback until the user turns it on', async () => {
+    const { link, disk } = device('Office PC')
+    await link.resume()
+    expect(link.status()).toMatchObject({ enabled: false, address: '127.0.0.1', peers: [] })
+    expect(() => link.invite()).toThrow(/turn on device access/i)
+    expect(disk).toEqual({ state: undefined, key: undefined, keyWrites: 0 })
+  })
+
+  it('pairs with an invite and answers requests with the peer that asked', async () => {
+    const onRequest = vi.fn(async (_peerId: string, request: unknown) => ({ got: request }))
+    const { pc, mac, pcId, macId } = await pairedDevices({ onRequest })
+    expect(pc.link.status().peers).toEqual([
+      { id: macId, name: 'Studio Mac', direction: 'incoming' },
+    ])
+    expect(mac.link.status().peers).toEqual([
+      { id: pcId, name: 'Office PC', direction: 'outgoing' },
+    ])
+    // Turning access on, then the pairing.
+    expect(pc.changes()).toBe(2)
+    expect(mac.changes()).toBe(1)
+
+    await expect(mac.link.request(pcId, { job: 'status', id: 7 })).resolves.toEqual({
+      got: { job: 'status', id: 7 },
+    })
+    expect(onRequest).toHaveBeenCalledExactlyOnceWith(macId, { job: 'status', id: 7 })
+  })
+
+  it('lets only the device that used the invite send requests', async () => {
+    const { pc, macId } = await pairedDevices()
+    await expect(pc.link.request(macId, 'hello')).rejects.toMatchObject({ code: 'not_paired' })
+    await expect(pc.link.request('unknown', 'hello')).rejects.toMatchObject({ code: 'not_paired' })
+  })
+
+  it('answers several devices at once, each under its own id', async () => {
+    const { pc, mac, pcId, macId } = await pairedDevices({
+      onRequest: async (peerId, request) => ({ peerId, request }),
+    })
+    const laptop = device('Laptop')
+    await laptop.link.pair(pc.link.invite())
+    const laptopId = pc.link.status().peers.find((peer) => peer.name === 'Laptop')?.id
+    expect(laptopId).not.toBe(macId)
+    const answers = await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        index % 2
+          ? mac.link.request(pcId, index)
+          : laptop.link.request(peerOf(laptop, 'outgoing').id, index),
+      ),
+    )
+    expect(answers).toEqual(
+      answers.map((_, index) => ({ peerId: index % 2 ? macId : laptopId, request: index })),
+    )
+  })
+
+  it('carries messages of many records and refuses larger ones before sending', async () => {
+    const onRequest = vi.fn(async (_peerId: string, request: unknown) => request)
+    const { mac, pcId } = await pairedDevices({ onRequest })
+    const patch = 'é'.repeat(500_000)
+    await expect(mac.link.request(pcId, patch)).resolves.toBe(patch)
+    await expect(
+      mac.link.request(pcId, 'x'.repeat(MAX_DEVICE_MESSAGE_BYTES)),
+    ).rejects.toMatchObject({ code: 'invalid' })
+    expect(onRequest).toHaveBeenCalledOnce()
+  })
+
+  it('reports an answer that is too large instead of dropping the connection', async () => {
+    const { mac, pcId } = await pairedDevices({
+      onRequest: async () => 'x'.repeat(MAX_DEVICE_MESSAGE_BYTES),
+    })
+    await expect(mac.link.request(pcId, null)).rejects.toMatchObject({
+      code: 'failed',
+      message: expect.stringMatching(/too large/),
+    })
+  })
+
+  it('tells the other device a reason only when it is meant for it', async () => {
+    const { mac, pcId } = await pairedDevices({
+      onRequest: async (_peerId, request) => {
+        if (request === 'known') throw new DeviceLinkError('failed', 'No such check')
+        throw new Error("ENOENT: '/Users/me/secret'")
+      },
+    })
+    await expect(mac.link.request(pcId, 'known')).rejects.toMatchObject({
+      code: 'failed',
+      message: 'No such check',
+    })
+    const error = await mac.link.request(pcId, 'other').catch((reason: unknown) => reason)
+    expect(error).toMatchObject({ code: 'failed' })
+    expect(String(error)).not.toContain('/Users')
+  })
+})
+
+describe('device invites', () => {
+  it('work once, for whoever is first', async () => {
+    const pc = device('Office PC')
+    await pc.link.listen('127.0.0.1', 0)
+    const code = pc.link.invite()
+    const results = await Promise.allSettled(
+      ['One', 'Two'].map((name) => device(name).link.pair(code)),
+    )
+    expect(results.map((result) => result.status).toSorted()).toEqual(['fulfilled', 'rejected'])
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { code: 'invite_invalid' },
+    })
+    expect(pc.link.status().peers).toHaveLength(1)
+  })
+
+  it('end when cancelled, replaced, expired or turned off', async () => {
+    const pc = device('Office PC')
+    const mac = device('Studio Mac')
+    await pc.link.listen('127.0.0.1', 0)
+    const refused = { code: 'invite_invalid' }
+
+    const cancelled = pc.link.invite()
+    pc.link.cancelInvite()
+    await expect(mac.link.pair(cancelled)).rejects.toMatchObject(refused)
+
+    const replaced = pc.link.invite()
+    pc.link.invite()
+    await expect(mac.link.pair(replaced)).rejects.toMatchObject(refused)
+
+    const expired = pc.link.invite()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + DEVICE_INVITE_TTL_MS })
+    await expect(mac.link.pair(expired)).rejects.toMatchObject(refused)
+    vi.useRealTimers()
+
+    const { port } = pc.link.status()
+    const stale = pc.link.invite()
+    await pc.link.disable()
+    await pc.link.listen('127.0.0.1', port)
+    await expect(mac.link.pair(stale)).rejects.toMatchObject(refused)
+    expect(pc.link.status().peers).toEqual([])
+    expect(mac.link.status().peers).toEqual([])
+  })
+
+  it('never store or reveal their secret', async () => {
+    const { pc, mac } = await pairedDevices()
+    const { secret } = decodeInvite(pc.link.invite())
+    for (const { disk, link } of [pc, mac]) {
+      expect(disk.key).toHaveLength(43)
+      expect(disk.state).not.toContain(disk.key)
+      expect(disk.state).not.toContain(secret)
+      expect(JSON.stringify(link.status())).not.toContain(disk.key)
+    }
+  })
+
+  it('accept wrapped codes and refuse malformed, public or own ones', async () => {
+    const pc = device('Office PC')
+    const mac = device('Studio Mac')
+    await pc.link.listen('127.0.0.1', 0)
+    const invalid = { code: 'invalid' }
+    await expect(mac.link.pair('')).rejects.toMatchObject(invalid)
+    await expect(mac.link.pair('syntax-device-1.e30')).rejects.toMatchObject(invalid)
+    const elsewhere = encodeInvite({ ...decodeInvite(pc.link.invite()), address: '8.8.8.8' })
+    await expect(mac.link.pair(elsewhere)).rejects.toMatchObject(invalid)
+    await expect(pc.link.pair(pc.link.invite())).rejects.toMatchObject(invalid)
+
+    const code = pc.link.invite()
+    await mac.link.pair(`  ${code.slice(0, 40)}\n${code.slice(40)}\n`)
+    expect(mac.link.status().peers).toHaveLength(1)
+  })
+
+  it('used again by the same device keep one pairing and take the new address', async () => {
+    const { pc, mac, pcId, macId } = await pairedDevices()
+    const before = pc.link.status().port
+    await pc.link.listen('127.0.0.1', 0)
+    expect(pc.link.status().port).not.toBe(before)
+    await expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'unreachable' })
+    await mac.link.pair(pc.link.invite())
+    expect(peerOf(mac, 'outgoing').id).toBe(pcId)
+    expect(pc.link.status().peers.map((peer) => peer.id)).toEqual([macId])
+    await expect(mac.link.request(pcId, 1)).resolves.toMatchObject({ request: 1 })
+  })
+})
+
+describe('device link recovery', () => {
+  it('works again after either device restarts, without pairing again', async () => {
+    const { pc, mac, pcId, macId } = await pairedDevices()
+    const { port } = pc.link.status()
+    await pc.link.close()
+    await expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'unreachable' })
+
+    const restartedPc = device('Office PC', { disk: pc.disk })
+    expect(restartedPc.link.status().enabled).toBe(false)
+    await restartedPc.link.resume()
+    expect(restartedPc.link.status()).toMatchObject({ enabled: true, port })
+    expect(peerOf(restartedPc, 'incoming').id).toBe(macId)
+    await expect(mac.link.request(pcId, 2)).resolves.toMatchObject({ request: 2 })
+
+    await mac.link.close()
+    const restartedMac = device('Studio Mac', { disk: mac.disk })
+    await expect(restartedMac.link.request(pcId, 3)).resolves.toMatchObject({ request: 3 })
+    expect([pc.disk.keyWrites, mac.disk.keyWrites]).toEqual([1, 1])
+  })
+
+  it('stays off after a restart once turned off, and keeps its pairings', async () => {
+    const { pc, mac, pcId } = await pairedDevices()
+    await pc.link.disable()
+    expect(pc.link.status()).toMatchObject({ enabled: false, peers: [{ name: 'Studio Mac' }] })
+    await expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'unreachable' })
+    await pc.link.close()
+    const restarted = device('Office PC', { disk: pc.disk })
+    await restarted.link.resume()
+    expect(restarted.link.status().enabled).toBe(false)
+  })
+
+  it('reports a port in use and can resume later', async () => {
+    const { pc } = await pairedDevices()
+    const other = device('Office PC', { disk: { ...pc.disk } })
+    await expect(other.link.resume()).rejects.toThrow(/already in use/)
+    expect(other.link.status().enabled).toBe(false)
+    await pc.link.close()
+    await other.link.resume()
+    expect(other.link.status().enabled).toBe(true)
+  })
+
+  it('does not replace a missing key that paired devices trust', async () => {
+    const { pc } = await pairedDevices()
+    await pc.link.close()
+    const disk: Disk = { ...pc.disk, key: undefined, keyWrites: 0 }
+    const restarted = device('Office PC', { disk })
+    await expect(restarted.link.resume()).rejects.toThrow(/key of this device/)
+    expect(disk.keyWrites).toBe(0)
+  })
+
+  it('says whether an unanswered request may have run', async () => {
+    let started = () => {}
+    const running = new Promise<void>((resolve) => (started = resolve))
+    const { pc, mac, pcId } = await pairedDevices({
+      onRequest: () => {
+        started()
+        return new Promise(() => undefined)
+      },
+    })
+    const pending = mac.link.request(pcId, 'start')
+    const lost = expect(pending).rejects.toMatchObject({ code: 'lost' })
+    await running
+    await pc.link.close()
+    await lost
+  })
+
+  it('allows a 15 second call and gives up on a longer one', async () => {
+    let finish: (value: string) => void = () => {}
+    let started = () => {}
+    const { mac, pcId } = await pairedDevices({
+      onRequest: () => {
+        started()
+        return new Promise((resolve) => (finish = resolve))
+      },
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    for (const [wait, outcome] of [
+      [15_000, 'answered'],
+      [CALL_TIMEOUT_MS, 'lost'],
+    ] as const) {
+      const running = new Promise<void>((resolve) => (started = resolve))
+      const settled = mac.link
+        .request(pcId, 'slow')
+        .catch((error: unknown) => (error instanceof DeviceLinkError ? error.code : error))
+      await running
+      vi.advanceTimersByTime(wait)
+      finish('answered')
+      await expect(settled).resolves.toBe(outcome)
+    }
+  })
+})
+
+describe('device link revocation', () => {
+  it('cuts an open request and refuses the device from then on', async () => {
+    let started = () => {}
+    const running = new Promise<void>((resolve) => (started = resolve))
+    const onRequest = vi.fn(() => {
+      started()
+      return new Promise(() => undefined)
+    })
+    const { pc, mac, pcId, macId } = await pairedDevices({ onRequest })
+    const cut = expect(mac.link.request(pcId, 'watch')).rejects.toMatchObject({ code: 'lost' })
+    await running
+    await pc.link.forget(macId)
+    await cut
+    expect(pc.link.status().peers).toEqual([])
+
+    await expect(mac.link.request(pcId, 'again')).rejects.toMatchObject({ code: 'not_paired' })
+    await expect(mac.link.request(pcId, 'x'.repeat(1_000_000))).rejects.toMatchObject({
+      code: 'not_paired',
+    })
+    expect(onRequest).toHaveBeenCalledOnce()
+
+    await pc.link.close()
+    const restarted = device('Office PC', { disk: pc.disk, onRequest })
+    await restarted.link.resume()
+    await expect(mac.link.request(pcId, 'again')).rejects.toMatchObject({ code: 'not_paired' })
+    expect(onRequest).toHaveBeenCalledOnce()
+
+    // Pairing again is a new decision, so nothing granted to the old id carries over.
+    await mac.link.pair(restarted.link.invite())
+    expect(peerOf(restarted, 'incoming').id).not.toBe(macId)
+  })
+
+  it('leaves other devices connected', async () => {
+    const { pc, macId } = await pairedDevices()
+    const laptop = device('Laptop')
+    await laptop.link.pair(pc.link.invite())
+    await pc.link.forget(macId)
+    await expect(laptop.link.request(peerOf(laptop, 'outgoing').id, 1)).resolves.toMatchObject({
+      request: 1,
+    })
+  })
+
+  it('holds even when it cannot be saved', async () => {
+    let full = false
+    const disk: Disk = { state: undefined, key: undefined, keyWrites: 0 }
+    const { pc, mac, pcId, macId } = await pairedDevices({
+      write: (value) => {
+        if (full) throw new Error('disk full')
+        disk.state = value
+      },
+    })
+    full = true
+    await expect(pc.link.forget(macId)).rejects.toThrow('disk full')
+    await expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'not_paired' })
+    await expect(pc.link.disable()).rejects.toThrow('disk full')
+    expect(pc.link.status().enabled).toBe(false)
+    await expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'unreachable' })
+  })
+
+  it('stops this device asking a host it removed', async () => {
+    let started = () => {}
+    const running = new Promise<void>((resolve) => (started = resolve))
+    const { mac, pcId } = await pairedDevices({
+      onRequest: () => {
+        started()
+        return new Promise(() => undefined)
+      },
+    })
+    const cut = expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'closed' })
+    await running
+    await mac.link.forget(pcId)
+    await cut
+    await expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'not_paired' })
+  })
+})
+
+describe('device link strangers', () => {
+  async function listening() {
+    const onRequest = vi.fn(async () => 'answered')
+    const pc = device('Office PC', { onRequest })
+    await pc.link.listen('127.0.0.1', 0)
+    const { secret, ...host } = decodeInvite(pc.link.invite())
+    return { pc, host, secret, onRequest }
+  }
+
+  it('refuses browsers, other paths and plain web requests', async () => {
+    const { host } = await listening()
+    const base = `127.0.0.1:${host.port}`
+    for (const [path, headers] of [
+      [DEVICE_LINK_PATH, { origin: 'http://127.0.0.1:5184' }],
+      [DEVICE_LINK_PATH, { origin: 'null' }],
+      ['/link', {}],
+      ['/', {}],
+    ] as const) {
+      const socket = new WebSocket(`ws://${base}${path}`, { headers })
+      const [error] = await once(socket, 'error').catch((reason: unknown) => [reason])
+      expect(String(error)).toContain('403')
+    }
+    expect((await fetch(`http://${base}${DEVICE_LINK_PATH}`)).status).toBe(404)
+  })
+
+  it('refuses the phone handshake, a wrong host key and text frames', async () => {
+    const { host, onRequest } = await listening()
+    const stranger = generateNoiseKeyPair()
+    const phone = await rawConnection(host, stranger, Buffer.from('tastecode-link/1'))
+    phone.socket.send(phone.hello)
+    await phone.closed
+    const publicKey = generateNoiseKeyPair().publicKey.toString('base64url')
+    const wrongKey = await rawConnection({ ...host, publicKey }, stranger, DEVICE_LINK_PROLOGUE)
+    wrongKey.socket.send(wrongKey.hello)
+    await wrongKey.closed
+    const text = await rawConnection(host, stranger, DEVICE_LINK_PROLOGUE)
+    text.socket.send('{"type":"request"}')
+    await text.closed
+    expect(onRequest).not.toHaveBeenCalled()
+  })
+
+  it('does not answer an unpaired key, and a replayed hello pairs nobody', async () => {
+    const { pc, host, onRequest } = await listening()
+    const raw = await rawConnection(host, generateNoiseKeyPair(), DEVICE_LINK_PROLOGUE)
+    raw.socket.send(raw.hello)
+    const [welcome] = await once(raw.socket, 'message')
+    const { session } = raw.initiator.readMessage2(welcome)
+    const request = Buffer.from(JSON.stringify({ type: 'request', payload: 'run' }))
+    sendMessage(raw.socket, session.send, request, () => undefined)
+    const [frame] = await once(raw.socket, 'message')
+    const answer = new MessageReader(session.receive).push(frame)
+    expect(JSON.parse(String(answer))).toMatchObject({ ok: false, code: 'not_paired' })
+    await raw.closed
+
+    const replay = await rawConnection(host, generateNoiseKeyPair(), DEVICE_LINK_PROLOGUE)
+    replay.socket.send(raw.hello)
+    await once(replay.socket, 'message')
+    replay.socket.send(Buffer.alloc(200))
+    await replay.closed
+    expect(onRequest).not.toHaveBeenCalled()
+    expect(pc.link.status().peers).toEqual([])
+  })
+
+  it('drops connections that never finish the handshake', async () => {
+    const { host } = await listening()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const silent = await rawConnection(host, generateNoiseKeyPair(), DEVICE_LINK_PROLOGUE)
+    const stalled = await rawConnection(host, generateNoiseKeyPair(), DEVICE_LINK_PROLOGUE)
+    stalled.socket.send(stalled.hello)
+    await once(stalled.socket, 'message')
+    vi.advanceTimersByTime(HANDSHAKE_TIMEOUT_MS)
+    await Promise.all([silent.closed, stalled.closed])
+  })
+
+  it('closes with connections of every kind still open', async () => {
+    const { pc, host } = await listening()
+    const tcp = connect(host.port, '127.0.0.1')
+    await once(tcp, 'connect')
+    const silent = await rawConnection(host, generateNoiseKeyPair(), DEVICE_LINK_PROLOGUE)
+    await pc.link.close()
+    await silent.closed
+    expect(pc.link.status().enabled).toBe(false)
+    await expect(pc.link.listen('127.0.0.1', 0)).rejects.toMatchObject({ code: 'closed' })
+    expect(() => pc.link.invite()).toThrow(DeviceLinkError)
+  })
+})
+
+describe('device addresses', () => {
+  it('are plain loopback, local network or tailnet IPs', () => {
+    for (const address of [
+      '127.0.0.1',
+      '10.1.2.3',
+      '172.16.0.1',
+      '172.31.255.255',
+      '192.168.1.20',
+      '100.64.0.1',
+      '100.127.255.254',
+      '::1',
+      'fd7a:115c:a1e0::1',
+      '::ffff:192.168.1.20',
+    ]) {
+      expect(isDeviceAddress(address), address).toBe(true)
+    }
+    for (const address of [
+      '',
+      'localhost',
+      '0.0.0.0',
+      '::',
+      '8.8.8.8',
+      '172.32.0.1',
+      '100.128.0.1',
+      '169.254.169.254',
+      'fe80::1',
+      'fd00::1%en0',
+      'fc::1',
+      '2001:4860:4860::8888',
+      '::ffff:8.8.8.8',
+    ]) {
+      expect(isDeviceAddress(address), address).toBe(false)
+    }
+  })
+
+  it('are the only ones it listens on', async () => {
+    const { link } = device('Office PC')
+    for (const [address, port] of [
+      ['0.0.0.0', 0],
+      ['localhost', 0],
+      ['8.8.8.8', 0],
+      ['127.0.0.1', -1],
+      ['127.0.0.1', 70_000],
+    ] as const) {
+      await expect(link.listen(address, port)).rejects.toMatchObject({ code: 'invalid' })
+    }
+    expect(link.status().enabled).toBe(false)
+  })
+})

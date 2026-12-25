@@ -192,9 +192,11 @@ import {
   AGENT_TOOLS_SERVER_ID,
   AgentToolError,
   AgentToolsEndpoint,
+  type AgentToolsCaller,
   type AgentToolsGrant,
   type AppToolsBroker,
   type BrowserToolsBroker,
+  type FleetToolsBroker,
   type ScheduleToolsBroker,
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
@@ -812,6 +814,8 @@ export class Orchestrator {
   #computerUse: ComputerUseBroker
   /** Each parent chat's token for the agent tools, kept while it exists. */
   #agentToolGrants = new Map<string, AgentToolsGrant>()
+  /** Chats started `confined`: they never get the app's own tools, a later resume included. */
+  #confinedThreads = new Set<string>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
   /** One Browser card per turn and site (browser-turn-grant.ts). */
@@ -1132,6 +1136,8 @@ export class Orchestrator {
       accounts?: AccountDirectory
       /** The schedules of a chat's project, for its agent; without it agents get no tool for them. */
       scheduleTools?: ScheduleToolsBroker
+      /** The user's paired devices, for a chat's agent; without it agents get no tool for them. */
+      fleetTools?: FleetToolsBroker
       /** Test override for the memory-scaled number of sub-agents that work at once. */
       subagentSlots?: number
       /** Test override for the hardware-scaled warm idle runtime limit. */
@@ -1300,6 +1306,7 @@ export class Orchestrator {
             themes: handlers.appTools.themes,
           },
           handlers.scheduleTools,
+          handlers.fleetTools && this.#fleetToolsOfChats(handlers.fleetTools),
         )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
@@ -2214,8 +2221,8 @@ export class Orchestrator {
     const simulatorInstructions =
       threadId !== undefined &&
       (PROVIDER_CAPABILITIES[provider].managedMcp || PROVIDER_CAPABILITIES[provider].agentTools) &&
-      this.#simulatorAgent?.mcpConfigForThread(threadId)
-        ? this.#simulatorAgent.instructions
+      this.#simulatorFor(threadId)
+        ? this.#simulatorAgent?.instructions
         : undefined
     return {
       instructions: composeInstructions(
@@ -2660,6 +2667,7 @@ export class Orchestrator {
   }
 
   #mcpRuntimeOptions(provider: ProviderId, projectPath: string, threadId?: string): StartOptions {
+    if (threadId && this.#confinedThreads.has(threadId)) return { mcpServers: [] }
     const canManage = PROVIDER_CAPABILITIES[provider].managedMcp
     const canInjectSimulator = canManage || PROVIDER_CAPABILITIES[provider].agentTools
     if (!canInjectSimulator) return {}
@@ -2677,8 +2685,8 @@ export class Orchestrator {
         }
       }
     }
-    if (threadId !== undefined && this.#simulatorAgent) {
-      const injected = this.#simulatorAgent.mcpConfigForThread(threadId)
+    if (threadId !== undefined) {
+      const injected = this.#simulatorFor(threadId)
       if (injected && !mcpServers.some((entry) => entry.id === injected.server.id)) {
         mcpServers.push(injected.server)
         Object.assign(mcpCredentials, injected.credentials)
@@ -2686,6 +2694,13 @@ export class Orchestrator {
     }
     if (!canManage && mcpServers.length === 0) return {}
     return { mcpServers, mcpCredentials }
+  }
+
+  /** The simulator tools of a chat; a confined one works in its folder only. */
+  #simulatorFor(threadId: string) {
+    return this.#confinedThreads.has(threadId)
+      ? undefined
+      : this.#simulatorAgent?.mcpConfigForThread(threadId)
   }
 
   /** Whether a chat on `provider` gets the agent tools. Synchronous, so other starts keep their timing. */
@@ -2707,6 +2722,7 @@ export class Orchestrator {
   ): Promise<{ options: StartOptions; grant?: AgentToolsGrant }> {
     const endpoint = this.#agentTools
     if (!endpoint || !PROVIDER_CAPABILITIES[provider].agentTools) return { options: mcp }
+    if (threadId && this.#confinedThreads.has(threadId)) return { options: mcp }
     let url: string
     try {
       url = await endpoint.url()
@@ -2789,6 +2805,26 @@ export class Orchestrator {
   /** The user's Stop: one chat's control (and its turn), or every chat's. */
   stopComputerUse(threadId?: string): ComputerUseStatus {
     return this.#computerUse.stop(threadId)
+  }
+
+  /**
+   * The device tools, held back while the provider reports a sub-agent of its own: that one calls
+   * through its chat's connection, and only the chat itself may use the user's devices.
+   */
+  #fleetToolsOfChats(fleet: FleetToolsBroker): FleetToolsBroker {
+    const chat = (caller: AgentToolsCaller) => {
+      if (this.#engineSubagents.has(caller.threadId))
+        throw new AgentToolError(
+          'Devices are not available while a sub-agent of this chat is running. Try again when it is done.',
+        )
+      return caller
+    }
+    return {
+      offered: (caller) => fleet.offered(caller),
+      list: async (caller) => fleet.list(chat(caller)),
+      run: async (caller, args) => fleet.run(chat(caller), args),
+      runs: async (caller, args) => fleet.runs(chat(caller), args),
+    }
   }
 
   /** The chat's running turn, for computer use; only a chat the user talks to may use it. */
@@ -3067,6 +3103,9 @@ export class Orchestrator {
   /**
    * `options.accountId` pins the chat to that provider account; absent, the
    * provider's active one. The chat runs as that account from then on.
+   *
+   * `options.confined`: the chat never gets the app's own tools (sub-agents, browser,
+   * schedules, simulators), so its work stays in its folder and with its agent.
    */
   async startThread(
     provider: ProviderId,
@@ -3075,6 +3114,7 @@ export class Orchestrator {
       accountId?: AccountId | undefined
       /** An earlier chat whose conversation this one carries on. */
       continueFrom?: string | undefined
+      confined?: boolean | undefined
     } = {},
   ): Promise<Thread> {
     const resolved = resolveWorkspacePath(workspacePath)
@@ -3512,17 +3552,24 @@ export class Orchestrator {
   async #startThread(
     provider: ProviderId,
     workspacePath: string,
-    options: StartOptions & {
+    {
+      confined = false,
+      ...options
+    }: StartOptions & {
       accountId?: AccountId | undefined
       continueFrom?: string | undefined
+      confined?: boolean | undefined
     },
     generation: { dispose: number; panic: number; project: OperationGeneration },
   ): Promise<Thread> {
-    const simulatorThreadKey = options.ephemeral ? undefined : `${provider}-${crypto.randomUUID()}`
-    const mcp = this.#mcpRuntimeOptions(provider, workspacePath, simulatorThreadKey)
+    const ownTools = !options.ephemeral && !confined
+    const simulatorThreadKey = ownTools ? `${provider}-${crypto.randomUUID()}` : undefined
+    const mcp = confined
+      ? { mcpServers: [] }
+      : this.#mcpRuntimeOptions(provider, workspacePath, simulatorThreadKey)
     // Awaited only when offered, so other starts keep their timing.
     const agentTools =
-      !options.ephemeral && this.#offersAgentTools(provider)
+      ownTools && this.#offersAgentTools(provider)
         ? await this.#agentToolsOptions(provider, undefined, mcp)
         : { options: mcp, grant: undefined }
     try {
@@ -3534,6 +3581,7 @@ export class Orchestrator {
         agentTools.options,
         simulatorThreadKey,
       )
+      if (confined) this.#confinedThreads.add(thread.id)
       if (agentTools.grant) {
         agentTools.grant.bind(thread.id)
         this.#agentToolGrants.set(thread.id, agentTools.grant)
@@ -6671,6 +6719,7 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#confinedThreads.delete(threadId)
     this.#reviewUndos.delete(threadId)
     this.#turnUndos.delete(threadId)
     this.#background.forget(threadId)

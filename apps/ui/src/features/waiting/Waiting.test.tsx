@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import type { FleetState } from '@harness/contracts'
 import type { ChatItem, ChatSummary, ChatWaiting } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,6 +20,19 @@ const store = vi.hoisted(() => {
       for (const listener of listeners) listener()
     },
     chats: () => chats,
+    listeners,
+  }
+})
+const fleet = vi.hoisted(() => {
+  let state: unknown = null
+  const listeners = new Set<() => void>()
+  return {
+    act: vi.fn(async () => ({})),
+    state: () => state,
+    set(next: unknown) {
+      state = next
+      for (const listener of listeners) listener()
+    },
     listeners,
   }
 })
@@ -61,10 +75,21 @@ vi.mock('../subagents/store', async () => {
       talkId(chat, item, asking),
   }
 })
+vi.mock('../fleet/store', async () => {
+  const { useSyncExternalStore } = await import('react')
+  return {
+    useFleet: () =>
+      useSyncExternalStore((listener) => {
+        fleet.listeners.add(listener)
+        return () => fleet.listeners.delete(listener)
+      }, fleet.state),
+    fleetAction: fleet.act,
+  }
+})
 vi.mock('../../styles/chat.css', () => ({}))
 
 const { Waiting } = await import('./Waiting')
-const { WAITING_WORDS, rowOf, waitingOf } = await import('./items')
+const { WAITING_WORDS, fleetAsks, rowOf, waitingCount, waitingOf } = await import('./items')
 const { isWaitingKey } = await import('./keys')
 
 const waits = (...items: [ChatWaiting['kind'], string, number][]): ChatWaiting[] =>
@@ -123,6 +148,84 @@ afterEach(() => {
   act(() => root.unmount())
   document.body.replaceChildren()
   vi.clearAllMocks()
+  fleet.set(null)
+})
+
+describe('a step between devices', () => {
+  const step = (id: string, state: string, createdAt: number) => ({
+    id,
+    runId: 'r1',
+    name: `Step ${id}`,
+    peerId: 'p1',
+    peerName: 'Mac mini',
+    projectPath: '/w/app',
+    targetId: 't1',
+    kind: 'check',
+    detail: 'pnpm test',
+    direction: 'incoming',
+    state,
+    base: 'a1b2c3d4',
+    snapshotId: 's1',
+    files: [],
+    bytes: 0,
+    createdAt,
+    updatedAt: createdAt,
+    output: '',
+    step: 0,
+  })
+  const state = (...jobs: unknown[]) =>
+    ({ name: 'This Mac', peers: [], shares: [], jobs }) as unknown as FleetState
+  const cards = () =>
+    [...page.querySelectorAll<HTMLElement>('[data-job]')].map((one) => one.dataset['job'])
+
+  it('waits here only while it is yours to answer, oldest first', async () => {
+    await draw()
+    const now = state(step('b', 'approval', 2), step('a', 'approval', 1), step('c', 'waiting', 0))
+    expect(fleetAsks(now).map((one) => one.id)).toEqual(['a', 'b'])
+    expect(fleetAsks(null)).toEqual([])
+    expect(waitingCount([])).toBe(0)
+    expect(waitingCount([], now)).toBe(2)
+  })
+
+  it('stands under the chats, and none of the page’s keys answer anything from in it', async () => {
+    await draw()
+    await act(async () => fleet.set(state(step('a', 'approval', 1))))
+    expect(cards()).toEqual(['a'])
+    const allow = page.querySelector<HTMLElement>('[data-job] [data-ink]')!
+    allow.focus()
+    await new Promise((done) => setTimeout(done, 450))
+    await press('a', allow)
+    await press('d', allow)
+    expect(store.answerAsk).not.toHaveBeenCalled()
+    expect(store.question.send).not.toHaveBeenCalled()
+    expect(fleet.act).not.toHaveBeenCalled()
+    await act(async () => allow.click())
+    expect(fleet.act).toHaveBeenCalledWith({ op: 'decide', id: 'a', allow: true })
+    await press('Escape', allow)
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('is what waits when no chat does, and leaves the page its keys once answered', async () => {
+    store.setChats([])
+    fleet.set(state(step('a', 'approval', 1)))
+    await draw()
+    expect(page.textContent).not.toContain(WAITING_WORDS.empty)
+    page.querySelector<HTMLElement>('[data-job] [data-ink]')!.focus()
+    await act(async () => fleet.set(state(step('a', 'running', 1))))
+    expect(page.textContent).toContain(WAITING_WORDS.empty)
+    expect(page.contains(document.activeElement)).toBe(true)
+  })
+
+  it('takes no focus from a chat’s card as it comes in', async () => {
+    store.setChats([chat('c1', '', waits(['approval', 'a1', 1]))])
+    store.data.items = [{ id: 'ask:a1', kind: 'tool', tool: 'run', state: 'asking', title: 'Run' }]
+    await draw()
+    const allow = page.querySelector<HTMLElement>('[data-card="ask"]')!
+    allow.focus()
+    await act(async () => fleet.set(state(step('a', 'approval', 1))))
+    expect(document.activeElement).toBe(allow)
+    store.data.items = []
+  })
 })
 
 describe('Waiting', () => {

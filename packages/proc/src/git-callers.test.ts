@@ -99,6 +99,7 @@ const RUN_ONCE = [
   'add',
   'apply',
   'branch',
+  'checkout-index',
   'clone',
   'commit',
   'commit-tree',

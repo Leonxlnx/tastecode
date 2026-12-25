@@ -96,9 +96,11 @@ function helpText(): string {
 Usage:
   harness serve [--port <port>]
   harness history --help
+  harness devices --help
 
 Commands:
   serve  Run the core server without Electron or the web renderer.
+  devices  Host approved jobs for paired computers with the desktop closed.
   history  Measure, export, or explicitly clean saved task history.
 
 Environment:

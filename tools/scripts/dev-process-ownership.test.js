@@ -34,6 +34,7 @@ function serverEnvironment(VITE_URL) {
   let environment
   vm.runInNewContext(serverLaunch(), {
     VITE_URL,
+    fleetWindowToken: 'test-launch',
     URL,
     run: (_name, _package, _args, env) => {
       environment = env
@@ -41,6 +42,10 @@ function serverEnvironment(VITE_URL) {
   })
   return environment
 }
+
+test('the dev server gets the desktop proof for this launch', () => {
+  assert.equal(serverEnvironment('http://127.0.0.1:5184').HARNESS_FLEET_WINDOW_TOKEN, 'test-launch')
+})
 
 test('the dev server trusts the same HTTP origin that Electron loads', () => {
   for (const VITE_URL of ['http://127.0.0.1:5183', 'http://127.0.0.1:5510']) {

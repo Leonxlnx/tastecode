@@ -54,6 +54,7 @@ import { BarLens } from './features/composer/BarLens'
 import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertInField, isInserting } from './features/composer/insert'
+import { WorkflowButton } from './features/fleet/WorkflowButton'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { useEngineState } from './features/sidebar/store'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
@@ -1480,6 +1481,15 @@ export function Composer({
         ? 'A worktree needs Git in this folder'
         : 'A worktree needs a project with Git'
 
+  // Checks on your other devices (features/fleet): nothing until one is paired.
+  const checks = (
+    <WorkflowButton
+      chat={chat?.id}
+      folder={folder}
+      {...(chat?.checkout ? { checkout: chat.checkout } : {})}
+    />
+  )
+
   return (
     <form
       ref={form}
@@ -1856,6 +1866,7 @@ export function Composer({
               <SwapText text={chip.label} />
             </button>
             {extras.creatify}
+            {docked && checks}
           </div>
           {docked && (accountButton || runsIn === 'worktree') && (
             <div className="yl-chat__group">
@@ -1974,6 +1985,7 @@ export function Composer({
           </div>
           <div className="yl-chat__group">
             {accountButton}
+            {checks}
             {workspaceButton}
           </div>
         </div>

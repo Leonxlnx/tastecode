@@ -151,6 +151,9 @@ vi.mock('./store.js', () => ({
       return undefined
     }
     setSchedulesSnapshot() {}
+    worktrees() {
+      return []
+    }
     projects() {
       state.handled.push('projects.list')
       return state.projects
@@ -949,6 +952,18 @@ describe('methods without a route', () => {
       client.terminate()
     }
   }
+
+  it.each(['fleet.status', 'fleet.act'])(
+    'rejects %s without the desktop proof even on a dev socket',
+    async (method) => {
+      running = startServer({ port: 0, fleetWindowToken: 'app-window' })
+      const listener = state.servers.at(-1)!
+      await once(listener, 'listening')
+      const address = listener.address()
+      if (!address || typeof address === 'string') throw new Error('Missing listener address')
+      expect(await ask(address.port, method)).toMatchObject({ error: { code: 'forbidden' } })
+    },
+  )
 
   it('answers a declared but unrouted method as unknown instead of an empty result', async () => {
     const { port } = await listen()

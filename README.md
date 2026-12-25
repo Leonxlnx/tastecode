@@ -57,6 +57,21 @@ pnpm dev
 replaced the previous interface (`apps/web`, deleted) on 2026-12-08; the published beta above still
 has the previous one. See [the designer's interface](./docs/luneri-ui-import.md).
 
+## Run a host without a desktop
+
+Install Node.js 22.18 or later, npm and Git on the host. Build the installer once with
+`pnpm pack:headless` from this checkout. Copy `release/syntax-host.tgz` to the host.
+Use a private network and a dedicated account. **Anyone who pairs can run programs as that user.**
+
+```text
+npm install -g ./syntax-host.tgz
+syntax-host start --allow-control --background --invite
+```
+
+In the desktop app, go to **Settings → Devices → Link to a device**. Paste the one-time
+code, then choose **New check or agent** under the host's name. See the
+[headless host guide](./docs/headless-host.md) for projects, networking and access removal.
+
 ## Local-first security model
 
 The local server owns state and orchestration. Provider processes run on your machine,

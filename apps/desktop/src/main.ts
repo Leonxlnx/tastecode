@@ -423,7 +423,10 @@ let tray: Tray | undefined
 let appIsQuitting = false
 let serverSupervisor: ServerSupervisor | undefined
 /** Proves to this app's window that the server it reaches is the one this app started. */
-let ownServerToken: string | undefined
+let ownServerToken: string | undefined = app.isPackaged
+  ? undefined
+  : process.env['HARNESS_FLEET_WINDOW_TOKEN']
+delete process.env['HARNESS_FLEET_WINDOW_TOKEN']
 /** The running server's process, to measure its memory. */
 let serverPid: number | undefined
 /** The line the server writes once its port is bound. */
