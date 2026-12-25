@@ -150,9 +150,69 @@ describe('the commit box at the foot of Changes', () => {
       path: 'E:/work/app',
       message: 'Fix the thing',
     })
-    expect($('.f-commit-done')?.textContent).toBe('Committed aaaaaaa to feature')
+    expect($('.f-commit-done')?.textContent).toBe('Committed aaaaaaa to featureUndo')
     expect(field.value).toBe('')
     expect(changed).toBe(1)
+  })
+
+  it('takes a commit back: its message and what was left out are there again', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH, branch: 'feature' })
+    engine.answers['repo.undo'] = () => ({})
+    await draw(changes())
+    await settle()
+    await act(async () => choose('E:/work/app', ['b.ts'], false))
+    const field = $<HTMLTextAreaElement>('.f-commit-box textarea')!
+    await type(field, 'Oops')
+    await click(button('Commit 2 of 3'))
+    await settle()
+    await draw(changes([change('b.ts')]))
+    await click(button('Undo'))
+    await settle()
+    expect(engine.sent.find((one) => one.type === 'repo.undo')).toMatchObject({
+      path: 'E:/work/app',
+      commit: HASH,
+    })
+    expect(changed).toBe(2)
+    await draw(changes())
+    expect(field.value).toBe('Oops')
+    expect(button('Commit 2 of 3')?.disabled).toBe(false)
+    expect($('.f-commit-done')?.textContent).toBe('Commit undone. Its changes are here again.')
+  })
+
+  it('keeps what was typed after the commit, and says why one stays', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH })
+    engine.answers['repo.undo'] = () => ({ error: 'This commit is pushed already, so it stays.' })
+    await draw(changes())
+    await settle()
+    const field = $<HTMLTextAreaElement>('.f-commit-box textarea')!
+    await type(field, 'One')
+    await click(button('Commit 3 files'))
+    await settle()
+    await type(field, 'Two')
+    await click(button('Undo'))
+    await settle()
+    expect($('[role=alert]')?.textContent).toBe('This commit is pushed already, so it stays.')
+    expect(field.value).toBe('Two')
+    expect(button('Undo')).toBeUndefined()
+  })
+
+  it('gives back the message a draft took the place of', async () => {
+    engine.answers['repo.draft'] = () => ({ message: 'fix: drafted' })
+    await draw(changes())
+    await settle()
+    const field = $<HTMLTextAreaElement>('.f-commit-box textarea')!
+    await type(field, 'My own words')
+    await click(button('Draft'))
+    await settle()
+    expect(field.value).toBe('fix: drafted')
+    await click(button('Undo'))
+    expect(field.value).toBe('My own words')
+    expect($('.f-commit-done')).toBeNull()
+    // Edited since: Undo would take the edit with it.
+    await click(button('Draft'))
+    await settle()
+    await type(field, 'fix: drafted, and mine')
+    expect(button('Undo')).toBeUndefined()
   })
 
   it('commits, drafts and ships only the files that are chosen', async () => {

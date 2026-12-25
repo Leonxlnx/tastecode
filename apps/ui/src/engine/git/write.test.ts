@@ -509,6 +509,30 @@ describe('the repo.* messages against the server', () => {
     })
   })
 
+  it('takes back a commit where it was made, or says why it stays', async () => {
+    let pushed = false
+    const { ask, calls } = engine({
+      'workspace.undoCommit': () => {
+        if (pushed) throw new Error('This commit is pushed already, so it stays.')
+        return {}
+      },
+    })
+    const message = { path: 'E:/work/app', inChat: 'th-1', commit: HASH }
+    expect(await ask({ type: 'repo.undo', id: 'u1', ...message })).toEqual({
+      type: 'repo.undone',
+      id: 'u1',
+    })
+    expect(calls('workspace.undoCommit')).toEqual([
+      { projectPath: 'E:/work/app', threadId: 'th-1', commit: HASH },
+    ])
+    pushed = true
+    expect(await ask({ type: 'repo.undo', id: 'u2', ...message })).toEqual({
+      type: 'repo.undone',
+      id: 'u2',
+      error: 'This commit is pushed already, so it stays.',
+    })
+  })
+
   it('starts a new branch in the folder, or says why it couldn’t', async () => {
     let taken = false
     const { ask, calls } = engine({

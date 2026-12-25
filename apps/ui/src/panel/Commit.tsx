@@ -30,6 +30,7 @@ import {
   setFoot,
   useFoot,
   type PullRequestText,
+  type Undo,
 } from '../features/commit/foot'
 import {
   failingChecks,
@@ -86,6 +87,9 @@ export const COMMIT_WORDS = {
         : `Commit ${grouped(files)} of ${grouped(of)}`,
   committed: (commit: string, branch?: string) =>
     `Committed ${commit.slice(0, 7)}${branch ? ` to ${branch}` : ''}`,
+  undo: 'Undo',
+  undone: 'Commit undone. Its changes are here again.',
+  drafted: 'Drafted over your message.',
   push: 'Push',
   publish: 'Publish',
   pushHint: (ahead: number, upstream: string) =>
@@ -295,8 +299,7 @@ export function CommitBox({
 
   // A file that has no changes any more is not left out of the next ones it gets.
   const named = [...out, ...Object.keys(parts)]
-  const gone =
-    named.length > 0 && named.some((one) => !changes.files.some(({ file }) => file === one))
+  const gone = named.some((one) => !changes.files.some(({ file }) => file === one))
   useEffect(() => {
     if (!active || !upToDate || !gone) return
     const listed = new Set(changes.files.map((one) => one.file))
@@ -320,7 +323,9 @@ export function CommitBox({
 
   const draft = async () => {
     if (busy) return
-    setFoot(path, { busy: 'draft', error: null })
+    // What the user typed: the draft takes its place, and Undo brings it back.
+    const typed = drafted === null && message.trim() ? message : null
+    setFoot(path, { busy: 'draft', error: null, done: null })
     const answer = await ask(
       (id) => ({ type: 'repo.draft', id, ...place, ...only }),
       'repo.drafted',
@@ -329,7 +334,12 @@ export function CommitBox({
       path,
       answer.error || !answer.message
         ? { busy: null, error: answer.error ?? COMMIT_WORDS.failed }
-        : { busy: null, drafted: version, message: answer.message },
+        : {
+            busy: null,
+            drafted: version,
+            message: answer.message,
+            ...(typed ? { done: { text: COMMIT_WORDS.drafted, undo: { message: typed } } } : {}),
+          },
     )
   }
 
@@ -352,8 +362,37 @@ export function CommitBox({
     committed(text)
     setFoot(path, {
       busy: null,
-      done: { text: COMMIT_WORDS.committed(answer.commit, answer.branch) },
+      done: {
+        text: COMMIT_WORDS.committed(answer.commit, answer.branch),
+        undo: { message: text, commit: answer.commit, out, parts },
+      },
     })
+  }
+
+  const undo = async (was: Undo) => {
+    if (busy || running) return
+    const { commit: made } = was
+    if (made === undefined)
+      return setFoot(path, { drafted: null, message: was.message, done: null })
+    setFoot(path, { busy: 'undo', error: null })
+    const answer = await ask(
+      (id) => ({ type: 'repo.undo', id, ...place, commit: made }),
+      'repo.undone',
+    )
+    if (answer.error) return setFoot(path, { busy: null, done: null, error: answer.error })
+    const now = footOf(path)
+    setFoot(path, {
+      busy: null,
+      drafted: null,
+      // What was typed since is the next commit's, and stays.
+      message: now.message.trim() ? now.message : was.message,
+      last: null,
+      out: was.out ?? now.out,
+      parts: was.parts ?? now.parts,
+      writes: now.writes + 1,
+      done: { text: COMMIT_WORDS.undone },
+    })
+    onChanged()
   }
 
   /** `text` is a commit's message now. */
@@ -674,7 +713,14 @@ export function CommitBox({
               aria-label={COMMIT_WORDS.message}
               spellCheck
               readOnly={busy === 'draft'}
-              onChange={(e) => setFoot(path, { drafted: null, message: e.target.value })}
+              onChange={(e) =>
+                setFoot(path, {
+                  drafted: null,
+                  message: e.target.value,
+                  // Undo would take what is typed now with it.
+                  ...(done?.undo && !done.undo.commit ? { done: null } : {}),
+                })
+              }
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -768,6 +814,16 @@ export function CommitBox({
               onClick={() => done.pr && askPullRequest(done.pr)}
             >
               {COMMIT_WORDS.show}
+            </button>
+          )}
+          {done.undo && (
+            <button
+              className="f-commit-btn yl-hov"
+              disabled={busy !== null || running}
+              aria-busy={busy === 'undo' || undefined}
+              onClick={() => done.undo && void undo(done.undo)}
+            >
+              <Busyable busy={busy === 'undo'}>{COMMIT_WORDS.undo}</Busyable>
             </button>
           )}
         </p>

@@ -30,6 +30,15 @@ export type ShipRun = ShipText & {
 /** Left-out hunks' ids (the chat's review names them) by the file they are in. */
 export type LeftParts = Readonly<Record<string, readonly string[]>>
 
+/** What Undo brings back: the message typed before it was drafted anew, or, with `commit`, the
+    commit's changes with the message and the choice of files it was made from. */
+export type Undo = {
+  message: string
+  commit?: string
+  out?: readonly string[]
+  parts?: LeftParts
+}
+
 export type Foot = {
   message: string
   /** The changed files left out of the next commit, by the names Changes has them. */
@@ -44,9 +53,9 @@ export type Foot = {
   form: PullRequestText | null
   /** Ship's form, while it is up. */
   ship: ShipRun | null
-  busy: 'draft' | 'commit' | 'push' | 'pr' | 'branch' | null
+  busy: 'draft' | 'commit' | 'push' | 'pr' | 'branch' | 'undo' | null
   error: string | null
-  done: { text: string; pr?: AskedPullRequest } | null
+  done: { text: string; pr?: AskedPullRequest; undo?: Undo } | null
   /** Grows with each write to the branch: it is read again then. */
   writes: number
 }
