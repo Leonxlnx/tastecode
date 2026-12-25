@@ -7408,6 +7408,18 @@ export class Store {
     }
   }
 
+  /** Whether a chat's history holds a step, by its id. */
+  hasItem(threadId: string, itemId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM events WHERE thread_id = ? AND json_valid(payload)
+             AND json_extract(payload, '$.item.id') = ? LIMIT 1`,
+        )
+        .get(threadId, itemId) !== undefined
+    )
+  }
+
   /** The shell commands a chat's agent ran up to `seq`, oldest first: they can have moved it. */
   commandsUpTo(
     threadId: string,

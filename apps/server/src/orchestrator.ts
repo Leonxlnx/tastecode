@@ -1233,6 +1233,7 @@ export class Orchestrator {
           this.#record(parentThreadId, event)
           this.#noteWorkingSubagents(parentThreadId)
         },
+        showsItem: (threadId, itemId) => this.#store.hasItem(threadId, itemId),
         interruptParent: (parentThreadId) =>
           this.interrupt(parentThreadId, 'a sub-agent (its parent chat)'),
       },

@@ -252,6 +252,8 @@ export interface SubagentHost {
   outcome(threadId: string, turnId: string): SubagentOutcome
   /** Records an event on the parent's transcript and sends it to clients. */
   recordOnParent(parentThreadId: string, event: DomainEvent): void
+  /** Whether the chat still holds a step: a Restore can have taken it out. */
+  showsItem?(threadId: string, itemId: string): boolean
   /** Stops the parent's running turn, as "Stop the turn" on its approval asks. */
   interruptParent(parentThreadId: string): Promise<void>
 }
@@ -1283,10 +1285,11 @@ export class SubagentBroker implements AgentToolsBroker {
     const { branch: _branch, ...snapshot } = run.snapshot
     run.snapshot = { ...snapshot, ...(left.branch ? { branch: left.branch } : {}) }
     this.#runs.update(run.itemId, { snapshot: run.snapshot })
-    this.#runs.saveReportDetails(run.itemId, {
-      ...this.#runs.reportDetails(run.itemId),
-      checkout: left.text,
-    })
+    const details = this.#runs.reportDetails(run.itemId)
+    this.#runs.saveReportDetails(run.itemId, { ...details, checkout: left.text })
+    // Told at an earlier start already, or a Restore took the row out of the chat.
+    if (details?.checkout === left.text) return
+    if (this.#host.showsItem?.(run.parentThreadId, run.itemId) === false) return
     this.#host.recordOnParent(run.parentThreadId, {
       type: 'item.completed',
       item: subagentRunItem(run),
