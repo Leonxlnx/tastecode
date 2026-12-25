@@ -364,7 +364,7 @@ describe('the line over the chat box while a step runs', () => {
     expect(line('ExitPlanMode', '{"plan":"Do it"}')).toBe('Writing the plan')
     expect(line('TodoWrite', '{"todos":[]}')).toBe('Updating the task list')
     // A streamed call starts before its command or file arrives: never a bare verb.
-    // A search streams in with no input yet (seen live: "Searching for in the chat's folder").
+    // A search streams in with no input yet (seen live: "Searching for in the chat’s folder").
     expect(line('Grep', '{}')).toBe('Searching')
     expect(line('Glob', '{}')).toBe('Searching')
     expect(doingAfter([started, step({ id: 'c', type: 'command', command: '' })])).toBe(

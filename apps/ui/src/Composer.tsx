@@ -80,7 +80,6 @@ import {
   allSaid,
   askCommands,
   lastSaid,
-  folderOf,
   renameChat,
   sendMessage,
   setChatSetup,
@@ -186,6 +185,7 @@ import {
 import {
   allProjects,
   openFolder,
+  placeName,
   projectOf,
   refreshProject,
   setBranch,
@@ -482,7 +482,7 @@ export function Composer({
   // No folder: a chat with no project (the host gives it a folder of its own), so there's
   // no branch to show either.
   const none = chat ? chat.cwd === '' : here === NO_FOLDER
-  const place = chat ? folderOf(chat.cwd) : here.name
+  const place = chat ? placeName(chat.cwd) : here.name
   const glyph = chat ? projects.find((one) => one.id === chat.cwd)?.icon : here.icon
   const hue = chat ? projects.find((one) => one.id === chat.cwd)?.color : here.color
   // A new chat's folder shows a branch only once git has said it's a repository (a folder with
@@ -1514,7 +1514,7 @@ export function Composer({
       ) : worktreeBlocked ? (
         <p className="yl-chat__note" role="alert">
           {repo?.failed
-            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Retry or switch to Local to run in this folder.'
+            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Try again or switch to Local to run in this folder.'
             : 'This folder isn’t a Git repository, so a new worktree can’t be created. Switch to Local to run in this folder.'}
         </p>
       ) : readUnsent ? (
@@ -1845,8 +1845,9 @@ export function Composer({
                 setPicker((open) => (open ? null : { fromKeys }))
               }}
             >
-              {/* A chat brought in may not say which model it had. */}
-              <SwapText text={inUse.name || (chatRead ? 'Choose model' : '')} />
+              {/* A chat brought in may not say which model it had. A new one has none until the
+                  agents are known: nothing to choose yet. */}
+              <SwapText text={inUse.name || (chatRead && roster.complete ? 'Choose model' : '')} />
               <ChevronIcon size={14} />
             </button>
             {/* Only for a model with levels to choose between (its own, keyed so another

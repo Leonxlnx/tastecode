@@ -212,12 +212,16 @@ function ensureActive(guest: Pick<Guest, 'isDestroyed'>, signal?: AbortSignal): 
   if (guest.isDestroyed()) throw new Error(NOT_AGENT_TAB)
 }
 
+/** How often a page that loads is looked at again. */
+const LOOK_AGAIN_MS = 100
+
 /**
  * Waits until the guest finishes loading in a cancelable way before calling Electron's
  * executeJavaScript / executeJavaScriptInIsolatedWorld. Those Electron methods otherwise queue
  * an uncancelable internal did-stop-loading wait, so a timed-out or stopped click would still
- * execute later once the slow load finished. It waits for the page itself, as they do: a frame
- * in it that keeps loading (an ad, a chat widget) must not hold a click back.
+ * execute later once the slow load finished. It waits for the page itself: a frame in it that
+ * keeps loading (an ad, a chat widget) must not hold a click back. No event says that the page
+ * is done while one does (did-stop-loading waits for every frame), so it is looked at as well.
  */
 async function waitUntilNotLoading(guest: Guest, signal?: AbortSignal): Promise<void> {
   ensureActive(guest, signal)
@@ -240,7 +244,12 @@ async function waitUntilNotLoading(guest: Guest, signal?: AbortSignal): Promise<
         cleanup()
         reject(new Error(ACT_CANCELLED))
       }
+      const look = setInterval(() => {
+        if (guest.isDestroyed()) gone()
+        else if (!guest.isLoadingMainFrame()) done()
+      }, LOOK_AGAIN_MS)
       const cleanup = () => {
+        clearInterval(look)
         off('did-stop-loading', done)
         off('destroyed', gone)
         signal?.removeEventListener('abort', abort)

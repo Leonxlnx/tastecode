@@ -40,7 +40,6 @@ import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
 import {
   deleteChat,
-  folderOf,
   isBlank,
   openChat,
   sendMessage,
@@ -62,6 +61,8 @@ import {
 } from '../features/answers/drafts'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
+import { Fold } from '../Fold'
+import { useLinger } from '../linger'
 import {
   ArrowIcon,
   ChangesIcon,
@@ -85,8 +86,12 @@ import { useAgents } from '../agents'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
+import { placeName } from '../workspace'
 
 const DAY = 24 * 60 * 60 * 1000
+const NONE: string[] = []
+/** --dur-page-out. */
+const START_GONE_MS = 120
 
 const MODEL_KEY = 'yolren.sidechat.model'
 
@@ -175,6 +180,8 @@ export function SideChatPane({
   const summary = useSummary(current)
   const data = useChat(current)
   const chat = current && summary ? summary : null
+  // The greeting: once a chat is up it fades where it was.
+  const start = useLinger(chat ? NONE : ['start'], String, START_GONE_MS)[0]
   const working = busy(chat)
   const { rows } = rowsOf(data.items)
   // The agents' models arrive from the agents service: read again when they change.
@@ -281,7 +288,9 @@ export function SideChatPane({
   const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = thread.current
-    const inner = box?.querySelector(':scope > :not(.yl-edge)')
+    // Its rows, not the greeting that is still on its way out beside them.
+    const inner =
+      box?.querySelector(':scope > .yl-side__rows') ?? box?.querySelector(':scope > :not(.yl-edge)')
     if (!box || !(inner instanceof HTMLElement)) return
     const following = followEnd(box, inner)
     follower.current = following
@@ -430,8 +439,14 @@ export function SideChatPane({
         <div className="yl-side__main" inert={history}>
           <div className="yl-side__thread" ref={thread}>
             <div className="yl-edge" aria-hidden />
-            {!chat ? (
-              <div className="yl-side__start" key={greet} data-enter={greet > 0 || undefined}>
+            {start && (
+              <div
+                className="yl-side__start"
+                key={greet}
+                data-enter={greet > 0 || undefined}
+                data-gone={start.gone || undefined}
+                inert={start.gone}
+              >
                 <p className="yl-side__hello">Ask on the side</p>
                 <p className="yl-side__sub">
                   {none || !path ? 'Quick questions' : `Quick questions about ${name}`}, kept out of
@@ -451,7 +466,8 @@ export function SideChatPane({
                   ))}
                 </div>
               </div>
-            ) : (
+            )}
+            {chat && (
               <div className="yl-side__rows">
                 {blank && <Nothing chat={chat.id} data={data} />}
                 {(blank ? [] : rows).map((row, i) => {
@@ -523,11 +539,13 @@ export function SideChatPane({
               </div>
             )}
           </div>
-          {why && (
-            <p className="yl-side__failed" role="status">
-              {why}
-            </p>
-          )}
+          <Fold>
+            {why && (
+              <p className="yl-side__failed" role="status">
+                {why}
+              </p>
+            )}
+          </Fold>
           <form
             className="yl-side__box"
             onSubmit={(e) => {
@@ -655,7 +673,7 @@ export function SideChatPane({
                         <span className="yl-hist__text">
                           <span className="yl-hist__title">{one.title}</span>
                           <span className="yl-hist__sub">
-                            {folderOf(one.cwd)}
+                            {placeName(one.cwd)}
                             {one.state === 'waiting'
                               ? ' · needs you'
                               : one.state === 'running'

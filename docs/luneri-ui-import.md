@@ -1448,6 +1448,11 @@ fixed colour of his gets the same treatment.
   keep text matches and the reader's place when only part of the chat is on screen.
   `chat/items.tsx` keeps approvals tied to their requests, an approval card says a long reason
   once, and a turn whose changes were undone offers no Commit (`undone`, from `ChatView.tsx`). `chat/Restore.tsx` keeps earlier Undo steps.
+- `styles/desktop.css`: `.yl-edge::after` rests clear and its fade ends at full. Why: a box too short
+  to scroll has no scroll timeline, so the fade lay over the first message of a short side chat.
+- `chat/ChatView.tsx`, `Composer.tsx`, `pages/NewDesign.tsx`, `panel/SideChat.tsx`, `panel/parts.tsx` and
+  `PullRequests.tsx` name a folder with `placeName` (`workspace.ts`). Why: a renamed or imported project
+  had its name in the sidebar and the folder's in the head of its chats.
 - `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late
@@ -1527,6 +1532,27 @@ fixed colour of his gets the same treatment.
 - `pages/SwapText.tsx`, `.nd-swap__ch[data-unseen]` in `styles/desktop.css`: spaces, and with `room` the
   letters past the end of their place, don't move in a swap. `PageTabs.tsx` gives the 200 px of a tab's name.
 - `flip.ts`: a still picture is made only of a row that left, not of every row beforehand.
+
+### `apps/ui/src`: nothing appears, goes or jumps at once (motion, 2026-12-25)
+
+Ours: `linger.ts` (what has gone stays drawn, unreachable, until it has faded), `Fold.tsx` (one
+thing, or each row of a list, in a room that opens and closes), `Flipping.tsx` (rows that change
+from outside glide), `Gliding.tsx` (a box whose parts change glides to its new height),
+`settings/Acts.tsx` (an action's question in the place of its button).
+
+His files use them, with no other change to what they show:
+
+- `styles/desktop.css`, `new-design.css`, `panel.css`, `chat.css`, `tokens.css`, `effort.css` and
+  `swap-text.css`: the page and
+  view tokens (`--dur-page-*`, `--dur-view-*`), `yl-arrive` for what comes in where it stands,
+  `.yl-room`, soft edges where a list goes on, one pace for the large surfaces.
+- `pages/NewDesign.tsx`: pages fade over each other, and the panel slides over the chat where there is
+  no room for both. `RightPanel.tsx`: tools, tool list and tab strip fade.
+- `Settings.tsx`, `Feedback.tsx`, `NewProject.tsx`, `GitHubSignIn.tsx`, `ModuleNav.tsx`,
+  `PullRequests.tsx`, `Avatar.tsx`, `ModelPicker.tsx`, `flip.ts`, `panel/Browser.tsx`, `Files.tsx`,
+  `Info.tsx`, `SideChat.tsx`, `Tasks.tsx`, `Changes.tsx`, `Runs.tsx`, `QuickOpen.tsx`, `Profile.tsx`,
+  `PictureCrop.tsx`, `ImagePeek.tsx` and `tabs.ts`: exits, rooms and arrivals. A fold keeps its last
+  words while it closes.
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 

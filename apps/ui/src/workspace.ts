@@ -84,6 +84,13 @@ export const allProjects = (opened: Project[]) =>
         ...state.known.filter((one) => !opened.some((mine) => mine.id === one.id)),
       ]
 
+/** What a folder is called: the name of the project in it, as the sidebar has it, else its own. */
+export const placeName = (path: string) =>
+  path ? (state.known.find((one) => one.id === path)?.name ?? folderName(path)) : NO_FOLDER.name
+
+/** The same, for what stays on screen while a project is renamed. */
+export const usePlaceName = (path: string) => useSyncExternalStore(subscribe, () => placeName(path))
+
 /**
  * The folders in which a repository can be opened here: those of every project, however it came
  * to the sidebar, the ones opened in this window first. Not the designer's examples.

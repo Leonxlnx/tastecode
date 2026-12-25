@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { runningLook } from '../chats'
-import { play, snapshot, type Snapshot } from '../flip'
+import { Flipping } from '../Flipping'
+import { Fold } from '../Fold'
 import { FailedIcon, RunningIcon, StopIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
@@ -29,8 +30,6 @@ export function TasksPane({ active }: PaneProps) {
   const tasks = useTasks()
   const [openIds, setOpenIds] = useState<string[]>([])
   const [now, setNow] = useState(() => Date.now())
-  const list = useRef<HTMLDivElement>(null)
-  const flipFrom = useRef<Snapshot | null>(null)
 
   useEffect(() => {
     if (!active) return
@@ -39,28 +38,22 @@ export function TasksPane({ active }: PaneProps) {
     return () => clearInterval(timer)
   }, [active])
 
-  useLayoutEffect(() => {
-    if (flipFrom.current && list.current) play(list.current, flipFrom.current)
-    flipFrom.current = null
-  })
-
-  const clear = () => {
-    if (list.current) flipFrom.current = snapshot(list.current)
-    clearFinished()
-  }
-
   const running = runningCount(tasks)
   const finished = tasks.length - running
 
   return (
     <>
-      <PaneHead title="Background tasks" detail={running ? `${running} running` : undefined}>
-        {finished > 0 && (
-          <button className="yl-textbtn" onClick={clear}>
-            Clear finished
-          </button>
+      <Fold>
+        {tasks.length > 0 && (
+          <PaneHead title="Background tasks" detail={running ? `${running} running` : undefined}>
+            {finished > 0 && (
+              <button className="yl-textbtn yl-arrive" onClick={clearFinished}>
+                Clear finished
+              </button>
+            )}
+          </PaneHead>
         )}
-      </PaneHead>
+      </Fold>
       <div className="yl-pane__body">
         {tasks.length === 0 ? (
           <Empty
@@ -68,7 +61,7 @@ export function TasksPane({ active }: PaneProps) {
             detail="Servers, watchers and builds that agents start show up here."
           />
         ) : (
-          <div className="yl-tasks" ref={list}>
+          <Flipping className="yl-tasks" of={tasks.map((task) => task.id).join(' ')}>
             {tasks.map((task) => (
               <TaskRow
                 key={task.id}
@@ -85,7 +78,7 @@ export function TasksPane({ active }: PaneProps) {
                 onStop={() => stopTask(task.id)}
               />
             ))}
-          </div>
+          </Flipping>
         )}
       </div>
     </>

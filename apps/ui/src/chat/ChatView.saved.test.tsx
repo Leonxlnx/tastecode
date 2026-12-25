@@ -173,7 +173,7 @@ it('says what it waits for while there is nothing to show', async () => {
   expect(under()).toBe('Not readNew.')
   await history([note], { failed: 'The saved session file is damaged.' })
   expect(column().textContent).toBe(
-    'This chat couldn’t be readThe saved session file is damaged.Retry',
+    'This chat couldn’t be readThe saved session file is damaged.Try again',
   )
   await act(async () => column().querySelector<HTMLElement>('.yl-button')!.click())
   expect(column().textContent).toBe('Reading this chat…')

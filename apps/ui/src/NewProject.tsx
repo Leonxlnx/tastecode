@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChoiceMenu } from './ChoiceMenu'
 import { cloneProject, createProject, projectsHome } from './connect'
 import { keepHome, keepKind, lastHome, repoAddress, repoName } from './features/projects/address'
+import { Fold } from './Fold'
 import { pickFolder } from './host'
 import { BranchIcon, RunningIcon } from './icons'
 import { closeNewProject, type ProjectKind } from './projectDialog'
@@ -340,13 +341,13 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             </div>
           </div>
 
-          <div className="yl-acc" data-open={error || note ? '' : undefined}>
-            <div className="yl-acc__inner">
+          <Fold>
+            {(error || note) && (
               <p className="yl-np__error" role="alert" data-note={(!error && note) || undefined}>
                 {error || note}
               </p>
-            </div>
-          </div>
+            )}
+          </Fold>
         </div>
 
         <footer className="yl-np__foot">

@@ -193,7 +193,7 @@ describe('a file that isn’t UTF-8', () => {
     await openFile(`${A}/old.ini`)
     await type(' Łódź')
     await press(button('Save'))
-    expect(question()).toContain("Some letters don't fit")
+    expect(question()).toContain('Some letters don’t fit')
     expect(edited()).toBe(true)
     await press(button('Save as UTF-8'))
     expect(disk.get(`${A}/old.ini`)).toMatchObject({ text: 'Grüße Łódź' })

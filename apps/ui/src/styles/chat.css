@@ -2231,6 +2231,14 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text);
 }
 
+.yl-info > .yl-room {
+  --yl-room-gap: 18px;
+}
+
+.yl-info__file {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
 .yl-info__group {
   display: flex;
   flex-direction: column;

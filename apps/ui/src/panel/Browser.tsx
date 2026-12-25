@@ -43,6 +43,7 @@ import {
 } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { BrowserTabState } from '../pageKinds'
+import { useLinger } from '../linger'
 import { reducedMotion } from '../pages/motion'
 import type { PaneProps } from '../RightPanel'
 import { askTab, canAskTab } from '../tabAsk'
@@ -148,22 +149,22 @@ export function loadFailure(
   // -200 to -299: the site's certificate.
   if (code <= -200 && code > -300)
     return {
-      title: "This site's certificate isn't trusted",
-      detail: `${where} · the connection isn't private, so the page wasn't opened`,
+      title: 'This site’s certificate isn’t trusted',
+      detail: `${where} · the connection isn’t private, so the page wasn’t opened`,
     }
   // Blocked by the Browser's own rules (only https, and http on this computer) or not a web address.
   if (code === -20 || code === -10 || code === -300 || code === -301)
     return {
-      title: "This address can't open here",
+      title: 'This address can’t open here',
       detail: `${where} · the Browser opens https pages, and http pages on this computer`,
     }
   if (code === -106) return { title: 'No internet connection', detail: where }
   if (code === -105 || code === -137)
-    return { title: "Can't find this site", detail: `${where} · check the address` }
+    return { title: 'Can’t find this site', detail: `${where} · check the address` }
   if (code === -102)
-    return { title: "Can't reach this page", detail: `${where} · nothing answered` }
+    return { title: 'Can’t reach this page', detail: `${where} · nothing answered` }
   return {
-    title: "Can't reach this page",
+    title: 'Can’t reach this page',
     detail: `${where} · ${reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`,
   }
 }
@@ -181,7 +182,7 @@ const sameUrl = (one: string, other: string) => {
 
 /** What the address field says of a page in the agent's session, before its address. */
 const AGENT_WORD = 'Agent'
-const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
+const AGENT_TIP = 'This page runs in the agent’s own browser session, without your sign-ins.'
 
 /**
  * A web page's address as the field shows it at rest, in two parts: the host, which is never cut
@@ -974,6 +975,10 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     else if (frame.current) frame.current.src = url
   }
 
+  // What lies over the page, or stands for it, fades off it instead of being cut.
+  const over = useLinger(failed ? [failed] : NONE, overKey, OVER_OUT_MS)[0]
+  const starting = useLinger(first ? NONE : waiting ? HELD : START, startKey, OVER_OUT_MS)[0]
+
   return (
     <>
       <header className="yl-pane__head yl-browser__head">
@@ -1094,7 +1099,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
               : refusedLink === null
                 ? null
                 : {
-                    words: "This link can't open here",
+                    words: 'This link can’t open here',
                     about: refusedLink,
                     act: outside(refusedLink, () => setRefusedLink(null)),
                   }
@@ -1148,15 +1153,20 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             onExit={endNotes}
           />
         )}
-        {failed && (
-          <div className="yl-browser__over">
+        {over && (
+          <div
+            key={over.key}
+            className="yl-browser__over"
+            data-gone={over.gone || undefined}
+            inert={over.gone}
+          >
             <Empty
-              {...loadFailure(failed.code, failed.reason, failed.url)}
+              {...loadFailure(over.item.code, over.item.reason, over.item.url)}
               action={
-                (failed.code === -20 && outside(failed.url)) || {
+                (over.item.code === -20 && outside(over.item.url)) || {
                   label: 'Try again',
                   icon: <RefreshIcon />,
-                  onClick: () => go(failed.url, session),
+                  onClick: () => go(over.item.url, session),
                 }
               }
             />
@@ -1171,7 +1181,14 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             />
           </div>
         )}
-        {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
+        {starting && (
+          <StartPage
+            ports={ports}
+            onOpen={go}
+            waiting={starting.item === 'held'}
+            gone={starting.gone}
+          />
+        )}
       </div>
       {real && <Downloads />}
       {real && <FullScreenNote view={view} />}
@@ -1197,17 +1214,28 @@ function ServerIcon({ port }: { port: number }) {
 export const WAITING_DETAIL =
   'This page froze the window last time, so it waits. Press Enter in the address or Reload to load it.'
 
+const NONE: readonly never[] = []
+const START: readonly string[] = ['start']
+const HELD: readonly string[] = ['held']
+/** One page either way, whose words are what it last said as it leaves. */
+const startKey = () => 'start'
+const overKey = (one: { url: string; code: number }) => `${one.code} ${one.url}`
+const OVER_OUT_MS = 120
+
 function StartPage({
   ports,
   onOpen,
   waiting,
+  gone,
 }: {
   ports: { port: number; command: string }[] | null
   onOpen: (url: string) => void
   waiting: boolean
+  /** On its way out, over the page that opens. */
+  gone: boolean
 }) {
   return (
-    <div className="yl-start">
+    <div className="yl-start" data-gone={gone || undefined} inert={gone}>
       <div className="yl-start__intro">
         <p className="yl-empty__title">Open a page</p>
         <p className="yl-empty__detail">

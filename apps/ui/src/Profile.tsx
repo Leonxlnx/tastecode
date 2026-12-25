@@ -359,7 +359,10 @@ function Stat({
         <SwapText text={value} />
       </span>
       <span className="yl-prof__label">{label}</span>
-      {detail && <span className="yl-prof__detail">{detail}</span>}
+      {/* Its line is kept while it is counted: the cards under it stay where they are. */}
+      {detail !== undefined && (
+        <span className="yl-prof__detail yl-arrive">{detail || '\u00a0'}</span>
+      )}
     </div>
   )
 }
@@ -371,19 +374,19 @@ function Totals({ stats, activeDays }: { stats: ProfileStats | null; activeDays:
     {
       label: 'Turns',
       value: stats ? NUMBER.format(stats.turns) : dash,
-      detail: stats ? plural(stats.messages, 'message') + ' from you' : undefined,
+      detail: stats ? plural(stats.messages, 'message') + ' from you' : '',
     },
     {
       label: 'Tokens',
       value: stats ? COMPACT.format(stats.tokens.in + stats.tokens.out) : dash,
       detail: stats
         ? `${COMPACT.format(stats.tokens.in)} in · ${COMPACT.format(stats.tokens.out)} out`
-        : undefined,
+        : '',
     },
     {
       label: 'Active days',
       value: stats ? NUMBER.format(activeDays) : dash,
-      detail: stats ? 'in the last year' : undefined,
+      detail: stats ? 'in the last year' : '',
     },
   ]
   return (

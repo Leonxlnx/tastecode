@@ -702,6 +702,9 @@ describe('everything that can be done on a pull request’s page', () => {
     await click($('.yl-cm__btn--ink'))
     expect(pr.mergedBy).toBe('squash')
     expect(chip()).toBe('Merged')
+    // What can no longer be done closes, out of reach.
+    expect(button('Merge')?.closest('[inert]')).toBeTruthy()
+    await settle(300)
     expect(button('Merge')).toBeUndefined()
   })
 

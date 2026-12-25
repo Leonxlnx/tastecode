@@ -210,6 +210,8 @@ export const ItemSchema = z.object({
   /** Present on `command`: the command line and its exit code once finished. */
   command: z.string().optional(),
   exitCode: z.number().optional(),
+  /** Present on `command`: the absolute folder it ran in, where the engine says it. */
+  cwd: z.string().optional(),
   /** How long a command ran. Shown because a slow step is worth noticing. */
   durationMs: z.number().optional(),
   /** The time a command gets before its agent gives up on it, where the agent sets one. */

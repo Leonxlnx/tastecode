@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import '../styles/swap-text.css'
+import { reducedMotion } from './motion'
 
 const LETTER_MS = 460
 const STAGGER_MS = 22
@@ -69,7 +70,8 @@ export function SwapText({
     last.current = { text, key }
     const el = box.current
     const longest = Math.max(text.length, was.length, 8)
-    if (still) {
+    // With less motion nothing would take the old word away: it stood under the new one.
+    if (still || reducedMotion()) {
       if (el) {
         el.style.width = ''
         delete el.dataset['easing']

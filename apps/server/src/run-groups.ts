@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -26,6 +26,7 @@ import {
   dirtySubmodules,
   gitSentence,
   hasBackup,
+  holdsLeftCopies,
   KEEP_GIT_TIMEOUT_MS,
   keepGit,
   KeepRestoreError,
@@ -527,7 +528,7 @@ function putBackEarlier(copies: string): void {
     throw new Error(
       `An earlier Keep is not undone yet. ${restoreTrouble(result, copies)} Close the programs that use these files, then keep again.`,
     )
-  if (result.changed.length === 0) rmSync(copies, { recursive: true, force: true })
+  if (!holdsLeftCopies(copies)) rmSync(copies, { recursive: true, force: true })
 }
 
 export class RunGroups {
@@ -589,6 +590,29 @@ export class RunGroups {
         if (backup) rmSync(backup, { recursive: true, force: true })
         this.#table.stopKeeping(group.id, KEEP_INTERRUPTED_UNTOUCHED)
       }
+    }
+  }
+
+  /** The copies earlier Keeps of the group left to put back, newest first, and a free folder. */
+  #copiesOf(groupId: string) {
+    const folder = (count: number) =>
+      path.join(this.#backups, count === 1 ? groupId : `${groupId}-${count}`)
+    const names = existsSync(this.#backups) ? readdirSync(this.#backups) : []
+    const counts = names
+      .flatMap((name) => {
+        if (name === groupId) return [1]
+        const count = name.startsWith(`${groupId}-`) ? name.slice(groupId.length + 1) : ''
+        return /^[1-9]\d*$/.test(count) ? [Number(count)] : []
+      })
+      .filter((count) => {
+        if (hasBackup(folder(count)) || holdsLeftCopies(folder(count))) return true
+        rmSync(folder(count), { recursive: true, force: true })
+        return false
+      })
+      .sort((left, right) => right - left)
+    return {
+      earlier: counts.map(folder).filter(hasBackup),
+      next: folder((counts[0] ?? 0) + 1),
     }
   }
 
@@ -871,13 +895,7 @@ export class RunGroups {
 
     // What an earlier Keep could not put back exists only in its copies. They are put back before
     // this one starts, and it never writes over a folder that still holds some.
-    const earlier: string[] = []
-    let backup = path.join(this.#backups, groupId)
-    while (hasBackup(backup)) {
-      earlier.unshift(backup)
-      backup = path.join(this.#backups, `${groupId}-${earlier.length + 1}`)
-    }
-    rmSync(backup, { recursive: true, force: true })
+    const { earlier, next: backup } = this.#copiesOf(groupId)
     let keepingStarted = false
     let restoreFailed = false
     try {

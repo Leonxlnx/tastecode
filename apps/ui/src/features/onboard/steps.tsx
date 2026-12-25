@@ -530,6 +530,8 @@ function useChatsView(moves: StepMoves): StepView {
         </p>
       ),
       skip,
+      // The place of the way on is kept from the start: Not now never moves.
+      reserve: true,
     }
   // Once the picker is up it stays up: when the chats are in, the offer is empty, but the picker
   // shows its done state in place (swapping it out here remounted the whole step's content).

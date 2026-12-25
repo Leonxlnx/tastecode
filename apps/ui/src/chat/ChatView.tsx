@@ -90,7 +90,6 @@ import { Quote } from '../features/quote/Quote'
 import { useKeys } from '../features/shortcuts/keys'
 import {
   chatNow,
-  folderOf,
   doneFind,
   forkChat,
   isBlank,
@@ -143,6 +142,7 @@ import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
 import { atWork, awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
+import { usePlaceName } from '../workspace'
 
 /**
  * How far the chat box's notes (.yl-chat__note: why it can't send, a message taken back, a
@@ -785,6 +785,7 @@ export function ChatView({
   const known = useChatsKnown()
   const keys = useKeys()
   const summary = useSummary(id)
+  const where = usePlaceName(summary?.cwd ?? '')
   const working = summary?.state === 'running' || summary?.state === 'waiting'
   // In a tab out of sight the answer is not drawn as it streams (heldChat.ts), and the working
   // line has no moving mark and no clock.
@@ -1457,11 +1458,11 @@ export function ChatView({
               <span className="yl-thread__name">No folder</span>
             </span>
           ) : host.available ? (
-            <FolderChip name={folderOf(summary.cwd)} folder={chatFolder(summary) ?? summary.cwd} />
+            <FolderChip name={where} folder={chatFolder(summary) ?? summary.cwd} />
           ) : (
             <span className="yl-thread__chip">
               <FolderIcon size={14} />
-              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
+              <span className="yl-thread__name">{where}</span>
             </span>
           )}
           {summary.branch && (

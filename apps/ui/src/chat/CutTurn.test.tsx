@@ -40,19 +40,19 @@ afterEach(() => {
   host.remove()
 })
 
-function render(last: boolean) {
+function render(last: boolean, item = CUT, said = '') {
   act(() =>
     root.render(
       <Turn
         chat="chat-1"
         agent="claude-code"
         account="default"
-        item={CUT}
+        item={item}
         patches={new Map()}
         last={last}
         busy={false}
         pr={undefined}
-        said=""
+        said={said}
         onFork={null}
         onChanges={() => {}}
         onSay={() => {}}
@@ -75,5 +75,29 @@ describe('a turn cut off by quitting', () => {
     render(false)
     expect(host.textContent).toContain('Cut off after 7s')
     expect(host.querySelector('.yl-resume')).toBeNull()
+  })
+})
+
+describe('a turn stopped at its limit', () => {
+  const LIMITED = { ...CUT, state: 'failed', cut: undefined, limit: true } as unknown as TurnItem
+
+  it('shows its card alone: no second box saying it stopped at the limit', () => {
+    render(true, LIMITED)
+    expect(host.querySelector('.yl-limitc')).not.toBeNull()
+    expect(host.querySelector('.yl-turn')).toBeNull()
+  })
+
+  it('keeps Copy under the card, in a plain row and not in the box of a failed turn', () => {
+    render(true, LIMITED, 'What it wrote')
+    const line = host.querySelector('.yl-turn')!
+    expect(line.getAttribute('data-state')).toBeNull()
+    expect(line.querySelector('button')?.getAttribute('aria-label')).toContain('Copy')
+    expect(host.textContent).not.toContain('Stopped at the limit')
+  })
+
+  it('keeps the line on an earlier turn, which has no card', () => {
+    render(false, LIMITED)
+    expect(host.querySelector('.yl-limitc')).toBeNull()
+    expect(host.textContent).toContain('Stopped at the limit after 7s')
   })
 })
