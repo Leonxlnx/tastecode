@@ -338,6 +338,9 @@ type PendingSendData = {
   pendingMove?: PendingMove | undefined
 }
 
+/** How long a message left over for a chat that isn't listed is kept in case the chat comes back. */
+export const HIDDEN_KEPT_MS = 90 * 24 * 60 * 60 * 1_000
+
 export function createChatService(deps: {
   connection: Connection
   projects: ProjectsStore
@@ -1128,7 +1131,12 @@ export function createChatService(deps: {
       threadOf,
       hasSession: (threadId) => projects.session(threadId) !== undefined,
     })
-    for (const entry of plan.orphans) forgetRestored(entry)
+    for (const entry of plan.orphans) {
+      // A chat that isn't listed may only be hidden (its project was taken out of the sidebar):
+      // its message is looked at again when the chat is back.
+      const hidden = (entry.thread ?? threadOf(entry.chat)) !== undefined
+      if (!hidden || Date.now() - entry.at > HIDDEN_KEPT_MS) forgetRestored(entry)
+    }
     for (const { entries, start } of plan.unstarted)
       for (const entry of entries) restoreDraft(entry, undefined, start.summary.kind)
     if (connection.state !== 'open') return
