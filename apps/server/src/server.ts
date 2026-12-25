@@ -3315,10 +3315,12 @@ export function startServer(
       await usageHistory?.then((service) => service.dispose()).catch(() => undefined)
       const orchestratorClosed = orchestrator.disposeAll()
       clearTimeout(listChange)
+      // Before the first wait: a window must not be told that a message was refused which the
+      // database keeps for the next start. It would hand the words back, and they go out twice.
+      for (const socket of wss.clients) socket.terminate()
       await phoneAccess.close().catch(() => undefined)
       simulatorProxy.close()
       simulatorMcp.clear()
-      for (const socket of wss.clients) socket.terminate()
       const results = await Promise.allSettled([
         orchestratorClosed,
         simulator.dispose(),
