@@ -242,8 +242,9 @@ export interface SubagentHost {
    * has prompts waiting, was closed, or its account is at a limit.
    */
   wakeParent?(threadId: string, options: { plan?: true }): Promise<boolean>
-  /** Commits what the child left in its own checkout to its branch, and removes the checkout. */
-  settleCheckout?(threadId: string): Promise<SubagentCheckoutLeft>
+  /** Commits what the child left in its own checkout to its branch, and removes the checkout, once
+      `after` is done. */
+  settleCheckout?(threadId: string, after?: Promise<void>): Promise<SubagentCheckoutLeft>
   /** Stops the child's running turn; its chat stays readable. */
   stopChild(threadId: string): Promise<void>
   /** Ends the child's agent process; its chat stays readable. */
@@ -2175,9 +2176,12 @@ export class SubagentBroker implements AgentToolsBroker {
    * Saves what a run left in its own checkout, so its row and its parent can say where the
    * work is. The branch goes with it when there is nothing on it.
    */
-  async #saveCheckout(live: LiveRun): Promise<void> {
+  async #saveCheckout(live: LiveRun, after?: Promise<void>): Promise<void> {
+    const threadId = live.run.threadId!
     try {
-      const left = await this.#host.settleCheckout!(live.run.threadId!)
+      const left = await (after
+        ? this.#host.settleCheckout!(threadId, after)
+        : this.#host.settleCheckout!(threadId))
       live.branch = left.branch
       live.checkout = left.text
     } catch (error) {
@@ -2261,8 +2265,7 @@ export class SubagentBroker implements AgentToolsBroker {
    * sub-agents work in the same checkout, which cannot be saved before they have stopped.
    */
   #saveStopped(live: LiveRun, own?: Promise<void>): void {
-    const saved = own ? own.then(() => this.#saveCheckout(live)) : this.#saveCheckout(live)
-    void saved.then(() => {
+    void this.#saveCheckout(live, own).then(() => {
       const { run } = live
       // Prompted again, or deleted, meanwhile.
       if (this.#disposed || this.#live.has(run.itemId) || !this.#runs.get(run.itemId)) return

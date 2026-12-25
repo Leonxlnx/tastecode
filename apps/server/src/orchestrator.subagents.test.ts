@@ -1564,6 +1564,39 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(git('show', `${report!.branch}:c.txt`)).toBe('late')
   })
 
+  it('goes on only once it is saved, when it is told to while those below it still stop', async () => {
+    const h = harness({ worktrees: own })
+    repository(h)
+    const { options, child, folder } = await isolatedChild(h)
+    const starts = (session: FakeSession, threadId: string) =>
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId, status: 'running', createdAt: Date.now() },
+      })
+    const ends = (session: FakeSession) =>
+      session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'interrupted' })
+    starts(child, 'thread-2')
+    await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it' })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    const below = h.sessions[2]!
+    starts(below, 'thread-3')
+    let letGo = () => {}
+    below.interrupt = () => new Promise((resolve) => (letGo = resolve))
+    child.interrupt = async () => ends(child)
+
+    await callTool(options, 'stop_agent', { agent_id: 'a1' })
+    const told = callTool(options, 'message_agent', { agent_id: 'a1', message: 'Go on.' })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(h.sessions.flatMap(({ sent }) => sent)).not.toContain('Go on.')
+    letGo()
+    ends(below)
+    await told
+    await until(() => h.sessions.at(-1)!.sent.includes('Go on.'))
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(h.sessions.at(-1)!.disposed).toBe(false)
+    expect(existsSync(folder)).toBe(true)
+  })
+
   it('leaves nothing behind when it changed nothing', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)

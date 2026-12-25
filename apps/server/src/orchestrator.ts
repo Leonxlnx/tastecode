@@ -1223,7 +1223,7 @@ export class Orchestrator {
         parentWakeMode: (threadId) => this.#parentWakeMode(threadId),
         saveRunOptions: (itemId, options) => this.#store.subagents.setOptions(itemId, options),
         wakeParent: (threadId, options) => this.#wakeWithResults(threadId, options),
-        settleCheckout: (threadId) => this.#settleSubagentCheckout(threadId),
+        settleCheckout: (threadId, after) => this.#settleSubagentCheckout(threadId, after),
         stopChild: (threadId) => this.interrupt(threadId, 'sub-agents (stopping a sub-agent chat)'),
         // Closing a sub-agent's chat ends its runtime and keeps its transcript.
         releaseChild: (threadId) => this.close(threadId),
@@ -4503,11 +4503,13 @@ export class Orchestrator {
    * Commits what a sub-agent left in its own checkout to its branch and removes the checkout,
    * so none stays behind; the branch stays when it holds something. One that git cannot save
    * or that holds work a commit does not (in a submodule) stays, and the answer says where.
+   * `after`: what has to end first. Known from now on, so a prompt sent meanwhile waits for it all.
    */
-  #settleSubagentCheckout(threadId: string): Promise<SubagentCheckoutLeft> {
+  #settleSubagentCheckout(threadId: string, after?: Promise<void>): Promise<SubagentCheckoutLeft> {
     let settling = this.#settlingCheckouts.get(threadId)
     if (!settling) {
-      settling = this.#saveSubagentCheckout(threadId).finally(() =>
+      const save = () => this.#saveSubagentCheckout(threadId)
+      settling = (after ? after.then(save) : save()).finally(() =>
         this.#settlingCheckouts.delete(threadId),
       )
       this.#settlingCheckouts.set(threadId, settling)
@@ -7101,6 +7103,7 @@ export class Orchestrator {
       return 'entry' in draining.replaced && current === draining.replaced.entry
     }
     let drainNext = false
+    let again: string | undefined
     // A Creatify prompt is recorded by TasteCode in any case; its record then
     // also takes it off the queue, so a start that fails after the record
     // cannot leave it queued and shown twice.
@@ -7185,7 +7188,11 @@ export class Orchestrator {
             this.#reportQueueNotResumed(threadId, reason)
             if (explicit) throw new Error(reason)
           }
-          if (goesAgain && !this.isTurnRunning(threadId)) drainNext = true
+          if (goesAgain && !this.isTurnRunning(threadId)) {
+            drainNext = true
+            // The one the user picked stays first.
+            again = next.id
+          }
         }
       }
       this.#onLog(
@@ -7198,7 +7205,7 @@ export class Orchestrator {
       if (this.#drainingQueues.get(threadId) === draining) {
         this.#drainingQueues.delete(threadId)
         this.#pruneIdleThreadRuntimes()
-        if (drainNext) void this.#drainQueue(threadId)
+        if (drainNext) void this.#drainQueue(threadId, again)
       }
       draining.ended.end()
     }

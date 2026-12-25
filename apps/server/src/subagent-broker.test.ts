@@ -2207,8 +2207,13 @@ describe('a sub-agent in a checkout of its own', () => {
 
   it('is saved only once the sub-agents of its own have stopped', async () => {
     const f = fixture()
-    const saved = vi.fn(async () => ({ branch: 'harness/abc', text: 'On harness/abc.' }))
-    f.host.settleCheckout = saved
+    const saved = vi.fn()
+    const settling = vi.fn(async (threadId: string, after?: Promise<void>) => {
+      await after
+      saved(threadId)
+      return { branch: 'harness/abc', text: 'On harness/abc.' }
+    })
+    f.host.settleCheckout = settling
     const { stopChild } = f.host
     let ended = () => {}
     f.host.stopChild = (threadId) =>
@@ -2219,6 +2224,8 @@ describe('a sub-agent in a checkout of its own', () => {
     await settle()
     await f.broker.stop(caller, { agent_id: 'a1' })
     await settle()
+    // The host knows of it at once, so a message to the sub-agent waits for it.
+    expect(settling).toHaveBeenCalledOnce()
     expect(saved).not.toHaveBeenCalled()
     ended()
     await settle()
