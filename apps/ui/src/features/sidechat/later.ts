@@ -2,19 +2,18 @@
  * A side chat you delete leaves the list at once and is deleted a little later, so Undo can
  * bring it back. Kept for the window, not the pane: closing the panel doesn't cut the time
  * short. A window that closes may be gone before its deletion is, so the chat is written down
- * from the start (left.ts), and the main window finishes what was left. A chat that was used
- * since Delete was pressed is never deleted: when in doubt it stays.
+ * from the start (left.ts) and marked as due then, and the main window finishes what was left.
+ * A chat that was used since Delete was pressed is never deleted: when in doubt it stays.
  */
 import { useSyncExternalStore } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { deleteChat } from '../../chat/store'
 import { host } from '../../host'
-import { chatOf, clearNote, noteOf, UNDO_MS, writeNote, type Note } from './left'
+import { chatOf, chatsLeft, clearNote, noteOf, writeNote, type Note } from './left'
 
-export { UNDO_MS }
-
-/** A window in the back is late with its timers: until then its Undo may still be pressed. */
-const LATE_MS = 60_000
+export const UNDO_MS = 10_000
+/** A deletion that got no answer twice is asked for again no sooner than this. */
+const AGAIN_MS = 60_000
 /** An agent still writes to its log a little after a turn, and as the app closes. */
 const TAIL_MS = 5_000
 /** The windows hear of a turn's start a moment apart. */
@@ -48,7 +47,7 @@ function used(chat: ChatSummary | undefined, { pressed, stopped }: Note) {
 
 type Going = { id: string; title: string }
 let going: Going | null = null
-let noted: Note = { until: 0, pressed: 0 }
+let noted: Note = { pressed: 0 }
 let written = false
 let timer: ReturnType<typeof setTimeout> | undefined
 const listeners = new Set<() => void>()
@@ -63,9 +62,11 @@ function deleteNow() {
   const gone = going
   if (!gone) return
   const note = written ? noteOf(gone.id) : noted
-  // Undone in another window, or used there: it stays.
-  if (!note || used(listed.get(gone.id), note)) {
-    clearNote(gone.id)
+  // Undone in another window, or used there: it stays. So does one nobody can look at now, if
+  // it can't be left to the main window either.
+  const leave = listed === NOT_KNOWN
+  if (!note || leave || used(listed.get(gone.id), note)) {
+    if (!note || !leave || !written || !overdue(gone.id)) clearNote(gone.id)
     return set(null)
   }
   // Out of the chats first: with `going` cleared before, its row would come back for a moment.
@@ -81,9 +82,7 @@ function timeUp() {
 
 export function deleteLater(chat: Going) {
   deleteNow()
-  const pressed = Date.now()
-  const stopped = working(listed.get(chat.id))
-  noted = { until: pressed + UNDO_MS, pressed, ...(stopped ? { stopped } : {}) }
+  noted = { pressed: Date.now(), ...(working(listed.get(chat.id)) ? { stopped: true } : {}) }
   set({ id: chat.id, title: chat.title })
   written = writeNote(chat.id, noted)
   timer = setTimeout(timeUp, UNDO_MS)
@@ -94,10 +93,18 @@ export function undoDelete() {
   set(null)
 }
 
-/** No one can press its Undo any more: it is due at once. */
-function overdue(id: string) {
+/** Its deletion failed, or its window closed, and it was back in the list: opened there, it stays. */
+export function openedAgain(chat: string) {
+  for (const id of chatsLeft()) if (id === chat || serverId(id) === chat) clearNote(id)
+}
+
+/** No one can press its Undo any more: the main window may delete it. */
+function overdue(id: string, due = 0) {
   const note = noteOf(id)
-  return !!note && writeNote(id, { ...note, until: Date.now() - LATE_MS })
+  if (!note || !writeNote(id, { ...note, due })) return false
+  // It hears of what other windows write, not of its own.
+  if (finishing) left.add(id)
+  return true
 }
 
 // The main window hears of what is left, or finds it at its next start.
@@ -123,14 +130,28 @@ const left = new Set<string>()
 let finishing = false
 let waiting: ReturnType<typeof setTimeout> | undefined
 
+/** Looks at the chat whose Undo is up as the chats are listed. */
+function look() {
+  if (!going) return
+  const chat = listed.get(going.id)
+  // The turn that was stopped is over: any that runs from now on is use.
+  if (noted.stopped && chat && !working(chat)) {
+    noted = { pressed: noted.pressed }
+    if (written && noteOf(going.id)) writeNote(going.id, noted)
+  }
+  // At work again before the time for Undo is up: it is back at once.
+  if (!noted.stopped && used(chat, noted)) deleteNow()
+}
+
 host.on((message) => {
   if (message.type === 'engine.state') {
     online = message.state === 'open'
     if (!online) listed = NOT_KNOWN
   } else if (message.type === 'chat.list') {
-    if (online) listed = new Map(message.chats.map((chat) => [chat.id, chat]))
-    // It rested and is at work again before the time for Undo is up: it is back at once.
-    if (going && !noted.stopped && used(listed.get(going.id), noted)) deleteNow()
+    if (online) {
+      listed = new Map(message.chats.map((chat) => [chat.id, chat]))
+      look()
+    }
     if (left.size) settle()
   } else if (message.type === 'chat.deleted') {
     const id = asked.get(message.chat) ?? message.chat
@@ -139,12 +160,9 @@ host.on((message) => {
     if (!message.lost) return clearNote(id)
     // No answer came. It is settled as the chats are listed again, from the second time on
     // no sooner than a while after.
-    const note = ours ? noteOf(id) : null
-    if (!note) return
-    if (unanswered.has(id)) writeNote(id, { ...note, until: Date.now() })
-    else overdue(id)
+    if (!ours) return
+    overdue(id, unanswered.has(id) ? Date.now() + AGAIN_MS : 0)
     unanswered.add(id)
-    if (finishing) left.add(id)
   }
 })
 
@@ -168,9 +186,9 @@ function settle() {
   for (const id of left) {
     const note = noteOf(id)
     if (!note) left.delete(id)
-    // Asked for already: it stays written down until that is answered.
-    if (!note || [...asked.values()].includes(id)) continue
-    const early = note.until + LATE_MS - Date.now()
+    // Its own window has it still, or it was asked for already: written down until answered.
+    if (note?.due === undefined || [...asked.values()].includes(id)) continue
+    const early = note.due - Date.now()
     if (early > 0) {
       next = Math.min(next, early)
       continue
@@ -180,26 +198,25 @@ function settle() {
     if (used(chat, note)) clearNote(id)
     else ask(chat.id, id)
   }
-  // Never longer than a note is young: the clock may have been set back since.
-  if (next < Infinity) waiting = setTimeout(settle, Math.min(next, UNDO_MS + LATE_MS))
+  // Never longer than it can take: the clock may have been set back since.
+  if (next < Infinity) waiting = setTimeout(settle, Math.min(next, AGAIN_MS))
 }
 
 /** The main window's part: deletes what a window that closed had still to delete. */
 export function finishDeletions() {
   finishing = true
-  const note = (key: string | null) => {
-    const id = chatOf(key)
-    if (id !== undefined) left.add(id)
-    return id !== undefined
-  }
-  try {
-    for (let i = 0; i < localStorage.length; i += 1) note(localStorage.key(i))
-  } catch {
-    // No storage: nothing was written down.
+  for (const id of chatsLeft()) {
+    // From an app that went without a word (a crash): perhaps undone, and that got lost.
+    const note = noteOf(id)
+    if (!note || (note.due === undefined && Date.now() - note.pressed > AGAIN_MS)) clearNote(id)
+    else left.add(id)
   }
   settle()
   window.addEventListener('storage', (e) => {
-    if (note(e.key)) settle()
+    const id = chatOf(e.key)
+    if (id === undefined) return
+    left.add(id)
+    settle()
   })
 }
 

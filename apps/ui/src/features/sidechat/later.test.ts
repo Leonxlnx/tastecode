@@ -109,15 +109,34 @@ async function restarted() {
   return main
 }
 
-it('deletes in the same run what was not due yet as the app started', async () => {
+it('keeps a chat whose app went without a word before its Undo was up', async () => {
+  // Undo may have been pressed, and got lost with the app.
+  for (const wait of [0, 61_000]) {
+    const side = await opened()
+    side.deleteLater(chat)
+    vi.setSystemTime(Date.now() + wait)
+    await restarted()
+    rows(chat.id)
+    vi.advanceTimersByTime(3_600_000)
+    rows(chat.id)
+    await restarted()
+    rows(chat.id)
+    expect(deleteChat).not.toHaveBeenCalled()
+    expect(noted(chat.id)).toBe(false)
+  }
+})
+
+it('leaves a chat to its own window for as long as that has its Undo, whatever the clock says', async () => {
+  const main = await opened()
+  main.finishDeletions()
   const side = await opened()
   side.deleteLater(chat)
-  await restarted()
-  rows(chat.id)
-  vi.advanceTimersByTime(side.UNDO_MS + 59_000)
+  stored(chat.id)
+  vi.setSystemTime(Date.now() + 3_600_000)
+  list(chat.id)
   expect(deleteChat).not.toHaveBeenCalled()
-  vi.advanceTimersByTime(1_000)
-  expect(deleteChat.mock.calls).toEqual([[chat.id]])
+  side.undoDelete()
+  expect(noted(chat.id)).toBe(false)
 })
 
 it('keeps a chat that was used after its time for Undo, and forgets the deletion', async () => {
@@ -129,8 +148,9 @@ it('keeps a chat that was used after its time for Undo, and forgets the deletion
   rows(chat.id, { updated: Date.now() })
   expect(deleteChat).not.toHaveBeenCalled()
   expect(noted(chat.id)).toBe(false)
-  // Not looked at before it is due, and at work by then.
+  // At work as the app starts again.
   side.deleteLater(chat)
+  close()
   await restarted()
   rows(chat.id, { state: 'running' })
   vi.advanceTimersByTime(3_600_000)
@@ -170,6 +190,20 @@ it('keeps a chat that is at work again before its time for Undo is up', async ()
   expect(noted(chat.id)).toBe(false)
 })
 
+it('keeps a chat that was stopped with Delete and is at work again since', async () => {
+  const side = await opened()
+  rows(chat.id, { state: 'running' })
+  side.deleteLater(chat)
+  rows(chat.id, { updated: Date.now() })
+  vi.advanceTimersByTime(3_000)
+  // From the phone: asked and answered before the time for Undo is up.
+  rows(chat.id, { state: 'running', updated: Date.now() })
+  rows(chat.id, { updated: Date.now() })
+  vi.advanceTimersByTime(side.UNDO_MS)
+  expect(deleteChat).not.toHaveBeenCalled()
+  expect(noted(chat.id)).toBe(false)
+})
+
 it('deletes at the next start what was asked for as the app closed, with no answer', async () => {
   const side = await opened()
   side.deleteLater(chat)
@@ -196,6 +230,34 @@ it('waits with a deletion while the line to the server is down, and with it Undo
   rows(chat.id)
   vi.advanceTimersByTime(1_000)
   expect(deleteChat.mock.calls).toEqual([[chat.id]])
+})
+
+it('looks at a chat before it goes, also when another is deleted while the line is down', async () => {
+  const main = await restarted()
+  const other = { id: 'side-3', title: 'One more' }
+  const both = (used: number) =>
+    tell({
+      type: 'chat.list',
+      chats: [chat.id, other.id].map((id, at) => ({ id, state: 'idle', updated: at ? 1 : used })),
+    })
+  for (const [use, gone] of [
+    [true, []],
+    [false, [[chat.id]]],
+  ] as const) {
+    both(1)
+    line('reconnecting')
+    main.deleteLater(chat)
+    vi.advanceTimersByTime(2_000)
+    main.deleteLater(other)
+    vi.advanceTimersByTime(20_000)
+    expect(deleteChat).not.toHaveBeenCalled()
+    line('open')
+    both(use ? Date.now() : 1)
+    expect(deleteChat.mock.calls).toEqual(gone)
+    main.undoDelete()
+    tell({ type: 'chat.deleted', chat: chat.id, gone: true })
+    expect([noted(chat.id), noted(other.id)]).toEqual([false, false])
+  }
 })
 
 describe('a deletion that got no answer', () => {
@@ -227,6 +289,17 @@ describe('a deletion that got no answer', () => {
     vi.advanceTimersByTime(60_000)
     expect(deleteChat).toHaveBeenCalledTimes(3)
     tell({ type: 'chat.deleted', chat: chat.id, gone: false })
+    expect(noted(chat.id)).toBe(false)
+  })
+
+  it('is given up for a chat that was opened again since', async () => {
+    await unanswered()
+    localStorage.setItem('tastecode.ui.chatAliases', JSON.stringify([[chat.id, 'thread-1']]))
+    const side = await opened()
+    side.openedAgain('thread-1')
+    line('open')
+    rows('thread-1')
+    expect(deleteChat).toHaveBeenCalledTimes(1)
     expect(noted(chat.id)).toBe(false)
   })
 

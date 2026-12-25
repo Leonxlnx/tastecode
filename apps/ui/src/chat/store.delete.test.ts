@@ -69,7 +69,7 @@ it('takes back the deletion of a side chat that a message is sent to', async () 
   const { noteOf, writeNote } = await import('../features/sidechat/left')
   list('a', 'b')
   // Another window of the app waits for its Undo.
-  for (const chat of ['a', 'b']) writeNote(chat, { until: Date.now() + 5_000, pressed: Date.now() })
+  for (const chat of ['a', 'b']) writeNote(chat, { pressed: Date.now() })
   app.sendMessage('a', [{ text: 'and now?' }], {
     agent: 'codex',
     model: '',
