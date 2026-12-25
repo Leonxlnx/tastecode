@@ -59,11 +59,13 @@
       "node_modules/node-pty/prebuilds/*/spawn-helper",
       "node_modules/node-pty/build/Release/spawn-helper",
       "dist/sim-input",
+      "dist/computer-helper",
       "node_modules/@harness/design-agent/references/library/**/*"
     ],
     "files": [
       "dist/{main.js,preload.cjs,host.cjs,native-binding-proof.js}",
       "dist/sim-input",
+      "dist/computer-helper",
       "dist/chunks/*.js",
       "assets/tastecode-app-icon.png",
       "assets/tastecode-app-icon.ico",
