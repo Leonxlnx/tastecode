@@ -69,6 +69,7 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
+import { whyFailed } from './whyFailed'
 import { gliding, readFrom } from './follow'
 import {
   answerAsk,
@@ -1658,6 +1659,7 @@ export function Turn({
   const armedHere = useArmedTurn(chat, item.id)
   const limit = !!item.limit || atLimit || armedHere
   const card = last && !busy && (!!item.cut || limit)
+  const why = whyFailed(item.error)
   // The cut card says it all (and has Continue): the line under it would say the same again.
   const cutCard = card && !!item.cut
   // Commit and Create PR only where the chat's folder is a Git repository (read once for the
@@ -1770,7 +1772,11 @@ export function Turn({
           ) : item.state === 'failed' ? (
             <>
               <FailedIcon />
-              <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>
+              <span className="yl-turn__error">
+                {why.said}
+                {last && why.next && ` ${why.next}`}
+                {why.own && <span className="yl-turn__own">{why.own}</span>}
+              </span>
               {signedOut && (
                 <button className="yl-set__btn" onClick={() => askSettings('agents')}>
                   Accounts
