@@ -2013,7 +2013,13 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#interruptingTurns.add(turnId)
     this.#interruptedTurns.add(turnId)
     try {
-      await rpc.request('turn/interrupt', { threadId, turnId })
+      await rpc.request('turn/interrupt', { threadId, turnId }).catch((error: unknown) => {
+        // Refused because the turn had just ended: what it left running is still ended below.
+        if (this.#rpc !== rpc || this.#activeTurns.get(threadId) !== turnId) return
+        // The turn goes on, and its own end must not take its commands along.
+        this.#interruptedTurns.delete(turnId)
+        throw error
+      })
       if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
       await this.#terminateTurnCommands(rpc, threadId, turnId)
     } finally {
