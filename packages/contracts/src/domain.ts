@@ -216,6 +216,11 @@ export const ItemSchema = z.object({
   durationMs: z.number().optional(),
   /** The time a command gets before its agent gives up on it, where the agent sets one. */
   timeoutMs: z.number().positive().optional(),
+  /**
+   * Present on `command`: the agent went on without waiting for its end. It runs beside the
+   * agent's shell, so a `cd` in it does not move that one.
+   */
+  background: z.boolean().optional(),
   /** Present on `file_change`. */
   path: z.string().optional(),
   linesAdded: z.number().optional(),

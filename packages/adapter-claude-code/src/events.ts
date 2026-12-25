@@ -112,7 +112,12 @@ export function toDomainEvents(
         return [
           {
             type: 'item.completed' as const,
-            item: block.is_error ? done : writtenOver(done, text, event.tool_use_result),
+            item: block.is_error
+              ? done
+              : movedToBackground(
+                  writtenOver(done, text, event.tool_use_result),
+                  event.tool_use_result,
+                ),
           },
         ]
       }
@@ -197,7 +202,7 @@ export function toolUseItemFields(
   name: string,
   input: ToolInput,
 ):
-  | { type: 'command'; command: string; timeoutMs?: number }
+  | { type: 'command'; command: string; timeoutMs?: number; background?: boolean }
   | { type: 'file_change'; path: string; text?: string; linesAdded?: number; linesRemoved?: number }
   | { type: 'plan'; text: string }
   | { type: 'tool_call'; text: string } {
@@ -212,7 +217,7 @@ export function toolUseItemFields(
     const command = input['command']
     if (typeof command !== 'string') return { type: 'command', command: '' }
     // One sent to the background answers at once and has no limit.
-    if (input['run_in_background'] === true) return { type: 'command', command }
+    if (input['run_in_background'] === true) return { type: 'command', command, background: true }
     return { type: 'command', command, timeoutMs: shellTimeout(input['timeout']) }
   }
   if (EDIT_TOOLS.has(name)) {
@@ -342,6 +347,20 @@ export function writtenOver(item: Item, output: string, result: unknown): Item {
     (kind === undefined && /^The file .+ has been updated successfully/.test(output))
   if (!updated) return item
   return { ...item, text: item.text.replace(NEW_FILE_HEADER, `\n--- a/${item.path}\n`) }
+}
+
+/**
+ * A command that began in front and was moved to the background while it ran, by the user or at
+ * its time limit: its result names the task (`backgroundTaskId` in the SDK's BashOutput, which
+ * also says that such a command does not change the session's folder).
+ */
+export function movedToBackground(item: Item, result: unknown): Item {
+  if (item.type !== 'command' || item.background) return item
+  const task =
+    result && typeof result === 'object'
+      ? (result as Record<string, unknown>)['backgroundTaskId']
+      : undefined
+  return typeof task === 'string' && task ? { ...item, background: true } : item
 }
 
 /**

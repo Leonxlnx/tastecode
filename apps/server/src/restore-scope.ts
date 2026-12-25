@@ -58,9 +58,10 @@ export class ChatShell {
 
   /**
    * The files a finished command names as written, and the folders it removed (with a `/` at the
-   * end). Told of failed ones too.
+   * end). Told of failed ones too. `stays`: it does not move the shell, as one that failed or
+   * runs in the background.
    */
-  ran(id: string, words: string, cwd?: string, failed = false): string[] {
+  ran(id: string, words: string, cwd?: string, stays = false): string[] {
     const command = withSlashes(words)
     let from: ShellFolder = ''
     if (cwd !== undefined) from = this.#named(cwd)
@@ -70,8 +71,7 @@ export class ChatShell {
     const { files, after, read } = commandWrites(command, from)
     if (this.#keeps) {
       this.#last = { id, from }
-      // A `cd` in a command that failed does not carry over.
-      if (!failed) this.#stands = this.#leftIn(command, from, read ? { folder: after } : undefined)
+      if (!stays) this.#stands = this.#leftIn(command, from, read ? { folder: after } : undefined)
     }
     return files
   }
@@ -182,7 +182,7 @@ export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShel
         (item.exitCode === undefined || item.exitCode === 0)
       const written =
         event.type === 'item.completed' && command
-          ? shell.ran(item.id, command, item.cwd, !succeeded)
+          ? shell.ran(item.id, command, item.cwd, !succeeded || item.background)
           : []
       items.set(item.id, {
         turnId: item.turnId,

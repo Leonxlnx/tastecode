@@ -317,6 +317,16 @@ describe('a command that ran in a subfolder', () => {
     expect(own(cmdEvent('c1', 'cd .. && ls'), edit)).toEqual(home)
     expect(own(cmdEvent('c1', `cd '${os.tmpdir()}' && ls`), edit)).toEqual(home)
     expect(own(cmdEvent('c1', 'cd && ls'), edit)).toEqual(home)
+    // Sent to the background: its own files are where it went, and the shell stays.
+    const behind = (command: string): WriteEvent => {
+      const event = cmdEvent('c1', command)
+      return event.type === 'diff.updated'
+        ? event
+        : { ...event, item: { ...event.item, background: true } }
+    }
+    expect(own(behind('cd packages/web && npm run dev'), edit)).toEqual(home)
+    expect(own(behind('cd packages/web && rm package.json'))).toEqual(there)
+    expect(own(cmdEvent('c0', 'cd packages/web'), behind('cd ../.. && ls'), edit)).toEqual(there)
     // Reported twice, it still ran once.
     const moving = cmdEvent('c1', 'cd packages/web && rm package.json')
     expect(own(moving, moving)).toEqual(['packages/web/package.json'])
