@@ -34,6 +34,7 @@ vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
 vi.mock('../Tip', () => ({ Tip: nothing }))
 
 const { NewDesign } = await import('./NewDesign')
+const { PANEL_WIDTH } = await import('../RightPanel')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -116,6 +117,24 @@ describe('a chat page out of sight', () => {
   })
 })
 
+it('shows no list of tools as a chat with a tool open comes up after one without a panel', async () => {
+  const panel = { open: false, tabs: [], pane: null, wide: false }
+  localStorage.setItem(
+    'yolren.tabs',
+    JSON.stringify({
+      tabs: [
+        { page: 'chat:a', panel },
+        { page: 'chat:b', panel: { ...panel, open: true, tabs: ['files'], pane: 'files' } },
+      ],
+      on: 0,
+    }),
+  )
+  await act(async () => root.render(<NewDesign />))
+  await toTab(2)
+  expect(host.querySelector('.nd')!.getAttribute('data-panel')).toBe('open')
+  expect(host.querySelector('.yl-launch')).toBeNull()
+})
+
 describe('a window with no room for a chat beside the panel', () => {
   const was = window.innerWidth
   const size = (width: number) =>
@@ -124,7 +143,9 @@ describe('a window with no room for a chat beside the panel', () => {
       window.dispatchEvent(new Event('resize'))
     })
   afterEach(() => size(was))
-  const shell = () => host.querySelector('.nd')!
+  const shell = () => host.querySelector<HTMLElement>('.nd')!
+  const slides = () => shell().style.getPropertyValue('--yl-main-now') !== ''
+  const slid = () => act(async () => new Promise((done) => setTimeout(done, 600)))
   const open = async () => {
     localStorage.setItem(
       'yolren.tabs',
@@ -144,13 +165,36 @@ describe('a window with no room for a chat beside the panel', () => {
     await size(720)
     expect(shell().getAttribute('data-chat')).toBe('hidden')
     expect(shell().hasAttribute('data-wide')).toBe(true)
+    // From where it stood, not at once.
+    expect(slides()).toBe(true)
+    await slid()
+    expect(slides()).toBe(false)
     // Never kept as the user's own Hide chat.
     expect(localStorage.getItem('yolren.tabs')).not.toContain('"wide":true')
     // The smallest window at 100 % holds both, as before.
     await size(900)
     expect(shell().hasAttribute('data-chat')).toBe(false)
+    expect(slides()).toBe(true)
+    await slid()
+    expect(slides()).toBe(false)
     expect(shell().hasAttribute('data-wide')).toBe(false)
     expect(shell().getAttribute('data-panel')).toBe('open')
+  })
+
+  it('ends where the panel stands, also when the window went on getting wider meanwhile', async () => {
+    await open()
+    await size(720)
+    await slid()
+    await size(900)
+    await size(1100)
+    let last = 0
+    const read = setInterval(() => {
+      last = parseFloat(shell().style.getPropertyValue('--yl-main-now')) || last
+    }, 4)
+    await slid()
+    clearInterval(read)
+    // What the first of the two widths would have left for the chat.
+    expect(last).toBeGreaterThan(900 - 240 - PANEL_WIDTH.min)
   })
 
   it('puts the panel away when the chat is asked for', async () => {
@@ -182,6 +226,15 @@ describe('a window with no room for a chat beside the panel', () => {
     expect(host.querySelector('.nd-main')!.hasAttribute('inert')).toBe(false)
     expect(shell().getAttribute('data-panel')).toBe('closed')
   })
+})
+
+it('lets a page come in at its own pace: no other sheet slows every page down', () => {
+  const styles = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles')
+  const sheets = ['panel.css', 'new-design.css', 'chat.css']
+  for (const sheet of sheets) {
+    const css = readFileSync(path.join(styles, sheet), 'utf8')
+    expect(css, sheet).not.toMatch(/\n(\.nd )?\.nd-body[^{]*\{[^}]*transition/)
+  }
 })
 
 describe('the width a hidden chat page is laid out at (desktop.css)', () => {

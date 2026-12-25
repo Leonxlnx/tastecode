@@ -208,7 +208,7 @@ export function PageBar({ says }: { says: PageWords | null }) {
           <span className="f-browser-agent__mark">
             <BrowserIcon size={14} />
           </span>
-          <span className="f-browser-agent__words" title={about}>
+          <span key={words} className="f-browser-agent__words yl-arrive" title={about}>
             {words}
           </span>
           {[other, act].map(
@@ -216,7 +216,7 @@ export function PageBar({ says }: { says: PageWords | null }) {
               one && (
                 <button
                   key={one.label}
-                  className="yl-textbtn f-browser-agent__stop"
+                  className="yl-textbtn f-browser-agent__stop yl-arrive"
                   onClick={one.onClick}
                 >
                   {one.label}
@@ -233,11 +233,14 @@ export function PageBar({ says }: { says: PageWords | null }) {
 
 /** How long the way out of full screen is said. */
 const FULL_SAID_MS = 4_000
+/** Its way out (desktop.css, .yl-dd[data-closing]). */
+const FULL_OUT_MS = 100
 
 /** Says how to leave full screen when the page fills the window, over the page. */
 export function FullScreenNote({ view }: { view: RefObject<HTMLElement | null> }) {
   const note = useRef<HTMLDivElement>(null)
   const [shown, setShown] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   useEffect(() => {
     let timer = 0
     const onChange = () => {
@@ -245,11 +248,16 @@ export function FullScreenNote({ view }: { view: RefObject<HTMLElement | null> }
       const full =
         document.fullscreenElement !== null && document.fullscreenElement === view.current
       setShown(full)
+      setLeaving(false)
       note.current?.togglePopover(full)
       if (full)
         timer = window.setTimeout(() => {
-          setShown(false)
-          note.current?.togglePopover(false)
+          setLeaving(true)
+          timer = window.setTimeout(() => {
+            setShown(false)
+            setLeaving(false)
+            note.current?.togglePopover(false)
+          }, FULL_OUT_MS)
         }, FULL_SAID_MS)
     }
     document.addEventListener('fullscreenchange', onChange)
@@ -264,6 +272,7 @@ export function FullScreenNote({ view }: { view: RefObject<HTMLElement | null> }
       popover="manual"
       className={shown ? 'yl-dd yl-zoom f-bpage-full' : 'yl-zoom f-bpage-full'}
       data-no-escape=""
+      data-closing={leaving || undefined}
       role="status"
     >
       <div className="yl-dd__card yl-zoom__card">

@@ -271,7 +271,7 @@ describe('New project', () => {
   it('closes at once when there is nothing to say', async () => {
     made.value = { path: 'E:/code/shop' }
     await create()
-    expect(page.querySelector('.yl-np__error')!.textContent).toBe('')
+    expect(page.querySelector('.yl-np__error')).toBeNull()
     expect(closeNewProject).toHaveBeenCalledOnce()
   })
 })

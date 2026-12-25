@@ -24,6 +24,7 @@ import {
 } from 'react'
 import { ago } from '../../chats'
 import { Flipping } from '../../Flipping'
+import { Gliding } from '../../Gliding'
 import { Question, Steps, type QuestionKeys } from '../../chat/items'
 import { PlanCard } from '../../chat/PlanCard'
 import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
@@ -156,10 +157,22 @@ function Asked({
       answers.current = null
     }
   })
-  if (!row) return null
-  if (row.kind === 'question') return <Question chat={chat} item={row} keys={question} />
-  if (row.kind === 'tool') return <Steps chat={chat} items={[row]} live={false} />
-  return <PlanCard chat={chat} item={row} info={info} ready onRevise={onRevise} />
+  // A chat not read yet has its card a moment later: what stands under it makes room, not way.
+  return (
+    <Gliding of={shown ?? ''}>
+      {row && (
+        <div key={row.id} className="yl-arrive">
+          {row.kind === 'question' ? (
+            <Question chat={chat} item={row} keys={question} />
+          ) : row.kind === 'tool' ? (
+            <Steps chat={chat} items={[row]} live={false} />
+          ) : (
+            <PlanCard chat={chat} item={row} info={info} ready onRevise={onRevise} />
+          )}
+        </div>
+      )}
+    </Gliding>
+  )
 }
 
 function Mark({ kind }: { kind: WaitingEntry['item']['kind'] }) {

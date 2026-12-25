@@ -30,6 +30,7 @@ import {
   type FeedbackRequest,
   type Sent,
 } from './features/feedback/feedback'
+import { Fold } from './Fold'
 import { ChatIcon, RunningIcon } from './icons'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
@@ -273,7 +274,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
         }}
       >
         {sent ? (
-          <div className="yl-dd__card yl-np__card">
+          <div className="yl-dd__card yl-np__card yl-arrive">
             <div className="yl-np__id">
               <span className="yl-np__glyph f-feedback__glyph" aria-hidden>
                 <CheckIcon />
@@ -397,13 +398,13 @@ function Feedback({ request }: { request: FeedbackRequest }) {
               </div>
             </div>
 
-            <div className="yl-acc" data-open={problem ? '' : undefined}>
-              <div className="yl-acc__inner">
+            <Fold>
+              {problem && (
                 <p className="yl-np__error" role="alert">
                   {problem}
                 </p>
-              </div>
-            </div>
+              )}
+            </Fold>
           </div>
         )}
 

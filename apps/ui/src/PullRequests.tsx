@@ -16,6 +16,7 @@ import { useAskedPullRequest, type AskedPullRequest } from './features/commit/as
 import { needsFix, tellNeeds, wantsReview } from './features/commit/needs'
 import { useReadAgain } from './features/commit/status'
 import { checkOutPr } from './features/git/prs'
+import { Flipping } from './Flipping'
 import { GitHubSignIn } from './GitHubSignIn'
 import {
   ActivityIcon,
@@ -246,6 +247,7 @@ function Row({
     <button
       className="yl-pr yl-hov"
       data-url={pr.url}
+      data-flip={pr.url}
       data-on={on || undefined}
       data-shut={!open || undefined}
       onClick={onPick}
@@ -768,16 +770,18 @@ function Detail({
             </span>
             {detail ? (
               <>
-                <span>{plural(detail.changed, 'file')}</span>
-                <span>{plural(detail.commits, 'commit')}</span>
-                {detail.comments > 0 && <span>{plural(detail.comments, 'comment')}</span>}
-                <span>Opened {agoWords(detail.created, now)}</span>
+                <span className="yl-arrive">{plural(detail.changed, 'file')}</span>
+                <span className="yl-arrive">{plural(detail.commits, 'commit')}</span>
+                {detail.comments > 0 && (
+                  <span className="yl-arrive">{plural(detail.comments, 'comment')}</span>
+                )}
+                <span className="yl-arrive">Opened {agoWords(detail.created, now)}</span>
               </>
             ) : (
               <span>Updated {agoWords(pr.updated, now)}</span>
             )}
             {detail?.labels.map((label) => (
-              <span key={label} className="yl-prd__label">
+              <span key={label} className="yl-prd__label yl-arrive">
                 {label}
               </span>
             ))}
@@ -1297,7 +1301,17 @@ export function PullRequests({
               onPointerMove={() => byKeys && setByKeys(false)}
             >
               <div className="yl-edge" aria-hidden />
-              <div className="yl-prs__rows">
+              <Flipping
+                className="yl-prs__rows"
+                // While a search is typed its matches are simply there.
+                of={
+                  searching
+                    ? 'search'
+                    : groups
+                        .map((one) => `${one.key}: ${one.prs.map((pr) => pr.url).join(' ')}`)
+                        .join('\n')
+                }
+              >
                 {answer && prs.length > 0 && (
                   <h2 className="yl-chats__head yl-prs__organize">
                     <button
@@ -1360,6 +1374,7 @@ export function PullRequests({
                     <section key={group.key} className="yl-prs__group">
                       <button
                         className="yl-cgroup"
+                        data-flip={`group ${group.key}`}
                         aria-expanded={shown}
                         disabled={searching}
                         onClick={() => fold(group.key)}
@@ -1376,7 +1391,7 @@ export function PullRequests({
                     </section>
                   )
                 })}
-              </div>
+              </Flipping>
             </div>
           </div>
 

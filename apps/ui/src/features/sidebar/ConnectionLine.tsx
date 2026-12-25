@@ -12,6 +12,7 @@
  * it says why, with Try again.
  */
 import { useEffect, useState } from 'react'
+import { Gliding } from '../../Gliding'
 import { host } from '../../host'
 import { RunningIcon } from '../../icons'
 import { PRODUCT_NAME as PRODUCT } from '../../product'
@@ -135,42 +136,46 @@ export function ConnectionLine() {
       <div className="yl-acc f-sidebar-foot" data-open={line ? '' : undefined} inert={!line}>
         <div className="yl-acc__inner">
           {shown && (
-            <p
-              key={shown.key}
-              className="f-sidebar-line"
-              data-tone={shown.tone}
-              role={shown.tone === 'quiet' ? 'status' : shown.tone === 'done' ? undefined : 'alert'}
-              onPointerEnter={() => setOver(noticed)}
-              onPointerLeave={() => setOver(null)}
-            >
-              <span className="f-sidebar-line__mark" aria-hidden>
-                {shown.running && <RunningIcon kind="chase" />}
-              </span>
-              <span className="f-sidebar-line__text">
-                {shown.text}
-                {shown.retry && (
-                  <>
-                    {' '}
-                    <button type="button" className="yl-set__btn" onClick={retryServer}>
-                      Try again
-                    </button>
-                  </>
+            <Gliding className="f-sidebar-foot__line" of={shown.key}>
+              <p
+                key={shown.key}
+                className="f-sidebar-line"
+                data-tone={shown.tone}
+                role={
+                  shown.tone === 'quiet' ? 'status' : shown.tone === 'done' ? undefined : 'alert'
+                }
+                onPointerEnter={() => setOver(noticed)}
+                onPointerLeave={() => setOver(null)}
+              >
+                <span className="f-sidebar-line__mark" aria-hidden>
+                  {shown.running && <RunningIcon kind="chase" />}
+                </span>
+                <span className="f-sidebar-line__text">
+                  {shown.text}
+                  {shown.retry && (
+                    <>
+                      {' '}
+                      <button type="button" className="yl-set__btn" onClick={retryServer}>
+                        Try again
+                      </button>
+                    </>
+                  )}
+                </span>
+                {shown.tone === 'done' && (
+                  <button
+                    type="button"
+                    className="yl-set__btn f-sidebar-line__undo"
+                    title={UNDO_KEYS}
+                    aria-keyshortcuts={MAC ? 'Meta+Z' : 'Control+Z'}
+                    onClick={(e) => undoable && takeBack(undoable, e.detail === 0)}
+                    onFocus={() => setFocused(noticed)}
+                    onBlur={() => setFocused(null)}
+                  >
+                    Undo
+                  </button>
                 )}
-              </span>
-              {shown.tone === 'done' && (
-                <button
-                  type="button"
-                  className="yl-set__btn f-sidebar-line__undo"
-                  title={UNDO_KEYS}
-                  aria-keyshortcuts={MAC ? 'Meta+Z' : 'Control+Z'}
-                  onClick={(e) => undoable && takeBack(undoable, e.detail === 0)}
-                  onFocus={() => setFocused(noticed)}
-                  onBlur={() => setFocused(null)}
-                >
-                  Undo
-                </button>
-              )}
-            </p>
+              </p>
+            </Gliding>
           )}
         </div>
       </div>

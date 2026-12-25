@@ -189,7 +189,9 @@ export function PictureCrop({
                 }}
               />
             )}
-            {failed && <p className="yl-crop__failed">That picture couldn’t be opened.</p>}
+            {failed && (
+              <p className="yl-crop__failed yl-arrive">That picture couldn’t be opened.</p>
+            )}
           </div>
           <div className="yl-crop__zoom">
             <button
@@ -220,7 +222,10 @@ export function PictureCrop({
           </div>
         </div>
         <div className="yl-np__foot">
-          <span className="yl-crop__hint">
+          <span
+            key={shot ? 'shot' : failed ? 'failed' : 'opening'}
+            className="yl-crop__hint yl-arrive"
+          >
             {shot ? 'Drag to move it' : failed ? '' : 'Opening…'}
           </span>
           <button type="button" className="yl-np__btn yl-np__cancel" onClick={close}>

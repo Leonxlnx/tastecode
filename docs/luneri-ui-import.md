@@ -1518,6 +1518,27 @@ fixed colour of his gets the same treatment.
 - `running.ts`, `running.worker.ts`, `.yl-working` in `styles/desktop.css`: while the window isn't the
   one in use, the working marks draw about 20 times a second and the logos breathe in steps.
 
+### `apps/ui/src`: nothing appears, goes or jumps at once (motion, 2026-12-25)
+
+Ours: `linger.ts` (what has gone stays drawn, unreachable, until it has faded), `Fold.tsx` (one
+thing, or each row of a list, in a room that opens and closes), `Flipping.tsx` (rows that change
+from outside glide), `Gliding.tsx` (a box whose parts change glides to its new height),
+`settings/Acts.tsx` (an action's question in the place of its button).
+
+His files use them, with no other change to what they show:
+
+- `styles/desktop.css`, `new-design.css`, `panel.css`, `chat.css`, `tokens.css`, `effort.css` and
+  `swap-text.css`: the page and
+  view tokens (`--dur-page-*`, `--dur-view-*`), `yl-arrive` for what comes in where it stands,
+  `.yl-room`, soft edges where a list goes on, one pace for the large surfaces.
+- `pages/NewDesign.tsx`: pages fade over each other, and the panel slides over the chat where there is
+  no room for both. `RightPanel.tsx`: tools, tool list and tab strip fade.
+- `Settings.tsx`, `Feedback.tsx`, `NewProject.tsx`, `GitHubSignIn.tsx`, `ModuleNav.tsx`,
+  `PullRequests.tsx`, `Avatar.tsx`, `ModelPicker.tsx`, `flip.ts`, `panel/Browser.tsx`, `Files.tsx`,
+  `Info.tsx`, `SideChat.tsx`, `Tasks.tsx`, `Changes.tsx`, `Runs.tsx`, `QuickOpen.tsx`, `Profile.tsx`,
+  `PictureCrop.tsx`, `ImagePeek.tsx` and `tabs.ts`: exits, rooms and arrivals. A fold keeps its last
+  words while it closes.
+
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
 - `ChatList.tsx`: Snooze in a chat's menu, under Archive's rule (`archivable`), with the times that

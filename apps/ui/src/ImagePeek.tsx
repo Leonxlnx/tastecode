@@ -24,6 +24,7 @@ export function ImagePeek() {
   const card = useRef<HTMLDivElement>(null)
   const over = useRef<HTMLElement | null>(null)
   const timer = useRef(0)
+  const viewTimer = useRef(0)
   const imageMenu = useImageMenu()
 
   useEffect(() => {
@@ -59,6 +60,8 @@ export function ImagePeek() {
       if (!el || e.button !== 0) return
       e.preventDefault()
       clearTimeout(timer.current)
+      // One that is closing doesn't take this one along.
+      clearTimeout(viewTimer.current)
       over.current = null
       setPeek(null)
       setViewLeaving(false)
@@ -88,7 +91,13 @@ export function ImagePeek() {
     }
   })
 
-  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+      clearTimeout(viewTimer.current)
+    },
+    [],
+  )
 
   useLayoutEffect(() => {
     if (!peek || place || !card.current) return
@@ -106,7 +115,8 @@ export function ImagePeek() {
 
   const close = () => {
     setViewLeaving(true)
-    window.setTimeout(() => {
+    clearTimeout(viewTimer.current)
+    viewTimer.current = window.setTimeout(() => {
       setView(null)
       setViewLeaving(false)
     }, VIEW_EXIT_MS)
@@ -130,6 +140,8 @@ export function ImagePeek() {
       {peek &&
         createPortal(
           <div
+            // Another picture's comes in at its own place.
+            key={`${peek.at.left} ${peek.at.top} ${peek.src}`}
             ref={card}
             className="yl-dd yl-peek"
             aria-hidden

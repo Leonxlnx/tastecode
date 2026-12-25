@@ -6,6 +6,7 @@
  * which closes the runs' chats: Open is there only for a chat that still is in the chat list.
  * Stop all stops the runs that still work.
  */
+import { Flipping } from '../Flipping'
 import { Fold } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { ParallelFolder, ParallelGroup, ParallelRun } from '@yolren/contracts'
@@ -116,7 +117,7 @@ export function RunsPane({ active }: PaneProps) {
 
   return (
     <>
-      <PaneHead title="Parallel runs" detail={working ? `${working} working` : undefined} />
+      <Fold>{working > 0 && <PaneHead title="Parallel runs" detail={`${working} working`} />}</Fold>
       <div className="yl-pane__body">
         {!enabled ? (
           <Empty title="Parallel runs are off" detail="This app's server has them turned off." />
@@ -129,7 +130,11 @@ export function RunsPane({ active }: PaneProps) {
             }
           />
         ) : (
-          groups.map((group) => <GroupBlock key={group.id} group={group} />)
+          <Flipping of={groups.map((group) => group.id).join(' ')}>
+            {groups.map((group) => (
+              <GroupBlock key={group.id} group={group} />
+            ))}
+          </Flipping>
         )}
       </div>
     </>
@@ -172,13 +177,13 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
   }
 
   return (
-    <section className="yl-runs__group" aria-label={`Runs of ${group.prompt}`}>
+    <section className="yl-runs__group" data-flip={group.id} aria-label={`Runs of ${group.prompt}`}>
       <div className="yl-runs__head">
         <span className="yl-runs__prompt" title={group.prompt}>
           {group.prompt}
         </span>
         {busy && (
-          <button className="yl-textbtn" disabled={!!pending} onClick={stop}>
+          <button className="yl-textbtn yl-arrive" disabled={!!pending} onClick={stop}>
             Stop all
           </button>
         )}
@@ -303,14 +308,14 @@ function RunRow({
               <span className="yl-prun__what"> · {what}</span>
             </span>
             <span className="yl-task__meta">
-              <span className="yl-task__from" title={run.error}>
+              <span key={status} className="yl-task__from yl-arrive" title={run.error}>
                 {kept ? 'Kept' : STATE_WORDS[run.state]}
                 {run.error ? ` · ${run.error}` : ''}
               </span>
-              {changes && <span className="yl-task__when">{changes}</span>}
+              {changes && <span className="yl-task__when yl-arrive">{changes}</span>}
               {where && (
                 <span
-                  className="yl-task__when yl-prun__where"
+                  className="yl-task__when yl-prun__where yl-arrive"
                   title={where}
                   data-tone={run.cleanupError ? 'bad' : undefined}
                 >
@@ -323,7 +328,7 @@ function RunRow({
         <span className="yl-prun__acts">
           {listed && (
             <button
-              className="yl-textbtn"
+              className="yl-textbtn yl-arrive"
               aria-label={`Open ${name}`}
               onClick={() => askTab({ page: `chat:${run.chat}` })}
             >
@@ -332,7 +337,7 @@ function RunRow({
           )}
           {keepable && (
             <button
-              className="yl-textbtn"
+              className="yl-textbtn yl-arrive"
               data-asking={asking || undefined}
               aria-label={asking ? `Keep ${name} and remove the others` : `Keep ${name}`}
               onClick={onKeep}

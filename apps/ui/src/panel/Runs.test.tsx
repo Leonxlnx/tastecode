@@ -151,6 +151,14 @@ describe('the Runs pane', () => {
     expect(listed.stopped).toEqual(['g1'])
   })
 
+  it('lets the head close its room as the last run ends, instead of the list jumping up', async () => {
+    listed.groups = [group([run(1, { state: 'working' })])]
+    await act(async () => root.render(<RunsPane active />))
+    listed.groups = [group([run(1)])]
+    await act(async () => root.render(<RunsPane active close={() => {}} />))
+    expect(host.querySelector('.yl-pane__head')?.closest('[inert]')).not.toBeNull()
+  })
+
   it('offers Open only for a run whose chat is still there', async () => {
     listed.groups = [group([run(1), run(2, { checkoutRemoved: true })], { kept: 'th-1' })]
     listed.gone = ['th-2']

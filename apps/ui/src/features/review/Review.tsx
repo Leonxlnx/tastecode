@@ -22,6 +22,7 @@ import {
 } from 'react'
 import { withTier } from '../../chat/setupTier'
 import { sendMessage, useChatInfo, useCurrentChat } from '../../chat/store'
+import { Gliding } from '../../Gliding'
 import '../../styles/features/review.css'
 import { Tip } from '../../Tip'
 import {
@@ -602,7 +603,7 @@ export function ReviewBar({
   useEffect(() => {
     if (n === 0) setAsking(false)
   }, [n])
-  if (!chat || n === 0) return null
+  if (!chat || n === 0) return <Gliding of="" />
 
   const send = () => {
     if (!info) return
@@ -615,43 +616,45 @@ export function ReviewBar({
   }
 
   return (
-    <section className="f-review-bar" aria-label="Pending review">
-      {asking ? (
-        <>
-          <span className="f-review-ask">{REVIEW_WORDS.ask(n)}</span>
-          <span className="yl-side__gap" />
-          <button className="yl-set__btn" onClick={() => setAsking(false)}>
-            {REVIEW_WORDS.cancel}
-          </button>
-          <button
-            className="yl-set__btn"
-            data-ink=""
-            onClick={() => {
-              setAsking(false)
-              clearReview(chat)
-            }}
-          >
-            {REVIEW_WORDS.discard}
-          </button>
-        </>
-      ) : (
-        <>
-          <button
-            className="f-review-count yl-hov"
-            onClick={() => onShow([...new Set(review.map((one) => one.file))])}
-          >
-            {REVIEW_WORDS.count(n)}
-          </button>
-          <span className="yl-side__gap" />
-          <button className="yl-set__btn" onClick={() => setAsking(true)}>
-            {REVIEW_WORDS.discard}
-          </button>
-          <button className="yl-set__btn yl-tipped" data-ink="" disabled={!info} onClick={send}>
-            {REVIEW_WORDS.send}
-            <Tip label={REVIEW_WORDS.sendHint} above end />
-          </button>
-        </>
-      )}
-    </section>
+    <Gliding of="bar">
+      <section className="f-review-bar" aria-label="Pending review">
+        {asking ? (
+          <>
+            <span className="f-review-ask">{REVIEW_WORDS.ask(n)}</span>
+            <span className="yl-side__gap" />
+            <button className="yl-set__btn" onClick={() => setAsking(false)}>
+              {REVIEW_WORDS.cancel}
+            </button>
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              onClick={() => {
+                setAsking(false)
+                clearReview(chat)
+              }}
+            >
+              {REVIEW_WORDS.discard}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              className="f-review-count yl-hov"
+              onClick={() => onShow([...new Set(review.map((one) => one.file))])}
+            >
+              {REVIEW_WORDS.count(n)}
+            </button>
+            <span className="yl-side__gap" />
+            <button className="yl-set__btn" onClick={() => setAsking(true)}>
+              {REVIEW_WORDS.discard}
+            </button>
+            <button className="yl-set__btn yl-tipped" data-ink="" disabled={!info} onClick={send}>
+              {REVIEW_WORDS.send}
+              <Tip label={REVIEW_WORDS.sendHint} above end />
+            </button>
+          </>
+        )}
+      </section>
+    </Gliding>
   )
 }

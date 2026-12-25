@@ -57,6 +57,11 @@
 }
 
 /* What was undone, with Put back, over the list. */
+/* Their margins count in the height it glides to. */
+.f-hunk-notes-room {
+  display: flow-root;
+}
+
 .f-hunk-notes {
   display: flex;
   flex-direction: column;

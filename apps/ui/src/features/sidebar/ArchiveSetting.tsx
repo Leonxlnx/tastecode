@@ -3,6 +3,7 @@
  * archive (the server's classic sidebar), or every chat with nothing new in it for some days (its
  * Inbox mode, which settles them; `sidebar.settings`). Hidden where there's no server to keep it.
  */
+import { Fold } from '../../Fold'
 import { Pick, SettingRow } from '../../settings/parts'
 import { setArchiveAfter, useArchiveAfter } from './store'
 
@@ -15,7 +16,11 @@ const CHOICES: { days: number | null; label: string }[] = [
 
 export function ArchiveSetting() {
   const days = useArchiveAfter()
-  if (days === undefined) return null
+  // Known a moment after the page is up: what stands under it makes room.
+  return <Fold>{days !== undefined && <Archive days={days} />}</Fold>
+}
+
+function Archive({ days }: { days: number | null }) {
   // A number of days set elsewhere (the classic client's scale) is shown as it is.
   const choices = CHOICES.some((one) => one.days === days)
     ? CHOICES

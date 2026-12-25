@@ -20,7 +20,15 @@
  * opacity only; none with reduced motion.
  */
 import { Fold } from '../../Fold'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import type { Agent, ImportJob, ImportsState } from '@yolren/contracts'
 import { logoFor, useAgents } from '../../agents'
 import { RunningIcon, SearchIcon } from '../../icons'
@@ -602,6 +610,8 @@ export function ImportPicker({
     ? `Importing ${grouped(shownDone)} of ${grouped(job?.total ?? 0)}`
     : 'Importing'
 
+  const Room = surface === 'card' ? Fold : Plain
+
   return (
     <div
       className="yl-ip"
@@ -611,31 +621,33 @@ export function ImportPicker({
       onKeyDown={() => setKeys(true)}
       onPointerDown={() => setKeys(false)}
     >
-      {workspace && !busy && !others && (
-        <div className="yl-ip__workspace">
-          <div className="yl-ip__words">
-            <span className="yl-ip__name">T3 Code</span>
-            <span className="yl-ip__about-row">
-              {plural(workspace.projects, 'project')} · {plural(workspace.chats, 'chat')} ·{' '}
-              {grouped(workspace.pinned)} pinned · {grouped(workspace.archived)} archived
-            </span>
-            <span className="yl-ip__about-row">
-              Includes empty projects and restores pins on existing chats.
-              {workspace.unavailable > 0 &&
-                ` ${plural(workspace.unavailable, 'chat')} can only be read in this build.`}
-            </span>
+      <Room>
+        {workspace && !busy && !others && (
+          <div className="yl-ip__workspace">
+            <div className="yl-ip__words">
+              <span className="yl-ip__name">T3 Code</span>
+              <span className="yl-ip__about-row">
+                {plural(workspace.projects, 'project')} · {plural(workspace.chats, 'chat')} ·{' '}
+                {grouped(workspace.pinned)} pinned · {grouped(workspace.archived)} archived
+              </span>
+              <span className="yl-ip__about-row">
+                Includes empty projects and restores pins on existing chats.
+                {workspace.unavailable > 0 &&
+                  ` ${plural(workspace.unavailable, 'chat')} can only be read in this build.`}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="yl-set__btn"
+              data-ink=""
+              disabled={looking}
+              onClick={bringWorkspace}
+            >
+              Import all from T3 Code
+            </button>
           </div>
-          <button
-            type="button"
-            className="yl-set__btn"
-            data-ink=""
-            disabled={looking}
-            onClick={bringWorkspace}
-          >
-            Import all from T3 Code
-          </button>
-        </div>
-      )}
+        )}
+      </Room>
       {workspaceJob && (
         <div className="yl-ip__workspace" role="status" aria-live="polite">
           {!finished && <RunningIcon kind="chase" />}
@@ -655,12 +667,12 @@ export function ImportPicker({
               <SpanTrigger value={span} options={spans} onChange={setSpan} />
               {looking ? (
                 // The counts below are what was found so far: never shown as final.
-                <span className="yl-ip__still" role="status">
+                <span className="yl-ip__still yl-arrive" role="status">
                   Looking for more
                 </span>
               ) : (
                 <button
-                  className="yl-ip__more"
+                  className="yl-ip__more yl-arrive"
                   aria-expanded={detail}
                   onClick={() => {
                     if (detail) setQuery('')
@@ -762,40 +774,42 @@ export function ImportPicker({
             })}
           </div>
 
-          {detail && phase === 'ready' && (
-            <div className="yl-ip__detail">
-              <label className="yl-ip__find">
-                <SearchIcon size={14} />
-                <input
-                  className="yl-ip__query"
-                  type="search"
-                  value={query}
-                  placeholder="Search"
-                  aria-label="Search folders and chats"
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(event) => setQuery(event.target.value)}
+          <Room>
+            {detail && phase === 'ready' && (
+              <div className="yl-ip__detail">
+                <label className="yl-ip__find">
+                  <SearchIcon size={14} />
+                  <input
+                    className="yl-ip__query"
+                    type="search"
+                    value={query}
+                    placeholder="Search"
+                    aria-label="Search folders and chats"
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </label>
+                <VirtualRows
+                  rows={listRows}
+                  height={listHeight}
+                  now={now}
+                  inert={false}
+                  logoOf={logoOf}
+                  empty={query.trim() ? 'Nothing matches the search.' : 'No chats in this time.'}
+                  onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
+                  onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
+                  onOpen={(key) =>
+                    setOpen((was) => {
+                      const next = new Set(was)
+                      if (!next.delete(key)) next.add(key)
+                      return next
+                    })
+                  }
                 />
-              </label>
-              <VirtualRows
-                rows={listRows}
-                height={listHeight}
-                now={now}
-                inert={false}
-                logoOf={logoOf}
-                empty={query.trim() ? 'Nothing matches the search.' : 'No chats in this time.'}
-                onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
-                onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
-                onOpen={(key) =>
-                  setOpen((was) => {
-                    const next = new Set(was)
-                    if (!next.delete(key)) next.add(key)
-                    return next
-                  })
-                }
-              />
-            </div>
-          )}
+              </div>
+            )}
+          </Room>
         </div>
       ) : unlisted ? (
         // Nothing to choose from: what went wrong and the way on, in one line.
@@ -808,18 +822,22 @@ export function ImportPicker({
           </button>
         </div>
       ) : looking ? (
-        <p className="yl-ip__looking" role="status">
+        <p className="yl-ip__looking yl-arrive" role="status">
           <RunningIcon kind="chase" /> Looking for chats
         </p>
       ) : (
-        nothing && !workspace && imports.known && <p className="yl-ip__empty">{nothing}</p>
+        nothing &&
+        !workspace &&
+        imports.known && <p className="yl-ip__empty yl-arrive">{nothing}</p>
       )}
 
-      {empty.length > 0 && shownLines.length > 0 && !busy && (
-        <p className="yl-ip__nothing">
-          Nothing to import from {eitherOf(empty.map((source) => source.name))}.
-        </p>
-      )}
+      <Room>
+        {empty.length > 0 && shownLines.length > 0 && !busy && (
+          <p className="yl-ip__nothing">
+            Nothing to import from {eitherOf(empty.map((source) => source.name))}.
+          </p>
+        )}
+      </Room>
       {/* While it looks again with nothing listed yet, the last failure is not the news. */}
       <Fold>
         {imports.failed && !unlisted && (!looking || shownLines.length > 0) && (
@@ -837,51 +855,60 @@ export function ImportPicker({
           </p>
         )}
       </Fold>
-      {unread.length > 0 && (
-        <p className="yl-ip__unread" aria-live="polite">
-          <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
-        </p>
-      )}
+      <Room>
+        {unread.length > 0 && (
+          <p className="yl-ip__unread" aria-live="polite">
+            <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
+          </p>
+        )}
+      </Room>
 
       {/* Settings' own actions under the card (the first start draws its own). */}
-      {!onActions && (shownLines.length > 0 || finished || workspaceJob) && (
-        <div className="yl-ip__foot">
-          {phase === 'running' ? (
-            <button className="yl-set__btn" onClick={stopImport}>
-              Stop
-            </button>
-          ) : phase === 'done' ? (
-            finished?.stopped ? (
-              // One way on after a stop: the chats it did not reach, still listed.
-              <button className="yl-set__btn" data-ink="" disabled={looking} onClick={left}>
-                Import the rest
+      <Room>
+        {!onActions && (shownLines.length > 0 || finished || workspaceJob) && (
+          <div className="yl-ip__foot">
+            {phase === 'running' ? (
+              <button className="yl-set__btn" onClick={stopImport}>
+                Stop
               </button>
-            ) : (
-              <button className="yl-set__btn" onClick={more}>
-                Import more
-              </button>
-            )
-          ) : (
-            <>
-              {onSkip && (
-                <button className="yl-set__btn" onClick={onSkip}>
-                  {skipLabel}
+            ) : phase === 'done' ? (
+              finished?.stopped ? (
+                // One way on after a stop: the chats it did not reach, still listed.
+                <button className="yl-set__btn" data-ink="" disabled={looking} onClick={left}>
+                  Import the rest
                 </button>
-              )}
-              <button
-                className="yl-set__btn"
-                data-ink=""
-                disabled={bringOff}
-                onClick={() => bring()}
-              >
-                <Swap text={bringLabel} />
-              </button>
-            </>
-          )}
-        </div>
-      )}
+              ) : (
+                <button className="yl-set__btn" onClick={more}>
+                  Import more
+                </button>
+              )
+            ) : (
+              <>
+                {onSkip && (
+                  <button className="yl-set__btn" onClick={onSkip}>
+                    {skipLabel}
+                  </button>
+                )}
+                <button
+                  className="yl-set__btn"
+                  data-ink=""
+                  disabled={bringOff}
+                  onClick={() => bring()}
+                >
+                  <Swap text={bringLabel} />
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </Room>
     </div>
   )
+}
+
+/** In the first start the step itself moves with what is in it (Onboarding.tsx). */
+function Plain({ children }: { children?: ReactNode }) {
+  return children
 }
 
 function Tick({ mark }: { mark: Mark }) {

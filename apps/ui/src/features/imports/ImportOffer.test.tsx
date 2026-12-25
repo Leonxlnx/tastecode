@@ -211,6 +211,10 @@ describe('the first-start offer', () => {
   it('Not now puts it away for good; nothing is imported', async () => {
     await draw()
     await act(async () => button('Not now').click())
+    // Its room closes first, out of reach.
+    expect(open()).toBe(false)
+    expect(card()?.inert).toBe(true)
+    await act(async () => new Promise((done) => setTimeout(done, 300)))
     expect(card()).toBeNull()
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
     expect(fake.asked).toEqual([])

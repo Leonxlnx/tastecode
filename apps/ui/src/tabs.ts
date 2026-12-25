@@ -206,7 +206,11 @@ export function useTabStrip<T extends string>(
 
     const place = (instant: boolean) => {
       const tab = box.querySelector<HTMLElement>('.yl-ptab[data-on]')
-      if (!tab) return
+      // The last one closed, and the strip is on its way out: the card's corner is its own again.
+      if (!tab) {
+        put(cornerEl, () => cornerEl.style.removeProperty('--yl-on-x'), true)
+        return
+      }
       const from = box.getBoundingClientRect()
       const r = tab.getBoundingClientRect()
       const gliding = tab.getAnimations().some((one) => one.id === 'yl-tab-move')

@@ -41,6 +41,8 @@ import {
   STATUS_WORDS,
   useReadAgain,
 } from '../features/commit/status'
+import { Fold } from '../Fold'
+import { Gliding } from '../Gliding'
 import { host, request, type Changes } from '../host'
 import {
   BranchIcon,
@@ -261,7 +263,7 @@ export function CommitBox({
   const create = state?.create
   const pr = state?.pr
   const anything = files > 0 || push || create || pr || error || done || form || ship
-  if (!anything) return null
+  if (!anything) return <Gliding of="" />
 
   // The one write under way here, Ship's own included.
   const step = busy ?? ship?.step
@@ -413,232 +415,236 @@ export function CommitBox({
 
   const writing = step === 'commit' || step === 'push' ? step : null
   const head = branch !== undefined
+  const checks = failing && failing.key === failKey ? failing.checks : NO_CHECKS
+  const status = head && pr ? statusOf(pr, checks) : undefined
+  const waits = running && (files > 0 || push || form || ship)
+  // Which of its parts are up: with another one, the foot's height glides.
+  const parts = [
+    head && 'head',
+    (status?.checks || status?.review) && 'status',
+    ship ? `ship ${ship.step ? 'steps' : ''}` : form && create ? 'pr' : files > 0 && 'commit',
+    waits && 'waits',
+    error ? `error ${error}` : done && `done ${done.text}`,
+  ]
   return (
-    <section className="f-commit" aria-label="Commit and push">
-      {head && (
-        <div className="f-commit-head">
-          <span className="f-commit-branch">
-            <BranchIcon size={14} />
-            <span className="f-commit-name">{branch}</span>
-          </span>
-          {pr && (
-            <button
-              className="f-commit-pr yl-hov yl-tipped"
-              data-state={pr.state}
-              aria-label={`Pull request #${pr.number}: ${COMMIT_WORDS.state[pr.state]}. ${COMMIT_WORDS.showHint}`}
-              onClick={showPr}
-            >
-              {pr.state === 'merged' ? (
-                <MergedIcon size={14} />
-              ) : pr.state === 'closed' ? (
-                <PrClosedIcon size={14} />
-              ) : (
-                <PullRequestIcon size={14} />
-              )}
-              <span className="f-commit-num">#{pr.number}</span>
-              <span className="f-commit-word">{COMMIT_WORDS.state[pr.state]}</span>
-              <Tip label={COMMIT_WORDS.showHint} above />
-            </button>
-          )}
-          <span className="f-commit-gap" />
-          {push && (
-            <button
-              className="f-commit-btn yl-hov yl-tipped"
-              disabled={!!step || running}
-              aria-busy={busy === 'push' || undefined}
-              aria-label={
-                push.upstream
-                  ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
-                  : COMMIT_WORDS.publishHint(branch ?? '', push.remote)
-              }
-              onClick={() => void pushIt()}
-            >
-              <Busyable busy={busy === 'push'}>
-                {push.upstream ? COMMIT_WORDS.push : COMMIT_WORDS.publish}
-                {push.ahead > 0 && <span className="f-commit-count">{push.ahead}</span>}
-              </Busyable>
-              <Tip
-                label={
+    <Gliding of={parts.filter(Boolean).join(', ')}>
+      <section className="f-commit" aria-label="Commit and push">
+        {head && (
+          <div className="f-commit-head">
+            <span className="f-commit-branch">
+              <BranchIcon size={14} />
+              <span className="f-commit-name">{branch}</span>
+            </span>
+            {pr && (
+              <button
+                className="f-commit-pr yl-hov yl-tipped"
+                data-state={pr.state}
+                aria-label={`Pull request #${pr.number}: ${COMMIT_WORDS.state[pr.state]}. ${COMMIT_WORDS.showHint}`}
+                onClick={showPr}
+              >
+                {pr.state === 'merged' ? (
+                  <MergedIcon size={14} />
+                ) : pr.state === 'closed' ? (
+                  <PrClosedIcon size={14} />
+                ) : (
+                  <PullRequestIcon size={14} />
+                )}
+                <span className="f-commit-num">#{pr.number}</span>
+                <span className="f-commit-word">{COMMIT_WORDS.state[pr.state]}</span>
+                <Tip label={COMMIT_WORDS.showHint} above />
+              </button>
+            )}
+            <span className="f-commit-gap" />
+            {push && (
+              <button
+                className="f-commit-btn yl-hov yl-tipped"
+                disabled={!!step || running}
+                aria-busy={busy === 'push' || undefined}
+                aria-label={
                   push.upstream
                     ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
                     : COMMIT_WORDS.publishHint(branch ?? '', push.remote)
                 }
-                above
-                end
-              />
-            </button>
-          )}
-          {create && !form && (
-            <button
-              className="f-commit-btn yl-hov"
-              disabled={!!step || running}
-              onClick={() =>
-                setFoot(path, {
-                  error: null,
-                  done: null,
-                  form: { ...pullRequestFrom(last), draft: false },
-                })
-              }
-            >
-              {COMMIT_WORDS.createPr}
-            </button>
-          )}
-        </div>
-      )}
-      {head && pr && (
-        <PrStatus
-          pr={pr}
-          failing={failing && failing.key === failKey ? failing.checks : NO_CHECKS}
-          chat={chat}
-          running={running}
-        />
-      )}
-
-      {ship ? (
-        <ShipForm
-          key="ship"
-          path={path}
-          active={active}
-          chat={chat}
-          run={ship}
-          branch={branch}
-          state={state}
-          blocked={running}
-          onDone={shipped}
-          onCancel={() => setFoot(path, { error: null, ship: null })}
-        />
-      ) : form && create ? (
-        <PullRequestForm
-          key="pr"
-          branch={create.branch}
-          into={goalOf(state, create.base)}
-          text={form}
-          onText={(change) => {
-            const now = footOf(path).form
-            if (now) setFoot(path, { form: { ...now, ...change } })
-          }}
-          busy={busy === 'pr'}
-          blocked={running}
-          onCreate={(input) => void open(input)}
-          onCancel={() => setFoot(path, { error: null, form: null })}
-        />
-      ) : (
-        files > 0 && (
-          <form
-            className="yl-side__box f-commit-box"
-            aria-label="Commit"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void commit()
-            }}
-          >
-            <textarea
-              className="yl-side__field"
-              value={message}
-              rows={1}
-              placeholder={COMMIT_WORDS.message}
-              aria-label={COMMIT_WORDS.message}
-              spellCheck
-              readOnly={busy === 'draft'}
-              onChange={(e) => setFoot(path, { drafted: null, message: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                  e.preventDefault()
-                  void commit()
-                }
-              }}
-            />
-            <div className="yl-side__tools">
-              <button
-                type="button"
-                className="f-commit-btn yl-hov yl-tipped"
-                aria-label={COMMIT_WORDS.draftHint}
-                disabled={busy !== null}
-                aria-busy={busy === 'draft' || undefined}
-                onClick={() => void draft()}
+                onClick={() => void pushIt()}
               >
-                {busy === 'draft' ? (
-                  <>
-                    <RunningIcon kind="chase" />
-                    {COMMIT_WORDS.drafting}
-                  </>
-                ) : (
-                  COMMIT_WORDS.draft
-                )}
-                <Tip label={COMMIT_WORDS.draftHint} above />
+                <Busyable busy={busy === 'push'}>
+                  {push.upstream ? COMMIT_WORDS.push : COMMIT_WORDS.publish}
+                  {push.ahead > 0 && <span className="f-commit-count">{push.ahead}</span>}
+                </Busyable>
+                <Tip
+                  label={
+                    push.upstream
+                      ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
+                      : COMMIT_WORDS.publishHint(branch ?? '', push.remote)
+                  }
+                  above
+                  end
+                />
               </button>
-              <span className="yl-side__gap" />
-              {head && (
+            )}
+            {create && !form && (
+              <button
+                className="f-commit-btn yl-hov"
+                disabled={!!step || running}
+                onClick={() =>
+                  setFoot(path, {
+                    error: null,
+                    done: null,
+                    form: { ...pullRequestFrom(last), draft: false },
+                  })
+                }
+              >
+                {COMMIT_WORDS.createPr}
+              </button>
+            )}
+          </div>
+        )}
+        {head && pr && <PrStatus pr={pr} failing={checks} chat={chat} running={running} />}
+
+        {ship ? (
+          <ShipForm
+            key="ship"
+            path={path}
+            active={active}
+            chat={chat}
+            run={ship}
+            branch={branch}
+            state={state}
+            blocked={running}
+            onDone={shipped}
+            onCancel={() => setFoot(path, { error: null, ship: null })}
+          />
+        ) : form && create ? (
+          <PullRequestForm
+            key="pr"
+            branch={create.branch}
+            into={goalOf(state, create.base)}
+            text={form}
+            onText={(change) => {
+              const now = footOf(path).form
+              if (now) setFoot(path, { form: { ...now, ...change } })
+            }}
+            busy={busy === 'pr'}
+            blocked={running}
+            onCreate={(input) => void open(input)}
+            onCancel={() => setFoot(path, { error: null, form: null })}
+          />
+        ) : (
+          files > 0 && (
+            <form
+              className="yl-side__box f-commit-box"
+              aria-label="Commit"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void commit()
+              }}
+            >
+              <textarea
+                className="yl-side__field"
+                value={message}
+                rows={1}
+                placeholder={COMMIT_WORDS.message}
+                aria-label={COMMIT_WORDS.message}
+                spellCheck
+                readOnly={busy === 'draft'}
+                onChange={(e) => setFoot(path, { drafted: null, message: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault()
+                    void commit()
+                  }
+                }}
+              />
+              <div className="yl-side__tools">
                 <button
                   type="button"
                   className="f-commit-btn yl-hov yl-tipped"
-                  aria-label={SHIP_WORDS.shipHint}
-                  disabled={!!step || running}
-                  onClick={() => {
-                    setFoot(path, {
-                      error: null,
-                      done: null,
-                      ship: {
-                        name: onDefaultBranch(branch, state) ? branchFrom(summary?.title) : '',
-                        message,
-                        draft: false,
-                      },
-                    })
-                    // The form says where the pull request goes: the server finds that out now
-                    // if it hasn't yet.
-                    readFresh.add(path)
-                    setReads((n) => n + 1)
-                  }}
+                  aria-label={COMMIT_WORDS.draftHint}
+                  disabled={busy !== null}
+                  aria-busy={busy === 'draft' || undefined}
+                  onClick={() => void draft()}
                 >
-                  {SHIP_WORDS.ship}
-                  <Tip label={SHIP_WORDS.shipHint} above end />
+                  {busy === 'draft' ? (
+                    <>
+                      <RunningIcon kind="chase" />
+                      {COMMIT_WORDS.drafting}
+                    </>
+                  ) : (
+                    COMMIT_WORDS.draft
+                  )}
+                  <Tip label={COMMIT_WORDS.draftHint} above />
                 </button>
-              )}
-              <button
-                className="f-commit-btn yl-tipped"
-                data-ink=""
-                disabled={!ready}
-                aria-busy={busy === 'commit' || undefined}
-                aria-label={COMMIT_WORDS.commit(files)}
-              >
-                <Busyable busy={busy === 'commit'}>{COMMIT_WORDS.commit(files)}</Busyable>
-                <Tip label="Commit" keys={SUBMIT_KEYS} above end />
-              </button>
-            </div>
-          </form>
-        )
-      )}
+                <span className="yl-side__gap" />
+                {head && (
+                  <button
+                    type="button"
+                    className="f-commit-btn yl-hov yl-tipped"
+                    aria-label={SHIP_WORDS.shipHint}
+                    disabled={!!step || running}
+                    onClick={() => {
+                      setFoot(path, {
+                        error: null,
+                        done: null,
+                        ship: {
+                          name: onDefaultBranch(branch, state) ? branchFrom(summary?.title) : '',
+                          message,
+                          draft: false,
+                        },
+                      })
+                      // The form says where the pull request goes: the server finds that out now
+                      // if it hasn't yet.
+                      readFresh.add(path)
+                      setReads((n) => n + 1)
+                    }}
+                  >
+                    {SHIP_WORDS.ship}
+                    <Tip label={SHIP_WORDS.shipHint} above end />
+                  </button>
+                )}
+                <button
+                  className="f-commit-btn yl-tipped"
+                  data-ink=""
+                  disabled={!ready}
+                  aria-busy={busy === 'commit' || undefined}
+                  aria-label={COMMIT_WORDS.commit(files)}
+                >
+                  <Busyable busy={busy === 'commit'}>{COMMIT_WORDS.commit(files)}</Busyable>
+                  <Tip label="Commit" keys={SUBMIT_KEYS} above end />
+                </button>
+              </div>
+            </form>
+          )
+        )}
 
-      {writing && (
-        <StillRunning
-          key={writing}
-          what={writing}
-          onStop={() => host.send({ type: 'repo.stop', ...place })}
-        />
-      )}
-      {running && (files > 0 || push || form || ship) && (
-        <p className="yl-set__note f-commit-note">{COMMIT_WORDS.wait}</p>
-      )}
-      {error && (
-        <p className="yl-set__note yl-set__note--error f-commit-note" role="alert">
-          <ErrorLines text={error} />
-        </p>
-      )}
-      {done && !error && (
-        <p className="f-commit-done" key={done.text} role="status">
-          <span>{done.text}</span>
-          {done.pr && (
-            <button
-              className="f-commit-btn yl-hov"
-              onClick={() => done.pr && askPullRequest(done.pr)}
-            >
-              {COMMIT_WORDS.show}
-            </button>
-          )}
-        </p>
-      )}
-    </section>
+        {writing && (
+          <StillRunning
+            key={writing}
+            what={writing}
+            onStop={() => host.send({ type: 'repo.stop', ...place })}
+          />
+        )}
+        {waits && <p className="yl-set__note f-commit-note">{COMMIT_WORDS.wait}</p>}
+        {error && (
+          <p className="yl-set__note yl-set__note--error f-commit-note" role="alert">
+            <ErrorLines text={error} />
+          </p>
+        )}
+        {done && !error && (
+          <p className="f-commit-done" key={done.text} role="status">
+            <span>{done.text}</span>
+            {done.pr && (
+              <button
+                className="f-commit-btn yl-hov"
+                onClick={() => done.pr && askPullRequest(done.pr)}
+              >
+                {COMMIT_WORDS.show}
+              </button>
+            )}
+          </p>
+        )}
+      </section>
+    </Gliding>
   )
 }
 
@@ -657,22 +663,25 @@ function StillRunning({ what, onStop }: { what: 'commit' | 'push'; onStop: () =>
     const timer = setTimeout(() => setLong(true), LONG_MS)
     return () => clearTimeout(timer)
   }, [])
-  if (!long) return null
   return (
-    <p className="f-commit-done" role="status">
-      <span>{COMMIT_WORDS.still[what]}</span>
-      <button
-        type="button"
-        className="f-commit-btn yl-hov"
-        disabled={stopped}
-        onClick={() => {
-          setStopped(true)
-          onStop()
-        }}
-      >
-        {COMMIT_WORDS.stop}
-      </button>
-    </p>
+    <Fold>
+      {long && (
+        <p className="f-commit-done" role="status">
+          <span>{COMMIT_WORDS.still[what]}</span>
+          <button
+            type="button"
+            className="f-commit-btn yl-hov"
+            disabled={stopped}
+            onClick={() => {
+              setStopped(true)
+              onStop()
+            }}
+          >
+            {COMMIT_WORDS.stop}
+          </button>
+        </p>
+      )}
+    </Fold>
   )
 }
 

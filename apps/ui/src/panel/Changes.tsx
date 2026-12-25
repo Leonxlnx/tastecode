@@ -9,6 +9,7 @@ import {
   type CSSProperties,
 } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
+import { Fold } from '../Fold'
 import { readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon, CheckIcon } from '../pages/NavIcons'
@@ -36,6 +37,8 @@ const POLL_MS = 4000
 const SLOW_POLL_MS = 60_000
 const UNREAD = "Git couldn't read the changes"
 const FOLD_MS = 240
+/** How long a file's lines may take before the wait for them shows. */
+const WAIT_MS = 150
 const FIRST_ROWS = 400
 const FIRST_LINES = 1200
 /** How long "Mark all seen" can be taken back. */
@@ -368,23 +371,25 @@ export function ChangesPane({ active }: PaneProps) {
           </span>
         </Tool>
       </PaneHead>
-      {scoped && (
-        <div className="yl-chgs__scope" ref={scopeBox}>
-          <Segments
-            label="Which changes"
-            value={scope}
-            options={[
-              { id: 'new', label: 'New', ...(seen.files ? { count: unseen.length } : {}) },
-              { id: 'turn', label: 'This turn', count: inTurn.length },
-              { id: 'all', label: 'All', count: every.length },
-            ]}
-            onChange={(next) => {
-              keepPlaces()
-              setScope(next)
-            }}
-          />
-        </div>
-      )}
+      <Fold>
+        {scoped && (
+          <div className="yl-chgs__scope" ref={scopeBox}>
+            <Segments
+              label="Which changes"
+              value={scope}
+              options={[
+                { id: 'new', label: 'New', ...(seen.files ? { count: unseen.length } : {}) },
+                { id: 'turn', label: 'This turn', count: inTurn.length },
+                { id: 'all', label: 'All', count: every.length },
+              ]}
+              onChange={(next) => {
+                keepPlaces()
+                setScope(next)
+              }}
+            />
+          </div>
+        )}
+      </Fold>
       <div className="yl-pane__body">
         <HunkNotes
           notes={hunks.notes}
@@ -393,28 +398,30 @@ export function ChangesPane({ active }: PaneProps) {
           onPutBack={hunks.putBack}
           onDismiss={hunks.dismiss}
         />
-        {cleared && (
-          <div className="f-hunk-notes" role="status">
-            <div className="f-hunk-note">
-              <span className="f-hunk-note__text">
-                Marked {cleared.was.length} {cleared.was.length === 1 ? 'file' : 'files'} as seen
-              </span>
-              <button
-                type="button"
-                className="yl-set__btn"
-                ref={takeBack}
-                onClick={() => {
-                  keepPlaces()
-                  seen.takeBack(cleared)
-                  focusScope()
-                  setCleared(null)
-                }}
-              >
-                Take back
-              </button>
+        <Fold>
+          {cleared && (
+            <div className="f-hunk-notes" role="status">
+              <div className="f-hunk-note">
+                <span className="f-hunk-note__text">
+                  Marked {cleared.was.length} {cleared.was.length === 1 ? 'file' : 'files'} as seen
+                </span>
+                <button
+                  type="button"
+                  className="yl-set__btn"
+                  ref={takeBack}
+                  onClick={() => {
+                    keepPlaces()
+                    seen.takeBack(cleared)
+                    focusScope()
+                    setCleared(null)
+                  }}
+                >
+                  Take back
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </Fold>
         {!folder.path ? (
           <NoFolder what="changes" />
         ) : folder.gone ? (
@@ -592,6 +599,17 @@ function ChangeRow({
     const timer = window.setTimeout(() => setDrawn(false), FOLD_MS)
     return () => clearTimeout(timer)
   }, [open, drawn])
+  // Its room opens onto its lines, at their height, not onto the wait for them: that only shows
+  // where they take a while.
+  const read = isRead(patch, since)
+  const [room, setRoom] = useState(open && read)
+  if (open && read && !room) setRoom(true)
+  if (!open && room) setRoom(false)
+  useEffect(() => {
+    if (!open || read) return
+    const timer = window.setTimeout(() => setRoom(true), WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [open, read])
   return (
     <div
       className="yl-chg"
@@ -631,7 +649,7 @@ function ChangeRow({
         </span>
       </button>
       {menu}
-      <div className="yl-acc" data-open={open || undefined}>
+      <div className="yl-acc" data-open={(open && room) || undefined}>
         <div className="yl-acc__inner">
           {drawn && (
             <Diff
@@ -697,6 +715,9 @@ const NO_LINES: Record<NonNullable<Patch['nothing']>, string> = {
   unread: "Couldn't read this file's changes.",
 }
 
+const isRead = (patch: Patch | undefined, since: string | null | undefined) =>
+  patch !== undefined && (patch.patch !== '' || !!patch.nothing) && since !== undefined
+
 function Diff({
   change,
   patch,
@@ -723,7 +744,7 @@ function Diff({
   const cut = typeof since === 'string' && !whole
   const shown = cut ? undefined : hunks
   const actions = (shown || seen) && <FileActions review={shown} seen={seen} />
-  if (!patch || (patch.patch === '' && !patch.nothing) || since === undefined) {
+  if (!patch || !isRead(patch, since)) {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
         <i />
