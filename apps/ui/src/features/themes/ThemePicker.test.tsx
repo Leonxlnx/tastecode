@@ -25,8 +25,8 @@ const { ThemePicker } = await import('./ThemePicker')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const theme = (id: string, source: string) =>
-  readTheme({ id, file: 'theme.json', source, programs: {}, pictures: [] }, '1')
+const theme = (id: string, source: string, file = 'theme.json') =>
+  readTheme({ id, file, source, programs: {}, pictures: [] }, '1')
 const RAIN = { name: 'Rain', look: 'dark', base: '#101418', text: '#dfe6ee', accent: '#79b8ff' }
 const rain = theme('rain', JSON.stringify(RAIN))
 
@@ -52,6 +52,9 @@ it('says which theme file cannot be read, as the menu leaves that theme out', as
   expect(await said(rain, [rain, night])).toMatch(
     /^“Night” cannot be read: .+ \(line 3 of theme\.json\)\.$/,
   )
+  // Most themes are one file, named after them.
+  const alone = theme('night', '{ "name": "Night"', 'night.json')
+  expect(await said(rain, [rain, alone])).toContain('“Night” cannot be read')
 })
 
 it('says what the chosen theme’s file has wrong, and nothing about one that is right', async () => {

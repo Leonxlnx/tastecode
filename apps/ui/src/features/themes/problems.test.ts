@@ -28,6 +28,12 @@ describe('what a gallery says about a file with a mistake', () => {
     expect(line?.text).not.toMatch(/JSON|position|column/)
   })
 
+  it('says it in its own words where the reader names no line', () => {
+    expect(said('{"name": rain}')?.text).toMatch(/^“[^“”]+” cannot be read: [^“”"]+\.$/)
+    expect(said('{"name": rain}')?.text).not.toMatch(/JSON|token/)
+    expect(said('{"name": "Rain"')?.text).not.toMatch(/JSON|token/)
+  })
+
   it('counts the rest', () => {
     const line = said(JSON.stringify({ ...rain, accent: 'bluish', base: 'dark-ish' }))
     expect(line?.text).toMatch(/ And 1 more\.$/)

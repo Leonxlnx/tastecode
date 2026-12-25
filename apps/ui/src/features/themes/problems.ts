@@ -29,7 +29,12 @@ export function problemSentence(
     )
   if (json) {
     if (json[2]) place = `line ${json[2]} of ${file}`
-    reason = json[1]!.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())
+    // Without a line its words quote the file or speak of its input: said in ours.
+    reason = json[2]
+      ? json[1]!.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())
+      : /\bend of\b/.test(json[1]!)
+        ? 'it is not finished'
+        : 'a word or a sign is in the wrong place'
   } else if (key?.startsWith('line ')) place = `${key} of ${file}`
   const more = wrong.length - 1
   const said = `${reason} (${place}).${more > 0 ? ` And ${more} more.` : ''}`
