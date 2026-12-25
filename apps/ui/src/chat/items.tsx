@@ -1681,10 +1681,11 @@ export function Turn({
   const why = whyFailed(item.error)
   // Commit and Create PR only where the chat's folder is a Git repository (read for the last
   // turn's card; a folder without one has nothing to commit to), and Commit only while something
-  // in it is uncommitted: read again after a commit in Changes.
+  // in it is uncommitted: read again after a commit in Changes, and once the turn's changes are
+  // undone or put back.
   const folder = useContext(ChatFolder)
   const offers = last && item.files.length > 0
-  const repo = useRepo(offers ? folder : null, useCommits(offers))
+  const repo = useRepo(offers ? folder : null, useCommits(offers) + (undone ? 1 : 0))
   const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
   const allId = `files:${item.id}`
