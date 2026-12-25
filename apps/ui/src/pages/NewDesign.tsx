@@ -210,7 +210,7 @@ const TerminalPane = lazy(() =>
   import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
 
-/** What is opened most, had before it is opened (ahead.ts). Terminal is large and stays out. */
+/** What is opened most, had before it is opened (ahead.ts). The largest comes last. */
 const AHEAD = [
   () => import('../Settings'),
   () => import('../features/waiting/Waiting'),
@@ -222,6 +222,7 @@ const AHEAD = [
   () => import('../panel/Browser'),
   () => import('../panel/Info'),
   () => import('../panel/Tasks'),
+  () => import('../panel/Terminal'),
 ]
 
 /** How long a page that leaves stays drawn while it fades (desktop.css, --dur-page-out). */
