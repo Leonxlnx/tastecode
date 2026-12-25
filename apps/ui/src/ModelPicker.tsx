@@ -301,7 +301,11 @@ export function ModelPicker({
       setQuery('')
       setRecent(remembered)
       setPinned(pins)
-      setOpened(new Set())
+      // Nothing pinned or used before to pick from at once: the models of the agent in use (or
+      // of the only one there is) are, without opening it first.
+      const quick = models.some((model) => pins.includes(model.id) || remembered.includes(model.id))
+      const own = inUse?.provider ?? (providers.length === 1 ? providers[0] : undefined)
+      setOpened(new Set(quick || !own ? [] : [own.id]))
       setOlderOpened(new Set())
       setDrag(null)
       setActive(
@@ -311,7 +315,9 @@ export function ModelPicker({
             ? `pinned:${inUse.id}`
             : remembered.includes(inUse.id)
               ? `recent:${inUse.id}`
-              : `provider:${inUse.provider.id}`,
+              : quick
+                ? `provider:${inUse.provider.id}`
+                : `model:${inUse.id}`,
       )
       return
     }

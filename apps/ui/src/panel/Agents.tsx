@@ -70,6 +70,7 @@ export function HelpersPane({ active }: PaneProps) {
       <HelperView chat={current} helper={shown} active={active} onBack={() => setOpened(null)} />
     )
 
+  // The groups count themselves; a header that said it again would say nothing more.
   const running = helpers?.filter((helper) => helper.state === 'running') ?? []
   const ended = helpers?.filter((helper) => helper.state !== 'running') ?? []
   const open = (item: string) => {
@@ -78,7 +79,6 @@ export function HelpersPane({ active }: PaneProps) {
 
   return (
     <>
-      <PaneHead title="Helpers" detail={running.length ? `${running.length} running` : undefined} />
       <div className="yl-pane__body">
         {!current ? (
           <Empty title="No chat open" detail="Open a chat to see the helpers its agent starts." />
@@ -148,20 +148,15 @@ function When({ helper, now }: { helper: ChatHelper; now: number }) {
       <span className="f-subagents-when">{took(now - helper.at)}</span>
     )
   const since = ago(now - (helper.at + (helper.ms ?? 0)))
-  const failure = failureOf(helper)
   const words =
     helper.state === 'failed'
-      ? `Failed · ${since}${failure ? ` · ${failure.line}` : ''}`
+      ? `Failed · ${since}`
       : helper.state === 'stopped'
         ? `Stopped · ${since}`
         : helper.ms !== undefined && helper.ms >= 1000
           ? `Took ${took(helper.ms)} · ${since}`
           : since
-  return (
-    <span className="f-subagents-when" {...(failure ? { 'data-reason': '' } : {})}>
-      {words}
-    </span>
-  )
+  return <span className="f-subagents-when">{words}</span>
 }
 
 function HelperRow({
@@ -175,7 +170,7 @@ function HelperRow({
 }) {
   const about = [helper.on, helper.task].filter(Boolean).join(' · ')
   const work = workOf(helper).join(' · ')
-  // A failed one's row says the first line of why; the whole of it on hover.
+  // A failed one's row says the first line of why under its task; the whole of it on hover.
   const failure = failureOf(helper)
   return (
     <button
@@ -196,6 +191,7 @@ function HelperRow({
           <span className="f-subagents-task">{about}</span>
           <When helper={helper} now={now} />
         </span>
+        {failure && <span className="f-subagents-line f-subagents-why">{failure.line}</span>}
       </span>
     </button>
   )

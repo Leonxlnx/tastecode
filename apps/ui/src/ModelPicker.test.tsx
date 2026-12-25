@@ -90,7 +90,7 @@ function open(value: string, tiers = false) {
   // The picker portals into the anchor's `.nd` once it has found it: render once more.
   act(() => root.render(<Harness />))
   const provider = host.querySelector<HTMLElement>('[data-row="provider:claude-code"]')!
-  act(() => provider.click())
+  if (provider.getAttribute('aria-expanded') === 'false') act(() => provider.click())
 }
 
 /** The model names in the open, uncollapsed part of the list, in order. */
@@ -196,6 +196,42 @@ describe('the Fast switch', () => {
     } finally {
       fast.offered = false
     }
+  })
+})
+
+describe('the models there to pick from as it opens', () => {
+  const unfolded = () =>
+    host.querySelector('[data-row="provider:claude-code"]')!.getAttribute('aria-expanded')
+
+  it('are those of the agent in use, or else the ones used before', () => {
+    const inUse = modelKey('claude-code', 'opus-5-5')
+    const anchor = createRef<HTMLButtonElement>()
+    const draw = (shown: boolean) => {
+      const picker = (
+        <>
+          <button ref={anchor}>model</button>
+          <ModelPicker
+            open={shown}
+            fromKeys={false}
+            anchor={anchor}
+            value={inUse}
+            onSelect={() => {}}
+            onClose={onClose}
+          />
+        </>
+      )
+      act(() => root.render(picker))
+      act(() => root.render(picker))
+    }
+    draw(true)
+    expect(unfolded()).toBe('true')
+    expect(visible()).toEqual(['OPUS-5-5', 'SONNET-5-5'])
+    act(() => host.querySelector<HTMLElement>('[data-row^="model:"]')!.click())
+    draw(false)
+    draw(true)
+    // Used now: it stands under Recent, and the list stays short.
+    expect(host.querySelector(`[data-row="recent:${inUse}"]`)).not.toBeNull()
+    expect(unfolded()).toBe('false')
   })
 })
 
