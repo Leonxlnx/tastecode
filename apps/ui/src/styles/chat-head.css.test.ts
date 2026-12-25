@@ -34,4 +34,13 @@ describe("the chat's head in a narrow column", () => {
     expect(chip).toMatch(/row-gap:\s*20px/)
     expect(rules('.yl-thread__chip > .yl-thread__name')).toMatch(/flex:\s*1 1 3\.8em/)
   })
+
+  // Two of its children have no width, and the head's gap beside each kept 20px from the names.
+  it('gives the names the gaps beside what has no width', () => {
+    const gap = /gap:\s*(\d+px)/.exec(rules('.yl-thread__head'))?.[1]
+    expect(gap).toBeDefined()
+    expect(rules('.yl-thread__head > :is(.yl-thread__gap, .yl-tfold:not([data-shown]))')).toContain(
+      `margin-left: -${gap}`,
+    )
+  })
 })

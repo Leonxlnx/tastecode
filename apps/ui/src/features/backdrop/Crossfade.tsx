@@ -95,6 +95,8 @@ function OneLayer({
       className="yl-backdrop-layer"
       data-kind={layer.cfg.source}
       data-scene={layer.cfg.source === 'scene' ? layer.cfg.scene : undefined}
+      // The page's sentence keeps to the look of what is seen behind it (home.css).
+      data-look={layer.look}
       data-shown={shown || undefined}
       data-leaving={leaving}
       aria-hidden

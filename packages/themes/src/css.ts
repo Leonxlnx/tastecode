@@ -246,6 +246,15 @@ function tokens(map: TokenTable, colours: ThemeColours): string[] {
   })
 }
 
+/** A look's text colours by the look's name, said in the other look as well: the start page's
+    sentence keeps to the look of the picture behind it, which changes after the page. */
+const NAMED = { '--th-text': 'text', '--th-faint': 'text-faint' } as const
+
+const named = (look: ThemeLook, colours: ThemeColours) =>
+  Object.entries(NAMED).map(
+    ([token, key]) => `${token}-${look}: ${hex(parseColour(colours[key])!)}`,
+  )
+
 const px = (value: number) => `${Math.round(value * 100) / 100}px`
 
 /** One look's part of the sheet. */
@@ -271,6 +280,7 @@ function sideCss({ look, colours, fonts, corners }: ThemePaint): string {
     // Before the interface has started, the window is the theme's own ground.
     block(`${start}, ${start} body`, [`background: ${hex(parseColour(colours.sidebar)!)}`]),
     block(root, words),
+    block(':root', named(look, colours)),
     block(shell, [
       ...tokens(SHELL, colours),
       ...tokens(look === 'dark' ? DARK_SHELL : LIGHT_SHELL, colours),
@@ -316,7 +326,14 @@ export const themeCss = (paints: readonly (ThemePaint | undefined)[]): string =>
 
 /** The tokens a theme sets, for the tests that hold them to the app's stylesheets. */
 export const THEME_TOKENS = {
-  root: [...Object.keys(ROOT), '--font-ui', '--font-mono', '--th-code-font', '--th-round'],
+  root: [
+    ...Object.keys(ROOT),
+    ...Object.keys(NAMED).flatMap((token) => [`${token}-light`, `${token}-dark`]),
+    '--font-ui',
+    '--font-mono',
+    '--th-code-font',
+    '--th-round',
+  ],
   shell: [...Object.keys({ ...SHELL, ...DARK_SHELL }), '--yl-r-control', '--yl-r-panel'],
   menu: Object.keys(MENU),
   prompt: Object.keys(PROMPT),

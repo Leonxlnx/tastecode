@@ -199,8 +199,11 @@ export const switchingTo = (where: string, afterTurn: boolean) =>
 export const newSession = (where: string) =>
   `New ${where} session: the saved one could not be reopened, so the chat so far was carried over`
 
+/** A Stop before the agent was up for the message, as the server says it. */
+const STOPPED_AT_START = 'turn cancelled while resuming'
 /** A message the server didn't take, with what it said. New. */
-export const notSent = (why: string) => `That message wasn’t sent: ${why}`
+export const notSent = (why: string) =>
+  `That message wasn’t sent: ${why === STOPPED_AT_START ? 'the chat was stopped while its agent was starting.' : why}`
 /** Why a message with a picture over the server's limit isn't sent (`notSent`). New. */
 export const tooBig = (name: string) => `the picture “${name}” is larger than 25 MB`
 /** The connection went while a message was on its way, and it isn't in the chat. New. */

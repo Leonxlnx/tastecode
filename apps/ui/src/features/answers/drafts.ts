@@ -9,7 +9,7 @@
 import type { ChatDraftMessage, ChatPart } from '@yolren/contracts'
 import { host } from '../../host'
 import { setCreatify, withoutCreatify } from '../composer/creatify'
-import { keepDraft, keptDraft } from '../drafts/kept'
+import { keepDraft, keptDraft, keptFiles } from '../drafts/kept'
 import { keepPath } from './paths'
 
 // Holds the window's state: a hot update reloads the page instead (the chat store does).
@@ -47,14 +47,60 @@ export function withoutLast(text: string, words: string) {
   return text.endsWith(`\n\n${words}`) ? text.slice(0, -words.length - 2) : text
 }
 
+/** `text` without `words` at its start, where they were put above it; as it is if they aren't. */
+function withoutFirst(text: string, words: string) {
+  if (!words) return text
+  if (text === words) return ''
+  return text.startsWith(`${words}\n\n`) ? text.slice(words.length + 2) : text
+}
+
+/** The words of those that go above what's typed, and of those that go after it. */
+const around = (messages: ChatDraftMessage[]) => ({
+  above: wordsOfAll(messages.filter((message) => message.earlier)),
+  below: wordsOfAll(messages.filter((message) => !message.earlier)),
+})
+
+/** `words` above what's there, a blank line between; `files`: files are there, if no words. */
+const over = (words: string, there: string, files: boolean) =>
+  words && (there || files) ? `${words}\n\n${there}` : words || there
+
+/** What's typed in `text`, without the words of `messages` around it, and how many characters of
+    them were above it; as it is if they aren't there. */
+function withoutThese(text: string, messages: ChatDraftMessage[]) {
+  const { above, below } = around(messages)
+  const rest = withoutFirst(text, above)
+  const typed = withoutLast(rest, below)
+  if ((above && rest === text) || (below && typed === rest)) return { typed: text, front: 0 }
+  return { typed, front: text.length - rest.length }
+}
+
+/** Keeps a box's draft with other words above it: its files move along, by so many characters. */
+function keepMoved(chat: string, text: string, by: number) {
+  const files = keptFiles(chat).map((file) => ({ ...file, at: Math.max(0, file.at + by) }))
+  keepDraft(chat, text, files)
+}
+
+/** Puts `message` in a box's kept draft: after what's there, or above it but under those that were
+    put there before it. */
+function keepWith(chat: string, message: ChatDraftMessage, before: ChatDraftMessage[]) {
+  const kept = keptDraft(chat)
+  const words = wordsIn(message.parts)
+  if (!message.earlier) return keepDraft(chat, after(kept, words))
+  const { above } = around(before)
+  const typed = withoutFirst(kept, above)
+  const all = typed === kept ? words : after(above, words)
+  const text = over(all, typed, keptFiles(chat).length > 0)
+  keepMoved(chat, text, text.length - kept.length)
+}
+
 function wait(key: string, message: Waiting) {
-  waiting.set(key, [...(waiting.get(key) ?? []), message])
-  // A chat's own: its words are kept in the box's draft at once, after what's kept there, so a
+  const before = waiting.get(key) ?? []
+  waiting.set(key, [...before, message])
+  // A chat's own: its words are kept in the box's draft at once, with what's kept there, so a
   // restart before the box takes them (a new chat whose start failed outlives the window)
   // finds them in its box.
   if (!message.gone && key !== NEW_CHAT) {
-    const words = wordsIn(message.parts)
-    if (words.trim()) keepDraft(key, after(keptDraft(key), words))
+    if (wordsIn(message.parts).trim()) keepWith(key, message, before)
   }
   for (const listener of listeners) listener()
 }
@@ -114,12 +160,18 @@ export function takeBack(chat: string | null): ChatDraftMessage | undefined {
 }
 
 /** The words of messages about to be put in a box were kept as its draft (`wait`), and may be in
-    it already as it was drawn: out again, so they aren't there twice. */
+    it already as it was drawn: out again, so they aren't there twice. What's typed stays the text
+    it is: the draft's files that are still on their way have their places in it (kept.ts). */
 export function withoutKept(box: HTMLElement, messages: ChatDraftMessage[]) {
   if (box.querySelector('.yl-inline')) return
   const text = box.textContent ?? ''
-  const typed = withoutLast(text, wordsOfAll(messages))
-  if (typed !== text) box.replaceChildren(...(typed ? [typed] : []))
+  const { typed, front } = withoutThese(text, messages)
+  if (typed === text) return
+  const drawn = box.firstChild
+  if (!(drawn instanceof Text) || drawn !== box.lastChild)
+    return box.replaceChildren(...(typed ? [typed] : []))
+  drawn.deleteData(front + typed.length, text.length)
+  drawn.deleteData(0, front)
 }
 
 /** How a box lets go of a message handed back to it, by the message's id. */
@@ -138,9 +190,13 @@ export function takenAfterAll(chat: string, item: string) {
   if (back) {
     // Kept in the box's draft too, with those that came after it.
     const left = all.filter((message) => message !== back)
-    const typed = withoutLast(keptDraft(chat), wordsOfAll(all))
-    if (typed !== keptDraft(chat))
-      keepDraft(chat, left.length > 0 ? after(typed, wordsOfAll(left)) : typed)
+    const { typed, front } = withoutThese(keptDraft(chat), all)
+    if (typed !== keptDraft(chat)) {
+      const { above, below } = around(left)
+      const rest = below ? after(typed, below) : typed
+      const text = over(above, rest, keptFiles(chat).length > 0)
+      keepMoved(chat, text, text.length - rest.length - front)
+    }
     if (left.length > 0) waiting.set(chat, left)
     else waiting.delete(chat)
     return

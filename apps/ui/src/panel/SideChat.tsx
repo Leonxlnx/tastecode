@@ -61,7 +61,7 @@ import {
 } from '../features/answers/drafts'
 import { NO_AGENT } from '../engine/agents/words'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
-import { deleteLater, undoDelete, useGoing } from '../features/sidechat/later'
+import { deleteLater, openedAgain, undoDelete, useGoing } from '../features/sidechat/later'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import { Fold } from '../Fold'
 import { useLinger } from '../linger'
@@ -359,6 +359,7 @@ export function SideChatPane({
   }
 
   const open = (one: ChatSummary) => {
+    openedAgain(one.id)
     setCurrent(one.id)
     setOpened({ id: one.id, count: 1_000 })
     setHistory(false)

@@ -1183,6 +1183,7 @@ export function createChatService(deps: {
       chat,
       parts,
       why: thread && entry.move ? NOT_SENT_BEFORE_CLOSE_MOVE : NOT_SENT_BEFORE_CLOSE,
+      earlier: true,
       ...(asked ? { item: id } : {}),
       ...(kind ? { gone: true, kind } : {}),
     })
@@ -3322,12 +3323,16 @@ export function createChatService(deps: {
       await chat?.chain
       gone = local.aliased(ui) === undefined
     }
-    emit({ type: 'chat.deleted', chat: ui, gone })
+    const lost = unanswered.delete(threadId ?? local.aliased(ui) ?? '')
+    emit({ type: 'chat.deleted', chat: ui, gone, ...(lost ? { lost } : {}) })
     // The chat is still there, and so is what was written in it.
     if (!gone)
       for (const { data } of unsent)
         emit({ type: 'chat.draft', chat: ui, parts: data.parts, why: '' })
   }
+
+  /** Chats whose deletion got no answer (the line went), until `remove` has said so. */
+  const unanswered = new Set<string>()
 
   /** Deletes a chat the server has; whether it is gone. */
   async function deleteThread(threadId: string): Promise<boolean> {
@@ -3350,6 +3355,7 @@ export function createChatService(deps: {
     } catch (error) {
       // Not deleted: it comes back, and the sidebar says why.
       gone = false
+      if (isIndeterminate(error) || connection.state !== 'open') unanswered.add(threadId)
       projects.remove(threadId, true)
       const reason = why(error)
       emit({

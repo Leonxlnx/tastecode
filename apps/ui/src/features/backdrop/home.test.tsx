@@ -98,6 +98,24 @@ describe('the New chat backdrop', () => {
     await until(() => expect(page.innerHTML).toBe(''))
   })
 
+  it('says which look each picture is in, so the page’s sentence can stay with the one that is seen', async () => {
+    const { setThemeChoice } = await import('../../theme')
+    await act(async () => setThemeChoice('dark'))
+    await show()
+    const looks = () =>
+      [...page.querySelectorAll<HTMLElement>('.yl-backdrop-layer')].map(({ dataset }) => [
+        dataset['look'],
+        dataset['leaving'],
+      ])
+    expect(looks()).toEqual([['dark', undefined]])
+    await act(async () => setThemeChoice('light'))
+    expect(looks()).toEqual([
+      ['dark', 'under'],
+      ['light', undefined],
+    ])
+    await until(() => expect(looks()).toEqual([['light', undefined]]))
+  })
+
   it('changes nothing about the picture when only a switch moves', async () => {
     await show()
     const img = page.querySelector('img')

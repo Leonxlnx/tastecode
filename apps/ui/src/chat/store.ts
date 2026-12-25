@@ -15,6 +15,7 @@ import type {
 } from '@yolren/contracts'
 import { draftGoes, settleDraft, settleDrafts } from '../features/drafts/kept'
 import { isMuted, setMuted } from '../features/sidebar/muted'
+import { clearNote } from '../features/sidechat/left'
 import { isTalk } from '../features/subagents/talk'
 import { NOT_READ } from '../engine/chat/words'
 import { host, request } from '../host'
@@ -737,7 +738,11 @@ export function sendMessage(
   const id = chat ?? crypto.randomUUID()
   const resolvedSetup = withTier(setup)
   sentHere.add(id)
-  if (chat) disarmResume(chat)
+  if (chat) {
+    disarmResume(chat)
+    // Deleted in another window a moment ago, and used here since: it stays.
+    clearNote(chat)
+  }
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
   if (!quiet && parts.every((part) => 'text' in part))
     lastSent = parts.map((part) => ('text' in part ? part.text : '')).join('')

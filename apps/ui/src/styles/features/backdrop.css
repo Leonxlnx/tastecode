@@ -197,42 +197,20 @@
 /* The tint the last word of the page's sentence runs into (home.css): the chosen picture's own light by
    night, its own shade by day. A layer on its way out has no say. */
 .nd-body:has(> .yl-backdrop-layer[data-scene='clouds']:not([data-leaving])) {
-  --home-tint: #ffc9ae;
+  --home-tint: light-dark(#3d5596, #ffc9ae);
 }
 
 .nd-body:has(> .yl-backdrop-layer[data-scene='dunes']:not([data-leaving])) {
-  --home-tint: #f8c4a0;
+  --home-tint: light-dark(#8a3d33, #f8c4a0);
 }
 
 .nd-body:has(> .yl-backdrop-layer[data-scene='horizon']:not([data-leaving])) {
-  --home-tint: #f0c3b0;
+  --home-tint: light-dark(#3d5486, #f0c3b0);
 }
 
 .nd-body:has(> .yl-backdrop-layer[data-scene='syntax']:not([data-leaving])),
 .nd-body:has(> .yl-backdrop-layer[data-kind='gradient']:not([data-leaving])) {
-  --home-tint: #e2bdf2;
-}
-
-:root:not([data-theme='dark'])
-  .nd-body:has(> .yl-backdrop-layer[data-scene='clouds']:not([data-leaving])) {
-  --home-tint: #3d5596;
-}
-
-:root:not([data-theme='dark'])
-  .nd-body:has(> .yl-backdrop-layer[data-scene='dunes']:not([data-leaving])) {
-  --home-tint: #8a3d33;
-}
-
-:root:not([data-theme='dark'])
-  .nd-body:has(> .yl-backdrop-layer[data-scene='horizon']:not([data-leaving])) {
-  --home-tint: #3d5486;
-}
-
-:root:not([data-theme='dark'])
-  .nd-body:has(> .yl-backdrop-layer[data-scene='syntax']:not([data-leaving])),
-:root:not([data-theme='dark'])
-  .nd-body:has(> .yl-backdrop-layer[data-kind='gradient']:not([data-leaving])) {
-  --home-tint: #7a3fb0;
+  --home-tint: light-dark(#7a3fb0, #e2bdf2);
 }
 
 /* The user's picture (PictureBackdrop): drawn whole and sharp, covering the page (any blur is baked

@@ -29,7 +29,13 @@ describe('a theme’s sheet', () => {
     const css = themeCss([paintOf(theme(), 'dark')])
     const selectors = [...css.matchAll(/^(\S.*) \{$/gm)].map((match) => match[1]!)
     expect(selectors.length).toBeGreaterThan(4)
-    for (const selector of selectors) expect(selector).toMatch(/^:root\[data-theme='dark'\]/)
+    // But for its text colours by the look's name, which the start page needs in the other as well.
+    const scoped = selectors.filter((selector) => selector !== ':root')
+    expect(scoped).toHaveLength(selectors.length - 1)
+    for (const selector of scoped) expect(selector).toMatch(/^:root\[data-theme='dark'\]/)
+    expect(/^:root \{\n([^}]*)\}/m.exec(css)?.[1]).toBe(
+      `  --th-text-dark: #c0caf5;\n  --th-faint-dark: ${paintOf(theme(), 'dark')!.colours['text-faint']};\n`,
+    )
     expect(css).toContain('--nd-main-bg: #1a1b26;')
     expect(css).toContain('--yl-ink-rgb: 192 202 245;')
     expect(css).toMatch(/:not\(\[data-material\]\) body \{\n {2}background: #/)

@@ -8411,7 +8411,9 @@ textarea.yl-np__input {
    p and y as well: room below and above that takes none in the row. */
 .nd .nd-workspace__name,
 .yl-crow__title,
+.yl-cproj__name,
 .yl-dd__label,
+.yl-dd__me .yl-dd__name,
 .yl-pal__label {
   margin-block: -2px;
   padding-block: 2px;
