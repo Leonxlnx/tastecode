@@ -4621,12 +4621,21 @@ export class Orchestrator {
   }
 
   /**
-   * The folder a sub-agent's own checkout is made from: that of the one that started it, which can
-   * have a checkout of its own that is gone first, else the project's.
+   * The folder a sub-agent's own checkout is made from: that of the one that started it. When that
+   * one's checkout is gone first, the next one up that still has its own, else the project's.
    */
   #checkoutSource(threadId: string, repoPath: string): string {
-    const owner = this.#store.thread(this.#store.thread(threadId)?.ownerThreadId ?? '')
-    return owner?.worktreePath && existsSync(owner.worktreePath) ? owner.worktreePath : repoPath
+    const seen = new Set([threadId])
+    for (
+      let owner = this.#store.thread(threadId)?.ownerThreadId;
+      owner !== undefined && !seen.has(owner);
+      owner = this.#store.thread(owner)?.ownerThreadId
+    ) {
+      seen.add(owner)
+      const folder = this.#store.thread(owner)?.worktreePath
+      if (folder && existsSync(folder)) return folder
+    }
+    return repoPath
   }
 
   /** A sub-agent whose checkout was removed gets it back before it goes on. */

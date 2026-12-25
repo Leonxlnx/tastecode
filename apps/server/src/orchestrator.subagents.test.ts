@@ -1502,9 +1502,10 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
   const own = (h: ReturnType<typeof harness>) =>
     path.join(h.directory, '..', `${path.basename(h.directory)}-trees`)
 
-  async function isolatedChild(h: ReturnType<typeof harness>) {
+  async function isolatedChild(h: ReturnType<typeof harness>, isolate = false) {
     const parent = await h.orchestrator.startThread('claude-code', h.directory, {
       approval: 'full',
+      isolate,
     })
     // Not Codex: its list would start the real Codex CLI.
     await h.orchestrator.listModels('claude-code')
@@ -1634,11 +1635,11 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
 
   describe('with one below it in a checkout of its own', () => {
     /** Both work, each with a file git does not have yet and a copy of the project's settings. */
-    async function nested(h: ReturnType<typeof harness>) {
+    async function nested(h: ReturnType<typeof harness>, isolate = false) {
       const git = repository(h)
       writeFileSync(path.join(h.directory, '.git', 'info', 'exclude'), '.env\n')
       writeFileSync(path.join(h.directory, '.env'), 'KEY=1\n')
-      const { parent, child, folder } = await isolatedChild(h)
+      const { parent, child, folder } = await isolatedChild(h, isolate)
       const starts = (session: FakeSession, threadId: string) =>
         session.emit({
           type: 'turn.started',
@@ -1658,7 +1659,7 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
       writeFileSync(path.join(belowFolder, 'c.txt'), 'below\n')
       const saved = () =>
         git('log', '--branches=harness/*', '--name-only', '--format=').split(/\s+/).filter(Boolean)
-      return { parent, child, folder, below, belowFolder, saved }
+      return { git, parent, child, folder, below, belowFolder, saved }
     }
 
     it('leaves neither folder behind when the chat is closed', async () => {
@@ -1694,6 +1695,24 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
       expect(existsSync(path.join(belowFolder, 'a.txt'))).toBe(true)
       expect(existsSync(path.join(belowFolder, 'c.txt'))).toBe(worked)
       // The project's own settings are there again too.
+      expect(existsSync(path.join(belowFolder, '.env'))).toBe(true)
+    })
+
+    it("goes on from the commits of a chat in a checkout of its own once its parent's is gone", async () => {
+      const h = harness({ worktrees: own })
+      const { git, parent, child, folder, below, belowFolder } = await nested(h, true)
+      const chatFolder = h.store.thread(parent.id)!.worktreePath!
+      rmSync(path.join(belowFolder, 'c.txt'))
+      below.emit({ type: 'turn.completed', turnId: below.turnId, status: 'completed' })
+      await until(() => !existsSync(belowFolder))
+      child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'failed' })
+      await until(() => !existsSync(folder))
+      writeFileSync(path.join(chatFolder, 'd.txt'), 'of the chat\n')
+      git('-C', chatFolder, 'add', 'd.txt')
+      git('-C', chatFolder, 'commit', '-q', '-m', 'work of the chat')
+
+      await h.orchestrator.submitTurn('thread-3', 'Go on.')
+      expect(readFileSync(path.join(belowFolder, 'd.txt'), 'utf8')).toBe('of the chat\n')
       expect(existsSync(path.join(belowFolder, '.env'))).toBe(true)
     })
   })
