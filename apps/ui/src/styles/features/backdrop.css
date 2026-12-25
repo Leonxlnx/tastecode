@@ -20,6 +20,34 @@
   opacity: var(--dither-opacity, 1);
 }
 
+/* One chosen background on the New chat page (Crossfade.tsx). A new one waits until its picture is
+   decoded and then comes to lie over the last, which stands whole under it until it is covered. */
+.yl-backdrop-layer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  isolation: isolate;
+  overflow: hidden;
+  opacity: 0;
+  background: var(--nd-main-bg);
+  pointer-events: none;
+  transition: opacity 700ms var(--ease-in-out);
+}
+
+.yl-backdrop-layer[data-shown] {
+  opacity: 1;
+}
+
+.yl-backdrop-layer[data-leaving='out'] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-backdrop-layer {
+    transition-duration: 200ms;
+  }
+}
+
 /* A low-resolution bitmap (one pixel per cell), sized in whole cells by the component and scaled up hard. */
 .yl-backdrop canvas {
   display: block;
@@ -119,6 +147,86 @@
   .yl-backdrop--gradient:has(.yl-backdrop__gl[data-ready])
   .yl-backdrop__pic {
   visibility: hidden;
+}
+
+/* One of the app's pictures (SceneBackdrop): its own quiet tone (inline) at once, the picture when it is
+   decoded, and over it the same picture alive. */
+.yl-backdrop--scene {
+  opacity: 1;
+  transition: none;
+}
+
+.yl-backdrop--scene .yl-backdrop__pic {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  user-select: none;
+  transition: opacity 320ms var(--ease-out);
+}
+
+.yl-backdrop--scene .yl-backdrop__pic[data-ready] {
+  opacity: 1;
+}
+
+.yl-backdrop--scene .yl-backdrop__pic[data-kept] {
+  opacity: 1;
+  transition: none;
+}
+
+.yl-backdrop--scene .yl-backdrop__gl {
+  image-rendering: auto;
+  transition-duration: 900ms;
+}
+
+/* Covered by the living one it is only work, and its edge shows in the page's round corners. */
+.yl-backdrop--scene:has(.yl-backdrop__gl[data-ready]) .yl-backdrop__pic {
+  visibility: hidden;
+  transition: visibility 0s 920ms;
+}
+
+/* The tint the last word of the page's sentence runs into (home.css): the chosen picture's own light by
+   night, its own shade by day. A layer on its way out has no say. */
+.nd-body:has(> .yl-backdrop-layer[data-scene='clouds']:not([data-leaving])) {
+  --home-tint: #ffc3b0;
+}
+
+.nd-body:has(> .yl-backdrop-layer[data-scene='dunes']:not([data-leaving])) {
+  --home-tint: #ffb49e;
+}
+
+.nd-body:has(> .yl-backdrop-layer[data-scene='horizon']:not([data-leaving])) {
+  --home-tint: #ecc3ad;
+}
+
+.nd-body:has(> .yl-backdrop-layer[data-scene='syntax']:not([data-leaving])),
+.nd-body:has(> .yl-backdrop-layer[data-kind='gradient']:not([data-leaving])) {
+  --home-tint: #e2bdf2;
+}
+
+:root:not([data-theme='dark'])
+  .nd-body:has(> .yl-backdrop-layer[data-scene='clouds']:not([data-leaving])) {
+  --home-tint: #6a4b9c;
+}
+
+:root:not([data-theme='dark'])
+  .nd-body:has(> .yl-backdrop-layer[data-scene='dunes']:not([data-leaving])) {
+  --home-tint: #a04c52;
+}
+
+:root:not([data-theme='dark'])
+  .nd-body:has(> .yl-backdrop-layer[data-scene='horizon']:not([data-leaving])) {
+  --home-tint: #96543c;
+}
+
+:root:not([data-theme='dark'])
+  .nd-body:has(> .yl-backdrop-layer[data-scene='syntax']:not([data-leaving])),
+:root:not([data-theme='dark'])
+  .nd-body:has(> .yl-backdrop-layer[data-kind='gradient']:not([data-leaving])) {
+  --home-tint: #7a3fb0;
 }
 
 /* The user's picture (PictureBackdrop): drawn whole and sharp, covering the page (any blur is baked
@@ -254,7 +362,7 @@
 }
 /* The New chat page holds the field under its content: its own stacking context, so the field's
    z-index -1 stays above the card and below the headline and the chat box. */
-.nd-body:has(> .yl-backdrop) {
+.nd-body:has(> :is(.yl-backdrop, .yl-backdrop-layer)) {
   isolation: isolate;
 }
 
@@ -351,37 +459,6 @@
 
 .yl-bg__preview[data-focusable] {
   cursor: crosshair;
-}
-
-/* The quiet New chat page: its list over the chat box, low on the left (features/home.css). */
-.yl-bg__mini {
-  display: flex;
-  flex-direction: column;
-  place-self: end start;
-  gap: 5px;
-  width: 46%;
-  margin: 14px;
-  pointer-events: none;
-}
-
-.yl-bg__mini i {
-  display: block;
-}
-
-.yl-bg__mini-list,
-.yl-bg__mini-box {
-  height: 34px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  border: 0.5px solid var(--yl-card-line);
-  background: var(--nd-main-bg);
-  background-clip: padding-box;
-  box-shadow: var(--yl-card-float);
-}
-
-.yl-bg__mini-list {
-  height: 46px;
-  opacity: 0.86;
 }
 
 .yl-bg__drag {
@@ -499,17 +576,42 @@
   padding-left: 2px;
 }
 
-/* The live result at the top of the Background card: the whole New chat page in proportion (the
-   owner's window, 1536 x 902), with its heading and prompt bar in miniature. */
+/* The New chat page in proportion, with its sentence and its prompt bar in miniature, over the chosen
+   background as it is now. */
 .yl-bg__preview--live {
-  width: min(100%, 360px);
+  container: yl-bg-page / inline-size;
   height: auto;
-  aspect-ratio: 1536 / 902;
-  margin: 8px auto 4px;
+  aspect-ratio: 1660 / 1000;
 }
 
-.yl-bg__row--choice {
-  justify-content: center;
+.yl-bg__page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.2cqw;
+  width: 43.5cqw;
+  color: #f4f3ee;
+  pointer-events: none;
+}
+
+:root:not([data-theme='dark']) .yl-bg__page {
+  color: var(--nd-text);
+}
+
+.yl-bg__page > span {
+  font: 500 3.5cqw / 1.1 var(--font-ui);
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+
+.yl-bg__page > i {
+  display: block;
+  width: 100%;
+  height: 9.3cqw;
+  border-radius: 1.1cqw;
+  corner-shape: squircle;
+  background: color-mix(in srgb, var(--nd-main-bg) 88%, transparent);
+  box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 12%);
 }
 
 /* A pattern's single parts, folded away under its presets. */
@@ -607,11 +709,14 @@
   border-radius: 4px;
 }
 
-/* The note over New chat's box sits on the picture: over the gradient or a picture (dark theme) it
+/* The note over New chat's box sits on the picture: over any picture (dark theme) it
    gets one soft, wide shadow in the picture's navy, close enough to the glyphs to hold the small
    note at 4.5:1. Nothing changes on the plain ground or in a chat. */
-:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--gradient) .yl-chat__note,
-:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--picture) .yl-chat__note {
+:root[data-theme='dark']
+  .nd-body:has(
+    > .yl-backdrop-layer:is([data-kind='scene'], [data-kind='gradient'], [data-kind='picture'])
+  )
+  .yl-chat__note {
   text-shadow:
     0 0 3px rgb(14 16 44 / 90%),
     0 0 8px rgb(14 16 44 / 85%),
@@ -633,17 +738,13 @@
   text-align: left;
 }
 
-/* Under the choice of background, with some air. */
-.yl-bg__hint--choice {
-  margin-top: 8px;
-}
-
-/* The gradient's framings as pictures of themselves (LookTiles): three small tiles. Chosen looks the
-   same on the whole page: the accent, 2px, 3px away from the picture. */
+/* Every background as a small picture of itself (Choices), one to choose. Chosen looks the same on the
+   whole page: the accent, 2px, 3px away from the picture. */
 .yl-bg__looks {
-  display: flex;
-  gap: 16px;
-  padding: 6px 14px 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 16px;
+  padding: 10px 14px 12px;
 }
 
 .yl-bg__look {
@@ -681,6 +782,14 @@
   z-index: 0;
 }
 
+/* What has no picture of its own yet, or none at all. */
+.yl-bg__look-picture[data-plain] {
+  display: grid;
+  place-items: center;
+  background: var(--nd-main-bg);
+  color: var(--nd-text-2);
+}
+
 .yl-bg__look:hover,
 .yl-bg__look[aria-checked='true'] {
   color: var(--nd-text);
@@ -713,6 +822,6 @@
   pointer-events: none;
 }
 
-.yl-backdrop-chat:is([data-kind='theme'], [data-kind='picture']) {
+.yl-backdrop-chat:is([data-kind='theme'], [data-kind='picture'], [data-kind='scene']) {
   opacity: 0.15;
 }
