@@ -431,7 +431,7 @@ describe('Codex permission approval', () => {
           networkApprovalContext: { host: 'example.com', protocol: 'https' },
         },
       }),
-    ).toMatchObject({ kind: 'command', command: 'Connect to example.com (https)' })
+    ).toMatchObject({ kind: 'permissions', reason: 'Connect to example.com (https)' })
   })
 
   it('keeps a reason from reading as a tool call', () => {
