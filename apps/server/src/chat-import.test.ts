@@ -707,7 +707,11 @@ describe('T3 Code chats', () => {
     expect(statSync(path.join(userData, 'statev2.sqlite')).mtimeMs).toBe(stamp)
   })
 
-  it('reads the older database of a T3 Code that never migrated', async () => {
+  it.each([
+    ['there is no newer one', undefined],
+    ['the newer one is damaged', 'not a database'],
+    ['the newer one holds no chats', ''],
+  ])('reads the older database of T3 Code when %s', async (_when, newer) => {
     const site = folder('site')
     const userData = path.join(root, 't3', 'userdata')
     mkdirSync(userData, { recursive: true })
@@ -746,6 +750,7 @@ describe('T3 Code chats', () => {
       "ALTER TABLE projection_threads ADD pinned_at TEXT; ALTER TABLE projection_threads ADD pin_order_key TEXT; UPDATE projection_threads SET pinned_at='2026-07-01',pin_order_key='aZ'",
     )
     db.close()
+    if (newer !== undefined) writeFileSync(path.join(userData, 'statev2.sqlite'), newer)
 
     const { service: scanner, run } = await service({ t3: path.join(root, 't3') })
     const { chats } = await scanner.scan()

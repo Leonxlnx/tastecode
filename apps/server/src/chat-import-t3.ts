@@ -68,19 +68,38 @@ export function createT3CodeReader(options: {
     options.root ?? process.env['T3CODE_HOME'] ?? path.join(os.homedir(), '.t3'),
     'userdata',
   )
-  const database = () => {
-    if (existsSync(path.join(userData, V2_FILE))) return { file: V2_FILE, v2: true }
-    if (existsSync(path.join(userData, LEGACY_FILE))) return { file: LEGACY_FILE, v2: false }
-    return undefined
-  }
   const open = (file: string) =>
     new DatabaseSync(path.join(userData, file), { readOnly: true, allowExtension: false })
+  /** A newer file that is damaged, or that the chats never moved to, must not hide the older one. */
+  const holdsChats = () => {
+    try {
+      const db = open(V2_FILE)
+      try {
+        return (
+          db.prepare('SELECT 1 FROM orchestration_v2_projection_threads LIMIT 1').get() !==
+          undefined
+        )
+      } finally {
+        db.close()
+      }
+    } catch {
+      return false
+    }
+  }
+  const find = () => {
+    const legacy = existsSync(path.join(userData, LEGACY_FILE))
+    if (existsSync(path.join(userData, V2_FILE)) && (!legacy || holdsChats()))
+      return { file: V2_FILE, v2: true }
+    return legacy ? { file: LEGACY_FILE, v2: false } : undefined
+  }
+  /** The file whose chats were listed: each is read from there. */
+  let listed: ReturnType<typeof find>
   return {
     id: 't3-code',
     name: 'T3 Code',
-    present: () => database() !== undefined,
+    present: () => [V2_FILE, LEGACY_FILE].some((file) => existsSync(path.join(userData, file))),
     projects() {
-      const found = database()
+      const found = find()
       if (!found) return []
       const db = open(found.file)
       try {
@@ -90,7 +109,7 @@ export function createT3CodeReader(options: {
       }
     },
     async list() {
-      const found = database()
+      const found = (listed = find())
       if (!found) return []
       const db = open(found.file)
       try {
@@ -100,7 +119,7 @@ export function createT3CodeReader(options: {
       }
     },
     async read(chat) {
-      const found = database()
+      const found = listed ?? find()
       if (!found) return []
       const files: Attachments = {
         saved: path.join(options.attachmentsDir, 't3-code'),
