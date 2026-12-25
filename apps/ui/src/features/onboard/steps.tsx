@@ -523,7 +523,7 @@ function useChatsView(moves: StepMoves): StepView {
     return {
       title,
       aside,
-      lead: 'Looking for chats other agents saved on this computer.',
+      lead: 'From the agents you already use.',
       body: (
         <p className="f-onboard__looking" role="status">
           <RunningIcon kind="loop" /> Looking…

@@ -20,6 +20,7 @@ export function MentionMenu({
   open,
   anchor,
   found,
+  reading = false,
   cut = false,
   active,
   onActive,
@@ -28,6 +29,8 @@ export function MentionMenu({
   open: boolean
   anchor: RefObject<HTMLElement | null>
   found: Found[]
+  /** The folder's files are being read for the first time. */
+  reading?: boolean
   /** Only the first files of the folder are searched: said, and also when none of them fits. */
   cut?: boolean
   active: number
@@ -40,8 +43,9 @@ export function MentionMenu({
   const listHeight = useRef(0)
   const host = anchor.current?.closest<HTMLElement>('.nd') ?? null
 
-  const [shown, setShown] = useState({ found, active })
-  if (open && (shown.found !== found || shown.active !== active)) setShown({ found, active })
+  const [shown, setShown] = useState({ found, active, reading })
+  if (open && (shown.found !== found || shown.active !== active || shown.reading !== reading))
+    setShown({ found, active, reading })
   const [gone, setGone] = useState(!open)
   if (open && gone) setGone(false)
   useEffect(() => {
@@ -75,7 +79,7 @@ export function MentionMenu({
       return
     }
     listHeight.current = glideHeight(box, listHeight.current, RESIZE)
-  }, [paths, gone])
+  }, [paths, shown.reading, gone])
 
   if (!host || gone) return null
   return createPortal(
@@ -118,7 +122,11 @@ export function MentionMenu({
               </div>
             )
           })}
-          {shown.found.length === 0 && <div className="yl-mp__empty">No file matches.</div>}
+          {shown.found.length === 0 && (
+            <div className="yl-mp__empty">
+              {shown.reading ? 'Reading the files…' : 'No file matches.'}
+            </div>
+          )}
         </div>
       </div>
       <div className="yl-slash__keys" aria-hidden>

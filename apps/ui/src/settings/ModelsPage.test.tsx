@@ -70,4 +70,21 @@ describe('Settings › Models', () => {
     act(() => root.render(<Models />))
     expect(page.textContent).toContain('No models yet')
   })
+
+  it('has one button for all of an agent’s models: back when some are hidden, else away', () => {
+    const models = (hidden: boolean) =>
+      [
+        { id: 'a', name: 'A', hidden },
+        { id: 'b', name: 'B' },
+      ] as Agent['models']
+    const words = () =>
+      [...page.querySelectorAll('.yl-set__agent .yl-set__btn')].map((one) => one.textContent)
+    page$.agents = [agent('Codex', { modelsState: 'ready', models: models(false) })]
+    act(() => root.render(<Models />))
+    expect(words()).toEqual(['Hide all'])
+    act(() => root.render(null))
+    page$.agents = [agent('Codex', { modelsState: 'ready', models: models(true) })]
+    act(() => root.render(<Models />))
+    expect(words()).toEqual(['Show all'])
+  })
 })

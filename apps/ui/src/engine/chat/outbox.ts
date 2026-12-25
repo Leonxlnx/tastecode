@@ -533,6 +533,13 @@ export function createPendingQueue<M = unknown>() {
         .map((one) => one.id)
     },
 
+    /** Counts every unsent item as waiting from now. Gives those that did not before. */
+    queueAll(chat: string): string[] {
+      const fresh = listOf(chat).filter((one) => unsent(one) && !one.queued)
+      for (const one of fresh) one.queued = true
+      return ids(fresh)
+    },
+
     allIds: (chat: string) => ids(listOf(chat)),
     /** What waits here still, in order; also the one whose turn it is. */
     waiting: (chat: string) => listOf(chat).filter(unsent),

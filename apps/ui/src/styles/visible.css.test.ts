@@ -111,3 +111,11 @@ describe('text that swaps letter by letter', () => {
     }
   })
 })
+
+describe('the breathing logo of a working agent', () => {
+  it('moves in steps while the window is not in use: each picture costs the whole window', () => {
+    expect(rule(desktop, 'html[data-away] .yl-working')).toMatch(
+      /animation-timing-function:\s*steps\(10\)/,
+    )
+  })
+})

@@ -9,6 +9,7 @@
  * 30 days. Search only narrows what is shown; it never changes what is chosen.
  */
 import type { ImportChat, ImportFolder, ImportsState, ImportSource } from '@yolren/contracts'
+import { WORDS } from '../../locale'
 
 export type Span = 'week' | 'month' | 'year' | 'all'
 
@@ -175,7 +176,7 @@ export const ROW_HEIGHT: Record<Row['kind'], number> = { agent: 40, project: 44,
 
 export type Listing = {
   rows: Row[]
-  /** Chosen chats the list shows (inside the window, matching the search): what Bring in sends. */
+  /** Chosen chats the list shows (inside the window, matching the search): what Import sends. */
   chosen: string[]
   /** Folders those chats are in (one per folder, whichever agent). */
   folders: number
@@ -372,7 +373,7 @@ export function shortPath(label: string): string {
 export function dayOf(time: number, now: number): string {
   const date = new Date(time)
   const sameYear = date.getFullYear() === new Date(now).getFullYear()
-  return date.toLocaleDateString('en-GB', {
+  return date.toLocaleDateString(WORDS, {
     day: 'numeric',
     month: 'short',
     ...(sameYear ? {} : { year: 'numeric' }),
