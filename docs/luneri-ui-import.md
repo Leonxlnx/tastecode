@@ -1497,6 +1497,19 @@ fixed colour of his gets the same treatment.
   (`startBranch`, `features/git/where.ts`), not where a private checkout starts.
 - `ChoiceMenu.tsx`: in a menu that can make something new, Enter takes the best match first.
 
+### `apps/ui/src`: one look for the settings and the lists (2026-12-25, polish-a)
+
+- `Settings.tsx`: General is one page of shared rows (`settings/parts.tsx`: `SettingRow`, `Pick`),
+  light or dark moved to the Appearance page, `Toggle` may have no second line, `Field` takes a
+  date or a time. `Segments.tsx`: `data-many` for more than four choices, so they take a line of
+  their own in a narrow card.
+- `styles/desktop.css`: `--nd-text-2` and `--nd-text-3` with more contrast, one text edge and one
+  type scale for every Settings page and the profile, `.yl-set__option` and `.yl-set__pick`.
+  `styles/panel.css`: a tab's name goes before only a sliver of it is left.
+- Dates in English (`locale.ts`; the clock still follows the system) and plan names with a capital
+  (`planName` in `agents.ts`): `agents.ts`, `Composer.tsx`, `OverCards.tsx`, `Profile.tsx`,
+  `ProfileMenu.tsx`, `PullRequests.tsx`. The profile's list of agents is headed Agents.
+
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
 - `ChatList.tsx`: Snooze in a chat's menu, under Archive's rule (`archivable`), with the times that

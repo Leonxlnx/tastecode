@@ -9,6 +9,7 @@ import {
   chooseAccount,
   logoFor,
   nameOf,
+  planName,
   readLimits,
   refreshAgents,
   removeAccount,
@@ -75,6 +76,7 @@ import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Segments } from './Segments'
+import { Heading, Pick, SettingRow } from './settings/parts'
 import { Phone, PhoneNavIcon } from './settings/Phone'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
@@ -126,7 +128,7 @@ export function standingText(
   account: AgentAccount,
   now: number,
   display: LimitDisplay = 'used',
-): { text: string; title?: string; high?: boolean; whole?: boolean } {
+): { text: string; of?: string; title?: string; high?: boolean; whole?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
   if (account.problem) return { text: plainProblem(account.problem), high: true }
@@ -153,7 +155,7 @@ export function standingText(
     return { text: 'Signed in' }
   }
   const { text, high } = showLimit(limit, display)
-  return { text: `${text} · ${limit.label}`, high }
+  return { text, of: limit.label, high }
 }
 
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
@@ -224,10 +226,13 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         >
           <span className="yl-set__mark" data-on={inUse ? '' : undefined} aria-hidden />
           <span className="yl-set__name">{name}</span>
-          {account.plan && <span className="yl-set__plan">{account.plan}</span>}
-          {inUse && account.signedIn && !needsSignIn && !externalKeyProblem && (
-            <span className="yl-set__tag">In use</span>
-          )}
+          {account.plan && <span className="yl-set__plan">{planName(account.plan)}</span>}
+          {/* With one account there is nothing to tell apart: the dot says it. */}
+          {inUse &&
+            agent.accounts.length > 1 &&
+            account.signedIn &&
+            !needsSignIn &&
+            !externalKeyProblem && <span className="yl-set__tag">In use</span>}
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
@@ -235,11 +240,15 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             title={
               account.problem && isRawProblem(account.problem)
                 ? account.problem
-                : (state.title ?? state.text)
+                : (state.title ?? (state.of ? `${state.text} · ${state.of}` : state.text))
             }
           >
             {account.signingIn && <RunningIcon kind="chase" />}
-            <span className="yl-set__state-text">{state.text}</span>
+            <span className="yl-set__state-text">
+              {state.text}
+              {/* Which limit it is gives way first in a narrow window. */}
+              {state.of && <span className="yl-set__state-of"> · {state.of}</span>}
+            </span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
@@ -487,12 +496,13 @@ export function Toggle({
   onChange,
 }: {
   label: string
-  detail: string
+  detail?: string
   on: boolean
   onChange: (on: boolean) => void
 }) {
   return (
     <button
+      type="button"
       className="yl-set__toggle"
       role="switch"
       aria-checked={on}
@@ -500,7 +510,7 @@ export function Toggle({
     >
       <span className="yl-set__words">
         <span className="yl-set__label">{label}</span>
-        <span className="yl-set__about">{detail}</span>
+        {detail && <span className="yl-set__about">{detail}</span>}
       </span>
       <span className="yl-switch" data-on={on ? '' : undefined} aria-hidden />
     </button>
@@ -548,22 +558,13 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
 
-export function Heading({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="yl-set__heading">
-      <h2>{title}</h2>
-      {children}
-    </div>
-  )
-}
+const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
 
 const LOOKS: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: 'System' },
+  { id: 'system', label: `Same as ${SYSTEM_NAME}` },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
 ]
-
-const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
 
 function LookPreview({ look }: { look: 'light' | 'dark' }) {
   return (
@@ -582,14 +583,13 @@ function LookPreview({ look }: { look: 'light' | 'dark' }) {
   )
 }
 
-function Appearance() {
+function LightOrDark() {
   const choice = useThemeChoice()
   return (
     <>
-      <Heading title="Appearance" />
-      <p className="yl-set__hint">System follows {SYSTEM_NAME}, light or dark, as it changes.</p>
+      <Heading title="Light or dark" />
       <div className="yl-set__sheet">
-        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Appearance">
+        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Light or dark">
           {LOOKS.map((one) => (
             <button
               key={one.id}
@@ -619,23 +619,15 @@ function Appearance() {
   )
 }
 
-const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
-  { id: 'all', label: 'Every chat', detail: 'When one finishes, needs you or stops on an error' },
-  {
-    id: 'needs-you',
-    label: 'Only when a chat needs you',
-    detail: 'A question, or a step to allow',
-  },
-  { id: 'off', label: 'Off', detail: 'No notifications' },
+const NOTIFY: { id: NotifyLevel; label: string; detail?: string }[] = [
+  { id: 'all', label: 'Every time', detail: 'It finishes, needs you or stops on an error' },
+  { id: 'needs-you', label: 'Only when it needs you', detail: 'A question, or a step to allow' },
+  { id: 'off', label: 'Never' },
 ]
 
-const WHILE: { id: WhileWorking; label: string; detail: string }[] = [
-  {
-    id: 'queue',
-    label: 'Send after it finishes',
-    detail: 'It waits over the chat box until the turn ends',
-  },
-  { id: 'now', label: 'Send now', detail: 'Stops the agent and sends it straight away' },
+const WHILE: { id: WhileWorking; label: string }[] = [
+  { id: 'queue', label: 'Waits' },
+  { id: 'now', label: 'Interrupts' },
 ]
 
 function General() {
@@ -648,54 +640,62 @@ function General() {
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
-      <Appearance />
-
-      <Heading title="Tabs" />
+      <Heading title="Chats" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          <div className="f-tabs-side">
-            <span className="yl-set__words">
-              <span className="yl-set__label">Close button</span>
-              <span className="yl-set__about">The side of a tab its × shows on.</span>
-            </span>
-            <Segments<CloseSide>
-              label="Close button"
-              value={closeSide}
-              onChange={setCloseSide}
-              options={[
-                { id: 'left', label: 'Left' },
-                { id: 'right', label: 'Right' },
-              ]}
+          <SettingRow
+            label="A message while an agent works"
+            detail={
+              busy === 'now'
+                ? 'Stops the agent and is sent right away'
+                : 'Is sent when the agent is done'
+            }
+          >
+            <Segments<WhileWorking>
+              label="A message while an agent works"
+              value={busy}
+              onChange={(next) => {
+                setBusy(next)
+                setWhileWorking(next)
+              }}
+              options={WHILE}
             />
-          </div>
+          </SettingRow>
+          <Toggle
+            label="Bullet lists as you type"
+            detail="A dash at the start of a line becomes a bullet"
+            on={bullets}
+            onChange={setBullets}
+          />
+          <Toggle
+            label="Show thinking"
+            detail="What the agent thought between its steps"
+            on={thoughts}
+            onChange={setThoughtsShown}
+          />
+          <ArchiveSetting />
         </div>
       </div>
 
       <Heading title="Notifications" />
-      <p className="yl-set__hint">
-        When a chat stops working while you’re in another app, a notification says so. Pressing it
-        brings the chat up.
-      </p>
       <div className="yl-set__sheet">
-        <div className="yl-set__card" role="radiogroup" aria-label="Notifications">
-          {NOTIFY.map((one) => (
-            <button
-              key={one.id}
-              className="yl-set__toggle"
-              role="radio"
-              aria-checked={level === one.id}
-              onClick={() => {
-                setLevel(one.id)
-                setNotifyLevel(one.id)
+        <div className="yl-set__card">
+          <SettingRow
+            label="Tell me when a chat stops"
+            detail="While you’re in another app. Press it to open the chat"
+          >
+            <Pick<NotifyLevel>
+              label="Tell me when a chat stops"
+              value={level}
+              width={296}
+              options={NOTIFY}
+              onChange={(next) => {
+                setLevel(next)
+                setNotifyLevel(next)
+                setTested(null)
               }}
-            >
-              <span className="yl-set__words">
-                <span className="yl-set__label">{one.label}</span>
-                <span className="yl-set__about">{one.detail}</span>
-              </span>
-              <span className="yl-radio" data-on={level === one.id || undefined} aria-hidden />
-            </button>
-          ))}
+            />
+          </SettingRow>
         </div>
         <button
           className="yl-set__add"
@@ -706,7 +706,7 @@ function General() {
             <SendTestIcon />
           </span>
           Send a test
-          <span className="yl-set__end" key={tested ?? ''}>
+          <span className="yl-set__end" key={tested ?? ''} role="status">
             {tested === 'sent'
               ? // TasteCode's: Windows shows notifications at the bottom right.
                 `Sent: look at the ${WINDOWS ? 'bottom' : 'top'} right of your screen`
@@ -721,16 +721,26 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
-      <Heading title="Usage" />
+
+      <SavedPrompts />
+
+      <Heading title="Window" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          <div className="f-usage-limits">
-            <span className="yl-set__words">
-              <span className="yl-set__label">Plan limits</span>
-              <span className="yl-set__about">Applies to all accounts on this device.</span>
-            </span>
+          <SettingRow label="Close button of a tab">
+            <Segments<CloseSide>
+              label="Close button of a tab"
+              value={closeSide}
+              onChange={setCloseSide}
+              options={[
+                { id: 'left', label: 'Left' },
+                { id: 'right', label: 'Right' },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow label="Show plan limits as">
             <Segments<LimitDisplay>
-              label="Plan limits"
+              label="Show plan limits as"
               value={display}
               onChange={setLimitDisplay}
               options={[
@@ -738,80 +748,19 @@ function General() {
                 { id: 'remaining', label: 'Remaining' },
               ]}
             />
-          </div>
-        </div>
-      </div>
-
-      <ArchiveSetting />
-
-      <Heading title="Chat" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <Toggle
-            label="Bullet lists as you type"
-            detail="A - at a line’s start turns into a bullet, and ⇧↵ starts the next one."
-            on={bullets}
-            onChange={setBullets}
-          />
-          <Toggle
-            label="Show thinking"
-            detail="What an agent thought between its steps, to open and read."
-            on={thoughts}
-            onChange={setThoughtsShown}
-          />
-        </div>
-      </div>
-
-      <SavedPrompts />
-
-      <Heading title="While an agent works" />
-      <p className="yl-set__hint">
-        What a message you send does when the agent is still working. Either way, a queued message
-        has Send now over the chat box.
-      </p>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card" role="radiogroup" aria-label="While an agent works">
-          {WHILE.map((one) => (
-            <button
-              key={one.id}
-              className="yl-set__toggle"
-              role="radio"
-              aria-checked={busy === one.id}
-              onClick={() => {
-                setBusy(one.id)
-                setWhileWorking(one.id)
-              }}
+          </SettingRow>
+          {canSetUp() && (
+            <SettingRow
+              label="Welcome steps"
+              detail="Connect agents, import chats, add a first project"
             >
-              <span className="yl-set__words">
-                <span className="yl-set__label">{one.label}</span>
-                <span className="yl-set__about">{one.detail}</span>
-              </span>
-              <span className="yl-radio" data-on={busy === one.id || undefined} aria-hidden />
-            </button>
-          ))}
+              <button className="yl-set__btn" onClick={showOnboardAgain}>
+                Show again
+              </button>
+            </SettingRow>
+          )}
         </div>
       </div>
-
-      {canSetUp() && (
-        <>
-          <Heading title="First start" />
-          <div className="yl-set__sheet">
-            <div className="yl-set__card">
-              <div className="f-agentset-pick">
-                <span className="yl-set__words">
-                  <span className="yl-set__label">Welcome steps</span>
-                  <span className="yl-set__about">
-                    Agents, earlier chats and a first project, as on the first start
-                  </span>
-                </span>
-                <button className="yl-set__btn" onClick={showOnboardAgain}>
-                  Show again
-                </button>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
     </>
   )
 }
@@ -854,9 +803,7 @@ function Agents() {
         </button>
       </Heading>
       {host.demo && (
-        <p className="yl-set__hint">
-          Examples: agents connect in the desktop app. Here, signing in just works.
-        </p>
+        <p className="yl-set__hint">These are examples. In the desktop app you connect your own.</p>
       )}
       {known ? (
         agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
@@ -871,6 +818,7 @@ function Agents() {
 // TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx,
 // ApiConnection.tsx, pr/Review.tsx) still use this and `Segments` of his earlier helpers.
 export { Segments } from './Segments'
+export { Heading } from './settings/parts'
 
 /** A form's field: its label over it, on the soft grey. */
 export function Field({
@@ -880,6 +828,7 @@ export function Field({
   onChange,
   mono,
   focus,
+  type,
 }: {
   label: string
   value: string
@@ -887,6 +836,8 @@ export function Field({
   onChange: (value: string) => void
   mono?: boolean
   focus?: boolean
+  /** What the browser helps with: `date` and `time` bring their own way to pick one. */
+  type?: 'text' | 'date' | 'time'
 }) {
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -900,6 +851,7 @@ export function Field({
       <input
         ref={input}
         className="yl-np__input"
+        type={type ?? 'text'}
         data-mono={mono || undefined}
         value={value}
         placeholder={placeholder}
@@ -975,8 +927,7 @@ function GitHub() {
         </button>
       </Heading>
       <p className="yl-set__hint">
-        Pull requests, checkouts and reviews go through GitHub’s command-line tool, gh, signed in as
-        you. {PRODUCT_NAME} never sees your token: gh keeps it and asks GitHub itself.
+        Pull requests and reviews go through GitHub’s own tool, gh, with your sign-in there.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -1021,7 +972,9 @@ function GitHub() {
                       {one.active && status.name && (
                         <span className="yl-set__plan">{status.name}</span>
                       )}
-                      {one.active && one.ok && <span className="yl-set__tag">In use</span>}
+                      {one.active && one.ok && status.accounts.length > 1 && (
+                        <span className="yl-set__tag">In use</span>
+                      )}
                       <span className="yl-set__state" data-high={!one.ok || undefined}>
                         {switching === one.login && <RunningIcon kind="chase" />}
                         {one.ok ? 'Signed in' : 'Sign-in expired'}
@@ -1064,8 +1017,7 @@ function GitHub() {
       <Fold>
         {status && status.accounts.length > 0 && (
           <p className="yl-set__hint yl-set__hint--after">
-            The sign-in is gh’s, shared with your terminal. To sign out, run{' '}
-            <code>gh auth logout</code> there.
+            To sign out, run <code>gh auth logout</code> in a terminal.
           </p>
         )}
       </Fold>
@@ -1075,13 +1027,13 @@ function GitHub() {
         <div className="yl-set__card">
           <Toggle
             label="Show drafts"
-            detail="Pull requests still marked as drafts, yours and the ones waiting for your review."
+            detail="Pull requests that aren’t ready for review yet"
             on={prefs.drafts}
             onChange={(on) => setGitHubPrefs({ drafts: on })}
           />
           <Toggle
-            label="Only repositories opened here"
-            detail={`Hide pull requests whose repository isn’t one of the folders you’ve opened in ${PRODUCT_NAME}.`}
+            label="Only from your projects"
+            detail={`Hide pull requests of repositories that aren’t a project in ${PRODUCT_NAME}`}
             on={prefs.onlyOpened}
             onChange={(on) => setGitHubPrefs({ onlyOpened: on })}
           />
@@ -1288,6 +1240,7 @@ export function Settings({
           {section === 'general' && <General />}
           {section === 'appearance' && (
             <>
+              <LightOrDark />
               <ThemePicker />
               <Backdrop />
               <ReadingSetting />

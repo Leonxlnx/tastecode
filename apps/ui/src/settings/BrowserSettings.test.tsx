@@ -75,7 +75,7 @@ describe('Settings › Browser', () => {
   it('says why an extension was not added', async () => {
     act(() => root.render(<BrowserSettings />))
     await settle()
-    act(() => button('Add unpacked extension').click())
+    act(() => button('Add from a folder…').click())
     await settle()
     expect(host.textContent).toContain('This folder has no readable manifest.json.')
   })
@@ -88,7 +88,7 @@ describe('Settings › Browser', () => {
     act(() => host.querySelectorAll<HTMLButtonElement>('button[data-ink]')[0]!.click())
     await settle()
     expect(shell.removeBrowserExtension).toHaveBeenCalledWith('helper-1a2b3c4d')
-    expect(host.textContent).toContain('None yet.')
+    expect(host.textContent).toContain('No extensions yet.')
 
     act(() =>
       [...host.querySelectorAll('button')]
