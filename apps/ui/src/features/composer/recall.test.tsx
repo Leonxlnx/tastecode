@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+const said = vi.hoisted(() => ({ all: ['fix the header', 'and the footer', 'start here'] }))
 
 vi.mock('../../host', async (original) => ({
   ...(await original<typeof import('../../host')>()),
@@ -26,8 +27,8 @@ vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../../Tip', () => ({ Tip: () => null }))
 vi.mock('../../chat/store', async (original) => ({
   ...(await original<typeof import('../../chat/store')>()),
-  lastSaid: () => 'fix the header',
-  allSaid: () => ['fix the header', 'and the footer', 'start here'],
+  lastSaid: () => said.all[0],
+  allSaid: () => said.all,
 }))
 
 const { Composer } = await import('../../Composer')
@@ -86,6 +87,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  said.all = ['fix the header', 'and the footer', 'start here']
   await act(async () => root.unmount())
   host.remove()
   document.execCommand = realExec
@@ -131,6 +133,45 @@ describe('Arrow Up and Escape in an empty chat box', () => {
       await press('ArrowDown')
       expect(field().textContent).toBe(said)
     }
+  })
+
+  it('goes past a message that starts with a command', async () => {
+    said.all = ['/review the header', 'and the footer']
+    await draw()
+    field().focus()
+    for (const words of said.all) {
+      await press('ArrowUp')
+      expect(field().textContent).toBe(words)
+    }
+  })
+
+  it('walks up the lines of a longer message before it goes further back', async () => {
+    said.all = ['one\ntwo', 'and the footer']
+    await draw()
+    field().focus()
+    await press('ArrowUp')
+    getSelection()!.collapse(field().firstChild, 7)
+    expect((await press('ArrowUp')).defaultPrevented).toBe(false)
+    expect(field().textContent).toBe('one\ntwo')
+    getSelection()!.collapse(field().firstChild, 2)
+    await press('ArrowUp')
+    expect(field().textContent).toBe('and the footer')
+  })
+
+  it('leaves your own words alone though they are the same as one put back before', async () => {
+    await draw()
+    field().focus()
+    await press('ArrowUp')
+    await act(async () => {
+      field().replaceChildren()
+      field().dispatchEvent(new InputEvent('input', { bubbles: true }))
+      field().append(document.createTextNode('fix the header'))
+      field().dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    await press('ArrowDown')
+    expect(field().textContent).toBe('fix the header')
+    await press('ArrowUp')
+    expect(field().textContent).toBe('fix the header')
   })
 
   it('leaves words that were changed after Arrow Up, and their Escape, alone', async () => {

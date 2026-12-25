@@ -1578,6 +1578,8 @@ export function Composer({
             spellCheck
             onInput={(e) => {
               if (isInserting(e.currentTarget)) return
+              // Typed in: from here on the words are your own, not one put back.
+              recalled.current = null
               const typed = e.nativeEvent as InputEvent
               if (
                 bullets &&
@@ -1597,6 +1599,47 @@ export function Composer({
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
+              // Before the menus: a message put back that starts with a command, or ends in a file's
+              // name, opens one, and the keys then went through that instead of on through what was said.
+              const steps = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
+              if (steps && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                const box = e.currentTarget
+                const chips = box.querySelector('.yl-inline') !== null
+                const was = recalled.current
+                const at = selectionIn(box)
+                const above = at?.cloneRange()
+                above?.setStart(box, 0)
+                // Put back and not touched since, the caret still behind it. In a message of
+                // several lines the arrow walks up its lines first, as in any text.
+                const same =
+                  was !== null &&
+                  !chips &&
+                  box.textContent === was.text &&
+                  (!at ||
+                    (steps > 0 && was.text.includes('\n')
+                      ? !above!.toString().includes('\n')
+                      : textAround(at).after === ''))
+                const back = same ? was.back + steps : 0
+                const words =
+                  back < 0
+                    ? ''
+                    : back === 0
+                      ? lastSaid(chat?.id ?? null)
+                      : allSaid(chat?.id ?? null)[back]
+                if (same && back < 0) {
+                  e.preventDefault()
+                  recalled.current = null
+                  box.replaceChildren()
+                  sync()
+                  return
+                }
+                if (words && (same || (steps > 0 && !box.textContent && !chips))) {
+                  e.preventDefault()
+                  insertInField(box, words, 'replace')
+                  recalled.current = { text: box.textContent, back }
+                  return
+                }
+              }
               if (mentionOpen && mention) {
                 if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found.length > 0) {
                   e.preventDefault()
@@ -1698,39 +1741,6 @@ export function Composer({
                 }
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
-              }
-              const steps = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
-              if (steps && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-                const box = e.currentTarget
-                const chips = box.querySelector('.yl-inline') !== null
-                const was = recalled.current
-                const at = selectionIn(box)
-                // Put back and not touched since, the caret still behind it.
-                const same =
-                  was !== null &&
-                  !chips &&
-                  box.textContent === was.text &&
-                  (!at || textAround(at).after === '')
-                const back = same ? was.back + steps : 0
-                const words =
-                  back < 0
-                    ? ''
-                    : back === 0
-                      ? lastSaid(chat?.id ?? null)
-                      : allSaid(chat?.id ?? null)[back]
-                if (same && back < 0) {
-                  e.preventDefault()
-                  recalled.current = null
-                  box.replaceChildren()
-                  sync()
-                  return
-                }
-                if (words && (same || (steps > 0 && !box.textContent && !chips))) {
-                  e.preventDefault()
-                  insertInField(box, words, 'replace')
-                  recalled.current = { text: box.textContent, back }
-                  return
-                }
               }
               const plain = !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey
               if (plain && (e.key === 'Backspace' || e.key === 'Delete')) {
