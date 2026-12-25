@@ -87,6 +87,13 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
           chords: [{ mod: 'primary', key: 'a', code: 'KeyA', shift: true }],
           fromPages: false,
         },
+        // While its notice is there, and not in a text field (ConnectionLine.tsx).
+        {
+          label: 'Undo Archive or Snooze',
+          keys: mod('Z'),
+          chords: [primary('z')],
+          fromPages: false,
+        },
         {
           id: 'settings',
           label: 'Settings',

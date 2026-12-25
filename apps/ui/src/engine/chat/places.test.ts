@@ -23,6 +23,7 @@ import {
   NOT_DELETED_UNCHECKED,
   NOT_DELETED_WORK,
   NOT_PINNED,
+  NOT_SNOOZED,
 } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
@@ -116,6 +117,10 @@ function engine(
     'thread.pin': () => ({}),
     'thread.settle': () => ({ lifecycle: { state: 'settled', settledAt: 999, reason: 'manual' } }),
     'thread.unsettle': () => ({ lifecycle: { state: 'active', keepActive: false } }),
+    'thread.snooze': ({ wakeAt }: { wakeAt: number }) => ({
+      lifecycle: { state: 'snoozed', snoozedAt: 999, wakeAt },
+    }),
+    'thread.unsnooze': () => ({ lifecycle: { state: 'active', keepActive: false } }),
   }
   const all = { ...base, ...answers }
   const resolver: TestRequestResolver = (method, params) => {
@@ -390,6 +395,89 @@ describe('chat.pin and chat.archive', () => {
     await wait()
     expect(e.row('th-1')?.archived).toBe(false)
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_ARCHIVED)
+  })
+
+  it('snoozes a chat at once; back at its time it is unread and first', async () => {
+    const e = engine()
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    const until = Date.now() + 3_600_000
+    e.chat.handle({ type: 'chat.snooze', chat: 'th-1', until })
+    await wait()
+    expect(e.asked('thread.snooze')).toEqual([{ threadId: 'th-1', wakeAt: until }])
+    expect(e.row('th-1')).toMatchObject({ snoozed: until, archived: false })
+    const before = e.of('chat.list').length
+    e.transport.emit('thread.lifecycle', {
+      threadId: 'th-1',
+      lifecycle: { state: 'active', keepActive: false, wokeAt: until },
+      unread: true,
+      lastActiveAt: until,
+    })
+    await wait()
+    // In one list: it does not come back in its old place first.
+    expect(e.of('chat.list')).toHaveLength(before + 1)
+    expect(e.row('th-1')).toMatchObject({ unread: true, updated: until })
+    expect(e.row('th-1')).not.toHaveProperty('snoozed')
+  })
+
+  it('marks a chat that comes back also when you read it before you snoozed it', async () => {
+    const list = projectsList()
+    Object.assign(list[0]!.sessions[0]!, { unread: true, status: 'ready' })
+    const e = engine({ 'projects.list': () => ({ projects: list }), 'thread.history': () => ({}) })
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.chat.handle({ type: 'chat.read', chat: 'th-1', unread: false })
+    await wait()
+    expect(e.row('th-1')?.unread).toBe(false)
+    const woken = (unread: boolean, lastActiveAt: number) =>
+      e.transport.emit('thread.lifecycle', {
+        threadId: 'th-1',
+        lifecycle: ACTIVE,
+        unread,
+        lastActiveAt,
+      })
+    // Woken by hand it stays read, whatever the list read before said.
+    woken(false, 400)
+    await wait()
+    expect(e.row('th-1')?.unread).toBe(false)
+    woken(true, 500)
+    await wait()
+    expect(e.row('th-1')?.unread).toBe(true)
+  })
+
+  it('wakes a chat now, and says when it could not snooze one', async () => {
+    const e = engine({
+      'thread.snooze': () => {
+        throw new Error('cannot hide a thread while its status is working')
+      },
+    })
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.chat.handle({ type: 'chat.snooze', chat: 'th-1', until: Date.now() + 1000 })
+    await wait()
+    expect(e.row('th-1')).not.toHaveProperty('snoozed')
+    expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_SNOOZED)
+    e.transport.emit('thread.lifecycle', {
+      threadId: 'th-1',
+      lifecycle: { state: 'snoozed', snoozedAt: 1, wakeAt: 5000 },
+    })
+    e.chat.handle({ type: 'chat.snooze', chat: 'th-1', until: null })
+    await wait()
+    expect(e.asked('thread.unsnooze')).toEqual([{ threadId: 'th-1' }])
+    expect(e.row('th-1')).not.toHaveProperty('snoozed')
+  })
+
+  it('tells the server when an archiving or a snooze is taken back', async () => {
+    const e = engine()
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.chat.handle({ type: 'chat.archive', chat: 'th-put', archived: false, undo: true })
+    e.chat.handle({ type: 'chat.snooze', chat: 'th-1', until: Date.now() + 1000 })
+    await wait()
+    e.chat.handle({ type: 'chat.snooze', chat: 'th-1', until: null, undo: true })
+    await wait()
+    expect(e.asked('thread.unsettle')).toEqual([{ threadId: 'th-put', undo: true }])
+    expect(e.asked('thread.unsnooze')).toEqual([{ threadId: 'th-1', undo: true }])
   })
 
   it('says that chats cannot be saved on a full disk', async () => {
