@@ -2204,6 +2204,26 @@ describe('a sub-agent in a checkout of its own', () => {
     await settle()
     expect(f.lastRow().subagent).toMatchObject({ state: 'interrupted', branch: 'harness/abc' })
   })
+
+  it('is saved only once the sub-agents of its own have stopped', async () => {
+    const f = fixture()
+    const saved = vi.fn(async () => ({ branch: 'harness/abc', text: 'On harness/abc.' }))
+    f.host.settleCheckout = saved
+    const { stopChild } = f.host
+    let ended = () => {}
+    f.host.stopChild = (threadId) =>
+      threadId === 'child-2' ? new Promise((resolve) => (ended = resolve)) : stopChild(threadId)
+    await f.broker.start(caller, { provider: 'codex', task: 'Try it', checkout: 'own' })
+    await settle()
+    await f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' })
+    await settle()
+    await f.broker.stop(caller, { agent_id: 'a1' })
+    await settle()
+    expect(saved).not.toHaveBeenCalled()
+    ended()
+    await settle()
+    expect(saved).toHaveBeenCalledExactlyOnceWith('child-1')
+  })
 })
 
 describe('sub-agents the app closed under', () => {

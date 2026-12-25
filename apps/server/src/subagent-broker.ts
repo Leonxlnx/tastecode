@@ -2249,16 +2249,20 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#wake(live.run.parentThreadId)
     const { threadId, parentThreadId } = live.run
     // Nobody is left to read what its own sub-agents find.
-    if (threadId !== undefined) void this.stopFor(threadId)?.catch(() => undefined)
-    if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live)
+    const own = threadId === undefined ? undefined : this.stopFor(threadId)?.catch(() => undefined)
+    if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live, own)
     this.#pump()
     // A check of a turn is the user's; a run dismissed by Restore is gone: neither wakes the chat.
     if (!live.run.check && !live.silent) this.#resultsReady(parentThreadId)
   }
 
-  /** A stopped run's row does not wait for git; it names the branch once that is done. */
-  #saveStopped(live: LiveRun): void {
-    void this.#saveCheckout(live).then(() => {
+  /**
+   * A stopped run's row does not wait for git; it names the branch once that is done. Its own
+   * sub-agents work in the same checkout, which cannot be saved before they have stopped.
+   */
+  #saveStopped(live: LiveRun, own?: Promise<void>): void {
+    const saved = own ? own.then(() => this.#saveCheckout(live)) : this.#saveCheckout(live)
+    void saved.then(() => {
       const { run } = live
       // Prompted again, or deleted, meanwhile.
       if (this.#disposed || this.#live.has(run.itemId) || !this.#runs.get(run.itemId)) return
