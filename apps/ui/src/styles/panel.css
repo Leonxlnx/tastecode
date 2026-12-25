@@ -741,6 +741,31 @@
   visibility: hidden;
 }
 
+/* One tool gives way to another as one page does (desktop.css, .yl-page): the new one comes in over
+   the old, which is still whole under it for as long as that takes. */
+.yl-panel__card > .yl-pane {
+  transition: opacity var(--dur-page-in) var(--ease-out);
+}
+
+.yl-panel__card > .yl-pane:not([data-on]) {
+  transition: visibility 0s var(--dur-page-in);
+}
+
+@starting-style {
+  .yl-panel__card > .yl-pane[data-on] {
+    opacity: 0;
+  }
+}
+
+/* A closed tab's tool goes over what is under it: the next tool, or the list of tools. */
+.yl-panel__card > .yl-pane[data-gone] {
+  z-index: 2;
+  opacity: 0;
+  transition:
+    opacity var(--dur-page-out) ease,
+    visibility 0s var(--dur-page-out);
+}
+
 .yl-pane__head {
   position: relative;
   display: flex;
@@ -1984,8 +2009,15 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: #fff;
+  /* The page's paper is white, but not before there is a page: until then the app's own, so a dark
+     window never flashes. */
+  background: var(--nd-main-bg);
+  transition: background-color 160ms ease;
   animation: yl-fade 240ms ease backwards;
+}
+
+.yl-browser__view[data-painted] {
+  background: #fff;
 }
 
 .yl-browser__over {

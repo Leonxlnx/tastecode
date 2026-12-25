@@ -715,7 +715,9 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     const sync = () => setNav({ back: el.canGoBack(), forward: el.canGoForward() })
     // This view was ready once (a page closing itself first says 'close', which resets `ready`).
     let wasReady = false
+    const mounted = page?.mount
     const onReady = () => {
+      if (mounted !== undefined) setPainted(mounted)
       wasReady = true
       ready.current = true
       setGuest(el.getWebContentsId())
@@ -847,6 +849,8 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       void document.exitFullscreen().catch(() => {})
   }, [active])
 
+  // The view has a page to show: its white paper comes with it, not before (panel.css).
+  const [painted, setPainted] = useState<number | null>(null)
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
     setWasLoading(loading)
@@ -1113,6 +1117,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
                 view.current = el as Webview | null
               }}
               className="yl-browser__view"
+              data-painted={painted === page?.mount || undefined}
               src={first}
               partition={SESSION_PARTITION[session]}
             />
@@ -1120,6 +1125,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             <iframe
               ref={frame}
               className="yl-browser__view"
+              data-painted={!loading || undefined}
               src={first}
               title="Browser"
               onLoad={() => setLoading(false)}
@@ -1202,9 +1208,9 @@ function StartPage({
       </div>
       <h3 className="yl-start__heading">Running here</h3>
       {ports === null ? null : ports.length === 0 ? (
-        <p className="yl-start__none">No dev servers running.</p>
+        <p className="yl-start__none yl-arrive">No dev servers running.</p>
       ) : (
-        <div className="yl-start__list">
+        <div className="yl-start__list yl-arrive">
           {ports.map(({ port, command }) => (
             <button
               key={port}

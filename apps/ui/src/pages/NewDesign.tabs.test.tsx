@@ -197,6 +197,9 @@ const pickNew = async (kind: 'New chat' | 'Browser' | 'Terminal') => {
   else await fromPalette(kind === 'Browser' ? 'New Browser tab' : 'New Terminal tab')
 }
 
+/** The time a page that leaves takes to fade (NewDesign.tsx, PAGE_OUT_MS). */
+const faded = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 160)))
+
 describe('the strip’s +', () => {
   it('opens a New chat tab at once, with no menu, as New tab’s key does', async () => {
     await start()
@@ -761,8 +764,25 @@ describe('a Terminal tab', () => {
     expect(terms()[0]!.dataset['n']).toBe('1')
     expect(terms()[0]!.dataset['active']).toBe('true')
     await press('w')
+    // Its page fades first: it is there for that long, and takes nothing any more.
+    expect(terms()[0]!.dataset['active']).toBe('false')
+    expect(terms()[0]!.closest<HTMLElement>('.nd-body')!.inert).toBe(true)
+    await faded()
     expect(terms()).toHaveLength(0)
     expect(terminals.gone).toBe(1)
+  })
+
+  it('leaves the page that was up drawn under the new one until it has faded', async () => {
+    await start()
+    const pageOf = (page: string) =>
+      host.querySelector<HTMLElement>(`.nd-main > .yl-page[data-page="${page}"]`)
+    await pickNew('Terminal')
+    await pickNew('Browser')
+    await press('w')
+    expect(pageOf('browser')!.hasAttribute('data-on')).toBe(false)
+    expect(host.querySelectorAll('.nd-main > .yl-page[data-on]')).toHaveLength(1)
+    await faded()
+    expect(pageOf('browser')).toBeNull()
   })
 
   it('ten tabs of mixed kinds come back after a restart in their order', async () => {

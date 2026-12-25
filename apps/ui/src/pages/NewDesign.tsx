@@ -98,6 +98,7 @@ import {
   withPanel,
   withState,
   type Pages,
+  type PageTab,
 } from '../PageTabs'
 import { moved } from '../tabs'
 import { browserStateOf, kindOf } from '../pageKinds'
@@ -126,6 +127,7 @@ import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
 import { bezier, reducedMotion, tween } from './motion'
+import { useLinger } from '../linger'
 import {
   CloseIcon,
   CloseSidebarIcon,
@@ -196,6 +198,17 @@ const TerminalPane = lazy(() =>
   import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
 
+/** How long a page that leaves stays drawn while it fades (desktop.css, --dur-page-out). */
+const PAGE_OUT_MS = 120
+
+/** A page in the main card: a tab that turns to another page is another one. */
+const sheetOf = (tab: PageTab) => `${tab.id} ${tab.page} ${tab.draft ?? ''}`
+
+/** The same chat, draft or page twice: the one that leaves goes at once, so what its box holds is
+    there for the one that comes. Browser and Terminal tabs have nothing in common but their kind. */
+const twins = (a: PageTab, b: PageTab) =>
+  a.page === b.page && a.draft === b.draft && a.page !== 'browser' && a.page !== 'terminal'
+
 const MAC = navigator.userAgent.includes('Mac')
 const SIDEBAR_KEYS = MAC ? '⌘B' : 'Ctrl B'
 const SEARCH_KEYS = MAC ? '⌘K' : 'Ctrl K'
@@ -228,6 +241,28 @@ export function NewDesign() {
   // just left gives its column back while it waits (ChatView's `resting`).
   const [recent, setRecent] = useState(() => [pages.on])
   if (recent[0] !== pages.on) setRecent(recentFirst(recent, pages.on, pages.tabs))
+  // The pages drawn: a visited tab's page stays mounted while another is up, if its kind keeps it,
+  // and one that leaves stays until it has faded (linger.ts).
+  const [firstSheet] = useState(() => {
+    const tab = pages.tabs.find((one) => one.id === pages.on)
+    return tab && sheetOf(tab)
+  })
+  const [sentTo, setSentTo] = useState<string | null>(null)
+  const [crashed, setCrashed] = useState<string | null>(null)
+  const isGoneChat = (id: string | null) =>
+    id !== null &&
+    (id === crashed || (host.available && chatsKnown && !chats.some((one) => one.id === id)))
+  const sheets = useLinger(
+    keptTabs
+      .map((id) => liveTabs.get(id)!)
+      .filter((tab) => tab.id === pages.on || kindOf(tab.page)?.stays),
+    sheetOf,
+    PAGE_OUT_MS,
+  ).filter(
+    ({ item, gone }) =>
+      !gone || !(isGoneChat(chatOf(item.page)) || pages.tabs.some((tab) => twins(tab, item))),
+  )
+  const lately = useLinger([pages.on], String, PAGE_OUT_MS)
   const [before, setBefore] = useState<string | null>(null)
   // What had the focus when Settings opened: it gets it back when Settings closes.
   const settingsOpener = useRef<Element | null>(null)
@@ -1174,6 +1209,7 @@ export function NewDesign() {
         const left = chatOf(pageOn(pages))
         if (!left) return
         flushSync(() => {
+          setCrashed(left)
           setPages(leaveChat(pages))
           setVisited((was) => was.filter((id) => id !== pages.on))
         })
@@ -1296,22 +1332,26 @@ export function NewDesign() {
         </div>
       </aside>
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>
-        {keptTabs.map((tabId) => {
-          const tab = liveTabs.get(tabId)!
-          const on = tab.id === pages.on
+        {sheets.map(({ key, item: tab, gone }) => {
+          const on = !gone && tab.id === pages.on
           const kind = kindOf(tab.page)
-          // A visited tab's page stays mounted while another is up, if its kind keeps it.
           // Drawn in first-visit order so reordering top tabs never moves DOM nodes (which
           // destroys an Electron <webview>'s page).
-          if (!on && !kind?.stays) return null
           const id = chatOf(tab.page)
+          // Sent from New chat: its box glides from that page to the chat's foot (Composer.tsx), so
+          // the chat is there at once and the page it came from goes without its box.
+          const sent =
+            sentTo !== null &&
+            (gone ? liveTabs.get(tab.id)?.page === `chat:${sentTo}` : id === sentTo)
           const turn = (page: string) => setPages((was) => turnTo(was, tab.id, page))
           return (
             <div
-              key={tab.id}
+              key={key}
               className="nd-body yl-page"
               data-page={kind?.dataPage}
               data-on={on || undefined}
+              data-first={key === firstSheet || undefined}
+              data-sent={sent || undefined}
               data-panel-open={(tab.panel?.open && !tab.panel.wide && !cramped) || undefined}
               inert={!on}
             >
@@ -1322,7 +1362,10 @@ export function NewDesign() {
                   draft={tab.draft}
                   visible={on}
                   autoFocus={on}
-                  onSent={(sent) => turn(`chat:${sent}`)}
+                  onSent={(chatId) => {
+                    setSentTo(chatId)
+                    turn(`chat:${chatId}`)
+                  }}
                 />
               )}
               {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
@@ -1332,7 +1375,7 @@ export function NewDesign() {
                 <ChatView
                   key={id}
                   id={id}
-                  resting={rests(recent, tab.id)}
+                  resting={!gone && rests(recent, tab.id)}
                   active={on}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}
@@ -1345,7 +1388,9 @@ export function NewDesign() {
               )}
               {tab.page === 'settings' && (
                 // Keep the section and drafts, but stop watches and the Escape handler while away.
-                <Activity mode={on ? 'visible' : 'hidden'}>
+                <Activity
+                  mode={gone || lately.some((one) => one.item === tab.id) ? 'visible' : 'hidden'}
+                >
                   <Suspense fallback={null}>
                     <Settings
                       onClose={closeSettings}
