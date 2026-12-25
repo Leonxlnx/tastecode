@@ -55,6 +55,7 @@ import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
+import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
 import { followEnd, PUT, type Follower } from './follow'
 import { Counts } from './Counts'
@@ -96,7 +97,6 @@ import {
   stopChat,
   takeSent,
   took,
-  useChat,
   useChatsKnown,
   useFindAsk,
   useSummary,
@@ -310,10 +310,10 @@ const sameSteps = (a: readonly ChatItem[], b: readonly ChatItem[]) =>
     called out only once it has printed nothing for as long as well. */
 function Stuck({ pulse, steps, limit }: { pulse: string; steps: ChatItem[]; limit: number }) {
   const [heard, setHeard] = useState(() => ({ pulse, steps, at: Date.now() }))
+  const changed = heard.pulse !== pulse || !sameSteps(heard.steps, steps)
   useEffect(() => {
-    if (heard.pulse !== pulse || !sameSteps(heard.steps, steps))
-      setHeard({ pulse, steps, at: Date.now() })
-  }, [heard, pulse, steps])
+    if (changed) setHeard({ pulse, steps, at: Date.now() })
+  }, [changed, pulse, steps])
   const overdue = limit > 0
   const since = Math.max(heard.at, limit - STUCK_MS)
   const [now, setNow] = useState(() => Date.now())
@@ -330,7 +330,8 @@ function Stuck({ pulse, steps, limit }: { pulse: string; steps: ChatItem[]; limi
     return () => clearTimeout(timer)
   }, [late, since])
   const quiet = now - since
-  if (!late) return null
+  // `changed`: it has just been heard from (a tab that comes back in front, say).
+  if (!late || changed) return null
   return (
     <span
       className="yl-now__stuck"
@@ -772,9 +773,12 @@ export function ChatView({
   const known = useChatsKnown()
   const keys = useKeys()
   const summary = useSummary(id)
-  const data = useChat(id)
-  const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
+  // In a tab out of sight the answer is not drawn as it streams (heldChat.ts), and the working
+  // line has no moving mark and no clock.
+  const follows = active !== false || !working
+  const data = useHeldChat(id, active !== false, working)
+  const info = data.info
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
   const [sawWorking, setSawWorking] = useState<string | null>(null)
   if (working && sawWorking !== id) setSawWorking(id)
@@ -978,8 +982,8 @@ export function ChatView({
     resting: rested,
   })
   useLayoutEffect(() => {
-    if (!rested) follower.current?.redrawn()
-  }, [rested])
+    if (!rested && follows) follower.current?.redrawn()
+  }, [rested, follows])
   useLayoutEffect(() => {
     narrowRef.current = span.narrow
   })
@@ -1295,12 +1299,12 @@ export function ChatView({
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
         <span className="yl-now__mark">
-          {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+          {waiting ? <WaitingIcon /> : active !== false && <RunningIcon {...look} />}
         </span>
         <span className="yl-now__doing">
           {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
-        {info?.since ? <Clock since={info.since} /> : null}
+        {info?.since && active !== false ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
         {working && !waiting && (!busy || overdue > 0) && (
           <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
