@@ -1,23 +1,62 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest'
-import { play, snapshot, stillCopy } from './flip'
+import { beforeKey, play, snapshot, stillCopy } from './flip'
 import { styleFiles } from './features/themes/css-tokens.test-support'
 
 it('makes a still picture: nothing in it comes in a second time, or can be used or found', () => {
   const row = document.createElement('div')
   row.id = 'row'
   row.dataset['flip'] = 'chat:1'
-  row.innerHTML = '<p id="words" class="yl-arrive">Allow this?</p>'
+  row.innerHTML = '<p id="words" class="yl-arrive">Allow this?</p><svg><mask id="cut"></mask></svg>'
   const copy = stillCopy(row)
   expect(copy.textContent).toBe('Allow this?')
   expect(copy.inert).toBe(true)
   expect(copy.getAttribute('aria-hidden')).toBe('true')
-  expect(copy.querySelector('[id], [data-flip]')).toBeNull()
+  expect(copy.querySelector('[data-flip]')).toBeNull()
+  // Only an icon's mask keeps its id: the icon finds it by that.
+  expect([...copy.querySelectorAll('[id]')].map((one) => one.id)).toEqual(['cut'])
   expect(copy.hasAttribute('id') || copy.hasAttribute('data-flip')).toBe(false)
   expect(copy.classList.contains('yl-still')).toBe(true)
   expect(styleFiles().find((sheet) => sheet.name === 'desktop.css')!.css).toMatch(
-    /\.yl-still \* \{\s*animation: none !important;/,
+    /\.yl-still \* \{\s*animation: none !important;\s*transition: none !important;/,
   )
+})
+
+it('leaves a row alone that stood there before a list came in anew', () => {
+  const list = document.createElement('div')
+  const at = (name: string, top: number) => {
+    const row = document.createElement('div')
+    row.dataset['flip'] = name
+    row.getClientRects = () => [new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList
+    row.getBoundingClientRect = () => new DOMRect(0, top, 10, 10)
+    return row
+  }
+  list.append(at('stays', 0), at('moved', 30), at('new', 40))
+  list.getAnimations = () => []
+  document.body.append(list)
+  const had = HTMLElement.prototype.animate
+  const moves: [string, number | undefined][] = []
+  HTMLElement.prototype.animate = function (this: HTMLElement, _frames, options) {
+    const delay = (options as KeyframeAnimationOptions).delay as number | undefined
+    moves.push([this.dataset['flip'] ?? 'picture', delay])
+    return { finished: new Promise(() => {}) } as unknown as Animation
+  }
+  play(
+    list,
+    new Map(
+      [at('stays', 0), at('moved', 10)].map((row) => [
+        beforeKey(row.dataset['flip']!),
+        { box: row.getBoundingClientRect(), item: row },
+      ]),
+    ),
+  )
+  HTMLElement.prototype.animate = had
+  expect(moves).toEqual([
+    ['moved', 0],
+    ['new', 70],
+    ['picture', undefined],
+  ])
+  list.remove()
 })
 
 it('takes a still picture of the row that left, and of no row that stays', () => {

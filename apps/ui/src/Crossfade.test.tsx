@@ -55,6 +55,20 @@ it('fades a still picture of the old one, which can not be reached, over the new
   expect(was()).toEqual([])
 })
 
+it('shows the old one as it stood: its lists scrolled, and no brighter than it was', async () => {
+  const frames: Keyframe[][] = []
+  proto['animate'] = (one: Keyframe[]) => {
+    frames.push(one)
+    return { finished: new Promise(() => {}) }
+  }
+  await show('import')
+  page.querySelector('button')!.scrollTop = 420
+  page.querySelector<HTMLElement>('#import')!.style.opacity = '0.4'
+  await show('agents')
+  expect(was()[0]!.querySelector('button')!.scrollTop).toBe(420)
+  expect(frames).toEqual([[{ opacity: '0.4' }, { opacity: 0 }]])
+})
+
 it('leaves the same one alone', async () => {
   await show('general')
   await show('general')

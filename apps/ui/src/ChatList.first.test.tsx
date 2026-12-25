@@ -110,10 +110,10 @@ it('fades the first list in where it stands, and glides from then on', async () 
     ),
   )
   await come([chat(1), chat(2)])
-  expect(moved.map(({ row }) => row)).toEqual(
-    expect.arrayContaining(['head:chats', 'chat:c1', 'chat:c2', 'copy']),
-  )
+  expect(moved.map(({ row }) => row)).toEqual(expect.arrayContaining(['chat:c1', 'chat:c2']))
   expect(glided()).toEqual([])
+  // The heading was there and stays there.
+  expect(moved.map(({ row }) => row)).not.toContain('head:chats')
 
   await come([chat(0), chat(1), chat(2)])
   expect(glided()).toEqual(['chat:c1', 'chat:c2'])

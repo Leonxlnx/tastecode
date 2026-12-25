@@ -48,7 +48,7 @@ import {
   type Sort,
   type View,
 } from './chats'
-import { play, snapshot, stillCopy, type Snapshot } from './flip'
+import { beforeKey, play, snapshot, stillCopy, type Snapshot } from './flip'
 import { FoldedRows } from './FoldedRows'
 import { WindowedRows } from './WindowedRows'
 import { host } from './host'
@@ -334,7 +334,7 @@ export function ChatList({
         moving()
         if (filled.current || !flipFrom.current) return
         const was: Snapshot = flipFrom.current
-        flipFrom.current = new Map([...was].map(([key, place]) => [`before ${key}`, place]))
+        flipFrom.current = new Map([...was].map(([key, place]) => [beforeKey(key), place]))
       }),
     [],
   )

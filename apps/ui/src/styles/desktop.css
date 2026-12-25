@@ -968,6 +968,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-still,
 .yl-still * {
   animation: none !important;
+  transition: none !important;
 }
 
 @starting-style {
