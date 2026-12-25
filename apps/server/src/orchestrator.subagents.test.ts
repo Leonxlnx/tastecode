@@ -1582,6 +1582,21 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(git('branch', '--list', 'harness/*')).toBe('')
   })
 
+  it('keeps the project settings in a checkout git will not remove', async () => {
+    const h = harness({ worktrees: own })
+    const git = repository(h)
+    writeFileSync(path.join(h.directory, '.git', 'info', 'exclude'), '.env\n')
+    writeFileSync(path.join(h.directory, '.env'), 'KEY=1\n')
+    const { options, child, folder } = await isolatedChild(h)
+    git('worktree', 'lock', folder)
+    child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
+    const waited = (await callTool(options, 'wait_for_agents', {})) as {
+      agents: Array<Record<string, unknown>>
+    }
+    expect(waited.agents[0]!['checkout']).toContain(`its checkout stays at ${folder}`)
+    expect(readFileSync(path.join(folder, '.env'), 'utf8')).toBe('KEY=1\n')
+  })
+
   it('says why one cannot start outside a repository', async () => {
     const h = harness({ worktrees: own })
     const parent = await h.orchestrator.startThread('claude-code', h.directory, {

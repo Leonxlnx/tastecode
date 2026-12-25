@@ -11,6 +11,7 @@
 import { useSyncExternalStore } from 'react'
 import type { PhoneState } from '@yolren/contracts'
 import { host } from '../../host'
+import { WORDS } from '../../locale'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -56,7 +57,7 @@ export const removePhone = (device: string) => host.send({ type: 'phone.remove',
 
 /** "8 Dec": the day a phone paired, in the system's own way of writing dates. */
 export function pairedOn(at: number): string {
-  return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
 }
 
 /** When a phone that isn't connected was last seen (the classic client's words). */

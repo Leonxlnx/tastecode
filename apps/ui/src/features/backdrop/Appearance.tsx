@@ -87,7 +87,6 @@ export function Appearance() {
         {differs && (
           <button
             className="yl-set__btn"
-            data-soft=""
             onClick={() => {
               setOwnBackground(false)
               resetSliders(theme.id)
@@ -99,7 +98,7 @@ export function Appearance() {
         )}
       </Heading>
       <div className="yl-set__sheet">
-        <div className="yl-set__card yl-bg__card">
+        <div className="yl-set__card">
           <Row label="Background">
             <Segments<BackdropSource | 'theme'>
               label="Background"
@@ -181,7 +180,7 @@ export function Appearance() {
 function FineTuning({ cfg }: { cfg: BackdropConfig }) {
   return (
     <details className="yl-bg__fine">
-      <summary className="yl-bg__row">
+      <summary className="yl-set__option">
         <span className="yl-set__label">Fine tuning</span>
         <ChevronIcon size={14} />
       </summary>
@@ -211,9 +210,9 @@ function FineTuning({ cfg }: { cfg: BackdropConfig }) {
           ]}
         />
       </Row>
-      <Row label="Colour">
+      <Row label="Color">
         <Segments<BackdropColour>
-          label="Colour"
+          label="Color"
           value={cfg.colour}
           onChange={(colour) => setBackdrop({ colour })}
           options={[
@@ -334,7 +333,7 @@ function LookTiles({ value }: { value: GradientLook }) {
 /** A setting with a control at its end (not a button itself, so it has no hover card). */
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="yl-bg__row">
+    <div className="yl-set__option">
       <span className="yl-set__words">
         <span className="yl-set__label">{label}</span>
       </span>
@@ -368,7 +367,7 @@ function Stepper({
     onChange(Math.min(max, Math.max(0, next)))
   }
   return (
-    <div className="yl-bg__row" role="group" aria-label={label}>
+    <div className="yl-set__option" role="group" aria-label={label}>
       <span className="yl-set__words">
         <span className="yl-set__label">{label}</span>
       </span>
@@ -611,7 +610,7 @@ function PictureRows() {
 
   return (
     <>
-      <div className="yl-bg__row">
+      <div className="yl-set__option">
         <span className="yl-set__words">
           <span className="yl-set__label">Your picture</span>
           <span className="yl-set__about" role={problem ? 'alert' : undefined}>
@@ -622,7 +621,6 @@ function PictureRows() {
           <button
             type="button"
             className="yl-set__btn"
-            data-soft=""
             disabled={busy}
             onClick={() => picker.current?.click()}
           >
@@ -631,7 +629,6 @@ function PictureRows() {
           <button
             type="button"
             className="yl-set__btn"
-            data-soft=""
             disabled={busy}
             onClick={() => {
               setProblem(null)
@@ -670,7 +667,7 @@ function useStoppedWallpaper(): string | undefined {
   // A mistake in a line is for whoever writes the program; the person hears what it means.
   return found?.key === undefined
     ? found?.reason
-    : 'Your theme’s wallpaper has a mistake in it, so its plain colour is shown.'
+    : 'Your theme’s wallpaper has a mistake in it, so its plain color is shown.'
 }
 
 /** Whether the person moved a slider of the theme on the page. */
@@ -738,7 +735,7 @@ function Slider({
 }) {
   const at = { value, min, max, step }
   return (
-    <div className="yl-bg__row">
+    <div className="yl-set__option">
       <span className="yl-set__label">{label}</span>
       <span className="yl-bg__slide">
         <Range {...at} label={label} first={first} onChange={onChange} />

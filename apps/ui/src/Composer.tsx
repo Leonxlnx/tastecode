@@ -62,7 +62,7 @@ import { MentionMenu } from './MentionMenu'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { usePromptCommands } from './features/prompts/prompts'
-import { logoFor, shortNameOf, tightest, useAgents } from './agents'
+import { logoFor, planName, shortNameOf, tightest, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
   goesAsPicture,
@@ -2005,7 +2005,7 @@ export function Composer({
               ),
               label: accountName(one.id),
               detail:
-                [one.plan, limit && showLimit(limit, limitDisplay).text]
+                [planName(one.plan), limit && showLimit(limit, limitDisplay).text]
                   .filter(Boolean)
                   .join(' · ') || 'Signed in',
             }
