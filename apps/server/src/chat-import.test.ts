@@ -217,6 +217,8 @@ async function service(options: {
   t3?: string
   opencode?: string
   offered?: (provider: string) => boolean
+  /** Runs right after a duplicate was taken off the list. */
+  removed?: (id: string) => void
 }) {
   const source = options.source ?? codexSource(options.sessions ?? [])
   history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
@@ -238,8 +240,9 @@ async function service(options: {
       }),
       openCodeChatReader({ root: options.opencode ?? path.join(root, 'no-opencode') }),
     ],
-    remove: async (ids) => {
-      for (const id of ids) store.beginThreadDelete(id, { keepSessionOut: true })
+    remove: async (id) => {
+      store.beginThreadDelete(id, { keepSessionOut: true })
+      options.removed?.(id)
     },
     changed: () => {},
     progress: (job) => {
@@ -925,8 +928,8 @@ describe('full T3 Code import', () => {
       source: codexSource(sessions, {
         read: async ({ id }) =>
           (id === 'lost' || id === 'unreadable' ? [] : transcript(id)).map((event) =>
-            id === 'went-on' && event.type === 'item.completed'
-              ? { ...event, item: { ...event.item, createdAt: later } }
+            event.type === 'item.completed'
+              ? { ...event, item: { ...event.item, createdAt: id === 'went-on' ? later : said } }
               : event,
           ),
       }),
@@ -961,6 +964,57 @@ describe('full T3 Code import', () => {
     await scanner.scan()
     expect(await run('t3-code')).not.toHaveProperty('duplicates')
     expect(ids()).toEqual(left)
+  })
+
+  it('keeps a provider chat with a prompt the copy lacks, and one written in meanwhile', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [{ id: 'chat', folder: site, native: 'last' }])
+    const said = Date.parse('2026-10-02T10:00:00.000Z')
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    const add = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)')
+    for (const id of ['terminal', 'busy'])
+      add.run(
+        `provider-${id}`,
+        JSON.stringify({ appThreadId: 'chat', nativeThreadRef: { nativeId: id } }),
+      )
+    db.close()
+    store.addProject(site)
+    const { service: scanner, run } = await service({
+      t3,
+      source: codexSource(
+        ['last', 'terminal', 'busy'].map((id) => ({ ...session(id, site), updatedAt: said })),
+        {
+          read: async ({ id }) =>
+            transcript(id).map((event) =>
+              event.type === 'item.completed'
+                ? {
+                    ...event,
+                    item: {
+                      ...event.item,
+                      // Written in a terminal an hour before the copy ends.
+                      createdAt: id === 'terminal' ? said - 3_600_000 : said,
+                    },
+                  }
+                : event,
+            ),
+        },
+      ),
+      // The person writes in the other one while the first duplicate goes.
+      removed: (id) => {
+        const other = id === 'external:codex:busy' ? 'external:codex:last' : 'external:codex:busy'
+        store.append(other, {
+          type: 'turn.started',
+          turn: { id: 'mine', threadId: other, status: 'running', createdAt: said },
+        })
+      },
+    })
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, duplicates: 1, failed: 0 })
+    expect(store.thread('external:codex:terminal')).toBeDefined()
+    expect(
+      ['busy', 'last'].filter((id) => store.thread(`external:codex:${id}`) !== undefined),
+    ).toHaveLength(1)
   })
 
   it('adds what a chat went on with in T3 Code since it was imported', async () => {

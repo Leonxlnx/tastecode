@@ -21,7 +21,7 @@ import {
   savedFolder,
   type ProviderHistory,
 } from './provider-history.js'
-import type { Store } from './store.js'
+import type { SavedPrompt, Store } from './store.js'
 
 /** A chat another app saved, in the shape provider history already uses. */
 export type SavedChat = ProviderHistorySession & {
@@ -94,10 +94,10 @@ type Dependencies = {
   readers: readonly ChatImportReader[]
   /** Where the pictures of saved prompts are kept. Absent: they stay in the chat's rows. */
   attachmentsDir?: string
-  /** A chat with a turn under way is left as it is. */
+  /** A chat with a turn under way, or a prompt on its way, is left as it is. */
   isBusy?(threadId: string): boolean
-  /** Deletes chats as a user would: their saved sessions stay on disk and out of the list. */
-  remove?(threadIds: string[]): Promise<void>
+  /** Deletes a chat as a user would: its saved session stays on disk and out of the list. */
+  remove?(threadId: string): Promise<void>
   changed(threadIds: string[]): void
   progress(job: ChatImportJob): void
   log(message: string): void
@@ -108,6 +108,9 @@ const REPORT_EVERY_MS = 120
 
 /** How far apart two apps may date the same message. */
 const SAME_MESSAGE_MS = 60_000
+
+/** A prompt this long is the same one in both apps by its words alone; "go on" is not. */
+const TELLING_CHARACTERS = 24
 
 /** How many chats that could not be imported a job names; `failed` counts them all. */
 const FAILED_NAMED = 50
@@ -375,7 +378,8 @@ export class ChatImportService {
   /**
    * Provider history lists each session of a folder as a chat, and a chat of another app can
    * have run on several. Those an imported copy holds in full are taken off the list. One
-   * answered here, or continued elsewhere after the copy ends, has more and stays.
+   * answered here, or with a prompt the copy lacks, has more and stays. Each goes right after
+   * it was judged: over many chats, minutes later, the person can have written in it.
    */
   async #removeDuplicates(
     copies: ReadonlyMap<string, SavedChat>,
@@ -384,7 +388,7 @@ export class ChatImportService {
   ): Promise<number> {
     const { store, remove } = this.deps
     if (!remove) return 0
-    const found = new Set<string>()
+    let removed = 0
     for (const [copy, saved] of copies) {
       if (this.#closed || this.#stopping) break
       const sessions = [
@@ -397,34 +401,39 @@ export class ChatImportService {
       const read = store.importedUntil(copy) ?? 0
       const whole = read + SAME_MESSAGE_MS >= (saved.lastMessageAt ?? saved.updatedAt)
       const until = (whole ? saved.updatedAt : read) + SAME_MESSAGE_MS
+      let prompts: SavedPrompt[] | undefined
       for (const { provider, sessionId } of sessions) {
         const id = `external:${provider}:${sessionId}`
         const thread = store.thread(id)
         const kept = () =>
           this.deps.isBusy?.(id) || store.queuedTurns(id).length > 0 || store.hasLocalHistory(id)
-        if (!thread || thread.worktreePath || used.has(id) || found.has(id) || kept()) continue
-        if (thread.lastActiveAt > until) {
-          // A provider also writes to a session when it only closes it: its messages decide.
-          const loaded = await history.load(id).then(
-            () => true,
-            () => false,
-          )
-          const last = store.importedUntil(id)
-          // Its file was deleted before it was ever read: the copy is all there is of it.
-          const lost =
-            !loaded &&
-            last === undefined &&
-            history.savedSessions(provider)?.every(({ session }) => session.id !== sessionId)
-          if (!lost && (!loaded || last === undefined || last > until)) continue
-          if (kept()) continue
+        if (!thread || thread.worktreePath || used.has(id) || kept()) continue
+        // Its messages decide, not its date: a provider also writes to a session when it only
+        // closes it, and the person can have gone on in it elsewhere before the copy ends.
+        const loaded = await history.load(id).then(
+          () => true,
+          () => false,
+        )
+        const last = store.importedUntil(id)
+        // Its file was deleted before it was ever read: the copy is all there is of it.
+        const lost =
+          !loaded &&
+          last === undefined &&
+          history.savedSessions(provider)?.every(({ session }) => session.id !== sessionId)
+        if (!lost) {
+          if (!loaded || last === undefined || last > until) continue
+          prompts ??= store.importedPrompts(copy)
+          if (!holdsPrompts(prompts, store.importedPrompts(id))) continue
         }
-        if (thread.pinned) store.setThreadPinned(copy, true, saved.pinOrder)
-        found.add(id)
+        const pinned = store.thread(id)?.pinned
+        if (this.#closed || kept()) continue
+        await remove(id)
+        removed += 1
+        if (pinned) store.setThreadPinned(copy, true, saved.pinOrder)
       }
       await nextTurn()
     }
-    if (found.size) await remove([...found])
-    return found.size
+    return removed
   }
 
   /** A repeat import can precede a rescan or outlive the provider's source file. */
@@ -696,6 +705,32 @@ function folderLabel(folder: string, home = os.homedir()): string {
   const relative = path.relative(home, folder)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return folder
   return path.join('~', relative)
+}
+
+/** Whether each prompt of a saved session has one of its own in the copy. */
+function holdsPrompts(copy: readonly SavedPrompt[], session: readonly SavedPrompt[]): boolean {
+  const free = [...copy]
+  const without = (
+    prompts: readonly SavedPrompt[],
+    same: (left: SavedPrompt, right: SavedPrompt) => boolean,
+  ) =>
+    prompts.filter((prompt) => {
+      const at = free.findIndex((one) => same(one, prompt))
+      if (at !== -1) free.splice(at, 1)
+      return at === -1
+    })
+  const near = (left: SavedPrompt, right: SavedPrompt) =>
+    Math.abs(left.at - right.at) <= SAME_MESSAGE_MS
+  const words = (left: SavedPrompt, right: SavedPrompt) => left.text.trim() === right.text.trim()
+  let rest = without(session, (left, right) => near(left, right) && words(left, right))
+  // The other app puts context around what it sends, so the time alone has to do as well.
+  rest = without(rest, near)
+  // It can also hold a prompt back for longer, such as while it sets up a checkout.
+  rest = without(
+    rest,
+    (left, right) => right.text.trim().length >= TELLING_CHARACTERS && words(left, right),
+  )
+  return !rest.length
 }
 
 function samePath(left: string, right: string): boolean {

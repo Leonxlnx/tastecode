@@ -6462,6 +6462,11 @@ export class Orchestrator {
     )
   }
 
+  /** Whether a prompt for the chat was accepted and has not started or queued yet. */
+  isSubmissionIncoming(threadId: string): boolean {
+    return this.#incomingSubmissions.has(threadId)
+  }
+
   /** Changes only when an in-memory value used by `projects.list` can change. */
   sidebarStatusRevision(): number {
     return this.#sidebarStatusRevision
