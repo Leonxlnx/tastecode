@@ -15,8 +15,9 @@ export type WhyFailed = {
   own?: string
 }
 
-/** Text that says what to do already (the server writes some of these itself). */
-const SAID = /\bSettings\b|sign in again|try again/i
+/** Text that says what to do already (the server writes some of these itself), and what is about
+    one of its tool servers: neither the model nor the connection is at fault there. */
+const SAID = /\bSettings\b|sign in again|try again|\bMCP\b/i
 
 const AGAIN = 'Try again in a moment.'
 
@@ -37,14 +38,14 @@ const KNOWN: readonly [words: RegExp, said: string, next: string][] = [
     'Wait a minute, then try again.',
   ],
   [
-    /\bE(?:CONN\w+|NOTFOUND|AI_AGAIN|TIMEDOUT|PIPE)\b|fetch failed|network error|socket hang up|(?:stream|connection|request)\b.{0,24}\b(?:disconnected|closed|reset|refused|lost|dropped|aborted|timed out|error)\b/i,
-    'The connection was lost before the answer was finished.',
-    'Check your internet, then try again.',
-  ],
-  [
     /\bmodel\b.{0,80}\b(?:not found|not supported|not available|does(?: not|n['’]t) exist|unavailable)\b|unknown model|model_not_found/i,
     'This model can’t be used here.',
     'Pick another model, then try again.',
+  ],
+  [
+    /\bE(?:CONN\w+|NOTFOUND|AI_AGAIN|TIMEDOUT|PIPE)\b|fetch failed|network error|socket hang up|error sending request|(?:stream|connection|request)\b.{0,24}\b(?:disconnected|closed|reset|refused|lost|dropped|aborted|timed out)\b/i,
+    'The connection was lost.',
+    'Check your internet, then try again.',
   ],
   [
     /internal server error|bad gateway|gateway time-?out|api_error|(?:status|error|code|http)\D{0,12}50[024]\b|^\s*50[024]\b/i,

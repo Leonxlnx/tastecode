@@ -13,6 +13,7 @@ describe('why a turn failed', () => {
     ['prompt is too long: 210044 tokens > 200000 maximum', /too long for the model/],
     ['Your input exceeds the context window of this model', /too long for the model/],
     ['The model `large-2` does not exist or you do not have access to it', /can’t be used/],
+    ['400 Bad Request: {"error":{"message":"The model x-1 does not exist"}}', /can’t be used/],
     ['The process exited with code 1', /stopped unexpectedly/],
   ]
   for (const [error, said] of cases)
@@ -28,6 +29,8 @@ describe('why a turn failed', () => {
     for (const error of [
       'The agent is signed out. Sign in again in Settings › Agents.',
       'No more credit.',
+      'MCP error -32000: Connection closed',
+      '400 Bad Request: {"error":{"message":"messages: at least one is required"}}',
       'The agent stopped answering',
       'It read 500 files and then gave up.',
     ])
