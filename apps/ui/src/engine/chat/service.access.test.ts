@@ -110,19 +110,19 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     },
   )
 
-  it('preserves an Ask pick made during a failed history read and applies it on reopen', async () => {
+  it('tells an Ask pick made during a failed history read once, and keeps it on reopen', async () => {
     let fail = true
+    let approval: 'ask' | 'full' = 'full'
     const h = harness({
       'thread.history': () =>
-        fail ? Promise.reject(new Error('disk busy')) : emptyHistory({ approval: 'full' }),
-      'thread.settings': () => ({ model: 'opus', approval: 'full' }),
-      'thread.setApproval': () => ({}),
+        fail ? Promise.reject(new Error('disk busy')) : emptyHistory({ approval }),
+      'thread.settings': () => ({ model: 'opus', approval }),
+      'thread.setApproval': () => ((approval = 'ask'), {}),
     })
     await wait()
     h.open()
     h.setSetup({ mode: 'ask' })
-    await wait(FLUSH_MS)
-    expect(h.asked('thread.setApproval')).toEqual([])
+    await vi.waitFor(() => expect(h.asked('thread.setApproval')).toHaveLength(1))
 
     fail = false
     h.open()
