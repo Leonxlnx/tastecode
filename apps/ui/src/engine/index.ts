@@ -239,6 +239,7 @@ export function startEngine(
     kept,
     places,
     onTurnFailed: (source, account) => agents.check(source, account),
+    restores: !globalThis.location?.hash.startsWith('#side-chat'),
   })
   const setup = createSetupService({ connection, roster, emit })
   const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })

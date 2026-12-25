@@ -202,6 +202,7 @@ export function createChatHarness(options: {
   kept?: Kept & { all: Map<string, string> }
   defaultSetup?: ChatSetup
   connect?: boolean
+  restores?: boolean
 }) {
   const kept = options.kept ?? memoryKept()
   const handlers: Record<string, (params: never) => unknown> = {
@@ -239,6 +240,7 @@ export function createChatHarness(options: {
     roster: options.roster,
     kept,
     emit: (message) => out.push(message),
+    ...(options.restores === undefined ? {} : { restores: options.restores }),
   })
   if (options.connect) connection.connect()
 
