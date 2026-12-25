@@ -989,76 +989,82 @@ function GitHub() {
                   : (status.version ?? '')}
             </span>
           </div>
-          {!status ? null : status.state === 'no-gh' ? (
-            <p className="yl-set__install">
-              Install it in a terminal, then check again:{' '}
-              <code>{MAC ? 'brew install gh' : 'winget install GitHub.cli'}</code>
-            </p>
-          ) : status.state === 'failed' ? (
-            <p className="yl-set__install">{status.error || 'gh didn’t answer.'}</p>
-          ) : status.accounts.length === 0 ? (
-            <p className="yl-set__install">Not signed in yet.</p>
-          ) : (
-            status.accounts.map((one) => (
-              <div key={one.login} className="yl-set__account">
-                <div className="yl-set__line">
-                  <div className="yl-set__row" data-still="">
-                    {one.active && status.avatar ? (
-                      <Avatar who={one.login} src={status.avatar} size={16} />
-                    ) : (
-                      <span
-                        className="yl-set__mark"
-                        data-on={one.active ? '' : undefined}
-                        aria-hidden
-                      />
+          <Fold>
+            {!status ? null : status.state === 'no-gh' ? (
+              <p className="yl-set__install">
+                Install it in a terminal, then check again:{' '}
+                <code>{MAC ? 'brew install gh' : 'winget install GitHub.cli'}</code>
+              </p>
+            ) : status.state === 'failed' ? (
+              <p className="yl-set__install">{status.error || 'gh didn’t answer.'}</p>
+            ) : status.accounts.length === 0 ? (
+              <p className="yl-set__install">Not signed in yet.</p>
+            ) : (
+              status.accounts.map((one) => (
+                <div key={one.login} className="yl-set__account">
+                  <div className="yl-set__line">
+                    <div className="yl-set__row" data-still="">
+                      {one.active && status.avatar ? (
+                        <Avatar who={one.login} src={status.avatar} size={16} />
+                      ) : (
+                        <span
+                          className="yl-set__mark"
+                          data-on={one.active ? '' : undefined}
+                          aria-hidden
+                        />
+                      )}
+                      <span className="yl-set__name">{one.login}</span>
+                      {one.active && status.name && (
+                        <span className="yl-set__plan">{status.name}</span>
+                      )}
+                      {one.active && one.ok && <span className="yl-set__tag">In use</span>}
+                      <span className="yl-set__state" data-high={!one.ok || undefined}>
+                        {switching === one.login && <RunningIcon kind="chase" />}
+                        {one.ok ? 'Signed in' : 'Sign-in expired'}
+                      </span>
+                    </div>
+                    {!one.active && one.ok && (
+                      <button
+                        className="yl-set__btn"
+                        disabled={switching !== null}
+                        onClick={() => void use(one.login)}
+                      >
+                        Use
+                      </button>
                     )}
-                    <span className="yl-set__name">{one.login}</span>
-                    {one.active && status.name && (
-                      <span className="yl-set__plan">{status.name}</span>
-                    )}
-                    {one.active && one.ok && <span className="yl-set__tag">In use</span>}
-                    <span className="yl-set__state" data-high={!one.ok || undefined}>
-                      {switching === one.login && <RunningIcon kind="chase" />}
-                      {one.ok ? 'Signed in' : 'Sign-in expired'}
-                    </span>
                   </div>
-                  {!one.active && one.ok && (
-                    <button
-                      className="yl-set__btn"
-                      disabled={switching !== null}
-                      onClick={() => void use(one.login)}
-                    >
-                      Use
-                    </button>
-                  )}
                 </div>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </Fold>
         </div>
-        {canSignIn && (
-          <GitHubSignIn
-            look="row"
-            label={
-              signedOutAll
-                ? 'Sign in again'
-                : status.accounts.length
-                  ? 'Add another account'
-                  : 'Sign in with GitHub'
-            }
-            onDone={() => void read()}
-          />
-        )}
+        <Fold>
+          {canSignIn && (
+            <GitHubSignIn
+              look="row"
+              label={
+                signedOutAll
+                  ? 'Sign in again'
+                  : status.accounts.length
+                    ? 'Add another account'
+                    : 'Sign in with GitHub'
+              }
+              onDone={() => void read()}
+            />
+          )}
+        </Fold>
       </div>
       <Fold>
         {error && <p className="yl-set__hint yl-set__hint--after yl-set__hint--high">{error}</p>}
       </Fold>
-      {status && status.accounts.length > 0 && (
-        <p className="yl-set__hint yl-set__hint--after">
-          The sign-in is gh’s, shared with your terminal. To sign out, run{' '}
-          <code>gh auth logout</code> there.
-        </p>
-      )}
+      <Fold>
+        {status && status.accounts.length > 0 && (
+          <p className="yl-set__hint yl-set__hint--after">
+            The sign-in is gh’s, shared with your terminal. To sign out, run{' '}
+            <code>gh auth logout</code> there.
+          </p>
+        )}
+      </Fold>
 
       <Heading title="Pull requests" />
       <div className="yl-set__sheet">

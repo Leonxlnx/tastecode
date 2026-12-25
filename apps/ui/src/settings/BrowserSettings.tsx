@@ -24,6 +24,8 @@ import { Heading } from '../Settings'
 import { useEscapeCloses } from './escape'
 import '../styles/features/browser-page.css'
 
+const NONE: never[] = []
+
 const KIND_WORDS = { camera: 'Camera', microphone: 'Microphone', notifications: 'Notifications' }
 
 function ExtensionRow({
@@ -160,18 +162,19 @@ export function BrowserSettings() {
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {extensions === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Reading them…
-            </p>
-          ) : extensions.length === 0 ? (
-            <p className="yl-set__loading">None yet.</p>
-          ) : (
-            <FoldEach items={extensions} keyOf={(extension) => extension.folder}>
-              {(extension) => <ExtensionRow extension={extension} onAnswer={take} />}
-            </FoldEach>
-          )}
+          <Fold>
+            {extensions === null ? (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Reading them…
+              </p>
+            ) : extensions.length === 0 ? (
+              <p className="yl-set__loading">None yet.</p>
+            ) : null}
+          </Fold>
+          <FoldEach items={extensions ?? NONE} keyOf={(extension) => extension.folder}>
+            {(extension) => <ExtensionRow extension={extension} onAnswer={take} />}
+          </FoldEach>
         </div>
         <Fold>{error && <p className="yl-set__note">{error}</p>}</Fold>
         <button
@@ -189,43 +192,44 @@ export function BrowserSettings() {
       <Heading title="Site permissions" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {sites === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Reading them…
-            </p>
-          ) : sites.length === 0 ? (
-            <p className="yl-set__loading">
-              No site has asked for the camera, microphone or notifications.
-            </p>
-          ) : (
-            <FoldEach items={sites} keyOf={(entry) => entry.site}>
-              {(entry) => (
-                <div className="yl-set__line">
-                  <span className="yl-set__row yl-set__row--two">
-                    <span className="yl-set__icon">
-                      <GlobeIcon />
-                    </span>
-                    <span className="yl-set__words">
-                      <span className="yl-set__name">{entry.site.replace(/^https:\/\//, '')}</span>
-                      <span className="yl-set__about">{siteWords(entry)}</span>
-                    </span>
+          <Fold>
+            {sites === null ? (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Reading them…
+              </p>
+            ) : sites.length === 0 ? (
+              <p className="yl-set__loading">
+                No site has asked for the camera, microphone or notifications.
+              </p>
+            ) : null}
+          </Fold>
+          <FoldEach items={sites ?? NONE} keyOf={(entry) => entry.site}>
+            {(entry) => (
+              <div className="yl-set__line">
+                <span className="yl-set__row yl-set__row--two">
+                  <span className="yl-set__icon">
+                    <GlobeIcon />
                   </span>
-                  <button
-                    className="yl-set__btn"
-                    onClick={() =>
-                      void shell
-                        .forgetBrowserSite?.(entry.site)
-                        .then(setSites)
-                        .catch(() => {})
-                    }
-                  >
-                    Forget
-                  </button>
-                </div>
-              )}
-            </FoldEach>
-          )}
+                  <span className="yl-set__words">
+                    <span className="yl-set__name">{entry.site.replace(/^https:\/\//, '')}</span>
+                    <span className="yl-set__about">{siteWords(entry)}</span>
+                  </span>
+                </span>
+                <button
+                  className="yl-set__btn"
+                  onClick={() =>
+                    void shell
+                      .forgetBrowserSite?.(entry.site)
+                      .then(setSites)
+                      .catch(() => {})
+                  }
+                >
+                  Forget
+                </button>
+              </div>
+            )}
+          </FoldEach>
         </div>
       </div>
       <Heading title="Browsing data" />

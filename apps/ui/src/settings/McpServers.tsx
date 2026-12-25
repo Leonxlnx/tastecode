@@ -38,6 +38,8 @@ import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
 
+const NONE: AgentMcpServer[] = []
+
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
 /** His dot's states (`.yl-set__status[data-status]`): ink when connected, amber ring when it
@@ -576,45 +578,42 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {!state.agentsKnown ? (
-            <Looking className="yl-set__loading" running />
-          ) : !state.agent ? (
-            <p className="yl-set__loading">No agent is installed yet.</p>
-          ) : !cwd ? (
-            <p className="yl-set__loading">Open a project first.</p>
-          ) : servers === null ? (
-            current?.error ? (
-              <p className="yl-set__loading">{current.error}</p>
-            ) : (
-              <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
-                Asking {agentName}…
-              </p>
-            )
-          ) : servers.length === 0 ? (
-            current?.checking ? (
-              <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
-                {agentName} is still looking for its servers…
-              </p>
-            ) : (
-              <p className="yl-set__loading">
-                {current?.error ||
-                  (noMcp ? `${agentName} can’t use MCP servers.` : 'No MCP servers yet.')}
-              </p>
-            )
-          ) : (
-            <FoldEach key={state.agent} items={servers} keyOf={(server) => server.id}>
-              {(server) => (
-                <ServerRow
-                  server={server}
-                  state={current!}
-                  agentName={agentName}
-                  onDone={setMade}
-                />
-              )}
-            </FoldEach>
-          )}
+          {/* The rows open under the words that go, however late the list comes. */}
+          <Fold>
+            {!state.agentsKnown ? (
+              <Looking className="yl-set__loading" running />
+            ) : !state.agent ? (
+              <p className="yl-set__loading">No agent is installed yet.</p>
+            ) : !cwd ? (
+              <p className="yl-set__loading">Open a project first.</p>
+            ) : servers === null ? (
+              current?.error ? (
+                <p className="yl-set__loading">{current.error}</p>
+              ) : (
+                <p className="yl-set__loading">
+                  <RunningIcon kind="chase" />
+                  Asking {agentName}…
+                </p>
+              )
+            ) : servers.length === 0 ? (
+              current?.checking ? (
+                <p className="yl-set__loading">
+                  <RunningIcon kind="chase" />
+                  {agentName} is still looking for its servers…
+                </p>
+              ) : (
+                <p className="yl-set__loading">
+                  {current?.error ||
+                    (noMcp ? `${agentName} can’t use MCP servers.` : 'No MCP servers yet.')}
+                </p>
+              )
+            ) : null}
+          </Fold>
+          <FoldEach key={state.agent} items={servers ?? NONE} keyOf={(server) => server.id}>
+            {(server) => (
+              <ServerRow server={server} state={current ?? state} agentName={agentName} onDone={setMade} />
+            )}
+          </FoldEach>
         </div>
         <Fold>
           {made && (
