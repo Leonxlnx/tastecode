@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { workingCount } from '../../attention'
 import { useChats } from '../../chat/store'
-import { cueGround } from './ground-gl'
+import { cueGround } from './live'
 
 /**
  * The wallpaper answers the app: when an agent starts working (a message was just sent) a wave of

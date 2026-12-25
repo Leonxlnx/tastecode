@@ -50,6 +50,7 @@ import {
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
+import { BarLens } from './features/composer/BarLens'
 import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertInField, isInserting } from './features/composer/insert'
@@ -1512,6 +1513,8 @@ export function Composer({
         attach(e.dataTransfer.files, document.caretRangeFromPoint(e.clientX, e.clientY), e.clientX)
       }}
     >
+      {/* On New chat the background is faintly seen through the box. */}
+      {!chat && <BarLens />}
       {statusOpen && (
         <StatusBand
           agent={chat && info ? info.setup.agent : (runner?.id ?? '')}

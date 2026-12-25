@@ -1,11 +1,14 @@
 import { lazy, Suspense } from 'react'
 import { useBackdropAwake } from './awake'
 import { BackdropEffect } from './BackdropEffect'
+import { Crossfade, type Shown } from './Crossfade'
 import { GroundCues } from './GroundCues'
 import { shownSource, useBackdrop } from './config'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
-import { useThemeWallpaper } from '../themes'
+import { SceneBackdrop } from './SceneBackdrop'
+import { SCENES } from './scenes'
+import { useShownLook, useThemeWallpaper } from '../themes'
 
 /** The field's code (the engine and its worker) loads only once the backdrop is turned on. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
@@ -14,61 +17,93 @@ const ThemeBackdrop = lazy(() =>
   import('../themes/ThemeBackdrop').then((m) => ({ default: m.ThemeBackdrop })),
 )
 
-/** Render the chosen background behind the centered prompt. */
-export function HomeBackdrop() {
+/** The background behind the New chat page; `miniature`: as Settings shows it, standing. */
+export function HomeBackdrop({ miniature = false }: { miniature?: boolean }) {
   const { used } = useThemeWallpaper()
-  if (!used) return <OwnBackdrop />
+  if (!used) return <OwnBackdrop miniature={miniature} />
   return (
     <Suspense fallback={null}>
-      <ThemeBackdrop />
+      <ThemeBackdrop still={miniature} />
     </Suspense>
   )
 }
 
 /**
- * The backdrop as set in Settings › Appearance: the gradient, the animation,
- * the user's picture, or nothing at all while it is off. The gradient and the picture carry the
- * chosen effect: a layer over them (Grain, Dither) or their own slow Drift.
+ * The backdrop as set in Settings › Appearance: one of the app's pictures, the gradient, the
+ * animation, the user's picture, or nothing at all while it is off; from one to the other in a soft
+ * fade. The gradient and the user's picture carry the chosen effect: a layer over them (Grain,
+ * Dither) or their own slow Drift.
  */
-function OwnBackdrop() {
+function OwnBackdrop({ miniature }: { miniature: boolean }) {
   const cfg = useBackdrop()
-  const gradient = cfg.source === 'gradient'
-  const drift = cfg.source === 'picture' && cfg.effect === 'drift' && cfg.effectAmount > 0
-  // The gradient lives unless it is set still or Dither redraws it (awake.ts: never with reduced
-  // motion, hidden, unfocused or left alone).
-  const alive = gradient && !cfg.still && cfg.effect !== 'dither'
-  const moving = useBackdropAwake((drift && !cfg.still) || alive)
+  const look = useShownLook()
   const pictureUrl = usePictureUrl()
-  if (gradient || cfg.source === 'picture') {
+  const picture = ({ cfg, look }: Shown) =>
+    cfg.source === 'scene'
+      ? SCENES[cfg.scene].still[look]
+      : cfg.source === 'gradient'
+        ? GRADIENT_PICTURES[cfg.look]
+        : cfg.source === 'picture'
+          ? pictureUrl
+          : null
+  return (
+    <Crossfade cfg={cfg} look={look} picture={picture}>
+      {(shown) => <OneBackdrop {...shown} pictureUrl={pictureUrl} miniature={miniature} />}
+    </Crossfade>
+  )
+}
+
+function OneBackdrop({
+  cfg,
+  look,
+  pictureUrl,
+  miniature,
+}: Shown & { pictureUrl: string | null; miniature: boolean }) {
+  const { source } = cfg
+  const drift = source === 'picture' && cfg.effect === 'drift' && cfg.effectAmount > 0
+  // The gradient lives unless Dither redraws it, a picture of the app's always may.
+  const alive =
+    !miniature &&
+    !cfg.still &&
+    (source === 'scene' || (source === 'gradient' && cfg.effect !== 'dither'))
+  // awake.ts: never with reduced motion, hidden, unfocused or left alone.
+  const moving = useBackdropAwake((drift && !cfg.still && !miniature) || alive)
+  if (source === 'scene')
     return (
       <>
-        {gradient ? (
-          <>
-            <GradientBackdrop look={cfg.look} alive={alive && moving} />
-            <GroundCues on={alive} />
-          </>
-        ) : (
-          <PictureBackdrop
-            url={pictureUrl}
-            drift={drift}
-            moving={moving}
-            strength={cfg.effectAmount}
-          />
-        )}
-        <BackdropEffect
-          effect={cfg.effect}
-          amount={cfg.effectAmount}
-          src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
-          fit={gradient ? 'stretch' : 'cover'}
-        />
+        <SceneBackdrop id={cfg.scene} look={look} living={alive} moving={moving} />
+        <GroundCues on={alive && SCENES[cfg.scene].answers === true} />
       </>
     )
-  }
-  if (shownSource(cfg) === 'off') return null
+  if (source === 'pattern')
+    return (
+      <Suspense fallback={null}>
+        <Backdrop surface={miniature ? 'preview' : 'home'} />
+      </Suspense>
+    )
+  const gradient = source === 'gradient'
   return (
-    <Suspense fallback={null}>
-      <Backdrop surface="home" />
-    </Suspense>
+    <>
+      {gradient ? (
+        <>
+          <GradientBackdrop look={cfg.look} alive={alive && moving} />
+          <GroundCues on={alive} />
+        </>
+      ) : (
+        <PictureBackdrop
+          url={pictureUrl}
+          drift={drift}
+          moving={moving}
+          strength={cfg.effectAmount}
+        />
+      )}
+      <BackdropEffect
+        effect={cfg.effect}
+        amount={cfg.effectAmount}
+        src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
+        fit={gradient ? 'stretch' : 'cover'}
+      />
+    </>
   )
 }
 
@@ -80,6 +115,7 @@ function OwnBackdrop() {
  */
 export function ChatBackdrop() {
   const cfg = useBackdrop()
+  const look = useShownLook()
   const picture = usePictureUrl()
   const { used, wallpaper } = useThemeWallpaper()
   const source = shownSource(cfg)
@@ -93,6 +129,7 @@ export function ChatBackdrop() {
   if (!cfg.behindChats || !kind) return null
   const what = {
     theme: () => <ThemeBackdrop still />,
+    scene: () => <SceneBackdrop key={`${cfg.scene} ${look}`} id={cfg.scene} look={look} />,
     gradient: () => (
       <>
         <GradientBackdrop look={cfg.look} />
