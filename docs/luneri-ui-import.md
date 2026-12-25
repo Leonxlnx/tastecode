@@ -1514,6 +1514,20 @@ fixed colour of his gets the same treatment.
   (`features/carry/CarryNote.tsx`, ours, through `features/composer`), and the first message names it.
   Why: people start a chat in the wrong project, or want the same done in the next one.
 
+### `apps/ui/src`: fewer dead ends (2026-12-25)
+
+- `Composer.tsx`: the note over the box has the button that helps: set up an agent, open a folder in
+  place of one that is gone, ask git again. Where it runs says why Worktree is not offered.
+- `NewProject.tsx`: a click beside the sheet no longer calls off a clone, Tab stays inside, and the
+  keyboard goes back where it was; the new project's chat box takes it once the sheet has closed.
+- `ChatList.tsx`: the arrow keys, Home and End walk the rows of every list, not only All chats. The
+  times to snooze until stand at the ends of their rows (`ChoiceMenu.tsx`: an option may have an
+  `end`).
+- `RightPanel.tsx`: each tool is drawn in a `RecoverPart` (`Recover.tsx`, ours), so an error in one
+  no longer takes the window.
+- `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) with no folder in view asks for one. `appKeys.ts`: New tab's
+  row says that it is a new chat.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
