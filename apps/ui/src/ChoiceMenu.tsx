@@ -182,6 +182,9 @@ export function ChoiceMenu({
   const expanded = open && opened ? actions.find((action) => action.id === unfolded) : opened
   const prompt = expanded && 'confirm' in expanded && expanded.confirm?.title ? expanded : undefined
   const showingPrompt = !!prompt
+  /** The row whose question is unfolded under it. */
+  const asking =
+    !prompt && expanded && 'confirm' in expanded && expanded.confirm ? expanded : undefined
 
   const kept = narrow(choices, query)
   const checks = choices.some((choice) => choice.id === value)
@@ -382,7 +385,11 @@ export function ChoiceMenu({
     }
   }
 
+  /** The keys back on the rows, from a question's buttons. */
+  const focusRows = () => (input.current ?? sheet.current)?.focus({ preventScroll: true })
+
   const cancel = (action: Action) => {
+    focusRows()
     setOpened(null)
     setActive(`action:${action.id}`)
   }
@@ -427,8 +434,10 @@ export function ChoiceMenu({
       pick({ key: `choice:${numberedChoice.id}`, kind: 'choice', choice: numberedChoice }, true)
     else if (e.key === 'ArrowDown') go(at < 0 ? 0 : at + 1)
     else if (e.key === 'ArrowUp') go(at < 0 ? keys.length - 1 : at - 1)
-    else if ((e.key === 'Enter' || (!search && e.key === ' ')) && at >= 0) pick(rows[at]!, true)
-    else if (
+    else if ((e.key === 'Enter' || (!search && e.key === ' ')) && at >= 0) {
+      // Held, the press that opened a question must not answer it as well.
+      if (!e.repeat || !asking || active !== `action:${asking.id}`) pick(rows[at]!, true)
+    } else if (
       (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
       rows[at]?.kind === 'action' &&
       'options' in rows[at].action &&
@@ -453,12 +462,39 @@ export function ChoiceMenu({
         setQuery('')
         setActive(null)
       } else onClose(true)
+    } else if (e.key === 'Tab' && asking) {
+      const buttons = sheet.current?.querySelectorAll<HTMLElement>(
+        '.yl-acc[data-open] .yl-cm__btn:not(:disabled)',
+      )
+      buttons?.[e.shiftKey ? buttons.length - 1 : 0]?.focus({ preventScroll: true })
     } else if (e.key === 'Tab') onClose(true)
     else handled = false
     if (handled) {
       e.preventDefault()
       e.stopPropagation()
     }
+  }
+
+  /** Keys on Cancel or the confirming button of a question unfolded under its row. */
+  const onAnswerKey = (e: KeyboardEvent<HTMLElement>, action: Action) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      // The button takes the press by itself, and only a new one.
+      e.stopPropagation()
+      if (e.repeat) e.preventDefault()
+      return
+    }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      focusRows()
+      return onKeyDown(e)
+    }
+    if (e.key === 'Escape') cancel(action)
+    else if (e.key === 'Tab' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const [back, accept] = e.currentTarget.querySelectorAll('button')
+      ;(e.target === back ? accept : back)?.focus({ preventScroll: true })
+    } else return
+    e.preventDefault()
+    e.stopPropagation()
   }
 
   if (!shown || !host) return null
@@ -658,7 +694,12 @@ export function ChoiceMenu({
                   {row}
                   <div className="yl-acc" data-open={asking || undefined} inert={!asking}>
                     <div className="yl-acc__inner">
-                      <div className="yl-cm__confirm" role="group" aria-label={action.label}>
+                      <div
+                        className="yl-cm__confirm"
+                        role="group"
+                        aria-label={action.label}
+                        onKeyDown={(e) => onAnswerKey(e, action)}
+                      >
                         <p className="yl-cm__confirm-text">{confirm.detail}</p>
                         {confirmButtons(action, confirm)}
                       </div>

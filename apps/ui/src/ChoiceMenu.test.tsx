@@ -198,6 +198,93 @@ describe('the menu of a row', () => {
     expect(others).not.toHaveBeenCalled()
   })
 
+  describe('with a question under a row', () => {
+    const onDelete = vi.fn()
+    /** The menu with Delete, its question opened by one press of Enter. */
+    function ask() {
+      onClose.mockClear()
+      onDelete.mockClear()
+      const more = createRef<HTMLButtonElement>()
+      act(() =>
+        root.render(
+          <>
+            <button ref={more}>…</button>
+            <ChoiceMenu
+              open
+              fromKeys
+              anchor={more}
+              label="Chat"
+              width={184}
+              choices={[{ id: 'mute', label: 'Mute', icon: null }]}
+              value=""
+              actions={[
+                {
+                  id: 'delete',
+                  label: 'Delete chat…',
+                  icon: null,
+                  confirm: { detail: 'It goes for good.', verb: 'Delete' },
+                  onSelect: onDelete,
+                },
+              ]}
+              onPick={onPick}
+              onClose={onClose}
+            />
+          </>,
+        ),
+      )
+      key({ key: 'ArrowUp' })
+      expect(lit.row).toBe('action:delete')
+      key({ key: 'Enter' })
+      expect(isOpen()).toBe(true)
+    }
+    const isOpen = () => host.querySelector('.yl-acc')!.hasAttribute('data-open')
+    const focused = () => document.activeElement?.textContent
+    /** Whether the page would still do what the key does by itself (a button's own press). */
+    const key = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      act(() => void document.activeElement!.dispatchEvent(event))
+      return !event.defaultPrevented
+    }
+
+    it('takes only a new press as the answer, not the held one that opened it', () => {
+      ask()
+      key({ key: 'Enter', repeat: true })
+      key({ key: ' ', repeat: true })
+      expect(onDelete).not.toHaveBeenCalled()
+      expect(isOpen()).toBe(true)
+      key({ key: 'Enter' })
+      expect(onDelete).toHaveBeenCalledOnce()
+    })
+
+    it('reaches Cancel and the confirming button with Tab, and goes back with Escape', () => {
+      ask()
+      key({ key: 'Tab' })
+      expect(focused()).toBe('Cancel')
+      expect(onClose).not.toHaveBeenCalled()
+      // Enter there is the button's own, and never the row's answer.
+      expect(key({ key: 'Enter' })).toBe(true)
+      expect(key({ key: 'Enter', repeat: true })).toBe(false)
+      expect(onDelete).not.toHaveBeenCalled()
+      key({ key: 'Tab' })
+      expect(focused()).toBe('Delete')
+      key({ key: 'Tab', shiftKey: true })
+      expect(focused()).toBe('Cancel')
+      act(() => (document.activeElement as HTMLElement).click())
+      expect(isOpen()).toBe(false)
+      // The keys are on the rows again.
+      key({ key: 'Enter' })
+      expect(isOpen()).toBe(true)
+      key({ key: 'Tab', shiftKey: true })
+      expect(focused()).toBe('Delete')
+      key({ key: 'Escape' })
+      expect(isOpen()).toBe(false)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(onDelete).not.toHaveBeenCalled()
+      key({ key: 'Tab' })
+      expect(onClose.mock.calls).toEqual([[true]])
+    })
+  })
+
   it('shows all its rows above the pointer where they are cut off below it', () => {
     const height = vi
       .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')

@@ -1514,6 +1514,11 @@ fixed colour of his gets the same treatment.
   (`features/carry/CarryNote.tsx`, ours, through `features/composer`), and the first message names it.
   Why: people start a chat in the wrong project, or want the same done in the next one.
 
+### `apps/ui/src`: small gaps on the first day (2026-12-25)
+
+- `ChoiceMenu.tsx`: the press that opened a question under a row does not answer it while it is
+  held, and Tab reaches Cancel and the confirming button instead of closing the menu.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
