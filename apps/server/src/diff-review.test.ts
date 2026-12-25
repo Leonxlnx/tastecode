@@ -758,6 +758,29 @@ describe('structured diff review', () => {
     expect(readFileSync(path.join(repo, 'a'), 'utf8')).toBe('a file now\n')
   })
 
+  it.each(['a file', 'an empty folder'])(
+    'leaves everything alone where a file would replace a folder with %s of its own',
+    async (what) => {
+      writeFileSync(path.join(repo, 'a'), 'a file\n')
+      writeFileSync(path.join(repo, 'z.txt'), 'before\n')
+      git('add', '.')
+      git('commit', '-m', 'file')
+      rmSync(path.join(repo, 'a'))
+      mkdirSync(path.join(repo, 'a'))
+      writeFileSync(path.join(repo, 'a', 'b.txt'), 'b\n')
+      writeFileSync(path.join(repo, 'z.txt'), 'after\n')
+      git('add', '-A')
+      const patch = git('diff', '--cached', '--binary', '--no-color')
+      if (what === 'a file') writeFileSync(path.join(repo, 'a', 'keep.txt'), 'mine\n')
+      else mkdirSync(path.join(repo, 'a', 'empty'))
+
+      await expect(reverseUnifiedDiff(repo, patch)).rejects.toThrow('unrelated files')
+
+      expect(readFileSync(path.join(repo, 'a', 'b.txt'), 'utf8')).toBe('b\n')
+      expect(readFileSync(path.join(repo, 'z.txt'), 'utf8')).toBe('after\n')
+    },
+  )
+
   it('leaves everything alone where a file cannot come back under another file', async () => {
     mkdirSync(path.join(repo, 'a'))
     writeFileSync(path.join(repo, 'a', 'b.txt'), 'b\n')

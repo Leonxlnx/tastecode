@@ -1599,6 +1599,7 @@ async function reversePatch(
         throw applyFailure(fromRoot)
     }
   }
+  if (!cached) await refuseFilledFolders(root, extra.length > 0 ? scope : '', sections)
   if (keepEndings && (await apply(extra, 'false')).code === 0) return
   const result = await apply(extra)
   if (result.code !== 0) throw applyFailure(result)
@@ -1795,18 +1796,44 @@ async function directoryOnlyContainsPaths(
   root: string,
   dirRel: string,
   allowed: ReadonlySet<string>,
+  top = true,
 ): Promise<boolean> {
   const dirAbs = path.join(root, ...dirRel.split('/'))
   const entries = await readdir(dirAbs, { withFileTypes: true })
+  // An empty folder in it goes with no file, so the one around it stays.
+  if (!top && entries.length === 0) return false
   for (const entry of entries) {
     const childRel = `${dirRel}/${entry.name}`
     if (entry.isDirectory()) {
-      if (!(await directoryOnlyContainsPaths(root, childRel, allowed))) return false
+      if (!(await directoryOnlyContainsPaths(root, childRel, allowed, false))) return false
     } else if (!allowed.has(childRel)) {
       return false
     }
   }
   return true
+}
+
+/**
+ * Refuses a patch that would bring a file back where a folder now holds something else too. Git
+ * finds out only after it has removed every file of the patch, and stops there: those after it
+ * would be gone.
+ */
+async function refuseFilledFolders(
+  root: string,
+  prefix: string,
+  sections: readonly ParsedPatchSection[],
+): Promise<void> {
+  const inCheckout = (file: string) => (prefix ? `${prefix}/${file}` : file)
+  const going = new Set(
+    sections.flatMap(({ from, to }) => (to && to !== from ? [inCheckout(to)] : [])),
+  )
+  for (const { from, to } of sections) {
+    if (!from || from === to || !isSafeRelativePath(from)) continue
+    const rel = inCheckout(from)
+    const entry = await lstat(path.join(root, ...rel.split('/'))).catch(() => undefined)
+    if (entry?.isDirectory() && !(await directoryOnlyContainsPaths(root, rel, going)))
+      refuse(`Directory contains unrelated files and cannot be replaced: ${rel}`)
+  }
 }
 
 async function pruneEmptyDirs(root: string, fileAbs: string): Promise<void> {
