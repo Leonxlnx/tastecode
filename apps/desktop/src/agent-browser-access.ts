@@ -44,6 +44,7 @@ type Guest = Pick<
   | 'loadURL'
   | 'isDestroyed'
   | 'isLoading'
+  | 'isLoadingMainFrame'
   | 'on'
   | 'removeListener'
 >
@@ -215,7 +216,8 @@ function ensureActive(guest: Pick<Guest, 'isDestroyed'>, signal?: AbortSignal): 
  * Waits until the guest finishes loading in a cancelable way before calling Electron's
  * executeJavaScript / executeJavaScriptInIsolatedWorld. Those Electron methods otherwise queue
  * an uncancelable internal did-stop-loading wait, so a timed-out or stopped click would still
- * execute later once the slow load finished.
+ * execute later once the slow load finished. The main frame's load is what they wait for, so it is
+ * what this waits for: a frame in a page that never finishes loading holds nothing up.
  */
 async function waitUntilNotLoading(guest: Guest, signal?: AbortSignal): Promise<void> {
   ensureActive(guest, signal)
@@ -224,7 +226,7 @@ async function waitUntilNotLoading(guest: Guest, signal?: AbortSignal): Promise<
     name: string,
     listener: (...args: any[]) => void,
   ) => unknown
-  while (guest.isLoading()) {
+  while (guest.isLoadingMainFrame()) {
     await new Promise<void>((resolve, reject) => {
       const done = () => {
         cleanup()
