@@ -195,7 +195,7 @@ export function Schedules() {
           <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
             <PlusIcon />
           </span>
-          New schedule
+          {editing ? 'Edit schedule' : 'New schedule'}
         </button>
         <Fold>
           {formOpen && (
