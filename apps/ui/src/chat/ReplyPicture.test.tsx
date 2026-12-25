@@ -153,6 +153,7 @@ describe('ReplyPictures', () => {
 
   it('keeps its name until the picture can be drawn, then has its place, and at once when drawn again', async () => {
     let ready = () => {}
+    const drawn = window.Image
     vi.stubGlobal(
       'Image',
       class {
@@ -186,7 +187,7 @@ describe('ReplyPictures', () => {
       expect(page.querySelector('img')!.style.width).toBe('512px')
       expect(page.querySelector('button')!.hasAttribute('data-came')).toBe(false)
     } finally {
-      vi.stubGlobal('Image', window.Image)
+      vi.stubGlobal('Image', drawn)
     }
   })
 

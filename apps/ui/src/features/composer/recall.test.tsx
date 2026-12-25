@@ -99,6 +99,9 @@ const draw = async () => {
     for (const listener of heard)
       listener({ type: 'agents.state', complete: true, agents: [agent] })
     for (let i = 0; i < 20; i += 1) await Promise.resolve()
+    // Not the words the test before left in this chat's box.
+    field().replaceChildren()
+    field().dispatchEvent(new InputEvent('input', { bubbles: true }))
   })
 }
 const field = () => host.querySelector<HTMLElement>('.yl-chat__field')!
@@ -150,6 +153,7 @@ describe('Arrow Up and Escape in an empty chat box', () => {
     await draw()
     field().focus()
     await press('ArrowUp')
+    expect(field().textContent).toBe('one\ntwo')
     getSelection()!.collapse(field().firstChild, 7)
     expect((await press('ArrowUp')).defaultPrevented).toBe(false)
     expect(field().textContent).toBe('one\ntwo')
