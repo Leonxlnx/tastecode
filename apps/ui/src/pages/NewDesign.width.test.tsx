@@ -124,7 +124,9 @@ describe('a window with no room for a chat beside the panel', () => {
       window.dispatchEvent(new Event('resize'))
     })
   afterEach(() => size(was))
-  const shell = () => host.querySelector('.nd')!
+  const shell = () => host.querySelector<HTMLElement>('.nd')!
+  const slides = () => shell().style.getPropertyValue('--yl-main-now') !== ''
+  const slid = () => act(async () => new Promise((done) => setTimeout(done, 600)))
   const open = async () => {
     localStorage.setItem(
       'yolren.tabs',
@@ -144,11 +146,18 @@ describe('a window with no room for a chat beside the panel', () => {
     await size(720)
     expect(shell().getAttribute('data-chat')).toBe('hidden')
     expect(shell().hasAttribute('data-wide')).toBe(true)
+    // From where it stood, not at once.
+    expect(slides()).toBe(true)
+    await slid()
+    expect(slides()).toBe(false)
     // Never kept as the user's own Hide chat.
     expect(localStorage.getItem('yolren.tabs')).not.toContain('"wide":true')
     // The smallest window at 100 % holds both, as before.
     await size(900)
     expect(shell().hasAttribute('data-chat')).toBe(false)
+    expect(slides()).toBe(true)
+    await slid()
+    expect(slides()).toBe(false)
     expect(shell().hasAttribute('data-wide')).toBe(false)
     expect(shell().getAttribute('data-panel')).toBe('open')
   })

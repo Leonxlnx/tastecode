@@ -348,24 +348,55 @@ export function NewDesign() {
     setPanelShown(panel.open)
     setWideShown(panel.open && panel.wide)
   }
+  // Where the panel stood just before there was no room for the chat beside it, or room again.
+  const panelLeft = useRef<number | null>(null)
+  const crampedWas = useRef(cramped)
   useLayoutEffect(() => {
     panelSliding.current?.()
     panelSliding.current = null
     const root = shell.current
     root?.style.removeProperty('--yl-panel-now')
     root?.style.removeProperty('--yl-main-now')
-    const slide = panelColumn.current?.firstElementChild as HTMLElement | null | undefined
+    const column = panelColumn.current
+    const slide = column?.firstElementChild as HTMLElement | null | undefined
     slide?.style.removeProperty('width')
+    const turned = crampedWas.current !== cramped
+    crampedWas.current = cramped
+    const left = panelLeft.current
+    const railBox = rail.current?.getBoundingClientRect()
+    if (!turned || left === null || !root || !railBox || !kept.open || kept.wide) return
+    if (reducedMotion() || document.hidden) return
+    // It goes over the chat from there, or gives it back, as with Hide chat (setWide).
+    const inset = cssPx('--nd-card-inset', 8)
+    const room = window.innerWidth - (railOpen ? railWidth() : 0)
+    const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
+    const to = cramped ? (railOpen ? 0 : inset) : room - fit - inset
+    const frame = (w: number) => root.style.setProperty('--yl-main-now', `${snap(w)}px`)
+    const from = Math.max(0, left - railBox.right)
+    frame(from)
+    if (!cramped) setWideShown(true)
+    panelSliding.current = tween(from, to, WIDE_MS, easePanelIn, frame, () => {
+      panelSliding.current = null
+      root.style.removeProperty('--yl-main-now')
+      if (!cramped) flushSync(() => setWideShown(false))
+    })
   }, [pages.on, cramped])
 
   const cssPx = (name: string, fallback: number) =>
     parseFloat(getComputedStyle(shell.current!).getPropertyValue(name)) || fallback
   const railWidth = () => cssPx('--nd-rail-w', 240)
+  const lookedAt = useRef(false)
   useLayoutEffect(() => {
-    const look = () =>
+    const look = () => {
+      // As the window comes up, it is simply how it is.
+      panelLeft.current = lookedAt.current
+        ? (panelColumn.current?.getBoundingClientRect().left ?? null)
+        : null
+      lookedAt.current = true
       setCramped(
         window.innerWidth - (railOpen ? railWidth() : 0) - PANEL_WIDTH.min < LEAST_CHAT_WIDTH,
       )
+    }
     look()
     window.addEventListener('resize', look)
     return () => window.removeEventListener('resize', look)
