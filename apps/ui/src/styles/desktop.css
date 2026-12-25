@@ -1404,7 +1404,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    it is under the pointer. */
 .nd .nd-nav__item:active .nd-icon--new-chat .nd-icon__front {
   transform: translate(-0.5px, 0.5px) rotate(-8deg);
-  transition: transform 460ms var(--nd-spring);
+  transition: transform 460ms var(--nd-glide);
 }
 
 .nd .nd-nav__item[aria-current='page'] .nd-nav__content {
@@ -3157,14 +3157,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-mpi-mark-in {
   from {
     opacity: 0;
-    scale: 0.6;
+    scale: 0.8;
   }
 }
 
 @keyframes yl-mpi-mark-out {
   to {
     opacity: 0;
-    scale: 0.6;
+    scale: 0.8;
   }
 }
 
@@ -3473,7 +3473,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-chip-icon {
   from {
     opacity: 0;
-    scale: 0.6;
+    scale: 0.8;
   }
 }
 
@@ -3739,7 +3739,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-mark-in {
   from {
     opacity: 0;
-    scale: 0.4;
+    scale: 0.8;
   }
 }
 
@@ -5273,7 +5273,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-mtab-icon {
   from {
     opacity: 0;
-    scale: 0.55;
+    scale: 0.8;
   }
 }
 

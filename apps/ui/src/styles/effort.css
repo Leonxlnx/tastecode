@@ -205,19 +205,15 @@
   font: 450 11px / 20px var(--font-ui);
   white-space: nowrap;
   opacity: 0;
-  filter: blur(4px);
   pointer-events: none;
   transition:
-    opacity 130ms ease,
-    filter 130ms ease;
+    opacity 130ms ease;
 }
 
 .nd-effort__slider[data-tab] .nd-effort__label {
   opacity: 1;
-  filter: blur(0);
   transition:
-    opacity 140ms ease 30ms,
-    filter 140ms ease 30ms;
+    opacity 140ms ease 30ms;
 }
 
 .nd-effort__label b {
@@ -249,7 +245,6 @@
   from {
     opacity: 0;
     translate: 0 45%;
-    filter: blur(3px);
   }
 }
 
@@ -257,7 +252,6 @@
   from {
     opacity: 0;
     translate: 0 -45%;
-    filter: blur(3px);
   }
 }
 
@@ -265,7 +259,6 @@
   to {
     opacity: 0;
     translate: 0 -45%;
-    filter: blur(3px);
   }
 }
 
@@ -273,7 +266,6 @@
   to {
     opacity: 0;
     translate: 0 45%;
-    filter: blur(3px);
   }
 }
 
