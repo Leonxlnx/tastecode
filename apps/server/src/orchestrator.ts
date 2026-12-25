@@ -4548,7 +4548,6 @@ export class Orchestrator {
     const { branch: own, path: folder, repoPath } = worktree
     if (!existsSync(folder)) return { branch: own, text: `Its commits are on the branch ${own}.` }
     const stored = this.#store.thread(threadId)!
-    const owner = this.#store.thread(stored.ownerThreadId!)
     // Its agent works in there: that process ends first, and so do the turns of those below it. One
     // may have taken its Stop already and still end what it does.
     await this.#disposeThreadRuntime(threadId)
@@ -4560,9 +4559,7 @@ export class Orchestrator {
       const saved = await saveWork(runGitCommand, folder, `Save the work of ${stored.title}`, own)
       const head = await runGitCommand(folder, ['symbolic-ref', '--short', '-q', 'HEAD'])
       const branch = saved?.branch ?? (head.stdout.trim() || own)
-      // The checkout of the one that started it can be gone before it.
-      const ownerFolder =
-        owner?.worktreePath && existsSync(owner.worktreePath) ? owner.worktreePath : repoPath
+      const ownerFolder = this.#checkoutSource(threadId, repoPath)
       const base = await runGitCommand(ownerFolder, ['rev-parse', '--verify', 'HEAD'])
       const counted =
         base.code === 0
@@ -4623,14 +4620,22 @@ export class Orchestrator {
     })
   }
 
+  /**
+   * The folder a sub-agent's own checkout is made from: that of the one that started it, which can
+   * have a checkout of its own that is gone first, else the project's.
+   */
+  #checkoutSource(threadId: string, repoPath: string): string {
+    const owner = this.#store.thread(this.#store.thread(threadId)?.ownerThreadId ?? '')
+    return owner?.worktreePath && existsSync(owner.worktreePath) ? owner.worktreePath : repoPath
+  }
+
   /** A sub-agent whose checkout was removed gets it back before it goes on. */
   async #reopenSubagentCheckout(threadId: string): Promise<void> {
     const worktree = this.#subagentCheckout(threadId)
     if (!worktree) return
     await this.#settlingCheckouts.get(threadId)?.catch(() => undefined)
     if (existsSync(worktree.path)) return
-    const owner = this.#store.thread(this.#store.thread(threadId)!.ownerThreadId!)
-    const from = owner?.worktreePath ?? worktree.repoPath
+    const from = this.#checkoutSource(threadId, worktree.repoPath)
     await restoreWorktree(worktree, from)
     await this.#bringLocalFiles({ ...worktree, repoPath: from })
   }

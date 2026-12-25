@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -1658,7 +1658,7 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
       writeFileSync(path.join(belowFolder, 'c.txt'), 'below\n')
       const saved = () =>
         git('log', '--branches=harness/*', '--name-only', '--format=').split(/\s+/).filter(Boolean)
-      return { parent, child, folder, belowFolder, saved }
+      return { parent, child, folder, below, belowFolder, saved }
     }
 
     it('leaves neither folder behind when the chat is closed', async () => {
@@ -1676,6 +1676,25 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
       await until(() => !existsSync(folder))
       await until(() => !existsSync(belowFolder))
       expect(saved()).toEqual(expect.arrayContaining(['b.txt', 'c.txt']))
+    })
+
+    it.each([
+      ['that left work on a branch', true],
+      ['that changed nothing', false],
+    ])('goes on with one below %s once its own folder is gone', async (_name, worked) => {
+      const h = harness({ worktrees: own })
+      const { child, folder, below, belowFolder } = await nested(h)
+      if (!worked) rmSync(path.join(belowFolder, 'c.txt'))
+      below.emit({ type: 'turn.completed', turnId: below.turnId, status: 'completed' })
+      await until(() => !existsSync(belowFolder))
+      child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'failed' })
+      await until(() => !existsSync(folder))
+
+      await h.orchestrator.submitTurn('thread-3', 'Go on.')
+      expect(existsSync(path.join(belowFolder, 'a.txt'))).toBe(true)
+      expect(existsSync(path.join(belowFolder, 'c.txt'))).toBe(worked)
+      // The project's own settings are there again too.
+      expect(existsSync(path.join(belowFolder, '.env'))).toBe(true)
     })
   })
 
