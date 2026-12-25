@@ -26,6 +26,11 @@ vi.mock('../host', async (original) => ({
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
+// Rows glide with the Web Animations API, which the test page lacks.
+vi.mock('../flip', async (original) => ({
+  ...(await original<typeof import('../flip')>()),
+  play: () => {},
+}))
 
 const { SideChatPane } = await import('./SideChat')
 
