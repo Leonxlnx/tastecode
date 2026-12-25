@@ -20,6 +20,7 @@ export function early<T extends ComponentType<any>>(load: () => Promise<{ defaul
     const part = had
     if (!part) return get()
     // Answers as it is asked: React takes that as a part that was there.
+    // oxlint-disable-next-line unicorn/no-thenable -- only React.lazy gets it, nothing awaits it
     const now = { then: (use: (part: { default: T }) => void) => use(part) }
     return now as unknown as Promise<{ default: T }>
   })
