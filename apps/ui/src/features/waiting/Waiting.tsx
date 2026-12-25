@@ -28,7 +28,7 @@ import { Gliding } from '../../Gliding'
 import { Question, Steps, type QuestionKeys } from '../../chat/items'
 import { PlanCard } from '../../chat/PlanCard'
 import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
-import { ChatIcon, ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
+import { ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
 import { baseName } from '../../paths'
 import { useHelpers, useHelperTalk } from '../subagents/store'
 import { askedIn, rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
@@ -328,7 +328,7 @@ export function Waiting({
           >
             {list.length === 0 && (
               <div className="yl-prs__empty">
-                <ChatIcon />
+                <WaitingIcon size={16} />
                 <p>{WAITING_WORDS.empty}</p>
               </div>
             )}

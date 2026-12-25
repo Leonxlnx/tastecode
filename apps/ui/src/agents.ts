@@ -54,7 +54,7 @@ function tellLimits(was: Agent[], now: Agent[]) {
       const back = account.until ?? full?.resetsAt
       showNotification(
         `${agent.name} reached its limit`,
-        `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''} Chats on it stop until then.`,
+        `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''}`,
         '',
       )
     }

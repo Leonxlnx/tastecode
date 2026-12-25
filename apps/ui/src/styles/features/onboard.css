@@ -2906,6 +2906,17 @@ html[data-render='soft'] .f-onboard--window {
   --f-onboard-halo: 0 0 2px rgb(255 255 255 / 85%), 0 0 16px rgb(255 255 255 / 75%);
 }
 
+/* Without a wallpaper there is nothing to stand out from: on the plain page the dusk and the halos
+   were dark smudges round the words. */
+:root .f-onboard--window:has(> .f-onboard__ground:empty) {
+  --f-onboard-halo: none;
+  --f-onboard-shade: none;
+}
+
+.f-onboard__ground:empty + .f-onboard__veil {
+  display: none;
+}
+
 :root[data-theme='light'] :is(.f-onboard__back, .f-onboard__skip) {
   background: transparent;
   color: var(--f-onboard-ink);

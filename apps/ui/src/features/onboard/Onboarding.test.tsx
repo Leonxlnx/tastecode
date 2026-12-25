@@ -188,7 +188,7 @@ describe('the steps', () => {
     expect(title()).toBe('Your agents')
     press('Continue')
     expect(title()).toBe('Bring your chats along')
-    press('Not now')
+    press('Skip')
     expect(title()).toBe('Pick a first project')
     expect(host.textContent).toContain('Step 4 of 4')
     press('Skip')
@@ -241,7 +241,7 @@ describe('the steps', () => {
     check(0)
     press('Continue')
     check()
-    press('Not now')
+    press('Skip')
     // The project step: choosing is the action, so only the quiet way past.
     check(1, 0)
   })
@@ -270,6 +270,24 @@ describe('the steps', () => {
     expect(button('Start')).toBeUndefined()
     expect(button('Skip')).toBeDefined()
     expect(host.querySelectorAll('.f-onboard__choice')).toHaveLength(3)
+  })
+
+  it('shows where a recent folder is, with the slashes this computer uses', () => {
+    fake.imports = {
+      ...fake.imports,
+      chats: [
+        { ...chat('a', 'claude', '/home/me/work/a'), imported: true },
+        { ...chat('b', 'claude', 'E:\\w\\b'), imported: true, updatedAt: 1 },
+      ],
+      folders: [
+        { path: '/home/me/work/a', name: 'a', label: '~/work/a', missing: false },
+        { path: 'E:\\w\\b', name: 'b', label: 'E:\\w\\b', missing: false },
+      ],
+    }
+    state.goToStep('project')
+    draw()
+    const where = [...host.querySelectorAll('.f-onboard__pick-path')].map((one) => one.textContent)
+    expect(where).toEqual(['~/work', 'E:\\w'])
   })
 
   it('Skip setup on the welcome skips the whole flow, for good', () => {
@@ -314,7 +332,7 @@ describe('the steps', () => {
     draw()
     press('Get started')
     press('Continue')
-    press('Not now')
+    press('Skip')
     press('Skip')
     expect(fake.sent).toEqual([])
     expect(fake.started).toEqual([])
@@ -328,7 +346,7 @@ describe('the earlier chats step', () => {
     draw()
     expect(host.textContent).toContain('Looking…')
     expect(host.textContent).not.toMatch(/\d+ chats?/)
-    expect(button('Not now')).toBeDefined()
+    expect(button('Skip')).toBeDefined()
   })
 
   it('hands a search that failed to the picker, which says so, instead of looking on', () => {
@@ -338,7 +356,7 @@ describe('the earlier chats step', () => {
     expect(host.textContent).not.toContain('Looking…')
     expect(host.textContent).not.toContain('No chats from other agents')
     expect(host.querySelector('.picker')).not.toBeNull()
-    expect(button('Not now')).toBeDefined()
+    expect(button('Skip')).toBeDefined()
   })
 
   it('does not take a search that failed after its first answer for one that found nothing', () => {
@@ -389,7 +407,7 @@ describe('the earlier chats step', () => {
     }
     state.goToStep('chats')
     draw()
-    expect(button('Not now')).toBeUndefined()
+    expect(button('Skip')).toBeUndefined()
     press('Continue')
     expect(title()).toBe('Pick a first project')
     // Answered: the sidebar's card does not ask again for what is already coming in.

@@ -6,16 +6,19 @@ import {
   startGitHubSignIn,
   useGitHubSignIn,
 } from './connect'
-import { CopyIcon, GitHubIcon, RunningIcon } from './icons'
+import { CopyIcon, GitHubIcon, PlusIcon, RunningIcon } from './icons'
 import { copyText } from './clipboard'
 import { Fold } from './Fold'
 
 export function GitHubSignIn({
   label: labelIn,
   look,
+  more = false,
   onDone,
 }: {
   label?: string
+  /** Adds one to those there are: a plus, as every row that adds has. */
+  more?: boolean
   look: 'row' | 'button'
   onDone?: () => void
 }) {
@@ -58,7 +61,7 @@ export function GitHubSignIn({
           (look === 'row' ? (
             <button className="yl-set__add" disabled={busy} onClick={start}>
               <span className="yl-set__icon">
-                {busy ? <RunningIcon kind="chase" /> : <GitHubIcon />}
+                {busy ? <RunningIcon kind="chase" /> : more ? <PlusIcon /> : <GitHubIcon />}
               </span>
               {busy ? 'Asking GitHub for a code…' : label}
             </button>

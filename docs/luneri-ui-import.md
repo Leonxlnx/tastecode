@@ -1559,6 +1559,14 @@ fixed colour of his gets the same treatment.
 - Dates in English (`locale.ts`; the clock still follows the system) and plan names with a capital
   (`planName` in `agents.ts`): `agents.ts`, `Composer.tsx`, `OverCards.tsx`, `Profile.tsx`,
   `ProfileMenu.tsx`, `PullRequests.tsx`. The profile's list of agents is headed Agents.
+- `Segments.tsx`: `data-four` for four choices, which take a line of their own only in the narrowest
+  card (Settings beside the right panel).
+- `styles/desktop.css`: Settings' title stands where every page's does, its search looks like the
+  one of Pull requests, and a heading's tools are 24 px targets that end where the rows end.
+- `Profile.tsx`: the fourth figure is the active days, and the title starts at the cards' text edge.
+- `GitHubSignIn.tsx`: `more` puts a plus before a row that adds an account.
+- `IconMenu.tsx`, `NewProject.tsx`: "color" in one spelling.
+- `styles/new-design.css`: the same two greys as `desktop.css`.
 
 ### `apps/ui/src`: work nobody sees (2026-12-25)
 

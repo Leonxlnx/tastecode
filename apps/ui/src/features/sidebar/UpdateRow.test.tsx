@@ -170,7 +170,7 @@ describe('the update row at the sidebar foot', () => {
       error: 'ENOSPC: no space left on device, write',
     })
     expect(row()!.dataset.state).toBe('error')
-    expect(row()!.textContent).toBe('Try again')
+    expect(row()!.textContent).toBe('Try the update again')
     expect(why()).toBe('There isn’t enough free disk space for the update.')
     await act(async () => row()!.click())
     await settle()
@@ -186,7 +186,7 @@ describe('the update row at the sidebar foot', () => {
     expect(row()!.disabled).toBe(true)
     await push({ status: 'error', currentVersion: '0.4.2', error: 'net::ERR_FAILED' })
     expect(row()!.disabled).toBe(false)
-    expect(row()!.textContent).toBe('Try again')
+    expect(row()!.textContent).toBe('Try the update again')
     expect(why()).toBe('Check your connection, then try again.')
   })
 

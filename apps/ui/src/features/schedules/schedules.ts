@@ -102,14 +102,16 @@ export function whenText(when: ScheduleWhen): string {
   return `${days.map(dayName).join(', ')} at ${when.time}`
 }
 
-/** "Fri, Dec 18, 09:00": a run's time, on the computer's own clock. */
-export function runTime(at: number): string {
+const NEAR: Record<number, string> = { [-1]: 'yesterday', 0: 'today', 1: 'tomorrow' }
+
+/** "today, 09:00", else "Fri, Dec 18, 09:00": a run's time, on the computer's own clock. */
+export function runTime(at: number, now = Date.now()): string {
   const date = new Date(at)
-  const day = date.toLocaleDateString(WORDS, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })
+  const from = new Date(now)
+  const midnight = (one: Date) => Date.UTC(one.getFullYear(), one.getMonth(), one.getDate())
+  const day =
+    NEAR[(midnight(date) - midnight(from)) / 86_400_000] ??
+    date.toLocaleDateString(WORDS, { weekday: 'short', day: 'numeric', month: 'short' })
   const time = date.toLocaleTimeString(WORDS, CLOCK)
   return `${day}, ${time}`
 }

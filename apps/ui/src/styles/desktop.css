@@ -2623,7 +2623,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   height: 14px;
   margin-left: auto;
   border-radius: calc(7px * var(--th-round, 1));
-  background: var(--th-fill-strong, light-dark(#dedfe3, #343436));
+  background: var(--th-fill-strong, light-dark(#d3d4d9, #434346));
   transition: background-color 180ms ease;
 }
 
@@ -2652,7 +2652,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-dd__tray .yl-switch:not([data-on]) {
-  background: var(--th-fill-strong, light-dark(#cbccd2, #3a3a3c));
+  background: var(--th-fill-strong, light-dark(#c6c7cd, #48484b));
 }
 
 .yl-dd[data-side='above']:not([data-closing]) {
@@ -4569,7 +4569,8 @@ html[data-away] .yl-working {
 .yl-set {
   width: min(100% - 64px, 560px);
   margin: 0 auto;
-  padding: 40px 0 96px;
+  /* The title stands where every page's does (Waiting, Pull requests, the profile). */
+  padding: 28px 0 96px;
   outline: none;
   color: var(--nd-text);
   font: 400 14px / 18px var(--font-ui);
@@ -4608,7 +4609,14 @@ html[data-away] .yl-working {
   font: 500 14px / 20px var(--font-ui);
 }
 
-/* A tool's own picture ends there, not its box. */
+/* A heading's tool: a target of a good size whose picture, not its box, ends where the rows do. */
+.yl-set__heading .yl-tool {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+
 .yl-set__heading > .yl-tool:last-of-type,
 .yl-set__heading > span:last-child > .yl-tool:last-child {
   margin-right: -6px;
@@ -4889,6 +4897,13 @@ html[data-away] .yl-working {
   background: var(--th-action-hover, var(--yl-ink-hover));
 }
 
+/* Not to be pressed yet: as quiet as any button that can’t be, not the brightest thing there. */
+.yl-set .yl-set__btn[data-ink]:disabled {
+  background: var(--yl-menu-hover);
+  color: var(--nd-text-3);
+  opacity: 1;
+}
+
 .yl-set__detail {
   display: flex;
   flex-direction: column;
@@ -5100,30 +5115,37 @@ html[data-away] .yl-working {
 
 /* Where a row's choices do not fit beside its label (Colour's seven are about 405 px), they go on a
    line of their own under it and wrap there, at their own size: nothing leaves the card or covers the
-   label. The sliding pill only moves sideways, so on these rows the chosen tab is drawn itself. */
+   label. The sliding pill only moves sideways, so on these rows the chosen tab is drawn itself. Four
+   choices fit longer, and need it only in the narrowest places (Settings beside the right panel). */
 @container (width < 520px) {
   .yl-set__option > .yl-seg[data-many] {
+    --yl-seg-wraps: 1;
+
     flex: 1 0 100%;
     flex-wrap: wrap;
   }
+}
 
-  .yl-set__option > .yl-seg[data-many] > .yl-seg__pill {
+@container (width < 380px) {
+  .yl-set__option > .yl-seg[data-four] {
+    --yl-seg-wraps: 1;
+
+    /* As wide as its choices, as three are; past the card's edge it wraps. */
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+  }
+}
+
+@container style(--yl-seg-wraps: 1) {
+  .yl-set__option > .yl-seg > .yl-seg__pill {
     display: none;
   }
 
-  .yl-set__option > .yl-seg[data-many] > .yl-seg__tab[aria-checked='true'] {
+  .yl-set__option > .yl-seg > .yl-seg__tab[aria-checked='true'] {
     background: var(--yl-paper);
     box-shadow:
       0 0 0 0.5px rgb(var(--yl-fg) / 8%),
       0 1px 2px rgb(0 0 0 / 8%);
-  }
-
-  :root[data-theme='dark']
-    .yl-set__option
-    > .yl-seg[data-many]
-    > .yl-seg__tab[aria-checked='true'] {
-    background: rgb(var(--yl-fg) / 12%);
-    box-shadow: none;
   }
 }
 
@@ -6341,6 +6363,11 @@ html[data-away] .yl-working {
   margin: 0;
 }
 
+/* Quiet, also a mark that is ink elsewhere (Waiting's). */
+.yl-prs__empty > svg {
+  color: inherit;
+}
+
 .yl-prs__pane {
   position: absolute;
   inset: 0;
@@ -7150,17 +7177,27 @@ html[data-away] .yl-working {
   }
 }
 
+/* The search of the other pages (Pull requests), its picture and its words on the rows' columns. */
+.yl-set__find > svg {
+  position: absolute;
+  top: 9px;
+  left: 18px;
+  color: var(--nd-text-3);
+  pointer-events: none;
+}
+
 .yl-set__search {
+  display: block;
   width: 100%;
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
+  height: 34px;
+  padding: 0 12px 0 43px;
+  border: 1px solid transparent;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   /* The soft field of the other searches (Pull requests, the model picker). */
   background: var(--yl-menu-hover);
   color: var(--nd-text);
-  font: 400 13px / 16px var(--font-ui);
+  font: 400 14px / 18px var(--font-ui);
   user-select: text;
 }
 
@@ -7210,6 +7247,7 @@ html[data-away] .yl-working {
 
 .yl-set__found .yl-set__hint {
   margin: 6px 0;
+  padding: 0 10px;
 }
 
 .yl-set__group {
@@ -7239,7 +7277,8 @@ html[data-away] .yl-working {
 }
 
 .yl-set__content > :first-child,
-.yl-set__content > div:first-child > .yl-set__heading:first-child {
+.yl-set__content > div:first-child > .yl-set__heading:first-child,
+.yl-set__content > div:first-child > div:first-child > .yl-set__heading:first-child {
   margin-top: 0;
 }
 
@@ -7480,7 +7519,7 @@ html[data-away] .yl-working {
   align-items: center;
   gap: 12px;
   min-height: 32px;
-  padding: 0 8px 0 14px;
+  padding: 0 12px 0 14px;
   font: 400 14px / 18px var(--font-ui);
 }
 
@@ -8380,7 +8419,8 @@ textarea.yl-np__input {
   align-items: center;
   gap: 6px;
   height: 32px;
-  margin: 0 2px 14px 10px;
+  /* Over cards alone, the title starts where their headings and words do. */
+  margin: 0 2px 14px 18px;
 }
 
 .yl-prof__title {
@@ -8641,6 +8681,12 @@ textarea.yl-np__input {
   color: var(--nd-text-3);
   font: 400 11px / 1 var(--font-ui);
   text-align: right;
+}
+
+/* A name is taller than a small day: without a height of its own it leaves the rows to the grid. */
+.yl-heat__days > span {
+  height: 0;
+  line-height: 0;
 }
 
 .yl-heat__scroll {

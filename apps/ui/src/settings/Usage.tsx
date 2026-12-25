@@ -152,9 +152,7 @@ export function Usage() {
             <b>{formatValue(history.value)}</b> at API prices
           </span>
           <span>
-            <b>{formatInteger(history.sessions)}</b>{' '}
-            {history.sessions === 1 ? 'session' : 'sessions'} on {formatInteger(history.activeDays)}{' '}
-            of {plural(history.days, 'day', 'days')}
+            <b>{formatInteger(history.sessions)}</b> {history.sessions === 1 ? 'chat' : 'chats'}
           </span>
         </p>
       )}
@@ -201,7 +199,7 @@ export function Usage() {
                 Counting your usage{progressOf(indexing)}…
               </p>
             ) : (
-              <p className="yl-set__loading">No sessions {periodOf(history.period).within}.</p>
+              <p className="yl-set__loading">No chats {periodOf(history.period).within}.</p>
             )}
           </div>
         </div>
@@ -255,7 +253,7 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
           <span className="yl-set__icon">{logo && <ProviderLogo src={logo} />}</span>
           <span className="yl-set__agent-name">{agent.name}</span>
           <span className="yl-set__version">
-            {plural(agent.sessions, 'session', 'sessions')} · {formatTokens(agent.tokens)} tokens ·{' '}
+            {plural(agent.sessions, 'chat', 'chats')} · {formatTokens(agent.tokens)} tokens ·{' '}
             {formatValue(agent.value)}
           </span>
         </div>
@@ -361,7 +359,7 @@ function Notes({
     <div className="f-usage-notes">
       {history.tokens > 0 && (
         <p className="yl-set__hint">
-          Reusing what an agent had already read saved {formatValue(history.cacheSavings)}.
+          Without caching it would have been {formatValue(history.cacheSavings)} more.
         </p>
       )}
       {meaning.length > 0 && <p className="yl-set__hint">{meaning.join(' ')}</p>}

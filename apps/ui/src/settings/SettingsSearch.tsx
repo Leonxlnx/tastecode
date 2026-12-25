@@ -14,6 +14,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { glideHeight } from '../glide'
 import { useLinger } from '../linger'
 import type { SettingsSection } from '../Settings'
+import { SearchIcon } from '../icons'
 
 export type SearchEntry = {
   label: string
@@ -148,7 +149,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Check for updates', words: 'update version upgrade' },
     { label: 'Keep an error log', words: 'diagnostics logs crash debug' },
     { label: 'Open its folder', words: 'diagnostics error logs crash' },
-    { label: 'Open-source licences', words: 'licenses third party' },
+    { label: 'Open-source licenses', words: 'licences third party' },
     { label: 'Source', words: 'code github' },
   ],
 }
@@ -317,6 +318,7 @@ export function SettingsSearch({
         if (!box.current?.contains(e.relatedTarget as Node | null)) setOpen(false)
       }}
     >
+      <SearchIcon />
       <input
         className="yl-set__search"
         type="text"

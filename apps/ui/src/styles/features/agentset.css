@@ -6,7 +6,6 @@
 /* A heading's second tool sits with the first at the end (the heading spreads its children). */
 .f-agentset-tool {
   margin-left: auto;
-  margin-right: 6px;
 }
 
 /* A button at work: the spinner stands before the words. In a plain button it is an inline box

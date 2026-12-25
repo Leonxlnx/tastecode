@@ -999,11 +999,12 @@ function GitHub() {
           {canSignIn && (
             <GitHubSignIn
               look="row"
+              more={!signedOutAll && status.accounts.length > 0}
               label={
                 signedOutAll
                   ? 'Sign in again'
                   : status.accounts.length
-                    ? 'Add another account'
+                    ? 'Add account'
                     : 'Sign in with GitHub'
               }
               onDone={() => void read()}
@@ -1062,7 +1063,7 @@ function shortcutGroups(chosen: Choices): { name: string; rows: ShortcutRow[] }[
       rows: fixed([
         ['Send', '↵'],
         ['Send now, into the running turn', STEER_KEYS],
-        ['New line', '⇧↵'],
+        ['New line', MAC ? '⇧↵' : 'Shift ↵'],
         ['Your last message again, in an empty box', '↑'],
         ['Commands', '/'],
         ['Find in the chat', mod('F')],
