@@ -193,6 +193,100 @@ describe('each message goes to the agent it was written for', () => {
     expect(h.latestInfo().setup?.agent).toBe('grok')
   })
 
+  it.each([
+    { was: 'full' as const, now: 'ask' as const, refused: false, with: 'ask' },
+    { was: 'ask' as const, now: 'full' as const, refused: false, with: 'full' },
+    { was: 'ask' as const, now: 'full' as const, refused: true, with: 'ask' },
+  ])('with the access picked last: $was, then $now (refused: $refused)', async (c) => {
+    const h = await openChat({
+      'thread.history': () => ({ ...runningHistory(), approval: c.was }),
+      'thread.settings': () => ({ model: 'gpt-5.5', effort: 'high', approval: c.was }),
+      'thread.setApproval': () => (c.refused ? Promise.reject(new Error('not now')) : {}),
+    })
+    h.send('one', { setup: { ...CLAUDE, mode: c.was } })
+    h.send('two', { setup: { ...GROK, mode: c.was } })
+    h.send('three', { setup: { ...CODEX, mode: c.was } })
+    await wait()
+    h.setSetup({ mode: c.now })
+    await wait()
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'one', 'grok', 'two', 'codex', 'three'])
+    expect(
+      h.asked('thread.changeProvider').map((asked) => (asked as { approval: string }).approval),
+    ).toEqual([c.with, c.with, c.with])
+  })
+
+  it('and the agent the chat is on, picked again while one waits, stays picked', async () => {
+    const h = await openChat({ ...running, 'thread.setApproval': () => ({}) })
+    h.send('one', { setup: CLAUDE })
+    await wait()
+    h.setSetup(CODEX)
+    h.setSetup({ mode: 'full' })
+    await wait()
+    expect(h.latestInfo().setup).toMatchObject({ agent: 'codex', model: 'gpt-5.5', mode: 'full' })
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'one'])
+    expect(h.latestInfo().setup).toMatchObject({ agent: 'codex', model: 'gpt-5.5' })
+    h.send('two', { setup: CODEX })
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'one', 'codex', 'two'])
+  })
+
+  it('and another model picked for the next one is not lost as the chat moves', async () => {
+    const h = await openChat(running)
+    h.send('one', { setup: CLAUDE })
+    await wait()
+    h.setSetup({ model: 'sonnet' })
+    await wait()
+    expect(h.asked('thread.setSettings')).toEqual([])
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    expect(h.asked('thread.changeProvider')).toMatchObject([{ model: 'opus' }])
+    expect(h.asked('thread.setSettings')).toMatchObject([{ model: 'sonnet' }])
+    expect(h.latestInfo().setup).toMatchObject({ agent: 'claude-code', model: 'sonnet' })
+  })
+
+  it('and one taken back leaves the agent picked for the next one', async () => {
+    const h = await openChat({ ...running, 'thread.setApproval': () => ({}) })
+    h.send('one', { setup: CLAUDE })
+    await wait()
+    const { id: item } = outboxOf(h.kept)[0] as { id: string }
+    h.setSetup(GROK)
+    h.service.handle({ type: 'chat.unqueue', id: 'u1', chat: 'th-1', item })
+    await wait()
+    h.setSetup({ mode: 'full' })
+    await wait()
+    expect(h.latestInfo().setup).toMatchObject({ agent: 'grok', mode: 'full' })
+  })
+
+  it('and one that never leaves gives the chat the model picked meanwhile', async () => {
+    const h = await openChat(running)
+    h.send('one', { setup: CLAUDE })
+    await wait()
+    const { id: item } = outboxOf(h.kept)[0] as { id: string }
+    h.setSetup({ ...CODEX, effort: 'low' })
+    h.service.handle({ type: 'chat.unqueue', id: 'u1', chat: 'th-1', item })
+    await wait()
+    expect(h.asked('thread.setSettings')).toMatchObject([{ model: 'gpt-5.5', effort: 'low' }])
+    expect(h.latestInfo().setup).toMatchObject({ agent: 'codex', effort: 'low' })
+  })
+
+  it('also when it was written while the chat was still being made', async () => {
+    const made = deferred()
+    const h = await openChat({ 'thread.start': () => made.promise })
+    h.send('one', { chat: 'ui-new', setup: CODEX, cwd: '/w/app' })
+    await wait()
+    h.setSetup(CLAUDE, 'ui-new')
+    h.send('two', { chat: 'ui-new', setup: CLAUDE })
+    h.setSetup(CODEX, 'ui-new')
+    made.resolve({ threadId: 'th-new' })
+    await wait()
+    await wait()
+    expect(went(h)).toEqual(['one', 'claude-code', 'two'])
+  })
+
   it('and one sent before another agent was picked does not go to that one', async () => {
     const first = deferred()
     const answers = [first.promise]

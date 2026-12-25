@@ -534,6 +534,8 @@ export function createPendingQueue<M = unknown>() {
     },
 
     allIds: (chat: string) => ids(listOf(chat)),
+    /** What waits here still, in order; also the one whose turn it is. */
+    waiting: (chat: string) => listOf(chat).filter(unsent),
     hasMove: (chat: string) => listOf(chat).some((one) => unsent(one) && Boolean(one.move)),
   }
 }

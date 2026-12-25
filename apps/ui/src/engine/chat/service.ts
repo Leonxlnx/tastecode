@@ -57,6 +57,7 @@ import {
   isTurnBusyMoveError,
   resolvePendingMoveMode,
   runnableModeFor,
+  afterRefusal,
   sourceHasModel,
   sourceSupportsMode,
   type AccountMove,
@@ -346,6 +347,8 @@ type PendingSendData = {
   pendingMove?: PendingMove | undefined
   /** The message named its agent (`setup` has the chat's, where it did not). */
   named: boolean
+  /** Written before the server had the chat. */
+  early: boolean
 }
 
 /** How long a message left over for a chat that isn't listed is kept in case the chat comes back. */
@@ -2020,10 +2023,12 @@ export function createChatService(deps: {
     // A message sent while an earlier one moves the chat goes after it, to where it moved.
     while (chat.moving) await chat.moving.catch(() => undefined)
     if (pendingItem?.cancelled || pendingItem?.yielded) return
-    const pendingMove = chat.move?.agent !== chat.source ? chat.move : undefined
+    const before = chat.move
+    const pendingMove = before?.agent !== chat.source ? before : undefined
     const account = pendingMove ? pendingMove.account : chat.account
     chat.account = undefined
     chat.move = undefined
+    if (before && !pendingMove) keepPick(chat, before)
     if (!pendingMove && !account) return
     const to = pendingMove?.agent ?? chat.source
     const ref = parseSourceId(to)
@@ -2101,7 +2106,7 @@ export function createChatService(deps: {
         if (abortIfNeeded()) return
         show(false)
         const mode = chat.targetMode ?? chat.confirmedMode
-        effectiveMode = activeMove ? (activeMove.mode ?? runnableModeFor(sourceOf(to), mode)) : mode
+        effectiveMode = activeMove ? runnableModeFor(sourceOf(to), activeMove.mode ?? mode) : mode
         chosen = choice(moveSetup, to)
         try {
           await request('thread.changeProvider', {
@@ -2149,7 +2154,8 @@ export function createChatService(deps: {
       if (pendingItem) pendingItem.moveSign = undefined
       chat.source = to
       chat.movedLocally = true
-      if (chat.move?.agent === to) chat.move = undefined
+      const next = chat.move?.agent === to ? chat.move : undefined
+      if (next) chat.move = undefined
       chat.movingMove = undefined
       chat.confirmedMode = effectiveMode
       chat.settings = {
@@ -2163,6 +2169,7 @@ export function createChatService(deps: {
         can: canOf(sourceOf(to), chat.elsewhere),
         ...(nextAccount ? { account: nextAccount } : {}),
       })
+      if (next) keepPick(chat, next)
       void projects.refresh()
     })()
     chat.moving = move
@@ -2204,6 +2211,8 @@ export function createChatService(deps: {
     const { id } = item
     const { parts, setup, number, steer, ahead, waitAccount, waitMode } = item.data
     let started: string | undefined = chat.thread
+    // Written before the server had the chat, which did not know yet that it moves.
+    const early = item.data.early && item.data.named && started !== undefined
     let owed = true
     // Whether the server was asked to take it: before that (its pictures, a move) a lost
     // connection leaves it certainly not sent.
@@ -2214,6 +2223,7 @@ export function createChatService(deps: {
     }
     const finishPending = () => {
       pending.finish(chat.ui, id)
+      stays(chat)
       waitList.refreshLocal(chat)
     }
     try {
@@ -2254,9 +2264,18 @@ export function createChatService(deps: {
         !isLegacySource(sendSetup.agent) || parseSourceId(sendSetup.agent)?.provider === chat.source
       if (says) {
         // Its own agent, also where another one was picked since: that is for the next message.
-        const own = item.data.pendingMove
+        const wanted = early ? sourceFor(sendSetup) : undefined
+        const moves = wanted !== undefined && wanted !== chat.source
+        const own =
+          item.data.pendingMove ??
+          (moves ? { ...moveTo(wanted, sendSetup), mode: undefined } : undefined)
         const target = own?.agent ?? (item.data.named ? sendSetup.agent : undefined)
-        const picked = chat.move
+        const shown = chat.mirror.info
+        const picked =
+          chat.move ??
+          (moves && shown.setup.agent === chat.source
+            ? { ...moveTo(chat.source, shown.setup), mode: undefined, account: shown.account }
+            : undefined)
         const aside = picked && target !== undefined && picked.agent !== target
         if (aside || (own && !picked))
           chat.move = own && own.agent !== chat.source ? { ...own } : undefined
@@ -2498,11 +2517,21 @@ export function createChatService(deps: {
       }
     } else if (message.setup?.agent && !isLegacySource(message.setup.agent)) {
       // The window sends its picker's agent with every message: another one moves the chat,
-      // its own agent calls an earlier pick off.
+      // its own agent calls an earlier pick off. Written for its own agent while an earlier
+      // message still moves it away, it moves the chat back.
       const { agent } = message.setup
       // Its tier is this message's: none, where it names none.
       const before = chat.move && { ...chat.move, tier: undefined }
-      chat.move = agent === chat.source ? undefined : moveTo(agent, message.setup, before)
+      const back = agent === chat.source
+      chat.move =
+        back && !leaves(chat)
+          ? undefined
+          : {
+              ...moveTo(agent, message.setup, before),
+              ...(back
+                ? { account: message.setup.account ?? chat.mirror.info.account }
+                : undefined),
+            }
     }
     // The tier the chat ran on last is not picked again: a message names its own, or none.
     const { tier: _lastTier, ...chatSetup } = chat.mirror.info.setup
@@ -2545,16 +2574,7 @@ export function createChatService(deps: {
       connection.state !== 'open'
     const at = Date.now()
     const agent = message.setup?.agent
-    // Written for the agent the chat is on while an earlier message still moves it away: the
-    // chat moves back for this one.
-    const movesBack =
-      target.thread && agent === target.source && (target.movingMove || pending.hasMove(target.ui))
-        ? {
-            ...moveTo(agent, effectiveSetup),
-            account: message.setup?.account ?? target.mirror.info.account,
-          }
-        : undefined
-    const pendingMove = target.thread && target.move ? { ...target.move } : movesBack
+    const pendingMove = target.thread && target.move ? { ...target.move } : undefined
     const submission = { id, chat: target.ui, ...(pendingMove ? { move: pendingMove.agent } : {}) }
     // Persist before async delivery so reloads keep the prompt and its start options.
     outbox.keep({ ...submission, thread: target.thread, parts, setup: effectiveSetup, at, start })
@@ -2581,6 +2601,7 @@ export function createChatService(deps: {
         waitMode,
         pendingMove,
         named: agent !== undefined,
+        early: !target.thread,
       },
     })
     if (waits) waitList.refreshLocal(target)
@@ -2776,6 +2797,34 @@ export function createChatService(deps: {
     }
   }
 
+  /** Whether an earlier message moves the chat away from its agent still: what is picked or written
+      for that agent meanwhile brings the chat back to it. */
+  const leaves = (chat: Open) =>
+    chat.movingMove !== undefined ||
+    pending.waiting(chat.ui).some(({ move }) => move !== undefined && move !== chat.source)
+
+  /** The model picked for the next message while the chat was moved, for the agent it is on now:
+      told to the server as any other pick. */
+  function keepPick(chat: Open, pick: PendingMove) {
+    if (!chat.thread) return
+    const { model, effort } = setupOf(chat, projects.session(chat.thread))
+    if ((pick.model && pick.model !== model) || (pick.effort && pick.effort !== effort))
+      applySetup(chat, {
+        model: pick.model || model,
+        ...(pick.effort ? { effort: pick.effort } : {}),
+      })
+  }
+
+  /** The chat stays with its agent after all, which was picked again meanwhile. */
+  function stays(chat: Open) {
+    const pick = chat.move
+    if (!chat.thread || !pick || pick.agent !== chat.source || leaves(chat)) return
+    chat.move = undefined
+    chat.mirror.patchInfo({ setup: setupOf(chat, projects.session(chat.thread)) })
+    schedule(chat)
+    keepPick(chat, pick)
+  }
+
   function applyChoice(target: ChatSetup | PendingMove, change: Partial<ChatSetup>) {
     if (change.model !== undefined) target.model = change.model
     if (change.effort !== undefined) target.effort = change.effort
@@ -2788,17 +2837,36 @@ export function createChatService(deps: {
     const entry = projects.session(threadId)
     const before = chat.mirror.info.setup
     const { agent, mode } = change
-    const hadMove = chat.move
     const hasAgent = typeof agent === 'string' && agent.length > 0 && !isLegacySource(agent)
+    // Another model of the agent a message moves the chat to right now: for the next message.
+    const chooses = [change.model, change.effort, change.tier].some((one) => one !== undefined)
+    if (!hasAgent && chooses && !chat.move && chat.movingMove) chat.move = { ...chat.movingMove }
+    const hadMove = chat.move
     const autoModeFromMove = hasAgent && (agent !== chat.source || hadMove !== undefined)
     const currentMode = chat.targetMode ?? chat.confirmedMode
     const editingMove = !hasAgent && mode && MODES[mode] ? (hadMove ?? chat.movingMove) : undefined
     const previousMode = editingMove?.mode
     const previousExplicit = editingMove?.explicitMode
 
-    if (hasAgent && agent !== chat.source) {
+    // Every message that waits to move the chat carries the access it was sent with: it runs with
+    // what is picked now, too.
+    // Also the message that moves the chat right now, to another agent than the pick.
+    const waitingMoves =
+      !hasAgent && mode && MODES[mode]
+        ? [
+            ...pending.waiting(chat.ui).flatMap(({ data }) => data.pendingMove ?? []),
+            ...(chat.movingMove && chat.movingMove !== editingMove ? [chat.movingMove] : []),
+          ]
+        : []
+    const waitingBefore = waitingMoves.map((move) => move.mode)
+    if (mode) for (const move of waitingMoves) move.mode = mode
+
+    if (hasAgent && (agent !== chat.source || leaves(chat))) {
       chat.move = {
         ...moveTo(agent, change, hadMove),
+        ...(agent === chat.source
+          ? { account: change.account ?? chat.mirror.info.account }
+          : undefined),
         ...resolvePendingMoveMode({
           changeMode: mode,
           confirmedMode: currentMode,
@@ -2813,8 +2881,6 @@ export function createChatService(deps: {
       if (editingMove) {
         editingMove.mode = mode
         editingMove.explicitMode = true
-        // Also for the message that moves the chat right now, to another agent than the pick.
-        if (chat.movingMove) chat.movingMove.mode = mode
       }
     }
 
@@ -2887,6 +2953,9 @@ export function createChatService(deps: {
               editingMove.mode = previousMode
               editingMove.explicitMode = previousExplicit
             }
+            waitingMoves.forEach((move, at) => {
+              if (move.mode === mode) move.mode = afterRefusal(mode, waitingBefore[at])
+            })
             back(error)
           })
           .finally(() => {
@@ -2927,7 +2996,10 @@ export function createChatService(deps: {
     if (cancelled.moveSign) chat.mirror.endMove(cancelled.moveSign)
     chat.mirror.removeItem(item)
     chat.onTheWay = Math.max(0, chat.onTheWay - 1)
-    if (cancelled.item.move && !pending.hasMove(ui)) chat.move = undefined
+    // The pick for the next message stays, where it is another than the one taken back.
+    if (chat.move && chat.move.agent === cancelled.item.move && !pending.hasMove(ui))
+      chat.move = undefined
+    stays(chat)
     if (chat.onTheWay === 0 && chat.thread) restsUnlessStarting(chat, chat.thread)
     flush(chat)
     waitList.refreshLocal(chat)
