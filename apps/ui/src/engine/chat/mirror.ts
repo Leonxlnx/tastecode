@@ -39,7 +39,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
-import { dropFiles, filesOf, mergeFiles, parseDiff } from './diff'
+import { dropFiles, filesOf, headerPaths, mergeFiles, parseDiff } from './diff'
 import { Doing, overdueFrom } from './doing'
 import { leadOf } from './lead'
 import { withPaths } from './images'
@@ -848,8 +848,9 @@ export class ChatMirror {
       if (step?.type === 'file_change' && step.text) {
         const seen = new Set<string>()
         const paths: string[] = []
-        for (const file of parseDiff(step.text, false)) {
-          const path = shown(file.path, this.cwd)
+        const named = parseDiff(step.text, false).map((file) => file.path)
+        for (const one of [...headerPaths(step.text), ...named]) {
+          const path = shown(one, this.cwd)
           const key = path.replace(/\\/g, '/').toLowerCase()
           if (!path || seen.has(key)) continue
           seen.add(key)

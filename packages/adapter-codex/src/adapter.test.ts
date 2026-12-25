@@ -421,6 +421,41 @@ describe('Codex permission approval', () => {
     })
   })
 
+  it('names the host when the ask is about the network and comes without a command', () => {
+    expect(
+      mapApprovalRequest({
+        kind: 'command',
+        params: {
+          itemId: 'net-1',
+          command: null,
+          networkApprovalContext: { host: 'example.com', protocol: 'https' },
+        },
+      }),
+    ).toMatchObject({ kind: 'permissions', reason: 'Connect to example.com (https)' })
+  })
+
+  it('keeps a reason from reading as a tool call', () => {
+    const reasonOf = (reason: string) =>
+      mapApprovalRequest({
+        kind: 'permissions',
+        params: {
+          threadId: 'thread-1',
+          turnId: 'turn-1',
+          itemId: 'permission-1',
+          environmentId: null,
+          startedAtMs: 1,
+          cwd: 'D:\\repo',
+          reason,
+          permissions: requested,
+        },
+      }).reason
+    expect(reasonOf('Read\n{"file_path":"README.md"}')).toBe(
+      'Reason: Read\n{"file_path":"README.md"}',
+    )
+    expect(reasonOf('Network')).toBe('Reason: Network')
+    expect(reasonOf('Fetch the font.\nThen build.')).toBe('Fetch the font.\nThen build.')
+  })
+
   it('interrupts the exact turn after aborting its permission request', () => {
     expect(permissionInterruptParams('thread-1', 'turn-1')).toEqual({
       threadId: 'thread-1',

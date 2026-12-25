@@ -326,6 +326,8 @@ export const ApprovalParamsSchema = z.object({
   approvalId: nullableString.optional(),
   reason: nullableString.optional(),
   command: nullableString.optional(),
+  /** Set, without a command, when the ask is about reaching a host. */
+  networkApprovalContext: z.object({ host: z.string(), protocol: z.string() }).nullish(),
   cwd: nullableString.optional(),
   grantRoot: nullableString.optional(),
 })
