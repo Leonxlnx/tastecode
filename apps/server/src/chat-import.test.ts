@@ -1189,6 +1189,20 @@ describe('importing chosen chats', () => {
     expect(store.thread('external:codex:left-out')).toBeDefined()
   })
 
+  it('brings chosen chats in in the order they were sent', async () => {
+    const site = folder('site')
+    const { service: scanner, run } = await service({
+      sessions: [
+        { ...session('older', site), updatedAt: 3000 },
+        { ...session('newer', site), updatedAt: 4000 },
+      ],
+    })
+    await scanner.scan()
+    await run(['codex:older', 'codex:newer'])
+    const added = ['older', 'newer'].map((id) => store.history(`external:codex:${id}`)[0]!.seq)
+    expect(added[0]).toBeLessThan(added[1]!)
+  })
+
   it('names the most recently used chat it imported, for the way there', async () => {
     const site = folder('site')
     const { service: scanner, run } = await service({

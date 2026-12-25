@@ -312,7 +312,10 @@ export class ChatImportService {
     const workspace = this.#workspaces.get(source)
     if (!workspace || (!workspace.projects.size && !workspace.chats.length))
       throw new Error('This workspace is no longer listed. Scan again.')
-    return this.#start(workspace.chats, source, workspace.projects)
+    // Newest first, so the chats in use are there while the rest still come in. Chosen chats
+    // keep the order they were sent in: the window tells its rows apart by it.
+    const chats = [...workspace.chats].sort((a, b) => b.chat.updatedAt - a.chat.updatedAt)
+    return this.#start(chats, source, workspace.projects)
   }
 
   #start(chosen: Listed[], source?: string, projects?: Map<string, SavedProject>): ChatImportJob {
@@ -327,12 +330,7 @@ export class ChatImportService {
     }
     this.#job = job
     this.#stopping = false
-    // Newest first, so the chats in use are there while the rest still come in.
-    void this.#run(
-      [...chosen].sort((a, b) => b.chat.updatedAt - a.chat.updatedAt),
-      job,
-      projects,
-    )
+    void this.#run(chosen, job, projects)
     return { ...job }
   }
 
