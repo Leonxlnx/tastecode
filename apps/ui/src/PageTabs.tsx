@@ -1,6 +1,7 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react'
 import { useChats } from './chat/store'
 import { holdsDraft } from './features/drafts/kept'
+import { useKeys } from './features/shortcuts/keys'
 import { PlusIcon } from './icons'
 import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
 import { CloseIcon } from './pages/NavIcons'
@@ -286,6 +287,7 @@ export function PageTabs({
   onMove: (id: string, to: number) => void
 }) {
   const chats = useChats()
+  const keys = useKeys()
   const ids = pages.tabs.map((tab) => tab.id)
   const { list, mark, drawn, folded } = useTabStrip(ids, pages.on, corner)
   const drag = useTabDrag(list, mark, corner, ids, onMove)
@@ -434,7 +436,7 @@ export function PageTabs({
       />
       <button className="nd-top__icon yl-ptabs__add" aria-label="New tab" onClick={onNew}>
         <PlusIcon />
-        <Tip label="New tab" keys={NEW_TAB_KEYS} />
+        <Tip label="New tab" keys={keys('newTab', NEW_TAB_KEYS)} />
       </button>
     </nav>
   )

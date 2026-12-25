@@ -259,6 +259,17 @@ describe('Settings › Schedules', () => {
     expect(el.querySelector('form')).toBeNull()
   })
 
+  it('closes the form of a schedule that is removed meanwhile', async () => {
+    await draw()
+    await act(async () => button('Nightly').click())
+    await act(async () => button('Edit').click())
+    expect(el.querySelector('form')).not.toBeNull()
+    fake.schedules = state([])
+    await draw()
+    expect(el.querySelector('form')).toBeNull()
+    expect(closeInnermost()).toBe(false)
+  })
+
   it('shows one project’s schedules alone when its menu opened Schedules', async () => {
     fake.schedules = state([schedule(), schedule({ id: 's2', name: 'API checks', cwd: '/w/api' })])
     fake.only = '/w/api'

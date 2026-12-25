@@ -20,6 +20,15 @@ const STEP = 20
  */
 export const GREW = 'yl-grew'
 
+/**
+ * A block that got shorter was measured at its new height and now walks there from the old one
+ * (a question's card once it's answered). Measured, the column was shorter for a moment and the
+ * browser pulled the view up by as much; the column is as tall as before again, so neither the
+ * observer nor the end shows it, and the scroll event read as the reader leaving the end. The
+ * follower puts the view back in the same frame.
+ */
+export const MEASURED = 'yl-measured'
+
 /** Far behind the end (a chunk of text laid out at once), the follower has blocks wait with
     their walk (glide.tsx) and takes their share of the frame itself: FAR_STEP instead of
     STEP, from the frame after it asked, when no block walks any more. */
@@ -170,6 +179,9 @@ export function followEnd(
   const onGrew = (event: Event) => {
     grew += (event as CustomEvent<number>).detail
   }
+  const onMeasured = () => {
+    if (stuck && box.scrollTop < at) place(Math.min(end(), at))
+  }
   // After layout and before the frame is drawn: what moved the end without new text (a block
   // above it walking to its new height, the box getting shorter because the dock grew) is
   // followed in this same frame, so the newest line is never drawn under the chat box; new text
@@ -218,6 +230,7 @@ export function followEnd(
   watch.observe(inner)
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)
+  inner.addEventListener(MEASURED, onMeasured)
   box.addEventListener('scroll', onScroll, { passive: true })
   place(end())
   return {
@@ -241,6 +254,7 @@ export function followEnd(
       walks.held = false
       watch.disconnect()
       inner.removeEventListener(GREW, onGrew)
+      inner.removeEventListener(MEASURED, onMeasured)
       box.removeEventListener('scroll', onScroll)
       cancelAnimationFrame(frame)
       cancelAnimationFrame(settling)

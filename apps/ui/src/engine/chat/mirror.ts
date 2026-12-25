@@ -39,7 +39,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
-import { dropFiles, filesOf, mergeFiles, parseDiff } from './diff'
+import { dropFiles, filesOf, headerPaths, mergeFiles, parseDiff } from './diff'
 import { Doing, overdueFrom } from './doing'
 import { leadOf } from './lead'
 import { withPaths } from './images'
@@ -290,6 +290,8 @@ export class ChatMirror {
   /** The row of a turn that ended on a stop just now: the server's restart notice, if it
       comes next, marks it cut off. */
   private endedOnStop: string | undefined
+  /** The turn a read log ended on the chat's error, until its own end says when that was. */
+  private untimed: { rowId: string; from: number } | undefined
   /** Whether the newest turn heard of only planned; none heard yet: undefined. */
   private lastTurnPlan: boolean | undefined
   /** The window turned plan mode on or off since the last turn it saw start: a later read of
@@ -848,8 +850,9 @@ export class ChatMirror {
       if (step?.type === 'file_change' && step.text) {
         const seen = new Set<string>()
         const paths: string[] = []
-        for (const file of parseDiff(step.text, false)) {
-          const path = shown(file.path, this.cwd)
+        const named = parseDiff(step.text, false).map((file) => file.path)
+        for (const one of [...headerPaths(step.text), ...named]) {
+          const path = shown(one, this.cwd)
           const key = path.replace(/\\/g, '/').toLowerCase()
           if (!path || seen.has(key)) continue
           seen.add(key)
@@ -912,6 +915,7 @@ export class ChatMirror {
     // Said already (a chat's error ended it): the end itself adds nothing.
     if (this.at.has(rowId)) {
       if (this.turn?.id === id) this.turn = undefined
+      this.lengthOf(rowId, completedAt)
       return
     }
     const turn = this.turnFor(id)
@@ -967,6 +971,8 @@ export class ChatMirror {
       }),
     )
     this.turn = undefined
+    this.untimed =
+      this.quiet && completedAt === undefined && from !== undefined ? { rowId, from } : undefined
     this.tell({
       ...this.atRest(),
       since: 0,
@@ -974,6 +980,19 @@ export class ChatMirror {
       worked: this.info.worked + ms,
       files: mergeFiles(this.info.files, files),
     })
+  }
+
+  /** Read back from its log, a turn that ended on the chat's error learns how long it ran only
+      from the end that follows: live, the clock said it. */
+  private lengthOf(rowId: string, completedAt: number | undefined): void {
+    const ended = this.untimed
+    if (ended?.rowId !== rowId || completedAt === undefined) return
+    this.untimed = undefined
+    const row = this.rowAt(rowId)
+    if (row?.kind !== 'turn') return
+    const ms = Math.max(0, completedAt - ended.from)
+    this.put({ ...row, ms })
+    this.tell({ worked: this.info.worked + ms - row.ms })
   }
 
   /**
@@ -1654,30 +1673,8 @@ export class ChatMirror {
     if (row?.kind !== 'tool' || !row.more) return
     const itemId = this.steps.get(id) ?? id
     const dev = this.devs.get(itemId)
-    const baseRow = dev?.row ?? id
-    const rebuilt = toolRows(baseRow, item, this.cwd)
-    if (rebuilt.length > 1) {
-      for (const next of rebuilt) {
-        const existing = this.rowAt(next.id)
-        if (existing?.kind !== 'tool') continue
-        const {
-          more: _more,
-          output: _output,
-          cut: _cut,
-          hunks: _hunks,
-          full: _full,
-          ...rest
-        } = existing
-        this.put({
-          ...rest,
-          ...(next.full === undefined ? {} : { full: next.full }),
-          ...(next.output === undefined ? {} : { output: next.output }),
-          ...(next.cut === undefined ? {} : { cut: next.cut }),
-          ...(next.hunks === undefined ? {} : { hunks: next.hunks }),
-        })
-      }
-      return
-    }
+    const rebuilt = toolRows(dev?.row ?? itemId, item, this.cwd)
+    if (rebuilt.length > 1) return this.wholePatch(itemId, rebuilt)
     const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = row
     const { output, cut, hunks, full } = rebuilt[0] ?? toolRow(id, item, this.cwd)
     this.put({
@@ -1687,6 +1684,43 @@ export class ChatMirror {
       ...(cut === undefined ? {} : { cut }),
       ...(hunks === undefined ? {} : { hunks }),
     })
+  }
+
+  /** The same for a patch of several files. The log may have named only some of them, so each row
+      is found by its file, not by its place, and the files without a row get theirs. */
+  private wholePatch(itemId: string, rebuilt: ToolRow[]): void {
+    const own = this.items.filter(
+      (one): one is ToolRow => one.kind === 'tool' && (this.steps.get(one.id) ?? one.id) === itemId,
+    )
+    const ids: string[] = []
+    for (const next of rebuilt) {
+      const was = own.find((one) => one.file?.path === next.file?.path)
+      if (was) {
+        const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = was
+        const { file, output, cut, hunks, full } = next
+        this.put({
+          ...rest,
+          ...(file === undefined ? {} : { file }),
+          ...(full === undefined ? {} : { full }),
+          ...(output === undefined ? {} : { output }),
+          ...(cut === undefined ? {} : { cut }),
+          ...(hunks === undefined ? {} : { hunks }),
+        })
+        ids.push(was.id)
+        continue
+      }
+      const id = this.at.has(next.id) ? `${next.id}:${next.file?.path ?? ''}` : next.id
+      this.put({ ...next, id, state: own[0]?.state ?? next.state })
+      this.steps.set(id, itemId)
+      const before = this.at.get(ids.at(-1) ?? '')
+      const place = before === undefined ? this.at.get(own[0]?.id ?? id)! : before + 1
+      this.items.splice(place, 0, ...this.items.splice(this.at.get(id)!, 1))
+      this.reindex()
+      this.resetOwed = true
+      ids.push(id)
+    }
+    const dev = this.devs.get(itemId)
+    if (dev) dev.rows = ids
   }
 
   /** A line of the engine's own in the chat (a message that couldn't be sent, say). */
