@@ -40,3 +40,16 @@ it('says when the last place that shows a chat is gone, and when one is back', a
     { chat: 'a', shown: true },
   ])
 })
+
+it('takes a view that holds what it drew for one that shows nothing', async () => {
+  const store = await import('./store')
+  const view = renderHook(({ on }) => store.useChat('a', undefined, on), {
+    initialProps: { on: true },
+  })
+  view.rerender({ on: false })
+  view.rerender({ on: true })
+  expect(told()).toEqual([
+    { chat: 'a', shown: false },
+    { chat: 'a', shown: true },
+  ])
+})

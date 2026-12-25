@@ -9074,6 +9074,65 @@ describe('sidebar inbox lifecycle', () => {
     await orchestrator.disposeAll()
   })
 
+  it('snoozes a chat the server already settled for inactivity, not one you archived', async () => {
+    const { orchestrator, store } = harness()
+    store.addProject('/repo')
+    store.addThread({ id: 'old', provider: 'codex', projectPath: '/repo', title: 'Old' })
+    store.settleThread('old', 'inactivity', 5)
+
+    expect(orchestrator.snoozeThread('old', Date.now() + 60_000).state).toBe('snoozed')
+    orchestrator.unsnoozeThread('old')
+    orchestrator.settleThread('old')
+    expect(() => orchestrator.snoozeThread('old', Date.now() + 60_000)).toThrow(/expected active/)
+    await orchestrator.disposeAll()
+  })
+
+  it.each(['archive', 'snooze'] as const)(
+    'taking back an %s leaves the chat where it was',
+    async (shelf) => {
+      const { orchestrator, store, lifecycles } = harness()
+      store.addProject('/repo')
+      store.addThread({ id: 'c', provider: 'codex', projectPath: '/repo', title: 'C' })
+      const used = Date.now() - 60 * 60_000
+      store.touchThread('c', true, used)
+      const put = () =>
+        shelf === 'archive'
+          ? orchestrator.settleThread('c')
+          : orchestrator.snoozeThread('c', Date.now() + 60_000)
+      const back = (undo?: boolean) =>
+        shelf === 'archive'
+          ? orchestrator.unsettleThread('c', undo)
+          : orchestrator.unsnoozeThread('c', undo)
+
+      put()
+      back(true)
+      expect(store.thread('c')).toMatchObject({ lastActiveAt: used, unread: true })
+      expect(lifecycles.at(-1)).toMatchObject({ lifecycle: { state: 'active' } })
+      put()
+      back()
+      expect(store.thread('c')!.lastActiveAt).toBeGreaterThan(used)
+      await orchestrator.disposeAll()
+    },
+  )
+
+  it('brings a snoozed chat back at once for a message, and when its agent asks', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const chat = await orchestrator.startThread('codex', '/repo')
+    orchestrator.snoozeThread(chat.id, Date.now() + 60_000)
+    sessions[0]!.turnIds.push('turn-1')
+    await orchestrator.submitTurn(chat.id, 'go on')
+    expect(store.thread(chat.id)?.lifecycle.state).toBe('active')
+
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    orchestrator.snoozeThread(chat.id, Date.now() + 60_000)
+    sessions[0]!.emit({
+      type: 'approval.requested',
+      request: { id: 'approval-1', kind: 'command', command: 'pnpm test', createdAt: 1 },
+    })
+    expect(store.thread(chat.id)?.lifecycle.state).toBe('active')
+    await orchestrator.disposeAll()
+  })
+
   it('supports every manual transition and rejects hidden active work', async () => {
     const { orchestrator, sessions, store } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
@@ -9117,7 +9176,8 @@ describe('sidebar inbox lifecycle', () => {
     orchestrator.setThreadKeepActive(kept.id, true)
     orchestrator.refreshLifecycle(now + 4 * 24 * 60 * 60 * 1_000)
 
-    expect(store.thread(wakes.id)?.lifecycle).toMatchObject({ state: 'active' })
+    // Back at its time, marked as new.
+    expect(store.thread(wakes.id)).toMatchObject({ lifecycle: { state: 'active' }, unread: true })
     expect(store.thread(settles.id)?.lifecycle).toMatchObject({
       state: 'settled',
       reason: 'inactivity',
@@ -10441,6 +10501,24 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       )
     } finally {
       vi.unstubAllEnvs()
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it("starts an agent in a private checkout that has the project's local settings", async () => {
+    writeFileSync(path.join(repo, '.gitignore'), '.env\n')
+    execFileSync('git', ['add', '.'], { cwd: repo, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'ignore'], { cwd: repo, windowsHide: true })
+    writeFileSync(path.join(repo, '.env'), 'KEY=1\n')
+    const { orchestrator, store } = harness(trees)
+    try {
+      const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+      const checkout = store.thread(thread.id)!.worktreePath!
+      expect(readFileSync(path.join(checkout, '.env'), 'utf8')).toBe('KEY=1\n')
+      // A copy is nothing to lose: the checkout goes without a question.
+      await orchestrator.discardWorktree(thread.id)
+      expect(existsSync(checkout)).toBe(false)
+    } finally {
       await orchestrator.disposeAll()
     }
   })

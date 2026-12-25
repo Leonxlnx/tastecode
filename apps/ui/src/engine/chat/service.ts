@@ -51,6 +51,7 @@ import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import {
+  holdsBack,
   foldSetupChanges,
   isQueuedMoveError,
   isTurnBusyMoveError,
@@ -59,6 +60,7 @@ import {
   sourceHasModel,
   sourceSupportsMode,
   type AccountMove,
+  type ModeChange,
   type PendingMove,
 } from './access'
 import { createChecks } from './checks'
@@ -83,7 +85,7 @@ import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
 import { createReview } from './review'
-import type { PlacesService } from './places'
+import { snoozedUntil, type PlacesService } from './places'
 import { commandHoldsUntil } from '../shell/background'
 import {
   answered,
@@ -124,6 +126,9 @@ import {
 
 /** What happens in a chat goes to the window together, this often (the host's `FLUSH_MS`). */
 export const FLUSH_MS = 24
+/** Streamed text of a chat nothing on screen shows goes to the window this often: each time the
+    window takes some in, it copies the chat's rows and asks all it shows whether they changed. */
+export const AWAY_MS = 1_000
 /** How long the line of a move stays when the server's own line doesn't come to replace it. */
 const MOVE_SIGN_MS = 10_000
 /** How many of a chat's newest turns come when it's opened, and how many more per ask. */
@@ -139,6 +144,7 @@ export const NOT_PINNED = 'Couldn’t pin that chat.'
 export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
 export const NOT_ARCHIVED = 'Couldn’t archive that chat.'
 export const NOT_UNARCHIVED = 'Couldn’t bring that chat back.'
+export const NOT_SNOOZED = 'Couldn’t snooze that chat.'
 export const DISK_FULL = 'Your disk is full. Chats can’t be saved until there is space again.'
 export const NOT_DELETED = 'Couldn’t delete that chat.'
 export const NOT_DELETED_WORK =
@@ -249,6 +255,8 @@ type Open = {
   /** Read before anyone opened it (`chat.open` with `ahead`), and nothing has shown it since. */
   ahead?: boolean
   timer: ReturnType<typeof setTimeout> | undefined
+  /** The same for text that streams while nothing shows the chat (`AWAY_MS`). */
+  awayTimer?: ReturnType<typeof setTimeout>
   /** When the server is asked next whether the turn that is to start still comes. */
   due?: ReturnType<typeof setTimeout>
   /** Where its earlier turns start, when not all of them are here. */
@@ -275,6 +283,8 @@ type Open = {
   /** Monotonic id and count for in-flight `thread.setApproval` requests. */
   approvalSeq: number
   approvalPending: number
+  /** The newest permission change in flight. */
+  modeChange: ModeChange | undefined
   /** Serialized permission changes, independent of `chain` so they are never blocked behind a move. */
   approvalChain: Promise<void>
   /** Another source picked for it: it moves there with the next message. */
@@ -330,8 +340,12 @@ type PendingSendData = {
   steer: boolean
   ahead: boolean
   waitAccount?: AccountMove | undefined
+  waitMode?: ModeChange | undefined
   pendingMove?: PendingMove | undefined
 }
+
+/** How long a message left over for a chat that isn't listed is kept in case the chat comes back. */
+export const HIDDEN_KEPT_MS = 90 * 24 * 60 * 60 * 1_000
 
 export function createChatService(deps: {
   connection: Connection
@@ -339,6 +353,9 @@ export function createChatService(deps: {
   roster: RosterStore
   emit: Emit
   kept: Kept
+  /** False in a window beside the main one (the popped-out side chat): both share the outbox,
+      so what it finds there may be the main window's message on its way, not a leftover. */
+  recovers?: boolean
   /** Which chats are put away (places.ts). */
   places?: Pick<PlacesService, 'archived' | 'subscribe'>
   /** A turn of an open chat failed: its source and account, for the agents to read the sign-in
@@ -366,7 +383,9 @@ export function createChatService(deps: {
   const outbox = keptOutbox(deps.kept)
   const pending = createPendingQueue<PendingSendData>()
   /** Leftover outbox entries from a previous window run, reconciled once the list is known. */
-  const restoring = new Map<string, OutboxEntry>(outbox.all().map((entry) => [entry.id, entry]))
+  const restoring = new Map<string, OutboxEntry>(
+    deps.recovers === false ? [] : outbox.all().map((entry) => [entry.id, entry]),
+  )
   /** Threads currently reconciling leftover outbox entries against server history and queue. */
   const reconciling = new Set<string>()
   const request = connection.request
@@ -512,6 +531,7 @@ export function createChatService(deps: {
         if (until !== undefined) ages = Math.min(ages ?? until, until)
         const ended = kind ? undefined : endings.of(session.id)
         const liveUpdated = activityAt.get(session.id)
+        const snoozed = snoozedUntil(session)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
@@ -519,6 +539,7 @@ export function createChatService(deps: {
             unread: local.unread(session.id),
             kind,
             archived: places.archived(session),
+            ...(snoozed === undefined ? {} : { snoozed }),
             ...(ended ? { ended } : {}),
             ...(waits ? { waiting: waits } : {}),
             ...(session.writingBeside ? { beside: session.writingBeside.map(local.uiId) } : {}),
@@ -794,6 +815,7 @@ export function createChatService(deps: {
       targetMode: undefined,
       approvalSeq: 0,
       approvalPending: 0,
+      modeChange: undefined,
       approvalChain: Promise.resolve(),
       move: undefined,
       movingMove: undefined,
@@ -825,9 +847,14 @@ export function createChatService(deps: {
 
   /* ---------- Telling the window ---------- */
 
-  function sendHistory(chat: Open) {
+  function unschedule(chat: Open) {
     clearTimeout(chat.timer)
-    chat.timer = undefined
+    clearTimeout(chat.awayTimer)
+    chat.timer = chat.awayTimer = undefined
+  }
+
+  function sendHistory(chat: Open) {
+    unschedule(chat)
     // What's queued is in the history itself.
     chat.mirror.drain()
     chat.sent = true
@@ -840,8 +867,7 @@ export function createChatService(deps: {
   }
 
   function flush(chat: Open) {
-    clearTimeout(chat.timer)
-    chat.timer = undefined
+    unschedule(chat)
     // Not shown yet: what's queued goes with the history when it does.
     if (!chat.sent || chat.loading) return
     const { events, reset } = chat.mirror.drain()
@@ -849,11 +875,16 @@ export function createChatService(deps: {
     else if (events.length > 0) emit({ type: 'chat.events', chat: chat.ui, events })
     // A long output and a think are told in steps (mirror.ts): the rest follows, also when
     // nothing more comes.
-    if (chat.mirror.pending) schedule(chat)
+    if (chat.mirror.pending) scheduleText(chat)
   }
 
   const schedule = (chat: Open) => {
     chat.timer ??= setTimeout(() => flush(chat), FLUSH_MS)
+  }
+  /** For streamed text: what else happens in a chat is told at once, shown or not. */
+  const scheduleText = (chat: Open) => {
+    if (chat.shown) schedule(chat)
+    else chat.awayTimer ??= setTimeout(() => flush(chat), AWAY_MS)
   }
 
   const note = (chat: Open, text: string) => {
@@ -923,7 +954,7 @@ export function createChatService(deps: {
       if (chat.loading) chat.buffer.push({ seq, event })
       else {
         chat.mirror.delta(event.itemId, event.turnId, event.textDelta, seq)
-        schedule(chat)
+        scheduleText(chat)
       }
       return
     }
@@ -1117,7 +1148,12 @@ export function createChatService(deps: {
       threadOf,
       hasSession: (threadId) => projects.session(threadId) !== undefined,
     })
-    for (const entry of plan.orphans) forgetRestored(entry)
+    for (const entry of plan.orphans) {
+      // A chat that isn't listed may only be hidden (its project was taken out of the sidebar):
+      // its message is looked at again when the chat is back.
+      const hidden = (entry.thread ?? threadOf(entry.chat)) !== undefined
+      if (!hidden || Date.now() - entry.at > HIDDEN_KEPT_MS) forgetRestored(entry)
+    }
     for (const { entries, start } of plan.unstarted)
       for (const entry of entries) restoreDraft(entry, undefined, start.summary.kind)
     if (connection.state !== 'open') return
@@ -1358,6 +1394,10 @@ export function createChatService(deps: {
     chat.stale = false
     chat.queueWhileRead = undefined
     chat.settingsWhileRead = undefined
+    const settingsRead = request('thread.settings', { threadId }).then(
+      heardSetting,
+      () => undefined,
+    )
     try {
       const [history, askedSettings, asked] = await Promise.all([
         request('thread.history', {
@@ -1365,7 +1405,7 @@ export function createChatService(deps: {
           ...unseen(chat),
           page: { turnLimit: NEWEST_TURNS },
         }),
-        request('thread.settings', { threadId }).then(heardSetting, () => undefined),
+        settingsRead,
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
       const queue = newestQueue(chat, asked)
@@ -1418,6 +1458,20 @@ export function createChatService(deps: {
       chat.unread = why(error)
       chat.mirror.note(NOT_READ, notRead(chat.unread))
       sendHistory(chat)
+      // Its access is not what an unread chat starts out showing: say what the server has.
+      void settingsRead.then((read) => {
+        if (chat.loading || chats.get(chat.ui) !== chat) return
+        if (read && !chat.settings.approval) {
+          chat.settings = read.settings
+          if (read.settings.approval) chat.confirmedMode = modeOf(read.settings.approval)
+          const setup = setupOf(chat, projects.session(threadId))
+          chat.mirror.patchInfo({ setup: foldSetupChanges(setup, chat.later, sourceOf) })
+          schedule(chat)
+        }
+        // What was picked while it was read is told to the server now, as after a read that
+        // went well: a turn that runs would go on with the access from before.
+        applyDeferredSetup(chat, true)
+      })
     }
   }
 
@@ -1484,6 +1538,7 @@ export function createChatService(deps: {
   function looked(chat: Open, shown: boolean): void {
     chat.shown = shown
     if (shown) chat.ahead = false
+    if (shown && chat.awayTimer) flush(chat)
     if (chat.stale) behind(chat)
   }
 
@@ -1639,7 +1694,7 @@ export function createChatService(deps: {
   }
 
   function forget(chat: Open) {
-    clearTimeout(chat.timer)
+    unschedule(chat)
     rested(chat, true)
     chats.delete(chat.ui)
     if (chat.thread) threads.delete(chat.thread)
@@ -2110,7 +2165,7 @@ export function createChatService(deps: {
 
   async function deliver(chat: Open, item: PendingItem<PendingSendData>) {
     const { id } = item
-    const { parts, setup, number, steer, ahead, waitAccount } = item.data
+    const { parts, setup, number, steer, ahead, waitAccount, waitMode } = item.data
     let started: string | undefined = chat.thread
     let owed = true
     // Whether the server was asked to take it: before that (its pictures, a move) a lost
@@ -2145,12 +2200,16 @@ export function createChatService(deps: {
         if (chat.removed) return
         return returnDraft(chat, id, parts, notSent(why(waitAccount.failed)), false)
       }
-      // Pending setup choices made while the chat's log loaded apply before any send.
-      if (chat.loading && chat.reading && chat.later.length > 0) {
-        await chat.reading.catch(() => undefined)
+      // Pending setup choices made while the chat's log loaded apply before any send, also when
+      // it could not be read.
+      if (chat.later.length > 0) {
+        if (chat.loading && chat.reading) await chat.reading.catch(() => undefined)
         if (!chat.loading) applyDeferredSetup(chat)
       }
+      const modeChange = chat.modeChange ?? waitMode
       await chat.approvalChain
+      const has = chat.settings.approval ? chat.confirmedMode : undefined
+      if (modeChange && holdsBack(modeChange, has)) throw modeChange.failed
       if (item.cancelled) return finishPending()
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
@@ -2403,6 +2462,7 @@ export function createChatService(deps: {
           }
       : setup
     const waitAccount = chat.accountMove
+    const waitMode = chat.modeChange
     // The server reads what the user asked for out of their messages, not out of these words
     // or out of the labels of an agent's form.
     const has = (mark: 'passedOn' | 'formReply') =>
@@ -2452,6 +2512,7 @@ export function createChatService(deps: {
         steer: message.steer === true,
         ahead: message.ahead === true,
         waitAccount,
+        waitMode,
         pendingMove,
       },
     })
@@ -2623,6 +2684,8 @@ export function createChatService(deps: {
       schedule(chat)
       return
     }
+    // What was picked before goes first, or it would win over this.
+    applyDeferredSetup(chat)
     applySetup(chat, change)
   }
 
@@ -2686,11 +2749,14 @@ export function createChatService(deps: {
       }
     }
 
+    // What the server has is not known yet (its log could not be read): a pick is told to it
+    // even where it is what the box already showed.
+    const modeUnknown = chat.settings.approval === undefined && chat.targetMode === undefined
     const sendApproval =
       !autoModeFromMove &&
       mode !== undefined &&
       Boolean(MODES[mode]) &&
-      mode !== currentMode &&
+      (mode !== currentMode || (modeUnknown && !hasAgent)) &&
       sourceSupportsMode(sourceOf(chat.source), mode)
     if (sendApproval) chat.targetMode = mode
     const next = setupOf(chat, entry, change)
@@ -2736,6 +2802,8 @@ export function createChatService(deps: {
       const approval = MODES[mode]
       const reqId = ++chat.approvalSeq
       chat.approvalPending++
+      const modeChange: ModeChange = { mode }
+      chat.modeChange = modeChange
       chat.approvalChain = chat.approvalChain.then(() =>
         request('thread.setApproval', { threadId, approval })
           .then(() => {
@@ -2744,6 +2812,7 @@ export function createChatService(deps: {
             if (chat.approvalSeq === reqId) chat.targetMode = undefined
           })
           .catch((error) => {
+            modeChange.failed = error
             if (chat.approvalSeq === reqId) chat.targetMode = undefined
             if (editingMove && editingMove.mode === mode) {
               editingMove.mode = previousMode
@@ -2753,6 +2822,7 @@ export function createChatService(deps: {
           })
           .finally(() => {
             chat.approvalPending--
+            if (chat.modeChange === modeChange) chat.modeChange = undefined
           }),
       )
     }
@@ -2929,22 +2999,52 @@ export function createChatService(deps: {
   }
 
   /** Puts a chat away (the server settles it), or brings it back. */
-  function archive(ui: string, archived: boolean) {
+  function archive(ui: string, archived: boolean, undo: boolean) {
     const threadId = threadOf(ui)
     const entry = threadId ? projects.session(threadId) : undefined
     if (!threadId || !entry) return
     if (places.archived(entry.session) === archived) return
-    const turn = (shelving.get(threadId) ?? 0) + 1
-    shelving.set(threadId, turn)
-    // Shown at once; the server's own lifecycle takes its place when it answers.
-    projects.patch(threadId, {
-      lifecycle: archived
+    shelve(
+      threadId,
+      archived
         ? { state: 'settled', settledAt: Date.now(), reason: 'manual' }
         : { state: 'active', keepActive: false },
-    })
-    const asked: Promise<ResultOf<'thread.settle'>> = archived
-      ? request('thread.settle', { threadId })
-      : request('thread.unsettle', { threadId })
+      archived
+        ? request('thread.settle', { threadId })
+        : request('thread.unsettle', { threadId, ...(undo ? { undo } : {}) }),
+      archived ? NOT_ARCHIVED : NOT_UNARCHIVED,
+    )
+  }
+
+  /** Puts a chat away until a time, when the server brings it back; null: brings it back now. */
+  function snooze(ui: string, until: number | null, undo: boolean) {
+    const threadId = threadOf(ui)
+    const entry = threadId ? projects.session(threadId) : undefined
+    if (!threadId || !entry) return
+    if ((snoozedUntil(entry.session) ?? null) === until) return
+    shelve(
+      threadId,
+      until === null
+        ? { state: 'active', keepActive: false }
+        : { state: 'snoozed', snoozedAt: Date.now(), wakeAt: until },
+      until === null
+        ? request('thread.unsnooze', { threadId, ...(undo ? { undo } : {}) })
+        : request('thread.snooze', { threadId, wakeAt: until }),
+      until === null ? NOT_UNARCHIVED : NOT_SNOOZED,
+    )
+  }
+
+  /** Shows a chat's new lifecycle at once; the server's own takes its place when it answers,
+      and one it refused goes back, saying `refused`. */
+  function shelve(
+    threadId: string,
+    lifecycle: ResultOf<'thread.settle'>['lifecycle'],
+    asked: Promise<ResultOf<'thread.settle'>>,
+    refused: string,
+  ) {
+    const turn = (shelving.get(threadId) ?? 0) + 1
+    shelving.set(threadId, turn)
+    projects.patch(threadId, { lifecycle })
     asked
       .then(({ lifecycle }) => {
         if (shelving.get(threadId) === turn) projects.patch(threadId, { lifecycle })
@@ -2952,7 +3052,7 @@ export function createChatService(deps: {
       .catch(() => {
         if (shelving.get(threadId) !== turn) return
         projects.unpatch(threadId, 'lifecycle')
-        emit({ type: 'engine.notice', text: archived ? NOT_ARCHIVED : NOT_UNARCHIVED })
+        emit({ type: 'engine.notice', text: refused })
         void projects.refresh()
       })
       .finally(() => {
@@ -3125,7 +3225,12 @@ export function createChatService(deps: {
       case 'chat.pin':
         return pin(message.chat, message.pinned === true)
       case 'chat.archive':
-        return archive(message.chat, message.archived === true)
+        return archive(message.chat, message.archived === true, message.undo === true)
+      case 'chat.snooze': {
+        const { until } = message
+        if (until !== null && !Number.isSafeInteger(until)) return
+        return snooze(message.chat, until, message.undo === true)
+      }
       case 'chat.commands': {
         const ask: CommandsAsk = message
         return void commands({

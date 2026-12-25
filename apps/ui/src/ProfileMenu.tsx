@@ -43,6 +43,7 @@ import { openLink } from './chat/store'
 import { accountCanReadLimits } from './engine/agents/limits'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { faceOf, shownName, useMe } from './me'
+import { useKeys } from './features/shortcuts/keys'
 import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './icons'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
@@ -92,6 +93,7 @@ export function ProfileMenu({
   const { agents } = useAgents()
   const display = useLimitDisplay()
   const now = useNow()
+  const keys = useKeys()
   const usage = agents.flatMap((agent) => {
     const signedIn = agent.accounts.filter((account) => account.signedIn)
     return signedIn
@@ -317,7 +319,7 @@ export function ProfileMenu({
             className="yl-dd__gear yl-hov"
             role="menuitem"
             aria-label="Settings"
-            aria-keyshortcuts={MAC ? 'Meta+Comma' : 'Control+Comma'}
+            aria-keyshortcuts={keys.aria('settings', MAC ? 'Meta+Comma' : 'Control+Comma')}
             onPointerEnter={() => setActive('settings')}
             onClick={() => {
               onClose(false)
@@ -325,7 +327,7 @@ export function ProfileMenu({
             }}
           >
             <SettingsIcon />
-            <Tip label="Settings" keys={MAC ? '⌘,' : 'Ctrl ,'} />
+            <Tip label="Settings" keys={keys('settings', MAC ? '⌘,' : 'Ctrl ,')} />
           </div>
         </div>
 
@@ -454,7 +456,7 @@ export function ProfileMenu({
               <KeyboardIcon />
             </span>
             <span className="yl-dd__label">Keyboard shortcuts</span>
-            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl /'}</span>
+            <span className="yl-dd__end">{keys('shortcuts', MAC ? '⌘/' : 'Ctrl /')}</span>
           </>,
         )}
         {row(

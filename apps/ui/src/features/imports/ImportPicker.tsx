@@ -19,6 +19,7 @@
  * value, the thumb slides, the tray's words hand over (out first, then in). Transform and
  * opacity only; none with reduced motion.
  */
+import { Fold } from '../../Fold'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Agent, ImportJob, ImportsState } from '@yolren/contracts'
 import { logoFor, useAgents } from '../../agents'
@@ -412,7 +413,11 @@ export function ImportPicker({
       ),
     )
     const ranked = (id: string) => order.get(agentOf.get(id) ?? '') ?? groups.length
-    const ordered = [...ids].sort((a, b) => ranked(a) - ranked(b))
+    // Within a row the newest first, so the chats in use are there while the rest still come in.
+    const dates = new Map(imports.chats.map((chat) => [chat.id, chat.updatedAt]))
+    const ordered = [...ids].sort(
+      (a, b) => ranked(a) - ranked(b) || (dates.get(b) ?? 0) - (dates.get(a) ?? 0),
+    )
     const shares = new Map<string, number>()
     for (const id of ordered) {
       const agent = agentOf.get(id) ?? ''
@@ -452,10 +457,27 @@ export function ImportPicker({
   // A run that was already under way when the list opened keeps the rows as they are now.
   if (running && !kept && lines.length) setKept(lines)
 
-  const phase = finished ? 'done' : started || running ? 'running' : looking ? 'looking' : 'ready'
+  // T3 Code's projects are in, and other agents still have chats: those can be chosen now, under
+  // the line that says what came in.
+  const others =
+    !!finished &&
+    !finished.stopped &&
+    lines.length > 0 &&
+    (whole || finished.workspace === 't3-code')
+  const phase = others
+    ? looking
+      ? 'looking'
+      : 'ready'
+    : finished
+      ? 'done'
+      : started || running
+        ? 'running'
+        : looking
+          ? 'looking'
+          : 'ready'
   // While it runs and once it is done the choice stands still; while it looks it can already be made.
   const busy = phase === 'running' || phase === 'done'
-  const workspaceJob = busy && (whole || job?.workspace === 't3-code')
+  const workspaceJob = (busy || others) && (whole || job?.workspace === 't3-code')
   const shownLines = busy && kept ? kept : lines
 
   // The engine reports every 120 ms; the card moves at a calm pace instead (at most one step
@@ -533,14 +555,14 @@ export function ImportPicker({
   const toldActions = useRef('')
   useEffect(() => {
     if (!onActions) return
-    const key = `${bringLabel}|${bringOff}|${!!finished}`
+    const key = `${bringLabel}|${bringOff}|${phase === 'done'}`
     if (toldActions.current === key) return
     toldActions.current = key
     onActions({
       label: bringLabel,
       disabled: bringOff,
       bring: () => bringNow.current(),
-      done: !!finished,
+      done: phase === 'done',
     })
   })
 
@@ -583,7 +605,7 @@ export function ImportPicker({
       onKeyDown={() => setKeys(true)}
       onPointerDown={() => setKeys(false)}
     >
-      {workspace && !busy && (
+      {workspace && !busy && !others && (
         <div className="yl-ip__workspace">
           <div className="yl-ip__words">
             <span className="yl-ip__name">T3 Code</span>
@@ -608,16 +630,17 @@ export function ImportPicker({
           </button>
         </div>
       )}
-      {workspaceJob ? (
+      {workspaceJob && (
         <div className="yl-ip__workspace" role="status" aria-live="polite">
           {!finished && <RunningIcon kind="chase" />}
           <span>
             {finished
-              ? `${finished.stopped ? 'Stopped. ' : ''}T3 Code · ${plural(finished.projects.length, 'new project')} · ${plural(finished.imported, 'new chat')} · ${grouped(finished.matched ?? 0)} already here${finished.duplicates ? ` · ${plural(finished.duplicates, 'duplicate')} removed` : ''}`
+              ? `${finished.stopped ? 'Stopped. ' : ''}T3 Code · ${plural(finished.projects.length, 'new project')} · ${plural(finished.imported, 'new chat')}${finished.matched ? ` · ${grouped(finished.matched)} already here` : ''}${finished.duplicates ? ` · ${plural(finished.duplicates, 'duplicate')} removed` : ''}`
               : `Importing T3 Code · ${grouped(shownDone)} of ${plural(job?.total ?? workspace?.chats ?? 0, 'chat')}`}
           </span>
         </div>
-      ) : shownLines.length > 0 ? (
+      )}
+      {workspaceJob && !others ? null : shownLines.length > 0 ? (
         <div className="yl-ip__card" data-open={(detail && phase === 'ready') || undefined}>
           {/* The head: from when and single chats while choosing; the same place then says how
               the import goes and what came in, as the card's primary text. */}
@@ -792,7 +815,9 @@ export function ImportPicker({
           Nothing yet
         </p>
       )}
-      {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
+      <Fold>
+        {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
+      </Fold>
       {unlisted && (
         <div className="yl-ip__foot">
           <button className="yl-set__btn" onClick={scanImports}>
@@ -800,15 +825,17 @@ export function ImportPicker({
           </button>
         </div>
       )}
-      {finished && finished.failed > 0 && (
-        <p className="yl-set__note yl-set__note--error">
-          {plural(finished.failed, 'chat')} could not be read
-          {finished.failedChats?.length
-            ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
-            : ''}
-          .
-        </p>
-      )}
+      <Fold>
+        {finished && finished.failed > 0 && (
+          <p className="yl-set__note yl-set__note--error">
+            {plural(finished.failed, 'chat')} could not be read
+            {finished.failedChats?.length
+              ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
+              : ''}
+            .
+          </p>
+        )}
+      </Fold>
       {unread.length > 0 && (
         <p className="yl-ip__unread" aria-live="polite">
           <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}

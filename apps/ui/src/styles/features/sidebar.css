@@ -45,6 +45,17 @@
   min-width: 0;
 }
 
+/* What you just did, with Undo at the line's end: the button is taller than a line of text, and
+   takes no room for it. */
+.f-sidebar-line[data-tone='done'] {
+  color: var(--nd-text-2);
+}
+
+.f-sidebar-line__undo {
+  margin: -4px -6px -4px auto;
+  color: var(--nd-text);
+}
+
 /* A new line rises in, as a row arriving in a form does (yl-np-row). */
 @keyframes f-sidebar-line-in {
   from {
@@ -103,6 +114,16 @@
   gap: 2px;
   margin-top: auto;
   padding: 10px 8px 10px;
+}
+
+.yl-foot .yl-room {
+  --yl-room-gap: 2px;
+}
+
+.yl-foot > .yl-room > .yl-acc__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .yl-foot__settings {

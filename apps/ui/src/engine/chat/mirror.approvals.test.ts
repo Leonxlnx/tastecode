@@ -131,6 +131,22 @@ describe('S052: Codex edit approvals match their file_change step by item id', (
   })
 })
 
+describe('the files an edit asks about', () => {
+  it('names a moved file by both names, and an empty one', () => {
+    const text = [
+      'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b',
+      'diff --git a/from.ts b/to.ts\n--- a/from.ts\n+++ b/to.ts',
+      'diff --git a/empty.ts b/empty.ts\n--- a/empty.ts\n+++ /dev/null',
+    ].join('\n')
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-moved', { path: 'a.ts', text })),
+      approvalRequested({ id: 'fc-moved', kind: 'file_change', createdAt: 1002 }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ full: 'a.ts\nfrom.ts\nto.ts\nempty.ts' })
+  })
+})
+
 describe('S053: a second Codex approval reusing the same id shows again', () => {
   it('reopens the approval on the live command row after an earlier Allow + resolve', () => {
     const chat = applyAll([

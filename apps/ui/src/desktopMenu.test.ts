@@ -106,6 +106,7 @@ describe('desktop menu commands', () => {
     expect(archivable({ archived: false, status: 'running' }, false)).toBe(false)
     expect(archivable({ archived: false, status: 'waiting' }, false)).toBe(false)
     expect(archivable({ archived: true, status: 'idle' }, false)).toBe(false)
+    expect(archivable({ archived: false, snoozed: 5, status: 'idle' }, false)).toBe(false)
     // At rest itself, with work that goes on after its turn on its row.
     expect(archivable({ archived: false, status: 'running', state: 'idle' }, false)).toBe(true)
     // The server keeps no archive for it (a plain browser's example).

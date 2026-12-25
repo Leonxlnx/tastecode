@@ -83,6 +83,8 @@ export const ChatImportJobSchema = z.object({
   matched: z.number().optional(),
   /** Provider chats taken off the list because an imported chat holds all of them. */
   duplicates: z.number().optional(),
+  /** Chats of a workspace left out because the user deleted them here. */
+  deleted: z.number().optional(),
   failed: z.number(),
   /** Folders that became projects. */
   projects: z.array(z.string()),

@@ -54,7 +54,8 @@ export type Action =
       label: string
       icon: ReactNode
       options: { id: string; label: string }[]
-      value: string
+      /** The option that holds now. None: the options are things to do, none of them chosen. */
+      value?: string
       step?: boolean
       onChange: (id: string) => void
     }
@@ -205,10 +206,9 @@ export function ChoiceMenu({
   ]
   const firstFor = (text: string) => {
     if (!text.trim()) return null
-    const name = create ? create.name(text) : ''
-    if (create && name && !choices.some((choice) => choice.label === name)) return 'create'
+    // One there is comes before a new one: Enter after a few letters of it must not make another.
     const best = narrow(choices, text)[0]
-    return best ? `choice:${best.id}` : null
+    return best ? `choice:${best.id}` : create?.name(text) ? 'create' : null
   }
 
   useEffect(() => {
@@ -725,10 +725,14 @@ export function ChoiceMenu({
                 >
                   <span className="yl-dd__icon">{action.icon}</span>
                   <span className="yl-dd__label">{action.label}</span>
-                  <span className="yl-cm__pill">
-                    <SwapText text={current?.label ?? ''} />
+                  {action.value === undefined ? (
                     <ChevronIcon size={12} className="yl-cm__pill-chevron" />
-                  </span>
+                  ) : (
+                    <span className="yl-cm__pill">
+                      <SwapText text={current?.label ?? ''} />
+                      <ChevronIcon size={12} className="yl-cm__pill-chevron" />
+                    </span>
+                  )}
                 </div>
                 <div className="yl-acc" data-open={isOpen || undefined} inert={!isOpen}>
                   <div className="yl-acc__inner" role="group" aria-label={action.label}>
@@ -740,14 +744,16 @@ export function ChoiceMenu({
                           key={option.id}
                           {...rowProps(optionKey)}
                           className="yl-dd__item yl-cm__option"
-                          role="menuitemradio"
-                          aria-checked={chosen}
+                          role={action.value === undefined ? 'menuitem' : 'menuitemradio'}
+                          aria-checked={action.value === undefined ? undefined : chosen}
                           onClick={() =>
                             pick({ key: optionKey, kind: 'option', action, option }, false)
                           }
                         >
                           <span className="yl-dd__label">{option.label}</span>
-                          <span className="yl-mp__check">{chosen && <CheckIcon />}</span>
+                          {action.value !== undefined && (
+                            <span className="yl-mp__check">{chosen && <CheckIcon />}</span>
+                          )}
                         </div>
                       )
                     })}
