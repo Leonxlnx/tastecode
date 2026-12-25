@@ -1318,6 +1318,9 @@ async function blockingAncestor(root: string, file: string): Promise<string | un
  * `files` (with `only`) limits the write to those files; the ones `commit`
  * does not hold are among `added` and were removed already.
  *
+ * Git prints nothing here, so `quietMs` is its time limit, and one that also waits until a Git
+ * cut off has really ended: what puts the files back must not run beside one that still writes.
+ *
  * To take a restore back, `replacedNames` are the files and links that had to
  * make way. A link that still stands was not replaced by its folder, and a file
  * behind it is another one, which the restore did not write.
@@ -1364,7 +1367,7 @@ async function restoreTree(
       ],
       {
         cwd: repoPath,
-        timeoutMs: FILES_TIMEOUT_MS,
+        quietMs: FILES_TIMEOUT_MS,
         input: written.map((file) => `:(literal)${toGitPath(file, precompose)}\0`).join(''),
       },
     )
@@ -1402,7 +1405,7 @@ async function restoreTree(
       '--',
       `:(literal)${scope}`,
     ],
-    { cwd: repoPath, timeoutMs: FILES_TIMEOUT_MS },
+    { cwd: repoPath, quietMs: FILES_TIMEOUT_MS },
   )
 }
 
