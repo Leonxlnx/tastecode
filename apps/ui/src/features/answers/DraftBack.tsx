@@ -14,7 +14,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatDraftMessage } from '@yolren/contracts'
 import { caretAt, endOf, inView } from '../../message'
-import { keepBox } from '../drafts/kept'
+import { filesComing, keepBox } from '../drafts/kept'
 import { fileOf, onHandedBack, takeAll, whenTaken, withoutKept } from './drafts'
 
 /** The box's own way to set files into its text at a place (Composer's `attach`). */
@@ -42,7 +42,10 @@ const lastAbove = new WeakMap<HTMLElement, ChildNode>()
 /** Puts a message's parts back at the end of the field, or above what's in it, and tells the box
     it changed. */
 function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
-  const filled = field.textContent !== '' || field.querySelector('.yl-inline') !== null
+  const filled =
+    field.textContent !== '' ||
+    field.querySelector('.yl-inline') !== null ||
+    filesComing(field) !== undefined
   const last = lastAbove.get(field)
   const under = last?.parentNode === field ? last : null
   const first = draft.earlier && !under

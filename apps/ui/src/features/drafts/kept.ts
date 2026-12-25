@@ -150,6 +150,9 @@ export function keptDraft(chat: string | null): string {
   return read()[chat ?? '']?.text ?? ''
 }
 
+/** The files kept with it, each with its place in the words. */
+export const keptFiles = (chat: string): readonly Placed[] => read()[chat]?.files ?? []
+
 /** The files that some chat's draft names. */
 const named = () =>
   new Set(Object.values(read()).flatMap(({ files }) => (files ?? []).map(({ name }) => name)))
