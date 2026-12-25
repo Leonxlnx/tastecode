@@ -22,8 +22,11 @@ const APART_MS = 1_000
 /** Where the engine keeps which chat of a window is which of the server's (engine/chat/local.ts). */
 const ALIASES = 'tastecode.ui.chatAliases'
 
-/** The chats as the server listed them last; none while the line to it is down. */
-let listed: ReadonlyMap<string, ChatSummary> = new Map()
+type Listed = ReadonlyMap<string, ChatSummary>
+/** The line to the server went, and the chats weren't listed again since. */
+const NOT_KNOWN: Listed = new Map()
+/** The chats as the server listed them last. */
+let listed: Listed = new Map()
 let online = true
 
 const working = (chat: ChatSummary | undefined) =>
@@ -70,6 +73,12 @@ function deleteNow() {
   set(null)
 }
 
+function timeUp() {
+  // Undo stays until it is known what happened in the chat meanwhile.
+  if (listed === NOT_KNOWN) timer = setTimeout(timeUp, APART_MS)
+  else deleteNow()
+}
+
 export function deleteLater(chat: Going) {
   deleteNow()
   const pressed = Date.now()
@@ -77,7 +86,7 @@ export function deleteLater(chat: Going) {
   noted = { until: pressed + UNDO_MS, pressed, ...(stopped ? { stopped } : {}) }
   set({ id: chat.id, title: chat.title })
   written = writeNote(chat.id, noted)
-  timer = setTimeout(deleteNow, UNDO_MS)
+  timer = setTimeout(timeUp, UNDO_MS)
 }
 
 export function undoDelete() {
@@ -117,8 +126,7 @@ let waiting: ReturnType<typeof setTimeout> | undefined
 host.on((message) => {
   if (message.type === 'engine.state') {
     online = message.state === 'open'
-    // What happens in the chats is not heard now: they are listed again after it.
-    if (!online) listed = new Map()
+    if (!online) listed = NOT_KNOWN
   } else if (message.type === 'chat.list') {
     if (online) listed = new Map(message.chats.map((chat) => [chat.id, chat]))
     // It rested and is at work again before the time for Undo is up: it is back at once.

@@ -178,9 +178,25 @@ it('deletes at the next start what was asked for as the app closed, with no answ
   expect(deleteChat.mock.calls).toEqual([[chat.id]])
 })
 
+const line = (state: string) => tell({ type: 'engine.state', state })
+
+it('waits with a deletion while the line to the server is down, and with it Undo', async () => {
+  const side = await opened()
+  rows(chat.id)
+  side.deleteLater(chat)
+  line('reconnecting')
+  vi.advanceTimersByTime(side.UNDO_MS + 5_000)
+  rows(chat.id)
+  line('open')
+  vi.advanceTimersByTime(2_000)
+  expect(deleteChat).not.toHaveBeenCalled()
+  rows(chat.id)
+  vi.advanceTimersByTime(1_000)
+  expect(deleteChat.mock.calls).toEqual([[chat.id]])
+})
+
 describe('a deletion that got no answer', () => {
   const lost = () => tell({ type: 'chat.deleted', chat: chat.id, gone: false, lost: true })
-  const line = (state: string) => tell({ type: 'engine.state', state })
 
   async function unanswered() {
     const main = await restarted()
