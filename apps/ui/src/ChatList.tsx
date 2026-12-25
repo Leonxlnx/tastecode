@@ -535,7 +535,10 @@ export function ChatList({
   const menuMuted = useMuted(menuOf?.id ?? null)
   const { agents } = useAgents()
   const marks = menuOf && marked(menuOf)
-  const carryable = places ? places.some((one) => one.path !== menuOf?.project) : host.demo
+  // The server's projects, or without one those opened here (and the demo's examples).
+  const carryable = places
+    ? places.some((one) => one.path !== menuOf?.project)
+    : allProjects(opened).some((one) => one.id !== menuOf?.project)
   const chatChoices: Choice[] = menuOf
     ? [
         ...(menuOf.id === selected
