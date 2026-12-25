@@ -2563,6 +2563,9 @@ const fileEdit = (path: string, turnId: string): DomainEvent => ({
   },
 })
 
+const BEHIND_ANSWER =
+  'Command running in background with ID: b1. Output is being written to: b1.output'
+
 const ranCommand = (id: string, command: string, more: Partial<Item> = {}): DomainEvent => ({
   type: 'item.completed',
   item: {
@@ -12642,8 +12645,9 @@ describe('rolling a session back', () => {
   it.each([
     // Moved there while it ran, so only its end says so.
     ['in the background', { background: true }, 'file.txt'],
-    // A row from before that was told reads the same.
-    ['in front', {}, 'packages/web/file.txt'],
+    // Rows from before that was told: Claude Code's answer tells it.
+    ['in the background, by its answer', { text: BEHIND_ANSWER }, 'file.txt'],
+    ['in front', { text: 'ready' }, 'packages/web/file.txt'],
   ])(
     'puts back what the chat wrote after an earlier command went elsewhere %s',
     async (_where, end, written) => {

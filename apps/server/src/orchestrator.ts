@@ -57,6 +57,7 @@ import { checkpointLabel } from './slice-code-units.js'
 import {
   checkoutFiles,
   ChatShell,
+  ranBehind,
   RECOVERY_CHECKPOINT_LABEL,
   writtenPaths,
 } from './restore-scope.js'
@@ -6007,7 +6008,7 @@ export class Orchestrator {
         event.item.id,
         event.item.command,
         event.item.cwd,
-        !succeeded || event.item.background,
+        !succeeded || ranBehind(event.item.background, event.item.text),
       )
       if (targets.length > 0 && succeeded) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
@@ -6744,7 +6745,9 @@ export class Orchestrator {
     const shell = this.#shellOf(threadId)
     for (const ran of this.#store.commandsUpTo(threadId, seq)) {
       const failed = ran.status !== 'completed' || Number(ran.exitCode ?? 0) !== 0
-      shell.ran(ran.id, ran.command, ran.cwd ?? undefined, failed || Boolean(ran.background))
+      const told = ran.background === null ? undefined : Boolean(ran.background)
+      const stays = failed || ranBehind(told, ran.answered)
+      shell.ran(ran.id, ran.command, ran.cwd ?? undefined, stays)
     }
     return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
   }

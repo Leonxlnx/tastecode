@@ -59,7 +59,8 @@ export class ChatShell {
   /**
    * The files a finished command names as written, and the folders it removed (with a `/` at the
    * end). Told of failed ones too. `stays`: it does not move the shell, as one that failed or
-   * runs in the background.
+   * runs in the background. The first command of a new engine process names the chat's folder:
+   * the shell is back there, whatever that command does.
    */
   ran(id: string, words: string, cwd?: string, stays = false): string[] {
     const command = withSlashes(words)
@@ -72,6 +73,7 @@ export class ChatShell {
     if (this.#keeps) {
       this.#last = { id, from }
       if (!stays) this.#stands = this.#leftIn(command, from, read ? { folder: after } : undefined)
+      else if (cwd !== undefined && from === '') this.#stands = ''
     }
     return files
   }
@@ -131,6 +133,18 @@ export class ChatShell {
   }
 }
 
+/** Claude Code's answer to a command that goes on in the background; output may come before it. */
+const WENT_BEHIND =
+  /^Command (?:running in background with ID: |was manually backgrounded by user with ID: |did not complete within .{1,80} moved to the background \(ID: )/m
+
+/**
+ * Whether a command ran in the background, beside its agent's shell. One stored before commands
+ * said so tells it only in what it `answered`.
+ */
+export function ranBehind(background: boolean | undefined, answered?: string | null): boolean {
+  return background ?? WENT_BEHIND.test(answered ?? '')
+}
+
 /** A `cd` between round brackets ends with them. */
 function withoutSubshells(command: string): string {
   let outer = command
@@ -182,7 +196,12 @@ export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShel
         (item.exitCode === undefined || item.exitCode === 0)
       const written =
         event.type === 'item.completed' && command
-          ? shell.ran(item.id, command, item.cwd, !succeeded || item.background)
+          ? shell.ran(
+              item.id,
+              command,
+              item.cwd,
+              !succeeded || ranBehind(item.background, item.text),
+            )
           : []
       items.set(item.id, {
         turnId: item.turnId,
