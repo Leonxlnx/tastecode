@@ -2246,19 +2246,34 @@ export function createChatService(deps: {
     chat.ending = undefined
   }
 
-  /** The same for a turn that ended while the chat was read or the connection was away, unless
-      another one has started since. */
+  /** The same for a turn that ended while the chat was read or the connection was away. A Stop
+      before another turn started since holds nothing any more. */
   function endedUnheard(chat: Open, entries: readonly Entry[]) {
-    const last = entries.findLast(({ event: { type } }) =>
+    const turns = entries.filter(({ event: { type } }) =>
       ['turn.started', 'turn.completed', 'thread.error'].includes(type),
     )
-    if (last && last.event.type !== 'turn.started') turnEnded(chat, last.event)
+    const last = turns.at(-1)
+    if (
+      turns.some(({ event }) => event.type !== 'turn.started') &&
+      last?.event.type === 'turn.started'
+    )
+      chat.endsTurn = false
+    if (last?.event.type === 'turn.started') chat.ending = undefined
+    else if (last) turnEnded(chat, last.event)
   }
 
   /** Asks the server to end the turn under way. */
   function endTurn(chat: Open, threadId: string): Promise<unknown> {
+    const asked = request('thread.interrupt', { threadId })
     chat.endsTurn = true
-    return (chat.ending = request('thread.interrupt', { threadId }))
+    chat.ending = asked
+    // Not taken: the next one asks anew.
+    asked.catch((error: unknown) => {
+      if (chat.ending !== asked) return
+      chat.ending = undefined
+      if (!isIndeterminate(error)) chat.endsTurn = false
+    })
+    return asked
   }
 
   /** Stop holds what waits here as the server holds its own queue. A message under way to
@@ -2753,7 +2768,6 @@ export function createChatService(deps: {
     const asked = chat && ends ? endTurn(chat, threadId) : request('thread.interrupt', { threadId })
     asked.catch((error: unknown) => {
       if (!chat) return
-      if (!isIndeterminate(error)) chat.endsTurn = false
       if (!isIndeterminate(error) && chat.mirror.running) release(chat)
       waitList.stopRefused(chat)
       note(chat, notStopped(why(error)))
@@ -2776,32 +2790,35 @@ export function createChatService(deps: {
       const first = firstListed(chat)
       // The server moves no chat while messages wait there: the first of them goes now, and this
       // one right after them. Sent before them, it came back into the box.
-      if (chat.mirror.running && first !== undefined) {
-        hold(chat)
-        return pickWaiting(chat, first)
-      }
+      if (chat.mirror.running && first !== undefined) return pickBefore(chat, first)
       goOn(chat)
       if (chat.thread && chat.mirror.running)
-        endTurn(chat, chat.thread).catch((error: unknown) => {
-          chat.endsTurn = false
-          note(chat, notStopped(why(error)))
-        })
+        endTurn(chat, chat.thread).catch((error: unknown) => note(chat, notStopped(why(error))))
       return
     }
-    // One here that waits for the turn's end steps back, or the press would wait behind it.
-    if (chat.mirror.running) hold(chat)
-    pickWaiting(chat, item)
+    if (chat.mirror.running) pickBefore(chat, item)
+    else pickWaiting(chat, item)
+  }
+
+  /** One the server holds goes before what waits here for the turn's end, which steps back: the
+      press would wait behind it. Does it not go, that waits for the turn's end again. */
+  function pickBefore(chat: Open, item: string) {
+    const own = !chat.held
+    hold(chat)
+    pickWaiting(chat, item, own)
   }
 
   /** One the server holds goes now. What waits here goes on once its turn has started. */
-  function pickWaiting(chat: Open, item: string) {
+  function pickWaiting(chat: Open, item: string, ownHold = false) {
     if (chat.held) chat.held = 'picked'
     // From the press on: the hold a Stop brings meanwhile says nothing about this one.
     chat.picking++
     const { stops } = chat
     const back = () => {
       chat.picking--
-      notPicked(chat)
+      const stopped = chat.stops !== stops || waitList.rests(chat)
+      if (ownHold && !stopped && !chat.picking) release(chat)
+      else notPicked(chat)
     }
     chat.chain = chat.chain.then(async () => {
       const threadId = chat.thread

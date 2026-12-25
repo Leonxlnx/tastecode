@@ -514,6 +514,73 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
     expect(went(h)).toEqual(['claude-code', 'for Claude'])
   })
 
+  it('and asks for the end of the turn again when that Send now could not end it', async () => {
+    let refuses = true
+    const h = await openChat({
+      ...oneWaits,
+      'thread.interrupt': () => {
+        if (refuses) throw new Error('no')
+        return {}
+      },
+      'thread.steerQueuedTurn': () => (h.transport.emit('thread.queue', nothingWaits), {}),
+    })
+    const sendNow = () => h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
+    sendNow()
+    await wait()
+    expect(h.asked('thread.steerQueuedTurn')).toEqual([])
+    refuses = false
+    sendNow()
+    await wait()
+    expect(h.asked('thread.interrupt')).toHaveLength(2)
+    expect(h.asked('thread.steerQueuedTurn')).toHaveLength(1)
+  })
+
+  it('but goes after the turn when a Send now could not end it', async () => {
+    const h = await openChat({
+      ...oneWaits,
+      'thread.interrupt': () => {
+        throw new Error('no')
+      },
+    })
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
+    await wait()
+    h.transport.emit('thread.queue', nothingWaits)
+    h.pushEvent(turnStarted('t2'), 4)
+    h.pushEvent(turnCompleted('t2'), 5)
+    await wait(4000)
+    expect(went(h)).toEqual(['claude-code', 'for Claude'])
+  })
+
+  it('and asks for the end of a turn whose start was missed', async () => {
+    let missed = false
+    const h = await openChat({
+      ...oneWaits,
+      'thread.history': () =>
+        missed
+          ? {
+              ...runningHistory(),
+              events: [
+                { seq: 4, event: endedByStop },
+                { seq: 5, event: turnStarted('t2') },
+              ],
+            }
+          : runningHistory(),
+    })
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    stop(h)
+    h.send('and you too', { setup: CLAUDE })
+    missed = true
+    h.transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait(2000)
+    const before = h.asked('thread.interrupt').length
+    h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
+    await wait()
+    expect(h.asked('thread.interrupt')).toHaveLength(before + 1)
+  })
+
   it('and a Stop pressed right after that Send now holds that one too', async () => {
     const ended = deferred()
     const h = await openChat({ ...oneWaits, 'thread.interrupt': () => ended.promise })
