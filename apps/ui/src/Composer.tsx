@@ -1507,7 +1507,7 @@ export function Composer({
       ) : worktreeBlocked ? (
         <p className="yl-chat__note" role="alert">
           {repo?.failed
-            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Retry or switch to Local to run in this folder.'
+            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Try again or switch to Local to run in this folder.'
             : 'This folder isn’t a Git repository, so a new worktree can’t be created. Switch to Local to run in this folder.'}
         </p>
       ) : readUnsent ? (

@@ -184,7 +184,7 @@ it('says that a side chat is being read, why it could not be, and that it is emp
     failed: 'The saved session file is damaged.',
   })
   // Once, with a way to try again.
-  expect(said()).toBe('This chat couldn’t be readThe saved session file is damaged.Retry')
+  expect(said()).toBe('This chat couldn’t be readThe saved session file is damaged.Try again')
   await tell({ type: 'chat.history', chat: 's1', items: [], info: { setup: {}, tasks: [] } })
   expect(said()).toBe('No messages in this chat')
 })
