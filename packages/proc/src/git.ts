@@ -202,6 +202,8 @@ function gitEnvironment(extra: GitOptions['env'] = {}): NodeJS.ProcessEnv {
   env['GIT_TERMINAL_PROMPT'] = '0'
   applyDesktopPath(env)
   applyTerminalLocale(env)
+  // What git says is read here ("nothing to commit"), so it is not said in the system's language.
+  env['LC_MESSAGES'] = 'C'
   return env
 }
 
