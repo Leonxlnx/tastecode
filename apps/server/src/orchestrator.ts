@@ -6625,21 +6625,29 @@ export class Orchestrator {
     return this.#notifyLifecycle(threadId, this.#store.settleThread(threadId, 'manual'))
   }
 
-  unsettleThread(threadId: string): ThreadLifecycle {
+  /** `undo`: the archiving is taken back, and the chat keeps the place it had in the list. */
+  unsettleThread(threadId: string, undo = false): ThreadLifecycle {
     this.#assertLifecycleState(threadId, 'settled')
-    return this.#notifyLifecycle(threadId, this.#store.touchThread(threadId))
+    return this.#notifyLifecycle(threadId, this.#unshelve(threadId, undo))
+  }
+
+  #unshelve(threadId: string, undo: boolean): ThreadLifecycle {
+    return undo ? this.#store.activateThread(threadId) : this.#store.touchThread(threadId)
   }
 
   snoozeThread(threadId: string, wakeAt: number): ThreadLifecycle {
     if (wakeAt <= Date.now()) throw new Error('wake time must be in the future')
-    this.#assertLifecycleState(threadId, 'active')
+    // One the server settled by itself is still in the classic list, as for `settleThread`.
+    const thread = this.#store.thread(threadId)
+    const quiet = thread?.lifecycle.state === 'settled' && thread.lifecycle.reason !== 'manual'
+    if (!quiet || thread.closedAt !== undefined) this.#assertLifecycleState(threadId, 'active')
     this.#assertCanHide(threadId)
     return this.#notifyLifecycle(threadId, this.#store.snoozeThread(threadId, wakeAt))
   }
 
-  unsnoozeThread(threadId: string): ThreadLifecycle {
+  unsnoozeThread(threadId: string, undo = false): ThreadLifecycle {
     this.#assertLifecycleState(threadId, 'snoozed')
-    return this.#notifyLifecycle(threadId, this.#store.touchThread(threadId))
+    return this.#notifyLifecycle(threadId, this.#unshelve(threadId, undo))
   }
 
   setThreadKeepActive(threadId: string, keepActive: boolean): ThreadLifecycle {
