@@ -670,9 +670,13 @@ describe('tools', () => {
       end({ id, type: 'file_change', path, text: diff.replaceAll('src/a.ts', path) })
     const read = (after: DomainEvent[]) => {
       const newer = mirror()
-      newer.replay(log([wrote('f2', 'src/b.ts'), completed(), ...after], 3))
+      const asked = end({ id: 'u1', type: 'message', role: 'user', text: 'hello' })
+      newer.replay(
+        log([started(), wrote('f2', 'src/b.ts'), completed(), ...after], 4),
+        log([asked]),
+      )
       const older = mirror()
-      older.replay(log([started(), wrote('f1', 'src/a.ts')]))
+      older.replay(log([asked, started(), wrote('f1', 'src/a.ts')]))
       newer.join(older)
       return newer.info.files.map((file) => file.path).sort()
     }
