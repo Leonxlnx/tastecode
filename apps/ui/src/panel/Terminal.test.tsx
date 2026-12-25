@@ -168,7 +168,12 @@ it('switches to a shell in the new chat folder while keeping the earlier chat sh
 it('ends the shells nobody used in folders left behind, and starts one anew there', async () => {
   const folders = ['a', 'b', 'c', 'd', 'e']
   await list(folders.map((one) => chat(one, { cwd: `/tmp/${one}` })))
-  for (const one of folders) await renderSamePane(one)
+  for (const one of folders) {
+    await renderSamePane(one)
+    // Gone on by keyboard: no key for the shell.
+    const init = { key: 'Tab', code: 'Tab', ctrlKey: true, bubbles: true }
+    await act(async () => activeShell()!.dispatchEvent(new KeyboardEvent('keydown', init)))
+  }
   // The one in view and the last two before it.
   expect(shells()).toEqual(['/tmp/c', '/tmp/d', '/tmp/e'])
   await renderSamePane('a')

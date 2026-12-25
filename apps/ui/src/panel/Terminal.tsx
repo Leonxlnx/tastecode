@@ -38,6 +38,12 @@ const nextMade = () => ++made
 /** How many other folders keep a shell nobody used, so going back and forth starts none anew. */
 const SPARE_SHELLS = 2
 
+/** A key that is for the shell: not one held with others, nor Ctrl+Tab or Ctrl+1 to 9, with which
+    one goes on to another tab (leftToApp in ../Terminal). */
+const forShell = ({ key, code, ctrlKey }: KeyboardEvent) =>
+  !['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'].includes(key) &&
+  !(ctrlKey && /^(?:Tab|Digit[1-9])$/.test(code))
+
 /** From how many scripts on the menu has a search. */
 const SEARCH_AFTER = 9
 
@@ -305,7 +311,10 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
             className="yl-term"
             data-current={session.id === current || undefined}
             inert={session.id !== current}
-            onKeyDownCapture={() => used.current.add(session.id)}
+            onKeyDownCapture={(e) => {
+              if (forShell(e.nativeEvent)) used.current.add(session.id)
+            }}
+            onInputCapture={() => used.current.add(session.id)}
             onPointerDownCapture={() => used.current.add(session.id)}
             onPasteCapture={() => used.current.add(session.id)}
           >

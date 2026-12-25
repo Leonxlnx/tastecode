@@ -1469,6 +1469,13 @@ fixed colour of his gets the same treatment.
 - `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
 - `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
 
+### `apps/ui/src` what waits and what is left behind (2026-12-25)
+
+- `panel/Terminal.tsx`: a shell nobody used ends once two other folders were gone to since.
+- `MentionMenu.tsx`, `Composer.tsx`, `panel/QuickOpen.tsx` (`useFilesReading`): the @ list says that
+  the files are being read when their first list takes a while (`features/composer/slowFiles.ts`, ours).
+- `chat/items.tsx` (`PromptWords`): words under a picture or file start at the edge.
+
 ### `apps/ui/src` keyboard shortcuts a person can change (2026-12-25)
 
 - `Settings.tsx`: the page Keyboard shortcuts is `ShortcutsPage` (`features/shortcuts`, ours): the
