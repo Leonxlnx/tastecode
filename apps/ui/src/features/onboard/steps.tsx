@@ -518,7 +518,7 @@ function useChatsView(moves: StepMoves): StepView {
     answerImportOffer()
     moves.next()
   }
-  const skip: StepAction = { label: 'Not now', aria: 'Skip this step', run: leave }
+  const skip: StepAction = { label: 'Skip', aria: 'Skip this step', run: leave }
   if (looking && !actions)
     return {
       title,
@@ -650,8 +650,8 @@ function useProjectView(moves: StepMoves): StepView {
   }, [picked])
   const ways = rows.slice(0, 3)
   const recentRows = rows.slice(3, 7)
-  /** A folder's parent, as the designer's lists show it under the name. */
-  const parentOf = (label: string) => label.split(/[\\/]/).slice(0, -1).join('\\') || label
+  /** The folder it is in, written as this computer writes paths. */
+  const parentOf = (label: string) => label.replace(/[\\/]?[^\\/]*$/, '')
   return {
     title: 'Pick a first project',
     aside: <ReadyGroup />,
