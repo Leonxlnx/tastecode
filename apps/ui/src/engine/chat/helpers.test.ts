@@ -53,9 +53,20 @@ describe('helperOf', () => {
       tools: 3,
       tokens: 5200,
       at: 1000,
-      now: 'Grep',
+      now: 'Searching',
       needs: 'input',
     })
+  })
+
+  it('says what it is doing in the words of a step, whatever the agent calls its tool', () => {
+    const now = (lastTool: string) => helperOf({ id: 'c', createdAt: 0 }, agent({ lastTool })).now
+    expect(['Bash', 'shell', 'Edit', 'Read'].map(now)).toEqual([
+      'Running a command',
+      'Running a command',
+      'Editing a file',
+      'Reading a file',
+    ])
+    expect(now('mcp__github__list_issues')).toBe('List issues · github')
   })
 
   it('keeps how long a finished one took, and not the tool it was on', () => {
