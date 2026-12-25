@@ -7584,8 +7584,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   );
 }
 
+/* Nothing to scroll means no timeline and so no animation: the edge has to be clear by itself, or it
+   lies over the first message of a short thread. */
 @supports (animation-timeline: scroll()) {
   .yl-edge::after {
+    opacity: 0;
     animation: yl-edge-fade linear both;
     animation-timeline: scroll();
     animation-range: 0 40px;
@@ -7595,6 +7598,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-edge-fade {
   from {
     opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
