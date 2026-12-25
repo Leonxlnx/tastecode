@@ -193,7 +193,7 @@ export function takenAfterAll(chat: string, item: string) {
     const { typed, front } = withoutThese(keptDraft(chat), all)
     if (typed !== keptDraft(chat)) {
       const { above, below } = around(left)
-      const rest = after(typed, below)
+      const rest = below ? after(typed, below) : typed
       const text = over(above, rest, keptFiles(chat).length > 0)
       keepMoved(chat, text, text.length - rest.length - front)
     }

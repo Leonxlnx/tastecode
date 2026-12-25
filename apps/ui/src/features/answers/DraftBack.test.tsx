@@ -174,7 +174,26 @@ describe('a message sent before the app closed', () => {
     beforeEach(() => {
       localStorage.clear()
       onShelf.set('f1', { file: new File(['x'], 'a.txt'), size: '1 B' })
+      // In a browser a range moves along as text before it is taken out; happy-dom's stay.
+      const ranges: Range[] = []
+      const make = document.createRange.bind(document)
+      vi.spyOn(document, 'createRange').mockImplementation(() => {
+        ranges.push(make())
+        return ranges.at(-1)!
+      })
+      const cut = Text.prototype.deleteData
+      vi.spyOn(Text.prototype, 'deleteData').mockImplementation(function (this: Text, from, count) {
+        const after = ranges
+          .filter((range) => range.startContainer === this && range.startOffset > from)
+          .map((range) => ({ range, to: Math.max(from, range.startOffset - count) }))
+        cut.call(this, from, count)
+        for (const { range, to } of after) {
+          range.setStart(this, to)
+          range.collapse(true)
+        }
+      })
     })
+    afterEach(() => vi.restoreAllMocks())
 
     it('under several messages', async () => {
       keepDraft('c1', 'see  and fix it', [{ name: 'f1', at: 4 }])
