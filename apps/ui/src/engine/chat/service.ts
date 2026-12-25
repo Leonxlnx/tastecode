@@ -115,6 +115,7 @@ import {
   NO_REASON,
   notAnswered,
   notChanged,
+  FAILED_START,
   NOT_READ,
   notRead,
   notSent,
@@ -1932,7 +1933,7 @@ export function createChatService(deps: {
     if (earlierChanges && !earlierChanges.carried) {
       note(
         chat,
-        `The earlier chat's uncommitted changes are still in ${earlierChanges.keptIn}. They could not be copied here.`,
+        `The earlier chat’s uncommitted changes are still in ${earlierChanges.keptIn}. They could not be copied here.`,
       )
     }
     threads.set(threadId, chat)
@@ -2431,9 +2432,16 @@ export function createChatService(deps: {
     }
   }
 
-  function returnDraft(chat: Open, id: string, parts: ChatPart[], said: string, showNote = true) {
+  function returnDraft(
+    chat: Open,
+    id: string,
+    parts: ChatPart[],
+    said: string,
+    showNote = true,
+    note = `note:${id}`,
+  ) {
     chat.mirror.removeItem(id)
-    if (showNote) chat.mirror.note(`note:${id}`, said)
+    if (showNote) chat.mirror.note(note, said)
     flush(chat)
     emit({ type: 'chat.draft', chat: chat.ui, parts, why: said })
   }
@@ -2464,7 +2472,7 @@ export function createChatService(deps: {
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state: 'failed', updated: Date.now() }
       failedStarts.keep({ ...row, setup, why: said })
-      returnDraft(chat, id, parts, said)
+      returnDraft(chat, id, parts, said, true, FAILED_START)
       return tellList()
     }
     const kind = row?.summary.kind
@@ -2602,10 +2610,13 @@ export function createChatService(deps: {
           : 'local:'
     const id = `${from}${crypto.randomUUID()}`
     const target = chat
-    // Sent again in a chat whose start failed: it starts anew, and the list says so.
+    // Sent again in a chat whose start failed: it starts anew, and the list says so. So does the
+    // chat: it works from now, and that its message was not sent is no longer true.
     const start = target.thread ? undefined : fresh.get(target.ui)
     if (start && start.summary.state !== 'running') {
       start.summary = { ...start.summary, state: 'running', updated: Date.now() }
+      target.mirror.removeItem(FAILED_START)
+      target.mirror.patchInfo({ since: Date.now() })
       tellList()
     }
     const waits =
@@ -3484,7 +3495,7 @@ export function createChatService(deps: {
     const cwd = summary.cwd || summary.work || ''
     const chat = make(summary.id, undefined, cwd, setup)
     chat.mirror.patchInfo({ since: summary.created, ...(account ? { account } : {}) })
-    chat.mirror.note('note:failed-start', why)
+    chat.mirror.note(FAILED_START, why)
     fresh.set(summary.id, { summary, where: cwd ? where : undefined, from, account })
   }
 

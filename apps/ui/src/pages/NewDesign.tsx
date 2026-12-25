@@ -32,7 +32,6 @@ import {
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
-  folderOf,
   askFind,
   leaveChatsAhead,
   leaveCrashedChat,
@@ -78,6 +77,7 @@ import {
   allProjects,
   chooseProject,
   openFolder,
+  placeName,
   refreshProject,
   switchProject,
   useWorkspace,
@@ -359,24 +359,59 @@ export function NewDesign() {
     setPanelShown(panel.open)
     setWideShown(panel.open && panel.wide)
   }
+  // Where the panel stood just before there was no room for the chat beside it, or room again.
+  const panelLeft = useRef<number | null>(null)
+  const crampedWas = useRef(cramped)
   useLayoutEffect(() => {
     panelSliding.current?.()
     panelSliding.current = null
     const root = shell.current
     root?.style.removeProperty('--yl-panel-now')
     root?.style.removeProperty('--yl-main-now')
-    const slide = panelColumn.current?.firstElementChild as HTMLElement | null | undefined
+    const column = panelColumn.current
+    const slide = column?.firstElementChild as HTMLElement | null | undefined
     slide?.style.removeProperty('width')
+    const turned = crampedWas.current !== cramped
+    crampedWas.current = cramped
+    const left = panelLeft.current
+    const railBox = rail.current?.getBoundingClientRect()
+    if (!turned || left === null || !root || !railBox || !kept.open || kept.wide) return
+    if (reducedMotion() || document.hidden) return
+    // It goes over the chat from there, or gives it back, as with Hide chat (setWide).
+    const inset = cssPx('--nd-card-inset', 8)
+    // Where it ends goes along with the window's edge, which may still be on the move.
+    const end = () => {
+      if (cramped) return railOpen ? 0 : inset
+      const room = window.innerWidth - (railOpen ? railWidth() : 0)
+      return room - Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460)) - inset
+    }
+    const from = Math.max(0, left - railBox.right)
+    const frame = (k: number) =>
+      root.style.setProperty('--yl-main-now', `${snap(from + (end() - from) * k)}px`)
+    frame(0)
+    if (!cramped) setWideShown(true)
+    panelSliding.current = tween(0, 1, WIDE_MS, easePanelIn, frame, () => {
+      panelSliding.current = null
+      root.style.removeProperty('--yl-main-now')
+      if (!cramped) flushSync(() => setWideShown(false))
+    })
   }, [pages.on, cramped])
 
   const cssPx = (name: string, fallback: number) =>
     parseFloat(getComputedStyle(shell.current!).getPropertyValue(name)) || fallback
   const railWidth = () => cssPx('--nd-rail-w', 240)
+  const lookedAt = useRef(false)
   useLayoutEffect(() => {
-    const look = () =>
+    const look = () => {
+      // As the window comes up, it is simply how it is.
+      panelLeft.current = lookedAt.current
+        ? (panelColumn.current?.getBoundingClientRect().left ?? null)
+        : null
+      lookedAt.current = true
       setCramped(
         window.innerWidth - (railOpen ? railWidth() : 0) - PANEL_WIDTH.min < LEAST_CHAT_WIDTH,
       )
+    }
     look()
     window.addEventListener('resize', look)
     return () => window.removeEventListener('resize', look)
@@ -698,6 +733,10 @@ export function NewDesign() {
     const column = panelColumn.current
     if (!root || !column) return
     panelSliding.current?.()
+    // On its way over the chat, or back: it goes on from where it is.
+    const midway = root.style.getPropertyValue('--yl-main-now')
+      ? column.getBoundingClientRect().width
+      : null
     root.style.removeProperty('--yl-main-now')
     if (open) setPanelShown(true)
     const slide = column.firstElementChild as HTMLElement | null
@@ -709,7 +748,7 @@ export function NewDesign() {
       slide.style.width = `${rest - (railOpen ? 0 : cssPx('--nd-card-inset', 8))}px`
     }
     const full = slide?.getBoundingClientRect().width ?? 0
-    const from = column.getBoundingClientRect().width
+    const from = midway ?? column.getBoundingClientRect().width
     const to = open ? full : 0
     const frame = (w: number) => root.style.setProperty('--yl-panel-now', `${snap(w)}px`)
     if (!open && wideShown && slide) {
@@ -940,7 +979,7 @@ export function NewDesign() {
         folderPath !== null && {
           id: 'editor',
           label: `Open in ${editor.name}`,
-          detail: folderOf(folderPath),
+          detail: placeName(folderPath),
           keys: keys('editor', EDITOR_KEYS),
           icon: <EditorIcon />,
           run: () => void openInEditor({ root: folderPath }),
@@ -1006,7 +1045,7 @@ export function NewDesign() {
           id: `chat:${one.id}`,
           group: 'Chats' as const,
           label: one.title || 'New chat',
-          detail: one.cwd ? folderOf(one.cwd) : 'No folder',
+          detail: placeName(one.cwd),
           icon: <ChatIcon />,
           run: () => {
             go(`chat:${one.id}`)

@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -6,9 +7,10 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
-  rmdirSync,
+  renameSync,
   rmSync,
   statSync,
+  rmdirSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -368,6 +370,8 @@ export type RestoreResult = {
 type BackupManifest = { root: string; entries: BackupEntry[]; createdDirs: string[] }
 
 const MANIFEST = 'manifest.json'
+/** Names the copies of files somebody changed since: those stay for the person to look at. */
+const LEFT_ALONE = 'left-alone.json'
 
 /** Thrown when the folder was touched and could not be put back completely. */
 export class KeepRestoreError extends Error {}
@@ -560,6 +564,11 @@ export function hasBackup(backupDir: string): boolean {
   return existsSync(path.join(backupDir, MANIFEST))
 }
 
+/** Whether a backup folder holds copies the person was told about. They are never replayed. */
+export function holdsLeftCopies(backupDir: string): boolean {
+  return existsSync(path.join(backupDir, LEFT_ALONE))
+}
+
 type PathState =
   { kind: 'absent' } | { kind: 'link' } | { kind: 'file'; bytes: Buffer; mode: number }
 
@@ -592,7 +601,8 @@ function setMode(full: string, mode: number | undefined, current: number | undef
  * other path was changed by someone since, an edit saved during the apply or
  * after a crash, and is left as it is and named. Folders the apply created are
  * removed when empty. Synchronous, so it can run before the server answers
- * anyone after a restart.
+ * anyone after a restart. Afterwards the manifest names only what is still to be put
+ * back: the person goes on with the other files, and a later try must not touch them.
  */
 export function restoreBackup(backupDir: string): RestoreResult {
   const manifest = JSON.parse(
@@ -656,6 +666,23 @@ export function restoreBackup(backupDir: string): RestoreResult {
       rmdirSync(dir)
     } catch {
       // Not empty (something else is in it now) or already gone.
+    }
+  }
+  if (result.left.length + result.changed.length > 0) {
+    const named = (paths: string[]) => manifest.entries.filter(({ path }) => paths.includes(path))
+    try {
+      if (result.changed.length > 0)
+        appendFileSync(
+          path.join(backupDir, LEFT_ALONE),
+          `${JSON.stringify(named(result.changed))}\n`,
+        )
+      if (result.left.length > 0) {
+        const next = path.join(backupDir, `${MANIFEST}.next`)
+        writeFileSync(next, JSON.stringify({ ...manifest, entries: named(result.left) }))
+        renameSync(next, path.join(backupDir, MANIFEST))
+      } else rmSync(path.join(backupDir, MANIFEST), { force: true })
+    } catch {
+      // The whole manifest stays, so that nothing it names is lost.
     }
   }
   return result

@@ -50,6 +50,7 @@ import {
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
+import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertInField, isInserting } from './features/composer/insert'
 import { useServerStartFailure } from './features/sidebar/server-start'
@@ -76,9 +77,9 @@ import {
   UnreadFiles,
 } from './chat/outgoing'
 import {
+  allSaid,
   askCommands,
   lastSaid,
-  folderOf,
   renameChat,
   sendMessage,
   setChatSetup,
@@ -105,6 +106,7 @@ import {
   unreadNote,
 } from './chat/composerNote'
 import { whileWorkingWords } from './chat/whileWorking'
+import { backToBox } from './chat/backToBox'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, startBranch, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -183,6 +185,7 @@ import {
 import {
   allProjects,
   openFolder,
+  placeName,
   projectOf,
   refreshProject,
   setBranch,
@@ -479,7 +482,7 @@ export function Composer({
   // No folder: a chat with no project (the host gives it a folder of its own), so there's
   // no branch to show either.
   const none = chat ? chat.cwd === '' : here === NO_FOLDER
-  const place = chat ? folderOf(chat.cwd) : here.name
+  const place = chat ? placeName(chat.cwd) : here.name
   const glyph = chat ? projects.find((one) => one.id === chat.cwd)?.icon : here.icon
   const hue = chat ? projects.find((one) => one.id === chat.cwd)?.color : here.color
   // A new chat's folder shows a branch only once git has said it's a repository (a folder with
@@ -537,8 +540,9 @@ export function Composer({
     moved?: boolean
   } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
-  // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
-  const recalled = useRef<string | null>(null)
+  // The prompt Arrow Up put back and how many before the last it is: while it is unchanged,
+  // Arrow Up goes further back, Arrow Down forward again and Escape takes it out.
+  const recalled = useRef<{ text: string | null; back: number } | null>(null)
   // The command the menu put into a sentence: Enter runs that one from there. A name you
   // wrote out yourself is a word of the sentence.
   const put = useRef<string | null>(null)
@@ -625,6 +629,7 @@ export function Composer({
     say: (late) =>
       setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
   })
+  useFieldGlide(field)
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
     field,
@@ -1509,7 +1514,7 @@ export function Composer({
       ) : worktreeBlocked ? (
         <p className="yl-chat__note" role="alert">
           {repo?.failed
-            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Retry or switch to Local to run in this folder.'
+            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Try again or switch to Local to run in this folder.'
             : 'This folder isn’t a Git repository, so a new worktree can’t be created. Switch to Local to run in this folder.'}
         </p>
       ) : readUnsent ? (
@@ -1580,6 +1585,8 @@ export function Composer({
             spellCheck
             onInput={(e) => {
               if (isInserting(e.currentTarget)) return
+              // Typed in: from here on the words are your own, not one put back.
+              recalled.current = null
               const typed = e.nativeEvent as InputEvent
               if (
                 bullets &&
@@ -1599,6 +1606,47 @@ export function Composer({
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
+              // Before the menus: a message put back that starts with a command, or ends in a file's
+              // name, opens one, and the keys then went through that instead of on through what was said.
+              const steps = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
+              if (steps && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                const box = e.currentTarget
+                const chips = box.querySelector('.yl-inline') !== null
+                const was = recalled.current
+                const at = selectionIn(box)
+                const above = at?.cloneRange()
+                above?.setStart(box, 0)
+                // Put back and not touched since, the caret still behind it. In a message of
+                // several lines the arrow walks up its lines first, as in any text.
+                const same =
+                  was !== null &&
+                  !chips &&
+                  box.textContent === was.text &&
+                  (!at ||
+                    (steps > 0 && was.text.includes('\n')
+                      ? !above!.toString().includes('\n')
+                      : textAround(at).after === ''))
+                const back = same ? was.back + steps : 0
+                const words =
+                  back < 0
+                    ? ''
+                    : back === 0
+                      ? lastSaid(chat?.id ?? null)
+                      : allSaid(chat?.id ?? null)[back]
+                if (same && back < 0) {
+                  e.preventDefault()
+                  recalled.current = null
+                  box.replaceChildren()
+                  sync()
+                  return
+                }
+                if (words && (same || (steps > 0 && !box.textContent && !chips))) {
+                  e.preventDefault()
+                  insertInField(box, words, 'replace')
+                  recalled.current = { text: box.textContent, back }
+                  return
+                }
+              }
               if (mentionOpen && mention) {
                 if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found.length > 0) {
                   e.preventDefault()
@@ -1669,7 +1717,7 @@ export function Composer({
               if (e.key === 'Escape' && recalled.current !== null) {
                 const box = e.currentTarget
                 const same =
-                  box.textContent === recalled.current && !box.querySelector('.yl-inline')
+                  box.textContent === recalled.current.text && !box.querySelector('.yl-inline')
                 recalled.current = null
                 if (same) {
                   // Taken out again: the Escape is spent here, so it stops no turn.
@@ -1700,17 +1748,6 @@ export function Composer({
                 }
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
-              }
-              if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-                const box = e.currentTarget
-                const last =
-                  !box.textContent && !box.querySelector('.yl-inline') && lastSaid(chat?.id ?? null)
-                if (last) {
-                  e.preventDefault()
-                  insertInField(box, last, 'replace')
-                  recalled.current = box.textContent
-                  return
-                }
               }
               const plain = !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey
               if (plain && (e.key === 'Backspace' || e.key === 'Delete')) {
@@ -1808,8 +1845,9 @@ export function Composer({
                 setPicker((open) => (open ? null : { fromKeys }))
               }}
             >
-              {/* A chat brought in may not say which model it had. */}
-              <SwapText text={inUse.name || (chatRead ? 'Choose model' : '')} />
+              {/* A chat brought in may not say which model it had. A new one has none until the
+                  agents are known: nothing to choose yet. */}
+              <SwapText text={inUse.name || (chatRead && roster.complete ? 'Choose model' : '')} />
               <ChevronIcon size={14} />
             </button>
             {/* Only for a model with levels to choose between (its own, keyed so another
@@ -1836,7 +1874,10 @@ export function Composer({
             className="yl-chat__send"
             data-stop=""
             aria-label="Stop"
-            onClick={() => stopChat(chat.id)}
+            onClick={(e) => {
+              stopChat(chat.id)
+              backToBox(e.currentTarget)
+            }}
           >
             <StopIcon />
           </button>

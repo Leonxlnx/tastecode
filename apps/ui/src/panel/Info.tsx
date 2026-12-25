@@ -29,6 +29,7 @@ import {
 import { effortName, modelById } from '../models'
 import { PERMISSIONS } from '../places'
 import type { PaneProps } from '../RightPanel'
+import { Fold } from '../Fold'
 import { Empty } from './parts'
 import { baseName, dirName, shortPath } from '../paths'
 import '../styles/chat.css'
@@ -146,7 +147,7 @@ export function InfoPane({ open }: PaneProps) {
 
   return (
     <div className="yl-pane__body">
-      <div className="yl-info">
+      <div className="yl-info" key={chat.id}>
         <div>
           <h2 className="yl-info__title">{chat.title}</h2>
           <p className="yl-info__state">
@@ -166,7 +167,7 @@ export function InfoPane({ open }: PaneProps) {
           )}
           <Row name="Model">{model}</Row>
           <Row name="Effort">{EFFORTS[info.setup.effort] ?? effortName(info.setup.effort)}</Row>
-          <Row name="Permissions">{mode?.label ?? info.setup.mode}</Row>
+          <Row name="Mode">{mode?.label ?? info.setup.mode}</Row>
         </section>
 
         <section className="yl-info__group" aria-label="Where it runs">
@@ -184,17 +185,19 @@ export function InfoPane({ open }: PaneProps) {
           )}
         </section>
 
-        {info.context && (
-          <section className="yl-info__group" aria-label="Context">
-            <h3 className="yl-info__label">Context</h3>
-            <div className="yl-info__bar" data-high={full >= 80 || undefined}>
-              <div className="yl-info__fill" style={{ scale: `${Math.min(1, full / 100)} 1` }} />
-            </div>
-            <Row name={`${full}% full`}>
-              {count(info.context.used)} of {count(info.context.max)} tokens
-            </Row>
-          </section>
-        )}
+        <Fold>
+          {info.context && (
+            <section className="yl-info__group" aria-label="Context">
+              <h3 className="yl-info__label">Context</h3>
+              <div className="yl-info__bar" data-high={full >= 80 || undefined}>
+                <div className="yl-info__fill" style={{ scale: `${Math.min(1, full / 100)} 1` }} />
+              </div>
+              <Row name={`${full}% full`}>
+                {count(info.context.used)} of {count(info.context.max)} tokens
+              </Row>
+            </section>
+          )}
+        </Fold>
 
         <section className="yl-info__group" aria-label="What it has used">
           <h3 className="yl-info__label">Used</h3>
@@ -211,30 +214,32 @@ export function InfoPane({ open }: PaneProps) {
           )}
         </section>
 
-        {info.tasks.length > 0 && (
-          <section className="yl-info__group" aria-label="Tasks">
-            <h3 className="yl-info__label">
-              Tasks · {info.tasks.filter((task) => task.state === 'done').length} of{' '}
-              {info.tasks.length}
-            </h3>
-            <ol className="yl-plan__list">
-              {info.tasks.map((task, i) => (
-                <li key={i} className="yl-plan__task" data-state={task.state}>
-                  <span className="yl-plan__mark">
-                    {task.state === 'done' ? (
-                      <TaskDoneIcon />
-                    ) : task.state === 'running' && busy ? (
-                      <RunningIcon kind="chase" />
-                    ) : (
-                      <TaskOpenIcon />
-                    )}
-                  </span>
-                  <span className="yl-plan__text">{task.text}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
+        <Fold>
+          {info.tasks.length > 0 && (
+            <section className="yl-info__group" aria-label="Tasks">
+              <h3 className="yl-info__label">
+                Tasks · {info.tasks.filter((task) => task.state === 'done').length} of{' '}
+                {info.tasks.length}
+              </h3>
+              <ol className="yl-plan__list">
+                {info.tasks.map((task, i) => (
+                  <li key={i} className="yl-plan__task" data-state={task.state}>
+                    <span className="yl-plan__mark">
+                      {task.state === 'done' ? (
+                        <TaskDoneIcon />
+                      ) : task.state === 'running' && busy ? (
+                        <RunningIcon kind="chase" />
+                      ) : (
+                        <TaskOpenIcon />
+                      )}
+                    </span>
+                    <span className="yl-plan__text">{task.text}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+        </Fold>
 
         <section className="yl-info__group" aria-label="Files changed">
           <h3 className="yl-info__label">

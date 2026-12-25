@@ -4,7 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { ProviderIdSchema, type DomainEvent, type Item, type ProviderId } from '@harness/contracts'
-import type { ChatImportReader, SavedChat, SavedProject } from './chat-import.js'
+import {
+  UNAVAILABLE_ATTACHMENT,
+  type ChatImportReader,
+  type SavedChat,
+  type SavedProject,
+} from './chat-import.js'
 import { DatabaseSync } from './sqlite.js'
 import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
 
@@ -16,8 +21,12 @@ import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
  */
 const V2_FILE = 'statev2.sqlite'
 const LEGACY_FILE = 'state.sqlite'
+/** What SQLite says of a file without the tables (1), a damaged one (11) and no database (26). */
+const UNREADABLE_DATABASE = new Set([1, 11, 26])
 /** What a tool step keeps. A preview tool saved whole screenshots as text. */
 const TOOL_TEXT_CHARACTERS = 64_000
+/** How much of that is its end, where a failed build says why. */
+const TOOL_TEXT_END_CHARACTERS = 24_000
 const ATTACHMENT_EXTENSIONS = new Map([
   ['image/png', '.png'],
   ['image/jpeg', '.jpg'],
@@ -61,19 +70,41 @@ export function createT3CodeReader(options: {
     options.root ?? process.env['T3CODE_HOME'] ?? path.join(os.homedir(), '.t3'),
     'userdata',
   )
-  const database = () => {
-    if (existsSync(path.join(userData, V2_FILE))) return { file: V2_FILE, v2: true }
-    if (existsSync(path.join(userData, LEGACY_FILE))) return { file: LEGACY_FILE, v2: false }
-    return undefined
-  }
   const open = (file: string) =>
     new DatabaseSync(path.join(userData, file), { readOnly: true, allowExtension: false })
+  /** A newer file that is damaged, or that the chats never moved to, must not hide the older one. */
+  const holdsChats = () => {
+    try {
+      const db = open(V2_FILE)
+      try {
+        return (
+          db.prepare('SELECT 1 FROM orchestration_v2_projection_threads LIMIT 1').get() !==
+          undefined
+        )
+      } finally {
+        db.close()
+      }
+    } catch (error) {
+      // One in use or out of reach for a moment is no reason to list what is older.
+      const code = Number((error as { errcode?: unknown }).errcode)
+      if (UNREADABLE_DATABASE.has(code & 0xff)) return false
+      throw error
+    }
+  }
+  const find = () => {
+    const legacy = existsSync(path.join(userData, LEGACY_FILE))
+    if (existsSync(path.join(userData, V2_FILE)) && (!legacy || holdsChats()))
+      return { file: V2_FILE, v2: true }
+    return legacy ? { file: LEGACY_FILE, v2: false } : undefined
+  }
+  /** The file whose chats were listed: each is read from there. */
+  let listed: ReturnType<typeof find>
   return {
     id: 't3-code',
     name: 'T3 Code',
-    present: () => database() !== undefined,
+    present: () => [V2_FILE, LEGACY_FILE].some((file) => existsSync(path.join(userData, file))),
     projects() {
-      const found = database()
+      const found = find()
       if (!found) return []
       const db = open(found.file)
       try {
@@ -83,7 +114,7 @@ export function createT3CodeReader(options: {
       }
     },
     async list() {
-      const found = database()
+      const found = (listed = find())
       if (!found) return []
       const db = open(found.file)
       try {
@@ -93,7 +124,7 @@ export function createT3CodeReader(options: {
       }
     },
     async read(chat) {
-      const found = database()
+      const found = listed ?? find()
       if (!found) return []
       const files: Attachments = {
         saved: path.join(options.attachmentsDir, 't3-code'),
@@ -681,7 +712,9 @@ function toolCall(
 function capped(value: string): string {
   if (value.length <= TOOL_TEXT_CHARACTERS) return value
   // A sliced V8 string keeps the full backing store alive. Copy only the preview.
-  return Buffer.from(value.slice(0, TOOL_TEXT_CHARACTERS)).toString() + '… (shortened on import)'
+  const part = (from: number, to?: number) => Buffer.from(value.slice(from, to)).toString()
+  const start = part(0, TOOL_TEXT_CHARACTERS - TOOL_TEXT_END_CHARACTERS)
+  return `${start}\n… (shortened on import)\n${part(-TOOL_TEXT_END_CHARACTERS)}`
 }
 
 function duration(payload: Row): Pick<Item, 'durationMs'> | undefined {
@@ -753,7 +786,7 @@ function attachments(source: Row, files: Attachments, missing: string[]): string
 }
 
 function unavailableLine(label: string): string {
-  return `[Attachment unavailable: ${label}]`
+  return `${UNAVAILABLE_ATTACHMENT} ${label}]`
 }
 
 /** Returns the files that could not be copied (locked, or only in the cloud), with their names. */

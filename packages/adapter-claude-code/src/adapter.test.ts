@@ -2872,6 +2872,25 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it('says where the first command of a process starts, for its shell does not outlive it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const items: Item[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'item.started' || event.type === 'item.completed') items.push(event.item)
+    })
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Look around')
+    fake.queries[0]!.emitMessage(bashCalls('message-bash', ['cd web', 'ls']))
+    await tick()
+    const named = (command: string) => items.filter((item) => item.command === command)
+    expect(named('cd web').length).toBeGreaterThan(0)
+    expect(named('cd web').every((item) => item.cwd === '/repo')).toBe(true)
+    expect(named('ls').length).toBeGreaterThan(0)
+    expect(named('ls').some((item) => 'cwd' in item)).toBe(false)
+    adapter.dispose()
+  })
+
   it.each(['answers the Stop', 'never answers the Stop'] as const)(
     'ends a stopped turn whose run never reports, process and all, when Claude %s',
     async (variant) => {

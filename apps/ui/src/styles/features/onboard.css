@@ -1516,24 +1516,16 @@ button.f-onboard__btn:hover {
   transform: scale(0.92);
 }
 
-/* Signed in: the colour arrives with one generous swell and settles (no bounce). */
+/* Signed in: the colour arrives as the mark grows to its size, never past it. */
 @keyframes f-onboard-bloom {
-  0% {
+  from {
     transform: scale(0.86);
-  }
-
-  45% {
-    transform: scale(1.16);
-  }
-
-  100% {
-    transform: none;
   }
 }
 
 .f-onboard__flock-mark[data-signed] .f-onboard__flock-inner {
   transform: none;
-  animation: f-onboard-bloom 640ms var(--ease-out) both;
+  animation: f-onboard-bloom 320ms var(--ease-out) both;
 }
 
 .f-onboard__tile {
@@ -2225,16 +2217,30 @@ button.f-onboard__btn:hover,
   }
 }
 
-/* Asked for again from Settings: no dark, no light arriving; the layer itself comes in over the
-   lit app, then the welcome plays as usual. */
+/* The layer comes in over the app, and again as New project's dialog gives its place back. */
 @keyframes f-onboard-layer-in {
   from {
     opacity: 0;
   }
 }
 
+.f-onboard--window {
+  animation: f-onboard-layer-in 200ms var(--ease-out) backwards;
+}
+
+/* Asked for again from Settings: no dark, no light arriving; the layer itself comes in over the
+   lit app, then the welcome plays as usual. */
 .f-onboard--window[data-again] {
   animation: f-onboard-layer-in 420ms var(--ease-out) both;
+}
+
+/* What was looked for, and a step's way on once there is one, come in where they stand. */
+.f-onboard__tiles,
+.f-onboard__details,
+.f-onboard__foot .f-onboard__go,
+.f-onboard__tile .f-onboard__btn,
+.f-onboard__tile .f-onboard__mini {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 .f-onboard--window[data-again] .f-onboard__dawn,
@@ -2480,18 +2486,9 @@ button.f-onboard__btn:hover,
 }
 
 @keyframes f-onboard-pop {
-  0% {
+  from {
     opacity: 0;
-    transform: scale(0.4);
-  }
-
-  60% {
-    opacity: 1;
-    transform: scale(1.15);
-  }
-
-  100% {
-    transform: none;
+    transform: scale(0.8);
   }
 }
 
@@ -2500,7 +2497,7 @@ button.f-onboard__btn:hover,
 }
 
 .f-onboard__tile[data-landed] .f-onboard__done {
-  animation: f-onboard-pop 480ms var(--ease-out) 140ms both;
+  animation: f-onboard-pop 240ms var(--ease-out) 140ms both;
 }
 
 /* The app's mark. */
@@ -3008,6 +3005,7 @@ button.f-onboard__btn:hover,
   .f-onboard__flock-ghost,
   .f-onboard__tile-light::before,
   .f-onboard__done,
+  .f-onboard--window,
   .f-onboard--window[data-again] {
     animation: none !important;
   }

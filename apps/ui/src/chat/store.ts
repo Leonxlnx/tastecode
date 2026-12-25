@@ -842,6 +842,19 @@ export function lastSaid(chat: string | null) {
   return ''
 }
 
+/** What you wrote in a chat, the newest first: its messages of words alone, one said twice in a
+    row once. */
+export function allSaid(chat: string | null): string[] {
+  if (!chat) return lastSent ? [lastSent] : []
+  const said: string[] = []
+  for (const item of (state.open[chat]?.items ?? []).toReversed()) {
+    if (item.kind !== 'user' || !item.parts.every((part) => 'text' in part)) continue
+    const words = wordsOf(item)
+    if (words && words !== said.at(-1)) said.push(words)
+  }
+  return said
+}
+
 const drafts = new Map<string, string>()
 export function takeDraft(chat: string) {
   const draft = drafts.get(chat)

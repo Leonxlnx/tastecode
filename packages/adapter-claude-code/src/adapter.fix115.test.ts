@@ -339,6 +339,54 @@ describe('S007 & S012: session approval permissions never broaden or persist', (
     expect(writeResult).not.toHaveProperty('updatedPermissions')
   })
 
+  it('remembers "for this session" for the one file its card named, and for nothing else', async () => {
+    const { adapter, inputs, events } = liveAdapter()
+    const thread = await adapter.startThread('/repo', { approval: 'ask' })
+    await adapter.sendTurn(thread.id, 'Edit it')
+    const canUseTool = inputs[0]!.options.canUseTool!
+    const acceptEdits: PermissionUpdate = {
+      type: 'setMode',
+      mode: 'acceptEdits',
+      destination: 'session',
+    }
+    const asked = () => events.flatMap((e) => (e.type === 'approval.requested' ? [e.request] : []))
+    /** Whether the edit was put to the user; `answer` is what they say to it. */
+    const asks = async (
+      toolName: string,
+      input: Record<string, unknown>,
+      answer: 'approve-session' | 'deny' = 'deny',
+      more: { blockedPath?: string; suggestions?: PermissionUpdate[] } = {},
+    ) => {
+      const before = asked().length
+      const result = canUseTool(toolName, input, {
+        signal: new AbortController().signal,
+        toolUseID: crypto.randomUUID(),
+        suggestions: [acceptEdits],
+        ...more,
+      })
+      await tick()
+      const request = asked()[before]
+      if (request) adapter.respondToApproval(request.id, answer)
+      expect((await result)?.behavior).toBe(request && answer === 'deny' ? 'deny' : 'allow')
+      return request !== undefined
+    }
+    const file = { file_path: '/repo/a.txt' }
+
+    expect(await asks('Edit', file, 'approve-session')).toBe(true)
+    expect(await asks('Edit', file)).toBe(false)
+    expect(await asks('Write', { ...file, content: 'new' })).toBe(false)
+
+    expect(await asks('Edit', { file_path: '/repo/b.txt' })).toBe(true)
+    expect(await asks('Bash', { command: 'rm /repo/a.txt' })).toBe(true)
+    expect(await asks('NotebookEdit', { notebook_path: '/repo/a.txt' })).toBe(true)
+    // Claude no longer takes it for an ordinary file of the project.
+    expect(await asks('Edit', file, 'deny', { suggestions: [] })).toBe(true)
+    expect(await asks('Edit', file, 'deny', { blockedPath: '/etc/hosts' })).toBe(true)
+
+    await adapter.setApproval('ask')
+    expect(await asks('Edit', file)).toBe(true)
+  })
+
   it.each(['sdk', 'cli'] as const)(
     'sends only session-scoped addRules over the wire through the %s runtime',
     async (runtime: ClaudeRuntime) => {

@@ -605,7 +605,7 @@ describe('tools', () => {
       tool: 'search',
       name: 'Grep',
       title: 'Search',
-      detail: '"TODO" in the chat\'s folder',
+      detail: '"TODO" in the chat’s folder',
       state: 'done',
       output: 'src/a.ts:3: TODO',
     })
@@ -964,7 +964,7 @@ describe('asks', () => {
       const chat = run([started(), cut])
       const row = chat.history().items[0] as { full?: string }
       expect(row).toMatchObject({ id: 'ask:p3', state: 'asking' })
-      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn't shown$/)
+      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn’t shown$/)
       // The braces of an example before the input are not the input.
       const example = `mcp__shell__run\nRuns a command, as in\n{"command":"ls"}\n${JSON.stringify(input)}`
       const described = run([
@@ -975,7 +975,7 @@ describe('asks', () => {
         },
       ])
       expect(described.history().items[0]).toMatchObject({
-        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn't shown`,
+        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn’t shown`,
       })
       chat.apply(begin({ id: 'x1', type: 'tool_call', text }), 9)
       expect(chat.history().items).toEqual([

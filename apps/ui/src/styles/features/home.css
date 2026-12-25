@@ -50,7 +50,14 @@
 @container f-home-line (height < 96px) {
   .f-home-line__text {
     visibility: hidden;
+    opacity: 0;
   }
+}
+
+.f-home-line__text {
+  transition:
+    opacity var(--dur-page-in) ease,
+    visibility var(--dur-page-in);
 }
 
 .f-home-line__text[data-arrive] {

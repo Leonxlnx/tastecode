@@ -11,6 +11,8 @@
  * where the list names one.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { glideHeight } from '../glide'
+import { useLinger } from '../linger'
 import type { SettingsSection } from '../Settings'
 
 export type SearchEntry = {
@@ -260,6 +262,11 @@ function bringUp({ label, behind }: Pick<Hit, 'label' | 'behind'>) {
   requestAnimationFrame(look)
 }
 
+const NONE: string[] = []
+/** --dur-popup-out. */
+const GONE_MS = 110
+const RESIZE: KeyframeAnimationOptions = { duration: 180, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
+
 export function SettingsSearch({
   sections,
   onGo,
@@ -283,10 +290,19 @@ export function SettingsSearch({
   })
   const hits = searchSettings(query, sections)
   const showing = open && query.trim() !== ''
+  // As it goes, with the field empty already, it is what it last was.
+  const [last, setLast] = useState('')
+  if (showing && last !== query) setLast(query)
+  const card = useLinger(showing ? ['found'] : NONE, String, GONE_MS)[0]
+  const rows = showing ? hits : card ? searchSettings(last, sections) : hits
+  const height = useRef(0)
+  useLayoutEffect(() => {
+    const list = found.current
+    height.current = list && showing ? glideHeight(list, height.current, RESIZE) : 0
+  }, [query, showing])
 
   const go = (hit: Hit) => {
     setQuery('')
-    setAt(0)
     setOpen(false)
     onGo(hit.section)
     if (hit.label !== hit.where) bringUp(hit)
@@ -343,20 +359,22 @@ export function SettingsSearch({
           }
         }}
       />
-      {showing && (
+      {card && (
         <div
           ref={found}
           className="yl-set__found"
+          data-gone={card.gone || undefined}
+          inert={card.gone}
           id={list}
           role="listbox"
           aria-label="Search results"
         >
-          {hits.length === 0 ? (
+          {rows.length === 0 ? (
             <p className="yl-set__hint">Nothing in Settings matches.</p>
           ) : (
-            hits.map((hit, index) => (
+            rows.map((hit, index) => (
               <div key={`${hit.section}:${hit.label}`} role="presentation">
-                {(index === 0 || hits[index - 1]?.section !== hit.section) && (
+                {(index === 0 || rows[index - 1]?.section !== hit.section) && (
                   <div className="yl-set__group">{hit.where}</div>
                 )}
                 <button

@@ -114,6 +114,7 @@ vi.mock('../../workspace', () => ({
   useWorkspace: () => ({}),
   projectOf: () => ({ id: '', name: '', path: '', opened: false }),
   openFolder: async () => {},
+  placeName: (path: string) => path,
 }))
 vi.mock('../../flip', () => ({ snapshot: () => null, play: () => {} }))
 vi.mock('../../running', () => ({ drawRunning: () => () => {} }))

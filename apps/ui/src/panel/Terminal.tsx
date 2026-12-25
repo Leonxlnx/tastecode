@@ -301,7 +301,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
         {!waiting && visible.length === 0 && hasStarted && (
           <Empty
             title="No terminal open"
-            detail="Shells open in the project's folder."
+            detail="Shells open in the project’s folder."
             action={{ label: 'New terminal', icon: <PlusIcon />, onClick: () => open() }}
           />
         )}

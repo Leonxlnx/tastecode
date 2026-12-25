@@ -18,7 +18,7 @@ describe('composerNote', () => {
     expect(composerNote({ ...ready, agent: false, gone: true })).toBe('folder-gone')
     expect(composerNote({ ...ready, switchFailed: true, gone: true })).toBe('switch-failed')
     expect(goneFolderNote('E:/work/app')).toBe(
-      "This chat's folder E:/work/app is gone (moved or deleted). Put it back, or start a new chat in another project.",
+      'This chat’s folder E:/work/app is gone (moved or deleted). Put it back, or start a new chat in another project.',
     )
   })
 

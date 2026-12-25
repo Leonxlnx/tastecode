@@ -30,10 +30,10 @@ function where(path: string, cwd: string): { inside: boolean; rest: string } {
 export function folderWords(path: string, cwd: string): string {
   const clean = path.trim()
   if (!cwd) return clean ? `in ${clean}` : ''
-  if (!clean) return "in the chat's folder"
+  if (!clean) return 'in the chat’s folder'
   const { inside, rest } = where(clean, cwd)
-  if (!inside) return `outside the chat's folder, in ${clean}`
-  return rest ? `in ${rest}` : "in the chat's folder"
+  if (!inside) return `outside the chat’s folder, in ${clean}`
+  return rest ? `in ${rest}` : 'in the chat’s folder'
 }
 
 /** ".ts files", ".ts and .tsx files", or undefined when the name part is not that simple. */

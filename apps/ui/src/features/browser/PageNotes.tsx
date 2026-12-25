@@ -157,10 +157,16 @@ export function NotesBar({
   onDone: () => void
 }) {
   const shown = on || said !== null
-  const words = on
-    ? NOTES_SAY[round.status] ||
-      (images ? countOf(round.notes.length) : `${countOf(round.notes.length)} · ${TEXT_ONLY}`)
+  const now = on
+    ? round.status === 'empty' && !images
+      ? `${NOTES_SAY.empty} · ${TEXT_ONLY}`
+      : NOTES_SAY[round.status] ||
+        (images ? countOf(round.notes.length) : `${countOf(round.notes.length)} · ${TEXT_ONLY}`)
     : (said ?? '')
+  // It folds away with what it said last (as PageBar, BrowserTools.tsx).
+  const [last, setLast] = useState(now)
+  if (shown && now !== last) setLast(now)
+  const words = shown ? now : last
   return (
     <div
       className="yl-acc f-browser-agent"
@@ -173,9 +179,7 @@ export function NotesBar({
           <span className="f-browser-agent__mark">
             <PencilIcon size={14} />
           </span>
-          <span className="f-browser-agent__words">
-            {on && round.status === 'empty' && !images ? `${words} · ${TEXT_ONLY}` : words}
-          </span>
+          <span className="f-browser-agent__words">{words}</span>
           {on && (
             <button className="yl-textbtn f-browser-agent__stop" onClick={onDone}>
               {round.notes.length > 0 || round.writing ? 'Add to chat' : 'Done'}

@@ -68,7 +68,7 @@ export function askLost(chosen: string, shown: string, plan: boolean, asks = tru
 /** What the server answers a send in a project whose folder is gone (orchestrator.ts
     goneFolderMessage), said before the send. */
 export const goneFolderNote = (folder: string) =>
-  `This chat's folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`
+  `This chat’s folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`
 
 /** Said when /fork has nothing it can copy (no finished turn, or one under way). New. */
 export const CANT_FORK = 'This chat can’t be forked yet.'

@@ -205,7 +205,8 @@ describe('New project', () => {
     expect(cloneProject).not.toHaveBeenCalled()
     expect(page.querySelector('.yl-np__error')!.textContent).toMatch(/^That isn’t a repository/)
     await typeInto(field, 'owner/shop')
-    expect(page.querySelector('.yl-np__error')!.textContent).toBe('')
+    // Its place closes, out of reach (Fold.tsx).
+    expect(page.querySelector('.yl-np__error')!.closest('[inert]')).not.toBeNull()
     expect(page.querySelector('.yl-np__path')!.textContent).toMatch(/shop/)
     await go()
     expect(cloneProject.mock.calls[0]!.slice(0, 2)).toEqual([
@@ -271,7 +272,7 @@ describe('New project', () => {
   it('closes at once when there is nothing to say', async () => {
     made.value = { path: 'E:/code/shop' }
     await create()
-    expect(page.querySelector('.yl-np__error')!.textContent).toBe('')
+    expect(page.querySelector('.yl-np__error')).toBeNull()
     expect(closeNewProject).toHaveBeenCalledOnce()
   })
 })

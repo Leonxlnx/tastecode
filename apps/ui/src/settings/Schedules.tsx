@@ -607,27 +607,33 @@ function ScheduleForm({
       <SettingRow label="When">
         <Segments value={kind} options={KINDS} onChange={setKind} label="When" />
       </SettingRow>
-      {kind === 'weekdays' && (
-        <div className="yl-set__form-row f-sched-wrap f-sched-days" role="group" aria-label="Days">
-          {WEEK.map((day) => {
-            const on = days.includes(day)
-            return (
-              <button
-                key={day}
-                type="button"
-                className="yl-set__btn"
-                data-ink={on ? '' : undefined}
-                aria-pressed={on}
-                onClick={() =>
-                  setDays(on ? days.filter((one) => one !== day) : [...days, day].sort())
-                }
-              >
-                {dayName(day)}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <Fold>
+        {kind === 'weekdays' && (
+          <div
+            className="yl-set__form-row f-sched-wrap f-sched-days"
+            role="group"
+            aria-label="Days"
+          >
+            {WEEK.map((day) => {
+              const on = days.includes(day)
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className="yl-set__btn"
+                  data-ink={on ? '' : undefined}
+                  aria-pressed={on}
+                  onClick={() =>
+                    setDays(on ? days.filter((one) => one !== day) : [...days, day].sort())
+                  }
+                >
+                  {dayName(day)}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </Fold>
       {kind === 'webhook' ? (
         <p className="yl-set__about f-sched-about">
           Save it first. It then has an address (a webhook) that a program on this computer can call
@@ -662,7 +668,7 @@ function ScheduleForm({
           <ChevronIcon size={12} />
         </button>
       </SettingRow>
-      <SettingRow label="Access">
+      <SettingRow label="Mode">
         <Segments
           value={mode}
           options={ACCESS}
@@ -671,7 +677,7 @@ function ScheduleForm({
             if (next !== mode) setConfirmFull(false)
             setMode(next)
           }}
-          label="Access"
+          label="Mode"
         />
       </SettingRow>
       <ModelPicker
@@ -685,14 +691,16 @@ function ScheduleForm({
         }}
         onClose={() => setPicking(false)}
       />
-      {mode === 'full' && (
-        <Toggle
-          label="Let it work without asking"
-          detail="It changes files and runs commands by itself, also while you are away"
-          on={confirmFull}
-          onChange={setConfirmFull}
-        />
-      )}
+      <Fold>
+        {mode === 'full' && (
+          <Toggle
+            label="Let it work without asking"
+            detail="It changes files and runs commands by itself, also while you are away"
+            on={confirmFull}
+            onChange={setConfirmFull}
+          />
+        )}
+      </Fold>
       <Fold>
         {failed && phase === 'idle' && (
           <p className="yl-set__note yl-set__note--error" role="alert">

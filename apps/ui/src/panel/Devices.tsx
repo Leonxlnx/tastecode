@@ -12,6 +12,8 @@
  */
 import { useEffect, useRef, type RefObject } from 'react'
 import type { Device, DevicesState } from '@yolren/contracts'
+import { Flipping } from '../Flipping'
+import { Fold } from '../Fold'
 import { PRODUCT_NAME } from '../product'
 import { PowerIcon, RefreshIcon, RunningIcon, SimulatorIcon } from '../icons'
 import type { PaneProps } from '../RightPanel'
@@ -38,13 +40,13 @@ export function DevicesPane({ active }: PaneProps) {
     if (active && devices.on) refreshDevices()
   }, [active, devices.on])
 
-  // The device the agent opened, brought into view.
-  useEffect(() => {
+  // The device the agent opened, brought into view: before the rows glide to their new order.
+  const bring = () => {
     if (!opened) return
     list.current
       ?.querySelector(`[data-device="${CSS.escape(opened)}"]`)
       ?.scrollIntoView({ block: 'nearest' })
-  }, [opened])
+  }
 
   const running = devices.devices.filter((device) => device.running).length
   const reading = devices.busy?.includes('read') ?? false
@@ -64,7 +66,7 @@ export function DevicesPane({ active }: PaneProps) {
         )}
       </PaneHead>
       <div className="yl-pane__body">
-        <Body devices={devices} opened={opened} list={list} />
+        <Body devices={devices} opened={opened} list={list} onSettle={bring} />
       </div>
     </>
   )
@@ -74,15 +76,19 @@ function Body({
   devices,
   opened,
   list,
+  onSettle,
 }: {
   devices: DevicesState
   opened: string | null
   list: RefObject<HTMLDivElement | null>
+  /** The rows stand in a new order, nothing gliding yet. */
+  onSettle: () => void
 }) {
   if (!devices.known) return null
   if (!devices.available && devices.failed)
     return (
       <Empty
+        key="failed"
         title="Couldn’t read the devices"
         detail={devices.failed.error}
         action={{ label: 'Try again', icon: <RefreshIcon />, onClick: refreshDevices }}
@@ -91,6 +97,7 @@ function Body({
   if (!devices.available)
     return (
       <Empty
+        key="none"
         title="No simulators here"
         detail={`This ${PRODUCT_NAME} server can’t run simulators or emulators.`}
       />
@@ -98,6 +105,7 @@ function Body({
   if (!devices.on)
     return (
       <Empty
+        key="off"
         title="Simulators are off"
         detail="Turn them on to run Android emulators here, for you and the agent."
         action={{ label: 'Turn on', icon: <PowerIcon />, onClick: setUpDevices }}
@@ -106,6 +114,7 @@ function Body({
   if (devices.hub?.state === 'failed')
     return (
       <Empty
+        key="hub"
         title="The simulators didn’t start"
         detail={devices.hub.detail ?? 'Try again in a moment.'}
         action={{ label: 'Try again', icon: <RefreshIcon />, onClick: refreshDevices }}
@@ -119,6 +128,7 @@ function Body({
   if (sorted.length === 0)
     return (
       <Empty
+        key={devices.hub ? 'looking' : 'empty'}
         title={devices.hub ? 'Looking for devices…' : 'No devices yet'}
         detail={
           android?.available === false
@@ -132,9 +142,15 @@ function Body({
     )
   return (
     <div className="f-browser-devices" ref={list}>
-      {sorted.map((device) => (
-        <DeviceRow key={device.id} device={device} first={device.id === opened} />
-      ))}
+      <Flipping
+        className="f-browser-devices__rows"
+        of={[opened, ...sorted.map((device) => device.id)].join(' ')}
+        onSettle={onSettle}
+      >
+        {sorted.map((device) => (
+          <DeviceRow key={device.id} device={device} first={device.id === opened} />
+        ))}
+      </Flipping>
       <button
         className="f-browser-devices__agents yl-hov"
         role="switch"
@@ -150,16 +166,20 @@ function Body({
         </span>
         <span className="yl-switch" data-on={devices.agents ? '' : undefined} aria-hidden />
       </button>
-      {ios?.available === false && (
-        <p className="f-browser-devices__note">
-          {ios.reason ?? 'The iOS Simulator needs a Mac with Xcode.'}
-        </p>
-      )}
-      {devices.failed && (
-        <p className="f-browser-devices__error" role="alert">
-          {devices.failed.error}
-        </p>
-      )}
+      <Fold>
+        {ios?.available === false && (
+          <p className="f-browser-devices__note">
+            {ios.reason ?? 'The iOS Simulator needs a Mac with Xcode.'}
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {devices.failed && (
+          <p className="f-browser-devices__error" role="alert">
+            {devices.failed.error}
+          </p>
+        )}
+      </Fold>
     </div>
   )
 }
@@ -178,6 +198,7 @@ function DeviceRow({ device, first }: { device: Device; first: boolean }) {
     <div
       className="f-browser-device"
       data-device={device.id}
+      data-flip={device.id}
       data-running={device.running || undefined}
       data-on={first || undefined}
     >
@@ -193,7 +214,9 @@ function DeviceRow({ device, first }: { device: Device; first: boolean }) {
                 .filter(Boolean)
                 .join(' · ')}
             </span>
-            {device.agent && <span className="f-browser-device__agent">Opened by the agent</span>}
+            {device.agent && (
+              <span className="f-browser-device__agent yl-arrive">Opened by the agent</span>
+            )}
           </span>
         </span>
         <button
@@ -204,11 +227,13 @@ function DeviceRow({ device, first }: { device: Device; first: boolean }) {
           {device.running ? 'Shut down' : 'Start'}
         </button>
       </div>
-      {failed && (
-        <p className="f-browser-devices__error" role="alert">
-          {failed}
-        </p>
-      )}
+      <Fold>
+        {failed && (
+          <p className="f-browser-devices__error" role="alert">
+            {failed}
+          </p>
+        )}
+      </Fold>
     </div>
   )
 }

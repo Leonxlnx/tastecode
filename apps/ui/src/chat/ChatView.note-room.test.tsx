@@ -116,9 +116,16 @@ describe("the dock's rules", () => {
     expect(rule(/\n\.yl-thread__dock > \.yl-chat\[data-docked\]/)).toMatch(
       /margin-top:\s*var\(--yl-note-room, 0px\)/,
     )
-    // At once when a note comes: a row easing down over it would be drawn on it meanwhile.
+    // The room opens within 200 ms, most of it in the first 80; the note shows only then.
     expect(rule(/\n\.yl-thread__dock > \.yl-chat\[data-docked\]:has\(\.yl-chat__note\)/)).toMatch(
-      /transition:\s*none/,
+      /transition-duration:\s*200ms/,
+    )
+    const notes = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles/features/composer.css'),
+      'utf8',
+    )
+    expect(notes).toMatch(
+      /\.yl-chat__note \{\s*animation: f-composer-in 160ms ease 80ms backwards;/,
     )
   })
 

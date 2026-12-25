@@ -29,10 +29,13 @@ import { followEnd, type Follower } from '../chat/follow'
 import { Notice, Question, Steps } from '../chat/items'
 import { rowsOf } from '../chat/rows'
 import { stopChat, took, useChat, useCurrentChat, wordsOf } from '../chat/store'
+import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
 import { ArrowIcon, FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
 import { CheckIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { Flipping } from '../Flipping'
+import { Fold } from '../Fold'
 import { Empty, PaneHead, Tool } from './parts'
 import { useHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
@@ -78,7 +81,9 @@ export function HelpersPane({ active }: PaneProps) {
 
   return (
     <>
-      <PaneHead title="Helpers" detail={running.length ? `${running.length} running` : undefined} />
+      <Fold>
+        {running.length > 0 && <PaneHead title="Helpers" detail={`${running.length} running`} />}
+      </Fold>
       <div className="yl-pane__body">
         {!current ? (
           <Empty title="No chat open" detail="Open a chat to see the helpers its agent starts." />
@@ -88,10 +93,13 @@ export function HelpersPane({ active }: PaneProps) {
             detail="When the agent hands part of the work to a helper, it shows up here."
           />
         ) : (
-          <div className="f-subagents-list">
+          <Flipping
+            className="f-subagents-list"
+            of={[...running, null, ...ended].map((helper) => helper?.item ?? '|').join(' ')}
+          >
             <Group label="Running" helpers={running} now={now} onOpen={open} />
             <Group label="Done" helpers={ended} now={now} onOpen={open} />
-          </div>
+          </Flipping>
         )}
       </div>
     </>
@@ -112,7 +120,7 @@ function Group({
   if (helpers.length === 0) return null
   return (
     <>
-      <h3 className="f-subagents-group">
+      <h3 className="f-subagents-group" data-flip={`group ${label}`}>
         {label}
         <span className="f-subagents-count">{helpers.length}</span>
       </h3>
@@ -180,6 +188,7 @@ function HelperRow({
   return (
     <button
       className="f-subagents-row yl-hov"
+      data-flip={helper.item}
       data-state={helper.state}
       {...(failure ? { title: failure.whole } : {})}
       onClick={() => onOpen(helper.item)}
@@ -372,7 +381,8 @@ function Talk({
   const { rows } = rowsOf(items)
   const last = items.at(-1)
   const writing = last?.kind === 'text' && last.live
-  const word = nowWord(items)
+  const thoughts = useThoughtsShown()
+  const word = nowWord(items, thoughts)
   return (
     <div className="yl-side__rows">
       {rows.map((row, i) => {

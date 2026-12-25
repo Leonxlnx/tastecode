@@ -151,6 +151,7 @@ describe('a Codex turn that ends while its work still runs', () => {
         type: 'command',
         status: 'completed',
         command: 'C:\\WINDOWS\\system32\\cmd.exe /c npm run start -- -p 4175',
+        cwd: 'C:\\project',
         createdAt: 1_200,
       },
     })

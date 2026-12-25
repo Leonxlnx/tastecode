@@ -1564,6 +1564,74 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(git('show', `${report!.branch}:c.txt`)).toBe('late')
   })
 
+  it('counts as working no longer once a Restore took its message back', async () => {
+    const h = harness({ worktrees: own })
+    repository(h)
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    await h.orchestrator.listModels('claude-code')
+    const session = h.sessions[0]!
+    await h.orchestrator.sendTurn(parent.id, 'Delegate it')
+    session.emit({
+      type: 'turn.started',
+      turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    await callTool(h.started[0]!.options, 'start_agent', { task: 'Try it', checkout: 'own' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(true)
+
+    const [point] = h.orchestrator.checkpoints(parent.id)
+    const { undo } = await h.orchestrator.restoreCheckpoint(parent.id, point!.id)
+    expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(false)
+
+    // The Undo brings its row back, which said that it works.
+    await h.orchestrator.undoRestore(parent.id, undo)
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent.state).toBe('interrupted')
+  })
+
+  it('starts no turn with its result while a Restore can still be undone', async () => {
+    const h = harness({ worktrees: own })
+    repository(h)
+    const { parent, child } = await isolatedChild(h)
+    const session = h.sessions[0]!
+    session.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    await h.orchestrator.sendTurn(parent.id, 'And then this.')
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    const point = h.orchestrator.checkpoints(parent.id).at(-1)!
+    const { undo } = await h.orchestrator.restoreCheckpoint(parent.id, point.id)
+
+    child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
+    await until(() => h.store.subagents.ofParent(parent.id)[0]!.state === 'completed')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(session.sent).toHaveLength(1)
+    await h.orchestrator.undoRestore(parent.id, undo)
+    // Now it does.
+    await until(() => session.sent.length === 2)
+  })
+
+  it('is saved on close although a sub-agent of its own takes longer to end there', async () => {
+    const h = harness({ worktrees: own })
+    const git = repository(h)
+    const { parent, child, folder } = await isolatedChild(h)
+    child.emit({
+      type: 'turn.started',
+      turn: { id: child.turnId, threadId: 'thread-2', status: 'running', createdAt: Date.now() },
+    })
+    await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it' })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    expect(h.started[2]!.workspacePath).toBe(folder)
+    const slow = h.sessions[2]!
+    slow.dispose = () => new Promise<void>((resolve) => setTimeout(resolve, 300))
+    writeFileSync(path.join(folder, 'b.txt'), 'not committed\n')
+
+    await h.orchestrator.close(parent.id)
+    expect(existsSync(folder)).toBe(false)
+    const [branch] = git('branch', '--list', 'harness/*').split(/\s+/).filter(Boolean)
+    expect(git('show', `${branch}:b.txt`)).toBe('not committed')
+  })
+
   it('leaves nothing behind when it changed nothing', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)

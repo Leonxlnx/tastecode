@@ -1154,7 +1154,42 @@ describe('cached account reads', () => {
     await expect(control.account()).resolves.toMatchObject({ signedIn: false })
     const replacement = { ...signedIn, email: 'other@example.test' }
     account.mockResolvedValue(replacement)
+    hooks.onLogin.mockClear()
     await expect(control.account()).resolves.toEqual(replacement)
+    // Every window still shows it as signed out, not only the one that asked.
+    expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+      loginId: null,
+      success: true,
+      error: null,
+    })
+  })
+
+  it('believes the CLI again a while after a refusal: the same account can sign in elsewhere', async () => {
+    const account = vi.fn().mockResolvedValue(signedIn)
+    const { registry, hooks } = setup({
+      accountCacheMs: 60_000,
+      services: { 'claude-code': { account } },
+    })
+    const control = registry.forProvider('claude-code')
+    await expect(control.account()).resolves.toEqual(signedIn)
+    const now = vi.spyOn(Date, 'now')
+    try {
+      const refused = 1_800_000_000_000
+      now.mockReturnValue(refused)
+      await registry.recheckAccount('claude-code')
+      now.mockReturnValue(refused + 60_000)
+      await expect(control.account()).resolves.toMatchObject({ signedIn: false })
+      hooks.onLogin.mockClear()
+      now.mockReturnValue(refused + 6 * 60_000)
+      await expect(control.account()).resolves.toEqual(signedIn)
+      expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+        loginId: null,
+        success: true,
+        error: null,
+      })
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('reads a held sign-in again once when the agent refused a run as signed out', async () => {

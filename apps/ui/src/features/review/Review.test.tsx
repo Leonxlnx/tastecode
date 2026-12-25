@@ -62,6 +62,7 @@ vi.mock('../../workspace', () => ({
   useWorkspace: () => ({}),
   projectOf: () => ({ id: '', name: '', path: '', opened: false }),
   openFolder: async () => {},
+  placeName: (path: string) => path,
 }))
 vi.mock('../../flip', () => ({ snapshot: () => null, play: () => {} }))
 // The running mark's dots are drawn by a worker the test page doesn't have.

@@ -196,7 +196,10 @@ function Foot({
             {view.primary.label}
           </button>
         )}
-        {!view.primary && view.reserve && <span className="f-onboard__go-slot" aria-hidden />}
+        {/* Kept while there is nothing to go on with yet: Not now stays where it is. */}
+        {view.reserve && (!view.primary || (view.primary.disabled && !view.primary.working)) && (
+          <span className="f-onboard__go-slot" aria-hidden />
+        )}
       </span>
     </div>
   )

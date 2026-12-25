@@ -266,10 +266,22 @@
   padding: 0 4px 0 14px;
   color: var(--nd-text-2);
   font: 400 12.5px / 16px var(--font-ui);
-  animation: yl-np-row 320ms var(--yl-pop) backwards;
 }
 
-.f-commit-head + .f-commit-done {
+/* Each part fades in as it comes; the foot's height glides with it (Gliding.tsx). */
+.f-commit-head,
+.f-commit-head > *,
+.f-commit-status,
+.f-commit-box,
+.f-commit-note,
+.f-commit-done,
+.f-ship-steps,
+.f-ship-hint {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.f-commit-head + .f-commit-done,
+.f-commit-head + .yl-room .f-commit-done {
   margin-top: 0;
 }
 
