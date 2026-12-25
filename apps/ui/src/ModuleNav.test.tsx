@@ -40,4 +40,13 @@ describe('the sidebar rows', () => {
     act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
     expect(labels(page)).toEqual(['New project', 'New chat', 'Pull requests', 'Waiting'])
   })
+
+  it('let the mark of the page that is up fade when another kind of page comes up', () => {
+    act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
+    const mark = page.querySelector<HTMLElement>('.yl-nav__card')!
+    expect(mark.hasAttribute('data-away')).toBe(false)
+    act(() => root.render(<ModuleNav active="chat:c1" onSelect={() => {}} />))
+    expect(mark.hasAttribute('data-away')).toBe(true)
+    expect(mark.style.visibility).toBe('')
+  })
 })

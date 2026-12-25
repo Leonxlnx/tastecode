@@ -10,6 +10,7 @@
  * Shown only with the engine, only for a pull request that's open, and only once the server
  * has said who and what it has. Without write access it reads, and changes nothing.
  */
+import { Fold } from '../Fold'
 import { useEffect, useRef, useState } from 'react'
 import type { PrDetails, PrOptions, PullRequest } from '@yolren/contracts'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
@@ -227,11 +228,13 @@ export function PrDetailsSection({
           )
         })}
       </div>
-      {error && (
-        <p className="f-git-pr-error" role="alert">
-          {error}
-        </p>
-      )}
+      <Fold>
+        {error && (
+          <p className="f-git-pr-error" role="alert">
+            {error}
+          </p>
+        )}
+      </Fold>
       <ChoiceMenu
         open={open !== null}
         fromKeys={open?.fromKeys ?? false}

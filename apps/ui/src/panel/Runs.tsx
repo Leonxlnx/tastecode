@@ -6,6 +6,7 @@
  * which closes the runs' chats: Open is there only for a chat that still is in the chat list.
  * Stop all stops the runs that still work.
  */
+import { Fold } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { ParallelFolder, ParallelGroup, ParallelRun } from '@yolren/contracts'
 import { useAgents } from '../agents'
@@ -182,33 +183,43 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
           </button>
         )}
       </div>
-      {kept && (
-        <p className="yl-runs__said" role="status" title={group.keptInto?.folder}>
-          {group.keptInto
-            ? `Kept run ${kept.number}. Its changes are in ${folderWords(group.keptInto)}.`
-            : `Kept run ${kept.number}.`}
-        </p>
-      )}
-      {keeping && (
-        <p className="yl-runs__said" role="status">
-          Keeping…
-        </p>
-      )}
-      {!kept && asking !== null && (
-        <p className="yl-runs__said" role="status" title={group.target?.folder}>
-          {keepQuestion(group)}
-        </p>
-      )}
-      {group.keepNote && !kept && (
-        <p className="yl-runs__said" role="status">
-          {group.keepNote}
-        </p>
-      )}
-      {problem && !answered && (
-        <p className="yl-runs__said" role="alert" data-tone="bad">
-          {problem.why}
-        </p>
-      )}
+      <Fold>
+        {kept && (
+          <p className="yl-runs__said" role="status" title={group.keptInto?.folder}>
+            {group.keptInto
+              ? `Kept run ${kept.number}. Its changes are in ${folderWords(group.keptInto)}.`
+              : `Kept run ${kept.number}.`}
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {keeping && (
+          <p className="yl-runs__said" role="status">
+            Keeping…
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {!kept && asking !== null && (
+          <p className="yl-runs__said" role="status" title={group.target?.folder}>
+            {keepQuestion(group)}
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {group.keepNote && !kept && (
+          <p className="yl-runs__said" role="status">
+            {group.keepNote}
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {problem && !answered && (
+          <p className="yl-runs__said" role="alert" data-tone="bad">
+            {problem.why}
+          </p>
+        )}
+      </Fold>
       <div className="yl-tasks">
         {group.runs.map((run) => (
           <RunRow
