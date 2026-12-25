@@ -220,9 +220,9 @@ describe('the first-start offer', () => {
     expect(card()).toBeNull()
   })
 
-  it('Bring in opens Settings › Import chats', async () => {
+  it('Import opens Settings › Import chats', async () => {
     await draw()
-    await act(async () => button('Bring in').click())
+    await act(async () => button('Import').click())
     expect(fake.asked).toEqual(['import'])
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
   })

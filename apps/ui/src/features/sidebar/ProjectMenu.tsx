@@ -64,7 +64,7 @@ export function ProjectMenu({
         { id: 'rename', label: 'Rename', icon: <PencilIcon /> },
         {
           id: 'look',
-          label: 'Icon and colour…',
+          label: 'Icon and color…',
           icon: <ProjectIcon id={look.icon} className={colorClass(look.color)} />,
         },
         { id: 'schedules', label: 'Schedules…', icon: <HistoryIcon /> },

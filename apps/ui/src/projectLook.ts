@@ -1,5 +1,5 @@
 export const PROJECT_COLORS: { id: string; label: string; value: string }[] = [
-  { id: '', label: 'No colour', value: '' },
+  { id: '', label: 'No color', value: '' },
   { id: 'red', label: 'Red', value: '#e5484d' },
   { id: 'orange', label: 'Orange', value: '#f76b15' },
   { id: 'amber', label: 'Amber', value: '#e8a317' },

@@ -203,13 +203,13 @@ describe('Settings › Import chats', () => {
       ['Codex', 'false', '1 chat'],
     ])
     expect(el.querySelector('.yl-ip__list')).toBeNull()
-    expect(bringWords()).toBe('Bring in')
-    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
+    expect(bringWords()).toBe('Import')
+    expect(button('Import').hasAttribute('disabled')).toBe(true)
     await click(agent('Claude Code'))
-    expect(bringWords()).toBe('Bring in 3 chats')
+    expect(bringWords()).toBe('Import 3 chats')
     await click(agent('Codex'))
-    expect(bringWords()).toBe('Bring in 4 chats')
-    await click(button('Bring in 4 chats'))
+    expect(bringWords()).toBe('Import 4 chats')
+    await click(button('Import 4 chats'))
     expect([...fake.started[0]!].sort()).toEqual([
       'claude-code:a',
       'claude-code:c',
@@ -228,7 +228,7 @@ describe('Settings › Import chats', () => {
     await act(async () => root.render(<ImportPicker prefer={['codex']} />))
     expect(agents()[0]?.[1]).toBe('false')
     expect(agents()[1]).toEqual(['Codex', 'true', '1 chat'])
-    expect(bringWords()).not.toBe('Bring in')
+    expect(bringWords()).not.toBe('Import')
   })
 
   it('switches an agent off again', async () => {
@@ -237,19 +237,19 @@ describe('Settings › Import chats', () => {
     expect(agents()[1]).toEqual(['Codex', 'true', '1 chat'])
     await click(agent('Codex'))
     expect(agents()[1]).toEqual(['Codex', 'false', '1 chat'])
-    expect(bringWords()).toBe('Bring in')
+    expect(bringWords()).toBe('Import')
   })
 
   it('takes the time window as part of the choice', async () => {
     await draw()
     await click(agent('Claude Code'))
-    expect(bringWords()).toBe('Bring in 3 chats')
+    expect(bringWords()).toBe('Import 3 chats')
     // An agent's switch stands for all its chats; the window says from when.
     await chooseSpan('All time')
     expect(agents()[0]).toEqual(['Claude Code', 'true', '4 chats'])
-    expect(bringWords()).toBe('Bring in 4 chats')
-    await chooseSpan('7 days')
-    expect(bringWords()).toBe('Bring in 3 chats')
+    expect(bringWords()).toBe('Import 4 chats')
+    await chooseSpan('Last 7 days')
+    expect(bringWords()).toBe('Import 3 chats')
   })
 
   it('opens on the narrowest window with chats, and never on an empty one', async () => {
@@ -268,7 +268,7 @@ describe('Settings › Import chats', () => {
 
   it('opens on the last 7 days when that window has chats', async () => {
     await draw()
-    expect(when()).toBe('7 days')
+    expect(when()).toBe('Last 7 days')
     await openList()
     expect(rows().map((one) => one[1])).not.toContain('Old login fix')
   })
@@ -283,7 +283,7 @@ describe('Settings › Import chats', () => {
     await draw()
     // It opens on a window in which every agent has chats; a narrower one leaves Codex with none.
     expect(when()).toBe('All time')
-    await chooseSpan('7 days')
+    await chooseSpan('Last 7 days')
     expect(agents()[1]).toEqual(['Codex', 'false', 'None in this time'])
     expect(agent('Codex').hasAttribute('disabled')).toBe(true)
   })
@@ -328,7 +328,35 @@ describe('Settings › Import chats', () => {
       ['chat', 'Old login fix', 'false'],
     ])
     await click(button('Pick single chats'))
-    expect(when()).toBe('7 days')
+    expect(when()).toBe('Last 7 days')
+  })
+
+  it('keeps how many and from when apart, dated as everywhere in the app', async () => {
+    fake.imports = {
+      ...SCANNED,
+      chats: [chat('old', 'claude-code', '/w/site', { updatedAt: new Date(2024, 2, 5).getTime() })],
+    }
+    await draw()
+    await openList()
+    const line = row('site')
+    expect(line.querySelector('.yl-ip__tally')?.textContent).toBe('1 chat')
+    expect(line.querySelector('.yl-ip__day')?.textContent).toBe('Mar 5, 2024')
+  })
+
+  // T3 Code's one chat stands under Claude Code: it is not one of them.
+  it('names the agents that have nothing to import', async () => {
+    fake.imports = {
+      ...SCANNED,
+      sources: [
+        ...SCANNED.sources,
+        { id: 'grok', name: 'Grok', state: 'ready' },
+        { id: 'cursor', name: 'Cursor', state: 'ready' },
+      ],
+    }
+    await draw()
+    expect(el.querySelector('.yl-ip__nothing')?.textContent).toBe(
+      'Nothing to import from Grok or Cursor.',
+    )
   })
 
   it('leaves out a folder or one chat', async () => {
@@ -338,13 +366,13 @@ describe('Settings › Import chats', () => {
     await openList()
     // Claude Code's api, Claude Code's site, Codex's api.
     await click(el.querySelectorAll('.yl-ip__row')[2]!.querySelector('[role="checkbox"]')!)
-    expect(bringWords()).toBe('Bring in 3 chats')
+    expect(bringWords()).toBe('Import 3 chats')
     expect(agents()[1]![1]).toBe('false')
     await click(el.querySelectorAll('.yl-ip__row')[0]!.querySelector('.yl-ip__fold')!)
     await click(row('Chat c').querySelector('[role="checkbox"]')!)
     expect(rows()[0]).toEqual(['project', 'api', 'mixed'])
     expect(agents()[0]).toEqual(['Claude Code', 'true', '2 of 3 chats'])
-    await click(button('Bring in 2 chats'))
+    await click(button('Import 2 chats'))
     expect([...fake.started[0]!].sort()).toEqual(['claude-code:a', 't3-code:t'])
   })
 
@@ -352,20 +380,20 @@ describe('Settings › Import chats', () => {
     const { ImportPicker } = await import('../features/imports/ImportPicker')
     await act(async () => root.render(<ImportPicker preset="all" />))
     // Everything is ticked; the list opens on the last 7 days, which shows four of them.
-    expect(bringWords()).toBe('Bring in 4 chats')
+    expect(bringWords()).toBe('Import 4 chats')
     await openList()
     await search('login')
     expect(rows()).toEqual([
       ['project', 'site', 'true'],
       ['chat', 'Old login fix', 'true'],
     ])
-    expect(bringWords()).toBe('Bring in 1 chat')
+    expect(bringWords()).toBe('Import 1 chat')
     await search('zzqq')
     expect(text()).toContain('Nothing matches the search.')
-    expect(bringWords()).toBe('Bring in')
-    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
+    expect(bringWords()).toBe('Import')
+    expect(button('Import').hasAttribute('disabled')).toBe(true)
     await search('login')
-    await click(button('Bring in 1 chat'))
+    await click(button('Import 1 chat'))
     expect(fake.started).toEqual([['claude-code:b']])
   })
 
@@ -381,15 +409,15 @@ describe('Settings › Import chats', () => {
     })
     await act(async () => root.render(<ImportPicker preset="recent" />))
     expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
-    expect(bringWords()).toBe('Bring in 3 chats')
+    expect(bringWords()).toBe('Import 3 chats')
     await act(async () => setImports(SCANNED))
     expect(text()).not.toContain('Couldn’t read')
-    expect(bringWords()).toBe('Bring in 4 chats')
+    expect(bringWords()).toBe('Import 4 chats')
   })
 
   it('says in one line what carries over', async () => {
     await draw()
-    expect(text()).toContain('Claude Code and Codex chats go on in the same session.')
+    expect(text()).toContain('Claude Code and Codex chats pick up where they left off.')
     expect(text()).toContain('T3 Code chats come in as a copy for a new session.')
     expect(text()).toContain('1 archived chat is left out.')
   })
@@ -422,7 +450,7 @@ describe('Settings › Import chats', () => {
     expect(text()).toContain('3 chats are in your chat list')
     expect(text()).toContain('1 chat could not be read: Chat d.')
     const scans = fake.scans
-    await click(button('Bring in more'))
+    await click(button('Import more'))
     expect(fake.scans).toBe(scans + 1)
     expect(text()).toContain('No chats left to bring in.')
   })
@@ -431,7 +459,7 @@ describe('Settings › Import chats', () => {
     await draw()
     await click(agent('Claude Code'))
     await click(agent('Codex'))
-    await click(button('Bring in 4 chats'))
+    await click(button('Import 4 chats'))
     await act(async () =>
       setImports({
         ...SCANNED,
@@ -460,16 +488,16 @@ describe('Settings › Import chats', () => {
     )
     expect(text()).toContain('Stopped. 1 chat is in your chat list')
     // One way on after a stop.
-    expect(button('Bring in more')).toBeUndefined()
-    await click(button('Bring in the rest'))
+    expect(button('Import more')).toBeUndefined()
+    await click(button('Import the rest'))
     expect([...fake.started.at(-1)!].sort()).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
   })
 
-  // The card stayed on "Bringing in" with a Stop that did nothing until the page was left.
+  // The card stayed on "Importing" with a Stop that did nothing until the page was left.
   it('goes back to choosing when the server refuses, with the reason under the card', async () => {
     await draw()
     await click(agent('Codex'))
-    await click(button('Bring in 1 chat'))
+    await click(button('Import 1 chat'))
     expect(button('Stop')).toBeTruthy()
     await act(async () => setImports({ ...SCANNED }))
     expect(button('Stop')).toBeTruthy()
@@ -479,8 +507,8 @@ describe('Settings › Import chats', () => {
     expect(text()).toContain('None of the chosen chats can be imported.')
     expect(button('Stop')).toBeUndefined()
     // The choice still stands, to send again.
-    expect(bringWords()).toBe('Bring in 1 chat')
-    await click(button('Bring in 1 chat'))
+    expect(bringWords()).toBe('Import 1 chat')
+    await click(button('Import 1 chat'))
     expect(fake.started).toHaveLength(2)
     expect(button('Stop')).toBeTruthy()
   })
@@ -501,15 +529,15 @@ describe('Settings › Import chats', () => {
     expect(text()).toContain('Stopped. 2 chats are in your chat list')
     expect(text()).toContain('The import was interrupted.')
     // Not while the list is still being read: what is left isn't known yet.
-    expect(button('Bring in the rest').hasAttribute('disabled')).toBe(true)
+    expect(button('Import the rest').hasAttribute('disabled')).toBe(true)
     await act(async () =>
       setImports({ ...SCANNED, job: { ...job, state: 'finished', stopped: true } }),
     )
     // Which chats that run had isn't known here: they are chosen again.
-    await click(button('Bring in the rest'))
+    await click(button('Import the rest'))
     expect(fake.started).toEqual([])
     expect(agents()).toHaveLength(2)
-    expect(bringWords()).toBe('Bring in')
+    expect(bringWords()).toBe('Import')
   })
 
   it('says none were found, not none are left, when nothing was ever brought in', async () => {
@@ -592,7 +620,7 @@ describe('Settings › Import chats', () => {
     await draw()
     expect(text()).toContain('Looking for more')
     expect(text()).not.toContain('chats from')
-    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
+    expect(button('Import').hasAttribute('disabled')).toBe(true)
     expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
   })
 
@@ -600,7 +628,7 @@ describe('Settings › Import chats', () => {
     await draw()
     await click(agent('Claude Code'))
     await click(agent('Codex'))
-    await click(button('Bring in 4 chats'))
+    await click(button('Import 4 chats'))
     // Sent in the rows' order (T3 Code's chat sits under Claude Code), so the done count says which row runs.
     expect(fake.started[0]!.at(-1)).toBe('codex:d')
     expect([...fake.started[0]!.slice(0, 3)].sort()).toEqual([
@@ -646,6 +674,6 @@ describe('Settings › Import chats', () => {
     await draw()
     expect(agents()[0]).toEqual(['Claude Code', 'false', '1,500 chats'])
     await click(agent('Claude Code'))
-    expect(button('Bring in 1,500 chats')).toBeDefined()
+    expect(button('Import 1,500 chats')).toBeDefined()
   })
 })

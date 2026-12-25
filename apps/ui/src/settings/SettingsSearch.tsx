@@ -43,8 +43,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
-    { label: 'Light or dark', words: 'appearance theme system mode colour look' },
-    { label: 'Theme', words: 'appearance dark light system mode colour look' },
+    { label: 'Light or dark', words: 'appearance theme system mode color colour look' },
+    { label: 'Theme', words: 'appearance dark light system mode color colour look' },
     { label: 'Text size', words: 'chat font reading code small medium large' },
     {
       label: 'Background',
@@ -53,7 +53,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     {
       label: 'Gradient',
-      words: 'logo right horizon icon colours wallpaper framing',
+      words: 'logo right horizon icon colors colours wallpaper framing',
       behind: 'New chat page',
     },
     {
@@ -69,7 +69,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
     {
       label: 'Fine tuning',
-      words: 'pattern style colour hue saturation speed amount reach detail angle pointer mouse',
+      words: 'pattern style color colour hue saturation speed amount reach detail angle pointer mouse',
       behind: 'New chat page',
     },
   ],

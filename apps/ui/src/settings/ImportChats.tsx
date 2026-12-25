@@ -52,8 +52,8 @@ export function ImportChats() {
     ;(copy ? copied : goOn).push(source.name)
   }
   const carries = [
-    goOn.length ? `${listOf(goOn)} chats go on in the same session.` : '',
-    copied.length ? `${listOf(copied)} chats come in as a copy for a new session.` : '',
+    goOn.length ? `${listOf(goOn)} chats pick up where they left off.` : '',
+    copied.length ? `${listOf(copied)} chats come in as a copy.` : '',
   ]
     .filter(Boolean)
     .join(' ')

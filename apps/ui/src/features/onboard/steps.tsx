@@ -558,7 +558,7 @@ function useChatsView(moves: StepMoves): StepView {
     primary: done
       ? { label: 'Continue', run: leave }
       : running
-        ? { label: 'Bringing in', run: () => {}, working: true }
+        ? { label: 'Importing', run: () => {}, working: true }
         : actions
           ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
           : undefined,

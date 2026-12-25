@@ -209,9 +209,9 @@ function FineTuning({ cfg }: { cfg: BackdropConfig }) {
           ]}
         />
       </Row>
-      <Row label="Colour">
+      <Row label="Color">
         <Segments<BackdropColour>
-          label="Colour"
+          label="Color"
           value={cfg.colour}
           onChange={(colour) => setBackdrop({ colour })}
           options={[
@@ -666,7 +666,7 @@ function useStoppedWallpaper(): string | undefined {
   // A mistake in a line is for whoever writes the program; the person hears what it means.
   return found?.key === undefined
     ? found?.reason
-    : 'Your theme’s wallpaper has a mistake in it, so its plain colour is shown.'
+    : 'Your theme’s wallpaper has a mistake in it, so its plain color is shown.'
 }
 
 /** Whether the person moved a slider of the theme on the page. */
