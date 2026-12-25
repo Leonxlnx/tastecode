@@ -592,7 +592,7 @@ export class RunGroups {
   }
 
   /** The copies earlier Keeps of the group left to put back, newest first, and a free folder. */
-  #copiesOf(groupId: string): { earlier: string[]; next: string } {
+  #copiesOf(groupId: string) {
     const folder = (count: number) =>
       path.join(this.#backups, count === 1 ? groupId : `${groupId}-${count}`)
     const names = existsSync(this.#backups) ? readdirSync(this.#backups) : []
