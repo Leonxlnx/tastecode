@@ -189,6 +189,18 @@ describe('askedFor (S113 MCP arguments & redaction, S123 full command & diff kin
     expect(askedFor({ kind: 'execute', title: 'make', content: said })).toBe('Run: make')
   })
 
+  it('shows the command of a title that the words only mention', () => {
+    for (const [title, text] of [
+      ['./deploy.sh', 'Let me see what ./deploy.sh does first.'],
+      ['docker-compose', 'Check that docker-compose is installed.'],
+      ['Shell: npm test', 'Let me find out why npm test fails.'],
+      ['npm test', 'Let me find out why npm test fails.'],
+    ] as const) {
+      const content = [{ type: 'content' as const, content: { type: 'text', text } }]
+      expect(askedFor({ kind: 'execute', title, content })).toBe(`${title}\n${text}`)
+    }
+  })
+
   it('names the file of a delete, a move or a read whose title is only the tool', () => {
     const locations = [{ path: '/repo/src' }]
     expect(askedFor({ kind: 'delete', title: 'Delete file', locations })).toBe(
