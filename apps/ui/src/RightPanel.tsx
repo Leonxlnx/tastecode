@@ -17,6 +17,7 @@ import { useKeys, type Press } from './features/shortcuts/keys'
 import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
 import { MoreTabs } from './MoreTabs'
+import { early } from './pages/ahead'
 import {
   BrowserIcon,
   ChangesIcon,
@@ -42,19 +43,19 @@ import { useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
 import './styles/panel.css'
 
-const TerminalPane = lazy(() =>
+const TerminalPane = early(() =>
   import('./panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
-const BrowserPane = lazy(() => import('./panel/Browser').then((m) => ({ default: m.BrowserPane })))
-const ChangesPane = lazy(() => import('./panel/Changes').then((m) => ({ default: m.ChangesPane })))
-const FilesPane = lazy(() => import('./panel/Files').then((m) => ({ default: m.FilesPane })))
-const InfoPane = lazy(() => import('./panel/Info').then((m) => ({ default: m.InfoPane })))
+const BrowserPane = early(() => import('./panel/Browser').then((m) => ({ default: m.BrowserPane })))
+const ChangesPane = early(() => import('./panel/Changes').then((m) => ({ default: m.ChangesPane })))
+const FilesPane = early(() => import('./panel/Files').then((m) => ({ default: m.FilesPane })))
+const InfoPane = early(() => import('./panel/Info').then((m) => ({ default: m.InfoPane })))
 const SimulatorPane = lazy(() =>
   import('./panel/Simulator').then((m) => ({ default: m.SimulatorPane })),
 )
 const DevicesPane = lazy(() => import('./panel/Devices').then((m) => ({ default: m.DevicesPane })))
-const TasksPane = lazy(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
-const HelpersPane = lazy(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
+const TasksPane = early(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
+const HelpersPane = early(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
 const RunsPane = lazy(() => import('./panel/Runs').then((m) => ({ default: m.RunsPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
