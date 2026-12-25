@@ -107,6 +107,8 @@ describe('the classic client’s drafts', () => {
     'pending:x': { text: 'being started', attachments: [], resources: [] },
     'thread-b': { text: '   ', attachments: ['C:\\a.png'], resources: [] },
     'thread-c': { text: 'older', attachments: [], resources: [] },
+    'thread-d': { text: '', attachments: [], resources: [{ kind: 'skill', token: '$docs' }] },
+    'thread-e': { text: '\u2003\u2060\u2061docs\u2060 go', attachments: [], resources: [] },
   }
 
   it('are taken over once, read only, never over a draft made here', () => {
@@ -118,6 +120,9 @@ describe('the classic client’s drafts', () => {
     expect(keptDraft('pending:x')).toBe('')
     expect(keptDraft('thread-b')).toBe('')
     expect(keptDraft('thread-c')).toBe('newer, typed here')
+    // What was only picked, beside the words or in them, comes with its sign.
+    expect(keptDraft('thread-d')).toBe('$docs ')
+    expect(keptDraft('thread-e')).toBe('$docs go')
     // The classic key is left as it was, for a rollback to 0.5.1.
     expect(localStorage.getItem('harness.composerDrafts.v1')).toBe(saved)
     // Once: a classic draft sent here (forgotten) doesn't come back.
