@@ -93,6 +93,19 @@ function open(value: string, tiers = false) {
   if (provider.getAttribute('aria-expanded') === 'false') act(() => provider.click())
 }
 
+/** The rows found for what is typed into the search. */
+function search(text: string) {
+  const input = host.querySelector<HTMLInputElement>('.yl-mp__input')!
+  act(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    set.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  return [...host.querySelectorAll('[data-row^="found:"]')].map((row) =>
+    row.getAttribute('data-row'),
+  )
+}
+
 /** The model names in the open, uncollapsed part of the list, in order. */
 const visible = () =>
   [...host.querySelectorAll<HTMLElement>('.yl-mp__list [data-row^="model:"]')]
@@ -261,14 +274,15 @@ describe('the model picker’s older generations', () => {
 
   it('finds older models by search', () => {
     open(modelKey('claude-code', 'opus-5-5'))
-    const input = host.querySelector<HTMLInputElement>('.yl-mp__input')!
-    act(() => {
-      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      set.call(input, '4-8')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(
-      [...host.querySelectorAll('[data-row^="found:"]')].map((row) => row.getAttribute('data-row')),
-    ).toEqual([`found:${modelKey('claude-code', 'opus-4-8')}`])
+    expect(search('4-8')).toEqual([`found:${modelKey('claude-code', 'opus-4-8')}`])
+  })
+
+  it('finds a model by its provider and its own name together', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    expect(search('claude sonnet')).toEqual([
+      `found:${modelKey('claude-code', 'sonnet-5-5')}`,
+      `found:${modelKey('claude-code', 'sonnet-4-6')}`,
+    ])
+    expect(search('claude gpt')).toEqual([])
   })
 })

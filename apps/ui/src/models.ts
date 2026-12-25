@@ -246,7 +246,7 @@ export function loadRecent(): string[] {
 }
 
 /** The models you picked lately as kept: none when you haven't picked any. */
-function savedRecent(): string[] {
+export function savedRecent(): string[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
     if (Array.isArray(saved))
