@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { readdir, rm } from 'node:fs/promises'
+import { lstat, readdir, readlink, rm, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { existsOnThisComputer } from '@harness/proc/network-links'
@@ -273,6 +273,7 @@ export async function removeWorktree(
   const owner = await resolveOwningRepo(worktree)
   const repoCwd = owner.repo
   const known = owner.registered
+  await dropLinksOutside(worktree.path)
   // Unforced, git runs a status of its own in the checkout, under the settings that hold there.
   const removed = await gitOrThrow(
     repoCwd,
@@ -306,6 +307,42 @@ export async function removeWorktree(
   // The branch outlives the worktree on purpose. It holds the commits the
   // agent made, and deleting it would throw away the work along with the
   // scaffolding.
+}
+
+/**
+ * Takes the links to anything outside a checkout out of it before git deletes it. On Windows git
+ * goes through a junction and empties the folder behind it, such as the project's own
+ * `node_modules` that an agent linked instead of installing. Links that git tracks are safe.
+ */
+async function dropLinksOutside(checkout: string): Promise<void> {
+  if (process.platform !== 'win32' || !existsSync(checkout)) return
+  const untracked = await git(
+    checkout,
+    ['ls-files', '--others', '--directory', '-z'],
+    STATUS_TIMEOUT_MS,
+  )
+  // Git cannot say: look everywhere.
+  const pending =
+    untracked === undefined
+      ? [checkout]
+      : untracked.split('\0').flatMap((entry) => (entry ? [path.join(checkout, entry)] : []))
+  const inside = `${path.resolve(checkout).toLowerCase()}${path.sep}`
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const entry = next.replace(/[\\/]+$/, '')
+    const stats = await lstat(entry).catch(() => undefined)
+    if (stats?.isSymbolicLink()) await dropLink(entry, inside)
+    if (!stats?.isDirectory()) continue
+    for (const child of await readdir(entry, { withFileTypes: true })) {
+      const full = path.join(entry, child.name)
+      if (child.isSymbolicLink()) await dropLink(full, inside)
+      else if (child.isDirectory()) pending.push(full)
+    }
+  }
+}
+
+async function dropLink(link: string, inside: string): Promise<void> {
+  const target = path.resolve(path.dirname(link), await readlink(link))
+  if (!`${target.toLowerCase()}${path.sep}`.startsWith(inside)) await unlink(link)
 }
 
 /** Whether the folder is still there and git certainly no longer knows it as a worktree. */
@@ -635,13 +672,12 @@ const EPHEMERAL_IGNORED_SEGMENTS = new Set([
   '.cache',
 ])
 
-/** Whole ignored folders that an install or a build makes again. */
+/**
+ * Whole ignored folders that an install makes again. What a build made (`dist`, `coverage`) can
+ * be the very thing the sub-agent was asked for.
+ */
 const REBUILT_FOLDERS = new Set([
   'node_modules',
-  'dist',
-  'build',
-  'target',
-  'coverage',
   '.next',
   '.nuxt',
   '.turbo',
