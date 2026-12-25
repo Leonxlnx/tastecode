@@ -571,14 +571,14 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
     h.send('for Claude', { setup: CLAUDE })
     await wait()
     stop(h)
-    h.send('and you too', { setup: CLAUDE })
+    await wait()
     missed = true
     h.transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
     await wait(2000)
-    const before = h.asked('thread.interrupt').length
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
     h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
     await wait()
-    expect(h.asked('thread.interrupt')).toHaveLength(before + 1)
+    expect(h.asked('thread.interrupt')).toHaveLength(2)
   })
 
   it('and a Stop pressed right after that Send now holds that one too', async () => {
