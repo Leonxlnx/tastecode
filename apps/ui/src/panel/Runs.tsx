@@ -12,6 +12,7 @@ import { useAgents } from '../agents'
 import { useCurrentChat, useSummary } from '../chat/store'
 import { runningLook } from '../chats'
 import { takeAsk, usePanelAsk } from '../features/links/open'
+import { beginRuns } from '../features/parallel/begin'
 import { useParallelEnabled } from '../features/parallel/parallel'
 import { groupBusy, keepRun, runBusy, stopGroup, useRunGroups } from '../features/parallel/store'
 import { FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
@@ -124,8 +125,9 @@ export function RunsPane({ active }: PaneProps) {
             title="No parallel runs here"
             detail={
               error ??
-              'Type /parallel 3 and a prompt in the chat box: three runs at once, each in its own copy of the project. Keep the one you like.'
+              'Type /parallel 3 before a prompt: three runs at once, each in its own copy of the project. Keep the one you like.'
             }
+            {...(error ? {} : { action: { label: 'Put it in the chat box', onClick: beginRuns } })}
           />
         ) : (
           groups.map((group) => <GroupBlock key={group.id} group={group} />)

@@ -233,6 +233,24 @@ describe('the Runs pane', () => {
     expect(host.querySelector('.yl-pane__body')?.textContent).toContain('No parallel runs here')
   })
 
+  it('puts the command before what is typed in the chat box, once', async () => {
+    listed.groups = []
+    // The test page has no editing commands: the box writes the words itself then.
+    Object.assign(document, { execCommand: () => false })
+    const page = document.createElement('div')
+    page.innerHTML =
+      '<div inert><div class="yl-chat__field" contenteditable="true"></div></div><div class="yl-chat__field" contenteditable="true">fix the login</div>'
+    document.body.append(page)
+    const [behind, field] = page.querySelectorAll('.yl-chat__field')
+    await act(async () => root.render(<RunsPane active />))
+    const put = host.querySelector<HTMLButtonElement>('.yl-empty button')!
+    await act(async () => put.click())
+    await act(async () => put.click())
+    expect(field!.textContent).toBe('/parallel 3 fix the login')
+    expect(behind!.textContent).toBe('')
+    page.remove()
+  })
+
   it('says where the changes go and what happens to the others before keeping', async () => {
     const target = { folder: 'E:\\work\\shop', branch: 'main' }
     listed.groups = [group([run(1), run(2)], { target, startTarget: target })]
