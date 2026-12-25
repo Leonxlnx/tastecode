@@ -69,7 +69,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
     {
       label: 'Fine tuning',
-      words: 'pattern style color colour hue saturation speed amount reach detail angle pointer mouse',
+      words:
+        'pattern style color colour hue saturation speed amount reach detail angle pointer mouse',
       behind: 'New chat page',
     },
   ],
