@@ -286,6 +286,30 @@ describe('S011 sending before chat history has loaded', () => {
     expect(messages()).toEqual([])
   })
 
+  it('leaves the access to the chat when another agent is picked before its info loads', async () => {
+    // New chat stands at Full access; this chat may well be set to ask first.
+    saveChoices({ effort: 'high', mode: 'full', questions: true })
+    const chat = chatOf({ agent: 'codex' })
+    await act(async () => root.render(<Composer chat={chat} info={null} />))
+    await tell({ type: 'agents.state', complete: true, agents: [claude, codex] })
+    await wait()
+    const click = (el: HTMLElement) =>
+      act(async () => {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+      })
+    await click(shell.querySelector<HTMLElement>('button[aria-label^="Model:"]')!)
+    await wait()
+    const row = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('.yl-mp [role="option"]')].find(
+        (one) => one.querySelector('.yl-dd__label')?.textContent === name,
+      )!
+    await click(row('Sonnet'))
+    await wait()
+    expect(setups()).toHaveLength(1)
+    expect(setups()[0]).toMatchObject({ setup: { agent: 'claude', model: 'sonnet' } })
+    expect(setups()[0]!.setup).not.toHaveProperty('mode')
+  })
+
   it('does not auto-send a held prompt when the chat history read fails', async () => {
     const chat = chatOf({ agent: 'codex' })
     await act(async () => root.render(<Composer chat={chat} info={null} />))

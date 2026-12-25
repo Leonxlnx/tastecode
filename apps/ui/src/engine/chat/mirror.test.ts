@@ -586,6 +586,7 @@ describe('tools', () => {
     ])
     expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
       files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+      undone: true,
     })
   })
 
@@ -1314,6 +1315,24 @@ describe('a failure', () => {
       }),
     ])
     expect(chat.info.turns).toBe(1)
+  })
+
+  it('says how long the turn ran when it is read back from the log', () => {
+    const chat = mirror()
+    chat.replay(
+      log([
+        started(),
+        end({ id: 'u1', type: 'message', role: 'user', text: 'hello' }),
+        { type: 'thread.error', threadId: 'th', message: 'The agent stopped answering' },
+        completed('t1', 'failed', 45_000),
+      ]),
+    )
+    expect(chat.history().items.at(-1)).toMatchObject({
+      id: 'turn:t1',
+      state: 'failed',
+      ms: 44_000,
+    })
+    expect(chat.info.worked).toBe(44_000)
   })
 
   it('is a note when no turn is under way', () => {

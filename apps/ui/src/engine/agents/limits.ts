@@ -156,6 +156,14 @@ export const accountUnread = (agent: Agent, account: AgentAccount, now = Date.no
   accountCanReadLimits(agent, account) &&
   (account.limits.length === 0 || account.limits.some((limit) => isElapsed(limit, now)))
 
+/** When a window of the account last passed its reset, 0 while none has: a view that shows the
+    limits reads them again as this changes. */
+export const lastReset = (account: AgentAccount, now: number): number =>
+  Math.max(
+    0,
+    ...account.limits.flatMap((limit) => (isElapsed(limit, now) ? [limit.resetsAt ?? 0] : [])),
+  )
+
 /** Whether any account's limits are still to be read or have elapsed (`accountUnread`). */
 export const limitsUnread = (agents: readonly Agent[], now = Date.now()): boolean =>
   agents.some((agent) => agent.accounts.some((account) => accountUnread(agent, account, now)))

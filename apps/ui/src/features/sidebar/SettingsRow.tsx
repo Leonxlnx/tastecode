@@ -5,12 +5,14 @@
  * under the pointer. TasteCode's update, while there's news, is the row over it (UpdateRow.tsx).
  */
 import { SettingsIcon } from '../../icons'
+import { useKeys } from '../shortcuts/keys'
 import { UpdateRow } from './UpdateRow'
 import '../../styles/features/sidebar.css'
 
 const MAC = navigator.userAgent.includes('Mac')
 
 export function SettingsRow({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const keys = useKeys()
   return (
     <div className="yl-foot">
       <UpdateRow />
@@ -18,7 +20,7 @@ export function SettingsRow({ open, onToggle }: { open: boolean; onToggle: () =>
         className="nd-nav__item yl-foot__settings"
         data-on={open || undefined}
         aria-pressed={open}
-        aria-keyshortcuts={MAC ? 'Meta+,' : 'Control+,'}
+        aria-keyshortcuts={keys.aria('settings', MAC ? 'Meta+,' : 'Control+,')}
         onClick={onToggle}
       >
         <span className="nd-nav__content">
@@ -26,7 +28,7 @@ export function SettingsRow({ open, onToggle }: { open: boolean; onToggle: () =>
           <span className="nd-nav__label">Settings</span>
         </span>
         <span className="yl-foot__keys" aria-hidden>
-          {MAC ? '⌘,' : 'Ctrl ,'}
+          {keys('settings', MAC ? '⌘,' : 'Ctrl ,')}
         </span>
       </button>
     </div>

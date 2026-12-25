@@ -19,7 +19,9 @@ const TEXT_MAX = 20_000
 
 export function SavedPrompts() {
   const prompts = usePrompts()
-  const [editing, setEditing] = useState<SavedPrompt | null>(null)
+  const [chosen, setEditing] = useState<SavedPrompt | null>(null)
+  // One that is removed meanwhile takes its form with it.
+  const editing = prompts.list.some((one) => one.id === chosen?.id) ? chosen : null
   /** Counts the openings of the form: one that is still closing is not the next one. */
   const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
@@ -66,7 +68,7 @@ export function SavedPrompts() {
           <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
             <PlusIcon />
           </span>
-          New prompt
+          {editing ? 'Edit prompt' : 'New prompt'}
         </button>
         <Fold>
           {formOpen && <PromptForm key={run} editing={editing} prompts={prompts} onDone={close} />}

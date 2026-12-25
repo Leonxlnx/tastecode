@@ -115,6 +115,7 @@ import {
   WorktreeDirty,
   restoreWorktree,
 } from './worktree.js'
+import { copyLocalFiles, dropLocalCopies } from './worktree-files.js'
 import type {
   Account,
   AccountId,
@@ -3196,6 +3197,13 @@ export class Orchestrator {
     return 'kept'
   }
 
+  /** A new checkout gets the project's local files (`.env`); a chat starts without them too. */
+  async #bringLocalFiles(worktree: Worktree): Promise<void> {
+    await copyLocalFiles(worktree).catch((error: unknown) =>
+      this.#onLog(`[worktree] local files not copied: ${errorMessage(error)}`),
+    )
+  }
+
   /**
    * Where the uncommitted changes of the chat this one continues went, for its
    * first prompt and its note. Undefined when there were none to carry.
@@ -3570,6 +3578,7 @@ export class Orchestrator {
     const worktree = options.isolate
       ? await createWorktree(resolvedWorkspacePath, threadId, this.#worktreeRoot, options.baseRef)
       : undefined
+    if (worktree) await this.#bringLocalFiles(worktree)
     const continuedChanges =
       worktree && continueFrom !== undefined
         ? await this.#carryEarlierChanges(continueFrom, worktree)
@@ -4533,11 +4542,15 @@ export class Orchestrator {
       const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
         writtenPaths(this.#store.writesAfter(id, 0)),
       )
+      // The project's own local files are no work of the sub-agent's.
+      const local = { ...worktree, repoPath: ownerFolder }
+      await dropLocalCopies(local).catch(() => undefined)
       const ignored = await ignoredCheckoutFiles(folder, {
         reportedPaths,
         ...(worktree.workPath ? { workPath: worktree.workPath } : {}),
       })
       if (ignored === undefined || ignored.length > 0) {
+        await this.#bringLocalFiles(local)
         const why =
           ignored === undefined
             ? 'Git could not check it for ignored files'
@@ -4556,6 +4569,8 @@ export class Orchestrator {
       try {
         await removeWorktree(worktree)
       } catch (error) {
+        // It stays, so it can be worked in again: with the project's settings.
+        await this.#bringLocalFiles(local)
         return {
           branch,
           text: `Its work is on the branch ${branch}; its checkout stays at ${folder}: ${errorMessage(error)}`,
@@ -4579,7 +4594,9 @@ export class Orchestrator {
     await this.#settlingCheckouts.get(threadId)?.catch(() => undefined)
     if (existsSync(worktree.path)) return
     const owner = this.#store.thread(this.#store.thread(threadId)!.ownerThreadId!)
-    await restoreWorktree(worktree, owner?.worktreePath ?? worktree.repoPath)
+    const from = owner?.worktreePath ?? worktree.repoPath
+    await restoreWorktree(worktree, from)
+    await this.#bringLocalFiles({ ...worktree, repoPath: from })
   }
 
   /**
@@ -4646,6 +4663,7 @@ export class Orchestrator {
           `${spec.provider}-${crypto.randomUUID()}`,
           this.#worktreeRoot,
         )
+        await this.#bringLocalFiles(worktree)
         assertCurrent()
       }
       const workspacePath = worktree?.workPath ?? worktree?.path ?? parentPath
@@ -8725,6 +8743,18 @@ export class Orchestrator {
    */
   async hasUnsavedWork(threadId: string): Promise<boolean> {
     return (await this.unsavedWork(threadId)) !== 'clean'
+  }
+
+  /** Git forgot this chat's checkout, but its folder could not go: what is left of it. */
+  async checkoutLeftBehind(threadId: string): Promise<boolean> {
+    const stored = this.#store.thread(threadId)
+    const removing = this.#store.worktreeRemoval(threadId)
+    if (!stored || removing === undefined) return false
+    return isLeftover({
+      path: removing,
+      branch: stored.worktreeBranch ?? '',
+      repoPath: resolveWorkspacePath(stored.projectPath),
+    })
   }
 
   /** The same, with `unknown` told apart: git could not say, as on a timeout. */

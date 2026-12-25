@@ -67,6 +67,15 @@ it('keeps a new prompt, and its words while the server refuses it', async () => 
   expect(host.querySelector('.yl-set__name')?.textContent).toBe('Review')
 })
 
+it('closes the form of a prompt that is removed meanwhile', () => {
+  show({ list: [REVIEW] })
+  act(() => button('Edit').click())
+  expect(host.querySelector('form')).not.toBeNull()
+  show({ list: [] })
+  // It closes its place first (Fold.tsx), out of reach meanwhile.
+  expect(host.querySelector('form')!.closest('[inert]')).not.toBeNull()
+})
+
 it('opens an empty form while the last one is still closing', () => {
   show({})
   act(() => button('New prompt').click())
@@ -76,6 +85,14 @@ it('opens an empty form while the last one is still closing', () => {
   act(() => button('New prompt').click())
   expect(host.querySelector('form')!.closest('[inert]')).toBeNull()
   expect(host.querySelector('input')?.value).toBe('')
+})
+
+it('says over the form that it changes a prompt, not that it adds one', () => {
+  show({ list: [REVIEW] })
+  act(() => button('Edit').click())
+  expect(host.querySelector('.yl-set__add')?.textContent).toBe('Edit prompt')
+  act(() => button('Edit prompt').click())
+  expect(host.querySelector('.yl-set__add')?.textContent).toBe('New prompt')
 })
 
 it('removes one only after asking, and shows nothing where none can be kept', () => {

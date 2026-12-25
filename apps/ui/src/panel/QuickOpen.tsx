@@ -30,7 +30,10 @@ export function readFiles(root: string) {
       lastRead.set(root, found)
       for (const reader of readers) reader()
     },
-    () => reading.delete(root),
+    () => {
+      reading.delete(root)
+      for (const reader of readers) reader()
+    },
   )
 }
 
@@ -44,6 +47,10 @@ const watchFiles = (reader: () => void) => {
 /** A folder's files as last read (paths in it, with `/`); null before the first read. */
 export const useFiles = (root: string) =>
   useSyncExternalStore(watchFiles, () => (root ? (lastRead.get(root)?.files ?? null) : null))
+
+/** Whether that list is being read now. */
+export const useFilesReading = (root: string) =>
+  useSyncExternalStore(watchFiles, () => reading.has(root))
 
 /** Whether that list is cut: a folder can hold more files than are listed. */
 export const useFilesCut = (root: string) =>

@@ -703,6 +703,44 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     expect(existsSync(path.join(repo, 'new.txt'))).toBe(false)
   })
 
+  it('leaves the copies of a Keep that could not put a file back when Keep is pressed again', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const lines = Array.from({ length: 12 }, (_, at) => `line ${at + 1}`)
+    writeFileSync(path.join(repo, 'long.txt'), `${lines.join('\n')}\n`)
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'long')
+    // In no commit: once the file is damaged, the copy is the only place this is left in.
+    const mine = `${['mine', ...lines.slice(1)].join('\n')}\n`
+    writeFileSync(path.join(repo, 'long.txt'), mine)
+    const fake = chats(repo, trees)
+    const flaky: GitCommand = async (cwd, args, options) => {
+      const result = await runGitCommand(cwd, args, options)
+      if (isRealApply(args) && isFolder(cwd, repo)) {
+        writeFileSync(path.join(cwd, 'long.txt'), 'half of it\n')
+        return { code: 1, stdout: '', stderr: 'error: unable to write' }
+      }
+      return result
+    }
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, git: flaky },
+      { backups },
+    )
+    const group = await startGroup(groups, fake, repo, 2)
+    const checkout = group.runs[0]!.checkout!
+    writeFileSync(path.join(checkout, 'long.txt'), `${[...lines.slice(0, 11), 'run'].join('\n')}\n`)
+    const said = await groups.keep(group.id, group.runs[0]!.threadId!).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    const copies = path.join(backups, group.id)
+    expect(said).toContain(`The earlier copies are in ${copies}.`)
+    expect(readFileSync(path.join(copies, '0.bin'), 'utf8')).toBe(mine)
+
+    await expect(groups.keep(group.id, group.runs[0]!.threadId!)).rejects.toThrow(/do not fit/)
+    expect(readFileSync(path.join(copies, '0.bin'), 'utf8')).toBe(mine)
+  })
+
   it('refuses to keep a run stopped in the middle of a merge, and leaves such a run alone', async () => {
     const { repo, trees, database, backups } = fixture()
     const fake = chats(repo, trees)

@@ -44,8 +44,11 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
-    { label: 'Light or dark', words: 'appearance theme system mode color colour look' },
-    { label: 'Theme', words: 'appearance dark light system mode color colour look' },
+    {
+      label: 'Light or dark',
+      words: 'appearance theme dark light night system mode color colour look',
+    },
+    { label: 'Theme', words: 'appearance dark light color colour look high contrast' },
     { label: 'Text size', words: 'chat font reading code small medium large' },
     {
       label: 'Background',

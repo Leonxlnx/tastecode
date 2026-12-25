@@ -46,6 +46,8 @@ import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { WAITING_WORDS } from './features/waiting/items'
 import { WAITING_PAGE_KEYS } from './features/waiting/keys'
 import { setCloseSide, useCloseSide, type CloseSide } from './features/tabs/closeSide'
+import type { Choices } from './features/shortcuts/keys'
+import { ShortcutsPage, type ShortcutRow } from './features/shortcuts/ShortcutsPage'
 import { LimitBar } from './features/usage/LimitBar'
 import {
   setLimitDisplay,
@@ -101,7 +103,7 @@ import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { SettingsSearch } from './settings/SettingsSearch'
 import { Looking } from './settings/Looking'
-import { accountCanReadLimits, isElapsed } from './engine/agents/limits'
+import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
 import { possessive } from './possessive'
 import {
@@ -776,20 +778,21 @@ function Agents() {
   const now = useNow()
   // Request non-forced visible limit reads once per signed-in account as this view opens:
   // the server reuses fresh cached values within its interval and fills in missing or stale
-  // windows (e.g. a weekly limit when only a live 5-hour event arrived).
+  // windows (e.g. a weekly limit when only a live 5-hour event arrived). And once more after each
+  // reset: what was read before it says nothing any more.
   const askedLimits = useRef(new Set<string>())
   useEffect(() => {
     if (!complete) return
     for (const agent of agents) {
       for (const account of agent.accounts) {
         if (!accountCanReadLimits(agent, account)) continue
-        const key = `${agent.id}\u0000${account.id}`
+        const key = [agent.id, account.id, lastReset(account, now)].join('\u0000')
         if (askedLimits.current.has(key)) continue
         askedLimits.current.add(key)
         readLimits(agent.id, account.id)
       }
     }
-  }, [complete, agents])
+  }, [complete, agents, now])
   return (
     <>
       <Heading title="Agents">
@@ -1041,14 +1044,22 @@ function GitHub() {
 }
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
-const pairs = (rows: KeyRow[]) => rows.map((row) => [row.label, row.keys] as [string, string])
+const fixed = (rows: [label: string, keys: string][]): ShortcutRow[] =>
+  rows.map(([label, keys]) => ({ label, keys }))
+const own = (rows: KeyRow[]): ShortcutRow[] =>
+  rows.map(({ id, label, keys, shell }) => ({
+    id,
+    label,
+    keys,
+    note: shell ? '(not in a Terminal)' : undefined,
+  }))
 
-function shortcutGroups(): { name: string; keys: [string, string][] }[] {
+function shortcutGroups(chosen: Choices): { name: string; rows: ShortcutRow[] }[] {
   return [
-    ...windowKeyGroups().map((group) => ({ name: group.name, keys: pairs(group.rows) })),
+    ...windowKeyGroups(chosen).map((group) => ({ name: group.name, rows: own(group.rows) })),
     {
       name: 'Chat',
-      keys: [
+      rows: fixed([
         ['Send', '↵'],
         ['Send now, into the running turn', STEER_KEYS],
         ['New line', '⇧↵'],
@@ -1059,60 +1070,25 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
         ['Your next message', STEP_KEYS.down],
         ['Go to a message', INDEX_KEYS],
         ['Stop the agent', `${mod('.')}  or  esc`],
-      ],
+      ]),
     },
     {
       name: 'Right panel',
-      keys: pairs(panelKeyRows()),
+      rows: own(panelKeyRows(chosen)),
     },
-    { name: WAITING_WORDS.title, keys: WAITING_PAGE_KEYS },
+    { name: WAITING_WORDS.title, rows: fixed(WAITING_PAGE_KEYS) },
     {
       name: 'Files',
-      keys: [
+      rows: fixed([
         ['Go to file', mod('P')],
         ['Save', mod('S')],
         ['Ask the agent about the selection', mod('K')],
         ['Go to line', MAC ? '⌃G' : 'Ctrl G'],
         ['Find', mod('F')],
         ['Rename', 'F2'],
-      ],
+      ]),
     },
   ]
-}
-
-function Shortcuts() {
-  return (
-    <>
-      {shortcutGroups().map((group, at) => (
-        <div key={group.name}>
-          <Heading title={group.name} />
-          {at === 0 && !MAC && (
-            <p className="yl-set__hint">
-              While you type in a terminal, it gets the Ctrl keys it knows, such as Ctrl K and Ctrl
-              W.
-            </p>
-          )}
-          <div className="yl-set__sheet">
-            <div className="yl-set__card yl-set__keys">
-              {group.keys.map(([label, keys]) => (
-                <div key={label} className="yl-set__keyrow">
-                  <span>{label}</span>
-                  <span className="yl-set__caps">
-                    {keys.split(/\s{2}or\s{2}/).map((one, at) => (
-                      <span key={one} className="yl-set__cap-group">
-                        {at > 0 && <span className="yl-set__or">or</span>}
-                        <kbd className="yl-dd__key">{one}</kbd>
-                      </span>
-                    ))}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      ))}
-    </>
-  )
 }
 
 /** What the user does that ends putting Settings back where it was scrolled. */
@@ -1280,7 +1256,7 @@ export function Settings({
           {section === 'skills' && <Skills />}
           {section === 'schedules' && <Schedules />}
           {section === 'browser' && <BrowserSettings />}
-          {section === 'shortcuts' && <Shortcuts />}
+          {section === 'shortcuts' && <ShortcutsPage groups={shortcutGroups} />}
           {section === 'about' && <About />}
         </div>
       </div>

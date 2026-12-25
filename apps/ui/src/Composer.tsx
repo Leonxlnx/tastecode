@@ -59,6 +59,7 @@ import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
+import { useSlowFiles } from './features/composer/slowFiles'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { usePromptCommands } from './features/prompts/prompts'
@@ -105,7 +106,7 @@ import {
 } from './chat/composerNote'
 import { whileWorkingWords } from './chat/whileWorking'
 import { useGoneFolders } from './features/sidebar/gone'
-import { changedNote, real, switchBranch, useRepo } from './features/git/where'
+import { changedNote, real, startBranch, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { handToBox } from './features/answers/drafts'
 import { pathOf } from './features/answers/paths'
@@ -373,6 +374,7 @@ export function Composer({
   // The branch a chat sent now would work on: git's answer, not the one saved last time.
   const onBranch = startsFrom ?? goingTo ?? repo?.branch ?? (repo?.repo ? NO_BRANCH : branch)
   const changed = repo ? changedNote(repo.changed) : undefined
+  const makesBranch = !real() || (runsIn !== 'worktree' && !!repo?.repo)
   // What the agent may do without asking: as you last left it (Ask first to begin with).
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
   const [permissionMoved, setPermissionMoved] = useState(false)
@@ -569,11 +571,12 @@ export function Composer({
     () => (typedAt !== undefined && files ? filesFor(files, root, typedAt) : []),
     [files, root, typedAt],
   )
+  const filesSlow = useSlowFiles(root, mention !== null && files === null)
   const mentionAt = Math.min(mention?.active ?? 0, Math.max(0, found.length - 1))
   const mentionOpen =
     mention !== null &&
     mentionShut !== mention.typed &&
-    (found.length > 0 || (filesCut && mention.typed !== ''))
+    (found.length > 0 || filesSlow || (filesCut && mention.typed !== ''))
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -1293,14 +1296,14 @@ export function Composer({
       branch the folder is on, so the folder switches to it at once (git's reason under the
       box if it can't, and the chip back on the branch it's on); for a private checkout it's
       only where that checkout starts. */
-  const pickBranch = (name: string) => {
+  const pickBranch = (name: string, move = switchBranch) => {
     setSwitchError(null)
     if (!real()) return setBranch(name)
     const cwd = here.id
     if (runsIn === 'worktree') return setBase({ project: cwd, branch: name })
     if (name === repo?.branch) return
     setSwitching({ cwd, branch: name })
-    void switchBranch(cwd, name).then((done) => {
+    void move(cwd, name).then((done) => {
       if (!done.ok) setSwitchError({ cwd, text: done.error ?? '' })
       setSwitching((was) => {
         if (was?.cwd !== cwd || was.branch !== name) return was
@@ -1322,7 +1325,7 @@ export function Composer({
   }) => {
     // Another model keeps the effort's intent on its own scale (models.ts: carryEffort).
     const next = change.model ? modelById(change.model) : undefined
-    const carried = next ? carryEffort(level, inUse, next) : undefined
+    const carried = next ? carryEffort(level, inUse, next, chat?.id) : undefined
     if (carried !== undefined) setEffort(carried)
     // Only merge explicitly changed defaults into saved choices (S015): never let an open
     // chat's mode or an agent's fallback mode widen defaults for new chats.
@@ -1360,8 +1363,11 @@ export function Composer({
             ...(runsIt.agent !== currentAgent
               ? {
                   agent: runsIt.agent,
-                  // In a mode the agent it moves to can run.
-                  mode: runnableMode(runsIt.agent, change.mode ?? mode.id),
+                  // In a mode the agent it moves to can run. Before the chat is read the box
+                  // still has New chat's mode: the engine takes the chat's own then.
+                  ...(chatRead || change.mode || pickedBeforeRead.current.mode
+                    ? { mode: runnableMode(runsIt.agent, change.mode ?? mode.id) }
+                    : {}),
                 }
               : {}),
           }
@@ -1374,7 +1380,7 @@ export function Composer({
     setEffort(picked)
     choose({ effort: picked })
   }
-  const scale = useEffortScale(inUse, level, pickEffort)
+  const scale = useEffortScale(inUse, level, pickEffort, chat?.id)
 
   const openTray = (which: TrayMenu) => (e: MouseEvent<HTMLButtonElement>) => {
     const fromKeys = e.detail === 0
@@ -1946,9 +1952,9 @@ export function Composer({
         anchor={branchChip}
         label="Branch"
         width={256}
-        // TasteCode's server switches to a branch the folder has; it makes none.
-        search={real() ? 'Find a branch' : 'Find or create a branch'}
-        {...(real() ? {} : { create: { verb: 'Create branch', name: branchName } })}
+        // For a private checkout a branch is only where it starts, so none is made there.
+        search={makesBranch ? 'Find or create a branch' : 'Find a branch'}
+        {...(makesBranch ? { create: { verb: 'Create branch', name: branchName } } : {})}
         choices={branches.map((name) => ({
           id: name,
           label: name,
@@ -1956,8 +1962,9 @@ export function Composer({
           ...(changed && name === repo?.branch ? { note: changed } : {}),
         }))}
         value={onBranch}
-        onPick={pickBranch}
+        onPick={(name) => pickBranch(name)}
         onCreate={(name) => {
+          if (real()) return pickBranch(name, startBranch)
           setMade((all) => ({ ...all, [project]: [...(all[project] ?? []), name] }))
           setBranch(name)
         }}
@@ -2115,6 +2122,7 @@ export function Composer({
         open={mentionOpen}
         anchor={form}
         found={found}
+        reading={filesSlow}
         cut={filesCut}
         active={mentionAt}
         onActive={(at) => mention && setMention({ ...mention, active: at })}

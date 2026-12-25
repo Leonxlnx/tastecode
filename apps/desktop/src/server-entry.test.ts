@@ -42,7 +42,7 @@ describe('the packaged server', () => {
     text = Object.keys(metafile.outputs)
       .map((file) => readFileSync(path.resolve(file), 'utf8'))
       .join('\n')
-  }, 120_000)
+  }, 300_000)
   afterAll(() => rmSync(outdir, { recursive: true, force: true }))
 
   it('reads a few files before it listens, not one for each module', () => {

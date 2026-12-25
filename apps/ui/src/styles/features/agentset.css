@@ -8,6 +8,14 @@
   margin-left: auto;
 }
 
+/* A button at work: the spinner stands before the words. In a plain button it is an inline box
+   without a width, and was drawn over the first letter. */
+.yl-set__btn:has(> .yl-run) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* An install or update in an agent's sheet: a row like an account's, in the icon column
    what's going on, then its words and the last line the tool printed, the thing to do at the
    end. */

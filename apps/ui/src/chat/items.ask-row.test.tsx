@@ -85,6 +85,23 @@ describe('what an ask wants to be allowed', () => {
     expect(host.querySelector('.yl-tl__full')?.textContent).toBe(LINES)
   })
 
+  it('says a long reason once: the card has room for all of it', () => {
+    const detail =
+      'Start a subagent on Claude Code, "Pumpkins": Look at the pumpkins and the beans.'
+    const access: Tool = {
+      ...write('asking'),
+      tool: 'other',
+      name: 'permissions',
+      title: 'Grant extra access',
+      detail,
+    }
+    delete access.file
+    delete access.hunks
+    act(() => root.render(<Steps chat="c1" items={[access]} live />))
+    expect(host.querySelector('.yl-tl .yl-tl__detail')?.textContent).toBe(detail)
+    expect(host.querySelector('.yl-tl__full')).toBeNull()
+  })
+
   it('shows what a request for more access asks for, under its reason', () => {
     const full = 'Requested access:\n{ "write": ["/srv/data"] }'
     const access: Tool = {

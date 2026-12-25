@@ -463,10 +463,27 @@ export function ImportPicker({
   // A run that was already under way when the list opened keeps the rows as they are now.
   if (running && !kept && lines.length) setKept(lines)
 
-  const phase = finished ? 'done' : started || running ? 'running' : looking ? 'looking' : 'ready'
+  // T3 Code's projects are in, and other agents still have chats: those can be chosen now, under
+  // the line that says what came in.
+  const others =
+    !!finished &&
+    !finished.stopped &&
+    lines.length > 0 &&
+    (whole || finished.workspace === 't3-code')
+  const phase = others
+    ? looking
+      ? 'looking'
+      : 'ready'
+    : finished
+      ? 'done'
+      : started || running
+        ? 'running'
+        : looking
+          ? 'looking'
+          : 'ready'
   // While it runs and once it is done the choice stands still; while it looks it can already be made.
   const busy = phase === 'running' || phase === 'done'
-  const workspaceJob = busy && (whole || job?.workspace === 't3-code')
+  const workspaceJob = (busy || others) && (whole || job?.workspace === 't3-code')
   const shownLines = busy && kept ? kept : lines
 
   // The engine reports every 120 ms; the card moves at a calm pace instead (at most one step
@@ -544,14 +561,14 @@ export function ImportPicker({
   const toldActions = useRef('')
   useEffect(() => {
     if (!onActions) return
-    const key = `${bringLabel}|${bringOff}|${!!finished}`
+    const key = `${bringLabel}|${bringOff}|${phase === 'done'}`
     if (toldActions.current === key) return
     toldActions.current = key
     onActions({
       label: bringLabel,
       disabled: bringOff,
       bring: () => bringNow.current(),
-      done: !!finished,
+      done: phase === 'done',
     })
   })
 
@@ -594,7 +611,7 @@ export function ImportPicker({
       onKeyDown={() => setKeys(true)}
       onPointerDown={() => setKeys(false)}
     >
-      {workspace && !busy && (
+      {workspace && !busy && !others && (
         <div className="yl-ip__workspace">
           <div className="yl-ip__words">
             <span className="yl-ip__name">T3 Code</span>
@@ -619,16 +636,17 @@ export function ImportPicker({
           </button>
         </div>
       )}
-      {workspaceJob ? (
+      {workspaceJob && (
         <div className="yl-ip__workspace" role="status" aria-live="polite">
           {!finished && <RunningIcon kind="chase" />}
           <span>
             {finished
-              ? `${finished.stopped ? 'Stopped. ' : ''}T3 Code · ${plural(finished.projects.length, 'new project')} · ${plural(finished.imported, 'new chat')} · ${grouped(finished.matched ?? 0)} already here${finished.duplicates ? ` · ${plural(finished.duplicates, 'duplicate')} removed` : ''}`
+              ? `${finished.stopped ? 'Stopped. ' : ''}T3 Code · ${plural(finished.projects.length, 'new project')} · ${plural(finished.imported, 'new chat')}${finished.matched ? ` · ${grouped(finished.matched)} already here` : ''}${finished.duplicates ? ` · ${plural(finished.duplicates, 'duplicate')} removed` : ''}`
               : `Importing T3 Code · ${grouped(shownDone)} of ${plural(job?.total ?? workspace?.chats ?? 0, 'chat')}`}
           </span>
         </div>
-      ) : shownLines.length > 0 ? (
+      )}
+      {workspaceJob && !others ? null : shownLines.length > 0 ? (
         <div className="yl-ip__card" data-open={(detail && phase === 'ready') || undefined}>
           {/* The head: from when and single chats while choosing; the same place then says how
               the import goes and what came in, as the card's primary text. */}
