@@ -43,7 +43,7 @@ describe('the backdrop config', () => {
     react: true,
   }
 
-  it('gives whoever still had the first default today’s, and keeps their two switches', async () => {
+  it('gives whoever still had the first default today’s, and keeps their switches', async () => {
     localStorage.setItem(KEY, JSON.stringify(FIRST))
     const first = await load()
     expect(first.backdrop()).toEqual(first.DEFAULT_BACKDROP)
@@ -56,15 +56,27 @@ describe('the backdrop config', () => {
     })
   })
 
-  it('leaves every background somebody chose or changed as it is', async () => {
+  it('shows the app’s picture once to whoever had a gradient or an animation, one press from theirs', async () => {
     for (const changed of [
       { look: 'horizon' },
       { effect: 'dither' },
-      { source: 'pattern' },
+      { source: 'pattern', pattern: 'tiles', amount: 40, colour: 'forest' },
+    ] as const) {
+      localStorage.setItem(KEY, JSON.stringify({ ...FIRST, ...changed }))
+      const first = await load()
+      expect(first.backdrop()).toEqual({ ...FIRST, ...changed, source: 'scene', scene: 'clouds' })
+      const own = 'source' in changed ? changed.source : 'gradient'
+      first.setBackdrop({ source: own })
+      expect((await load()).backdrop()).toMatchObject({ ...FIRST, ...changed, source: own })
+    }
+  })
+
+  it('leaves a picture of one’s own, and no background, as they are', async () => {
+    for (const changed of [
       { source: 'picture' },
       { source: 'off' },
-      // Came back to the gradient after trying the animation: a choice.
-      { amount: 40 },
+      // An animation of no strength was how it was switched off.
+      { source: 'pattern', amount: 0 },
     ]) {
       localStorage.setItem(KEY, JSON.stringify({ ...FIRST, ...changed }))
       const { backdrop } = await load()
@@ -107,7 +119,10 @@ describe('the backdrop config', () => {
     localStorage.setItem(KEY, JSON.stringify({ source: 'off', amount: 8, reach: 72, speed: 30 }))
     const first = await load()
     expect(first.backdrop()).toMatchObject({ source: 'off', amount: 8, reach: 72, speed: 30 })
-    localStorage.setItem(KEY, JSON.stringify({ source: 'pattern', pattern: 'tiles', amount: 40 }))
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ version: 2, source: 'pattern', pattern: 'tiles', amount: 40 }),
+    )
     const second = await load()
     expect(second.backdrop()).toMatchObject({ source: 'pattern', pattern: 'tiles', amount: 40 })
     // What was not kept comes from the default.
@@ -204,7 +219,7 @@ describe('the backdrop config', () => {
     const config = await load()
     const heard = vi.fn()
     const stop = config.onBackdrop(heard)
-    localStorage.setItem(KEY, JSON.stringify({ source: 'pattern', amount: 30 }))
+    localStorage.setItem(KEY, JSON.stringify({ version: 2, source: 'pattern', amount: 30 }))
     window.dispatchEvent(new StorageEvent('storage', { key: KEY }))
     expect(heard).toHaveBeenCalled()
     expect(config.backdrop()).toMatchObject({ source: 'pattern', amount: 30 })

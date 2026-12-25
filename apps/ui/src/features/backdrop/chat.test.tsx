@@ -33,7 +33,7 @@ async function show(stored: object) {
 
 describe('the wallpaper behind a chat', () => {
   it('is nothing until Behind chats is on', async () => {
-    expect((await show({ source: 'gradient' })).html).toBe('')
+    expect((await show({ version: 2, source: 'gradient' })).html).toBe('')
     expect((await show({ version: 2, source: 'scene' })).html).toBe('')
     // Or while there is no picture, or no background at all.
     expect((await show({ source: 'picture', behindChats: true })).html).toBe('')
@@ -41,7 +41,7 @@ describe('the wallpaper behind a chat', () => {
   })
 
   it('is the background there is, whichever', async () => {
-    const { html } = await show({ source: 'pattern', amount: 20, behindChats: true })
+    const { html } = await show({ version: 2, source: 'pattern', amount: 20, behindChats: true })
     expect(html).toContain('data-field="chat"')
   })
 
@@ -53,7 +53,12 @@ describe('the wallpaper behind a chat', () => {
   })
 
   it('draws the chosen framing quietly once it is on', async () => {
-    const { html } = await show({ source: 'gradient', look: 'right', behindChats: true })
+    const { html } = await show({
+      version: 2,
+      source: 'gradient',
+      look: 'right',
+      behindChats: true,
+    })
     expect(html).toContain('yl-backdrop-chat')
     expect(html).toContain('data-ground="right"')
   })

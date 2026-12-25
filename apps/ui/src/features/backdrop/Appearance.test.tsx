@@ -254,7 +254,7 @@ describe('Settings › Appearance', () => {
   it('leaves Motion and Behind chats as they were set', async () => {
     localStorage.setItem(
       'yolren.backdrop',
-      JSON.stringify({ source: 'pattern', still: true, behindChats: true }),
+      JSON.stringify({ version: 2, source: 'pattern', still: true, behindChats: true }),
     )
     const config = await open()
     await press(

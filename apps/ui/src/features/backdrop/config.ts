@@ -166,9 +166,6 @@ export const DEFAULT_BACKDROP: BackdropConfig = {
   scene: 'clouds',
 }
 
-/** The default until the app brought pictures (version 1 of what is kept). */
-const FIRST_DEFAULT: BackdropConfig = { ...DEFAULT_BACKDROP, source: 'gradient' }
-
 /** What really stands behind a page: a pattern of no strength is nothing. */
 export const shownSource = ({ source, amount }: BackdropConfig): BackdropSource =>
   source === 'pattern' && amount <= 0 ? 'off' : source
@@ -249,21 +246,19 @@ export const backdropCell = (detail: number) => Math.round(3 + ((100 - detail) /
 // ── where it is kept ──
 
 const KEY = 'yolren.backdrop'
-/** Kept beside the config. Without one: from before the app brought pictures (FIRST_DEFAULT). */
+/** Kept beside the config. Without one: from before the app brought pictures. */
 const VERSION = 2
 
 /**
- * What is kept, as a config. Someone who still had the first default, whether or not they moved one
- * of the two switches beside it, gets today's default and keeps the switches; every background that
- * was chosen or changed stays as it is.
+ * What is kept, as a config. A gradient or an animation from before the app brought pictures makes
+ * way for them once: with all its settings kept, it is one press away in Settings. A picture of
+ * one's own and no background at all stay as they are, and so does every choice made since.
  */
 function readKept(kept: unknown): BackdropConfig {
   const config = normalizeBackdrop(kept)
   if (kept && typeof kept === 'object' && 'version' in kept) return config
-  const { still, behindChats } = config
-  return sameBackdrop(config, { ...FIRST_DEFAULT, still, behindChats })
-    ? { ...DEFAULT_BACKDROP, still, behindChats }
-    : config
+  const shown = shownSource(config)
+  return shown === 'gradient' || shown === 'pattern' ? { ...config, source: 'scene' } : config
 }
 
 function read(): BackdropConfig {
