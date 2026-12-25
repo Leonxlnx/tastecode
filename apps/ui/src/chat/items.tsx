@@ -409,22 +409,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const more = item.tool === 'run' ? undefined : item.full
   // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well.
   const cut = short !== whole || short !== shortDetail(item.tool, full, pathy ? full : undefined)
-  const rest = Boolean(item.hunks?.length || item.output || kids.length || more)
-  // The row has all of it already, unless it is too narrow for it (looked at as it opens): said
-  // once more under itself, a command stood there twice. While it asks, always: a window made
-  // narrower meanwhile must not hide a part of what is to be allowed.
-  const [clipped, setClipped] = useState(false)
-  const showWhole =
-    cut &&
-    (short !== whole || clipped || !rest || asking) &&
-    (!more || !more.split('\n').includes(whole))
+  const showWhole = cut && (!more || !more.split('\n').includes(whole))
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
-  const body = rest || cut
+  const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
-  useLayoutEffect(() => {
-    const words = open && root.current?.querySelector('.yl-tl__detail')
-    if (words) setClipped(words.scrollWidth > words.clientWidth)
-  }, [open])
   // A long output comes as its first and last part: the rest is read once it's looked at.
   const unread = open && item.more === true
   useEffect(() => {
