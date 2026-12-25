@@ -160,6 +160,8 @@ const LEFT_QUEUE_MS = 1500
     turn runs and no Stop holds the queue gets it next. The chat counts as working until that
     turn starts; this often the server is asked whether it still comes (`starts`). */
 export const STARTED_MS = 10_000
+/** How often a message from before a reload is looked for while the server starts its turn. */
+const RESTORE_LOOKS = 12
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
 
@@ -331,6 +333,8 @@ type PendingSendData = {
   ahead: boolean
   waitAccount?: AccountMove | undefined
   pendingMove?: PendingMove | undefined
+  /** The message named its agent (`setup` has the chat's, where it did not). */
+  named: boolean
 }
 
 export function createChatService(deps: {
@@ -373,6 +377,9 @@ export function createChatService(deps: {
   )
   /** Threads currently reconciling leftover outbox entries against server history and queue. */
   const reconciling = new Set<string>()
+  /** Chats to look at once more, and how often each of those messages was looked for. */
+  const relooks = new Set<string>()
+  const looks = new Map<string, number>()
   const request = connection.request
 
   /** By the window's id, and by the server's. */
@@ -1097,6 +1104,7 @@ export function createChatService(deps: {
 
   function forgetRestored({ id }: OutboxEntry) {
     restoring.delete(id)
+    looks.delete(id)
     outbox.forget(id)
   }
 
@@ -1126,7 +1134,7 @@ export function createChatService(deps: {
       for (const entry of entries) restoreDraft(entry, undefined, start.summary.kind)
     if (connection.state !== 'open') return
     for (const { thread: threadId, entries } of plan.reconcile) {
-      if (reconciling.has(threadId)) continue
+      if (reconciling.has(threadId) || relooks.has(threadId)) continue
       reconciling.add(threadId)
       void Promise.all([
         request('thread.history', { threadId, peek: true, page: { turnLimit: NEWEST_TURNS } }),
@@ -1134,13 +1142,25 @@ export function createChatService(deps: {
       ])
         .then(([history, queue]) => {
           const still = entries.filter((entry) => restoring.has(entry.id))
-          const { owned, missing } = reconcileThreadEntries(still, history.events, queue.items)
+          const events = [...(history.page?.opening ?? []), ...history.events]
+          const { owned, missing } = reconcileThreadEntries(still, events, queue.items)
           for (const entry of owned) forgetRestored(entry)
           // The server lists a message only once its agent has it: while a turn is being
           // started, one it was asked to take may be the one that starts it.
-          const starting = missing.filter((entry) => entry.asked && history.running)
-          if (starting.length > 0) setTimeout(reconcileOutbox, STARTED_MS)
-          for (const entry of missing) if (!starting.includes(entry)) restoreDraft(entry, threadId)
+          for (const entry of missing) {
+            const count = (looks.get(entry.id) ?? 0) + 1
+            if (!entry.asked || !history.running || count > RESTORE_LOOKS) {
+              restoreDraft(entry, threadId)
+              continue
+            }
+            looks.set(entry.id, count)
+            if (relooks.has(threadId)) continue
+            relooks.add(threadId)
+            setTimeout(() => {
+              relooks.delete(threadId)
+              reconcileOutbox()
+            }, STARTED_MS)
+          }
         })
         .catch(() => {
           // Keep the entries for the next resync.
@@ -1182,9 +1202,11 @@ export function createChatService(deps: {
       if (!waits()) return
       const comes = await turnComes(threadId)
       if (!waits()) return
-      // One sent or picked meanwhile is on its way itself.
-      if (comes || chat.onTheWay > 0 || chat.picking) return starts(chat, threadId)
-      working(threadId, false)
+      // One sent or picked meanwhile is on its way itself, unless it waits for this very rest.
+      const onTheWay = chat.onTheWay > 0
+      if (comes || chat.picking || (onTheWay && chat.atRest.length === 0))
+        return starts(chat, threadId)
+      if (!onTheWay) working(threadId, false)
       nothingStarts(chat, waitList.away(chat))
     }, STARTED_MS)
   }
@@ -1231,8 +1253,9 @@ export function createChatService(deps: {
       waitList.settled(chat, left)
       return rested(chat)
     }
-    // Something sent from here is being started: `starts` says what becomes of it.
-    if (lives.get(threadId)?.starting === true) return
+    // Something sent from here is being started: `starts` says what becomes of it. One that waits
+    // for the chat to rest is not: it would wait for good.
+    if (lives.get(threadId)?.starting === true && chat.atRest.length === 0) return
     const comes = await turnComes(threadId)
     if (stillWaiting(chat, left).length === 0) return
     if (!comes) return nothingStarts(chat, left)
@@ -1945,7 +1968,7 @@ export function createChatService(deps: {
     while (chat.moving) await chat.moving.catch(() => undefined)
     if (pendingItem?.cancelled || pendingItem?.yielded) return
     const pendingMove = chat.move?.agent !== chat.source ? chat.move : undefined
-    const account = pendingMove ? undefined : chat.account
+    const account = pendingMove ? pendingMove.account : chat.account
     chat.account = undefined
     chat.move = undefined
     if (!pendingMove && !account) return
@@ -2175,14 +2198,15 @@ export function createChatService(deps: {
       if (says) {
         // Its own agent, also where another one was picked since: that is for the next message.
         const own = item.data.pendingMove
+        const target = own?.agent ?? (item.data.named ? sendSetup.agent : undefined)
         const picked = chat.move
-        const moves = own && own.agent !== chat.source && own.agent !== picked?.agent
-        if (moves) chat.move = { ...own }
-        try {
-          await moveIfAsked(chat, threadId, sendSetup, item)
-        } finally {
-          if (moves && picked && picked.agent !== chat.source) chat.move ??= picked
-        }
+        const aside = picked && target !== undefined && picked.agent !== target
+        if (aside || (own && !picked))
+          chat.move = own && own.agent !== chat.source ? { ...own } : undefined
+        const moved = moveIfAsked(chat, threadId, sendSetup, item)
+        // It has taken its own by now: the box shows the pick meanwhile, and can change it.
+        if (aside) chat.move ??= picked
+        await moved
         if (item.yielded) return pending.yieldActive(chat.ui, id)
         if (item.cancelled) return finishPending()
       }
@@ -2467,7 +2491,10 @@ export function createChatService(deps: {
     // chat moves back for this one.
     const movesBack =
       target.thread && agent === target.source && (target.movingMove || pending.hasMove(target.ui))
-        ? moveTo(agent, effectiveSetup)
+        ? {
+            ...moveTo(agent, effectiveSetup),
+            account: message.setup?.account ?? target.mirror.info.account,
+          }
         : undefined
     const pendingMove = target.thread && target.move ? { ...target.move } : movesBack
     const submission = { id, chat: target.ui, ...(pendingMove ? { move: pendingMove.agent } : {}) }
@@ -2494,6 +2521,7 @@ export function createChatService(deps: {
         ahead: message.ahead === true,
         waitAccount,
         pendingMove,
+        named: agent !== undefined,
       },
     })
     if (waits) waitList.refreshLocal(target)
@@ -2724,6 +2752,8 @@ export function createChatService(deps: {
       if (editingMove) {
         editingMove.mode = mode
         editingMove.explicitMode = true
+        // Also for the message that moves the chat right now, to another agent than the pick.
+        if (chat.movingMove) chat.movingMove.mode = mode
       }
     }
 

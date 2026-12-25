@@ -20,13 +20,14 @@ import { OUTBOX_KEY } from './outbox'
 import { FLUSH_MS } from './service'
 
 const EFFORTS = ['low', 'medium', 'high']
-const FAST = { id: 'priority', name: 'Fast' }
+const FAST = { id: 'priority', name: 'Fast', description: '' }
 const roster = makeRoster(
   [
     makeSource('claude-code', 'Claude Code', {}, [makeModel('opus', 'Opus', true, EFFORTS)]),
     makeSource('codex', 'Codex', { steer: true }, [
       { ...makeModel('gpt-5.5', 'GPT-5.5', true, EFFORTS), serviceTiers: [FAST] },
     ]),
+    makeSource('grok', 'Grok', {}, [makeModel('grok-5', 'Grok 5', true, EFFORTS)]),
   ],
   { source: 'codex', model: 'gpt-5.5' },
 )
@@ -35,6 +36,7 @@ const PROJECTS = [
 ]
 const CODEX: ChatSetup = { agent: 'codex', model: 'gpt-5.5', effort: 'high', mode: 'ask' }
 const CLAUDE: ChatSetup = { agent: 'claude-code', model: 'opus', effort: 'medium', mode: 'ask' }
+const GROK: ChatSetup = { agent: 'grok', model: 'grok-5', effort: 'medium', mode: 'ask' }
 const wait = (ms = FLUSH_MS) => vi.advanceTimersByTimeAsync(ms)
 const outboxOf = (kept: Kept) => JSON.parse(kept.getItem(OUTBOX_KEY) ?? '[]') as unknown[]
 
@@ -62,6 +64,15 @@ const openChat = async (answers: Answers = {}, kept = memoryKept()) => {
   await wait()
   return h
 }
+
+/** Where the chat was moved and what was sent there, in this order. */
+const went = (h: Awaited<ReturnType<typeof openChat>>) =>
+  h.transport.requests
+    .filter(({ method }) => method === 'thread.changeProvider' || method === 'thread.sendTurn')
+    .map(({ params }) => {
+      const { provider, text } = params as { provider?: string; text?: string }
+      return provider ?? text
+    })
 
 const running = { 'thread.history': () => runningHistory() }
 const oneWaits = {
@@ -105,7 +116,35 @@ describe('a message that moves the chat goes once the turn has ended', () => {
   })
 })
 
+describe('a message that moves the chat, sent right after the turn', () => {
+  it('goes, though one that waited was taken back in another window', async () => {
+    let turn = true
+    const h = await openChat({
+      ...oneWaits,
+      'thread.history': () => ({ ...runningHistory(), running: turn }),
+    })
+    h.transport.emit('thread.queue', nothingWaits)
+    turn = false
+    h.pushEvent(turnCompleted(), 4)
+    h.send('now you', { setup: CLAUDE })
+    await wait(4000)
+    expect(went(h)).toEqual(['claude-code', 'now you'])
+  })
+})
+
 describe('each message goes to the agent it was written for', () => {
+  it('on the account the chat was on there', async () => {
+    const h = await openChat(running)
+    h.send('for Claude', { setup: CLAUDE })
+    h.send('for Codex', { setup: { ...CODEX, account: 'work' } })
+    await wait()
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    const [away, back] = h.asked('thread.changeProvider')
+    expect(away).not.toHaveProperty('accountId')
+    expect(back).toMatchObject({ provider: 'codex', accountId: 'work' })
+  })
+
   it('also when the one before it is still moving the chat away', async () => {
     const h = await openChat(running)
     h.send('for Claude', { setup: CLAUDE })
@@ -116,13 +155,53 @@ describe('each message goes to the agent it was written for', () => {
     h.pushEvent(turnCompleted(), 4)
     await wait()
 
-    const moves = h.transport.requests
-      .filter(({ method }) => method === 'thread.changeProvider' || method === 'thread.sendTurn')
-      .map(({ params }) => {
-        const { provider, text } = params as { provider?: string; text?: string }
-        return provider ?? text
-      })
-    expect(moves).toEqual(['claude-code', 'for Claude', 'codex', 'for Codex'])
+    expect(went(h)).toEqual(['claude-code', 'for Claude', 'codex', 'for Codex'])
+  })
+
+  it('also when two wait for one agent and a third for another', async () => {
+    const h = await openChat(running)
+    h.send('one', { setup: CLAUDE })
+    h.send('two', { setup: CLAUDE })
+    h.send('three', { setup: GROK })
+    await wait()
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'one', 'two', 'grok', 'three'])
+  })
+
+  it('and an agent picked while they wait stays picked, for the next one', async () => {
+    const h = await openChat(running)
+    h.send('one', { setup: CLAUDE })
+    h.send('two', { setup: CLAUDE })
+    await wait()
+    h.setSetup(GROK)
+    const from = h.setupHistory().length
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'one', 'two'])
+    expect(
+      h
+        .setupHistory()
+        .slice(from)
+        .map(({ agent }) => agent),
+    ).not.toContain('claude-code')
+    expect(h.latestInfo().setup?.agent).toBe('grok')
+  })
+
+  it('and one sent before another agent was picked does not go to that one', async () => {
+    const first = deferred()
+    const answers = [first.promise]
+    const h = await openChat({
+      'thread.sendTurn': () => answers.shift() ?? { queued: false, turnId: 't2' },
+    })
+    h.send('one', { setup: CODEX })
+    h.send('two', { setup: CODEX })
+    await wait()
+    h.setSetup(CLAUDE)
+    first.resolve({ queued: false, turnId: 't1' })
+    await wait()
+    expect(went(h)).toEqual(['one', 'two'])
+    expect(h.latestInfo().setup?.agent).toBe('claude-code')
   })
 })
 
@@ -188,6 +267,22 @@ describe('what was not sent yet', () => {
     events = [{ seq: 1, event }]
     await wait(15_000)
     expect(second.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toEqual([])
+  })
+
+  it('is handed back in the end when it never arrived, though another turn runs on', async () => {
+    const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
+    first.send('on its way')
+    await wait()
+    const second = engine(running, first.kept)
+    await wait()
+    second.watch()
+    await wait(60_000)
+    expect(second.of('chat.draft')).toEqual([])
+    await wait(120_000)
+    expect(second.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'on its way' }] }),
+    ])
     expect(outboxOf(first.kept)).toEqual([])
   })
 
