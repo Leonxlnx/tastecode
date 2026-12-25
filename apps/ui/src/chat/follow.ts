@@ -171,7 +171,11 @@ export function followEnd(
     // While blocks still walk (not held yet), they may add their WALK to this frame after it: its
     // own step leaves room for that under 40 px, and a pixel for the view snapping to the
     // screen's pixels (sent to the end, it goes an eighth of the way).
-    const glide = Math.max(free ? FAR_STEP : STEP, gap / 8)
+    // A busy computer draws a third of the frames: sent to the end, each goes as much further.
+    const glide = Math.max(
+      free ? FAR_STEP : STEP,
+      (gap / 8) * (sent ? Math.max(1, passed / 16) : 1),
+    )
     const own = free || sent ? glide : Math.min(40 - WALK - 1, glide)
     const step = Math.min(fast, own)
     speed = step === even ? Math.max(0, (speed - pulled * PULL * passed) * decay) : step / passed

@@ -439,6 +439,20 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('is at the end as soon when only every third frame is drawn', () => {
+    const { box, inner, size } = scroller(8000, 500)
+    const follower = followEnd(box, inner)
+    size.top = 0
+    box.dispatchEvent(new Event('scroll'))
+    follower.toEnd(true)
+    for (let i = 0; i < 22; i++) {
+      clock += 32
+      frame()
+    }
+    expect(size.top).toBeGreaterThan(7490)
+    follower.stop()
+  })
+
   it('goes to the end at the old pace when sent there', () => {
     const { box, inner, size } = scroller(5000, 500)
     const follower = followEnd(box, inner)
