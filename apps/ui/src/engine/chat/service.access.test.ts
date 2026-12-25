@@ -132,6 +132,60 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     expect(h.latestInfo().setup?.mode).toBe('ask')
   })
 
+  it('applies an Ask pick before the send when the history could not be read', async () => {
+    const order: string[] = []
+    const h = harness({
+      'thread.history': () => Promise.reject(new Error('disk busy')),
+      'thread.settings': () => Promise.reject(new Error('disk busy')),
+      'thread.setApproval': (p: { approval: string }) => (
+        order.push(`setApproval:${p.approval}`),
+        {}
+      ),
+      'thread.sendTurn': () => (order.push('sendTurn'), { queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    h.setSetup({ mode: 'ask' })
+    await wait(FLUSH_MS)
+    h.send('go on')
+    await wait(FLUSH_MS)
+    expect(order).toEqual(['setApproval:ask', 'sendTurn'])
+  })
+
+  it('shows and changes the real access of a chat whose history could not be read', async () => {
+    const h = harness({
+      'thread.history': () => Promise.reject(new Error('disk busy')),
+      'thread.settings': () => ({ model: 'opus', approval: 'full' }),
+      'thread.setApproval': () => ({}),
+    })
+    await wait()
+    h.open()
+    await wait(FLUSH_MS)
+    expect(h.latestInfo().setup?.mode).toBe('full')
+    h.setSetup({ mode: 'ask' })
+    await wait(FLUSH_MS)
+    expect(h.asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'ask' }])
+  })
+
+  it.each([
+    { from: 'full' as const, to: 'ask' as const, sent: 0 },
+    { from: 'ask' as const, to: 'full' as const, sent: 1 },
+  ])('a refused change from $from to $to sends $sent of what was written after it', async (c) => {
+    const change = deferred()
+    const h = await openReady({
+      'thread.settings': () => ({ model: 'opus', effort: 'medium', approval: c.from }),
+      'thread.setApproval': () => change.promise,
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    h.setSetup({ mode: c.to })
+    h.send('go on')
+    await wait()
+    change.reject(new Error('not allowed now'))
+    await wait(FLUSH_MS)
+    expect(h.asked('thread.sendTurn')).toHaveLength(c.sent)
+    expect(h.of('chat.draft')).toHaveLength(1 - c.sent)
+  })
+
   it('applies Ask picked while thread.start is in flight before sendTurn, and preserves it on failure', async () => {
     const starts = [deferred(), deferred()]
     let attempt = 0

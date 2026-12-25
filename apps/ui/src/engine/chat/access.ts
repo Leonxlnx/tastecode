@@ -19,6 +19,17 @@ export type AccountMove = {
   failed?: unknown
 }
 
+/** A permission change on its way to the server: a stricter one it refuses holds back what was
+    written after it, which would run with more access than was picked. */
+export type ModeChange = {
+  stricter: boolean
+  failed?: unknown
+}
+
+const FREEDOM: Record<ChatMode, number> = { ask: 0, auto: 1, review: 1, full: 2 }
+
+export const isStricter = (mode: ChatMode, than: ChatMode): boolean => FREEDOM[mode] < FREEDOM[than]
+
 /** Whether a source's declared capabilities allow a permission mode. Unknown capabilities stay permissive. */
 export function sourceSupportsMode(source: Source | undefined, mode: ChatMode): boolean {
   const can = source?.capabilities
