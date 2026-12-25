@@ -364,7 +364,7 @@ function Stat({
   )
 }
 
-function Totals({ stats }: { stats: ProfileStats | null }) {
+function Totals({ stats, activeDays }: { stats: ProfileStats | null; activeDays: number }) {
   const dash = '–'
   const tiles = [
     { label: 'Chats', value: stats ? NUMBER.format(stats.chats) : dash },
@@ -381,9 +381,9 @@ function Totals({ stats }: { stats: ProfileStats | null }) {
         : undefined,
     },
     {
-      label: 'Since',
-      value: stats?.first ? MONTH.format(stats.first) : dash,
-      detail: stats?.first ? String(new Date(stats.first).getFullYear()) : undefined,
+      label: 'Active days',
+      value: stats ? NUMBER.format(activeDays) : dash,
+      detail: stats ? 'in the last year' : undefined,
     },
   ]
   return (
@@ -818,13 +818,7 @@ export function Profile({
                 />
                 <p className="yl-prof__since">
                   {stats
-                    ? [
-                        since,
-                        plural(stats.chats, 'chat'),
-                        `${plural(year.active, 'day')} active in the last year`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')
+                    ? since || 'Your first chat starts the count.'
                     : unread
                       ? 'Your totals could not be read.'
                       : 'Reading your chats…'}
@@ -863,7 +857,7 @@ export function Profile({
                 </button>
               )}
             </div>
-            <Totals stats={stats} />
+            <Totals stats={stats} activeDays={year.active} />
           </section>
 
           <section className="yl-prof__section">

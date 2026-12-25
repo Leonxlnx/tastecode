@@ -143,7 +143,7 @@ describe('the first-start offer', () => {
     await draw()
     expect(open()).toBe(true)
     expect(el.querySelector('.yl-agents__line')!.textContent).toBe(
-      'Found 2 Claude Code and 1 Codex sessions in 2 projects.',
+      'Found 2 Claude Code and 1 Codex chats in 2 projects.',
     )
     expect(localStorage.getItem(OFFER_KEY)).toBe('due')
   })
@@ -188,7 +188,7 @@ describe('the first-start offer', () => {
     await draw()
     expect(open()).toBe(true)
     expect([...el.querySelectorAll('.yl-agents__line')].map((one) => one.textContent)).toEqual([
-      'Found 1 Codex session in 1 project.',
+      'Found 1 Codex chat in 1 project.',
       'Claude Code’s chats could not be read.',
     ])
   })

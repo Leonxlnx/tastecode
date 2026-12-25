@@ -1,7 +1,7 @@
 /**
  * Settings › Models: which models the model picker offers, agent by agent, as the classic
  * client's Settings › Models does it (ModelVisibilityControls.tsx). Each agent you can use is a
- * sheet: its logo and name with how many of its models show, Show all and Hide all, then a
+ * sheet: its logo and name with how many of its models show, Show all or Hide all, then a
  * switch per model. A model switched off stays out of the picker everywhere (the server keeps
  * the list, `models.setHidden`, so the phone offers the same); a chat already on it keeps it.
  */
@@ -30,7 +30,6 @@ function AgentModels({ agent }: { agent: Agent }) {
   const keys = models.map((model) => modelKey(agent.id, model.id))
   const shown = models.filter((model) => !model.hidden).length
   const hiddenKeys = keys.filter((_, at) => models[at]!.hidden)
-  const shownKeys = keys.filter((_, at) => !models[at]!.hidden)
   return (
     <div className="yl-set__sheet">
       <div className="yl-set__card">
@@ -44,24 +43,20 @@ function AgentModels({ agent }: { agent: Agent }) {
               ? `All ${models.length} shown`
               : `${shown} of ${models.length} shown`}
           </span>
-          <span className="f-agentset-bulk">
-            <button
-              className="yl-set__btn"
-              disabled={hiddenKeys.length === 0}
-              aria-label={`Show all ${agent.name} models in the model picker`}
-              onClick={() => hideModels(hiddenKeys, false)}
-            >
-              Show all
-            </button>
-            <button
-              className="yl-set__btn"
-              disabled={shownKeys.length === 0}
-              aria-label={`Hide all ${agent.name} models from the model picker`}
-              onClick={() => hideModels(shownKeys, true)}
-            >
-              Hide all
-            </button>
-          </span>
+          {/* One button for whichever way is left: all of them back, or all of them away. */}
+          <button
+            className="yl-set__btn"
+            aria-label={
+              hiddenKeys.length > 0
+                ? `Show all ${agent.name} models in the model picker`
+                : `Hide all ${agent.name} models from the model picker`
+            }
+            onClick={() =>
+              hideModels(hiddenKeys.length > 0 ? hiddenKeys : keys, !hiddenKeys.length)
+            }
+          >
+            {hiddenKeys.length > 0 ? 'Show all' : 'Hide all'}
+          </button>
         </div>
         {models.map((model, at) => (
           <Toggle

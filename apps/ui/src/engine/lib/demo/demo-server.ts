@@ -1199,7 +1199,7 @@ export class DemoServer {
               title: thread.title,
               provider: thread.provider,
               createdAt: thread.createdAt,
-              running: this.#runs.has(thread.id),
+              running: this.#runs.has(thread.id) || thread.at !== undefined,
               pinned: thread.pinned,
               status: this.#sessionStatus(thread),
               unread: thread.unread,
@@ -1318,7 +1318,7 @@ export class DemoServer {
         return {
           events:
             after === undefined ? thread.log : thread.log.filter((entry) => entry.seq > after),
-          running: this.#runs.has(thread.id),
+          running: this.#runs.has(thread.id) || thread.at !== undefined,
           approval: thread.approval,
         }
       },

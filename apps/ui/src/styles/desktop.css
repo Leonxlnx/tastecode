@@ -4432,7 +4432,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* A tool's own picture ends there, not its box. */
-.yl-set__heading > .yl-tool:last-of-type {
+.yl-set__heading > .yl-tool:last-of-type,
+.yl-set__heading > span:last-child > .yl-tool:last-child {
   margin-right: -6px;
 }
 
@@ -4524,6 +4525,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   gap: 4px;
   padding-right: 4px;
+}
+
+/* A button at a row's end stops where the switches and menus do. */
+.yl-set__line > .yl-set__btn:last-child {
+  margin-right: 8px;
 }
 
 .yl-set__row {
@@ -4665,7 +4671,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* In Settings every button wears the same quiet ground, so what can be pressed is seen without
    pointing at it and its shape ends where the switches do. */
-.yl-set .yl-set__btn:not([data-ink]) {
+:is(.yl-set, .yl-prof) .yl-set__btn:not([data-ink]) {
   background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
 }
@@ -8150,7 +8156,7 @@ button.yl-usage__use {
   flex-direction: row;
   align-items: center;
   gap: 16px;
-  padding: 16px 18px 16px 16px;
+  padding: 18px;
 }
 
 .yl-prof__face {
@@ -8288,7 +8294,7 @@ button.yl-usage__use {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 2px 4px;
-  padding: 8px 4px;
+  padding: 8px;
 }
 
 .yl-prof__stats--three {
@@ -8353,7 +8359,7 @@ button.yl-usage__use {
 }
 
 .yl-prof__heat {
-  padding: 14px 14px 12px 10px;
+  padding: 14px 16px 12px 18px;
 }
 
 .yl-heat {
@@ -8535,7 +8541,7 @@ button.yl-usage__use {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 18px;
-  padding: 9px 14px 10px;
+  padding: 9px 16px 10px 18px;
   color: var(--nd-text-3);
   font: 400 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -8555,7 +8561,7 @@ button.yl-usage__use {
   align-items: center;
   gap: 9px;
   min-height: 44px;
-  padding: 4px 12px 4px 10px;
+  padding: 4px 12px 4px 14px;
 }
 
 .yl-prof__acct-words {
@@ -8596,7 +8602,7 @@ button.yl-usage__use {
   align-items: center;
   gap: 10px;
   height: 32px;
-  padding: 0 12px 0 10px;
+  padding: 0 12px 0 14px;
 }
 
 .yl-prof__model-name {
@@ -8645,7 +8651,7 @@ button.yl-usage__use {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px 6px 12px;
+  padding: 12px 12px 6px 14px;
 }
 
 .yl-prof__gh-words {

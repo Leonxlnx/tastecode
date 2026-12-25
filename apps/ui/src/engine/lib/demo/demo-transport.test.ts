@@ -1,5 +1,6 @@
 import type { DataOf, DomainEvent } from '@harness/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DemoServer } from './demo-server.js'
 import { DemoTransport } from './demo-transport.js'
 
 const TIMING = { stepMs: 10, wordMs: 5, thinkingWordMs: 2, toolMs: 20 }
@@ -196,6 +197,23 @@ describe('DemoTransport', () => {
     await expect(
       call(transport.request('thread.close', { threadId: projects[0]!.sessions[0]!.id })),
     ).resolves.toEqual({})
+  })
+
+  // It said so only for chats it streams itself, so the window ended the arranged ones: a chat
+  // that asked read "Not allowed", and Waiting had no Allow and Deny.
+  it('says a chat that asks or works is running, until it is answered', async () => {
+    const server = new DemoServer({ chats: 'busy', platform: 'linux', push: () => {} })
+    const running = async (threadId: string) =>
+      (await server.handle('thread.history', { threadId }))?.running
+    expect(await running('demo-sidebar-audit')).toBe(true)
+    expect(await running('demo-transcript-jump')).toBe(true)
+    await server.handle('thread.respondToApproval', {
+      threadId: 'demo-sidebar-audit',
+      approvalId: 'demo-busy-approval',
+      decision: 'deny',
+    })
+    expect(await running('demo-sidebar-audit')).toBe(false)
+    server.dispose()
   })
 
   it('fails requests still waiting when it closes, like the socket transport', async () => {

@@ -102,11 +102,11 @@ const MONTH_YEAR = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'nu
 describe('the profile page', () => {
   it("shows the server's totals and only those", async () => {
     await page()
-    expect(texts('.yl-prof__label')).toEqual(['Chats', 'Turns', 'Tokens', 'Since'])
+    expect(texts('.yl-prof__label')).toEqual(['Chats', 'Turns', 'Tokens', 'Active days'])
     expect(texts('.yl-prof__detail')).toEqual([
       '5 messages from you',
       `${COMPACT.format(1_887)} in · ${COMPACT.format(194)} out`,
-      '2026',
+      'in the last year',
     ])
     expect(host.textContent).not.toMatch(/Time worked|At API prices|Files changed|Coming soon/)
     expect(host.querySelector('.yl-prof__share')).toBeNull()
@@ -123,7 +123,7 @@ describe('the profile page', () => {
     )
     expect(texts('.yl-prof__facts b')[0]).toContain('2 days')
     expect(texts('.yl-prof__since')[0]).toBe(
-      `On ${PRODUCT_NAME} since ${MONTH_YEAR.format(STATS.first!)} · 3 chats · 2 days active in the last year`,
+      `On ${PRODUCT_NAME} since ${MONTH_YEAR.format(STATS.first!)}`,
     )
     expect((host.querySelector('.yl-prof__name') as HTMLInputElement).value).toBe('Ada')
   })

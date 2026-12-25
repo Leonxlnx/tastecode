@@ -418,7 +418,7 @@ describe('Settings › Import chats', () => {
   it('says in one line what carries over', async () => {
     await draw()
     expect(text()).toContain('Claude Code and Codex chats pick up where they left off.')
-    expect(text()).toContain('T3 Code chats come in as a copy for a new session.')
+    expect(text()).toContain('T3 Code chats come in as a copy.')
     expect(text()).toContain('1 archived chat is left out.')
   })
 

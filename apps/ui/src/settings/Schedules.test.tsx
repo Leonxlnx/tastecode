@@ -89,6 +89,9 @@ const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+// The menus glide their highlight, which the test page can't.
+Element.prototype.animate ??= (() => ({ cancel: () => {} })) as never
+
 const schedule = (extra: Partial<ScheduledChat> = {}): ScheduledChat => ({
   id: 's1',
   name: 'Nightly',
