@@ -30,6 +30,9 @@ describe('the word of the working line', () => {
   it('does not say Thinking over a row that says it', () => {
     const open = [user, { id: 't', kind: 'thinking', live: true, text: 'The store' } as ChatItem]
     expect(nowWord(open, true)).toBe('Working')
+    // Nor back to it for the moment between the thought's end and what follows.
+    const done = [user, { id: 't', kind: 'thinking', ms: 900, text: 'The store' } as ChatItem]
+    expect(nowWord(done, true)).toBe('Working')
     // Thoughts are hidden, or this one has no words: no row says it.
     expect(nowWord(open, false)).toBe('Thinking')
     expect(nowWord([user, { id: 't', kind: 'thinking', live: true } as ChatItem], true)).toBe(

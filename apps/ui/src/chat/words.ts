@@ -6,12 +6,14 @@ import type { ChatItem } from '@yolren/contracts'
  * it. It used to cycle playful words ("Simmering", "Conjuring"), which the owner did not read
  * as a sign that work goes on. "Working" while a thought that can be read stands under the line
  * (`thoughts`: they are shown) with "Thinking" on its own row: the same word stood there twice.
+ * It stays so once the thought is done, until something else comes: a short one flipped the word
+ * there and back within a blink.
  * Looks at the last row only, so it costs nothing per delta.
  */
 export function nowWord(items: ChatItem[], thoughts = false): 'Writing' | 'Thinking' | 'Working' {
   const last = items[items.length - 1]
   if (last?.kind === 'text' && last.live) return 'Writing'
-  return thoughts && last?.kind === 'thinking' && last.live && last.text ? 'Working' : 'Thinking'
+  return thoughts && last?.kind === 'thinking' && last.text ? 'Working' : 'Thinking'
 }
 
 /** How much has been done: "1 step", "12 steps". */
