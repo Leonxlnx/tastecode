@@ -397,7 +397,8 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
     h.pushEvent(turnStarted('t2'), 5)
     h.send('for Grok', { setup: GROK })
     await wait()
-    h.pushEvent({ ...turnCompleted('t2', 'interrupted'), stoppedByUser: true }, 6)
+    const elsewhere = { ...turnCompleted('t2', 'interrupted'), stoppedByUser: true as const }
+    h.pushEvent(elsewhere, 6)
     await wait(4000)
     expect(went(h)).toEqual(['claude-code', 'for Claude', 'and you too'])
   })
@@ -439,6 +440,7 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
         missed
           ? { ...runningHistory(), events: [{ seq: 5, event: turnStarted('t2') }] }
           : runningHistory(),
+      'thread.queue': () => (missed ? nothingWaits : oneWaits['thread.queue']()),
       'thread.steerQueuedTurn': () => (h.transport.emit('thread.queue', nothingWaits), {}),
     })
     h.transport.emit('thread.queue', heldThere)
