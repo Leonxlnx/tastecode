@@ -11,6 +11,7 @@ import {
   type Ref,
 } from 'react'
 import type { Chord } from './appKeys'
+import { RecoverPart } from './Recover'
 import { ChoiceMenu } from './ChoiceMenu'
 import { usePanelAsks } from './features/links/open'
 import { useKeys, type Press } from './features/shortcuts/keys'
@@ -681,18 +682,20 @@ export function RightPanel({
                   data-gone={gone || undefined}
                   inert={!on}
                 >
-                  <Suspense fallback={null}>
-                    <Pane
-                      active={open && on}
-                      chosen={chosen}
-                      {...(mine && chat !== undefined ? { chat } : {})}
-                      close={() => onClose(tab)}
-                      open={(tool) => {
-                        if (isTool(tool)) onOpen(tool)
-                      }}
-                      place={key}
-                    />
-                  </Suspense>
+                  <RecoverPart>
+                    <Suspense fallback={null}>
+                      <Pane
+                        active={open && on}
+                        chosen={chosen}
+                        {...(mine && chat !== undefined ? { chat } : {})}
+                        close={() => onClose(tab)}
+                        open={(tool) => {
+                          if (isTool(tool)) onOpen(tool)
+                        }}
+                        place={key}
+                      />
+                    </Suspense>
+                  </RecoverPart>
                 </section>
               )
             })}
