@@ -35,6 +35,8 @@ const PROMISED = `(?:\\w+\\.)?promisify\\(\\s*(?:\\w+\\.)?(?:${STARTS})\\s*,?\\s
 const SHOWN_OR_NOT_WINDOWS = [
   // A terminal with an agent in it, which the person asked for on the crash screen.
   'apps/desktop/src/crash-agent.ts: programFile(command, process.env, directory)',
+  // A code editor's own program (never its .cmd), whose window is what was asked for.
+  'apps/desktop/src/host/editors.ts: file',
   // Word, Excel or PowerPoint, which open their own window.
   'apps/desktop/src/open-project-file.ts: program',
   // macOS and Linux only.

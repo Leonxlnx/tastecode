@@ -19,6 +19,7 @@ import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
 import type { ChatCheck, TurnCheckClientMessage, TurnCheckHostMessage } from './turn-check-extra'
 import type { ChatUntil, UntilClientMessage } from './until-extra'
 import type { ScriptsClientMessage, ScriptsHostMessage } from './scripts-extra'
+import type { EditorsClientMessage, EditorsHostMessage } from './editors-extra'
 import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
@@ -65,6 +66,7 @@ export * from './restore-extra'
 export * from './turn-check-extra'
 export * from './until-extra'
 export * from './scripts-extra'
+export * from './editors-extra'
 export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
@@ -262,6 +264,7 @@ export type ClientMessage =
   | TurnCheckClientMessage
   | UntilClientMessage
   | ScriptsClientMessage
+  | EditorsClientMessage
   | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
@@ -424,6 +427,7 @@ export type HostMessage =
   | RestoreHostMessage
   | TurnCheckHostMessage
   | ScriptsHostMessage
+  | EditorsHostMessage
   | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
