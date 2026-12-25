@@ -267,8 +267,9 @@ export class LiveCanvas {
     if (!alive && this.pace > 0 && (reduced() || !attended())) this.pace = 0
     const moving = alive || this.pace > 0
     const busy = this.busy(now)
-    // Few frames a second while only breathing; every frame while a wave or bloom runs.
-    const every = busy ? 0 : moving ? 1000 / (this.painter.fps ?? 30) : Infinity
+    // Few frames a second while only breathing; every frame while a wave or bloom runs. Standing, one
+    // comes only when something changed (its size, the look), and is always drawn.
+    const every = moving && !busy ? 1000 / (this.painter.fps ?? 30) : 0
     if (this.drawn && every && now - this.last < every - 2) {
       if (moving) this.request()
       return
