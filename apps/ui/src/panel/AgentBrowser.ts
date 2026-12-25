@@ -723,7 +723,13 @@ export function useAgentBrowser(pane: {
   }, [current])
   useEffect(
     () => () => {
-      if (runningId.current) cancelCommand(runningId.current)
+      const running = runningId.current
+      if (running) {
+        // Said before it is cancelled: with no answer the agent waited its whole time out, and
+        // every other command was refused until then.
+        answerAgent({ id: running, ok: false, error: 'The browser tab was closed.' })
+        cancelCommand(running)
+      }
       release()
     },
     [],
