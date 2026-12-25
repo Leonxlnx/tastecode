@@ -27,7 +27,7 @@ import {
 } from './run-groups.js'
 import { Store } from './store.js'
 import { runGitCommand } from './workspace-git.js'
-import { createWorktree, removeWorktree } from './worktree.js'
+import { createWorktree, removeWorktree, WorktreeDirty } from './worktree.js'
 
 const roots: string[] = []
 const stores: Store[] = []
@@ -392,6 +392,49 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const after = await groups.removeCheckout(started.id, first!.threadId!, false)
     expect(removed).toEqual(['thread-0'])
     expect(after.runs.map((run) => run.checkoutRemoved)).toEqual([true, false])
+  })
+
+  it('deletes files an earlier removal left only when told to, and keeps such a run', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const left = new Set<string>()
+    const groups = new RunGroups(open(database).runGroups, {
+      ...fake.reads,
+      leftBehind: async (threadId: string) => left.has(threadId),
+      async removeCheckout(threadId: string, force: boolean) {
+        const { path: folder } = fake.checkouts.get(threadId)!
+        if (left.has(threadId) && !force) throw new WorktreeDirty(folder, 'unknown')
+        rmSync(folder, { recursive: true, force: true })
+        fake.checkouts.delete(threadId)
+      },
+    })
+    const started = await startAll(
+      groups,
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      fake.starts,
+    )
+    for (const run of started.runs) fake.statuses.set(run.threadId!, 'ready')
+    // Both removals began: the work is on its branch, a file a program held is left.
+    for (const { threadId, checkout } of started.runs) {
+      writeFileSync(path.join(checkout!, `${threadId}.ts`), 'work\n')
+      git(checkout!, 'add', '.')
+      git(checkout!, 'commit', '-m', 'work')
+      git(repo, 'worktree', 'remove', checkout!)
+      mkdirSync(checkout!, { recursive: true })
+      writeFileSync(path.join(checkout!, 'held.exe'), 'held')
+      left.add(threadId!)
+    }
+    const [first, second] = started.runs
+
+    await expect(groups.removeCheckout(started.id, first!.threadId!, false)).rejects.toThrow(
+      /Run 1's work is saved .* Remove it with force/,
+    )
+    expect(existsSync(path.join(first!.checkout!, 'held.exe'))).toBe(true)
+    await groups.removeCheckout(started.id, first!.threadId!, true)
+    expect(existsSync(first!.checkout!)).toBe(false)
+
+    await groups.keep(started.id, second!.threadId!)
+    expect(readFileSync(path.join(repo, `${second!.threadId}.ts`), 'utf8').trim()).toBe('work')
   })
 
   it('still has the group, its runs and their results after a restart', async () => {

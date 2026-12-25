@@ -35,6 +35,11 @@ const FREEDOM: Record<ChatMode, number> = { ask: 0, auto: 1, review: 2, full: 3 
 export const holdsBack = (change: ModeChange, has: ChatMode | undefined): boolean =>
   change.failed !== undefined && FREEDOM[change.mode] < FREEDOM[has ?? 'full']
 
+/** What a message that moves the chat keeps of a change the server refused: never more access than
+    was picked for it, as the move itself still says what it runs with. */
+export const afterRefusal = (picked: ChatMode, before: ChatMode | undefined) =>
+  before !== undefined && FREEDOM[before] < FREEDOM[picked] ? before : picked
+
 /** Whether a source's declared capabilities allow a permission mode. Unknown capabilities stay permissive. */
 export function sourceSupportsMode(source: Source | undefined, mode: ChatMode): boolean {
   const can = source?.capabilities
