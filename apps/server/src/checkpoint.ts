@@ -9,7 +9,7 @@ import {
   stat,
   utimes,
 } from 'node:fs/promises'
-import { createReadStream, createWriteStream, realpathSync } from 'node:fs'
+import { createReadStream, createWriteStream, lstatSync, readdirSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -1037,13 +1037,26 @@ async function renamePairsBetween(root: string, from: string, to: string, scope:
     if (!file.includes('/')) continue
     for (const folder of foldersAbove(file)) folders.add(fileKey(folder))
   }
-  return { renames, folders }
+  return { renames, folders, deleted: [...deleted.values()] }
+}
+
+/** What is on the disk at `name` or in its way; undefined where a folder can be put. */
+function standsAt(root: string, name: string): 'folder' | 'file' | undefined {
+  let at = root
+  for (const part of name.split('/')) {
+    at = path.join(at, part)
+    const found = lstatSync(at, { throwIfNoEntry: false })
+    if (!found) return undefined
+    if (!found.isDirectory()) return 'file'
+  }
+  return readdirSync(at).length === 0 ? undefined : 'folder'
 }
 
 /**
  * Exact file keys for restore, including the verified other side of a move. A name that ends in
- * `/` was removed with all that was in it: it stands for the files `from` has there and `to` has
- * not, never for one that is there.
+ * `/` was removed with all that was in it: it stands for all the files `from` has there, or for
+ * none when something stands there again or one of them was moved out. Brought back beside what
+ * took its place, the folder would be half old and half new.
  */
 async function restoreFileKeys(
   root: string,
@@ -1055,15 +1068,23 @@ async function restoreFileKeys(
   const cleaned = cleanFileNames(files.filter((file) => !file.endsWith('/')))
   const keys = new Set(cleaned.map(fileKey))
   if (files.length === 0) return keys
+  const { renames, folders, deleted } = await renamePairsBetween(root, from, to, scope)
+  const gone = [...deleted, ...renames.map((pair) => pair.from)]
   for (const removed of cleanFileNames(files.filter((file) => file.endsWith('/')))) {
-    const before = await treeFilesUnder(root, from, removed)
-    // It was a file.
-    if (before.length === 0) keys.add(fileKey(removed))
-    const after = new Set((await treeFilesUnder(root, to, removed)).map(fileKey))
-    for (const file of before) if (!after.has(fileKey(file))) keys.add(fileKey(file))
+    const inside = `${fileKey(removed)}/`
+    const held = gone.filter((file) => fileKey(file).startsWith(inside))
+    const there = standsAt(root, removed)
+    if (held.length === 0) {
+      // It was a file.
+      if (there !== 'folder') keys.add(fileKey(removed))
+      continue
+    }
+    const movedOut = renames.some(
+      (pair) => fileKey(pair.from).startsWith(inside) && !matchesFileSet(pair.to, keys),
+    )
+    if (there === undefined && !movedOut) for (const file of held) keys.add(fileKey(file))
   }
 
-  const { renames, folders } = await renamePairsBetween(root, from, to, scope)
   for (const pair of renames) {
     if (matchesFileSet(pair.to, keys)) {
       keys.add(fileKey(pair.from))

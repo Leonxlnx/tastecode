@@ -192,7 +192,8 @@ export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShel
     }
     if (item.type !== 'file_change') continue
     const paths = [
-      ...(item.path ? [item.path] : []),
+      // Only a command that removes a folder names it with a `/` at the end.
+      ...(item.path ? [item.path.replace(/\/+$/, '')] : []),
       // Codex reports several files in one change: the first as its path, all in its text.
       ...(item.text?.startsWith('diff --git ') ? pathsInPatch(item.text) : []),
     ]
@@ -661,7 +662,10 @@ function transferTargets(cmd: keyof typeof TRANSFER_GUARDS, args: readonly strin
   const targets = directory
     ? sources.map((src) => path.posix.join(dest, path.posix.basename(src)))
     : [dest]
-  return cmd === 'mv' ? [...sources, ...targets] : targets
+  // `mv old/ new` moves the folder; a `/` at the end would say that it was removed.
+  return cmd === 'mv'
+    ? [...sources.map((source) => source.replace(/\/+$/, '')), ...targets]
+    : targets
 }
 
 function sedInPlaceTargets(args: readonly string[]): string[] {
