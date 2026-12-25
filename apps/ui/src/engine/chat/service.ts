@@ -344,6 +344,9 @@ export function createChatService(deps: {
   roster: RosterStore
   emit: Emit
   kept: Kept
+  /** False in a window beside the main one (the popped-out side chat): both share the outbox,
+      so what it finds there may be the main window's message on its way, not a leftover. */
+  recovers?: boolean
   /** Which chats are put away (places.ts). */
   places?: Pick<PlacesService, 'archived' | 'subscribe'>
   /** A turn of an open chat failed: its source and account, for the agents to read the sign-in
@@ -371,7 +374,9 @@ export function createChatService(deps: {
   const outbox = keptOutbox(deps.kept)
   const pending = createPendingQueue<PendingSendData>()
   /** Leftover outbox entries from a previous window run, reconciled once the list is known. */
-  const restoring = new Map<string, OutboxEntry>(outbox.all().map((entry) => [entry.id, entry]))
+  const restoring = new Map<string, OutboxEntry>(
+    deps.recovers === false ? [] : outbox.all().map((entry) => [entry.id, entry]),
+  )
   /** Threads currently reconciling leftover outbox entries against server history and queue. */
   const reconciling = new Set<string>()
   const request = connection.request

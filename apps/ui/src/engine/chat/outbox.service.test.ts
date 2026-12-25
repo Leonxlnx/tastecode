@@ -127,6 +127,29 @@ describe('S024: offline sends persist and reconcile safely on restart', () => {
     expect(outboxOf(first.kept)).toEqual([])
   })
 
+  it('leaves a message on its way alone when the side chat opens in its own window', async () => {
+    const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
+    first.send('on its way')
+    await wait(FLUSH_MS)
+    expect(outboxOf(first.kept)).toHaveLength(1)
+
+    const side = createChatHarness({
+      roster,
+      projects: PROJECTS,
+      kept: first.kept,
+      defaultSetup: setup,
+      recovers: false,
+    })
+    side.watch()
+    side.open()
+    await wait(FLUSH_MS)
+
+    expect(side.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toEqual([
+      expect.objectContaining({ parts: [{ text: 'on its way' }] }),
+    ])
+  })
+
   it('keeps an unstarted new chat across reload instead of marking it missing', async () => {
     const first = engine({ 'thread.start': () => new Promise(() => {}) })
     first.watch()
