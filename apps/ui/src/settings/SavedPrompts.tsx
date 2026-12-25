@@ -66,7 +66,7 @@ export function SavedPrompts() {
           <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
             <PlusIcon />
           </span>
-          New prompt
+          {editing ? 'Edit prompt' : 'New prompt'}
         </button>
         <Fold>
           {formOpen && <PromptForm key={run} editing={editing} prompts={prompts} onDone={close} />}

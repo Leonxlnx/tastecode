@@ -78,6 +78,14 @@ it('opens an empty form while the last one is still closing', () => {
   expect(host.querySelector('input')?.value).toBe('')
 })
 
+it('says over the form that it changes a prompt, not that it adds one', () => {
+  show({ list: [REVIEW] })
+  act(() => button('Edit').click())
+  expect(host.querySelector('.yl-set__add')?.textContent).toBe('Edit prompt')
+  act(() => button('Edit prompt').click())
+  expect(host.querySelector('.yl-set__add')?.textContent).toBe('New prompt')
+})
+
 it('removes one only after asking, and shows nothing where none can be kept', () => {
   show({ list: [REVIEW] })
   act(() => button('Remove').click())
