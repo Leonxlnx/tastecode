@@ -1316,6 +1316,22 @@ describe('protocol envelopes', () => {
     expect(() => SidebarSettingsSchema.parse({ mode: 'inbox', autoSettleDays: 91 })).toThrow()
   })
 
+  it('takes a chat back from its shelf with or without the newer fields', () => {
+    for (const method of ['thread.unsettle', 'thread.unsnooze'] as const) {
+      expect(methods[method].params.parse({ threadId: 'thread-1' })).toEqual({
+        threadId: 'thread-1',
+      })
+      expect(methods[method].params.parse({ threadId: 'thread-1', undo: true })).toEqual({
+        threadId: 'thread-1',
+        undo: true,
+      })
+    }
+    const older = { threadId: 'thread-1', lifecycle: { state: 'active', keepActive: false } }
+    expect(channels['thread.lifecycle'].parse(older)).toEqual(older)
+    const newer = { ...older, unread: true, lastActiveAt: 30 }
+    expect(channels['thread.lifecycle'].parse(newer)).toEqual(newer)
+  })
+
   it('validates provider-neutral MCP inventory', () => {
     const servers = McpServerSchema.array().parse([
       {

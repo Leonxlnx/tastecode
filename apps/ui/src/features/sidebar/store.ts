@@ -21,7 +21,16 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 /** How long a change of yours is shown before only the server's word counts. */
 const WISH_MS = 4000
 
-type Wish = { value: boolean | string; until: number }
+type Wish = { value: boolean | string | number; until: number }
+
+/** Something the sidebar's line says for a few seconds, numbered so the same words show again. */
+export type Notice = {
+  text: string
+  n: number
+  /** It says what you just did, and this takes it back. `byKeys`: asked for with the keyboard in
+      the notice itself, whose focus then needs a place to go. */
+  undo?: (byKeys: boolean) => void
+}
 
 type State = {
   /** The server's projects; null until it says (or with no server at all). */
@@ -29,10 +38,10 @@ type State = {
   /** Days of quiet before a chat is archived by itself; null: never; undefined: not told. */
   archiveAfter: number | null | undefined
   engine: EngineState | null
-  /** The last thing the server turned down, numbered so the same words show again. */
-  notice: { text: string; n: number } | null
-  /** Changes of yours the server hasn't said back yet: `pin:`, `archive:` and a chat's
-      id; `place-pin:`, `place-name:` and a project's path. */
+  /** The last thing the server turned down, or you did and can take back. */
+  notice: Notice | null
+  /** Changes of yours the server hasn't said back yet: `pin:`, `archive:`, `snooze:` (until
+      when, or false) and a chat's id; `place-pin:`, `place-name:` and a project's path. */
   wishes: ReadonlyMap<string, Wish>
 }
 
@@ -57,7 +66,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener)
 }
 
-function wish(key: string, value: boolean | string) {
+function wish(key: string, value: Wish['value']) {
   const wishes = new Map(state.wishes)
   wishes.set(key, { value, until: Date.now() + WISH_MS })
   set({ wishes })
@@ -72,7 +81,7 @@ function wish(key: string, value: boolean | string) {
 }
 
 /** Drops the wishes a list now says the same as. */
-function granted(said: (key: string) => boolean | string | undefined) {
+function granted(said: (key: string) => Wish['value'] | undefined) {
   if (state.wishes.size === 0) return
   let left: Map<string, Wish> | undefined
   for (const [key, one] of state.wishes) {
@@ -172,6 +181,10 @@ function hear(message: HostMessage) {
       granted((key) => {
         if (key.startsWith('pin:')) return byId.get(key.slice(4))?.pinned
         if (key.startsWith('archive:')) return byId.get(key.slice(8))?.archived
+        if (key.startsWith('snooze:')) {
+          const chat = byId.get(key.slice(7))
+          return chat && (chat.snoozed ?? false)
+        }
         return undefined
       })
       return
@@ -208,16 +221,21 @@ export const useNotice = () => useSyncExternalStore(subscribe, () => state.notic
     drawn from them changes when they do. */
 export const useWishes = () => useSyncExternalStore(subscribe, () => state.wishes)
 
-/** A chat as the list should show it: with a pin or an archiving of yours over it. */
+/** A chat as the list should show it: with a pin, an archiving or a snooze of yours over it. */
 export function shelved(chat: ChatSummary, wishes: State['wishes']): ChatSummary {
   if (wishes.size === 0) return chat
   const pin = wishes.get(`pin:${chat.id}`)?.value
   const archived = wishes.get(`archive:${chat.id}`)?.value
-  if (typeof pin !== 'boolean' && typeof archived !== 'boolean') return chat
+  const snoozed = wishes.get(`snooze:${chat.id}`)?.value
+  if (typeof pin !== 'boolean' && typeof archived !== 'boolean' && snoozed === undefined)
+    return chat
+  const { snoozed: until, ...rest } = chat
+  const shown = typeof snoozed === 'number' ? snoozed : snoozed === false ? undefined : until
   return {
-    ...chat,
+    ...rest,
     ...(typeof pin === 'boolean' ? { pinned: pin } : {}),
     ...(typeof archived === 'boolean' ? { archived } : {}),
+    ...(shown === undefined ? {} : { snoozed: shown }),
   }
 }
 
@@ -243,9 +261,16 @@ export function pinChat(chat: string, pinned: boolean) {
   host.send({ type: 'chat.pin', chat, pinned })
 }
 
-export function archiveChat(chat: string, archived: boolean) {
+/** `undo`: what you just did is taken back, and the chat has the place in the list it had. */
+export function archiveChat(chat: string, archived: boolean, undo = false) {
   wish(`archive:${chat}`, archived)
-  host.send({ type: 'chat.archive', chat, archived })
+  host.send({ type: 'chat.archive', chat, archived, ...(undo ? { undo } : {}) })
+}
+
+/** Puts a chat away until a time; null: brings it back now. `undo`: as for `archiveChat`. */
+export function snoozeChat(chat: string, until: number | null, undo = false) {
+  wish(`snooze:${chat}`, until ?? false)
+  host.send({ type: 'chat.snooze', chat, until, ...(undo ? { undo } : {}) })
 }
 
 /** A folder opened here (Open folder, New project, a clone) joins the server's projects. */
@@ -277,9 +302,10 @@ export function setArchiveAfter(days: number | null) {
   host.send({ type: 'places.archiveAfter', days })
 }
 
-/** Says something of the window's own on the sidebar's line, for a few seconds. */
-export function sayNotice(text: string) {
-  set({ notice: { text, n: ++notices } })
+/** Says something of the window's own on the sidebar's line, for a few seconds; with `undo`,
+    something you did that can be taken back while it stays. */
+export function sayNotice(text: string, undo?: Notice['undo']) {
+  set({ notice: { text, n: ++notices, ...(undo ? { undo } : {}) } })
 }
 
 /** The notice has been shown: it goes. */
