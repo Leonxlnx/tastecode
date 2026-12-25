@@ -94,7 +94,7 @@ describe('Settings › About › diagnostics', () => {
       expect(sheet.querySelectorAll('.yl-set__card')).toHaveLength(1)
     expect(host.querySelector('.label')!.textContent).toBe('Keep an error log')
     expect(host.querySelector('.detail')!.textContent).toBe(
-      'Writes crashes, hangs and errors of the app’s window to a file that stays on this computer',
+      'Crashes and errors, in a file that stays on this computer',
     )
   })
 

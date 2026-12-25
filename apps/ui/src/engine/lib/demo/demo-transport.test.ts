@@ -184,6 +184,8 @@ describe('DemoTransport', () => {
       expect(history.events.at(-1)?.event.type).toBe('turn.completed')
     }
     await call(transport.request('usage.history', { range: '30d' }))
+    const totals = await call(transport.request('profile.stats', {}))
+    expect(totals.days.length).toBeGreaterThan(0)
     const { chats } = await call(transport.request('chatImport.scan', {}))
     expect(chats.length).toBeGreaterThan(0)
     const { schedules } = await call(transport.request('schedules.list', {}))

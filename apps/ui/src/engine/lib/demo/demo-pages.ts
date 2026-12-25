@@ -2,6 +2,7 @@ import type {
   ChatImportChat,
   ChatImportJob,
   ChatImportScan,
+  ProfileStats,
   ProviderId,
   Schedule,
   ScheduleSetup,
@@ -23,6 +24,32 @@ const TITLES = [
   'Dark mode for the invoice PDF',
   'Tests for the date picker',
 ]
+
+/** The profile's totals: half a year of chats, quieter on weekends, with a few days off. */
+export function demoProfile(now: number): ProfileStats {
+  const days: ProfileStats['days'] = []
+  for (let back = 180; back >= 0; back -= 1) {
+    const at = new Date(now - back * DAY)
+    const weekend = at.getUTCDay() % 6 === 0
+    const turns = back % 23 > 19 ? 0 : Math.round((weekend ? 3 : 14) * (1 + Math.sin(back * 0.7)))
+    if (turns > 0) days.push({ date: at.toISOString().slice(0, 10), turns })
+  }
+  const turns = days.reduce((sum, day) => sum + day.turns, 0)
+  return {
+    chats: 214,
+    firstChatAt: now - 180 * DAY,
+    turns,
+    messages: turns + 96,
+    tokens: { input: 48_200_000, output: 3_900_000 },
+    days,
+    sources: [
+      { provider: 'claude-code', chats: 131, turns: Math.round(turns * 0.6), tokens: 33_400_000 },
+      { provider: 'codex', chats: 62, turns: Math.round(turns * 0.3), tokens: 14_800_000 },
+      { provider: 'grok', chats: 21, turns: Math.round(turns * 0.1), tokens: 3_900_000 },
+    ],
+    models: [],
+  }
+}
 
 export type DemoWorld = {
   platform: DemoPlatform

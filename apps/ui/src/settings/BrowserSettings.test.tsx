@@ -88,7 +88,7 @@ describe('Settings › Browser', () => {
     act(() => host.querySelectorAll<HTMLButtonElement>('button[data-ink]')[0]!.click())
     await settle()
     expect(shell.removeBrowserExtension).toHaveBeenCalledWith('helper-1a2b3c4d')
-    expect(host.textContent).toContain('None yet.')
+    expect(host.textContent).toContain('No extensions yet.')
 
     act(() =>
       [...host.querySelectorAll('button')]

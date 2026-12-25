@@ -39,7 +39,7 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
-import { DemoImports, DemoSchedules } from './demo-pages.js'
+import { DemoImports, demoProfile, DemoSchedules } from './demo-pages.js'
 import { DemoThemes } from './demo-themes.js'
 
 /**
@@ -1110,6 +1110,7 @@ export class DemoServer {
         }
       },
       'usage.history': ({ range }) => this.#usageHistory(range),
+      'profile.stats': () => demoProfile(this.#now()),
       'chatImport.scan': () => this.#imports.scan(),
       'chatImport.start': (params) => {
         const job = this.#imports.start('chats' in params ? params.chats : [])

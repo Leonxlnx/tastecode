@@ -1454,6 +1454,19 @@ fixed colour of his gets the same treatment.
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
 
+### `apps/ui/src`: one look for the settings and the lists (2026-12-25, polish-a)
+
+- `Settings.tsx`: General is one page of shared rows (`settings/parts.tsx`: `SettingRow`, `Pick`),
+  light or dark moved to the Appearance page, `Toggle` may have no second line, `Field` takes a
+  date or a time. `Segments.tsx`: `data-many` for more than four choices, so they take a line of
+  their own in a narrow card.
+- `styles/desktop.css`: `--nd-text-2` and `--nd-text-3` with more contrast, one text edge and one
+  type scale for every Settings page and the profile, `.yl-set__option` and `.yl-set__pick`.
+  `styles/panel.css`: a tab's name goes before only a sliver of it is left.
+- Dates in English (`locale.ts`; the clock still follows the system) and plan names with a capital
+  (`planName` in `agents.ts`): `agents.ts`, `Composer.tsx`, `OverCards.tsx`, `Profile.tsx`,
+  `ProfileMenu.tsx`, `PullRequests.tsx`. The profile's list of agents is headed Agents.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

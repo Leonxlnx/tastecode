@@ -192,7 +192,7 @@ describe('Settings › Schedules', () => {
     )
     expect((fake.saved as ScheduleDraft[])[0]?.cwd).toBe('C:\\work\\old')
     // Another project chosen: the removed one isn't offered any more.
-    const choices = () => [...document.querySelectorAll<HTMLElement>('.yl-cm .yl-dd__item')]
+    const choices = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
     await act(async () => project().click())
     expect(choices().map((one) => one.textContent)).toEqual(['old (removed)', 'site', 'api'])
     await act(async () => choices()[2]!.click())
