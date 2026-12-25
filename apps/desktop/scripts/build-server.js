@@ -23,14 +23,17 @@ export const SERVER_DIST = path.join(here, '../../server/dist')
 const ownPlaces = {
   name: 'own-places',
   setup(bundler) {
-    bundler.onLoad({ filter: /[\\/]packages[\\/][^\\/]+[\\/]dist[\\/].*\.js$/ }, ({ path: file }) => {
-      const [name, ...rest] = path.relative(packages, file).split(path.sep)
-      const text = readFileSync(file, 'utf8')
-      if (name === '..' || !text.includes('import.meta.url')) return undefined
-      const beside = JSON.stringify(`./${rest.slice(1).join('/')}`)
-      const own = `new URL(${beside}, import.meta.resolve('@harness/${name}')).href`
-      return { contents: text.replaceAll('import.meta.url', own), loader: 'js' }
-    })
+    bundler.onLoad(
+      { filter: /[\\/]packages[\\/][^\\/]+[\\/]dist[\\/].*\.js$/ },
+      ({ path: file }) => {
+        const [name, ...rest] = path.relative(packages, file).split(path.sep)
+        const text = readFileSync(file, 'utf8')
+        if (name === '..' || !text.includes('import.meta.url')) return undefined
+        const beside = JSON.stringify(`./${rest.slice(1).join('/')}`)
+        const own = `new URL(${beside}, import.meta.resolve('@harness/${name}')).href`
+        return { contents: text.replaceAll('import.meta.url', own), loader: 'js' }
+      },
+    )
   },
 }
 
