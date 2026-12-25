@@ -491,7 +491,7 @@ describe('Pi adapter', () => {
 
   it('ends a stopped turn that Pi has nothing left to do for', async () => {
     const child = new FakeChild()
-    attachRpc(child, [])
+    const commands = attachRpc(child, [])
     const adapter = new PiAdapter({ spawn: () => child })
     const events: DomainEvent[] = []
     adapter.on('event', (event) => events.push(event))
@@ -500,6 +500,13 @@ describe('Pi adapter', () => {
     await adapter.interrupt()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'interrupted' })
+
+    // Should it begin on the prompt all the same, nobody would see it work or could stop it.
+    const aborts = () => commands.filter((command) => command.type === 'abort').length
+    expect(aborts()).toBe(1)
+    child.stdout.write(`${JSON.stringify({ type: 'agent_start' })}\n`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(aborts()).toBe(2)
     await adapter.dispose()
   })
 

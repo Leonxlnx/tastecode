@@ -166,6 +166,10 @@ export class PiAdapter extends EventEmitter<Events> {
   #compacting = false
   /** The agent stopped, and has not started again since. */
   #agentEnded = false
+  /** Pi's agent has begun on the prompt of this turn. */
+  #agentRan = false
+  /** The turn was stopped before that; an agent that begins all the same is stopped as well. */
+  #stoppedBeforeRun = false
   #agentRunSeq = 0
   #instructions: string | undefined
   #instructionsPending = false
@@ -247,6 +251,8 @@ export class PiAdapter extends EventEmitter<Events> {
     this.#interrupting = false
     this.#compacting = false
     this.#agentEnded = false
+    this.#agentRan = false
+    this.#stoppedBeforeRun = false
     this.#agentRunSeq += 1
     this.#itemCounter = 0
     this.#items.clear()
@@ -280,6 +286,7 @@ export class PiAdapter extends EventEmitter<Events> {
     if (!this.#activeTurnId) return
     const turnId = this.#activeTurnId
     this.#interrupting = true
+    this.#stoppedBeforeRun = !this.#agentRan
     try {
       await this.#request('abort')
     } catch (cause) {
@@ -527,8 +534,11 @@ export class PiAdapter extends EventEmitter<Events> {
 
   #onEvent(event: PiEvent): void {
     const turnId = this.#activeTurnId
+    if (event.type === 'agent_start' && this.#stoppedBeforeRun)
+      this.#request('abort').catch(() => undefined)
     if (!turnId) return
     if (event.type === 'agent_start') {
+      this.#agentRan = true
       this.#agentEnded = false
       this.#agentRunSeq += 1
       return
