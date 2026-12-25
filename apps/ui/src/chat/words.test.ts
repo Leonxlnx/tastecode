@@ -26,6 +26,18 @@ describe('atWork', () => {
   })
 })
 
+describe('the word of the working line', () => {
+  it('does not say Thinking over a row that says it', () => {
+    const open = [user, { id: 't', kind: 'thinking', live: true, text: 'The store' } as ChatItem]
+    expect(nowWord(open, true)).toBe('Working')
+    // Thoughts are hidden, or this one has no words: no row says it.
+    expect(nowWord(open, false)).toBe('Thinking')
+    expect(nowWord([user, { id: 't', kind: 'thinking', live: true } as ChatItem], true)).toBe(
+      'Thinking',
+    )
+  })
+})
+
 describe('awaited', () => {
   const run = (id: string, state = 'running') =>
     ({ id, kind: 'tool', tool: 'run', name: 'shell', title: 'Run', state }) as ChatItem

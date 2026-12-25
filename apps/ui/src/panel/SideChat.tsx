@@ -36,6 +36,7 @@ import { Nothing } from '../chat/Nothing'
 import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
 import { rowsOf } from '../chat/rows'
+import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
 import {
   deleteChat,
@@ -293,7 +294,8 @@ export function SideChatPane({
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
-  const word = nowWord(data.items)
+  const thoughts = useThoughtsShown()
+  const word = nowWord(data.items, thoughts)
 
   useLayoutEffect(() => {
     const el = list.current
