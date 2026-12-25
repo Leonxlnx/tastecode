@@ -1098,7 +1098,8 @@ function planOrphanReap(
       } else {
         // Windows gives a process id out again, and a child keeps its dead parent's. While the
         // record was written the parent still ran, so what it names then is that parent's; one
-        // started later may belong to another program, unless the owner was just seen to end.
+        // started later may belong to another program, unless the owner was just seen to end:
+        // it is left running, which is the smaller harm.
         const latest = options.ownerConfirmedDead
           ? Infinity
           : Math.max(record.ownerRecordedAt, entry.spawnedAtMs + SHIM_CHILD_MS) +

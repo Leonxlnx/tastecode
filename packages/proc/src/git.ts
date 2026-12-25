@@ -189,7 +189,7 @@ export function guardedArgs(args: readonly string[], configured = false): Guarde
 }
 
 /** The app's environment with `extra` on it; undefined removes, names compared as Windows does. */
-function gitEnvironment(extra: GitOptions['env'] = {}): NodeJS.ProcessEnv {
+export function gitEnvironment(extra: GitOptions['env'] = {}): NodeJS.ProcessEnv {
   const windows = process.platform === 'win32'
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const [name, value] of Object.entries(extra)) {
@@ -203,6 +203,12 @@ function gitEnvironment(extra: GitOptions['env'] = {}): NodeJS.ProcessEnv {
   applyDesktopPath(env)
   applyTerminalLocale(env)
   // What git says is read here ("nothing to commit"), so it is not said in the system's language.
+  // LC_ALL would win over that: what is left of it is how names and text are written.
+  const all = env['LC_ALL']
+  if (all && !/^(?:C|POSIX)\b/.test(all)) {
+    env['LC_CTYPE'] = all
+    delete env['LC_ALL']
+  }
   env['LC_MESSAGES'] = 'C'
   return env
 }
