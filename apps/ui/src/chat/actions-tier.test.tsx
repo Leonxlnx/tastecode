@@ -248,7 +248,7 @@ describe('follow-up senders keep Ultracode and Fast active (S065)', () => {
       document.body.append(box)
       const root = createRoot(box)
       await act(async () => root.render(<InfoPane active close={() => {}} open={() => {}} />))
-      const names = [...box.querySelectorAll('button')].map((b) => b.textContent)
+      const names = [...box.querySelectorAll('.yl-info__actions button')].map((b) => b.textContent)
       await act(async () => root.unmount())
       git.read = null
       return names
