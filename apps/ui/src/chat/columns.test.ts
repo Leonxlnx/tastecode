@@ -29,10 +29,13 @@ function table() {
     '<tbody><tr><td>1</td><td>2</td></tr></tbody></table></div></div>'
   const place = { second: 80, room: 600 }
   const box = document.getElementById('box')!
-  Object.defineProperty(box.parentElement, 'clientWidth', { get: () => place.room })
+  Object.defineProperty(box.parentElement, 'clientWidth', {
+    configurable: true,
+    get: () => place.room,
+  })
   const [first, second] = box.querySelectorAll('th')
-  Object.defineProperty(first, 'offsetLeft', { get: () => 0 })
-  Object.defineProperty(second, 'offsetLeft', { get: () => place.second })
+  Object.defineProperty(first, 'offsetLeft', { configurable: true, get: () => 0 })
+  Object.defineProperty(second, 'offsetLeft', { configurable: true, get: () => place.second })
   const moved: string[] = []
   HTMLElement.prototype.animate = function (this: HTMLElement, frames: Keyframe[]) {
     moved.push(`${this.textContent} ${String(frames[0]!['translate'])}`)
@@ -48,9 +51,20 @@ function table() {
 }
 
 describe('glideColumns', () => {
+  it('has nothing laid out while the table is drawn', () => {
+    const { box } = table()
+    let reads = 0
+    for (const cell of box.querySelectorAll('th'))
+      Object.defineProperty(cell, 'offsetLeft', { get: () => reads++ })
+    Object.defineProperty(box.parentElement, 'clientWidth', { get: () => reads++ })
+    glideColumns(box)
+    expect(reads).toBe(0)
+  })
+
   it('glides the columns after one that a new row made wider', () => {
     const { box, place, moved, row } = table()
     const stop = glideColumns(box)
+    resized!()
     row()
     place.second = 120
     resized!()
@@ -62,6 +76,7 @@ describe('glideColumns', () => {
   it('takes the new place at once in a table of many rows', () => {
     const { box, place, moved, row } = table()
     glideColumns(box)
+    resized!()
     for (let i = 0; i < 40; i++) row()
     place.second = 120
     resized!()
@@ -71,6 +86,7 @@ describe('glideColumns', () => {
   it('moves nothing when the chat itself got wider', () => {
     const { box, place, moved, row } = table()
     glideColumns(box)
+    resized!()
     place.second = 120
     place.room = 700
     resized!()

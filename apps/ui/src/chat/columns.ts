@@ -18,9 +18,11 @@ export function glideColumns(box: HTMLElement): () => void {
   const heads = () => [...box.querySelectorAll<HTMLElement>('thead th')]
   const leftsOf = (cells: readonly HTMLElement[]) => cells.map((cell) => cell.offsetLeft)
   const rowsOf = () => box.querySelectorAll('tbody > tr').length
-  let lefts = leftsOf(heads())
-  let rows = rowsOf()
-  let room = box.parentElement?.clientWidth ?? 0
+  // Read when the observer first reports, after the layout the page makes anyway: read as the table
+  // is drawn, each table of a long chat had the whole chat laid out for it (8 s for 1,000 turns).
+  let lefts: number[] | null = null
+  let rows = 0
+  let room = 0
   const watch = new ResizeObserver(() => {
     const was = lefts
     const grew = rowsOf() !== rows
@@ -29,7 +31,15 @@ export function glideColumns(box: HTMLElement): () => void {
     lefts = leftsOf(heads())
     rows = rowsOf()
     room = space
-    if (!grew || !same || rows > MOST_ROWS || was.length !== lefts.length || reducedMotion()) return
+    if (
+      !was ||
+      !grew ||
+      !same ||
+      rows > MOST_ROWS ||
+      was.length !== lefts.length ||
+      reducedMotion()
+    )
+      return
     lefts.forEach((left, at) => {
       const by = was[at]! - left
       if (!by) return

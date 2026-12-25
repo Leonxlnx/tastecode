@@ -39,6 +39,28 @@ describe('settled', () => {
     ])
   })
 
+  it('asks once for many turns, and ends only what is in them', () => {
+    const log: string[] = []
+    const Kind = (globalThis as unknown as { CSSAnimation: { prototype: object } }).CSSAnimation
+    const column = { asked: 0, parentElement: null }
+    const turns = ['a', 'b', 'c'].map(() => ({ parentElement: column }))
+    const animations = turns.map((turn, at) =>
+      Object.assign(Object.create(Kind.prototype) as object, {
+        effect: { target: { parentElement: turn }, getTiming: () => ({ iterations: 1 }) },
+        finish: () => log.push(`finish ${at}`),
+      }),
+    )
+    Object.assign(column, {
+      getAnimations: () => {
+        column.asked++
+        return animations
+      },
+    })
+    settled(turns.slice(0, 2) as unknown as Element[])
+    expect(column.asked).toBe(1)
+    expect(log).toEqual(['finish 0', 'finish 1'])
+  })
+
   it('leaves animations that run forever (a spinner) and other animations alone', () => {
     const log: string[] = []
     const other = { finish: () => log.push('finish other') }
