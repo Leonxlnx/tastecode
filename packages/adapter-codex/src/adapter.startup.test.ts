@@ -87,7 +87,10 @@ describe('Codex initialization recovery', () => {
     const second = timedOut()
     peers.queued.push(first, second)
     const adapter = new CodexAdapter()
-    await expect(adapter.start()).rejects.toThrow('Codex request timed out: initialize')
+    // In words for the person: a chat gives them as the reason its message was not sent.
+    await expect(adapter.start()).rejects.toThrow(
+      'Codex did not start in time. It may be updating, or the computer is busy. Try again.',
+    )
     expect(peers.spawned).toBe(2)
     expect([first.disposals, second.disposals]).toEqual([1, 1])
     await adapter.dispose()
