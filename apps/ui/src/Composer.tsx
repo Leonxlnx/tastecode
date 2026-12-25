@@ -1266,6 +1266,7 @@ export function Composer({
         undefined,
         !chat && runsIn === 'worktree' && real() ? { isolate: true, ...other } : undefined,
         steer,
+        extras.from(),
       )
       if (goalText) keepGoal(id, goalText.slice(0, 280))
       if (chat) return
@@ -1548,7 +1549,9 @@ export function Composer({
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
         </p>
-      ) : null}
+      ) : (
+        extras.carry
+      )}
       {parallel && parallelNote ? (
         <p className="yl-chat__note" role="status" style={{ whiteSpace: 'pre-line' }}>
           {parallelNote}

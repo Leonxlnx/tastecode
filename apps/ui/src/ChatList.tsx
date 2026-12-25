@@ -58,6 +58,7 @@ import {
   ActivityIcon,
   CopyIcon,
   FailedIcon,
+  ForkIcon,
   ListIcon,
   NewTabIcon,
   NoFolderIcon,
@@ -71,7 +72,7 @@ import {
   WaitingIcon,
 } from './icons'
 import { reducedMotion } from './pages/motion'
-import { setProjectLook, useWorkspace } from './workspace'
+import { allProjects, setProjectLook, useWorkspace } from './workspace'
 import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
@@ -85,6 +86,8 @@ import {
   UnarchiveIcon,
   WakeIcon,
 } from './features/sidebar/icons'
+import { CarryMenu } from './features/carry/CarryMenu'
+import { carryOn } from './features/carry/carry'
 import { setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
@@ -231,8 +234,10 @@ export function ChatList({
   const [order, setOrderState] = useState(loadChatOrder)
   const [now, setNow] = useState(() => Date.now())
   const [hold, setHold] = useState<Hold | null>(null)
-  const [menu, setMenu] = useState<'organize' | 'chat' | 'project' | null>(null)
+  const [menu, setMenu] = useState<'organize' | 'chat' | 'project' | 'carry' | null>(null)
   const [menuChat, setMenuChat] = useState<string | null>(null)
+  // The projects its chat can be carried on in, as they were when that was asked for.
+  const [carryPlaces, setCarryPlaces] = useState<Project[]>([])
   // A project's menu (right-click on its row), and a project being renamed.
   const [menuProject, setMenuProject] = useState<string | null>(null)
   const [renamingProject, setRenamingProject] = useState<string | null>(null)
@@ -530,6 +535,7 @@ export function ChatList({
   const menuMuted = useMuted(menuOf?.id ?? null)
   const { agents } = useAgents()
   const marks = menuOf && marked(menuOf)
+  const carryable = places ? places.some((one) => one.path !== menuOf?.project) : host.demo
   const chatChoices: Choice[] = menuOf
     ? [
         ...(menuOf.id === selected
@@ -1708,6 +1714,22 @@ export function ChatList({
         actions={
           menuOf?.real
             ? [
+                // TasteCode's: a new chat in another project that knows this one (features/carry).
+                ...(carryable
+                  ? [
+                      {
+                        id: 'carry',
+                        label: 'Continue in project…',
+                        icon: <ForkIcon />,
+                        onSelect: () => {
+                          setCarryPlaces(
+                            allProjects(opened).filter((one) => one.id !== menuOf.project),
+                          )
+                          setMenu('carry')
+                        },
+                      },
+                    ]
+                  : []),
                 ...(archivable(menuOf, pinned.includes(menuOf.id))
                   ? [
                       {
@@ -1740,6 +1762,20 @@ export function ChatList({
             : []
         }
         onPick={pickForChat}
+        onClose={closeMenu}
+      />
+      <CarryMenu
+        open={menu === 'carry'}
+        places={carryPlaces}
+        anchor={menuAnchor}
+        point={menuPoint}
+        fromKeys={menuKeys}
+        onPick={(project) => {
+          if (!menuOf) return
+          keepFocus.current = true
+          carryOn(menuOf.id)
+          onNewChat(project)
+        }}
         onClose={closeMenu}
       />
       <ProjectMenu

@@ -1506,6 +1506,14 @@ fixed colour of his gets the same treatment.
 - `desktopMenu.ts`: `archivable` is false for a snoozed chat.
 - `appKeys.ts`: Undo Archive or Snooze, Ctrl/⌘ Z outside a text field while the notice stays.
 
+### `apps/ui/src`: a chat carried on in another project (2026-12-25)
+
+- `ChatList.tsx`: Continue in project… in a chat's menu, with the other projects in a picker of their
+  own (`features/carry/CarryMenu.tsx`, ours). It opens New chat there.
+- `Composer.tsx`: the message over the box, last in line, may be the chat a new one carries on
+  (`features/carry/CarryNote.tsx`, ours, through `features/composer`), and the first message names it.
+  Why: people start a chat in the wrong project, or want the same done in the next one.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
