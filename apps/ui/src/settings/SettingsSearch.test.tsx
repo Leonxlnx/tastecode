@@ -80,8 +80,8 @@ describe('Settings search index', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
     expect(where('dark')).toContain('appearance:Theme')
-    // The switch between the two looks is on General; the theme menu cannot do that.
-    expect(where('dark mode')).toEqual(['general:Appearance'])
+    // The switch between the two looks is a row of its own; the theme menu cannot do that.
+    expect(where('dark mode')).toEqual(['appearance:Light or dark'])
     expect(where('high contrast')).toContain('appearance:Theme')
     expect(where('wallpaper')).toContain('appearance:Background')
     expect(where('mcp')).toContain('connections:Connections')
