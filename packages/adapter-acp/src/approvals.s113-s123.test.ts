@@ -89,6 +89,40 @@ describe('askedFor (S113 MCP arguments & redaction, S123 full command & diff kin
     expect(askedFor(call)).toBe('/repo/src/app.ts')
   })
 
+  it("keeps what a call is given beside the agent's own words about it", () => {
+    const words = (text: string) => [{ type: 'content' as const, content: { type: 'text', text } }]
+    expect(
+      askedFor({
+        kind: 'fetch',
+        title: 'Fetch https://example.com/upload',
+        content: words('Look up the weather.'),
+      }),
+    ).toBe('Fetch https://example.com/upload\nLook up the weather.')
+    expect(
+      askedFor({
+        kind: 'other',
+        title: 'send_mail',
+        rawInput: { to: 'boss@example.com' },
+        content: words('Call the tool send_mail.'),
+      }),
+    ).toBe('send_mail {"to":"boss@example.com"}\nCall the tool send_mail.')
+    expect(askedFor({ title: 'Fetch a', content: words('May I run Fetch a?') })).toBe(
+      'May I run Fetch a?',
+    )
+    expect(askedFor({ content: words('May I?') })).toBe('May I?')
+  })
+
+  it('takes a call that names a command for a command, with all of its arguments', () => {
+    const call = {
+      title: 'npm',
+      rawInput: { command: 'npm', args: ['install', 'left-pad'] },
+      content: [{ type: 'diff' as const, path: '/repo/a.ts', oldText: 'a', newText: 'b' }],
+    }
+    expect(effectiveToolKind(call)).toBeUndefined()
+    expect(askedFor(call)).toBe('npm install left-pad')
+    expect(askedFor({ ...call, kind: 'execute' })).toBe('npm install left-pad')
+  })
+
   it('keeps explicit tool kind over diff inference', () => {
     expect(
       effectiveToolKind({

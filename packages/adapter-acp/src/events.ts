@@ -212,6 +212,7 @@ export class Streamer {
     const kind = effectiveToolKind({
       kind: update.kind ?? known.kind,
       ...(Array.isArray(update.content) ? { content: update.content } : {}),
+      ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
     })
     const title = update.title ?? known.title
     const output = outputOf(update.content) || known.output

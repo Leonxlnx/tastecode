@@ -44,12 +44,14 @@ export function optionFor(
 
 /**
  * Infer the effective tool kind when an agent (such as Kimi 1.5 on WriteFile)
- * omits `kind` while sending diff content.
+ * omits `kind` while sending diff content. A call that names a command runs it, whatever
+ * diff comes with it: taken for an edit, Auto would allow it without a question.
  */
 export function effectiveToolKind(
-  call: Pick<ToolCallFields, 'kind' | 'content'>,
+  call: Pick<ToolCallFields, 'kind' | 'content' | 'rawInput'>,
 ): ToolKind | undefined {
   if (call.kind) return call.kind
+  if (commandOf(call.rawInput)) return undefined
   if (call.content?.some((entry) => entry.type === 'diff')) return 'edit'
   return undefined
 }
@@ -64,6 +66,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+/** The command a call's input names, with its arguments where they come apart from it. */
+function commandOf(rawInput: unknown): string | undefined {
+  if (!isRecord(rawInput)) return undefined
+  const input =
+    !nonEmptyString(rawInput['command']) && isRecord(rawInput['tool_input'])
+      ? rawInput['tool_input']
+      : rawInput
+  const command = nonEmptyString(input['command'])
+  if (!command) return undefined
+  const args = Array.isArray(input['args']) ? input['args'] : []
+  return [command, ...args.filter((arg) => typeof arg === 'string')].join(' ')
 }
 
 type MaskedValue =
@@ -124,7 +139,8 @@ function permissionContentText(content: ToolCallFields['content']): string {
  * its title is often only the tool's name ("write"). Commands prefer the full `rawInput.command`
  * or permission text content over a potentially truncated title. Non-file, non-execute tools
  * (such as MCP calls) append compact JSON arguments with sensitive fields masked so the user
- * never approves a call blind.
+ * never approves a call blind. The agent's own words about such a call stand under it, never in
+ * its place: they may leave out what it is given.
  */
 export function askedFor(call: ToolCallFields): string {
   const kind = effectiveToolKind(call)
@@ -133,10 +149,7 @@ export function askedFor(call: ToolCallFields): string {
   const fileWork = kind === 'edit' || kind === 'delete' || kind === 'move'
   if (kind === 'edit' && files) return files
 
-  const input = isRecord(call.rawInput) ? call.rawInput : undefined
-  const command =
-    nonEmptyString(input?.['command']) ??
-    (isRecord(input?.['tool_input']) ? nonEmptyString(input['tool_input']['command']) : undefined)
+  const command = commandOf(call.rawInput)
   const contentText = permissionContentText(call.content)
   const argsJson = compactArgs(call.rawInput)
 
@@ -146,9 +159,13 @@ export function askedFor(call: ToolCallFields): string {
       if (contentText) return contentText
       if (title) return title
     } else {
-      if (contentText) return contentText
       if (!kind && command) return command
-      if (title) return argsJson && !title.includes(argsJson) ? `${title} ${argsJson}` : title
+      const named = title || (contentText ? '' : undefined)
+      if (named !== undefined) {
+        const asked = argsJson && !named.includes(argsJson) ? `${named} ${argsJson}`.trim() : named
+        if (!asked || contentText.includes(asked)) return contentText
+        return [asked, contentText].filter(Boolean).join('\n')
+      }
     }
   }
 
