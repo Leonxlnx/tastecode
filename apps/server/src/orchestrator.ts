@@ -4534,7 +4534,7 @@ export class Orchestrator {
           : undefined
       const commits = counted?.code === 0 ? Number(counted.stdout.trim()) : undefined
       const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
-        this.#writtenAfter(id, 0),
+        this.#writtenAfter(id, 0).filter((file) => !file.endsWith('/')),
       )
       const ignored = await ignoredCheckoutFiles(folder, {
         reportedPaths,
@@ -5934,7 +5934,10 @@ export class Orchestrator {
       const succeeded =
         event.item.status === 'completed' &&
         (event.item.exitCode === undefined || event.item.exitCode === 0)
-      const targets = shell.ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
+      // A removed folder names no file; only a restore looks up what was in it.
+      const targets = shell
+        .ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
+        .filter((target) => !target.endsWith('/'))
       if (targets.length > 0 && succeeded) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
         const prefix = `${event.item.id}:`

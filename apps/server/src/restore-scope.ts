@@ -56,8 +56,12 @@ export class ChatShell {
     this.#keeps = keeps
   }
 
-  /** The files a finished command names as written. Told of failed ones too: they can `cd`. */
-  ran(id: string, command: string, cwd?: string, failed = false): string[] {
+  /**
+   * The files a finished command names as written, and the folders it removed (with a `/` at the
+   * end). Told of failed ones too.
+   */
+  ran(id: string, words: string, cwd?: string, failed = false): string[] {
+    const command = withSlashes(words)
     let from: ShellFolder = ''
     if (cwd !== undefined) from = this.#named(cwd)
     // A command reported twice ran once.
@@ -133,6 +137,13 @@ function withoutSubshells(command: string): string {
     outer = before.replace(/\$?\([^()]*\)/g, ' ')
   }
   return outer
+}
+
+/** PowerShell's `\` separates folders; to the shells read here it would escape. */
+function withSlashes(command: string): string {
+  return /(?:^|[\s;&|({])(?:remove-item|set-location)\s/i.test(command)
+    ? command.replaceAll('\\', '/')
+    : command
 }
 
 /** Git Bash writes `C:/work` as `/c/work`. */
@@ -237,10 +248,11 @@ const CONTROL_FLOW_OR_GUARD = new Set([
  * non-branching shell command. Refuses conditional branches (`||`, `if`, `test`/`[`/`[[`,
  * non-final `;`-masked `&&`), subshells, command substitutions, dry-run/no-clobber/recursive
  * flags, metadata-only commands (`chmod`, `touch`), and relative paths after unresolved `cd`
- * or `pushd`/`popd`. Never guesses directories or extracts read-only inputs.
+ * or `pushd`/`popd`. Never guesses directories or extracts read-only inputs. What was removed
+ * with all that is in it ends in `/`: that stands for files that are gone, never for one there.
  */
 export function commandWrittenPaths(command: string, depth = 0): string[] {
-  return commandWrites(command, '', depth).files
+  return commandWrites(withSlashes(command), '', depth).files
 }
 
 /** What a command wrote and where it leaves its shell; `read` is false when it is not understood. */
@@ -307,10 +319,11 @@ function commandTargets(cmd: string, args: readonly string[], depth: number): st
     case 'install':
     case 'ln':
       return transferTargets(cmd, args)
-    case 'rm':
-      return hasFlag(args, ['--recursive', '--interactive', '--dir'], 'rRiId')
-        ? []
-        : pathArgs(args).files
+    case 'rm': {
+      if (hasFlag(args, ['--interactive', '--dir'], 'iId')) return []
+      const { files } = pathArgs(args)
+      return hasFlag(args, ['--recursive'], 'rR') ? files.map(withAllInIt) : files
+    }
     case 'tee':
       return pathArgs(args, ['--output-error']).files
     case 'truncate':
@@ -320,10 +333,24 @@ function commandTargets(cmd: string, args: readonly string[], depth: number): st
     case 'git':
       return gitCommandTargets(args)
     default: {
+      if (/^(?:remove-item|del|erase)$/i.test(cmd)) return removeItemTargets(args)
       const inner = unwrapShellInvocation(cmd, args)
       return inner === undefined ? [] : commandWrittenPaths(inner, depth + 1)
     }
   }
+}
+
+function withAllInIt(folder: string): string {
+  return `${folder.replace(/\/+$/, '')}/`
+}
+
+/** PowerShell's, whose names can be a list; one it only looks for proves nothing. */
+function removeItemTargets(args: readonly string[]): string[] {
+  if (args.some((arg) => /^-(?:whatif|filter|include|exclude|confirm)$/i.test(arg))) return []
+  return pathArgs(args)
+    .files.flatMap((file) => file.split(','))
+    .filter(Boolean)
+    .map(withAllInIt)
 }
 
 function resolveShellPath(cwd: string | undefined, raw: string | undefined): string | undefined {
@@ -704,8 +731,9 @@ function gitCommandTargets(args: readonly string[]): string[] {
     return prefix(transferTargets('mv', rest))
   }
   if (sub === 'rm') {
-    if (hasFlag(rest, ['--dry-run', '--cached', '--recursive'], 'nr')) return []
-    return prefix(pathArgs(rest).files)
+    if (hasFlag(rest, ['--dry-run', '--cached'], 'n')) return []
+    const { files } = pathArgs(rest)
+    return prefix(hasFlag(rest, ['--recursive'], 'r') ? files.map(withAllInIt) : files)
   }
   return []
 }
@@ -872,7 +900,8 @@ export function checkoutFiles(folder: string, paths: readonly string[]): string[
       : [path.join(folderInRoot, named), path.normalize(named)]
     for (const relative of candidates) {
       const cleaned = relative.replace(new RegExp(`${path.sep === '\\' ? '\\\\' : '/'}+$`), '')
-      if (inScope(cleaned)) out.add(cleaned.split(path.sep).join('/'))
+      if (inScope(cleaned))
+        out.add(`${cleaned.split(path.sep).join('/')}${named.endsWith('/') ? '/' : ''}`)
     }
   }
   return [...out]
