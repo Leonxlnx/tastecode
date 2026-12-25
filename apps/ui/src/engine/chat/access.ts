@@ -19,7 +19,13 @@ export type PendingMove = {
 export type AccountMove = {
   target: string
   failed?: unknown
+  /** The later pick that took its place before it was made: refused, it is refused too. */
+  by?: AccountMove
 }
+
+/** Why an account move, or the one that took its place, was refused. */
+export const refusalOf = (move: AccountMove | undefined): unknown =>
+  move?.failed ?? (move?.by && refusalOf(move.by))
 
 /** A permission change on its way to the server. */
 export type ModeChange = {

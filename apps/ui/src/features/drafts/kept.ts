@@ -44,7 +44,8 @@ const { read, write } = perChat<Draft>(
     const placed = Array.isArray(files) ? files.filter(isPlaced) : []
     if (!text && placed.length === 0) return null
     return {
-      text,
+      // 0.6.0 took 0.5.1's drafts over with the characters nobody sees in them.
+      text: text.includes('\u2060') && placed.length === 0 ? classicWords(text, []) : text,
       ...(placed.length > 0 ? { files: placed } : {}),
       at,
       ...(going === true ? { going } : {}),

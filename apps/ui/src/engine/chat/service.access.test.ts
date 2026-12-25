@@ -285,6 +285,84 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     expect(h.asked('thread.changeProvider')).toHaveLength(1)
   })
 
+  it('hands back a message for an account picked during loading that a running turn rules out', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.sendTurn': () => ({ queued: true, turnId: 't2' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.send('one')
+    history.resolve(runningHistory())
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.asked('thread.changeProvider')).toEqual([])
+  })
+
+  it('does not hand back a message that was taken back while the log was read', async () => {
+    const history = deferred()
+    const h = harness({ 'thread.history': () => history.promise })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    const made = vi.spyOn(crypto, 'randomUUID')
+    h.send('one')
+    const item = `local:${made.mock.results[0]!.value}`
+    made.mockRestore()
+    await wait()
+    h.service.handle({ type: 'chat.unqueue', id: 'u1', chat: 'th-1', item })
+    expect(h.of('chat.unqueued')).toEqual([{ type: 'chat.unqueued', id: 'u1', ok: true }])
+    history.resolve(runningHistory())
+    await wait(FLUSH_MS * 4)
+    expect(h.of('chat.draft')).toEqual([])
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
+  it('hands back every message written before a second account picked during loading', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.changeProvider': () => Promise.reject(new Error(HELD_MOVE_ERROR)),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.send('one')
+    h.send('two')
+    h.setSetup({ account: 'other' })
+    history.resolve(emptyHistory({ approval: 'ask' }))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(2))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
+  it('hands back a message behind two accounts picked during loading when the move is refused', async () => {
+    const history = deferred()
+    const move = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.changeProvider': () => move.promise,
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.setSetup({ account: 'other' })
+    history.resolve(emptyHistory({ approval: 'ask' }))
+    await vi.waitFor(() => expect(h.asked('thread.changeProvider')).toHaveLength(1))
+    h.send('one')
+    await wait()
+    move.reject(new Error(HELD_MOVE_ERROR))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
   it('applies Ask picked while thread.start is in flight before sendTurn, and preserves it on failure', async () => {
     const starts = [deferred(), deferred()]
     let attempt = 0

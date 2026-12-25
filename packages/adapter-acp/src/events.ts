@@ -274,9 +274,11 @@ export class Streamer {
         ...(search.sources ?? []),
       ].join('\n')
     } else if (type === 'command') {
-      // The title is the only place the command line appears; `rawInput` is
-      // agent-specific and not reliably present.
-      item.command = title ?? 'command'
+      // The title is where the command line appears; `rawInput` is agent-specific and not
+      // reliably present. It is needed where the title is only the start of it ("npm"), or the
+      // chat could not say later what was allowed.
+      item.command =
+        command && (!title || command.startsWith(title)) ? command : (title ?? 'command')
     } else if (type === 'file_change') {
       item.path = change.path ?? title ?? ''
     } else {
