@@ -37,7 +37,6 @@ import { Heading, Toggle } from '../Settings'
 import '../styles/features/phone.css'
 import { copyText } from '../clipboard'
 
-const MAC = navigator.userAgent.includes('Mac')
 
 /** How long "Copied" stays before the button reads "Copy link" again. */
 const COPIED_MS = 1600

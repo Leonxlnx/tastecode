@@ -321,4 +321,6 @@ export function resets(at: number | undefined, now = Date.now()) {
 /** A plan as its agent's own site writes it: a tool that says `max` or `free_workspace` means
     Max and Free workspace; a name with capitals of its own (SuperGrok) stays as it is. */
 export const planName = (plan: string | undefined) =>
-  !plan || /[A-Z]/.test(plan) ? (plan ?? '') : (plan[0]!.toUpperCase() + plan.slice(1)).replaceAll('_', ' ')
+  !plan || /[A-Z]/.test(plan)
+    ? (plan ?? '')
+    : (plan[0]!.toUpperCase() + plan.slice(1)).replaceAll('_', ' ')

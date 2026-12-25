@@ -154,7 +154,8 @@ export function BrowserSettings() {
     <>
       <Heading title="Extensions" />
       <p className="yl-set__hint">
-        Chrome extensions for the Browser tool, added from a folder. Their toolbar buttons don’t show.
+        Chrome extensions for the Browser tool, added from a folder. Their toolbar buttons don’t
+        show.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -193,9 +194,7 @@ export function BrowserSettings() {
               Reading them…
             </p>
           ) : sites.length === 0 ? (
-            <p className="yl-set__loading">
-              No site has asked for anything yet.
-            </p>
+            <p className="yl-set__loading">No site has asked for anything yet.</p>
           ) : (
             sites.map((entry) => (
               <div key={entry.site} className="yl-set__line">

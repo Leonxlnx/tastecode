@@ -137,9 +137,7 @@ function Helpers({
   return (
     <>
       <Heading title="Sub-agents" />
-      <p className="yl-set__hint">
-        An agent can hand part of its work to a sub-agent.
-      </p>
+      <p className="yl-set__hint">An agent can hand part of its work to a sub-agent.</p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Toggle

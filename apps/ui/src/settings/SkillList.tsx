@@ -303,9 +303,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
       {current?.known && current.included.length > 0 && (
         <>
           <Heading title={`Included with ${PRODUCT_NAME}`} />
-          <p className="yl-set__hint">
-            Every agent can use these.
-          </p>
+          <p className="yl-set__hint">Every agent can use these.</p>
           <div className="yl-set__sheet">
             <div className="yl-set__card">
               {current.included.map((skill) => (

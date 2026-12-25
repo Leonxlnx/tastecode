@@ -21,8 +21,8 @@ export function ComputerUse() {
     <>
       <Heading title="Computer use" />
       <p className="yl-set__hint">
-        An agent asks first, unless you chose Always in that chat. {COMPUTER_USE_STOP_LABEL} stops it
-        at any time.
+        An agent asks first, unless you chose Always in that chat. {COMPUTER_USE_STOP_LABEL} stops
+        it at any time.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">

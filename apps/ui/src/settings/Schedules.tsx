@@ -123,9 +123,7 @@ export function Schedules() {
     return (
       <>
         <Heading title="Schedules" />
-        <p className="yl-set__hint">
-          Schedules work in the desktop app only.
-        </p>
+        <p className="yl-set__hint">Schedules work in the desktop app only.</p>
       </>
     )
   }

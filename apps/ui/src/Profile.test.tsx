@@ -110,7 +110,7 @@ describe('the profile page', () => {
     ])
     expect(host.textContent).not.toMatch(/Time worked|At API prices|Files changed|Coming soon/)
     expect(host.querySelector('.yl-prof__share')).toBeNull()
-    expect(texts('h2')).toEqual(['Totals', 'Activity', 'Providers', 'GitHub'])
+    expect(texts('h2')).toEqual(['Totals', 'Activity', 'Agents', 'GitHub'])
   })
 
   it('draws the days, the streak and the name line from the figures', async () => {

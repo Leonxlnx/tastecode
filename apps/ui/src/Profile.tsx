@@ -876,7 +876,7 @@ export function Profile({
 
           <section className="yl-prof__section">
             <div className="yl-prof__heading">
-              <h2>Providers</h2>
+              <h2>Agents</h2>
               <button type="button" className="yl-set__btn" onClick={() => onSettings('agents')}>
                 Accounts
               </button>

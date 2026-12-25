@@ -32,9 +32,14 @@ describe('Settings rows on a narrow card', () => {
 
   it('draw the chosen tab itself there, since the sliding pill only moves sideways', () => {
     const body = narrow?.[2] ?? ''
-    expect(rule('\\.yl-set__option > \\.yl-seg\\[data-many\\] > \\.yl-seg__pill', body)).toMatch(/display:\s*none/)
+    expect(rule('\\.yl-set__option > \\.yl-seg\\[data-many\\] > \\.yl-seg__pill', body)).toMatch(
+      /display:\s*none/,
+    )
     expect(
-      rule("\\.yl-set__option > \\.yl-seg\\[data-many\\] > \\.yl-seg__tab\\[aria-checked='true'\\]", body),
+      rule(
+        "\\.yl-set__option > \\.yl-seg\\[data-many\\] > \\.yl-seg__tab\\[aria-checked='true'\\]",
+        body,
+      ),
     ).toMatch(/background:\s*var\(--yl-paper\)/)
   })
 })

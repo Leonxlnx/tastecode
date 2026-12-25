@@ -788,9 +788,7 @@ function Agents() {
         </button>
       </Heading>
       {host.demo && (
-        <p className="yl-set__hint">
-          These are examples. In the desktop app you connect your own.
-        </p>
+        <p className="yl-set__hint">These are examples. In the desktop app you connect your own.</p>
       )}
       {known ? (
         agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
@@ -1067,7 +1065,8 @@ function Shortcuts() {
           <Heading title={group.name} />
           {at === 0 && !MAC && (
             <p className="yl-set__hint">
-              While you type in a terminal, it gets the Ctrl keys it knows, such as Ctrl K and Ctrl W.
+              While you type in a terminal, it gets the Ctrl keys it knows, such as Ctrl K and Ctrl
+              W.
             </p>
           )}
           <div className="yl-set__sheet">
