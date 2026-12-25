@@ -978,12 +978,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-arrive var(--dur-page-in) ease 150ms backwards;
 }
 
-/* A page or tool whose code came after its place did (React.lazy) comes in, as one that was there. */
-:where(
-  .nd-main > .yl-page > :is(.yl-prs, .yl-set, .yl-prof),
-  .yl-panel__card > .yl-pane > *,
-  .yl-pane__body > *
-) {
+/* A page or tool whose code came after its place did (React.lazy) comes in, as one that was there.
+   No list inside a :where() here: it would stand under no class (style-cost.css.test.ts). */
+:where(.yl-page) > .yl-prs,
+:where(.yl-page) > .yl-set,
+:where(.yl-page) > .yl-prof,
+:where(.yl-panel__card > .yl-pane) > *,
+:where(.yl-pane__body) > * {
   animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
