@@ -1,7 +1,12 @@
 import { reducedMotion } from '../pages/motion'
 import { AFTER_STALL_MS, STALL_MS, stalls } from './reveal-clock'
 
+/** Sent to the end (Latest, a message sent), it eases there. */
 const FOLLOW_MS = 70
+/** Following an answer, it speeds up and slows down as a weight on a soft spring does (critically
+    damped, never past the end): lines that arrive one after the other become one even movement.
+    Eased to each line alone, the view started at full speed and crept to a stop at every line. */
+const PULL = 1 / 45
 // After a stall (two of its own frames, or the reveal clock's, STALL_MS apart) the follower
 // jumps to the end for AFTER_STALL_MS instead of gliding (see `stalls`).
 const NEAR = 48
@@ -82,6 +87,8 @@ export function followEnd(
   let at = 0
   let last = 0
   let put = -1
+  /** How fast it moves now, px per ms. */
+  let speed = 0
   // What blocks above the end grew since the last layout (GREW), and the box's height then.
   let grew = 0
   let tall = box.clientHeight
@@ -117,6 +124,7 @@ export function followEnd(
     }
     if (now - last > STALL_MS || now - stalls.at < AFTER_STALL_MS) {
       last = now
+      speed = 0
       walks.held = false
       place(end())
       frame = requestAnimationFrame(tick)
@@ -124,7 +132,10 @@ export function followEnd(
     }
     const passed = Math.min(64, Math.max(1, now - last))
     last = now
-    const move = gap * (1 - Math.exp(-passed / FOLLOW_MS))
+    const decay = Math.exp(-passed * PULL)
+    const pulled = speed - gap * PULL
+    const even = Math.min(gap, gap + (pulled * passed - gap) * decay)
+    const move = sent ? gap * (1 - Math.exp(-passed / FOLLOW_MS)) : even
     const behind = gap > 3 * STEP
     const free = behind && walks.held
     walks.held = behind
@@ -136,7 +147,9 @@ export function followEnd(
     // screen's pixels (sent to the end, it goes an eighth of the way).
     const glide = Math.max(free ? FAR_STEP : STEP, gap / 8)
     const own = free || sent ? glide : Math.min(40 - WALK - 1, glide)
-    place(at + Math.min(fast, own))
+    const step = Math.min(fast, own)
+    speed = step === even ? Math.max(0, (speed - pulled * PULL * passed) * decay) : step / passed
+    place(at + step)
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
@@ -151,6 +164,7 @@ export function followEnd(
     if (reducedMotion()) return place(end())
     if (frame) return
     at = box.scrollTop
+    speed = 0
     last = performance.now() - 16
     frame = requestAnimationFrame(tick)
   }

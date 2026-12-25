@@ -110,6 +110,31 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('moves on evenly while lines arrive one after the other', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    const steps: number[] = []
+    let was = size.top
+    // A line of 23 px every 15 frames, as a fast answer has them.
+    for (let i = 0; i < 90; i++) {
+      if (i % 15 === 0) {
+        size.tall += 23
+        layout()
+      }
+      frame()
+      steps.push(size.top - was)
+      was = size.top
+    }
+    // From one frame to the next it never speeds up or slows down by more than a pixel and a half
+    // (eased to each line alone, every line began with a step of 5 px).
+    const change = steps.slice(1).map((step, i) => Math.abs(step - steps[i]!))
+    expect(Math.max(...change)).toBeLessThan(1.5)
+    expect(steps[0]).toBeLessThan(1.5)
+    for (let i = 0; i < 30; i++) frame()
+    expect(size.top).toBe(size.tall - size.view)
+    follower.stop()
+  })
+
   it('has walking blocks wait while it is far behind, and takes their share then', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)
