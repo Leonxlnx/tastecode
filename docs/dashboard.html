@@ -293,28 +293,28 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-25 night/1225 f55506877 on dev efec27b4f · The night to 25 December brings a new
-          start page, snooze and Undo, opening in the code editor, own keyboard shortcuts, quotes,
-          soft movement, more speed and many corrections; not released. Local changes merged on 24
-          December cover native text editing, macOS development startup, provider streams, chat
-          history and rendering, Settings, tab controls, plan limits, the sidebar, sub-agent
-          worktrees and recovery, and schedules with steps and webhooks. These changes are on dev
-          only. The product name check now recognizes the existing installer and data paths. On 23
-          December, four packages of corrections landed (#3332 to #3335: long and imported chats,
-          the start and updates, nothing typed gets lost, pull requests), after the preview line of
-          20 December (#3329), chats of a very large history (#3330) and the full code audit (#3331)
-          on 22 December, none of it released; two fixes of 21 December landed after f031b02c4 (a
-          chat list that arrives keeps the chats that did not change, and the chat reads its column
-          height only when earlier turns go in); the evening of 19 December and the night to 20
-          December landed 25 pull requests after #3264: long chats that open and scroll without long
-          frames, a message whose chat could not start kept in that chat and over a restart, a
-          change of agent that waits for the running turn, 100 % zoom on a fresh profile, Cursor and
-          CLI sign-ins that end, formulas decided by whether they read as mathematics, Grok
-          web-search rows and a faster Undo; the 25 drafts of that night came into dev with #3329,
-          #3308 against main is still a draft; the fix rounds of 19 December landed 47 pull requests
-          after #3210: Office files opened marked as downloaded, a limit reset that asks first,
-          Background tasks with Stop, folders in replies as links, charts drawn once, the chat's
-          follow of a streaming answer, narrow widths, first-start words and tests made
+          >2026-12-25 night/1225 eba64dda6 with night/ahead c94ed195f on dev efec27b4f · The night
+          to 25 December brings a new start page, snooze and Undo, opening in the code editor, own
+          keyboard shortcuts, quotes, soft movement, more speed and many corrections; not released.
+          Local changes merged on 24 December cover native text editing, macOS development startup,
+          provider streams, chat history and rendering, Settings, tab controls, plan limits, the
+          sidebar, sub-agent worktrees and recovery, and schedules with steps and webhooks. These
+          changes are on dev only. The product name check now recognizes the existing installer and
+          data paths. On 23 December, four packages of corrections landed (#3332 to #3335: long and
+          imported chats, the start and updates, nothing typed gets lost, pull requests), after the
+          preview line of 20 December (#3329), chats of a very large history (#3330) and the full
+          code audit (#3331) on 22 December, none of it released; two fixes of 21 December landed
+          after f031b02c4 (a chat list that arrives keeps the chats that did not change, and the
+          chat reads its column height only when earlier turns go in); the evening of 19 December
+          and the night to 20 December landed 25 pull requests after #3264: long chats that open and
+          scroll without long frames, a message whose chat could not start kept in that chat and
+          over a restart, a change of agent that waits for the running turn, 100 % zoom on a fresh
+          profile, Cursor and CLI sign-ins that end, formulas decided by whether they read as
+          mathematics, Grok web-search rows and a faster Undo; the 25 drafts of that night came into
+          dev with #3329, #3308 against main is still a draft; the fix rounds of 19 December landed
+          47 pull requests after #3210: Office files opened marked as downloaded, a limit reset that
+          asks first, Background tasks with Stop, folders in replies as links, charts drawn once,
+          the chat's follow of a streaming answer, narrow widths, first-start words and tests made
           deterministic; the night to 19 December (run 7) landed seventeen pull requests: formulas
           in replies, "Reply before working", the app's tools named by what they do, a folder
           dropped on the sidebar as a project and fixes to steps, menus, imports, limits and Files;
@@ -1627,16 +1627,16 @@
         <p class="sub">
           The night to 25 December, branch <code>night/1225</code> on dev efec27b4f, not released.
           New: the start page with one wide sentence, a glass chat box and four backgrounds;
-          snoozing a chat, and Undo after Archive and Snooze; a folder or file opened in the code
-          editor; quoting a reply; own keyboard shortcuts; a mark when a chat’s memory fills up;
-          single files and blocks chosen for a commit, and Undo of the last commit; easier cloning,
-          a branch from a new chat, and a project’s local settings files in a private checkout.
-          Smoother: pages, notes, forms, lists and an arriving answer move instead of jumping.
-          Faster: chats that work out of sight are no longer drawn, and the installed server starts
-          in about half the processor time. Corrected: Restore and Undo of files, sub-agents’
-          checkouts, imports from T3 Code, approvals that left something out, messages that hung or
-          came twice, and what 0.5.1 leaves behind. Taken in from the open drafts:
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2985">#2985</a>,
+          snoozing a chat, Undo after Archive and Snooze, and carrying a chat on in another project;
+          a folder or file opened in the code editor; quoting a reply; own keyboard shortcuts; a
+          mark when a chat’s memory fills up; single files and blocks chosen for a commit, and Undo
+          of the last commit; easier cloning, a branch from a new chat, and a project’s local
+          settings files in a private checkout. Smoother: pages, notes, forms, lists and an arriving
+          answer move instead of jumping. Faster: chats that work out of sight are no longer drawn,
+          and the installed server starts in about half the processor time. Corrected: Restore and
+          Undo of files, sub-agents’ checkouts, imports from T3 Code, approvals that left something
+          out, messages that hung or came twice, and what 0.5.1 leaves behind. Taken in from the
+          open drafts: <a href="https://github.com/Leonxlnx/tastecode/pull/2985">#2985</a>,
           <a href="https://github.com/Leonxlnx/tastecode/pull/2992">#2992</a> and
           <a href="https://github.com/Leonxlnx/tastecode/pull/3003">#3003</a>. Tested on GitHub
           (Windows and macOS) and by hand in a packaged Windows copy with stand-in agents. Not
@@ -3402,9 +3402,10 @@
               <li>
                 <i class="tick">✓</i>
                 <span
-                  >Snooze and Undo in the chat list
+                  >Snooze, Undo and Continue in project in the chat list
                   <span class="d"
-                    >later today, tomorrow morning or next week; Undo after Archive and Snooze</span
+                    >later today, tomorrow morning or next week; Undo after Archive and Snooze; a
+                    chat carried on in another project</span
                   >
                 </span>
               </li>

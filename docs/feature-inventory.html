@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-25 night/1225 f55506877</span>
+        <span class="meta">2026-12-25 night/1225 eba64dda6, night/ahead c94ed195f</span>
       </div>
     </div>
 
@@ -276,9 +276,9 @@
         four packages of corrections (#3332 to #3335). These lines, too, come from reading the code,
         the agents' reports and the hosted CI, not from a full run of the app. On 2026-12-25 the
         lines the night to 25 December changed were brought up to its branch night/1225 (on dev
-        efec27b4f), with the start page of feat/home-line; what is new stands under
-        <a href="#new-1225">New on 25 December 2026</a>. The changes dev took on 24 December are not
-        gone through line by line.
+        efec27b4f), with what waits for it on night/ahead and the start page of feat/home-line; what
+        is new stands under <a href="#new-1225">New on 25 December 2026</a>. The changes dev took on
+        24 December are not gone through line by line.
       </p>
       <p class="intro">
         Every feature the app had with its classic client, as concrete as it gets. This is the
@@ -468,7 +468,7 @@
                 >Rate limit windows in the account popup
                 <span
                   class="ui ui-yes"
-                  title="Settings › General › Usage lets you show plan limits as Used (default) or Remaining for all accounts on this device. The profile menu, Settings › Agents, the account picker, /status and Chat info follow this choice. Warnings still start at 80% used."
+                  title="Settings › General › Show plan limits as: Used (default) or Remaining for all accounts on this device. The profile menu, Settings › Agents, the account picker, /status and Chat info follow this choice. Warnings still start at 80% used."
                   >new UI</span
                 >
                 <span class="d"
@@ -2339,7 +2339,7 @@
                 >Streaming markdown with syntax highlighting
                 <span
                   class="ui ui-part"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a letter with primes ($f'$) and an interval or pair ($[1, 2]$) are formulas too; a formula still arriving is held back until it closes, also one that is only a number so far, until the character after it decides (an open display block keeps one quiet line; held text shows as written past 300 characters or 40 lines, or when the reply ends); one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
+                  title="Markdown streams; code blocks have their colours before their words show (#2713, 25 December); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a letter with primes ($f'$) and an interval or pair ($[1, 2]$) are formulas too; a formula still arriving is held back until it closes, also one that is only a number so far, until the character after it decides (an open display block keeps one quiet line; held text shows as written past 300 characters or 40 lines, or when the reply ends); one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2581,8 +2581,9 @@
                   under it (an empty list puts /parallel 3 in the chat box): its changes go to the
                   folder of the chat the prompt came from, all or nothing, and not while a chat
                   works there; every run's checkout is then removed and its branch stays, with
-                  uncommitted work saved on it; a group survives a restart, and a Keep the app
-                  closed during is undone; on unless TASTECODE_PARALLEL_RUNS=0</span
+                  uncommitted work saved on it; /parallel remove takes one run’s checkout away, and
+                  with force also files an earlier removal left; a group survives a restart, and a
+                  Keep the app closed during is undone; on unless TASTECODE_PARALLEL_RUNS=0</span
                 ></span
               ></label
             >
@@ -2650,7 +2651,7 @@
                 <span class="ui ui-yes" title="chat/Nothing.tsx (#3335).">new UI</span>
                 <span class="d"
                   >"Reading this chat…" while it is read, "This chat couldn’t be read" with the
-                  reason and Retry, and "No messages in this chat" when it is empty; a side chat
+                  reason and Try again, and "No messages in this chat" when it is empty; a side chat
                   says the same; one that could not be read is read again when it is opened and
                   after a reconnect</span
                 ></span
@@ -3081,7 +3082,9 @@
                   >reverses only that block's exact patch, keeps the conversation and unrelated
                   work, and fails closed when a file changed afterwards; a turn whose patch is over
                   4 MB cannot be undone from its card: it names the files that are too large and
-                  changes nothing; once undone, the card offers no commit and no pull request</span
+                  changes nothing; once undone, the card offers no commit and no pull request, but
+                  Put back until the chat’s next message, which writes nothing when one of the files
+                  changed since</span
                 ></span
               ></label
             >
@@ -4362,7 +4365,7 @@
                   >Settings is a row at the sidebar's foot with its key beside it under the pointer;
                   while there is a newer version, a row stands over it: Downloading update with its
                   percent, Getting the update ready, Update with the version, Waits for N chats, or
-                  Retry update with the reason above it</span
+                  Try again with the reason above it</span
                 ></span
               ></label
             >
@@ -4838,15 +4841,15 @@
                   >new UI: partial</span
                 >
                 <span class="d"
-                  >The designer's dark mode (yolren 551b32f): Settings &gt; General &gt; Appearance
-                  offers System (the default, following Windows or macOS as it changes), Light and
-                  Dark, each a small preview of the window, and search has Dark or Light appearance;
-                  the choice is kept in the window (<code>yolren.theme</code>) and by the desktop
-                  shell (<code>interface-theme.json</code>), put on the page before its first paint,
-                  and the window's own colour follows it. Classic: three previews starting at the
-                  column edge, each a miniature TasteCode window (sidebar, reply, prompt bar)
-                  painted in that mode's chosen background and accent, so a color change shows in
-                  its preview at once. The chosen one is ringed just outside its edge</span
+                  >The designer's dark mode (yolren 551b32f): Settings &gt; Appearance &gt; Light or
+                  dark offers Same as Windows or your Mac (the default, following it as it changes),
+                  Light and Dark, each a small preview of the window, and search has Dark or Light
+                  appearance; the choice is kept in the window (<code>yolren.theme</code>) and by
+                  the desktop shell (<code>interface-theme.json</code>), put on the page before its
+                  first paint, and the window's own colour follows it. Classic: three previews
+                  starting at the column edge, each a miniature TasteCode window (sidebar, reply,
+                  prompt bar) painted in that mode's chosen background and accent, so a color change
+                  shows in its preview at once. The chosen one is ringed just outside its edge</span
                 ></span
               ></label
             >
@@ -5566,10 +5569,10 @@
                   >crashes.log in the app's diagnostics folder says why the server, the window or
                   the app stopped, always on and only on this computer, without what was in a chat;
                   the crash dialogs open it (Open log); a server that keeps stopping leaves its
-                  reason in the sidebar with Retry; after two crashes within ten minutes the window
-                  comes up on New chat and keeps the chat's tab, which is read again only when it is
-                  opened; when terminals, files and Git keep stopping, a message offers to restart
-                  them</span
+                  reason in the sidebar with Try again; after two crashes within ten minutes the
+                  window comes up on New chat and keeps the chat's tab, which is read again only
+                  when it is opened; when terminals, files and Git keep stopping, a message offers
+                  to restart them</span
                 ></span
               ></label
             >
@@ -5620,8 +5623,8 @@
                 A developer build does the same with a newer preview build. The installer runs at
                 the end of the quit. It opens the app again when Update was pressed or when the app
                 was started again during the quit; after a plain quit the app stays closed. An
-                update that failed says why in plain words with Retry, one that did not install is
-                named at the next start, and a finished download is kept until its version is
+                update that failed says why in plain words with Try again, one that did not install
+                is named at the next start, and a finished download is kept until its version is
                 installed, so it is fetched once (#3333; the macOS path was tested only in code)
                 <span
                   class="ui ui-yes"
@@ -5941,7 +5944,7 @@
                   socket, which looped on large threads, and one reply larger than the whole budget
                   is still admitted when no other reply waits; when the desktop's own server cannot
                   start, the sidebar line says why instead of "Connecting…" (another program holds
-                  its port, or the server's last error line) with Retry, the supervisor stops
+                  its port, or the server's last error line) with Try again, the supervisor stops
                   restarting after a taken port, and a message sent meanwhile stays in its box,
                   marked as not sent; requests that take long have limits of their own (a checkout
                   11 minutes, a push 61), and one without an answer replaces the socket only when
@@ -6591,9 +6594,9 @@
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
                   >chats, Pull requests and Settings each in a tab; Settings keeps its section,
-                  drafts and scroll position when you switch tabs; Settings › General › Tabs puts
-                  the close button on the left or the right (default) of every tab, the right
-                  panel's and the terminals' too; reorder by drag (Escape puts a held tab back) or
+                  drafts and scroll position when you switch tabs; Settings › General puts the close
+                  button on the left or the right (default) of every tab, the right panel's and the
+                  terminals' too; reorder by drag (Escape puts a held tab back) or
                   Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997), Ctrl/Cmd+T (or N),
                   W and 1-9; the last tab cannot be closed; each tab keeps its own right panel; tabs
                   that don't fit fold into an N more button (#2780); a tab can also be a Browser or
@@ -6687,8 +6690,8 @@
                   folder is still made and the sheet says &#8220;Git isn&#8217;t installed, so
                   &lt;folder&gt; was made without a repository.&#8221; until Done (gaps G-03);
                   Cancel, Escape or closing the sheet calls a clone or a new folder off and removes
-                  only the folder made for it; a clone has no fixed limit and ends once git has said
-                  nothing for ten minutes</span
+                  only the folder made for it, a click beside the sheet does not; a clone has no
+                  fixed limit and ends once git has said nothing for ten minutes</span
                 ></span
               ></label
             >
@@ -6838,9 +6841,9 @@
                   >each chat and each New chat tab, the words only (no attachments), up to 100 of
                   them; what a closed New chat tab still held comes back in the next one (#3332);
                   0.5.1's saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once,
-                  their files included, and left as they were (<code>features/drafts/kept.ts</code>,
-                  #2752); while the app runs, a box that leaves its page comes back with its
-                  attachments too (#2789)</span
+                  with their files and the skills, files and commands picked in them, and left as
+                  they were (<code>features/drafts/kept.ts</code>, #2752); while the app runs, a box
+                  that leaves its page comes back with its attachments too (#2789)</span
                 ></span
               ></label
             >
@@ -7092,6 +7095,45 @@
                 <span class="d"
                   >Enter starts it again in its place. A shell nobody typed in ends by itself when
                   its folder was left behind; the last two folders keep theirs</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Continue a chat in another project
+                <span class="ui ui-yes" title="features/carry">new UI</span>
+                <span class="d"
+                  >Continue in project… in the chat’s menu opens New chat there; the first message
+                  takes the conversation along, whichever agent runs it, and a line over the box
+                  says which chat it carries on, with Start fresh. The old chat, its folder and its
+                  changes stay where they are</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Notes with the button that helps, errors that stay in their tool
+                <span class="ui ui-yes" title="Composer.tsx, RightPanel.tsx">new UI</span>
+                <span class="d"
+                  >No agent, a folder that is gone or a git check that failed: the note over the
+                  chat box offers the next step. When one tool of the right panel fails, only that
+                  tool says so and the chat goes on</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The arrow keys walk every chat list
+                <span class="ui ui-yes" title="ChatList.tsx">new UI</span>
+                <span class="d"
+                  >Up, Down, Home and End move through the sidebar in every view, not only in All
+                  chats; a held Enter opens a question such as Delete but does not answer it</span
                 ></span
               ></label
             >
