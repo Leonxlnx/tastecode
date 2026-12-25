@@ -724,19 +724,30 @@ type ParsedApprovalRequest =
   | { kind: 'permissions'; params: PermissionsRequestApprovalParams }
   | { kind: 'command' | 'file_change'; params: ApprovalParams }
 
+/**
+ * The model's reason for more access, never readable as a tool call: a card shows an ask whose
+ * first line is a tool's name alone as that call, and not the access asked for.
+ */
+function ownWords(reason: string): string {
+  return /^\s*[\w.:-]+\s*(?:\n|$)/.test(reason) ? `Reason: ${reason.trim()}` : reason
+}
+
 export function mapApprovalRequest(input: ParsedApprovalRequest): ApprovalRequest {
   const { kind, params } = input
   if (kind === 'permissions') {
     return {
       id: params.itemId,
       kind,
-      ...(params.reason ? { reason: params.reason } : {}),
+      ...(params.reason ? { reason: ownWords(params.reason) } : {}),
       command: `Requested access:\n${JSON.stringify(params.permissions, null, 2)}`,
       cwd: params.cwd,
       createdAt: Date.now(),
     }
   }
 
+  const network = params.networkApprovalContext
+  const command =
+    params.command || (network ? `Connect to ${network.host} (${network.protocol})` : '')
   return {
     id:
       ('approvalId' in params ? params.approvalId : undefined) ??
@@ -744,7 +755,7 @@ export function mapApprovalRequest(input: ParsedApprovalRequest): ApprovalReques
       crypto.randomUUID(),
     kind,
     ...(params.reason ? { reason: params.reason } : {}),
-    ...(params.command ? { command: params.command } : {}),
+    ...(command ? { command } : {}),
     ...(params.cwd ? { cwd: String(params.cwd) } : {}),
     ...(params.grantRoot ? { path: params.grantRoot } : {}),
     createdAt: Date.now(),
@@ -2253,8 +2264,13 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     if (item?.type !== 'file_change') return undefined
     const paths: string[] = []
     const seen = new Set<string>()
+    // Both sides of each file: a deleted one has no new side, a moved one names two. Only a
+    // file's header counts, not a changed line that begins the same way.
+    let inHeader = false
     for (const line of (item.text ?? '').split(/\r?\n/)) {
-      if (!line.startsWith('+++ ')) continue
+      if (line.startsWith('diff --git ')) inHeader = true
+      else if (line.startsWith('@@')) inHeader = false
+      if (!inHeader || !/^(?:---|\+\+\+) /.test(line)) continue
       let file = line.slice(4).split('\t')[0]!.trim()
       if (!file || file === '/dev/null') continue
       if (/^[ab]\//.test(file)) file = file.slice(2)
