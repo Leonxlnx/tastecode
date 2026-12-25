@@ -90,8 +90,11 @@
 }
 
 .f-home-line__text {
-  --f-home-ink: var(--home-ink, var(--th-text, light-dark(#1f1f22, #f4f3ee)));
-  --f-home-tint: var(--home-tint, var(--th-text-faint, light-dark(#77777f, #9c9ca5)));
+  /* A theme's by the look's name: the look here may be another than the page's (below). */
+  --f-home-text: light-dark(var(--th-text-light, #1f1f22), var(--th-text-dark, #f4f3ee));
+  --f-home-faint: light-dark(var(--th-faint-light, #77777f), var(--th-faint-dark, #9c9ca5));
+  --f-home-ink: var(--home-ink, var(--f-home-text));
+  --f-home-tint: var(--home-tint, var(--f-home-faint));
 
   margin: 0;
   color: var(--f-home-ink);

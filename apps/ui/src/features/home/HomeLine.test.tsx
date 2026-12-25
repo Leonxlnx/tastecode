@@ -266,7 +266,15 @@ describe('where the line stands', () => {
     expect(plain).toContain(
       `.nd-body:has(${layer}[data-shown]:not([data-leaving])):has( ${layer}[data-leaving='under'] ) > .f-home-line > .f-home-line__text { transition: --f-home-ink ${fade}, --f-home-tint ${fade}; }`,
     )
-    // Its colors follow the look set there: none is chosen by the page's own.
+    // Its colors follow the look set there: none is chosen by the page's own, a theme's neither.
+    const own = rule(/\n\.f-home-line__text/)
+    for (const name of ['text', 'faint'])
+      expect(own).toMatch(
+        new RegExp(
+          `light-dark\\(var\\(--th-${name}-light, #\\w+\\), var\\(--th-${name}-dark, #\\w+\\)\\)`,
+        ),
+      )
+    expect(own).not.toMatch(/--th-(text|text-faint)[,)]/)
     expect(backdrop).not.toMatch(/data-theme[^{]*\{\s*--home-tint/)
     expect(backdrop.match(/--home-tint: light-dark\(/g)).toHaveLength(4)
   })
