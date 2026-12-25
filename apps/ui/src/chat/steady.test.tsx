@@ -151,7 +151,7 @@ describe('the last line of what has arrived', () => {
       'Take $\\left[a, b\\right)$ for',
       'Here $f(*args)$ then',
       'Here \\(f(*args)\\) then',
-      '| a | b |\n|---|---|\n| 1',
+      '| a | b |\n|---|---|\n| 1 | 2 |',
       '```ts\nconst a = "**b',
       '```ts\nconst a = 1\n```',
       `The \` key ${'and more words '.repeat(30)}`,

@@ -72,10 +72,13 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  // happy-dom has no editing commands: insertText puts the words at the end of the focused field.
+  // happy-dom has no editing commands: insertText puts the words at the end of the focused field,
+  // in place of what is selected in it.
   document.execCommand = ((command: string, _ui: boolean, text?: string) => {
     const field = document.activeElement as HTMLElement | null
     if (command !== 'insertText' || !field) return false
+    const selected = getSelection()
+    if (selected?.rangeCount && !selected.isCollapsed) field.replaceChildren()
     field.append(document.createTextNode(text ?? ''))
     field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
     return true

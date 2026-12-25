@@ -38,8 +38,12 @@ function table() {
     moved.push(`${this.textContent} ${String(frames[0]!['translate'])}`)
     return {} as Animation
   } as typeof HTMLElement.prototype.animate
-  const row = () =>
-    box.querySelector('tbody')!.insertAdjacentHTML('beforeend', '<tr><td>3</td><td>4</td></tr>')
+  const row = () => {
+    const made = box.querySelector('tbody > tr')!.cloneNode(true) as HTMLElement
+    made.children[0]!.textContent = '3'
+    made.children[1]!.textContent = '4'
+    box.querySelector('tbody')!.append(made)
+  }
   return { box, place, moved, row }
 }
 
