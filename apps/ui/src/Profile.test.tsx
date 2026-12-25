@@ -161,7 +161,9 @@ describe('the profile page', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
-    expect(texts('.yl-prof__since')[0]).toContain('3 chats')
+    expect(texts('.yl-prof__since')[0]).toBe(
+      `On ${PRODUCT_NAME} since ${MONTH_YEAR.format(STATS.first!)}`,
+    )
     expect(again()).toBeUndefined()
   })
 })

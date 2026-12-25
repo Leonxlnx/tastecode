@@ -168,7 +168,7 @@ describe("Settings › About's updates", () => {
     signals.update = update
     act(() => root.render(<About />))
     return [...host.querySelectorAll('button')].find((button) =>
-      ['Update', 'Retry', 'Check for updates'].includes(button.textContent ?? ''),
+      ['Update', 'Try again', 'Check for updates'].includes(button.textContent ?? ''),
     )!
   }
 
@@ -179,13 +179,13 @@ describe("Settings › About's updates", () => {
     expect(signals.requestInstall).toHaveBeenCalledOnce()
   })
 
-  it('says why an update failed, with Retry', async () => {
+  it('says why an update failed, with Try again', async () => {
     const button = draw({
       status: 'error',
       currentVersion: '1.2.3',
       error: 'GitHub answered the update check with HTTP 502.',
     })
-    expect(button.textContent).toBe('Retry')
+    expect(button.textContent).toBe('Try again')
     const line = host.querySelector<HTMLElement>('.yl-set__note--error')!
     expect(line.textContent).toBe(
       'The update didn’t work. GitHub has trouble answering right now. Try again in a few minutes.',

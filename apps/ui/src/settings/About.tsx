@@ -188,7 +188,7 @@ export function About() {
             : lookingNow
               ? 'Checking…'
               : update?.status === 'error'
-                ? 'Retry'
+                ? 'Try again'
                 : 'Check for updates'
   const busy = lookingNow || downloading || preparing || stopping || restarting
   const unfolded = asking || waiting
