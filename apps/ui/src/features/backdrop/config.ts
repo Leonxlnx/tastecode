@@ -11,17 +11,21 @@ import { useSyncExternalStore } from 'react'
 import type { DitherPalette } from './field'
 
 /**
- * The gradient in the logo's colours (GradientBackdrop), the animation, the user's picture (picture.ts), or nothing.
+ * One of the pictures that come with the app (scenes.ts), the gradient in the logo's colours
+ * (GradientBackdrop), the animation, the user's picture (picture.ts), or nothing.
  */
-export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
+export type BackdropSource = 'scene' | 'gradient' | 'pattern' | 'picture' | 'off'
+/** The pictures that come with the app, in the order Settings shows them. */
+export const SCENE_IDS = ['clouds', 'dunes', 'horizon', 'syntax'] as const
+export type SceneId = (typeof SCENE_IDS)[number]
 /** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
 export type GradientLook = 'logo' | 'right' | 'horizon'
 export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'right', 'horizon']
 /** The framings offered in Settings, first the default. */
 export const GRADIENT_CHOICES: readonly { id: GradientLook; label: string }[] = [
-  { id: 'logo', label: 'Logo' },
+  { id: 'logo', label: 'Left' },
   { id: 'right', label: 'Right' },
-  { id: 'horizon', label: 'Horizon' },
+  { id: 'horizon', label: 'Low' },
 ]
 /** A layer over the gradient or the picture (BackdropEffect). */
 export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
@@ -35,6 +39,8 @@ export type BackdropColour =
 
 export interface BackdropConfig {
   source: BackdropSource
+  /** Which of the app's pictures. */
+  scene: SceneId
   /** Which picture the gradient shows. */
   look: GradientLook
   /** The layer over the gradient or the picture, and its strength 0-100. */
@@ -69,6 +75,7 @@ export interface BackdropConfig {
 /** Sable's default look, the ground every preset is made from. */
 const BASE: BackdropConfig = {
   source: 'pattern',
+  scene: 'clouds',
   look: 'logo',
   effect: 'none',
   effectAmount: 60,
@@ -88,7 +95,7 @@ const BASE: BackdropConfig = {
   react: true,
 }
 
-const SOURCES: readonly BackdropSource[] = ['gradient', 'pattern', 'picture', 'off']
+const SOURCES: readonly BackdropSource[] = ['scene', 'gradient', 'pattern', 'picture', 'off']
 export const BACKDROP_PATTERNS: readonly BackdropPattern[] = ['streaks', 'tubes', 'tiles', 'aurora']
 export const BACKDROP_STYLES: readonly BackdropStyle[] = ['dither', 'ascii', 'halftone', 'soft']
 export const BACKDROP_COLOURS: readonly BackdropColour[] = [
@@ -151,12 +158,16 @@ export const BACKDROP_PRESETS: readonly BackdropPreset[] = [
   preset('vivid', 'Vivid', { ...FULL, amount: 60, detail: 82, speed: 50 }),
 ]
 
-/** Use the original gradient unless a background was saved. */
+/** The background of whoever never chose one. */
 export const DEFAULT_BACKDROP: BackdropConfig = {
   ...BACKDROP_PRESETS[0]!.config,
   focus: { ...BACKDROP_PRESETS[0]!.config.focus },
-  source: 'gradient',
+  source: 'scene',
+  scene: 'clouds',
 }
+
+/** The default until the app brought pictures (version 1 of what is kept). */
+const FIRST_DEFAULT: BackdropConfig = { ...DEFAULT_BACKDROP, source: 'gradient' }
 
 /** What really stands behind a page: a pattern of no strength is nothing. */
 export const shownSource = ({ source, amount }: BackdropConfig): BackdropSource =>
@@ -187,6 +198,7 @@ export function normalizeBackdrop(input: unknown): BackdropConfig {
   const share = (v: unknown, f: number) => Math.round(clamp(v, 0, 1, f) * 1000) / 1000
   return {
     source: pick(o['source'], SOURCES, d.source),
+    scene: pick(o['scene'], SCENE_IDS, d.scene),
     look: pick(o['look'], GRADIENT_LOOKS, d.look),
     effect: pick(o['effect'], BACKDROP_EFFECTS, d.effect),
     effectAmount: round(o['effectAmount'], 0, 100, d.effectAmount),
@@ -217,11 +229,12 @@ export function sameBackdrop(a: BackdropConfig, b: BackdropConfig): boolean {
   return true
 }
 
-/** The preset a config is, if it is one exactly. The gradient's picture is not part of a preset. */
+/** The preset a config is, if it is one exactly. The pictures are not part of a preset. */
 export const presetOf = (cfg: BackdropConfig) =>
   BACKDROP_PRESETS.find((one) =>
     sameBackdrop(one.config, {
       ...cfg,
+      scene: one.config.scene,
       look: one.config.look,
       effect: one.config.effect,
       effectAmount: one.config.effectAmount,
@@ -236,10 +249,26 @@ export const backdropCell = (detail: number) => Math.round(3 + ((100 - detail) /
 // ── where it is kept ──
 
 const KEY = 'yolren.backdrop'
+/** Kept beside the config. Without one: from before the app brought pictures (FIRST_DEFAULT). */
+const VERSION = 2
+
+/**
+ * What is kept, as a config. Someone who still had the first default, whether or not they moved one
+ * of the two switches beside it, gets today's default and keeps the switches; every background that
+ * was chosen or changed stays as it is.
+ */
+function readKept(kept: unknown): BackdropConfig {
+  const config = normalizeBackdrop(kept)
+  if (kept && typeof kept === 'object' && 'version' in kept) return config
+  const { still, behindChats } = config
+  return sameBackdrop(config, { ...FIRST_DEFAULT, still, behindChats })
+    ? { ...DEFAULT_BACKDROP, still, behindChats }
+    : config
+}
 
 function read(): BackdropConfig {
   try {
-    return normalizeBackdrop(JSON.parse(localStorage.getItem(KEY) ?? 'null'))
+    return readKept(JSON.parse(localStorage.getItem(KEY) ?? 'null'))
   } catch {
     return DEFAULT_BACKDROP
   }
@@ -270,7 +299,7 @@ export function setBackdrop(patch: Partial<BackdropConfig>) {
   if (sameBackdrop(next, backdrop())) return
   current = next
   try {
-    localStorage.setItem(KEY, JSON.stringify(next))
+    localStorage.setItem(KEY, JSON.stringify({ version: VERSION, ...next }))
   } catch {
     // Kept for this session only.
   }

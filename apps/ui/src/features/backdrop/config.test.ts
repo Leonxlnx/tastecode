@@ -14,12 +14,93 @@ beforeEach(() => {
 })
 
 describe('the backdrop config', () => {
-  it('is the gradient by default, with Quiet’s animation parts, for someone who never set it', async () => {
+  it('is a picture of the app’s by default, with Quiet’s animation parts, for someone who never set it', async () => {
     const { backdrop, presetOf, DEFAULT_BACKDROP } = await load()
-    expect(DEFAULT_BACKDROP.source).toBe('gradient')
-    expect(DEFAULT_BACKDROP.look).toBe('logo')
+    expect(DEFAULT_BACKDROP).toMatchObject({ source: 'scene', scene: 'clouds', look: 'logo' })
     expect(presetOf({ ...DEFAULT_BACKDROP, source: 'pattern' })?.id).toBe('quiet')
     expect(backdrop()).toEqual(DEFAULT_BACKDROP)
+  })
+
+  /** The whole config as versions before the pictures kept it. */
+  const FIRST = {
+    source: 'gradient',
+    look: 'logo',
+    effect: 'none',
+    effectAmount: 60,
+    still: false,
+    behindChats: false,
+    pattern: 'streaks',
+    style: 'dither',
+    amount: 4,
+    focus: { x: 0.62, y: 1 },
+    reach: 60,
+    detail: 94,
+    speed: 20,
+    angle: 35,
+    colour: 'ember',
+    hue: 28,
+    saturation: 70,
+    react: true,
+  }
+
+  it('gives whoever still had the first default today’s, and keeps their two switches', async () => {
+    localStorage.setItem(KEY, JSON.stringify(FIRST))
+    const first = await load()
+    expect(first.backdrop()).toEqual(first.DEFAULT_BACKDROP)
+    localStorage.setItem(KEY, JSON.stringify({ ...FIRST, still: true, behindChats: true }))
+    const second = await load()
+    expect(second.backdrop()).toEqual({
+      ...second.DEFAULT_BACKDROP,
+      still: true,
+      behindChats: true,
+    })
+  })
+
+  it('leaves every background somebody chose or changed as it is', async () => {
+    for (const changed of [
+      { look: 'horizon' },
+      { effect: 'dither' },
+      { source: 'pattern' },
+      { source: 'picture' },
+      { source: 'off' },
+      // Came back to the gradient after trying the animation: a choice.
+      { amount: 40 },
+    ]) {
+      localStorage.setItem(KEY, JSON.stringify({ ...FIRST, ...changed }))
+      const { backdrop } = await load()
+      expect(backdrop()).toMatchObject({ ...FIRST, ...changed })
+    }
+  })
+
+  it('keeps the gradient for whoever chooses it now, with everything else at the default', async () => {
+    const first = await load()
+    first.setBackdrop({ source: 'gradient' })
+    const second = await load()
+    expect(second.backdrop()).toEqual({ ...second.DEFAULT_BACKDROP, source: 'gradient' })
+  })
+
+  it('keeps a chosen picture, and shows the default for one that does not exist', async () => {
+    const first = await load()
+    first.setBackdrop({ source: 'scene', scene: 'dunes' })
+    expect((await load()).backdrop()).toMatchObject({ source: 'scene', scene: 'dunes' })
+    localStorage.setItem(KEY, JSON.stringify({ version: 2, source: 'scene', scene: 'ocean' }))
+    expect((await load()).backdrop()).toMatchObject({ source: 'scene', scene: 'clouds' })
+  })
+
+  it('reads damaged and foreign values without breaking', async () => {
+    for (const kept of [
+      '',
+      'null',
+      '[]',
+      '7',
+      '"scene"',
+      '{',
+      '{"focus":null,"source":["scene"]}',
+    ]) {
+      localStorage.setItem(KEY, kept)
+      const { backdrop, DEFAULT_BACKDROP } = await load()
+      expect(backdrop()).toEqual(DEFAULT_BACKDROP)
+    }
   })
 
   it('keeps a background that was switched off off, and any other kept look as it was', async () => {
@@ -66,7 +147,7 @@ describe('the backdrop config', () => {
     expect(odd).toEqual({
       ...DEFAULT_BACKDROP,
       // Sable's image source and Agent colour do not exist here: back to the default.
-      source: 'gradient',
+      source: 'scene',
       colour: 'ember',
       pattern: 'streaks',
       style: 'ascii',
@@ -109,7 +190,7 @@ describe('the backdrop config', () => {
     first.setBackdrop(quiet)
     expect(heard).toHaveBeenCalledTimes(1)
     expect(first.backdrop()).toEqual(quiet)
-    expect(JSON.parse(localStorage.getItem(KEY) ?? 'null')).toEqual(quiet)
+    expect(JSON.parse(localStorage.getItem(KEY) ?? 'null')).toEqual({ version: 2, ...quiet })
     // The same value again is no change.
     first.setBackdrop({ amount: quiet.amount })
     expect(heard).toHaveBeenCalledTimes(1)

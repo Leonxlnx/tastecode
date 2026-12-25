@@ -24,6 +24,7 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | `@fontsource-variable/geist` | Geist variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@fontsource-variable/geist-mono` | Geist Mono variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@fontsource-variable/inter` | Inter variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
+| `@fontsource-variable/mona-sans` | Mona Sans variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@lezer/highlight` | Code editor syntax highlighting | MIT | [source](https://code.haverbeke.berlin/lezer/highlight) |
 | `@napi-rs/keyring` | OS credential-store integration | MIT | [source](https://github.com/Brooooooklyn/keyring-node) |
 | `@opencode-ai/sdk` | OpenCode adapter client | MIT | [source](https://github.com/anomalyco/opencode) |
