@@ -6703,6 +6703,33 @@ describe('several sessions at once', () => {
     expect(sessions[0]?.disposed).toBe(true)
   })
 
+  it('sends a queued prompt with the new sign-in when the account changes while it starts', async () => {
+    const { sessions, orchestrator, store } = harness()
+    const { id } = await orchestrator.startThread('codex', '/repo')
+    await orchestrator.submitTurn(id, 'old')
+    await orchestrator.submitTurn(id, 'new')
+    sessions[0]!.prepareTurn = vi.fn().mockImplementationOnce(() => orchestrator.signOut('codex'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    await vi.waitFor(() => expect(sessions[1]?.sent).toEqual(['new']))
+    expect(sessions[0]?.sent).toEqual(['old'])
+    expect(orchestrator.queue(id).items).toEqual([])
+    expect(JSON.stringify(store.history(id))).not.toContain('could not start the queued message')
+  })
+
+  it('sends the prompt the user picked first, also when the account changes while it starts', async () => {
+    const { sessions, orchestrator } = harness()
+    const { id } = await orchestrator.startThread('codex', '/repo')
+    await orchestrator.submitTurn(id, 'old')
+    await orchestrator.submitTurn(id, 'first')
+    await orchestrator.submitTurn(id, 'picked')
+    await orchestrator.interrupt(id)
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+    sessions[0]!.prepareTurn = vi.fn().mockImplementationOnce(() => orchestrator.signOut('codex'))
+    await orchestrator.steerQueuedTurn(id, orchestrator.queue(id).items[1]!.id)
+    await vi.waitFor(() => expect(sessions[1]?.sent).toEqual(['picked']))
+    expect(orchestrator.queue(id).items.map(({ text }) => text)).toEqual(['first'])
+  })
+
   it('holds a Stop for a prompt that is still being prepared', async () => {
     const { sessions, orchestrator } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
