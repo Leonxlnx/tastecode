@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 
 const git = vi.hoisted(() => ({
-  files: [{ path: 'a.txt', added: 1, removed: 0 }] as { added: number; removed: number }[],
+  files: [{ added: 1, removed: 0 }],
   git: undefined as 'failed' | undefined,
   hear: new Set<(message: { type: string }) => void>(),
 }))
