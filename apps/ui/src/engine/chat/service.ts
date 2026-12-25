@@ -314,8 +314,8 @@ type Open = {
   /** How many messages to it are on their way: sent from the window, not yet answered by the
       server. */
   onTheWay: number
-  /** A waiting message was asked to go now, and the server hasn't answered yet. */
-  picking?: boolean
+  /** How many waiting messages were asked to go now and have no answer of the server yet. */
+  picking: number
   /** Setup changes made before the server had the chat, or while its log was being read. */
   later: Partial<ChatSetup>[]
   /** Messages whose sending may or may not have reached the server. */
@@ -839,6 +839,7 @@ export function createChatService(deps: {
       stopTo: 0,
       asking: false,
       onTheWay: 0,
+      picking: 0,
       later: [],
       unsure: new Map(),
       returned: new Set(),
@@ -1012,7 +1013,10 @@ export function createChatService(deps: {
     if (!chat) return
     if (event.type === 'turn.started') settleLater(chat, waitList.began(chat))
     if (event.type === 'turn.started' && chat.held === 'picked') release(chat)
-    if (event.type === 'thread.error') settleLater(chat, waitList.away(chat))
+    if (event.type === 'thread.error') {
+      notPicked(chat)
+      settleLater(chat, waitList.away(chat))
+    }
     // Also while its history is still read: a new chat's first turn can fail that soon.
     if (event.type === 'turn.completed' && event.status === 'failed')
       deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
@@ -1099,8 +1103,10 @@ export function createChatService(deps: {
     waitList.tell(chat, items, canSteer, held)
     rested(chat)
     // Held by a Stop, or back because the agent did not take it: nothing starts any more.
-    if ((chat.onTheWay === 0 || chat.held) && !chat.picking && waitList.rests(chat))
+    if ((chat.onTheWay === 0 || chat.held) && !chat.picking && waitList.rests(chat)) {
+      notPicked(chat)
       working(threadId, false)
+    }
   })
 
   connection.on('thread.settings', ({ threadId, settings }) => {
@@ -1244,9 +1250,9 @@ export function createChatService(deps: {
     clearTimeout(chat.due)
     const waits = () => lives.get(threadId)?.starting === true
     chat.due = setTimeout(async () => {
-      if (!waits()) return
+      if (!waits()) return notPicked(chat)
       const comes = await turnComes(threadId)
-      if (!waits()) return
+      if (!waits()) return notPicked(chat)
       // One sent or picked meanwhile is on its way itself, unless it waits for this very rest.
       const onTheWay = chat.onTheWay > 0
       if (comes || chat.picking || (onTheWay && chat.atRest.length === 0 && !chat.held))
@@ -1258,10 +1264,16 @@ export function createChatService(deps: {
 
   /** No turn comes for what left the server's list: its rows go. */
   function nothingStarts(chat: Open, left: readonly string[]) {
-    if (chat.held === 'picked') chat.held = 'stopped'
+    notPicked(chat)
     dropLeft(chat, left)
     waitList.nothingStarts(chat)
     rested(chat)
+  }
+
+  /** The waiting message you sent did not start: what waits behind it stays until you send again.
+      Left as picked it would wait for a turn that never comes, and so would all sent later. */
+  function notPicked(chat: Open) {
+    if (chat.held === 'picked' && !chat.picking) chat.held = 'stopped'
   }
 
   /** Those that left the server's list and still stand here as waiting. */
@@ -1300,8 +1312,9 @@ export function createChatService(deps: {
       return rested(chat)
     }
     // Something sent from here is being started: `starts` says what becomes of it. One that waits
-    // for the chat to rest is not: it would wait for good.
-    if (lives.get(threadId)?.starting === true && chat.atRest.length === 0 && !chat.held) return
+    // for the chat to rest is not: it would wait for good. Nor is one a Stop holds.
+    const sends = chat.atRest.length === 0 && chat.held !== 'stopped'
+    if (chat.picking || (lives.get(threadId)?.starting === true && sends)) return
     const comes = await turnComes(threadId)
     if (stillWaiting(chat, left).length === 0) return
     if (!comes) return nothingStarts(chat, left)
@@ -1396,6 +1409,8 @@ export function createChatService(deps: {
     if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
     // The turn that took one of them may have started while nobody listened.
     settleLater(chat, waitList.away(chat))
+    if (chat.held === 'picked' && !chat.picking && history.running) release(chat)
+    else if (waitList.rests(chat)) notPicked(chat)
     rested(chat)
     if (chat.stale) behind(chat)
     if (chat.wantAll) askOlder(chat, true)
@@ -2230,9 +2245,15 @@ export function createChatService(deps: {
       while messages wait there: the first of those goes now, and what waits here once they went. */
   function goOn(chat: Open) {
     if (chat.held !== 'stopped') return
-    const first = waitList.rests(chat) ? waitList.first(chat) : undefined
-    if (first !== undefined && chat.mirror.userRow(first)?.queued) pickWaiting(chat, first)
+    const first = waitList.rests(chat) ? firstListed(chat) : undefined
+    if (first !== undefined) pickWaiting(chat, first)
     else release(chat)
+  }
+
+  /** The first of those that wait on the server, while it waits. */
+  function firstListed(chat: Open): string | undefined {
+    const first = waitList.first(chat)
+    return first !== undefined && chat.mirror.userRow(first)?.queued ? first : undefined
   }
 
   function pump(chat: Open) {
@@ -2643,7 +2664,8 @@ export function createChatService(deps: {
   /** Sends the Stop pressed for a message on its way, once. The server lets it wait for the
       messages it got before, and ends an agent that never answers one. */
   function askStop(chat: Open, threadId: string): Promise<void> {
-    chat.endsTurn = true
+    // Asked before: that turn may have ended since, and the next one's end is not this Stop's.
+    if (!chat.stopAsked) chat.endsTurn = true
     chat.stopAsked ??= request('thread.interrupt', { threadId }).then(
       () => undefined,
       (error: unknown) => note(chat, notStopped(why(error))),
@@ -2676,7 +2698,7 @@ export function createChatService(deps: {
       hold(chat)
       waitList.stopping(chat)
       chat.mirror.stopAsked()
-      chat.endsTurn = true
+      if (busy) chat.endsTurn = true
     }
     request('thread.interrupt', { threadId }).catch((error: unknown) => {
       if (!chat) return
@@ -2699,7 +2721,15 @@ export function createChatService(deps: {
     // Held locally (waiting to move or chained behind an earlier unsent message): promote it to
     // the front and interrupt the running turn immediately so it goes next.
     if (applyPendingOrder(chat, pending.promote(ui, item))) {
-      if (chat.held === 'stopped') release(chat)
+      if (chat.held === 'picked') return
+      const first = firstListed(chat)
+      // The server moves no chat while messages wait there: the first of them goes now, and this
+      // one right after them. Sent before them, it came back into the box.
+      if (chat.mirror.running && first !== undefined) {
+        hold(chat)
+        return pickWaiting(chat, first)
+      }
+      goOn(chat)
       if (chat.thread && chat.mirror.running) {
         chat.endsTurn = true
         request('thread.interrupt', { threadId: chat.thread }).catch((error: unknown) =>
@@ -2714,8 +2744,11 @@ export function createChatService(deps: {
   /** One the server holds goes now. What waits here goes on once its turn has started. */
   function pickWaiting(chat: Open, item: string) {
     if (chat.held) chat.held = 'picked'
+    // From the press on: the hold a Stop brings meanwhile says nothing about this one.
+    chat.picking++
     const back = () => {
-      if (chat.held === 'picked') chat.held = 'stopped'
+      chat.picking--
+      notPicked(chat)
     }
     chat.chain = chat.chain.then(async () => {
       const threadId = chat.thread
@@ -2726,17 +2759,17 @@ export function createChatService(deps: {
           await request('thread.interrupt', { threadId })
         }
         // Its agent may have to start for it: the chat works from the press on.
-        chat.picking = true
         working(threadId, true)
         await request('thread.steerQueuedTurn', { threadId, queuedTurnId: item })
-        chat.picking = false
         // Back in the list by now: the agent did not take it.
         if (waitList.rests(chat)) {
           back()
           working(threadId, false)
-        } else starts(chat, threadId)
+        } else {
+          chat.picking--
+          starts(chat, threadId)
+        }
       } catch (error) {
-        chat.picking = false
         back()
         restsUnlessStarting(chat, threadId)
         note(chat, notSent(why(error)))
