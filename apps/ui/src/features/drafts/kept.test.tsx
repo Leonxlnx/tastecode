@@ -131,6 +131,13 @@ describe('the classic client’s drafts', () => {
     expect(keptDraft('thread-a')).toBe('')
   })
 
+  it('that 0.6.0 took over as they were get their signs when they are read', () => {
+    const text = '\u2003\u2060\u2061docs\u2060 go'
+    localStorage.setItem('yolren.drafts.classic', '1')
+    localStorage.setItem('yolren.drafts', JSON.stringify({ 'thread-f': { text, at: 0 } }))
+    expect(keptDraft('thread-f')).toBe('$docs go')
+  })
+
   it('that can’t be read are left alone', () => {
     localStorage.setItem('harness.composerDrafts.v1', '[1,2]')
     expect(keptDraft(null)).toBe('')
