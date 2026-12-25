@@ -45,7 +45,11 @@ vi.mock('../host', () => ({
     const now = disk.get(path)
     return now ? { path, size: now.text?.length ?? 0, ...now } : { path, kind: 'missing', size: 0 }
   },
-  createEntry: async () => ({ ok: false, error: 'name' }),
+  createEntry: async (path: string) => {
+    if (!path.endsWith('fresh.md')) return { ok: false, error: 'name' }
+    put(path, '')
+    return { ok: true }
+  },
   writeFile: async (...asked: Written) => {
     written.push(asked)
     return answers.write ? answers.write(...asked) : writeNow(...asked)
@@ -244,6 +248,30 @@ it.each([
   )
   await settle()
   expect(place.textContent).toContain(reason)
+})
+
+it('a new file named as another chat is clicked is made in its own folder and not opened there', async () => {
+  const other = 'E:/work/b'
+  put(`${A}/one.md`, 'one')
+  put(`${other}/else.md`, 'else')
+  await draw()
+  await press(button('New file'))
+  const field = place.querySelector<HTMLInputElement>('.yl-tree input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      field,
+      'fresh.md',
+    )
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  // The click on the other chat takes the field's focus, then its folder comes up.
+  act(() => field.blur())
+  await turnTo(other)
+  await settle(700)
+  expect(disk.has(`${A}/fresh.md`)).toBe(true)
+  expect(row(`${other}/else.md`)).not.toBeNull()
+  expect(place.querySelector('.cm-editor')).toBeNull()
+  expect(place.textContent).not.toContain('fresh.md')
 })
 
 describe('text typed in a file and not saved', () => {
