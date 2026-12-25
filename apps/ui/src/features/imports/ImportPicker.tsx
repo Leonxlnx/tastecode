@@ -19,6 +19,7 @@
  * value, the thumb slides, the tray's words hand over (out first, then in). Transform and
  * opacity only; none with reduced motion.
  */
+import { Fold } from '../../Fold'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Agent, ImportJob, ImportsState } from '@yolren/contracts'
 import { logoFor, useAgents } from '../../agents'
@@ -814,7 +815,9 @@ export function ImportPicker({
           Nothing yet
         </p>
       )}
-      {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
+      <Fold>
+        {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
+      </Fold>
       {unlisted && (
         <div className="yl-ip__foot">
           <button className="yl-set__btn" onClick={scanImports}>
@@ -822,15 +825,17 @@ export function ImportPicker({
           </button>
         </div>
       )}
-      {finished && finished.failed > 0 && (
-        <p className="yl-set__note yl-set__note--error">
-          {plural(finished.failed, 'chat')} could not be read
-          {finished.failedChats?.length
-            ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
-            : ''}
-          .
-        </p>
-      )}
+      <Fold>
+        {finished && finished.failed > 0 && (
+          <p className="yl-set__note yl-set__note--error">
+            {plural(finished.failed, 'chat')} could not be read
+            {finished.failedChats?.length
+              ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
+              : ''}
+            .
+          </p>
+        )}
+      </Fold>
       {unread.length > 0 && (
         <p className="yl-ip__unread" aria-live="polite">
           <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}

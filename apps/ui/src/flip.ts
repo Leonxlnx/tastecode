@@ -25,7 +25,8 @@ export function stillCopy(item: HTMLElement) {
     el.removeAttribute('data-flip')
   }
   copy.removeAttribute('data-dragged')
-  copy.style.animation = 'none'
+  // Nothing in it comes in a second time (desktop.css).
+  copy.classList.add('yl-still')
   copy.setAttribute('aria-hidden', 'true')
   copy.inert = true
   return copy

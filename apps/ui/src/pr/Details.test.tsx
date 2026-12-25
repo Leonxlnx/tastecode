@@ -109,6 +109,9 @@ describe('what can be picked for a pull request', () => {
     await press('Labels')
     await press('Labels')
     expect(names()).toEqual(['bug', 'docs'])
+    // The words fade as their room closes, out of reach.
+    expect(place.querySelector('[role="alert"]')?.closest('[inert]')).not.toBeNull()
+    await act(async () => new Promise((done) => setTimeout(done, 300)))
     expect(place.querySelector('[role="alert"]')).toBeNull()
   })
 

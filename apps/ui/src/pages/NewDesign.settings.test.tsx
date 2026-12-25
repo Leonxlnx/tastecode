@@ -101,7 +101,8 @@ const settingsKey = () =>
       }),
     )
   })
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 60)))
+/** Longer than a page that leaves is drawn (PAGE_OUT_MS). */
+const settle = () => act(async () => new Promise((done) => setTimeout(done, 160)))
 const click = async (el: Element | null) => {
   expect(el).toBeTruthy()
   await act(async () => (el as HTMLElement).click())

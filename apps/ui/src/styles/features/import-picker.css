@@ -19,6 +19,10 @@
   min-width: 0;
 }
 
+.yl-ip > .yl-room {
+  --yl-room-gap: 12px;
+}
+
 @media (max-width: 1000px) {
   .yl-ip {
     --yl-ip-pad: 12px;

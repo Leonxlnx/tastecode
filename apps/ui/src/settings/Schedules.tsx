@@ -14,6 +14,8 @@
  *
  * The server keeps and runs them, also with no window open (engine/schedules/service.ts).
  */
+import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   ChatMode,
@@ -88,6 +90,8 @@ export function Schedules() {
   const [chosen, setEditing] = useState<ScheduledChat | null>(null)
   // One that is removed meanwhile takes its form with it: there is nothing left to save.
   const editing = schedules.list.some((one) => one.id === chosen?.id) ? chosen : null
+  /** Counts the openings of the form: one that is still closing is not the next one. */
+  const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
   const closeForm = useCallback(() => {
     setAdding(false)
@@ -157,12 +161,9 @@ export function Schedules() {
       )}
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {shown.length === 0 ? (
-            <p className="yl-set__loading">No schedule yet.</p>
-          ) : (
-            shown.map((schedule) => (
+          <FoldEach items={shown} keyOf={(schedule) => schedule.id}>
+            {(schedule) => (
               <ScheduleRow
-                key={schedule.id}
                 schedule={schedule}
                 busy={schedules.busy?.id === schedule.id ? schedules.busy.action : undefined}
                 error={
@@ -173,17 +174,20 @@ export function Schedules() {
                 started={schedules.started?.id === schedule.id}
                 address={schedules.webhook?.id === schedule.id ? schedules.webhook.url : undefined}
                 onEdit={() => {
+                  setRun(run + 1)
                   setAdding(false)
                   setEditing(schedule)
                 }}
               />
-            ))
-          )}
+            )}
+          </FoldEach>
+          <Fold>{shown.length === 0 && <p className="yl-set__loading">No schedule yet.</p>}</Fold>
         </div>
         <button
           className="yl-set__add"
           aria-expanded={formOpen}
           onClick={() => {
+            if (!formOpen) setRun(run + 1)
             setEditing(null)
             setAdding(!formOpen)
           }}
@@ -193,26 +197,26 @@ export function Schedules() {
           </span>
           New schedule
         </button>
-        <div className="yl-acc" data-open={formOpen || undefined} inert={!formOpen}>
-          <div className="yl-acc__inner">
-            {formOpen && (
-              <ScheduleForm
-                key={editing?.id ?? 'new'}
-                editing={editing}
-                project={only}
-                saving={schedules.busy?.action === 'save'}
-                failed={failedSave}
-                stamp={schedules}
-                onDone={closeForm}
-              />
-            )}
-          </div>
-        </div>
-        {failedHere && (
-          <p className="yl-set__note yl-set__note--error" role="alert">
-            {failedHere}
-          </p>
-        )}
+        <Fold>
+          {formOpen && (
+            <ScheduleForm
+              key={run}
+              editing={editing}
+              project={only}
+              saving={schedules.busy?.action === 'save'}
+              failed={failedSave}
+              stamp={schedules}
+              onDone={closeForm}
+            />
+          )}
+        </Fold>
+        <Fold>
+          {failedHere && (
+            <p className="yl-set__note yl-set__note--error" role="alert">
+              {failedHere}
+            </p>
+          )}
+        </Fold>
       </div>
     </>
   )
@@ -316,10 +320,10 @@ function ScheduleRow({
               <Webhook id={schedule.id} address={address} busy={busy !== undefined} />
             )}
             {schedule.last && <p className="yl-set__note">{lastText(schedule.last)}</p>}
-            {started && <p className="yl-set__note">Started a new chat.</p>}
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{started && <p className="yl-set__note">Started a new chat.</p>}</Fold>
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking || busy === 'remove' ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>Remove {schedule.name}? The chats it started stay.</span>
                 <button
                   className="yl-set__btn"
@@ -337,9 +341,9 @@ function ScheduleRow({
                   {busy === 'remove' && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask f-sched-wrap">
+              <Acts at="acts" className="f-sched-wrap">
                 <button
                   className="yl-set__btn"
                   disabled={busy !== undefined}
@@ -365,7 +369,7 @@ function ScheduleRow({
                 >
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>
@@ -682,11 +686,13 @@ function ScheduleForm({
           </span>
         </label>
       )}
-      {failed && phase === 'idle' && (
-        <p className="yl-set__note yl-set__note--error" role="alert">
-          {failed}
-        </p>
-      )}
+      <Fold>
+        {failed && phase === 'idle' && (
+          <p className="yl-set__note yl-set__note--error" role="alert">
+            {failed}
+          </p>
+        )}
+      </Fold>
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span className="yl-set__about">
           {kind === 'webhook' ? '' : 'Times are this computer’s.'}
