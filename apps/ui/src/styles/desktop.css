@@ -1417,6 +1417,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: translate 200ms var(--nd-glide);
 }
 
+.yl-nav__card[data-away],
 .nd-nav[data-dragging] .yl-nav__card {
   opacity: 0;
 }
@@ -3508,7 +3509,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-launch,
 .yl-start,
 .yl-view__body,
-.yl-ask__what {
+.yl-ask__what,
+.yl-side__failed,
+.f-prompts-text {
   --yl-fade-top: 0px;
   --yl-fade-end: 0px;
   mask-image: linear-gradient(
@@ -6875,6 +6878,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: opacity var(--dur-page-in) var(--ease-out);
+}
+
+.yl-av > img:not([data-come]) {
+  opacity: 0;
 }
 
 .yl-av::after {
@@ -8798,6 +8806,7 @@ button.yl-usage__use {
   margin-left: auto;
   color: var(--nd-text);
   font-variant-numeric: tabular-nums;
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 /* Nothing waits: its sign is as quiet as the others in the list. */
