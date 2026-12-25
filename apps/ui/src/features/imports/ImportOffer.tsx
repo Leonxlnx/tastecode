@@ -68,7 +68,11 @@ export function ImportOffer() {
   return <Card onAnswer={() => setDecided('done')} />
 }
 
+/** The accordion's length (desktop.css, .yl-acc). */
+const CLOSE_MS = 220
+
 function Card({ onAnswer }: { onAnswer: () => void }) {
+  const [answered, setAnswered] = useState(false)
   const imports = useImports()
   const agents = useAgents()
   const welcomeUp = useWelcomeUp()
@@ -85,6 +89,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   // Only once every source has listed: a large history still listing would be left out of the
   // counts, and of a Bring in all.
   const open =
+    !answered &&
     imports.known &&
     !stillListing(imports) &&
     available &&
@@ -94,8 +99,10 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
     !welcomeMay
 
   const answer = (bring: boolean) => {
+    setAnswered(true)
     keep('done')
-    onAnswer()
+    // Once its room has closed.
+    setTimeout(onAnswer, CLOSE_MS)
     if (bring) askSettings('import')
   }
 

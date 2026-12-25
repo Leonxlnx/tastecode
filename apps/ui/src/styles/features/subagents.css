@@ -42,7 +42,8 @@
 }
 
 /* With no header over it (nothing running), the list keeps clear of the tab strip. */
-.yl-pane__body:first-child > .f-subagents-list {
+.yl-pane__body:first-child > .f-subagents-list,
+.yl-room:not([data-open]) + .yl-pane__body > .f-subagents-list {
   padding-top: 10px;
 }
 

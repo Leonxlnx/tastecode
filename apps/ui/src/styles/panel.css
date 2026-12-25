@@ -184,6 +184,18 @@
   initial-value: 0px;
 }
 
+/* The strip and the tool list take each other's place as the first tool opens and the last closes. */
+.yl-ptabs,
+.yl-launch {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.yl-ptabs[data-gone],
+.yl-launch[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
+}
+
 .yl-ptabs {
   position: absolute;
   top: 0;
@@ -658,6 +670,20 @@
   color: var(--nd-text-3);
   font: 400 13px / 1 var(--font-ui);
   letter-spacing: 0.06em;
+}
+
+:where(.yl-files__tree) > * {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.yl-news,
+.yl-tree__mark,
+.yl-tree__dot,
+.yl-filter__changed,
+.yl-terms,
+.yl-pane__tools > .yl-tool,
+.yl-side__send > svg {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 .yl-news {
@@ -2356,6 +2382,7 @@
 }
 
 .yl-side__thread {
+  position: relative;
   --yl-fade-top: 0px;
   --yl-fade-end: 0px;
   display: flex;
@@ -2401,6 +2428,16 @@
 
 .yl-side__start[data-enter] :is(.yl-side__hello, .yl-side__sub, .yl-starter) {
   animation: yl-msg-in 220ms var(--nd-glide) backwards;
+}
+
+/* Sent: it fades where it was, under the first message. */
+.yl-side__start[data-gone] {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  left: 18px;
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
 }
 
 .yl-side__start[data-enter] .yl-side__sub {

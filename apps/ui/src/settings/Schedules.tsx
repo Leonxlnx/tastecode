@@ -604,27 +604,29 @@ function ScheduleForm({
       <div className="yl-set__form-row">
         <Segments value={kind} options={KINDS} onChange={setKind} label="When" />
       </div>
-      {kind === 'weekdays' && (
-        <div className="yl-set__form-row f-sched-wrap" role="group" aria-label="Days">
-          {WEEK.map((day) => {
-            const on = days.includes(day)
-            return (
-              <button
-                key={day}
-                type="button"
-                className="yl-set__btn"
-                data-ink={on ? '' : undefined}
-                aria-pressed={on}
-                onClick={() =>
-                  setDays(on ? days.filter((one) => one !== day) : [...days, day].sort())
-                }
-              >
-                {dayName(day)}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <Fold>
+        {kind === 'weekdays' && (
+          <div className="yl-set__form-row f-sched-wrap" role="group" aria-label="Days">
+            {WEEK.map((day) => {
+              const on = days.includes(day)
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className="yl-set__btn"
+                  data-ink={on ? '' : undefined}
+                  aria-pressed={on}
+                  onClick={() =>
+                    setDays(on ? days.filter((one) => one !== day) : [...days, day].sort())
+                  }
+                >
+                  {dayName(day)}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </Fold>
       {kind === 'webhook' ? (
         <p className="yl-set__about">
           Runs when a program on this computer calls the schedule’s address, which you find in its
@@ -672,18 +674,20 @@ function ScheduleForm({
         }}
         onClose={() => setPicking(false)}
       />
-      {mode === 'full' && (
-        <label className="yl-set__form-row">
-          <input
-            type="checkbox"
-            checked={confirmFull}
-            onChange={(e) => setConfirmFull(e.target.checked)}
-          />
-          <span className="yl-set__about">
-            Runs may change files and run commands without asking, with nobody watching.
-          </span>
-        </label>
-      )}
+      <Fold>
+        {mode === 'full' && (
+          <label className="yl-set__form-row">
+            <input
+              type="checkbox"
+              checked={confirmFull}
+              onChange={(e) => setConfirmFull(e.target.checked)}
+            />
+            <span className="yl-set__about">
+              Runs may change files and run commands without asking, with nobody watching.
+            </span>
+          </label>
+        )}
+      </Fold>
       <Fold>
         {failed && phase === 'idle' && (
           <p className="yl-set__note yl-set__note--error" role="alert">

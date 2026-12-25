@@ -121,6 +121,9 @@ describe('Settings search field', () => {
     expect(shown()).toBe('General')
     expect(picked).toEqual(['general'])
     expect(field().value).toBe('')
+    // It fades with what it had, out of reach.
+    expect(page.querySelector('.yl-set__found')?.hasAttribute('inert')).toBe(true)
+    expect(found()).toContain('Send a test')
     type('wallpaper')
     act(() => page.querySelector<HTMLElement>('.yl-set__found [role="option"]')!.click())
     expect(shown()).toBe('Appearance')
@@ -171,7 +174,7 @@ describe('Settings search field', () => {
     press('Escape')
     expect(field().value).toBe('')
     expect(closed).toBe(0)
-    expect(page.querySelector('.yl-set__found')).toBeNull()
+    expect(page.querySelector('.yl-set__found:not([inert])')).toBeNull()
     act(() => {
       field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })

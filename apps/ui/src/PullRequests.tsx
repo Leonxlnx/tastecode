@@ -767,16 +767,18 @@ function Detail({
             </span>
             {detail ? (
               <>
-                <span>{plural(detail.changed, 'file')}</span>
-                <span>{plural(detail.commits, 'commit')}</span>
-                {detail.comments > 0 && <span>{plural(detail.comments, 'comment')}</span>}
-                <span>Opened {agoWords(detail.created, now)}</span>
+                <span className="yl-arrive">{plural(detail.changed, 'file')}</span>
+                <span className="yl-arrive">{plural(detail.commits, 'commit')}</span>
+                {detail.comments > 0 && (
+                  <span className="yl-arrive">{plural(detail.comments, 'comment')}</span>
+                )}
+                <span className="yl-arrive">Opened {agoWords(detail.created, now)}</span>
               </>
             ) : (
               <span>Updated {agoWords(pr.updated, now)}</span>
             )}
             {detail?.labels.map((label) => (
-              <span key={label} className="yl-prd__label">
+              <span key={label} className="yl-prd__label yl-arrive">
                 {label}
               </span>
             ))}

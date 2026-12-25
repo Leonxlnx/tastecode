@@ -8,6 +8,7 @@
  * Update where the server can update it, else a link to its page.
  */
 import type { Agent } from '@yolren/contracts'
+import { Fold } from '../Fold'
 import { FailedIcon, RunningIcon } from '../icons'
 import { canSetUp, installAgent, stopRun, updateAgent, useSetup } from '../features/agentset/store'
 import '../styles/features/agentset.css'
@@ -15,8 +16,13 @@ import '../styles/features/agentset.css'
 /** Opens a page in your browser (the desktop shell sends a window.open there). */
 const openPage = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
 
+/** Its row comes and goes in a room of its own. */
 export function AgentRunRows({ agent }: { agent: Agent }) {
   const setup = useSetup()
+  return <Fold>{runRow(agent, setup)}</Fold>
+}
+
+function runRow(agent: Agent, setup: ReturnType<typeof useSetup>) {
   if (!canSetUp() || !setup.known) return null
   const run = setup.runs.find((one) => one.agent === agent.id)
   const choice = setup.roster.find((one) => one.id === agent.id)

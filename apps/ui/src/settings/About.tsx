@@ -17,6 +17,7 @@
  * The sidebar's update row offers the same (features/sidebar/UpdateRow.tsx); both follow signals.ts.
  */
 import { useEffect, useState } from 'react'
+import { Fold } from '../Fold'
 import type { SourceCheck } from '@yolren/contracts'
 import { openLink } from '../chat/store'
 import { host } from '../host'
@@ -300,21 +301,23 @@ export function About() {
               </div>
             </div>
           </div>
-          {error && (
-            <div className="yl-set__detail">
-              <p
-                className="yl-set__note yl-set__note--error"
-                title={
-                  // The updater's own words, when the sentence leaves them out.
-                  update?.status === 'error' && update.error && !error.includes(update.error)
-                    ? update.error
-                    : undefined
-                }
-              >
-                {error}
-              </p>
-            </div>
-          )}
+          <Fold>
+            {error && (
+              <div className="yl-set__detail">
+                <p
+                  className="yl-set__note yl-set__note--error"
+                  title={
+                    // The updater's own words, when the sentence leaves them out.
+                    update?.status === 'error' && update.error && !error.includes(update.error)
+                      ? update.error
+                      : undefined
+                  }
+                >
+                  {error}
+                </p>
+              </div>
+            )}
+          </Fold>
         </div>
       </div>
       <Diagnostics />
