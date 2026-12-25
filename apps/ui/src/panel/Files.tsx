@@ -56,6 +56,7 @@ import { among, chatFiles } from '../features/review/seen'
 import { LETTER, Skeleton, WORD } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
 import {
+  inEditor,
   openFile,
   opensInBrowser,
   opensWithApp,
@@ -89,6 +90,8 @@ import {
 import { useAskToClose } from './leave'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
+import { openInEditor, useEditors } from '../features/editors/editors'
+import { EditorIcon } from '../features/editors/EditorIcon'
 import { copyText } from '../clipboard'
 import { useImageMenu } from '../ImageMenu'
 
@@ -238,6 +241,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const [onlyChanged, setOnlyChanged] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing | null>(null)
+  const [editor] = useEditors(active)
   const [menu, setMenu] = useState<{
     path: string
     dir: boolean
@@ -602,13 +606,22 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
       },
       { key: top, from: fieldRow(), field: true },
     )
+    // Another chat's folder is up by now (a click on it takes the field's focus, which makes
+    // the file): opened there, it would be edited in the wrong chat.
+    if (shownRoot.current !== root) return null
     const parts = splitPath(name).slice(0, -1)
     let at = dir
     for (const part of parts) {
       at = join(at, part)
       await openDir(at)
     }
-    if (!folderNew) window.setTimeout(() => void show(path), reducedMotion() ? 0 : LANDED_MS)
+    if (!folderNew)
+      window.setTimeout(
+        () => {
+          if (shownRoot.current === root) void show(path)
+        },
+        reducedMotion() ? 0 : LANDED_MS,
+      )
     return null
   }
 
@@ -690,6 +703,12 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     const top = path === root
     const all: (Choice | false)[] = [
       !dir && { id: 'open', label: 'Open', icon: <FileIcon />, end: TARGET_KEYS.files },
+      editor !== undefined &&
+        (top || inEditor({ path, dir })) && {
+          id: 'editor',
+          label: `Open in ${editor.name}`,
+          icon: <EditorIcon />,
+        },
       opensInBrowser({ path, dir }) && {
         id: 'browser',
         label: 'Open in Browser',
@@ -730,6 +749,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     else if (id === 'copy-path') void copyPath(path, say)
     else if (id === 'copy-relative') void copyPath(path.slice(root.length + 1), say)
     else if (id === 'reveal') revealEntry(path)
+    else if (id === 'editor') void openInEditor({ root, ...(path === root ? {} : { file: path }) })
     else if (id === 'browser' || id === 'system') openOther(path, dir, id)
   }
 

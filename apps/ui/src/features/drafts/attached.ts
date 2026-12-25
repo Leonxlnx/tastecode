@@ -5,6 +5,7 @@
  * is kept whole, also one from the disk: a page can't open a file by its path again.
  */
 import { attachmentOf, type Attachment } from '../../message'
+import { baseName } from '../../paths'
 import { keepPath, pathOf } from '../answers/paths'
 import { shelf } from './shelf'
 
@@ -39,6 +40,16 @@ export function shelve(name: string, item: Attachment) {
   const path = pathOf(file)
   const kept = byPath(item) ? new File([], file.name, { type: file.type }) : file
   void files.put(name, { file: kept, size, ...(path ? { path } : {}) })
+}
+
+/** Puts a file on the shelf that is only known by its path, and answers with the name it is kept
+    under. */
+export function shelvePath(path: string): string {
+  const file = new File([], baseName(path) || path)
+  keepPath(file, path)
+  const name = crypto.randomUUID()
+  shelve(name, { ...attachmentOf(file), size: '' })
+  return name
 }
 
 /** A file from the shelf, to go into a box again; nothing when it isn't there. */

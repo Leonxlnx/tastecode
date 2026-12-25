@@ -16,7 +16,7 @@ import {
   type Answers,
 } from './chat.test-support'
 import { OUTBOX_KEY } from './outbox'
-import { FLUSH_MS } from './service'
+import { FLUSH_MS, HIDDEN_KEPT_MS } from './service'
 
 const PROJECTS: ServerProject[] = [
   makeProject([
@@ -42,6 +42,14 @@ const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const running = { 'thread.history': () => runningHistory() }
 const outboxOf = (kept: Kept & { all: Map<string, string> }) =>
   JSON.parse(kept.all.get(OUTBOX_KEY) ?? '[]')
+
+const leftover = {
+  id: 'local:old',
+  chat: 'th-deleted',
+  parts: [{ text: 'of a chat that is gone' }],
+  setup,
+  at: 1_000,
+}
 
 const engine = (answers: Answers = {}, kept = memoryKept()) =>
   createChatHarness({
@@ -124,6 +132,58 @@ describe('S024: offline sends persist and reconcile safely on restart', () => {
     })
 
     expect(second.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toEqual([])
+  })
+
+  it('leaves a message on its way alone when the side chat opens in its own window', async () => {
+    const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
+    first.send('on its way')
+    await wait(FLUSH_MS)
+    expect(outboxOf(first.kept)).toHaveLength(1)
+
+    const side = createChatHarness({
+      roster,
+      projects: PROJECTS,
+      kept: first.kept,
+      defaultSetup: setup,
+      recovers: false,
+    })
+    side.watch()
+    side.open()
+    await wait(FLUSH_MS)
+
+    expect(side.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toEqual([
+      expect.objectContaining({ parts: [{ text: 'on its way' }] }),
+    ])
+  })
+
+  it('keeps a message of a chat hidden with its project until the chat is listed again', async () => {
+    const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
+    first.send('dont lose me while hidden')
+    await wait(FLUSH_MS)
+    const starts = (projects: ServerProject[]) => {
+      const h = createChatHarness({ roster, projects, kept: first.kept, defaultSetup: setup })
+      h.watch()
+      return h
+    }
+
+    const hidden = starts([])
+    await wait(FLUSH_MS)
+    expect(hidden.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toHaveLength(1)
+
+    const back = starts(PROJECTS)
+    await wait(FLUSH_MS)
+    expect(back.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'dont lose me while hidden' }] }),
+    ])
+    expect(outboxOf(first.kept)).toEqual([])
+
+    first.kept.setItem(OUTBOX_KEY, JSON.stringify([{ ...leftover, thread: 'th-deleted' }]))
+    vi.setSystemTime(leftover.at + HIDDEN_KEPT_MS + 1)
+    starts(PROJECTS)
+    await wait(FLUSH_MS)
     expect(outboxOf(first.kept)).toEqual([])
   })
 

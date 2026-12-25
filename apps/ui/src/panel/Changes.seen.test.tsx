@@ -42,7 +42,7 @@ const told = (path: string, seen = server.seen): SeenFile => {
 }
 
 vi.mock('../host', () => ({
-  host: { engine: true, available: true },
+  host: { engine: true, available: true, on: () => () => {}, send: () => {} },
   readChanges: async (): Promise<Changes> => ({
     repo: true,
     root: ROOT,

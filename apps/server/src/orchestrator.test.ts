@@ -10505,6 +10505,24 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     }
   })
 
+  it("starts an agent in a private checkout that has the project's local settings", async () => {
+    writeFileSync(path.join(repo, '.gitignore'), '.env\n')
+    execFileSync('git', ['add', '.'], { cwd: repo, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'ignore'], { cwd: repo, windowsHide: true })
+    writeFileSync(path.join(repo, '.env'), 'KEY=1\n')
+    const { orchestrator, store } = harness(trees)
+    try {
+      const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+      const checkout = store.thread(thread.id)!.worktreePath!
+      expect(readFileSync(path.join(checkout, '.env'), 'utf8')).toBe('KEY=1\n')
+      // A copy is nothing to lose: the checkout goes without a question.
+      await orchestrator.discardWorktree(thread.id)
+      expect(existsSync(checkout)).toBe(false)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('starts an isolated nested project in its folder and discards the whole checkout', async () => {
     const nested = path.join(repo, 'apps', 'web')
     mkdirSync(nested, { recursive: true })
@@ -11264,11 +11282,13 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
 
     // Nothing says a removal began, so this could be anyone's work.
     expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(true)
+    expect(await orchestrator.checkoutLeftBehind(thread.id)).toBe(false)
     await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
     expect(store.worktreeRemoval(thread.id)).toBeUndefined()
     await expect(orchestrator.discardWorktree(thread.id, true)).rejects.toThrow()
     expect(existsSync(path.join(worktree, 'held.log'))).toBe(true)
 
+    expect(await orchestrator.checkoutLeftBehind(thread.id)).toBe(true)
     // The earlier confirmation cannot cover work saved after the failed attempt.
     expect(realpathSync(store.worktreeRemoval(thread.id)!)).toBe(realpathSync(worktree))
     writeFileSync(path.join(worktree, 'later.txt'), 'new work')

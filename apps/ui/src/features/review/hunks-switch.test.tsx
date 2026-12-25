@@ -51,6 +51,7 @@ vi.mock('../../host', () => ({
       hostListeners.add(listener)
       return () => hostListeners.delete(listener)
     },
+    send: () => {},
   },
   readChanges: async (path: string): Promise<Changes> => {
     const id: ChatId = path === state.folders.c1 ? 'c1' : 'c2'

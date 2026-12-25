@@ -131,6 +131,22 @@ describe('S052: Codex edit approvals match their file_change step by item id', (
   })
 })
 
+describe('the files an edit asks about', () => {
+  it('names a moved file by both names, and an empty one', () => {
+    const text = [
+      'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b',
+      'diff --git a/from.ts b/to.ts\n--- a/from.ts\n+++ b/to.ts',
+      'diff --git a/empty.ts b/empty.ts\n--- a/empty.ts\n+++ /dev/null',
+    ].join('\n')
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-moved', { path: 'a.ts', text })),
+      approvalRequested({ id: 'fc-moved', kind: 'file_change', createdAt: 1002 }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ full: 'a.ts\nfrom.ts\nto.ts\nempty.ts' })
+  })
+})
+
 describe('S053: a second Codex approval reusing the same id shows again', () => {
   it('reopens the approval on the live command row after an earlier Allow + resolve', () => {
     const chat = applyAll([
@@ -360,5 +376,44 @@ describe('S077: multi-file file_change expands to one row per file', () => {
     const secretRow = chat.history().items.find((i) => i.id === 'fc-s:file:2')
     expect(secretRow?.kind === 'tool' && secretRow.more).toBeUndefined()
     expect(secretRow?.kind === 'tool' && secretRow.hunks?.[0]?.lines).toContain('+KEY=restored')
+  })
+
+  describe('a patch whose middle files the log left out', () => {
+    const section = (name: string) =>
+      [`--- a/${name}.ts`, `+++ b/${name}.ts`, '@@ -1,1 +1,2 @@', ' kept', `+new in ${name}`].join(
+        '\n',
+      )
+    const patch = (...names: string[]) => names.map(section).join('\n')
+    const whole = fileChange('fc-m', { path: '', text: patch('a', 'b', 'c', 'd') })
+    const events = [
+      turnStarted(),
+      itemCompleted({ ...whole, text: patch('a', 'd'), shortened: { text: 9_000 } }),
+      turnCompleted('t1', 'completed', 1005),
+    ]
+    const rowsOf = (chat: ChatMirror) =>
+      chat
+        .history()
+        .items.flatMap((one) =>
+          one.kind === 'tool' ? [[one.file?.path, one.hunks?.[0]?.lines.at(-1), one.more]] : [],
+        )
+    const each = ['a', 'b', 'c', 'd'].map((name) => [`${name}.ts`, `+new in ${name}`, undefined])
+
+    it('shows each file its own lines, and the files left out, once a row is opened', () => {
+      const chat = replayAll(events)
+      const [{ row, item }] = chat.shortened('turn:t1', 'd.ts') as [{ row: string; item: string }]
+      expect(item).toBe('fc-m')
+      chat.whole(row, whole)
+      expect(rowsOf(chat)).toEqual(each)
+      expect(new Set(chat.history().items.map((one) => one.id)).size).toBe(
+        chat.history().items.length,
+      )
+    })
+
+    it('does so on an older page too', () => {
+      const chat = replayAll([turnStarted('t2'), turnCompleted('t2', 'completed', 2005)])
+      chat.join(replayAll(events))
+      chat.whole(chat.shortened('turn:t1', 'd.ts')[0]!.row, whole)
+      expect(rowsOf(chat)).toEqual(each)
+    })
   })
 })
