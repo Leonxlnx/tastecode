@@ -731,6 +731,7 @@ export function startServer(
         return event && lastTurnState([event])
       },
       removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
+      leftBehind: (threadId) => orchestrator.checkoutLeftBehind(threadId),
       interrupt: (threadId) => orchestrator.interrupt(threadId),
       failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
       folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,

@@ -382,6 +382,8 @@ export type RunGroupReads = {
   interrupt(threadId: string): Promise<void>
   /** Why the chat's last turn failed, in words to show, when that is known. */
   failure(threadId: string): string | undefined
+  /** A removal of the chat's checkout began and could not take its folder away. */
+  leftBehind?(threadId: string): Promise<boolean>
   /** The chat's own checkout, when it has one; a kept run's changes go there, else to the project. */
   folder(threadId: string): string | undefined
   /** Do this while no chat works in the folder and none may start to; refuses when one does. */
@@ -760,7 +762,9 @@ export class RunGroups {
       if (!run) throw new Error('That chat is not a run of this group.')
       if (this.#isBusy(threadId)) throw new Error('This run is still working. Stop it first.')
       const checkout = this.#reads.checkout(threadId)
-      if (checkout) {
+      // A removal that began saved the work first. Git no longer knows the folder that is left,
+      // so nothing can be saved from it, and the removal itself asks about files that came since.
+      if (checkout && !(await this.#reads.leftBehind?.(threadId))) {
         const saved = await saveWork(
           this.#git,
           checkout.path,
@@ -1033,13 +1037,16 @@ export class RunGroups {
     if (!checkout) return
     this.#table.clearCleanupError(groupId, run.position)
     try {
-      const saved = await saveWork(
-        this.#git,
-        checkout.path,
-        saveMessage(run.position, `run ${keptPosition + 1} was kept`),
-        run.branch,
-      )
-      await this.#recordBranchTip(groupId, run, checkout.path, saved)
+      // What is left of a removal that began was saved before it (see removeCheckout).
+      if (!(await this.#reads.leftBehind?.(run.threadId!))) {
+        const saved = await saveWork(
+          this.#git,
+          checkout.path,
+          saveMessage(run.position, `run ${keptPosition + 1} was kept`),
+          run.branch,
+        )
+        await this.#recordBranchTip(groupId, run, checkout.path, saved)
+      }
     } catch (error) {
       this.#table.update(groupId, run.position, {
         cleanupError: `Its work could not be saved, so its checkout stays: ${errorText(error)}`,
