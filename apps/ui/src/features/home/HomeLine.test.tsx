@@ -167,7 +167,6 @@ describe('the first time, with its letters', () => {
     expect(how()).toEqual({ wait: false, arrive: false, plain: false })
 
     const file = letters(false)
-    behind.decoded = Promise.resolve()
     const { HomeLine } = await fresh()
     await again(HomeLine)
     expect(how().wait).toBe(true)
@@ -267,6 +266,6 @@ describe('where the line stands', () => {
     expect(plain).toContain(
       `.f-home-line__text[data-wait], ${from('wait')} { opacity: 0; transition: none; }`,
     )
-    expect(plain).toContain(`${from('arrive')} { animation: f-home-picture-in 640ms`)
+    expect(plain).toContain(`${from('arrive')} { animation: f-home-picture-in 760ms`)
   })
 })

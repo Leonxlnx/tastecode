@@ -181,7 +181,7 @@
 .nd-body:has(> .f-home-line > .f-home-line__text[data-arrive])
   > .yl-backdrop-layer
   :is(.yl-backdrop__pic, .yl-backdrop__gl) {
-  animation: f-home-picture-in 640ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation: f-home-picture-in 760ms var(--ease-in-out) backwards;
 }
 
 @keyframes f-home-picture-in {

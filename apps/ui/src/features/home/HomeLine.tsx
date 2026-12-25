@@ -29,6 +29,9 @@ async function lettersCame(): Promise<boolean> {
   }
 }
 
+// The page has asked for the file (vite.config.ts); a face counts as there only once somebody wants it.
+void lettersCame()
+
 /**
  * The line above the chat box on New chat, a word after the other as it arrives. Its place (it and
  * the box stand together in the middle of the page), its size, and when it steps aside (the
@@ -37,7 +40,7 @@ async function lettersCame(): Promise<boolean> {
  * The first time in a window it waits until its letters are there and the picture behind it is
  * decoded, and the two arrive in one movement. Letters that are not there by the limit are not
  * waited for: the line is then set in the interface's font and stays in it until the page is
- * opened again, so nothing changes under the eye.
+ * opened again, so nothing changes under the eye. Without animations it waits for its letters only.
  */
 export function HomeLine() {
   const picture = useHomePicture()
@@ -64,7 +67,7 @@ export function HomeLine() {
     const letters = lettersCame().then((came) => {
       own = came
     })
-    void Promise.all([letters, decoded(picture)]).then(start)
+    void (reducedMotion() ? letters : Promise.all([letters, decoded(picture)])).then(start)
     return () => {
       here = false
       clearTimeout(limit)

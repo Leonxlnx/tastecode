@@ -571,10 +571,10 @@
 .yl-bg__page > i::after {
   content: '';
   position: absolute;
-  right: 0.6cqw;
-  bottom: 1.3cqw;
-  width: 2.4cqw;
-  height: 2.4cqw;
+  right: 1cqw;
+  bottom: 1cqw;
+  width: 2.6cqw;
+  height: 2.6cqw;
   border-radius: 0.7cqw;
   corner-shape: squircle;
   background: rgb(var(--yl-fg) / 14%);
@@ -709,7 +709,7 @@
    no longer fit under its picture. */
 .yl-bg__looks {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(max(88px, (100% - 48px) / 4), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(max(64px, (100% - 48px) / 4), 1fr));
   gap: 16px;
   padding: 18px 14px 14px;
 }
