@@ -124,7 +124,7 @@ export function RunsPane({ active }: PaneProps) {
             title="No parallel runs here"
             detail={
               error ??
-              'Type /parallel 3 and a prompt in the chat box: three runs at once, each in its own checkout. Keep the one you like.'
+              'Type /parallel 3 and a prompt in the chat box: three runs at once, each in its own copy of the project. Keep the one you like.'
             }
           />
         ) : (
@@ -321,11 +321,7 @@ function RunRow({
             </button>
           )}
           {keepable && !asking && (
-            <button
-              className="yl-textbtn"
-              aria-label={`Keep ${name}`}
-              onClick={() => onAsk(true)}
-            >
+            <button className="yl-textbtn" aria-label={`Keep ${name}`} onClick={() => onAsk(true)}>
               Keep
             </button>
           )}

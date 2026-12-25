@@ -875,6 +875,18 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const level = (dir: string, depth: number) => {
     const listing = tree[dir]
     if (!listing) return null
+    if (listing.error && dir === root)
+      return (
+        <Empty
+          title="Can't read this folder"
+          detail="It may have moved, or you may not have access to it."
+          action={{
+            label: 'Try again',
+            icon: <RefreshIcon />,
+            onClick: () => setSpins((n) => n + 1),
+          }}
+        />
+      )
     if (listing.error) return <p className="yl-tree__note">Can't read this folder.</p>
     const field = newField(dir, depth)
     if (!listing.entries.length) {
@@ -1589,7 +1601,9 @@ function Viewer({
                   </span>
                 </span>
               ))}
-          <span className="yl-view__name">{relative.slice(at + 1)}</span>
+          <span className="yl-view__name" title={relative}>
+            {relative.slice(at + 1)}
+          </span>
         </span>
         <span
           className="yl-view__dot"
@@ -1644,7 +1658,11 @@ function Viewer({
             ) : (
               view &&
               view.kind !== 'missing' && (
-                <span className="yl-view__size" data-hidden={dirty || undefined}>
+                <span
+                  className="yl-view__size"
+                  data-text={text || undefined}
+                  data-hidden={dirty || undefined}
+                >
                   {size && `${size.w} × ${size.h} · `}
                   {text ? `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ` : ''}
                   {bytes(view.size)}

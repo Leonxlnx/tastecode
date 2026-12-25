@@ -285,6 +285,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
               takesFocus={(chosen && !focusCanceled) || goneTo?.id === session.id}
               tookOver={session.tookOver}
               onExit={(code, mute, typing) => ended(session.id, code, mute, typing)}
+              onAgain={() => again(session.id)}
             />
           </div>
         ))}

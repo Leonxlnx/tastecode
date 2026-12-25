@@ -12,6 +12,8 @@ type OnDisk = Pick<FileView, 'kind' | 'text' | 'encoding' | 'mtime' | 'why' | 't
 const disk = new Map<string, OnDisk>()
 type Written = [path: string, text: string, mtime?: number, encoding?: FileView['encoding']]
 const written: Written[] = []
+/** Folders that can't be read. */
+const shut = new Set<string>()
 const answers: { write?: ((...asked: Written) => Promise<Done>) | undefined } = {}
 let clock = 1000
 
@@ -35,6 +37,7 @@ const desktop = vi.hoisted(() => ({
 vi.mock('../host', () => ({
   host: desktop,
   listFolder: async (dir: string) => ({
+    ...(shut.has(dir) ? { error: 'EACCES' } : {}),
     entries: [...disk.keys()]
       .filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/'))
       .map((path) => ({ name: path.slice(dir.length + 1), dir: false, ignored: false })),
@@ -216,11 +219,23 @@ describe('a file without text', () => {
   })
 })
 
+it('says that the folder can’t be read, and tries again', async () => {
+  put(`${A}/old.ini`, 'x')
+  shut.add(A)
+  await draw()
+  expect(place.querySelector('.yl-empty__title')?.textContent).toBe("Can't read this folder")
+  shut.delete(A)
+  await press(button('Try again'))
+  expect(row(`${A}/old.ini`)).not.toBeNull()
+})
+
 it('says where a deleted file is', async () => {
   put(`${A}/old.ini`, 'x')
   await draw()
   await act(async () =>
-    row(`${A}/old.ini`)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })),
+    row(`${A}/old.ini`)!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }),
+    ),
   )
   await settle()
   expect(row(`${A}/old.ini`)).toBeNull()

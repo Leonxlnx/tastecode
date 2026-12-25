@@ -28,6 +28,7 @@ import {
 } from '../features/browser/PageNotes'
 import { critiqueParts, pageWidth } from '../features/browser/critique'
 import { handToBox } from '../features/answers/drafts'
+import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { openOutside, takeAsk, usePanelAsk } from '../features/links/open'
 import { webLinkKind } from '../features/links/refs'
 import { useChatTakesImages, useCurrentChat } from '../chat/store'
@@ -35,10 +36,13 @@ import { host, listPorts } from '../host'
 import {
   ArrowIcon,
   BrowserIcon,
+  ExternalIcon,
+  MoreIcon,
   NewTabIcon,
   PencilIcon,
   RefreshIcon,
   ReviewIcon,
+  SearchIcon,
   StopIcon,
 } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
@@ -55,6 +59,9 @@ import {
 } from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
+const MAC = window.yolren
+  ? window.yolren.platform === 'darwin'
+  : navigator.userAgent.includes('Mac')
 const PORTS_MS = 3000
 const DONE_MS = 420
 
@@ -260,6 +267,7 @@ const notesCount = (count: number) => (count === 1 ? '1 note' : `${count} notes`
 const SAID_MS = 3_000
 /** What Critique says for a chat whose agent can't see a picture. */
 const CRITIQUE_NO_PICTURES = 'Critique needs an agent that takes pictures'
+const NO_PICTURES = 'Needs an agent that takes pictures'
 
 const MOST_ICON = 4096
 
@@ -954,6 +962,43 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     }
   }
 
+  // What is wanted now and then stands in a menu: the bar keeps its room for the address.
+  const moreButton = useRef<HTMLButtonElement>(null)
+  const [more, setMore] = useState<{ fromKeys: boolean } | null>(null)
+  const extras: (Choice & { act: () => void })[] = [
+    ...(notable
+      ? [
+          {
+            id: 'critique',
+            label: 'Critique',
+            icon: <ReviewIcon />,
+            ...(images ? {} : { detail: NO_PICTURES }),
+            act: () => void critique(),
+          },
+          {
+            id: 'find',
+            label: 'Find on the page',
+            icon: <SearchIcon />,
+            end: MAC ? '⌘F' : 'Ctrl F',
+            act: openFind,
+          },
+        ]
+      : []),
+    ...(movable && !tab && canAskTab()
+      ? [{ id: 'tab', label: 'Open in a tab', icon: <NewTabIcon />, act: moveToTab }]
+      : []),
+    ...(movable
+      ? [
+          {
+            id: 'outside',
+            label: 'Open in your browser',
+            icon: <ExternalIcon />,
+            act: () => openOutside(url),
+          },
+        ]
+      : []),
+  ]
+
   const reload = () => {
     if (waiting && start) go(start.url, start.session)
     else if (trouble && real) restart()
@@ -1047,30 +1092,44 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             </Tool>
           </span>
         )}
-        {real && (
-          <span className="yl-browser__close" data-shown={notable || undefined} inert={!notable}>
-            <Tool
-              label={images ? 'Critique' : CRITIQUE_NO_PICTURES}
-              disabled={critiquing}
-              onClick={() => void critique()}
-            >
-              <ReviewIcon />
-            </Tool>
-          </span>
-        )}
-        {!tab && canAskTab() && (
-          <span className="yl-browser__close" data-shown={movable || undefined} inert={!movable}>
-            <Tool label="Open in a tab" onClick={moveToTab}>
-              <NewTabIcon />
-            </Tool>
-          </span>
-        )}
+        <span
+          className="yl-browser__close"
+          data-shown={extras.length > 0 || undefined}
+          inert={extras.length === 0}
+        >
+          <Tool
+            ref={moreButton}
+            label="More"
+            menu={more !== null}
+            onClick={(e) => setMore(more ? null : { fromKeys: e.detail === 0 })}
+          >
+            <MoreIcon />
+          </Tool>
+        </span>
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
           <Tool label="Close page" onClick={closePage}>
             <CloseIcon />
           </Tool>
         </span>
       </header>
+      <ChoiceMenu
+        open={more !== null && extras.length > 0}
+        fromKeys={more?.fromKeys ?? false}
+        anchor={moreButton}
+        label="More for this page"
+        width={236}
+        twoLine
+        choices={extras}
+        value=""
+        onPick={(id) => {
+          setMore(null)
+          extras.find((one) => one.id === id)?.act()
+        }}
+        onClose={(returnFocus) => {
+          setMore(null)
+          if (returnFocus) moreButton.current?.focus({ preventScroll: true })
+        }}
+      />
       <AgentBar use={agent.use} onStop={agent.stop} />
       <PageBar
         says={
@@ -1197,12 +1256,18 @@ function StartPage({
       <div className="yl-start__intro">
         <p className="yl-empty__title">Open a page</p>
         <p className="yl-empty__detail">
-          {waiting ? WAITING_DETAIL : 'Type an address above, or open a server on this machine.'}
+          {waiting
+            ? WAITING_DETAIL
+            : ports?.length
+              ? 'Type an address above, or pick what runs on this computer.'
+              : 'Type an address above.'}
         </p>
       </div>
       <h3 className="yl-start__heading">Running here</h3>
       {ports === null ? null : ports.length === 0 ? (
-        <p className="yl-start__none">No dev servers running.</p>
+        <p className="yl-start__none">
+          Nothing right now. A page you or the agent start on this computer shows up here.
+        </p>
       ) : (
         <div className="yl-start__list">
           {ports.map(({ port, command }) => (

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { HostMessage } from '@yolren/contracts'
+import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -11,11 +11,13 @@ const at = vi.hoisted(() => ({
   options: {} as { windowsPty?: { buildNumber?: number } },
   listeners: new Set<(message: HostMessage) => void>(),
   focused: 0,
+  typed: undefined as ((data: string) => void) | undefined,
+  sent: [] as ClientMessage[],
 }))
 vi.mock('./host', () => ({
   host: {
     available: true,
-    send: () => {},
+    send: (message: ClientMessage) => void at.sent.push(message),
     on: (listener: (message: HostMessage) => void) => {
       at.listeners.add(listener)
       return () => at.listeners.delete(listener)
@@ -40,7 +42,8 @@ vi.mock('@xterm/xterm', () => ({
     }
     write() {}
     dispose() {}
-    onData() {
+    onData(typed: (data: string) => void) {
+      at.typed = typed
       return { dispose() {} }
     }
     onResize() {
@@ -132,6 +135,26 @@ it('says of a shell that ended whether it ever came up', async () => {
   hear({ type: 'pty.exit', id: 'three', code: 1 })
   later.mockRestore()
   expect(ended).toHaveBeenLastCalledWith(1, false, false)
+})
+
+it('starts again on Enter once it ended, and sends nothing more to what is gone', async () => {
+  const again = vi.fn()
+  await act(async () => {
+    createRoot(document.body.appendChild(document.createElement('div'))).render(
+      <Terminal id="gone" active onAgain={again} />,
+    )
+  })
+  const inputs = () => at.sent.filter((one) => one.type === 'pty.input')
+  at.sent = []
+  at.typed!('\r')
+  expect(inputs()).toHaveLength(1)
+  expect(again).not.toHaveBeenCalled()
+  for (const listener of at.listeners) listener({ type: 'pty.exit', id: 'gone', code: 1 })
+  at.typed!('a')
+  expect(again).not.toHaveBeenCalled()
+  at.typed!('\r')
+  expect(again).toHaveBeenCalledTimes(1)
+  expect(inputs()).toHaveLength(1)
 })
 
 it('says whether it had the typing as it ended, and takes it in the place of one that had', async () => {

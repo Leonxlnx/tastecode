@@ -1069,7 +1069,7 @@
 .yl-empty__detail {
   max-width: 270px;
   margin: 3px 0 0;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 400 13px / 18px var(--font-ui);
   text-wrap: pretty;
 }
@@ -1236,37 +1236,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.yl-chg__binary {
-  color: var(--nd-text-3);
-  font-family: var(--font-ui);
-  font-weight: 400;
-}
-
 .yl-chg__letter {
   width: 12px;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 600 10.5px / 1 var(--font-mono);
   text-align: center;
-}
-
-.yl-bar {
-  display: flex;
-  gap: 1.5px;
-}
-
-.yl-bar i {
-  width: 5px;
-  height: 5px;
-  border-radius: 1.4px;
-  background: var(--th-fill, light-dark(#e2e3e7, rgb(255 255 255 / 10%)));
-}
-
-.yl-bar i[data-kind='add'] {
-  background: var(--yl-add);
-}
-
-.yl-bar i[data-kind='del'] {
-  background: var(--yl-del);
 }
 
 .yl-diff {
@@ -1363,6 +1337,12 @@
 .yl-diff__line[data-kind='hunk'] .yl-diff__text,
 .yl-diff__line[data-kind='note'] .yl-diff__text {
   color: var(--nd-text-3);
+}
+
+.yl-diff__line[data-kind='hunk'] .yl-diff__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .yl-diff__quiet {
@@ -1571,14 +1551,17 @@
   padding: 0 14px 0 8px;
 }
 
-/* Folders keep their names whole; where the header is narrow the outer folders slide out on
-   the left (end-aligned, clipped) and the file's own name stays, shortened last. */
+/* Folders and the file's own name are never cut in the middle: what doesn't fit wraps onto lines
+   above the last one, which is the only one seen, so the outer folders go first and the name
+   stays, shortened only where it alone is too long. */
 .yl-view__crumbs {
   display: flex;
   flex: 0 1 auto;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-content: flex-end;
   align-items: center;
   min-width: 0;
+  height: 22px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -1594,7 +1577,7 @@
   flex: none;
   max-width: 120px;
   height: 22px;
-  padding: 0 4px;
+  padding: 0 3px;
   border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -1616,7 +1599,7 @@
 
 .yl-view__sep {
   flex: none;
-  padding: 0 5px 0 1px;
+  padding: 0 1px;
   color: var(--nd-text-3);
   opacity: 0.6;
   font: 400 13px / 16px var(--font-ui);
@@ -1628,11 +1611,12 @@
 }
 
 .yl-view__name {
-  flex: 0 1 auto;
-  min-width: 48px;
+  flex: none;
+  max-width: 100%;
+  padding: 0 3px;
   overflow: hidden;
   color: var(--nd-text);
-  font: 500 13px / 16px var(--font-ui);
+  font: 500 13px / 22px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1652,6 +1636,17 @@
   color: var(--nd-text-3);
   font: 400 12px / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
+}
+
+/* A narrow header is the name's: a text's length also stands in its line numbers. */
+.yl-view__head {
+  container: yl-view-head / inline-size;
+}
+
+@container yl-view-head (max-width: 460px) {
+  .yl-view__size[data-text] {
+    display: none;
+  }
 }
 
 .yl-view__body {
@@ -2822,6 +2817,20 @@
   flex: none;
   gap: 2px;
   margin-right: 6px;
+}
+
+/* What a run did follows its state, as one sentence would. */
+.yl-prun .yl-task__meta {
+  gap: 0;
+}
+
+.yl-prun .yl-task__when {
+  margin-left: 0;
+}
+
+.yl-prun .yl-task__when::before {
+  content: '·';
+  margin: 0 5px;
 }
 
 .yl-prun .yl-task__main:disabled {
