@@ -956,6 +956,34 @@ describe('a changed effort while a background command runs', () => {
   })
 })
 
+describe('a changed effort while a sub-agent works in the background', () => {
+  it('ends its row with the process it works in', async () => {
+    const { adapter, fake, events, thread } = await startGrok('ask', {
+      argsFor: ({ effort }) => (effort ? ['--effort', effort] : []),
+    })
+    await adapter.sendTurn(thread.id, 'Send a helper')
+    fake.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_1',
+      title: 'spawn_subagent',
+      rawInput: { description: 'helper', subagent_type: 'general-purpose', background: true },
+      _meta: { 'x.ai/tool': { name: 'spawn_subagent' } },
+    })
+    fake.endPrompt()
+    await tick()
+    const states = () =>
+      events.flatMap((event) =>
+        (event.type === 'item.started' || event.type === 'item.completed') && event.item.subagent
+          ? [event.item.subagent.state]
+          : [],
+      )
+    expect(states().at(-1)).toBe('running')
+
+    await adapter.prepareTurn(thread.id, { effort: 'high' })
+    expect(states().at(-1)).toBe('interrupted')
+  })
+})
+
 describe('S112: provider_session_missing classification on session/load', () => {
   it('tags ACP -32002 and Grok FS_NOT_FOUND / Path not found. only when workspace exists', async () => {
     const existing = tempWorkspace()

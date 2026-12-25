@@ -972,7 +972,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#cancelPendingRequests()
     this.#rpc = undefined
     this.#sessionId = undefined
-    this.#endBackgroundWork()
+    this.#endBackgroundWork(true)
     try {
       await previous?.dispose()
       this.#settings = next
@@ -1466,7 +1466,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   /** Process ended or relaunched: clear running background work and report lost descriptions. */
-  #endBackgroundWork(): void {
+  #endBackgroundWork(relaunched = false): void {
     const seen = new Map(this.#backgroundTaskMap)
     for (const row of this.#allBackgroundAgents()) {
       if (!seen.has(row.id)) seen.set(row.id, row)
@@ -1480,6 +1480,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#queuedWakePromptId = undefined
     this.#emitBackgroundState()
     if (lost.length > 0) this.emit('backgroundTasksLost', lost)
+    // Where the session itself ends, its owner ends their rows.
+    if (relaunched) this.#subagents.endAll()
     this.#subagents.dispose()
   }
 

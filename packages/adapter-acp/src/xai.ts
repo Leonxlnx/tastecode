@@ -471,6 +471,12 @@ export class AcpSubagentTracker {
     )
   }
 
+  /** The process they work in goes while the chat goes on: each row says that it ended. */
+  endAll(): void {
+    for (const run of this.#byToolCallId.values())
+      if (run.subagent.state === 'running') this.#finishRun(run, { state: 'interrupted' }, true)
+  }
+
   /** Cancels pending progress timers and clears state when the session ends or is disposed. */
   dispose(): void {
     for (const run of this.#byToolCallId.values()) this.#cancelTimer(run)
