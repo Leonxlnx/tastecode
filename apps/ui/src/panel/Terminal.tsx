@@ -40,9 +40,10 @@ const SPARE_SHELLS = 2
 
 /** A key that is for the shell: not one held with others, nor Ctrl+Tab or Ctrl+1 to 9, with which
     one goes on to another tab (leftToApp in ../Terminal). */
-const forShell = ({ key, code, ctrlKey }: KeyboardEvent) =>
+const forShell = ({ key, code, ctrlKey, altKey }: KeyboardEvent) =>
   !['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'].includes(key) &&
-  !(ctrlKey && /^(?:Tab|Digit[1-9])$/.test(code))
+  // AltGr comes as Ctrl and Alt: with a digit it is a sign like { on some keyboards.
+  !(ctrlKey && !altKey && /^(?:Tab|Digit[1-9])$/.test(code))
 
 /** From how many scripts on the menu has a search. */
 const SEARCH_AFTER = 9
