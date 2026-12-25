@@ -1657,9 +1657,9 @@ export function Turn({
   // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
   const armedHere = useArmedTurn(chat, item.id)
   const limit = !!item.limit || atLimit || armedHere
+  // A cut turn and one stopped at a limit get a card that says it all (and has Continue): the
+  // line under it would say the same again, and only holds Copy and Fork there.
   const card = last && !busy && (!!item.cut || limit)
-  // The cut card says it all (and has Continue): the line under it would say the same again.
-  const cutCard = card && !!item.cut
   // Commit and Create PR only where the chat's folder is a Git repository (read once for the
   // last turn's card; a folder without one has nothing to commit to).
   const folder = useContext(ChatFolder)
@@ -1751,15 +1751,14 @@ export function Turn({
           onSay={onSay}
         />
       )}
-      {(!cutCard || said || onFork || more) && (
+      {(!card || said || onFork || more) && (
         <p
           className="yl-turn"
-          data-state={item.state}
-          data-folded={folded || undefined}
-          hidden={card || undefined}
+          data-state={card ? undefined : item.state}
+          data-folded={folded || card || undefined}
           {...on}
         >
-          {cutCard ? null : item.cut ? (
+          {card ? null : item.cut ? (
             item.ms >= 1000 ? (
               `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
             ) : (
