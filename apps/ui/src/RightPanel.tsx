@@ -454,7 +454,8 @@ export function RightPanel({
 
   const panes = useLinger(kept, String, GONE_MS)
   const strip = useLinger(tabs.length > 0 ? ['strip'] : NONE, String, GONE_MS)[0]
-  const launcher = useLinger(tabs.length === 0 ? ['launcher'] : NONE, String, GONE_MS)[0]
+  // Only what was seen leaves: a chat whose panel was shut has none to show here.
+  const launcher = useLinger(shown && tabs.length === 0 ? ['launcher'] : NONE, String, GONE_MS)[0]
 
   const chosen = useChosen(owner, open ? pane : null, chat)
 

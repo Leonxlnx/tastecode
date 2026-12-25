@@ -186,7 +186,7 @@
 
 /* The strip and the tool list take each other's place as the first tool opens and the last closes. */
 .yl-ptabs,
-.yl-launch {
+.yl-launch__list {
   animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
@@ -2712,7 +2712,7 @@
 }
 
 /* Over the box, for a side chat that didn't start: in line with the words in the box. */
-.yl-side__main > .yl-side__failed {
+.yl-side__main > .yl-room .yl-side__failed {
   flex: none;
   margin: 0 12px 10px 26px;
   color: var(--nd-text-2);

@@ -287,7 +287,9 @@ export function SideChatPane({
   const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = thread.current
-    const inner = box?.querySelector(':scope > :not(.yl-edge)')
+    // Its rows, not the greeting that is still on its way out beside them.
+    const inner =
+      box?.querySelector(':scope > .yl-side__rows') ?? box?.querySelector(':scope > :not(.yl-edge)')
     if (!box || !(inner instanceof HTMLElement)) return
     const following = followEnd(box, inner)
     follower.current = following

@@ -111,6 +111,32 @@ describe('a question that could not be sent', () => {
     expect(why()).toBe('')
   })
 
+  it('follows its rows from the first question on, not the greeting that is leaving', async () => {
+    const watched = new Set<Element>()
+    class Watch {
+      private own = new Set<Element>()
+      observe(el: Element) {
+        this.own.add(el)
+        watched.add(el)
+      }
+      unobserve() {}
+      disconnect() {
+        for (const el of this.own) watched.delete(el)
+      }
+    }
+    vi.stubGlobal('ResizeObserver', Watch)
+    try {
+      await ask('what does this do?')
+      const items = [{ id: 'q', kind: 'user', text: 'what does this do?' }]
+      const info = { setup: {}, tasks: [] }
+      await tell({ type: 'chat.history', chat: asked(), items, info })
+      expect(host.querySelector('.yl-side__rows')).not.toBeNull()
+      expect(watched).toContain(host.querySelector('.yl-side__rows'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('goes after what was typed since, and out again when it was taken after all', async () => {
     await ask('first')
     const chat = asked()

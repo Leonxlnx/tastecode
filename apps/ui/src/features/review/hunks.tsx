@@ -398,7 +398,7 @@ export function HunkNotes({
   onDismiss: (note: HunkNote) => void
 }) {
   return (
-    <Gliding of={notes.map((note) => note.id).join(' ')}>
+    <Gliding className="f-hunk-notes-room" of={notes.map((note) => note.id).join(' ')}>
       {notes.length > 0 && (
         <div className="f-hunk-notes" role="status">
           {notes.map((note) => (

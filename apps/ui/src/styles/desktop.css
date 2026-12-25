@@ -1004,6 +1004,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
+/* And none of them is squeezed into it. */
+.yl-gliding > * {
+  flex-shrink: 0;
+}
+
 .yl-gliding[data-resizing] {
   overflow: hidden;
 }
@@ -7488,6 +7493,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-self: stretch;
 }
 
+.yl-ghsign__go {
+  align-self: flex-start;
+}
+
 .yl-ghsign__go .nd-icon,
 .yl-ghsign__go .yl-run {
   flex: none;
@@ -8846,6 +8855,11 @@ button.yl-usage__use {
    row picked. */
 .yl-waiting__card {
   padding: 6px 0 10px;
+}
+
+/* The card's own margins count in the height it glides to (Gliding.tsx). */
+.yl-waiting__card > .yl-gliding {
+  display: flow-root;
 }
 
 /* It has the focus only while no row is there to take it, for the page's keys. */

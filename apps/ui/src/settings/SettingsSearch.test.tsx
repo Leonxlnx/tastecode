@@ -129,6 +129,14 @@ describe('Settings search field', () => {
     expect(shown()).toBe('Appearance')
   })
 
+  it('keeps the mark on what was chosen while the list fades', () => {
+    type('chat')
+    press('ArrowDown')
+    press('Enter')
+    const rows = [...page.querySelectorAll('.yl-set__found [role="option"]')]
+    expect(rows.map((one) => one.getAttribute('aria-selected')).indexOf('true')).toBe(1)
+  })
+
   it('moves with the arrow keys', () => {
     type('sign in')
     expect(found().length).toBeGreaterThan(1)

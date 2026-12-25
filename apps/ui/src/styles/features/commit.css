@@ -280,7 +280,8 @@
   animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
-.f-commit-head + .f-commit-done {
+.f-commit-head + .f-commit-done,
+.f-commit-head + .yl-room .f-commit-done {
   margin-top: 0;
 }
 

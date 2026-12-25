@@ -292,7 +292,6 @@ export function SettingsSearch({
 
   const go = (hit: Hit) => {
     setQuery('')
-    setAt(0)
     setOpen(false)
     onGo(hit.section)
     if (hit.label !== hit.where) bringUp(hit)

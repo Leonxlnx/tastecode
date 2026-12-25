@@ -368,14 +368,18 @@ export function NewDesign() {
     if (reducedMotion() || document.hidden) return
     // It goes over the chat from there, or gives it back, as with Hide chat (setWide).
     const inset = cssPx('--nd-card-inset', 8)
-    const room = window.innerWidth - (railOpen ? railWidth() : 0)
-    const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
-    const to = cramped ? (railOpen ? 0 : inset) : room - fit - inset
-    const frame = (w: number) => root.style.setProperty('--yl-main-now', `${snap(w)}px`)
+    // Where it ends goes along with the window's edge, which may still be on the move.
+    const end = () => {
+      if (cramped) return railOpen ? 0 : inset
+      const room = window.innerWidth - (railOpen ? railWidth() : 0)
+      return room - Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460)) - inset
+    }
     const from = Math.max(0, left - railBox.right)
-    frame(from)
+    const frame = (k: number) =>
+      root.style.setProperty('--yl-main-now', `${snap(from + (end() - from) * k)}px`)
+    frame(0)
     if (!cramped) setWideShown(true)
-    panelSliding.current = tween(from, to, WIDE_MS, easePanelIn, frame, () => {
+    panelSliding.current = tween(0, 1, WIDE_MS, easePanelIn, frame, () => {
       panelSliding.current = null
       root.style.removeProperty('--yl-main-now')
       if (!cramped) flushSync(() => setWideShown(false))
@@ -707,6 +711,10 @@ export function NewDesign() {
     const column = panelColumn.current
     if (!root || !column) return
     panelSliding.current?.()
+    // On its way over the chat, or back: it goes on from where it is.
+    const midway = root.style.getPropertyValue('--yl-main-now')
+      ? column.getBoundingClientRect().width
+      : null
     root.style.removeProperty('--yl-main-now')
     if (open) setPanelShown(true)
     const slide = column.firstElementChild as HTMLElement | null
@@ -718,7 +726,7 @@ export function NewDesign() {
       slide.style.width = `${rest - (railOpen ? 0 : cssPx('--nd-card-inset', 8))}px`
     }
     const full = slide?.getBoundingClientRect().width ?? 0
-    const from = column.getBoundingClientRect().width
+    const from = midway ?? column.getBoundingClientRect().width
     const to = open ? full : 0
     const frame = (w: number) => root.style.setProperty('--yl-panel-now', `${snap(w)}px`)
     if (!open && wideShown && slide) {
