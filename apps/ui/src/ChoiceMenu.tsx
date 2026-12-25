@@ -206,10 +206,9 @@ export function ChoiceMenu({
   ]
   const firstFor = (text: string) => {
     if (!text.trim()) return null
-    const name = create ? create.name(text) : ''
-    if (create && name && !choices.some((choice) => choice.label === name)) return 'create'
+    // One there is comes before a new one: Enter after a few letters of it must not make another.
     const best = narrow(choices, text)[0]
-    return best ? `choice:${best.id}` : null
+    return best ? `choice:${best.id}` : create?.name(text) ? 'create' : null
   }
 
   useEffect(() => {

@@ -109,6 +109,15 @@ describe('the project menu', () => {
     expect(menu().map((one) => one.id)).toEqual([SITE])
   })
 
+  it('calls a folder opened here what the sidebar calls it', async () => {
+    const { store, seen, tell } = await workspace([SITE])
+    expect(store.projectOf(seen.now!).name).toBe(SITE)
+    tell([place(SITE, 'Garden')])
+    expect(store.projectOf(seen.now!)).toMatchObject({ id: SITE, name: 'Garden', main: 'main' })
+    tell([place(SITE, 'Orchard')])
+    expect(store.projectOf(seen.now!).name).toBe('Orchard')
+  })
+
   it("reads a server project's branches when it's chosen, and keeps it off this machine", async () => {
     const { store, seen, menu, tell } = await workspace()
     tell([place(APP, 'The app')])

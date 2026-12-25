@@ -15,6 +15,7 @@ vi.mock('../host', () => ({
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { Question } = await import('./items')
+const { MEASURED } = await import('./follow')
 type QuestionKeys = import('./items').QuestionKeys
 
 let root: Root | null = null
@@ -97,6 +98,31 @@ describe('a question answered from the keyboard', () => {
 })
 
 describe('an answered question', () => {
+  it('says it was measured as its card walks to the answer, so the chat stays at its end', async () => {
+    const question = { question: 'Which colour?', options: [{ label: 'Green' }] }
+    const item = { id: 'q1', kind: 'question', questions: [question] }
+    const asked = { ...item, state: 'open' } as unknown as Extract<ChatItem, { kind: 'question' }>
+    const answered = { ...asked, state: 'answered', answers: { 'Which colour?': 'Green' } }
+    const seen: string[] = []
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => ({ height: 240 }) as DOMRect)
+    const animate = vi.fn(() => {
+      seen.push('walk')
+      return { playState: 'running' } as Animation
+    })
+    HTMLElement.prototype.animate = animate as unknown as typeof HTMLElement.prototype.animate
+    const box = document.createElement('div')
+    box.addEventListener(MEASURED, () => seen.push('measured'))
+    document.body.append(box)
+    root = createRoot(box)
+    await act(() => root!.render(<Question chat="c1" item={asked} />))
+    expect(seen).toEqual([])
+    await act(() => root!.render(<Question chat="c1" item={answered as typeof asked} />))
+    expect(seen).toEqual(['walk', 'measured'])
+    height.mockRestore()
+  })
+
   it('shows the question on its line and the answer as its own chip', async () => {
     const item = {
       id: 'q1',

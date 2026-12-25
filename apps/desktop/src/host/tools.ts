@@ -138,6 +138,10 @@ function shellDirs(): Promise<string[]> {
   }))
 }
 
+/** Every folder a program is looked up in by its name, those of a new terminal's PATH included. */
+export const toolFolders = async (): Promise<string[]> =>
+  unique([...quickDirs(), ...programFolders((await shellDirs()).join(delimiter))])
+
 /** A file that can be run, by name, in the first of `dirs` that has it. */
 function findIn(name: string, dirs: string[]): { file: string; shim: boolean } | null {
   // A .cmd is npm's shim for a script: it only runs through the shell.

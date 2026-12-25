@@ -15,7 +15,7 @@ import {
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
 import { COMMAND_HOLDS_MS } from '../shell/background'
-import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
+import { AWAY_MS, createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -932,6 +932,60 @@ describe('chat.open', () => {
     service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
     await wait()
     expect(asked('thread.history')).toHaveLength(3)
+  })
+
+  it('tells streamed text once a second while nothing shows the chat, and all of it at once when something does', async () => {
+    const { service, transport, of } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+    })
+    let seq = 1
+    const stream = async (pieces: number) => {
+      for (let n = 0; n < pieces; n += 1) {
+        seq += 1
+        transport.emit('thread.event', {
+          threadId: 'th-1',
+          seq,
+          event: { type: 'item.delta', turnId: 't1', itemId: 'm1', textDelta: ` ${seq}` },
+        })
+        await wait(FLUSH_MS)
+      }
+    }
+    const said = () =>
+      of('chat.events')
+        .flatMap((message) => message.events)
+        .flatMap((event) => ('add' in event ? [event.text] : []))
+        .join('')
+    const all = () => Array.from({ length: seq - 1 }, (_, n) => ` ${n + 2}`).join('')
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    await stream(10)
+    expect(said()).toBe(all())
+    const shown = of('chat.events').length
+    expect(shown).toBeGreaterThanOrEqual(10)
+
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    await stream(Math.floor(AWAY_MS / FLUSH_MS))
+    expect(of('chat.events').length - shown).toBeLessThanOrEqual(2)
+    // Looked at again: nothing of it is waited for.
+    await stream(3)
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    expect(said()).toBe(all())
+    // What is no streamed text is told at once, shown or not.
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    await stream(1)
+    const before = of('chat.events').length
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: ++seq,
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.events').length).toBe(before + 1)
   })
 
   it('leaves a chat unread that is read again while nothing shows it', async () => {

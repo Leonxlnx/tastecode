@@ -1567,7 +1567,11 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
   it('leaves nothing behind when it changed nothing', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)
+    // The project's own settings are there too, and are no work that keeps the folder.
+    writeFileSync(path.join(h.directory, '.git', 'info', 'exclude'), '.env\n')
+    writeFileSync(path.join(h.directory, '.env'), 'KEY=1\n')
     const { options, child, folder } = await isolatedChild(h)
+    expect(readFileSync(path.join(folder, '.env'), 'utf8')).toBe('KEY=1\n')
     child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
     const waited = (await callTool(options, 'wait_for_agents', {})) as {
       agents: Array<Record<string, unknown>>
