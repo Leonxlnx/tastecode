@@ -84,6 +84,10 @@ const chatSummary = (id: string, cwd: string, waiting?: ChatWaiting[]): ChatSumm
     ...(waiting ? { waiting } : {}),
   }) as ChatSummary
 
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {} })
+
 let root: Root
 let page: HTMLElement
 const onOpen = vi.fn()

@@ -1,3 +1,5 @@
+import { Fold } from './Fold'
+import { Acts } from './settings/Acts'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, AgentAccount, AgentLimit, GitHubStatus } from '@yolren/contracts'
@@ -114,6 +116,8 @@ const MAC = navigator.userAgent.includes('Mac')
 /** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
 
 const SignInScreen = lazy(() => import('./settings/SignInScreen'))
+/** The terminal's place while it loads, as high as it will be (its 12 lines). */
+const SCREEN_ROOM = <div className="f-agentset-signin" style={{ minHeight: 242 }} />
 
 /** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
     point of the line; the name gives way instead), so it is said short, as the sidebar's
@@ -271,27 +275,33 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         )}
       </div>
 
-      {resetAsk && account.resetInAgent && !account.resetTerminal && (
-        <div className="f-agentset-signin">
-          <p className="yl-set__note f-agentset-signin__step">{resetAsk}</p>
-        </div>
-      )}
-      {account.signingIn && account.signInTerminal && (
-        <Suspense fallback={null}>
-          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
-        </Suspense>
-      )}
-      {!account.signingIn && account.resetTerminal && (
-        <Suspense fallback={null}>
-          <SignInScreen
-            agent={agent.id}
-            account={account.id}
-            terminal={account.resetTerminal}
-            label={`${possessive(agent.name)} limit reset`}
-            note={RESET_IN_AGENT_WORDS.terminal(possessive(agent.name), PRODUCT_NAME)}
-          />
-        </Suspense>
-      )}
+      <Fold>
+        {resetAsk && account.resetInAgent && !account.resetTerminal && (
+          <div className="f-agentset-signin">
+            <p className="yl-set__note f-agentset-signin__step">{resetAsk}</p>
+          </div>
+        )}
+      </Fold>
+      <Fold>
+        {account.signingIn && account.signInTerminal && (
+          <Suspense fallback={SCREEN_ROOM}>
+            <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+          </Suspense>
+        )}
+      </Fold>
+      <Fold>
+        {!account.signingIn && account.resetTerminal && (
+          <Suspense fallback={SCREEN_ROOM}>
+            <SignInScreen
+              agent={agent.id}
+              account={account.id}
+              terminal={account.resetTerminal}
+              label={`${possessive(agent.name)} limit reset`}
+              note={RESET_IN_AGENT_WORDS.terminal(possessive(agent.name), PRODUCT_NAME)}
+            />
+          </Suspense>
+        )}
+      </Fold>
 
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -329,7 +339,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             {account.problem && isRawProblem(account.problem) && (
               <p className="yl-set__note">{account.problem}</p>
             )}
-            {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
+            <Fold>
+              {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
+            </Fold>
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
@@ -366,7 +378,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 )}
               </>
             ) : removing ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 {/* TasteCode's: the server keeps the account's folder and its sign-in unless
                     asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
                 <span>
@@ -383,9 +395,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 >
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask">
+              <Acts at="acts">
                 {canRename && (
                   <button className="yl-set__btn" onClick={startRename}>
                     Rename
@@ -399,7 +411,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 <button className="yl-set__btn" onClick={() => setRemoving(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>
@@ -434,7 +446,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           )
         ) : (
           <>
-            {agent.problem && <p className="yl-set__note">{agent.problem}</p>}
+            <Fold>{agent.problem && <p className="yl-set__note">{agent.problem}</p>}</Fold>
             {agent.accounts.map((account) => (
               <AccountRow key={account.id} agent={agent} account={account} now={now} />
             ))}
@@ -450,17 +462,19 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           Add account
         </button>
       )}
-      {agent.addProblem && (
-        <p
-          className="yl-set__note yl-set__note--error"
-          role="alert"
-          title={isRawProblem(agent.addProblem) ? agent.addProblem : undefined}
-        >
-          {isRawProblem(agent.addProblem)
-            ? 'The account could not be added. Try again.'
-            : agent.addProblem}
-        </p>
-      )}
+      <Fold>
+        {agent.addProblem && (
+          <p
+            className="yl-set__note yl-set__note--error"
+            role="alert"
+            title={isRawProblem(agent.addProblem) ? agent.addProblem : undefined}
+          >
+            {isRawProblem(agent.addProblem)
+              ? 'The account could not be added. Try again.'
+              : agent.addProblem}
+          </p>
+        )}
+      </Fold>
     </div>
   )
 }
@@ -978,74 +992,82 @@ function GitHub() {
                   : (status.version ?? '')}
             </span>
           </div>
-          {!status ? null : status.state === 'no-gh' ? (
-            <p className="yl-set__install">
-              Install it in a terminal, then check again:{' '}
-              <code>{MAC ? 'brew install gh' : 'winget install GitHub.cli'}</code>
-            </p>
-          ) : status.state === 'failed' ? (
-            <p className="yl-set__install">{status.error || 'gh didn’t answer.'}</p>
-          ) : status.accounts.length === 0 ? (
-            <p className="yl-set__install">Not signed in yet.</p>
-          ) : (
-            status.accounts.map((one) => (
-              <div key={one.login} className="yl-set__account">
-                <div className="yl-set__line">
-                  <div className="yl-set__row" data-still="">
-                    {one.active && status.avatar ? (
-                      <Avatar who={one.login} src={status.avatar} size={16} />
-                    ) : (
-                      <span
-                        className="yl-set__mark"
-                        data-on={one.active ? '' : undefined}
-                        aria-hidden
-                      />
+          <Fold>
+            {!status ? null : status.state === 'no-gh' ? (
+              <p className="yl-set__install">
+                Install it in a terminal, then check again:{' '}
+                <code>{MAC ? 'brew install gh' : 'winget install GitHub.cli'}</code>
+              </p>
+            ) : status.state === 'failed' ? (
+              <p className="yl-set__install">{status.error || 'gh didn’t answer.'}</p>
+            ) : status.accounts.length === 0 ? (
+              <p className="yl-set__install">Not signed in yet.</p>
+            ) : (
+              status.accounts.map((one) => (
+                <div key={one.login} className="yl-set__account">
+                  <div className="yl-set__line">
+                    <div className="yl-set__row" data-still="">
+                      {one.active && status.avatar ? (
+                        <Avatar who={one.login} src={status.avatar} size={16} />
+                      ) : (
+                        <span
+                          className="yl-set__mark"
+                          data-on={one.active ? '' : undefined}
+                          aria-hidden
+                        />
+                      )}
+                      <span className="yl-set__name">{one.login}</span>
+                      {one.active && status.name && (
+                        <span className="yl-set__plan">{status.name}</span>
+                      )}
+                      {one.active && one.ok && <span className="yl-set__tag">In use</span>}
+                      <span className="yl-set__state" data-high={!one.ok || undefined}>
+                        {switching === one.login && <RunningIcon kind="chase" />}
+                        {one.ok ? 'Signed in' : 'Sign-in expired'}
+                      </span>
+                    </div>
+                    {!one.active && one.ok && (
+                      <button
+                        className="yl-set__btn"
+                        disabled={switching !== null}
+                        onClick={() => void use(one.login)}
+                      >
+                        Use
+                      </button>
                     )}
-                    <span className="yl-set__name">{one.login}</span>
-                    {one.active && status.name && (
-                      <span className="yl-set__plan">{status.name}</span>
-                    )}
-                    {one.active && one.ok && <span className="yl-set__tag">In use</span>}
-                    <span className="yl-set__state" data-high={!one.ok || undefined}>
-                      {switching === one.login && <RunningIcon kind="chase" />}
-                      {one.ok ? 'Signed in' : 'Sign-in expired'}
-                    </span>
                   </div>
-                  {!one.active && one.ok && (
-                    <button
-                      className="yl-set__btn"
-                      disabled={switching !== null}
-                      onClick={() => void use(one.login)}
-                    >
-                      Use
-                    </button>
-                  )}
                 </div>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </Fold>
         </div>
-        {canSignIn && (
-          <GitHubSignIn
-            look="row"
-            label={
-              signedOutAll
-                ? 'Sign in again'
-                : status.accounts.length
-                  ? 'Add another account'
-                  : 'Sign in with GitHub'
-            }
-            onDone={() => void read()}
-          />
-        )}
+        <Fold>
+          {canSignIn && (
+            <GitHubSignIn
+              look="row"
+              label={
+                signedOutAll
+                  ? 'Sign in again'
+                  : status.accounts.length
+                    ? 'Add another account'
+                    : 'Sign in with GitHub'
+              }
+              onDone={() => void read()}
+            />
+          )}
+        </Fold>
       </div>
-      {error && <p className="yl-set__hint yl-set__hint--after yl-set__hint--high">{error}</p>}
-      {status && status.accounts.length > 0 && (
-        <p className="yl-set__hint yl-set__hint--after">
-          The sign-in is gh’s, shared with your terminal. To sign out, run{' '}
-          <code>gh auth logout</code> there.
-        </p>
-      )}
+      <Fold>
+        {error && <p className="yl-set__hint yl-set__hint--after yl-set__hint--high">{error}</p>}
+      </Fold>
+      <Fold>
+        {status && status.accounts.length > 0 && (
+          <p className="yl-set__hint yl-set__hint--after">
+            The sign-in is gh’s, shared with your terminal. To sign out, run{' '}
+            <code>gh auth logout</code> there.
+          </p>
+        )}
+      </Fold>
 
       <Heading title="Pull requests" />
       <div className="yl-set__sheet">
@@ -1217,6 +1239,8 @@ export function Settings({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+      // Another page is up and this one is only fading out: the key is that page's.
+      if (page.current?.closest('.yl-page[inert]')) return
       // A menu or a field of its own takes Escape first.
       if (document.querySelector(OPEN_MENU)) return
       if (
