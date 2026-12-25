@@ -153,7 +153,7 @@ const groups = (chosen: Choices) => [
 
 /** Stands for any button that shows a shortcut. */
 function Hint() {
-  return <output>{useKeys()('sidebar', 'own') ?? 'none'}</output>
+  return <i data-hint>{useKeys()('sidebar', 'own') ?? 'none'}</i>
 }
 
 describe('Settings › Keyboard shortcuts', () => {
@@ -175,7 +175,7 @@ describe('Settings › Keyboard shortcuts', () => {
       key,
       send,
       heard,
-      hint: () => ui.container.querySelector('output')!.textContent,
+      hint: () => ui.container.querySelector('[data-hint]')!.textContent,
       end: () => document.removeEventListener('keydown', heard),
     }
   }

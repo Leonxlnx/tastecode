@@ -25,6 +25,8 @@ vi.mock('../../host', () => ({
   },
   revealEntry: (path: string) => state.revealed.push(path),
 }))
+// happy-dom has no popovers.
+vi.mock('../../Tip', () => ({ Tip: () => null }))
 vi.mock('../sidebar/store', () => ({ sayNotice: (text: string) => state.notices.push(text) }))
 
 beforeEach(() => {
