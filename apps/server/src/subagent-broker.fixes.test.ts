@@ -416,6 +416,27 @@ describe('S044: Restore dismisses only removed turns sub-agents silently', () =>
     ])
   })
 
+  it('names a checkout saved late once, and only while the chat still shows the row', async () => {
+    const f = createFixture()
+    let shown = true
+    f.host.showsItem = () => shown
+    await f.broker.start(caller, { provider: 'claude-code', task: 'Work', checkout: 'own' })
+    await settle()
+    await f.broker.stopFor('parent')
+    await settle()
+    const settled = async (text: string) => {
+      f.recorded.length = 0
+      f.host.settleCheckout = async () => ({ branch: 'harness/late', text })
+      await f.broker.settleLeftCheckout('child-1')
+      return f.recorded.length
+    }
+    expect(await settled('On harness/late.')).toBe(1)
+    expect(await settled('On harness/late.')).toBe(0)
+    // A Restore took the row out.
+    shown = false
+    expect(await settled('On harness/late (1 commit).')).toBe(0)
+  })
+
   it('settles pending start approvals silently without writing approval.resolved to parent', async () => {
     const f = createFixture()
     f.state.parent = { ...f.state.parent, turnId: 'turn-2', approval: 'ask' }
