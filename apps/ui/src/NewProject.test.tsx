@@ -127,14 +127,13 @@ describe('New project', () => {
     from.focus()
     await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
     await settle()
-    const cancel = page.querySelector<HTMLButtonElement>('.yl-np__cancel')!
+    const go = page.querySelector<HTMLButtonElement>('.yl-np__go')!
     const glyph = page.querySelector<HTMLButtonElement>('.yl-np__glyph')!
-    // Create is off with no name: Cancel is the last stop.
-    cancel.focus()
+    go.focus()
     await press('Tab')
     expect(document.activeElement).toBe(glyph)
     await press('Tab', { shiftKey: true })
-    expect(document.activeElement).toBe(cancel)
+    expect(document.activeElement).toBe(go)
     await press('Escape')
     await settle()
     expect(closeNewProject).toHaveBeenCalledOnce()
