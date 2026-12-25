@@ -659,8 +659,11 @@ function transferTargets(cmd: keyof typeof TRANSFER_GUARDS, args: readonly strin
   if (dest === undefined || sources.length === 0) return []
 
   // Only an explicit directory or several sources justify appending the basename.
-  const directory = targetDir !== undefined || sources.length > 1 || dest.endsWith('/')
-  if (directory && !cleanShellPath(dest)) return []
+  // What comes from elsewhere was not made here: a Restore must not delete it.
+  const dots =
+    /^\.{1,2}$/.test(dest) && !sources.some((src) => /^(?:[~/\\$]|\.\.|[a-z]:)/i.test(src))
+  const directory = dots || targetDir !== undefined || sources.length > 1 || dest.endsWith('/')
+  if (directory && !dots && !cleanShellPath(dest)) return []
   const targets = directory
     ? sources.map((src) => path.posix.join(dest, path.posix.basename(src)))
     : [dest]
