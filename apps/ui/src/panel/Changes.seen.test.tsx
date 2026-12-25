@@ -251,7 +251,7 @@ describe('New', () => {
     expect(place.textContent).toContain('Marked 3 files as seen')
     expect(place.textContent).toContain('Nothing new')
     expect(Object.keys(server.seen)).toHaveLength(3)
-    await press('Take back')
+    await press('Undo')
     expect(server.seen).toEqual({})
     expect(listed()).toHaveLength(3)
   })
@@ -261,7 +261,7 @@ describe('New', () => {
     await draw()
     await press('Mark all seen')
     expect(server.seen).toMatchObject({ 'a.ts': 'a1', 'b.ts': 'b1' })
-    await press('Take back')
+    await press('Undo')
     expect(server.seen).toEqual({ 'a.ts': 'a0' })
     await row('a.ts')
     expect(lines()).toEqual(['Line 1', 'seen', 'since'])
@@ -272,7 +272,7 @@ describe('New', () => {
     await draw()
     server.held = []
     await press('Mark all seen')
-    await press('Take back')
+    await press('Undo')
     expect(listed()).toHaveLength(3)
     const held = server.held
     server.held = null
@@ -386,8 +386,8 @@ describe('New', () => {
     await draw()
     $$('[aria-label="Mark all seen"]')[0]!.focus()
     await press('Mark all seen')
-    expect(focused()).toBe('Take back')
-    await press('Take back')
+    expect(focused()).toBe('Undo')
+    await press('Undo')
     expect(focused()).toBe('New3')
   })
 })

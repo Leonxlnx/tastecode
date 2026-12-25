@@ -447,7 +447,7 @@ export function ChangesPane({ active, open }: PaneProps) {
                   setCleared(null)
                 }}
               >
-                Take back
+                Undo
               </button>
             </div>
           </div>
