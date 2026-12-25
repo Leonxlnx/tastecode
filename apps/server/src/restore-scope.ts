@@ -62,15 +62,33 @@ export class ChatShell {
     if (cwd !== undefined) from = this.#named(cwd)
     // A command reported twice ran once.
     else if (this.#keeps) from = this.#last?.id === id ? this.#last.from : this.#stands
+    if (cwd === undefined && from !== '' && this.#beginsAtHome(command, from)) from = ''
     const { files, after, read } = commandWrites(command, from)
     if (this.#keeps) {
       this.#last = { id, from }
-      this.#stands = this.#leftIn(command, from, read && !failed ? { folder: after } : undefined)
+      // A `cd` in a command that failed does not carry over.
+      if (!failed) this.#stands = this.#leftIn(command, from, read ? { folder: after } : undefined)
     }
     return files
   }
 
-  /** Where a command leaves the shell; `ended`: where it does by its words, when all of it ran. */
+  /**
+   * A command that enters a folder which is not there from `from` but is from the chat's folder
+   * tells that the shell is back in that one, as after a restart nobody told of.
+   */
+  #beginsAtHome(command: string, from: ShellFolder): boolean {
+    const lead = LEADING_CD.exec(command)
+    const named = lead && (lead[1] ?? lead[2] ?? lead[3])
+    const folder = this.#folder
+    if (!named || folder === undefined || isAbsoluteShellPath(named)) return false
+    const there = (at: ShellFolder) => {
+      const entered = enteredFolder(at, named)
+      return entered !== undefined && existsSync(path.resolve(folder, entered))
+    }
+    return !there(from) && there('')
+  }
+
+  /** Where a command leaves the shell; `ended`: where it does by its words, when they are clear. */
   #leftIn(command: string, from: ShellFolder, ended?: { folder: ShellFolder }): ShellFolder {
     const outer = withoutSubshells(command)
     if (!CHANGES_FOLDER.test(outer)) return from
@@ -85,8 +103,7 @@ export class ChatShell {
     const folder = this.#named(target)
     // The engine brings a shell that left the project back to it.
     if (isAbsoluteShellPath(folder) || folder === '..' || folder.startsWith('../')) return ''
-    if (this.#folder !== undefined && !existsSync(path.join(this.#folder, folder)))
-      return ended ? undefined : from
+    if (this.#folder !== undefined && !existsSync(path.join(this.#folder, folder))) return undefined
     return folder
   }
 

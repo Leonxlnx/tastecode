@@ -280,17 +280,16 @@ describe('a command that ran in a subfolder', () => {
       'packages/web/package.json',
     ])
     expect(own(inFolder(edit, repo))).toEqual(['package.json'])
-    // It does not, and an earlier command went there, a failed one or a branch too.
+    // It does not, and an earlier command went there, also one with a branch.
     const there = ['packages/web/package.json']
     expect(own(cmdEvent('c1', 'cd packages/web && npm test'), edit)).toEqual(there)
-    expect(own(cmdEvent('c1', 'cd packages/web; false', 'completed', 1), edit)).toEqual(there)
     expect(own(cmdEvent('c1', 'cd "packages/web" && npm test || true'), edit)).toEqual(there)
     expect(own(cmdEvent('c1', 'cd packages'), cmdEvent('c3', 'cd ./web'), edit)).toEqual(there)
     expect(own(cmdEvent('c1', 'Set-Location packages/web; rm package.json'))).toEqual(there)
     expect(own(cmdEvent('c1', 'Set-Location packages/web'), edit)).toEqual(there)
     // Nobody can say where this one went.
     expect(own(cmdEvent('c1', 'cd "$(mktemp -d)" && ls'), edit)).toEqual([])
-    expect(own(cmdEvent('c1', 'npm test && cd packages/web', 'completed', 1), edit)).toEqual([])
+    expect(own(cmdEvent('c1', 'cd packages/gone && ls'), edit)).toEqual([])
     // Where a command names the whole path, or goes back, it is certain again.
     expect(
       own(
@@ -304,7 +303,12 @@ describe('a command that ran in a subfolder', () => {
     const home = ['package.json']
     expect(own(cmdEvent('c1', 'cd packages/web && ls && cd ../..'), edit)).toEqual(home)
     expect(own(cmdEvent('c1', 'cd packages/web'), cmdEvent('c3', 'cd ../..'), edit)).toEqual(home)
-    // In brackets it goes nowhere, a missing folder is not entered, and none stays outside.
+    // The engine started again, and says so or the next command does.
+    const web = cmdEvent('c1', 'cd packages/web')
+    expect(own(web, inFolder(cmdEvent('c3', 'ls'), repo), edit)).toEqual(home)
+    expect(own(web, cmdEvent('c3', 'cd packages/web && rm package.json'))).toEqual(there)
+    // It stays where it was when a command fails, in brackets, and outside the project.
+    expect(own(cmdEvent('c1', 'cd packages/web && false', 'completed', 1), edit)).toEqual(home)
     expect(own(cmdEvent('c1', '(cd "$(mktemp -d)" && ls)'), edit)).toEqual(home)
     expect(own(cmdEvent('c1', 'cd missing && ls', 'completed', 1), edit)).toEqual(home)
     expect(own(cmdEvent('c1', 'cd .. && ls'), edit)).toEqual(home)

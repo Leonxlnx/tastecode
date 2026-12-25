@@ -79,9 +79,9 @@ export type ProviderControlCapabilities = Readonly<{
    */
   turnDiffs?: boolean
   /**
-   * The agent runs a session's commands in one shell, so a `cd` counts for the next command too;
-   * one that leaves the project ends at its end (server-internal). The others start each command
-   * in the chat's folder.
+   * The agent runs a session's commands in one shell, so a `cd` counts for the next command too,
+   * unless the command failed or left the project (server-internal). The others start each
+   * command in the chat's folder.
    */
   keepsShellFolder?: boolean
 }>

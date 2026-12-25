@@ -1010,6 +1010,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #mcpNames = new Map<string, string>()
   readonly #stopTimeoutMs: number
   #workspacePath = ''
+  /** The first command of this process: its shell starts in the project, wherever the last one stood. */
+  #firstCommand: string | undefined
   #threadId = ''
   #options: ClaudeStartOptions = {}
   #reportedModel: string | undefined
@@ -2181,6 +2183,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   }
 
   async #startQuery(resume?: string, options = this.#options): Promise<void> {
+    this.#firstCommand = undefined
     const mcp = prepareClaudeMcpServers(options.mcpServers ?? [], options.mcpCredentials ?? {})
     this.#mcpNames = new Map(
       (options.mcpServers ?? []).map((server) => [
@@ -3239,7 +3242,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #emitItem(type: 'item.started' | 'item.completed', item: Item): void {
     if (isModelOnlyCall(item)) return
     const shown = asPlanFile(item, path.join(this.#configDir, 'plans'))
-    this.emit('event', { type, item: this.#subagents.withSnapshot(shown) })
+    if (shown.type === 'command') this.#firstCommand ??= shown.id
+    const placed = shown.id === this.#firstCommand ? { ...shown, cwd: this.#workspacePath } : shown
+    this.emit('event', { type, item: this.#subagents.withSnapshot(placed) })
   }
 
   #emitDomainEvents(events: DomainEvent[]): void {
