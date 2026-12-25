@@ -38,7 +38,7 @@ vi.mock('./imports', async (real) => {
   }
 })
 
-const { ImportOffer, OFFER_KEY } = await import('./ImportOffer')
+const { answerImportOffer, ImportOffer, OFFER_KEY } = await import('./ImportOffer')
 const { offerOf, countsOf, foundNone } = await import('./imports')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -224,6 +224,14 @@ describe('the first-start offer', () => {
     await draw()
     await act(async () => button('Bring in').click())
     expect(fake.asked).toEqual(['import'])
+    expect(localStorage.getItem(OFFER_KEY)).toBe('done')
+  })
+
+  it('goes at once when an import in Settings has answered it', async () => {
+    await draw()
+    expect(open()).toBe(true)
+    await act(async () => answerImportOffer())
+    expect(card()).toBeNull()
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
   })
 

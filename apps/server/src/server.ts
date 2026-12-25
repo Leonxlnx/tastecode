@@ -1394,10 +1394,10 @@ export function startServer(
     },
     progress: (job) => push.broadcast('chatImport.progress', job),
     isBusy: (threadId) =>
-      orchestrator.isTurnRunning(threadId) || orchestrator.hasBackgroundWork(threadId),
-    remove: async (threadIds) => {
-      for (const threadId of threadIds) await deleteChat(threadId)
-    },
+      orchestrator.isTurnRunning(threadId) ||
+      orchestrator.isSubmissionIncoming(threadId) ||
+      orchestrator.hasBackgroundWork(threadId),
+    remove: deleteChat,
     log: (message) => console.log(`[import] ${message}`),
   })
 

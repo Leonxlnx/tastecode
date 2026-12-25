@@ -166,6 +166,7 @@ import {
   reverseUnifiedDiff,
   StaleDiffSnapshotError,
   type RejectedFiles,
+  UndoStoppedError,
 } from './diff-review.js'
 import { markSeen, readSeen, seenPatch } from './seen-changes.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -6251,6 +6252,10 @@ export class Orchestrator {
           )
         } catch (error) {
           if (error instanceof LostLettersError) throw error
+          if (error instanceof UndoStoppedError) {
+            this.#onLog(`Undo of an edit block stopped: ${errorMessage(error.cause)}`)
+            throw error
+          }
           const reason =
             error instanceof Error && error.cause instanceof Error ? error.cause : error
           this.#onLog(`Undo of an edit block did not apply: ${errorMessage(reason)}`)
@@ -6460,6 +6465,11 @@ export class Orchestrator {
       this.#acceptedTurnStarts.has(threadId) ||
       this.#startingTurns.has(threadId)
     )
+  }
+
+  /** Whether a prompt for the chat was accepted and has not started or queued yet. */
+  isSubmissionIncoming(threadId: string): boolean {
+    return this.#incomingSubmissions.has(threadId)
   }
 
   /** Changes only when an in-memory value used by `projects.list` can change. */
