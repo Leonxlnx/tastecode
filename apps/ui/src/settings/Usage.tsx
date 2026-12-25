@@ -27,9 +27,8 @@ import { ChoiceMenu } from '../ChoiceMenu'
 import { RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
-import { Heading } from '../Settings'
 import { Tip } from '../Tip'
-import { SettingRow } from './parts'
+import { Heading, SettingRow } from './parts'
 import {
   ago,
   axisTicks,

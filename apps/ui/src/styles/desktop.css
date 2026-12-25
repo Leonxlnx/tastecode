@@ -4519,6 +4519,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-set__line {
+  container: settings-line / inline-size;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -4616,6 +4617,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    name gives way (cut with an ellipsis) instead. */
 .yl-set__state[data-whole] {
   flex: none;
+}
+
+@container settings-line (width < 440px) {
+  .yl-set__state:has(.yl-set__state-of) {
+    flex: none;
+  }
+
+  .yl-set__state-of {
+    display: none;
+  }
 }
 
 .yl-set__state-text {
@@ -5691,6 +5702,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-np__input {
   width: 100%;
+  /* Its words start under its name. */
+  padding: 0;
   border: 0;
   outline: none;
   background: none;
@@ -6923,7 +6936,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   position: relative;
   flex: 1;
   max-width: 300px;
-  margin: 0 16px;
+  margin: 0 auto 0 16px;
+}
+
+/* The search starts where the page under it does: past the section list. */
+@media (width >= 860px) {
+  .yl-set__title {
+    flex: none;
+    width: 186px;
+  }
+
+  .yl-set__find {
+    margin-left: 28px;
+  }
+
+  .yl-set__find + .yl-set__btn {
+    margin-left: 16px;
+  }
 }
 
 .yl-set__search {

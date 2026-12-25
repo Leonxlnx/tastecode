@@ -72,7 +72,7 @@ import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Segments } from './Segments'
-import { Pick, SettingRow } from './settings/parts'
+import { Heading, Pick, SettingRow } from './settings/parts'
 import { Phone, PhoneNavIcon } from './settings/Phone'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
@@ -122,7 +122,7 @@ export function standingText(
   account: AgentAccount,
   now: number,
   display: LimitDisplay = 'used',
-): { text: string; title?: string; high?: boolean; whole?: boolean } {
+): { text: string; of?: string; title?: string; high?: boolean; whole?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
   if (account.problem) return { text: plainProblem(account.problem), high: true }
@@ -149,7 +149,7 @@ export function standingText(
     return { text: 'Signed in' }
   }
   const { text, high } = showLimit(limit, display)
-  return { text: `${text} · ${limit.label}`, high }
+  return { text, of: limit.label, high }
 }
 
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
@@ -221,9 +221,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span className="yl-set__mark" data-on={inUse ? '' : undefined} aria-hidden />
           <span className="yl-set__name">{name}</span>
           {account.plan && <span className="yl-set__plan">{planName(account.plan)}</span>}
-          {inUse && account.signedIn && !needsSignIn && !externalKeyProblem && (
-            <span className="yl-set__tag">In use</span>
-          )}
+          {/* With one account there is nothing to tell apart: the dot says it. */}
+          {inUse &&
+            agent.accounts.length > 1 &&
+            account.signedIn &&
+            !needsSignIn &&
+            !externalKeyProblem && <span className="yl-set__tag">In use</span>}
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
@@ -231,11 +234,15 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             title={
               account.problem && isRawProblem(account.problem)
                 ? account.problem
-                : (state.title ?? state.text)
+                : (state.title ?? (state.of ? `${state.text} · ${state.of}` : state.text))
             }
           >
             {account.signingIn && <RunningIcon kind="chase" />}
-            <span className="yl-set__state-text">{state.text}</span>
+            <span className="yl-set__state-text">
+              {state.text}
+              {/* Which limit it is gives way first in a narrow window. */}
+              {state.of && <span className="yl-set__state-of"> · {state.of}</span>}
+            </span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
@@ -535,15 +542,6 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
 
-export function Heading({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="yl-set__heading">
-      <h2>{title}</h2>
-      {children}
-    </div>
-  )
-}
-
 const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
 
 const LOOKS: { id: ThemeChoice; label: string }[] = [
@@ -803,6 +801,7 @@ function Agents() {
 // TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx,
 // ApiConnection.tsx, pr/Review.tsx) still use this and `Segments` of his earlier helpers.
 export { Segments } from './Segments'
+export { Heading } from './settings/parts'
 
 /** A form's field: its label over it, on the soft grey. */
 export function Field({
@@ -955,7 +954,9 @@ function GitHub() {
                     {one.active && status.name && (
                       <span className="yl-set__plan">{status.name}</span>
                     )}
-                    {one.active && one.ok && <span className="yl-set__tag">In use</span>}
+                    {one.active && one.ok && status.accounts.length > 1 && (
+                      <span className="yl-set__tag">In use</span>
+                    )}
                     <span className="yl-set__state" data-high={!one.ok || undefined}>
                       {switching === one.login && <RunningIcon kind="chase" />}
                       {one.ok ? 'Signed in' : 'Sign-in expired'}

@@ -129,6 +129,8 @@ beforeEach(() => {
     runnable: new Set(['codex:gpt-5.5']),
   })
   el = document.createElement('div')
+  // The designer's menus open inside the app's root.
+  el.className = 'nd'
   document.body.append(el)
   root = createRoot(el)
 })

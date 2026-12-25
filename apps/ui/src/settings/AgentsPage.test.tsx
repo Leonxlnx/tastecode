@@ -92,6 +92,31 @@ describe('Settings › Agents: what each account offers', () => {
     expect(lineButtons()).toEqual([[], [], ['Sign in'], ['Sign in']])
   })
 
+  it('names the account in use only where there is another one, and which limit apart from its share', () => {
+    const tags = () => [...page.querySelectorAll('.yl-set__tag')].map((one) => one.textContent)
+    expect(tags()).toEqual(['In use'])
+    act(() => root.unmount())
+    state.agents = [
+      {
+        ...claude,
+        accounts: [
+          account('default', {
+            limits: [{ id: 'week', label: 'Weekly limit', percent: 61, kind: 'week' }],
+          }),
+        ],
+      },
+    ]
+    root = createRoot(page)
+    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    expect(tags()).toEqual([])
+    // A narrow window hides the second part (styles/desktop.css), never the share.
+    expect(page.querySelector('.yl-set__state-text')?.textContent).toBe('61% used · Weekly limit')
+    expect(page.querySelector('.yl-set__state-of')?.textContent).toBe(' · Weekly limit')
+    expect(page.querySelector('.yl-set__state')?.getAttribute('title')).toBe(
+      '61% used · Weekly limit',
+    )
+  })
+
   it('says a failed check in a sentence, keeping the raw failure on hover and in the detail', () => {
     const stateEl = page.querySelectorAll('.yl-set__account')[2]!.querySelector('.yl-set__state')!
     expect(stateEl.textContent).toBe('Couldn’t check sign-in')

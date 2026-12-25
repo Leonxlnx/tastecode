@@ -9,7 +9,7 @@
   --nd-card-shadow: 0 1px 2px rgb(0 0 0 / 3%), 0 6px 20px -10px rgb(0 0 0 / 8%);
   --nd-surface: #ffffff;
   --nd-text: #1f1f22;
-  --nd-text-2: #6b6b70;
+  --nd-text-2: #606065;
   --nd-accent: #e04f0e;
   --nd-line: #f0f0f0;
   --nd-line-highlight: #ffffff;
@@ -33,7 +33,7 @@
   --nd-card-shadow: none;
   --nd-surface: #101011;
   --nd-text: #ededee;
-  --nd-text-2: #a1a1a6;
+  --nd-text-2: #a2a2a6;
   --nd-accent: #ff6230;
   --nd-line: #262626;
   --nd-line-highlight: transparent;

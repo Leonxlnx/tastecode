@@ -1,11 +1,23 @@
 /**
- * The two parts most settings are made of: a row with its words at the start and one control at
+ * The parts most settings are made of: a heading, a row with its words at the start and one control at
  * the end, and the button that shows the current choice and opens the others in a menu. Every
  * page of Settings uses these, so the same kind of setting looks and works the same everywhere.
+ *
+ * Nothing here may import Settings: its page list is built while it loads, and a page that
+ * Settings asks about its own presence (Usage) uses these parts.
  */
 import { useRef, useState, type ReactNode } from 'react'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { ChevronIcon } from '../pages/NavIcons'
+
+export function Heading({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="yl-set__heading">
+      <h2>{title}</h2>
+      {children}
+    </div>
+  )
+}
 
 export function SettingRow({
   label,
