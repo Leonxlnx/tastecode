@@ -11629,6 +11629,48 @@ describe('rolling a session back', () => {
     expect(orchestrator.checkpoints(shortThread.id)[0]?.label).toBe('keep this short')
   })
 
+  it.each(['comes up late', 'does not end at once'])(
+    'frees the folder at a Stop when the agent that was starting %s',
+    async (how) => {
+      const { orchestrator, store, sessions, resumeBarriers } = harness()
+      let ended!: () => void
+      const end = new Promise<void>((resolve) => (ended = resolve))
+      const dispose = vi.fn(() => end)
+      const add = sessions.push.bind(sessions)
+      sessions.push = (...added) => add(...added.map((one) => Object.assign(one, { dispose })))
+      let goOn!: () => void
+      resumeBarriers.push(
+        new Promise<void>((resolve, reject) => {
+          const leftRunning = new StartupCleanupError(
+            new Error('The session start was cancelled.'),
+            new Error('it is still running'),
+            { dispose },
+          )
+          goOn = how === 'comes up late' ? resolve : () => reject(leftRunning)
+        }),
+      )
+      try {
+        store.addProject(repo)
+        store.addThread({ id: 'saved', projectPath: repo, provider: 'codex', title: 'Saved' })
+        const sending = expect(orchestrator.submitTurn('saved', 'go on')).rejects.toThrow(
+          'turn cancelled while resuming',
+        )
+        await orchestrator.interrupt('saved')
+        await sending
+        goOn()
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
+        // It never got the prompt, so nothing is being written while it takes its time to end.
+        await expect(orchestrator.whileCheckoutIdle(repo, async () => 'committed')).resolves.toBe(
+          'committed',
+        )
+      } finally {
+        ended()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
   it('refuses restore through another task while the shared checkout is busy', async () => {
     const { orchestrator, sessions } = harness()
     const first = await orchestrator.startThread('codex', repo)

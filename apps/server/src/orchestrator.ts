@@ -9228,9 +9228,14 @@ export class Orchestrator {
   }
 
   /** A start whose cleanup failed may leave its agent running; a later stop retries it. */
-  #stopFailedStartup(owner: string, directory: string, error: StartupCleanupError): Promise<void> {
+  #stopFailedStartup(
+    owner: string,
+    /** The folder it may still write to; none for one stopped before it got a prompt. */
+    directory: string | undefined,
+    error: StartupCleanupError,
+  ): Promise<void> {
     this.#onLog(`[startup] agent cleanup failed: ${errorMessage(error.cleanupError)}`)
-    this.#checkoutAccess.retainStopping(directory, owner)
+    if (directory !== undefined) this.#checkoutAccess.retainStopping(directory, owner)
     return this.#stopThreadProvider(owner, error.session as AgentSession)
   }
 
@@ -9427,7 +9432,8 @@ export class Orchestrator {
           })
     ).catch((error: unknown) => {
       if (!(error instanceof StartupCleanupError)) throw error
-      void this.#stopFailedStartup(threadId, workspacePath, error).catch((stopError: unknown) =>
+      const folder = generation.cancelled ? undefined : workspacePath
+      void this.#stopFailedStartup(threadId, folder, error).catch((stopError: unknown) =>
         this.#onLog(`[startup] agent still not stopped: ${errorMessage(stopError)}`),
       )
       throw error.startError
@@ -9455,7 +9461,7 @@ export class Orchestrator {
       throw new Error(`thread ${threadId} was closed while resuming`)
     }
     if (generation.cancelled) {
-      this.#checkoutAccess.retainStopping(workspacePath, threadId)
+      // It never got the prompt and writes nothing, so its folder is free while it ends.
       await this.#stopThreadProvider(threadId, result.session)
       throw new Error('turn cancelled while resuming')
     }
