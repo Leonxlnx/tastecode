@@ -104,6 +104,13 @@
   cursor: default;
 }
 
+/* Off, the filled one is a quiet surface with words that can still be read. */
+.f-commit-btn[data-ink]:disabled:not([aria-busy='true']) {
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text-3);
+  opacity: 1;
+}
+
 /* Busy is disabled too, but it's the thing happening: it stays at full strength. */
 .f-commit-btn[aria-busy='true'] {
   opacity: 1;
@@ -345,7 +352,7 @@
   border: 1px solid rgb(var(--yl-fg) / 28%);
   border-radius: calc(4px * var(--th-round, 1));
   corner-shape: squircle;
-  color: var(--yl-paper);
+  color: var(--nd-text);
 }
 
 .f-pick:hover .f-pick__box {
@@ -354,12 +361,12 @@
 
 .f-pick__box:not([data-mark='none']) {
   border-color: transparent;
-  background: var(--nd-text-2);
+  background: rgb(var(--yl-fg) / 13%);
 }
 
 .f-pick:hover .f-pick__box:not([data-mark='none']) {
   border-color: transparent;
-  background: var(--nd-text);
+  background: rgb(var(--yl-fg) / 22%);
 }
 
 .f-pick:focus-visible {

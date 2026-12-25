@@ -693,10 +693,16 @@ function ChangeRow({
         <span className="yl-chg__name" data-status={change.status}>
           {name}
         </span>
-        <span className="yl-chg__dir">{dir}</span>
+        <span className="yl-chg__dir">
+          <span>{dir}</span>
+        </span>
         <span className="yl-chg__end">
-          {change.added > 0 && <span className="yl-plus">+{change.added}</span>}
-          {change.removed > 0 && <span className="yl-minus">−{change.removed}</span>}
+          {change.added > 0 && (
+            <span className="yl-plus">+{change.added.toLocaleString('en-US')}</span>
+          )}
+          {change.removed > 0 && (
+            <span className="yl-minus">−{change.removed.toLocaleString('en-US')}</span>
+          )}
           <span className="yl-chg__letter" title={WORD[change.status]}>
             {LETTER[change.status]}
           </span>

@@ -168,7 +168,11 @@ describe('what a side chat answers at once', () => {
       await tell({ type: 'chat.list', chats: [listed('s1', 'One'), listed('s2', 'Two')] })
       await act(async () => root.render(<SideChatPane active close={() => {}} />))
       const rows = () =>
-        [...host.querySelectorAll('.yl-hist__title')].map((row) => row.textContent).sort()
+        // The chats the tests before this one started are still listed.
+        [...host.querySelectorAll('.yl-hist__title')]
+          .map((row) => row.textContent)
+          .filter((title) => title === 'One' || title === 'Two')
+          .sort()
       const undo = () => host.querySelector<HTMLElement>('.yl-side__gone button')
       const deleted = () => sent.filter((one) => one.type === 'chat.delete').map((one) => one.chat)
       expect(rows()).toEqual(['One', 'Two'])

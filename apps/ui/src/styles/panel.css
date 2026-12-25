@@ -1226,6 +1226,14 @@
   color: var(--nd-text-3);
   white-space: nowrap;
   mask-image: linear-gradient(to left, transparent, #000 14px);
+  container-type: inline-size;
+}
+
+/* Two or three letters of a folder tell nothing: it's left out then. */
+@container (max-width: 40px) {
+  .yl-chg__dir > span {
+    display: none;
+  }
 }
 
 .yl-chg__end {
