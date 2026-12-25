@@ -740,8 +740,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     else if (id === 'copy-path') void copyPath(path, say)
     else if (id === 'copy-relative') void copyPath(path.slice(root.length + 1), say)
     else if (id === 'reveal') revealEntry(path)
-    else if (id === 'editor')
-      void openInEditor({ root, ...(path === root ? {} : { file: path }) })
+    else if (id === 'editor') void openInEditor({ root, ...(path === root ? {} : { file: path }) })
     else if (id === 'browser' || id === 'system') openOther(path, dir, id)
   }
 

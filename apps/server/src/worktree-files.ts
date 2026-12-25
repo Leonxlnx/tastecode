@@ -16,7 +16,7 @@ import type { Worktree } from './worktree.js'
 const LOCAL = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars(?:\..+)?)$/i
 export const INCLUDE_FILE = '.worktreeinclude'
 
-const LIST_TIMEOUT_MS = 10_000
+const LIST_TIMEOUT_MS = 60_000
 /** What `.worktreeinclude` may name at most, so that a chat never waits for a huge folder. */
 const MOST_FILES = 2_000
 const MOST_BYTES = 256 * 1024 * 1024

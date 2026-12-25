@@ -47,7 +47,9 @@ export function FolderChip({ name, folder }: { name: string; folder: string }) {
       >
         <FolderIcon size={14} />
         <span className="yl-thread__name">{name}</span>
-        {!menu && <Tip label="Open folder" {...(editors.length > 0 ? { keys: EDITOR_KEYS } : {})} />}
+        {!menu && (
+          <Tip label="Open folder" {...(editors.length > 0 ? { keys: EDITOR_KEYS } : {})} />
+        )}
       </button>
       <ChoiceMenu
         open={menu !== null}

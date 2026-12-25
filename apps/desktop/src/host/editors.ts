@@ -196,8 +196,7 @@ export async function findEditor(
   if (platform === 'win32') {
     for (const base of bases)
       for (const pattern of editor.windows ?? [])
-        for (const file of await matches(base, pattern))
-          if (isFile(file)) return { file, lead: [] }
+        for (const file of await matches(base, pattern)) if (isFile(file)) return { file, lead: [] }
     // Installed somewhere else, with its command's folder on the PATH: its program is beside
     // that folder, or a few above it (Cursor's is in resources/app/bin).
     const exes = (editor.windows ?? []).map((pattern) => pattern.split('/').at(-1)!)

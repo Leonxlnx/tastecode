@@ -77,9 +77,7 @@ export function ProjectMenu({
         ...(host.available && editor
           ? [{ id: 'editor', label: `Open in ${editor.name}`, icon: <EditorIcon /> }]
           : []),
-        ...(host.available
-          ? [{ id: 'reveal', label: REVEAL, icon: <FolderOpenIcon /> }]
-          : []),
+        ...(host.available ? [{ id: 'reveal', label: REVEAL, icon: <FolderOpenIcon /> }] : []),
       ]
     : []
 
