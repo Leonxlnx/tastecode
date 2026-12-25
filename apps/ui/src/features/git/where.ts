@@ -68,6 +68,8 @@ export type Repo = {
   failed?: boolean
   branch: string | null
   changed: { files: number; added: number; removed: number }
+  /** Git answered, and nothing in it is uncommitted. */
+  clean?: true
 }
 
 /**
@@ -106,6 +108,7 @@ export function useRepo(path: string | null, fresh: number): Repo | null {
           added: changes.files.reduce((sum, file) => sum + file.added, 0),
           removed: changes.files.reduce((sum, file) => sum + file.removed, 0),
         },
+        ...(changes.repo && !changes.git && changes.files.length === 0 ? { clean: true } : {}),
       })
     })
     return () => {
@@ -113,6 +116,19 @@ export function useRepo(path: string | null, fresh: number): Repo | null {
     }
   }, [path, fresh])
   return read?.path === path ? read : null
+}
+
+/** Goes up with each commit made in the window and each one taken back, for `useRepo` to read
+    again. */
+export function useCommits(on: boolean): number {
+  const [count, setCount] = useState(0)
+  useEffect(() => {
+    if (!on) return
+    return host.on(({ type }) => {
+      if (/^repo\.(?:committed|undone)$/.test(type)) setCount((was) => was + 1)
+    })
+  }, [on])
+  return count
 }
 
 /** What's uncommitted, as a menu row's quiet note: "+12 −3", or "3 files" for new files only. */
