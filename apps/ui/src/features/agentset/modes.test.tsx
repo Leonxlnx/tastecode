@@ -233,7 +233,7 @@ describe('Persistent, an effort that is a mode of its own', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1300))
     await point('pointerup', 8)
   }
-  const show = async (from: string, id = 'codex') => {
+  const show = async (from: string, id = 'codex', chat?: string) => {
     effort = from
     const Box = () => {
       const [now, setNow] = useState(from)
@@ -247,6 +247,7 @@ describe('Persistent, an effort that is a mode of its own', () => {
         },
         now,
         (next) => setNow((effort = next)),
+        chat,
       )
       return (
         <EffortPicker
@@ -260,7 +261,7 @@ describe('Persistent, an effort that is a mode of its own', () => {
       )
     }
     await act(async () => root.render(<Box />))
-    await act(async () => chip().click())
+    if (!pill()) await act(async () => chip().click())
   }
 
   beforeEach(() => {
@@ -342,6 +343,16 @@ describe('Persistent, an effort that is a mode of its own', () => {
     expect(effort).toBe('high')
     await press()
     expect(effort).toBe('ultra')
+  })
+
+  it("gives a chat its own level back, not another chat's", async () => {
+    await show('high', 'codex', 'a')
+    await act(async () => pill()!.click())
+    await show('low', 'codex', 'b')
+    await act(async () => pill()!.click())
+    await show('persistent', 'codex', 'a')
+    await act(async () => pill()!.click())
+    expect(effort).toBe('high')
   })
 
   it('opens a chat already on it with the switch on and no level', async () => {

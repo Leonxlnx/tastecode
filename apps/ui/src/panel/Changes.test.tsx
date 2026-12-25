@@ -274,3 +274,22 @@ it('a drafted message outlives a switch to a window tab whose Changes has an old
   await settle()
   expect(message()).toBe('')
 })
+
+it('a drafted message outlives a switch to a chat in another folder', async () => {
+  desktop.engine = true
+  answers.changes = STARTED
+  await draw()
+  await act(async () => place.querySelector<HTMLElement>('[aria-label="Draft a message"]')!.click())
+  await settle()
+  const message = () => place.querySelector<HTMLTextAreaElement>('textarea')?.value
+  expect(message()).toBe('fix: keep the thing')
+  chat.checkout = 'E:/checkouts/c1/notes'
+  answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, added: 9 }] }
+  await draw()
+  expect(message()).toBe('')
+  // Back: the other folder's list still stands for a moment, and says nothing about this one.
+  delete chat.checkout
+  answers.changes = STARTED
+  await draw()
+  expect(message()).toBe('fix: keep the thing')
+})

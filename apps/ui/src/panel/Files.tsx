@@ -606,13 +606,22 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
       },
       { key: top, from: fieldRow(), field: true },
     )
+    // Another chat's folder is up by now (a click on it takes the field's focus, which makes
+    // the file): opened there, it would be edited in the wrong chat.
+    if (shownRoot.current !== root) return null
     const parts = splitPath(name).slice(0, -1)
     let at = dir
     for (const part of parts) {
       at = join(at, part)
       await openDir(at)
     }
-    if (!folderNew) window.setTimeout(() => void show(path), reducedMotion() ? 0 : LANDED_MS)
+    if (!folderNew)
+      window.setTimeout(
+        () => {
+          if (shownRoot.current === root) void show(path)
+        },
+        reducedMotion() ? 0 : LANDED_MS,
+      )
     return null
   }
 

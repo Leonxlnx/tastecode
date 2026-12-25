@@ -377,4 +377,43 @@ describe('S077: multi-file file_change expands to one row per file', () => {
     expect(secretRow?.kind === 'tool' && secretRow.more).toBeUndefined()
     expect(secretRow?.kind === 'tool' && secretRow.hunks?.[0]?.lines).toContain('+KEY=restored')
   })
+
+  describe('a patch whose middle files the log left out', () => {
+    const section = (name: string) =>
+      [`--- a/${name}.ts`, `+++ b/${name}.ts`, '@@ -1,1 +1,2 @@', ' kept', `+new in ${name}`].join(
+        '\n',
+      )
+    const patch = (...names: string[]) => names.map(section).join('\n')
+    const whole = fileChange('fc-m', { path: '', text: patch('a', 'b', 'c', 'd') })
+    const events = [
+      turnStarted(),
+      itemCompleted({ ...whole, text: patch('a', 'd'), shortened: { text: 9_000 } }),
+      turnCompleted('t1', 'completed', 1005),
+    ]
+    const rowsOf = (chat: ChatMirror) =>
+      chat
+        .history()
+        .items.flatMap((one) =>
+          one.kind === 'tool' ? [[one.file?.path, one.hunks?.[0]?.lines.at(-1), one.more]] : [],
+        )
+    const each = ['a', 'b', 'c', 'd'].map((name) => [`${name}.ts`, `+new in ${name}`, undefined])
+
+    it('shows each file its own lines, and the files left out, once a row is opened', () => {
+      const chat = replayAll(events)
+      const [{ row, item }] = chat.shortened('turn:t1', 'd.ts') as [{ row: string; item: string }]
+      expect(item).toBe('fc-m')
+      chat.whole(row, whole)
+      expect(rowsOf(chat)).toEqual(each)
+      expect(new Set(chat.history().items.map((one) => one.id)).size).toBe(
+        chat.history().items.length,
+      )
+    })
+
+    it('does so on an older page too', () => {
+      const chat = replayAll([turnStarted('t2'), turnCompleted('t2', 'completed', 2005)])
+      chat.join(replayAll(events))
+      chat.whole(chat.shortened('turn:t1', 'd.ts')[0]!.row, whole)
+      expect(rowsOf(chat)).toEqual(each)
+    })
+  })
 })

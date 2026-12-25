@@ -11282,11 +11282,13 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
 
     // Nothing says a removal began, so this could be anyone's work.
     expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(true)
+    expect(await orchestrator.checkoutLeftBehind(thread.id)).toBe(false)
     await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
     expect(store.worktreeRemoval(thread.id)).toBeUndefined()
     await expect(orchestrator.discardWorktree(thread.id, true)).rejects.toThrow()
     expect(existsSync(path.join(worktree, 'held.log'))).toBe(true)
 
+    expect(await orchestrator.checkoutLeftBehind(thread.id)).toBe(true)
     // The earlier confirmation cannot cover work saved after the failed attempt.
     expect(realpathSync(store.worktreeRemoval(thread.id)!)).toBe(realpathSync(worktree))
     writeFileSync(path.join(worktree, 'later.txt'), 'new work')

@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { ThreadInboxStatus } from '@harness/contracts'
@@ -357,6 +365,33 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     expect(forced.runs.map((run) => run.checkoutRemoved)).toEqual([true, true, false])
     // Its uncommitted file was saved on its branch first.
     expect(git(repo, 'show', `${second!.branch}:draft.ts`)).toBe('unsaved')
+  })
+
+  it('removes what an earlier removal left of a checkout, though Git forgot it', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const removed: string[] = []
+    const groups = new RunGroups(open(database).runGroups, {
+      ...fake.reads,
+      leftBehind: async (threadId: string) => threadId === 'thread-0',
+      async removeCheckout(threadId: string) {
+        removed.push(threadId)
+        fake.checkouts.delete(threadId)
+      },
+    })
+    const started = await startAll(
+      groups,
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      fake.starts,
+    )
+    for (const run of started.runs) fake.statuses.set(run.threadId!, 'ready')
+    const [first] = started.runs
+    git(repo, 'worktree', 'remove', '--force', first!.checkout!)
+    mkdirSync(first!.checkout!, { recursive: true })
+
+    const after = await groups.removeCheckout(started.id, first!.threadId!, false)
+    expect(removed).toEqual(['thread-0'])
+    expect(after.runs.map((run) => run.checkoutRemoved)).toEqual([true, false])
   })
 
   it('still has the group, its runs and their results after a restart', async () => {
