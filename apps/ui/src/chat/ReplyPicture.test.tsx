@@ -151,6 +151,45 @@ describe('ReplyPictures', () => {
     expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
   })
 
+  it('keeps its name until the picture can be drawn, then has its place, and at once when drawn again', async () => {
+    let ready = () => {}
+    vi.stubGlobal(
+      'Image',
+      class {
+        src = ''
+        naturalWidth = 1600
+        naturalHeight = 1000
+        decode = () => new Promise<void>((resolve) => (ready = resolve))
+      },
+    )
+    try {
+      const draw = () =>
+        root.render(
+          <PictureChat value="chat-decode">
+            <ReplyPictures text="![Slow](C:\shots\slow.png)">
+              <p>words</p>
+            </ReplyPictures>
+          </PictureChat>,
+        )
+      await act(async () => draw())
+      // Read, not decoded: drawn now, it would have no height and then all of it.
+      expect(page.querySelector('img')).toBeNull()
+      expect(page.querySelector('.yl-glide')).not.toBeNull()
+      await act(async () => ready())
+      const shot = page.querySelector('img')!
+      expect(shot.style.width).toBe('512px')
+      expect(shot.style.aspectRatio.replaceAll(' ', '')).toBe('1600/1000')
+      expect(shot.parentElement!.hasAttribute('data-came')).toBe(true)
+      act(() => root.unmount())
+      root = createRoot(page)
+      act(() => draw())
+      expect(page.querySelector('img')!.style.width).toBe('512px')
+      expect(page.querySelector('button')!.hasAttribute('data-came')).toBe(false)
+    } finally {
+      vi.stubGlobal('Image', window.Image)
+    }
+  })
+
   it('asks again while the server still refuses, as it does for a reply that is streaming', async () => {
     vi.useFakeTimers()
     server.refusals = 2
