@@ -306,6 +306,16 @@ const OffMark = () => (
   </svg>
 )
 
+/** What the Pattern tile's picture shows, to draw it in another colour (a swatch adds half again). */
+const patternTile = (dark: boolean): BackdropConfig => ({
+  ...DEFAULT_BACKDROP,
+  source: 'pattern',
+  amount: dark ? 37 : 53,
+  detail: 80,
+  reach: 100,
+  focus: { x: 0.72, y: 0.78 },
+})
+
 /** Every background as a small picture of itself, one to choose. */
 function Choices({
   value,
@@ -322,6 +332,7 @@ function Choices({
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const picture = (src: string) => <img src={src} alt="" draggable={false} />
   const dark = look === 'dark'
+  const { colour, hue, saturation } = useBackdrop()
   const choices: { id: Choice; name: string; shows?: ReactNode; ground?: string }[] = [
     ...(theme === undefined ? [] : [{ id: 'theme' as const, name: 'Theme', ground: theme }]),
     ...SCENE_IDS.map((id) => ({
@@ -330,7 +341,21 @@ function Choices({
       shows: picture(SCENES[id].small[look]),
     })),
     { id: 'gradient', name: 'Gradient', shows: picture(dark ? gradientDark : gradientLight) },
-    { id: 'pattern', name: 'Pattern', shows: picture(dark ? patternDark : patternLight) },
+    colour === DEFAULT_BACKDROP.colour
+      ? { id: 'pattern', name: 'Pattern', shows: picture(dark ? patternDark : patternLight) }
+      : {
+          id: 'pattern',
+          name: 'Pattern',
+          shows: (
+            <Suspense fallback={null}>
+              <Backdrop
+                surface="swatch"
+                config={{ ...patternTile(dark), colour, hue, saturation }}
+              />
+            </Suspense>
+          ),
+          ground: 'var(--nd-main-bg)',
+        },
     { id: 'picture', name: 'Picture', shows: own ? picture(own) : <PhotoIcon size={18} /> },
     { id: 'off', name: 'Off', shows: <OffMark /> },
   ]

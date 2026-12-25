@@ -44,7 +44,9 @@ vi.mock('../../Settings', () => ({
 }))
 vi.mock('../../pages/SwapText', () => ({ SwapText: ({ text }: { text: string }) => <>{text}</> }))
 // No field here: the canvas and its worker are DitherField's (DitherField.test.tsx).
-vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
+vi.mock('./Backdrop', () => ({
+  Backdrop: ({ config }: { config?: { colour: string } }) => <i data-colour={config?.colour} />,
+}))
 // No picture drawn here either: its copy is picture.ts's (picture.test.ts).
 vi.mock('./PictureBackdrop', () => ({ PictureBackdrop: () => null, usePictureUrl: () => null }))
 // Each case imports a fresh copy of the section after vi.resetModules(), so it starts from its own
@@ -171,6 +173,22 @@ describe('Settings › Appearance', () => {
     await choose('Syntax')
     expect(names()).toEqual(['clouds', 'syntax'])
     expect(page.querySelector('.yl-bg__preview canvas')).toBeNull()
+  })
+
+  it('shows the pattern in the colour chosen for it, also while another background is on', async () => {
+    await open()
+    const tile = () => named('radio', 'Pattern')!
+    const colour = () => tile().querySelector<HTMLElement>('[data-colour]')?.dataset['colour']
+    await choose('Pattern')
+    expect(tile().querySelector('img')?.getAttribute('src')).toContain('pattern-')
+    await choose('Mint')
+    expect(tile().querySelector('img')).toBeNull()
+    expect(colour()).toBe('mint')
+    await choose('Dunes')
+    expect(colour()).toBe('mint')
+    await choose('Pattern')
+    await choose('Ember')
+    expect(tile().querySelector('img')).not.toBeNull()
   })
 
   it('uses the default even with the retired layout saved', async () => {
