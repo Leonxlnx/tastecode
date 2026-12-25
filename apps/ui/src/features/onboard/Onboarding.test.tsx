@@ -72,14 +72,14 @@ vi.mock('../imports/ImportPicker', async () => {
       fake.picker.push(props)
       const bring = () => fake.started.push(['picked'])
       useEffect(() => {
-        props.onActions?.({ label: 'Bring in 1 chat', disabled: false, bring, done: false })
+        props.onActions?.({ label: 'Import 1 chat', disabled: false, bring, done: false })
       }, [])
       return (
         <div className="picker">
           <button
             onClick={() => {
               props.onFinished?.({ state: 'finished' })
-              props.onActions?.({ label: 'Bring in', disabled: true, bring, done: true })
+              props.onActions?.({ label: 'Import', disabled: true, bring, done: true })
             }}
           >
             finish
@@ -338,7 +338,7 @@ describe('the earlier chats step', () => {
     expect(fake.answered).toBe(0)
   })
 
-  it("hosts the picker: its Bring in is the step's main action, and nothing starts by itself", () => {
+  it("hosts the picker: its Import is the step's main action, and nothing starts by itself", () => {
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -349,7 +349,7 @@ describe('the earlier chats step', () => {
     draw()
     expect(host.querySelector('.picker')).not.toBeNull()
     expect(fake.started).toEqual([])
-    press('Bring in 1 chat')
+    press('Import 1 chat')
     expect(fake.started).toEqual([['picked']])
     press('finish')
     expect(fake.answered).toBe(1)
@@ -386,7 +386,7 @@ describe('the earlier chats step', () => {
     const step = host.querySelector('.f-onboard__step')
     const picker = host.querySelector('.picker')
     const entered = (step as HTMLElement).dataset.enter
-    press('Bring in 1 chat')
+    press('Import 1 chat')
     // The chats are in: nothing is left to offer, and the picker shows its done state itself.
     fake.imports = {
       ...fake.imports,
