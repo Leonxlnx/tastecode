@@ -9,6 +9,7 @@ export type RunningMessage =
   | { type: 'park'; id: number }
   | { type: 'scale'; dpr: number }
   | { type: 'still'; still: boolean }
+  | { type: 'away'; away: boolean }
 
 type Mark = RunningLook & {
   canvas: OffscreenCanvas
@@ -17,9 +18,16 @@ type Mark = RunningLook & {
   shown: boolean
 }
 
+/** Between two pictures while the window is not in use. Each one makes the whole window be put
+    together again, and Chromium isn't told when other windows cover this one. */
+export const AWAY_MS = 50
+
 const marks = new Map<number, Mark>()
 let dpr = 1
 let still = false
+/** The window is not the one in use: the marks go on, in steps of about a pixel. */
+let away = false
+let pause: ReturnType<typeof setTimeout> | undefined
 let frame = 0
 let drawn = -Infinity
 
@@ -121,7 +129,12 @@ function draw(now: number) {
     drawn = now
     for (const mark of showing) paint(mark, now)
   }
-  wake()
+  if (away)
+    pause = setTimeout(() => {
+      pause = undefined
+      wake()
+    }, AWAY_MS)
+  else wake()
 }
 
 function wake() {
@@ -129,7 +142,7 @@ function wake() {
     for (const mark of marks.values()) if (mark.shown && mark.color) paint(mark, performance.now())
     return
   }
-  if (!frame) frame = requestAnimationFrame(draw)
+  if (!frame && !pause) frame = requestAnimationFrame(draw)
 }
 
 function size(mark: Mark) {
@@ -170,6 +183,10 @@ addEventListener('message', (event: MessageEvent<RunningMessage>) => {
   } else if (said.type === 'scale') {
     dpr = said.dpr
     for (const mark of marks.values()) size(mark)
+  } else if (said.type === 'away') {
+    away = said.away
+    clearTimeout(pause)
+    pause = undefined
   } else {
     still = said.still
   }
