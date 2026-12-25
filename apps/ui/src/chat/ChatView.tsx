@@ -56,6 +56,8 @@ import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
 import { FindLeaves, whenFindLeft } from './folds'
+import { warmCode } from './highlight'
+import { useLast } from './last'
 import { followEnd, PUT, type Follower } from './follow'
 import { Counts } from './Counts'
 import {
@@ -827,6 +829,18 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [working, lineFor])
   const goal = useGoal(id)
+  // The cards over the box, as they were last while they fold away (last.ts).
+  const goalShown = useLast(goal)
+  const untilShown = useLast(info?.until)
+  const queueShown = useLast(queued)
+  const queueNote = useLast(
+    queued.length === 0
+      ? null
+      : !held
+        ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
+        : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`,
+  )
+  useEffect(warmCode, [])
   const tasks = info?.tasks ?? []
   const tasksKey = JSON.stringify(tasks)
   const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
@@ -1563,7 +1577,7 @@ export function ChatView({
         <BesideRow chat={summary} onOpen={onFork} />
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">
-            {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
+            {goalShown && <GoalCard goal={goalShown} onClear={() => keepGoal(id, null)} />}
           </div>
         </div>
         <div
@@ -1572,7 +1586,7 @@ export function ChatView({
           inert={!info?.until}
         >
           <div className="yl-acc__inner">
-            {info?.until && <UntilCard until={info.until} onStop={() => stopUntil(id)} />}
+            {untilShown && <UntilCard until={untilShown} onStop={() => stopUntil(id)} />}
           </div>
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>
@@ -1589,7 +1603,7 @@ export function ChatView({
           <div className="yl-acc__inner">
             <div className="yl-queue">
               <div className="yl-queue__card">
-                {queued.map((item, index) =>
+                {queueShown.map((item, index) =>
                   item.kind === 'user' ? (
                     <div key={item.id} className="yl-queue__row">
                       <span className="yl-queue__mark">
@@ -1632,16 +1646,12 @@ export function ChatView({
                 )}
               </div>
               <div className="yl-queue__tray">
-                <span className="yl-queue__note">
-                  {!held
-                    ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
-                    : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`}
-                </span>
+                <span className="yl-queue__note">{queueNote}</span>
                 <button
                   className="yl-np__btn yl-queue__now"
                   onClick={() => queued[0] && sendQueuedNow(id, queued[0].id)}
                 >
-                  {queued.length > 1 ? 'Send next now' : 'Send now'}
+                  {queueShown.length > 1 ? 'Send next now' : 'Send now'}
                 </button>
               </div>
             </div>
