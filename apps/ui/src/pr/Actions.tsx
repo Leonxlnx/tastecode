@@ -17,6 +17,7 @@
  * What happened is said in the page's own notice; why something didn't is a line under the
  * card. Shown only with the engine, and only once the server has answered.
  */
+import { Fold } from '../Fold'
 import { useEffect, useRef, useState } from 'react'
 import type { PrAction, PrMergeMethod, PrState, PullRequest } from '@yolren/contracts'
 import { ChoiceMenu, type Action, type Choice } from '../ChoiceMenu'
@@ -395,11 +396,13 @@ export function PrActions({
           </div>
         </div>
       </div>
-      {failed && (
-        <p className="f-git-pr-error" role="alert">
-          {failed}
-        </p>
-      )}
+      <Fold>
+        {failed && (
+          <p className="f-git-pr-error" role="alert">
+            {failed}
+          </p>
+        )}
+      </Fold>
       <ChoiceMenu
         open={menu?.which === 'method'}
         fromKeys={menu?.fromKeys ?? false}
