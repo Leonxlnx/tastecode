@@ -320,10 +320,21 @@ export function ChatList({
     if (known && pinned.length !== kept.length) setChats(({ chats }) => ({ chats, pinned }))
   }, [known, pinned.length, kept.length])
 
+  // The first list to come fades in where it stands: gliding, the projects that were there
+  // before their chats would cross each other on the way down.
+  const filled = useRef(known)
+  useEffect(() => {
+    filled.current = known
+  }, [known])
+
   useEffect(
     () =>
       beforeChatsChange(() => {
-        if (!flipFrom.current) moving()
+        if (flipFrom.current) return
+        moving()
+        if (filled.current || !flipFrom.current) return
+        const was: Snapshot = flipFrom.current
+        flipFrom.current = new Map([...was].map(([key, place]) => [`before ${key}`, place]))
       }),
     [],
   )
