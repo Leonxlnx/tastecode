@@ -146,17 +146,27 @@ function topOf(el: Element, base: number) {
  * All of them are found before any is finished: reading a CSS animation's timing brings the
  * page's style and layout up to date, so reading it after another one finished laid the page
  * out once per animation (55 times for five turns drawn back).
+ * Several turns are asked for at once, at their column: each question goes through every animation
+ * of the page, and 1,000 turns drawn for Find were 1,000 questions (13 s).
  */
 export function settled(wraps: Iterable<Element>) {
   if (typeof CSSAnimation === 'undefined') return
+  const own = new Set(wraps)
+  const [first] = own
+  const column = own.size > 1 ? first?.parentElement : null
+  const within = (animation: Animation) => {
+    let el = (animation.effect as KeyframeEffect | null)?.target ?? null
+    while (el && el.parentElement !== column) el = el.parentElement
+    return el !== null && own.has(el)
+  }
+  const running = column?.getAnimations
+    ? column.getAnimations({ subtree: true }).filter(within)
+    : [...own].flatMap((wrap) => wrap.getAnimations?.({ subtree: true }) ?? [])
   const ending: Animation[] = []
-  for (const wrap of wraps) {
-    if (!wrap.getAnimations) continue
-    for (const animation of wrap.getAnimations({ subtree: true })) {
-      if (!(animation instanceof CSSAnimation)) continue
-      if (animation.effect?.getTiming().iterations === Infinity) continue
-      ending.push(animation)
-    }
+  for (const animation of running) {
+    if (!(animation instanceof CSSAnimation)) continue
+    if (animation.effect?.getTiming().iterations === Infinity) continue
+    ending.push(animation)
   }
   for (const animation of ending) animation.finish()
 }
