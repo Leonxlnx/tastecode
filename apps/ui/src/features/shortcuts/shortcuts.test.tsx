@@ -179,7 +179,8 @@ describe('what can be a shortcut', () => {
     // A number goes to a tab: that one can't be given up.
     expect(whoHas(press('3', 'Digit3'), 'sidebar')?.id).toBeUndefined()
     expect(whoHas(press('3', 'Digit3'), 'sidebar')?.label).toBe('Go to a tab')
-    expect(whoHas(press('l', 'KeyL'), 'sidebar')).toBeUndefined()
+    expect(whoHas(press('l', 'KeyL'), 'sidebar')?.label).toBe('Address field in the Browser')
+    expect(whoHas(press('L', 'KeyL', { shiftKey: true }), 'sidebar')).toBeUndefined()
   })
 })
 
@@ -227,12 +228,12 @@ describe('Settings › Keyboard shortcuts', () => {
     const row = document.activeElement!.closest('.yl-set__keyrow')!
     expect(row.firstElementChild!.textContent).toBe(SIDEBAR)
     send(press('Control', 'ControlLeft'))
-    send(press('l', 'KeyL'))
+    send(press('u', 'KeyU'))
     // The keys were a choice: nothing in the window acted on them.
     expect(heard).not.toHaveBeenCalled()
-    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘L' : 'Ctrl L')).toBeTruthy()
+    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘U' : 'Ctrl U')).toBeTruthy()
     expect(document.activeElement).toBe(key(SIDEBAR))
-    expect(hint()).toBe(MAC ? '⌘L' : 'Ctrl L')
+    expect(hint()).toBe(MAC ? '⌘U' : 'Ctrl U')
     fireEvent.click(ui.getByRole('button', { name: `Reset ${SIDEBAR}` }))
     expect(within(key(SIDEBAR)).getByText(MAC ? '⌘B' : 'Ctrl B')).toBeTruthy()
     expect(hint()).toBe('own')

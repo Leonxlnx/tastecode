@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setThemeChoice } from '../../theme'
 import { cueGround, LiveCanvas, type LiveFrame, type Painter } from './live'
 
 /** As much of WebGL2 as the canvas itself touches; `chip` is what it says draws it. */
@@ -74,6 +75,33 @@ describe('a living background', () => {
     expect(drawn).toHaveLength(1)
     expect(drawn[0]).toMatchObject({ seconds: 0, bloom: 1, wave: 1, glow: 0 })
     expect(run(5000)).toBe(0)
+  })
+
+  it('draws once more while it stands for another size, another look and what it is told, and only then', () => {
+    let resized = () => undefined as void
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(tell: () => void) {
+          resized = tell
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    setThemeChoice('light')
+    const { live, drawn } = made({ alive: false })
+    run(3000)
+    expect(drawn).toHaveLength(1)
+    const changes = [() => resized(), () => setThemeChoice('dark'), () => live!.live(false)]
+    for (const [at, change] of changes.entries()) {
+      change()
+      run(3000)
+      expect(drawn).toHaveLength(at + 2)
+    }
+    expect(drawn.at(-1)!.seconds).toBe(0)
+    expect(run(5000)).toBe(0)
+    live!.dispose()
   })
 
   it('comes up to speed and to rest softly, and then asks for no frame at all', () => {

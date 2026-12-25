@@ -274,6 +274,21 @@ describe('Escape in the address field', () => {
   })
 })
 
+it('takes Ctrl+L to the address field, and leaves Ctrl+Shift+L and a press that is spent', async () => {
+  await act(async () => root.render(<BrowserPane active />))
+  await openPage('http://127.0.0.1:4703/page')
+  const press = async (more: KeyboardEventInit, spent = false) => {
+    await act(async () => field().blur())
+    const key = new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, cancelable: true, ...more })
+    if (spent) key.preventDefault()
+    await act(async () => void document.dispatchEvent(key))
+    return document.activeElement === field()
+  }
+  expect(await press({})).toBe(true)
+  expect(await press({ key: 'L', shiftKey: true })).toBe(false)
+  expect(await press({}, true)).toBe(false)
+})
+
 describe('Enter in the address field of an agent’s page', () => {
   const AGENTS = 'https://shop.test/cart?ref=agent'
 

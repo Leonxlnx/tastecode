@@ -908,14 +908,15 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'l') {
+      const held = (e.metaKey || e.ctrlKey) && !e.altKey
+      if (held && !e.shiftKey && !e.defaultPrevented && e.key.toLowerCase() === 'l') {
         e.preventDefault()
         field.current?.focus()
         field.current?.select()
       }
       // Find while focus is in this Browser's own bar (inside the page the shell sends it).
       const inPane = field.current?.closest('.yl-pane')?.contains(document.activeElement)
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f' && inPane && first) {
+      if (held && e.key.toLowerCase() === 'f' && inPane && first) {
         e.preventDefault()
         openFind()
       }
