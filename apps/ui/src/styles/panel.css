@@ -2865,7 +2865,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 4px;
+  gap: 8px;
   padding: 2px 8px 10px 35px;
 }
 
