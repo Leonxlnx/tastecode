@@ -547,10 +547,12 @@ that fails here must stop the release, not be worked around.
    native modules (such as `@napi-rs/keyring-darwin-x64`) for x64 instead of the host CPU;
    without it the Intel app has no keyring binding. node-pty needs nothing: an arm64
    `build/Release` binding fails to load in the x64 app and it falls back to its bundled
-   `prebuilds/darwin-x64`, which step 5's proof exercises.
+   `prebuilds/darwin-x64`, which step 5's proof exercises. pnpm 11 skips an install whose
+   lockfile and `node_modules` look unchanged and answers "Already up to date" without fetching
+   the x64 packages, so turn that shortcut off:
 
    ```sh
-   pnpm install --frozen-lockfile --cpu=x64
+   pnpm install --frozen-lockfile --cpu=x64 --no-optimistic-repeat-install
    ls node_modules/.pnpm | grep keyring-darwin-x64
    ```
 
