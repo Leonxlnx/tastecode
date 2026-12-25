@@ -115,6 +115,7 @@ import {
   WorktreeDirty,
   restoreWorktree,
 } from './worktree.js'
+import { copyLocalFiles, dropLocalCopies } from './worktree-files.js'
 import type {
   Account,
   AccountId,
@@ -3195,6 +3196,13 @@ export class Orchestrator {
     return 'kept'
   }
 
+  /** A new checkout gets the project's local files (`.env`); a chat starts without them too. */
+  async #bringLocalFiles(worktree: Worktree): Promise<void> {
+    await copyLocalFiles(worktree).catch((error: unknown) =>
+      this.#onLog(`[worktree] local files not copied: ${errorMessage(error)}`),
+    )
+  }
+
   /**
    * Where the uncommitted changes of the chat this one continues went, for its
    * first prompt and its note. Undefined when there were none to carry.
@@ -3569,6 +3577,7 @@ export class Orchestrator {
     const worktree = options.isolate
       ? await createWorktree(resolvedWorkspacePath, threadId, this.#worktreeRoot, options.baseRef)
       : undefined
+    if (worktree) await this.#bringLocalFiles(worktree)
     const continuedChanges =
       worktree && continueFrom !== undefined
         ? await this.#carryEarlierChanges(continueFrom, worktree)
@@ -4532,11 +4541,15 @@ export class Orchestrator {
       const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
         writtenPaths(this.#store.writesAfter(id, 0)),
       )
+      // The project's own local files are no work of the sub-agent's.
+      const local = { ...worktree, repoPath: ownerFolder }
+      await dropLocalCopies(local).catch(() => undefined)
       const ignored = await ignoredCheckoutFiles(folder, {
         reportedPaths,
         ...(worktree.workPath ? { workPath: worktree.workPath } : {}),
       })
       if (ignored === undefined || ignored.length > 0) {
+        await this.#bringLocalFiles(local)
         const why =
           ignored === undefined
             ? 'Git could not check it for ignored files'
@@ -4578,7 +4591,9 @@ export class Orchestrator {
     await this.#settlingCheckouts.get(threadId)?.catch(() => undefined)
     if (existsSync(worktree.path)) return
     const owner = this.#store.thread(this.#store.thread(threadId)!.ownerThreadId!)
-    await restoreWorktree(worktree, owner?.worktreePath ?? worktree.repoPath)
+    const from = owner?.worktreePath ?? worktree.repoPath
+    await restoreWorktree(worktree, from)
+    await this.#bringLocalFiles({ ...worktree, repoPath: from })
   }
 
   /**
@@ -4645,6 +4660,7 @@ export class Orchestrator {
           `${spec.provider}-${crypto.randomUUID()}`,
           this.#worktreeRoot,
         )
+        await this.#bringLocalFiles(worktree)
         assertCurrent()
       }
       const workspacePath = worktree?.workPath ?? worktree?.path ?? parentPath
