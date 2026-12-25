@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
 /** Which rows were drawn again, by their item. */
 const drawn = vi.hoisted(() => [] as string[])
+const sent = vi.hoisted(() => [] as unknown[])
 
 vi.mock('../host', async (original) => ({
   ...(await original<typeof import('../host')>()),
@@ -17,7 +18,7 @@ vi.mock('../host', async (original) => ({
     available: true,
     engine: false,
     demo: false,
-    send: () => {},
+    send: (message: unknown) => sent.push(message),
     on: (listener: (message: unknown) => void) => {
       heard.add(listener)
       return () => heard.delete(listener)
@@ -83,12 +84,13 @@ afterEach(async () => {
 })
 
 const nothing = () => {}
-const draw = (active: boolean) =>
+const draw = (active: boolean, leaving = false) =>
   act(() =>
     root!.render(
       <ChatView
         id="c1"
         active={active}
+        leaving={leaving}
         onInfo={nothing}
         onChanges={nothing}
         onNew={nothing}
@@ -132,6 +134,7 @@ describe('an answer that streams in a tab out of sight', () => {
     })
     await draw(true)
     await piece(' it')
+    sent.length = 0
     await draw(false)
     drawn.length = 0
   })
@@ -152,6 +155,18 @@ describe('an answer that streams in a tab out of sight', () => {
     await piece(' and on')
     expect(answer()).toBe('So it 0 1 2 3 4 5 6 7 8 9 and on')
     expect(drawn).toEqual(['x99'])
+  })
+
+  it('is told to the server as out of sight by the tab just left', () => {
+    expect(sent).toContainEqual({ type: 'chat.shown', chat: 'c1', shown: false })
+  })
+
+  it('keeps its mark while the page that was left still fades', async () => {
+    await draw(true)
+    await draw(false, true)
+    expect(page.querySelector('.yl-now .yl-run')).not.toBeNull()
+    await draw(false)
+    expect(page.querySelector('.yl-now .yl-run')).toBeNull()
   })
 
   it('draws the whole answer once its turn has ended, still out of sight', async () => {
