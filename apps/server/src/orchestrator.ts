@@ -3204,6 +3204,18 @@ export class Orchestrator {
     )
   }
 
+  /** The folder a continued chat worked in, when its project is another one than `projectPath`. */
+  #movedFrom(earlierId: string, projectPath: string): string | undefined {
+    const earlier = this.#store.thread(earlierId)
+    if (!earlier) return undefined
+    const key = (folder: string) => {
+      const full = path.resolve(resolveWorkspacePath(folder))
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    }
+    if (key(earlier.projectPath) === key(projectPath)) return undefined
+    return earlier.worktreePath ?? earlier.projectPath
+  }
+
   /**
    * Where the uncommitted changes of the chat this one continues went, for its
    * first prompt and its note. Undefined when there were none to carry.
@@ -3591,9 +3603,12 @@ export class Orchestrator {
 
     // A chat that continues another of the same provider carries its session on;
     // one on another provider gets the conversation in its first prompt only.
+    // So does one in another project: a copied session would go on working in the
+    // folder it was about, and has no place to be told otherwise.
     const saved =
       continueFrom !== undefined &&
       options.agent === undefined &&
+      this.#movedFrom(continueFrom, projectPath) === undefined &&
       this.#store.thread(continueFrom)?.provider === provider
         ? this.#savedSession(continueFrom)
         : undefined
@@ -7571,10 +7586,15 @@ export class Orchestrator {
     const chats = await this.#earlierChats(threadId)
     const continued = chats.pop()
     if (!continued) return prompt
+    const thread = this.#store.thread(threadId)
     return (
       continuationPromptFromReplay(continued, prompt, {
         earlier: chats,
         changes: this.earlierChanges(threadId),
+        movedFrom:
+          thread?.continuedFrom === undefined
+            ? undefined
+            : this.#movedFrom(thread.continuedFrom, thread.projectPath),
       }) ?? prompt
     )
   }

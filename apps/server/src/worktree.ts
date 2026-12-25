@@ -185,7 +185,9 @@ export type CarriedChanges = { carried: true } | { carried: false; reason: strin
  * Copy the uncommitted changes of one checkout into a private checkout that
  * was just created: tracked edits whether staged or not, deleted files, and
  * untracked files outside the ignore rules, binary ones included. Undefined
- * when there is nothing to carry, which includes a checkout that is gone.
+ * when there is nothing to carry, which includes a checkout that is gone and
+ * one of another repository: a chat can be carried on in another project, where
+ * a patch of this one means nothing or, worse, fits.
  *
  * `from` is only read, so its changes also stay where they are. They go over
  * as one patch that git applies whole or not at all, so a refusal leaves `to`
@@ -197,6 +199,8 @@ export async function carryUncommittedChanges(
   maxPatchBytes = MAX_CARRIED_PATCH_BYTES,
 ): Promise<CarriedChanges | undefined> {
   if (!existsSync(from)) return undefined
+  const [its, own] = await Promise.all([commonFolder(from), commonFolder(to.path)])
+  if (its !== undefined && own !== undefined && its !== own) return undefined
   try {
     // A checkpoint snapshot records exactly this, on a temporary index: the
     // working tree with its untracked files, as a commit whose parent is HEAD.
@@ -229,6 +233,12 @@ export async function carryUncommittedChanges(
   } catch (error) {
     return { carried: false, reason: carryFailure(error, maxPatchBytes) }
   }
+}
+
+/** The git folder all checkouts of a repository share; undefined where git names none. */
+async function commonFolder(checkout: string): Promise<string | undefined> {
+  const folder = await git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  return folder ? comparable(folder) : undefined
 }
 
 /**
