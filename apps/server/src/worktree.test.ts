@@ -596,6 +596,20 @@ describe('a checkout with a folder linked into it', () => {
     expect(existsSync(worktree.path)).toBe(false)
     expect(readFileSync(real, 'utf8')).toBe('x\n')
   })
+
+  it('is removed without it when the link stands for a tracked folder', async () => {
+    mkdirSync(path.join(repo, 'assets'))
+    writeFileSync(path.join(repo, 'assets', 'logo.txt'), 'logo\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'assets')
+    const worktree = await createWorktree(repo, 'thread-linked-assets', root)
+    rmSync(path.join(worktree.path, 'assets'), { recursive: true })
+    symlinkSync(path.join(repo, 'assets'), path.join(worktree.path, 'assets'), 'junction')
+
+    await removeWorktree(worktree, true)
+    expect(existsSync(worktree.path)).toBe(false)
+    expect(readFileSync(path.join(repo, 'assets', 'logo.txt'), 'utf8')).toBe('logo\n')
+  })
 })
 
 describe('hasUncommittedChanges', () => {

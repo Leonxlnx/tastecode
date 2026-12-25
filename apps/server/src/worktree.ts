@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { lstat, readdir, readlink, rm, unlink } from 'node:fs/promises'
+import { readdir, readlink, rm, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { existsOnThisComputer } from '@harness/proc/network-links'
@@ -312,30 +312,27 @@ export async function removeWorktree(
 /**
  * Takes the links to anything outside a checkout out of it before git deletes it. On Windows git
  * goes through a junction and empties the folder behind it, such as the project's own
- * `node_modules` that an agent linked instead of installing. Links that git tracks are safe.
+ * `node_modules` that an agent linked instead of installing. Links that git tracks stay: it
+ * takes them for links, and would take the checkout for changed without them.
  */
 async function dropLinksOutside(checkout: string): Promise<void> {
   if (process.platform !== 'win32' || !existsSync(checkout)) return
-  const untracked = await git(
-    checkout,
-    ['ls-files', '--others', '--directory', '-z'],
-    STATUS_TIMEOUT_MS,
+  const listed = await git(checkout, ['ls-files', '--stage', '-z'], STATUS_TIMEOUT_MS)
+  const tracked = new Set(
+    (listed ?? '').split('\0').flatMap((entry) => {
+      const file = entry.startsWith('120000 ') ? entry.slice(entry.indexOf('\t') + 1) : ''
+      return file ? [path.join(checkout, file).toLowerCase()] : []
+    }),
   )
-  // Git cannot say: look everywhere.
-  const pending =
-    untracked === undefined
-      ? [checkout]
-      : untracked.split('\0').flatMap((entry) => (entry ? [path.join(checkout, entry)] : []))
   const inside = `${path.resolve(checkout).toLowerCase()}${path.sep}`
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    const entry = next.replace(/[\\/]+$/, '')
-    const stats = await lstat(entry).catch(() => undefined)
-    if (stats?.isSymbolicLink()) await dropLink(entry, inside)
-    if (!stats?.isDirectory()) continue
-    for (const child of await readdir(entry, { withFileTypes: true })) {
-      const full = path.join(entry, child.name)
-      if (child.isSymbolicLink()) await dropLink(full, inside)
-      else if (child.isDirectory()) pending.push(full)
+  // Everywhere: git lists neither what a submodule holds nor a link in place of a tracked folder.
+  const pending = [checkout]
+  for (let folder = pending.pop(); folder !== undefined; folder = pending.pop()) {
+    for (const child of await readdir(folder, { withFileTypes: true })) {
+      const full = path.join(folder, child.name)
+      if (child.isDirectory()) pending.push(full)
+      else if (child.isSymbolicLink() && !tracked.has(full.toLowerCase()))
+        await dropLink(full, inside)
     }
   }
 }
