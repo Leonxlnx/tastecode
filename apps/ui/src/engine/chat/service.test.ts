@@ -2073,6 +2073,7 @@ describe('a chat being started', () => {
     expect(history?.missing).toBeUndefined()
     expect(JSON.stringify(history?.items)).toContain(said)
     // Retry: sent again from its own box, it starts and the message goes.
+    const retried = Date.now()
     again.service.handle({
       type: 'chat.send',
       chat: 'ui-1',
@@ -2083,6 +2084,12 @@ describe('a chat being started', () => {
     await wait(FLUSH_MS)
     expect(again.asked('thread.start')).toHaveLength(1)
     expect(again.asked('thread.sendTurn').at(-1)).toMatchObject({ threadId: 'th-new' })
+    // It works from now, not from the start that failed, and no longer says it was not sent.
+    expect(infoOf(again.out, 'ui-1').since).toBeGreaterThanOrEqual(retried)
+    again.service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait(FLUSH_MS)
+    expect(JSON.stringify(again.of('chat.history').at(-1)?.items)).toContain('go')
+    expect(JSON.stringify(again.of('chat.history').at(-1)?.items)).not.toContain(said)
     // Started: it is no longer kept as a failed start.
     expect(JSON.parse(first.kept.all.get('tastecode.ui.failedStarts') ?? '[]')).toEqual([])
     const third = engine({}, first.kept)
