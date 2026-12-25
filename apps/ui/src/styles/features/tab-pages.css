@@ -92,17 +92,3 @@ html[data-tab-close='left'] .yl-term-tab__close {
   right: auto;
   left: 5px;
 }
-
-/* Its setting: the words, and Left or Right at the row's end (under them where it's narrow). */
-.f-tabs-side {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  min-height: 52px;
-  padding: 9px 8px 10px 14px;
-}
-
-.f-tabs-side .yl-set__words {
-  flex-basis: 150px;
-}

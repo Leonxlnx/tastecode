@@ -4569,6 +4569,8 @@ export class Orchestrator {
       try {
         await removeWorktree(worktree)
       } catch (error) {
+        // It stays, so it can be worked in again: with the project's settings.
+        await this.#bringLocalFiles(local)
         return {
           branch,
           text: `Its work is on the branch ${branch}; its checkout stays at ${folder}: ${errorMessage(error)}`,
@@ -8741,6 +8743,18 @@ export class Orchestrator {
    */
   async hasUnsavedWork(threadId: string): Promise<boolean> {
     return (await this.unsavedWork(threadId)) !== 'clean'
+  }
+
+  /** Git forgot this chat's checkout, but its folder could not go: what is left of it. */
+  async checkoutLeftBehind(threadId: string): Promise<boolean> {
+    const stored = this.#store.thread(threadId)
+    const removing = this.#store.worktreeRemoval(threadId)
+    if (!stored || removing === undefined) return false
+    return isLeftover({
+      path: removing,
+      branch: stored.worktreeBranch ?? '',
+      repoPath: resolveWorkspacePath(stored.projectPath),
+    })
   }
 
   /** The same, with `unknown` told apart: git could not say, as on a timeout. */

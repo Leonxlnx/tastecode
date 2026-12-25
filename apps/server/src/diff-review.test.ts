@@ -736,6 +736,75 @@ describe('structured diff review', () => {
     )
   })
 
+  it('brings back a folder that a file took the place of, and the other way round', async () => {
+    mkdirSync(path.join(repo, 'a', 'd'), { recursive: true })
+    writeFileSync(path.join(repo, 'a', 'b.txt'), 'b\n')
+    writeFileSync(path.join(repo, 'a', 'd', 'c.txt'), 'c\n')
+    git('add', '.')
+    git('commit', '-m', 'folder')
+    rmSync(path.join(repo, 'a'), { recursive: true })
+    writeFileSync(path.join(repo, 'a'), 'a file now\n')
+    git('add', '-A')
+    const toFile = git('diff', '--cached', '--binary', '--no-color')
+    git('commit', '-m', 'file')
+
+    await reverseUnifiedDiff(repo, toFile)
+    expect(readFileSync(path.join(repo, 'a', 'b.txt'), 'utf8')).toBe('b\n')
+    expect(readFileSync(path.join(repo, 'a', 'd', 'c.txt'), 'utf8')).toBe('c\n')
+
+    git('add', '-A')
+    const toFolder = git('diff', '--cached', '--binary', '--no-color')
+    await reverseUnifiedDiff(repo, toFolder)
+    expect(readFileSync(path.join(repo, 'a'), 'utf8')).toBe('a file now\n')
+  })
+
+  it.each(['a file', 'an empty folder'])(
+    'leaves everything alone where a file would replace a folder with %s of its own',
+    async (what) => {
+      writeFileSync(path.join(repo, 'a'), 'a file\n')
+      writeFileSync(path.join(repo, 'z.txt'), 'before\n')
+      git('add', '.')
+      git('commit', '-m', 'file')
+      rmSync(path.join(repo, 'a'))
+      mkdirSync(path.join(repo, 'a'))
+      writeFileSync(path.join(repo, 'a', 'b.txt'), 'b\n')
+      writeFileSync(path.join(repo, 'z.txt'), 'after\n')
+      git('add', '-A')
+      const patch = git('diff', '--cached', '--binary', '--no-color')
+      if (what === 'a file') writeFileSync(path.join(repo, 'a', 'keep.txt'), 'mine\n')
+      else mkdirSync(path.join(repo, 'a', 'empty'))
+
+      await expect(reverseUnifiedDiff(repo, patch)).rejects.toMatchObject({
+        cause: { message: 'Directory contains unrelated files and cannot be replaced: a' },
+      })
+
+      expect(readFileSync(path.join(repo, 'a', 'b.txt'), 'utf8')).toBe('b\n')
+      expect(readFileSync(path.join(repo, 'z.txt'), 'utf8')).toBe('after\n')
+    },
+  )
+
+  it('leaves everything alone where a file cannot come back under another file', async () => {
+    mkdirSync(path.join(repo, 'a'))
+    writeFileSync(path.join(repo, 'a', 'b.txt'), 'b\n')
+    git('add', '.')
+    git('commit', '-m', 'folder')
+    rmSync(path.join(repo, 'a'), { recursive: true })
+    writeFileSync(path.join(repo, 'a'), 'a file now\n')
+    writeFileSync(path.join(repo, 'staged.txt'), 'second\n')
+    git('add', '-A')
+    // One file in two sections, so the patch is taken back section by section.
+    const patch = [
+      git('diff', '--cached', '--binary', '--no-color', '--', 'a'),
+      'diff --git a/staged.txt b/staged.txt\n--- a/staged.txt\n+++ b/staged.txt\n@@ -1,1 +1,1 @@\n-original\n+first\n',
+      'diff --git a/staged.txt b/staged.txt\n--- a/staged.txt\n+++ b/staged.txt\n@@ -1,1 +1,1 @@\n-first\n+second\n',
+    ].join('')
+
+    await expect(reverseUnifiedDiff(repo, patch)).rejects.toThrow()
+
+    expect(readFileSync(path.join(repo, 'a'), 'utf8')).toBe('a file now\n')
+    expect(readFileSync(path.join(repo, 'staged.txt'), 'utf8')).toBe('second\n')
+  })
+
   it('keeps the blank line that ends a binary patch before the next file', async () => {
     writeFileSync(path.join(repo, 'asset.bin'), Buffer.from([0, 1, 2, 3]))
     git('add', 'asset.bin')

@@ -9,7 +9,7 @@
  * snoozed it), with Undo: its button, or Ctrl/⌘ Z outside a text field. Any of these stays while
  * the pointer or the focus is on it. It folds in and out like the agents card. When this window's
  * own server couldn't start (another program holds its port, or it stopped for a reason it wrote)
- * it says why, with Retry.
+ * it says why, with Try again.
  */
 import { useEffect, useState } from 'react'
 import { host } from '../../host'
@@ -37,10 +37,10 @@ function undoes(e: KeyboardEvent) {
   return !(e.target instanceof Element && e.target.closest(TEXT))
 }
 
-export const CONNECTING = 'Connecting to the server…'
-export const RECONNECTING = 'Reconnecting to the server…'
-export const OTHER_APP = `Another ${PRODUCT} is running, so this window can’t reach its own server. Quit the other one, then open this one again.`
-export const GONE = `This window’s ${PRODUCT} server has stopped. Open ${PRODUCT} again to carry on.`
+export const CONNECTING = 'Connecting…'
+export const RECONNECTING = 'Reconnecting…'
+export const OTHER_APP = `${PRODUCT} is already open. Close the other one, then open this one again.`
+export const GONE = `${PRODUCT} has stopped. Close this window and open it again to carry on.`
 
 function takeBack({ n, undo }: Notice, byKeys: boolean) {
   doneNotice(n)
@@ -52,7 +52,7 @@ type Line = {
   text: string
   tone: 'quiet' | 'done' | 'high' | 'error'
   running?: boolean
-  /** Retry: start this window's server again. */
+  /** Try again: start this window's server again. */
   retry?: boolean
 }
 
@@ -152,7 +152,7 @@ export function ConnectionLine() {
                   <>
                     {' '}
                     <button type="button" className="yl-set__btn" onClick={retryServer}>
-                      Retry
+                      Try again
                     </button>
                   </>
                 )}

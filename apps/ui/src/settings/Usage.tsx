@@ -4,16 +4,15 @@
  * bills). The classic client's usage page (apps/web `ui/UsageSettings.tsx`) in this window's
  * look: the period's totals under the heading, then a sheet per agent with its tokens a day
  * (a week on long periods), its sign-ins when there are several, and its models; then what
- * caching saved, what the values mean and when the index was built. The period is a chip
- * that opens a menu; the refresh tool looks for new usage. Under that, the index can be
- * rebuilt from scratch, asked in place first.
+ * caching saved, what the values mean and when it was counted. The period is a chip
+ * that opens a menu; the refresh tool looks for new usage. Under that, everything can be
+ * counted again from scratch.
  *
  * Plan limits stay where they already are in this window (Settings › Agents, the profile
  * menu), so they aren't repeated here. Without TasteCode's server there's no usage, and
  * Settings leaves the section out. State: features/usage/usage.ts. Styles:
  * styles/features/usage.css.
  */
-import { Fold } from '../Fold'
 import { useEffect, useRef, useState } from 'react'
 import type { UsageAgent, UsageHistory, UsageModel } from '@yolren/contracts'
 import { nameOf, useAgents, useNow } from '../agents'
@@ -29,6 +28,7 @@ import { RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Tip } from '../Tip'
+import { Heading, SettingRow } from './parts'
 import {
   ago,
   axisTicks,
@@ -159,12 +159,12 @@ export function Usage() {
       )}
       {indexing && history?.agents.length ? (
         <p className="yl-set__hint">
-          Reading your agents’ histories{progressOf(indexing)}. The figures fill in as it goes.
+          Counting{progressOf(indexing)}. The numbers fill in as it goes.
         </p>
       ) : null}
       {readFailed && history && (
         <p className="yl-set__hint f-usage-failed">
-          <span>The last read didn’t work, so these figures are from the one before.</span>
+          <span>These numbers are from the last time. Counting again didn’t work.</span>
           <button className="yl-set__btn" onClick={refreshUsage}>
             Try again
           </button>
@@ -186,7 +186,7 @@ export function Usage() {
             ) : (
               <p className="yl-set__loading">
                 <RunningIcon kind="chase" />
-                Reading your agents’ histories…
+                Counting your usage…
               </p>
             )}
           </div>
@@ -197,7 +197,7 @@ export function Usage() {
             {indexing ? (
               <p className="yl-set__loading">
                 <RunningIcon kind="chase" />
-                Reading your agents’ histories{progressOf(indexing)}…
+                Counting your usage{progressOf(indexing)}…
               </p>
             ) : (
               <p className="yl-set__loading">No sessions {periodOf(history.period).within}.</p>
@@ -342,23 +342,22 @@ function Notes({
   const meaning = [
     ...(history.tokens > 0
       ? [
-          'Values are what the tokens would cost at public API list prices, not what your plans bill.',
+          'The amounts are what these tokens would cost at public API prices, not what your plan bills.',
         ]
       : []),
     ...(partial
       ? [
-          `Public prices cover ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the total is a partial estimate.`,
+          `Prices are known for ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the real total is higher.`,
         ]
       : []),
     ...history.warnings,
-    ...(sibling ? ['≈ marks a model priced from a sibling.'] : []),
+    ...(sibling ? ['≈ is an estimate from a similar model.'] : []),
   ]
   return (
     <div className="f-usage-notes">
       {history.tokens > 0 && (
         <p className="yl-set__hint">
-          Caching saved {formatValue(history.cacheSavings)}. Without it, these tokens would come to{' '}
-          {formatValue(history.value + history.cacheSavings)}.
+          Reusing what an agent had already read saved {formatValue(history.cacheSavings)}.
         </p>
       )}
       {meaning.length > 0 && <p className="yl-set__hint">{meaning.join(' ')}</p>}
@@ -366,88 +365,53 @@ function Notes({
       {!indexing && (
         <p className="yl-set__hint">
           {history.indexedAt > 0
-            ? `Indexed ${ago(history.indexedAt, now)} from ${plural(history.files, 'file', 'files')} in ${histories}.`
-            : 'Not indexed yet.'}
+            ? `Counted ${ago(history.indexedAt, now)} from ${histories} on this computer.`
+            : 'Not counted yet.'}
         </p>
       )}
     </div>
   )
 }
 
-/** The index, built again from scratch: asked in place, then followed until it's read. */
+/** Counts everything again from scratch, then says how far it is until it's read. The chats and
+    the agents' own histories are only read, so it starts at once, with nothing to confirm. */
 function Rebuild() {
   const { rebuilding, rebuilt, failed, history } = useUsage()
-  const [asking, setAsking] = useState(false)
   const reading = rebuilt ? history?.scanning : undefined
   const error = failed?.action === 'rebuild' ? failed.error : undefined
 
   return (
     <>
-      <div className="yl-set__heading">
-        <h2>Usage index</h2>
-      </div>
-      <p className="yl-set__hint">
-        The figures come from an index of the agents’ own histories on this computer, kept up to
-        date as they grow.
-      </p>
+      <Heading title="Numbers look wrong?" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          <div className="f-usage-index">
-            <span className="yl-set__words">
-              <span className="yl-set__label">Rebuild the index</span>
-              <span className="yl-set__about">
-                Reads every agent’s history again from the start
-              </span>
-            </span>
+          <SettingRow
+            label="Count again from the start"
+            detail={
+              error ? (
+                <span className="yl-set__note--error" role="alert">
+                  It didn’t start. {error}
+                </span>
+              ) : (
+                'Takes a few minutes. Your chats stay as they are'
+              )
+            }
+          >
             {rebuilding || reading ? (
-              <span className="yl-set__state">
+              <span className="yl-set__state" role="status">
                 <RunningIcon kind="chase" />
                 {!reading
-                  ? 'Clearing'
+                  ? 'Starting'
                   : reading.total > 0
-                    ? `Reading · ${formatInteger(reading.done)} of ${formatInteger(reading.total)} files`
-                    : 'Reading'}
+                    ? `${formatInteger(reading.done)} of ${formatInteger(reading.total)} files`
+                    : 'Counting'}
               </span>
             ) : (
-              !asking && (
-                <button className="yl-set__btn" onClick={() => setAsking(true)}>
-                  Rebuild…
-                </button>
-              )
+              <button className="yl-set__btn" onClick={rebuildUsage}>
+                Count again
+              </button>
             )}
-          </div>
-          <div className="yl-acc" data-open={asking || undefined} inert={!asking}>
-            <div className="yl-acc__inner">
-              <div className="f-usage-ask">
-                <div className="yl-set__ask">
-                  <span>
-                    Clear the index and read every history again? Your chats and the agents’ own
-                    histories stay as they are.
-                  </span>
-                  <button className="yl-set__btn" onClick={() => setAsking(false)}>
-                    Cancel
-                  </button>
-                  <button
-                    className="yl-set__btn"
-                    data-ink=""
-                    onClick={() => {
-                      setAsking(false)
-                      rebuildUsage()
-                    }}
-                  >
-                    Rebuild
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <Fold>
-            {error && (
-              <p className="yl-set__note yl-set__note--error f-usage-error">
-                The index couldn’t be cleared. {error}
-              </p>
-            )}
-          </Fold>
+          </SettingRow>
         </div>
       </div>
     </>

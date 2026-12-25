@@ -263,6 +263,8 @@ export function CommitBox({
   const anything = files > 0 || push || create || pr || error || done || form || ship
   if (!anything) return null
 
+  // The one write under way here, Ship's own included.
+  const step = busy ?? ship?.step
   const ready = message.trim().length > 0 && !busy && !running
 
   const draft = async () => {
@@ -314,7 +316,7 @@ export function CommitBox({
   }
 
   const pushIt = async () => {
-    if (busy || running) return
+    if (step || running) return
     setFoot(path, { busy: 'push', error: null, done: null })
     const answer = await ask((id) => ({ type: 'repo.push', id, ...place }), 'repo.pushed')
     setFoot(
@@ -328,7 +330,7 @@ export function CommitBox({
   }
 
   const open = async (input: PullRequestText) => {
-    if (busy || running || !create) return
+    if (step || running || !create) return
     setFoot(path, { busy: 'pr', error: null, done: null })
     const answer = await ask(
       (id) => ({
@@ -368,7 +370,12 @@ export function CommitBox({
     sent()
     const said = shipSummary(result)
     if (result.failed)
-      return setFoot(path, { ship: null, error: `${said}\n${result.failed.error}` })
+      return setFoot(path, {
+        ship: null,
+        error: `${said}\n${result.failed.error}`,
+        // Not committed: what was written in the form is the commit box's again, for the next try.
+        ...(result.done.includes('commit') ? {} : { drafted: null, message: text }),
+      })
     const made = result.pr
     setFoot(path, {
       ship: null,
@@ -404,7 +411,6 @@ export function CommitBox({
     })
   }
 
-  const step = busy ?? ship?.step
   const writing = step === 'commit' || step === 'push' ? step : null
   const head = branch !== undefined
   return (
@@ -438,7 +444,7 @@ export function CommitBox({
           {push && (
             <button
               className="f-commit-btn yl-hov yl-tipped"
-              disabled={busy !== null || running}
+              disabled={!!step || running}
               aria-busy={busy === 'push' || undefined}
               aria-label={
                 push.upstream
@@ -465,7 +471,7 @@ export function CommitBox({
           {create && !form && (
             <button
               className="f-commit-btn yl-hov"
-              disabled={busy !== null || running}
+              disabled={!!step || running}
               onClick={() =>
                 setFoot(path, {
                   error: null,
@@ -568,7 +574,7 @@ export function CommitBox({
                   type="button"
                   className="f-commit-btn yl-hov yl-tipped"
                   aria-label={SHIP_WORDS.shipHint}
-                  disabled={busy !== null || running}
+                  disabled={!!step || running}
                   onClick={() => {
                     setFoot(path, {
                       error: null,
