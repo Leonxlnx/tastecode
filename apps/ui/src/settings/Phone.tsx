@@ -17,6 +17,7 @@
  * leaves the row out. Styles: styles/features/phone.css.
  */
 import { Fold } from '../Fold'
+import { Gliding } from '../Gliding'
 import { useEffect, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
@@ -131,7 +132,10 @@ function Access({ phone }: { phone: PhoneState }) {
         Use {PRODUCT_NAME} from your iPhone. Agents keep running here; the phone follows the same
         chats, models and access levels, live.
       </p>
-      <div className="yl-set__sheet">
+      <Gliding
+        className="yl-set__sheet"
+        of={`${phone.enabled} ${phone.addresses.length} ${issue ?? ''}`}
+      >
         <div className="yl-set__card">
           <Toggle
             label="Phone access"
@@ -161,7 +165,7 @@ function Access({ phone }: { phone: PhoneState }) {
             </p>
           )}
         </div>
-      </div>
+      </Gliding>
     </>
   )
 }
@@ -187,7 +191,10 @@ function Phones({ phone }: { phone: PhoneState }) {
         Open {PRODUCT_NAME} on your iPhone and scan the code shown here, or copy its link and paste
         it in the app. One code pairs one phone.
       </p>
-      <div className="yl-set__sheet">
+      <Gliding
+        className="yl-set__sheet"
+        of={[phone.devices.map((one) => one.id), phone.pairing ? 'code' : 'add', failed].join(' ')}
+      >
         <div className="yl-set__card">
           {phone.devices.length === 0 ? (
             <p className="yl-set__loading">No phone is paired yet.</p>
@@ -231,7 +238,7 @@ function Phones({ phone }: { phone: PhoneState }) {
             {failed}
           </p>
         )}
-      </div>
+      </Gliding>
     </>
   )
 }

@@ -112,7 +112,9 @@
   animation: yl-np-row 280ms var(--yl-pop) backwards;
 }
 
-.f-review-bar:last-child {
+/* Over nothing: no foot under it (panel/Commit.tsx draws an empty box then). */
+.yl-gliding:last-child > .f-review-bar,
+.yl-gliding:has(+ .yl-gliding:empty) > .f-review-bar {
   margin-bottom: 12px;
 }
 

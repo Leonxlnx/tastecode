@@ -999,6 +999,27 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
+/* Its parts change (Gliding.tsx): what doesn't fit its height yet is not drawn over its neighbours. */
+.yl-gliding {
+  flex: none;
+}
+
+.yl-gliding[data-resizing] {
+  overflow: hidden;
+}
+
+/* Parts of a settings page that arrive or take another's place. */
+.yl-set__sheet,
+.yl-set__account,
+.f-usage-totals,
+.f-usage-failed {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+:where(.yl-bg__card) > * {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
 /* What leaves a list is drawn over it where it was (Flipping.tsx). */
 .yl-flipping {
   position: relative;
@@ -1047,6 +1068,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   height: 100%;
   border-radius: inherit;
   background: var(--nd-text);
+  transition: width var(--dur-page-in) var(--ease-out);
 }
 
 .yl-limit__resets {
@@ -5976,6 +5998,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-top: 4px;
 }
 
+.yl-prs__group,
+.yl-prs__empty,
+.yl-limit {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
 .yl-prs__group {
   display: flex;
   flex-direction: column;
@@ -7022,6 +7050,19 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
   animation: yl-dd-in 180ms var(--nd-glide);
+}
+
+.yl-set__found {
+  animation: yl-arrive var(--dur-popup-in) var(--ease-out) backwards;
+}
+
+.yl-set__found[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-popup-out) ease;
+}
+
+.yl-set__found[data-resizing] {
+  overflow: hidden;
 }
 
 .yl-set__found .yl-set__hint {
@@ -8828,8 +8869,13 @@ button.yl-usage__use {
   animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
+.nd-nav__count[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
+}
+
 /* Nothing waits: its sign is as quiet as the others in the list. */
-.nd-nav__item:not(:has(> .nd-nav__count)) .yl-mark-waiting {
+.nd-nav__item:not(:has(> .nd-nav__count:not([data-gone]))) .yl-mark-waiting {
   color: inherit;
 }
 

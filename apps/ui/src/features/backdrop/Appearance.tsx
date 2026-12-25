@@ -7,6 +7,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react'
+import { Gliding } from '../../Gliding'
 import { PhotoIcon } from '../../icons'
 import { Heading, Segments, Toggle } from '../../Settings'
 import { ChevronIcon } from '../../pages/NavIcons'
@@ -98,7 +99,10 @@ export function Appearance() {
         )}
       </Heading>
       <div className="yl-set__sheet">
-        <div className="yl-set__card yl-bg__card">
+        <Gliding
+          className="yl-set__card yl-bg__card"
+          of={[source, shown, moves, quietly, effect !== 'none'].join(' ')}
+        >
           <Row label="Background">
             <Segments<BackdropSource | 'theme'>
               label="Background"
@@ -170,7 +174,7 @@ export function Appearance() {
             />
           )}
           {source === 'pattern' && <FineTuning cfg={cfg} />}
-        </div>
+        </Gliding>
       </div>
     </>
   )
