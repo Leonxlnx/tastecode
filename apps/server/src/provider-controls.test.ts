@@ -1154,7 +1154,14 @@ describe('cached account reads', () => {
     await expect(control.account()).resolves.toMatchObject({ signedIn: false })
     const replacement = { ...signedIn, email: 'other@example.test' }
     account.mockResolvedValue(replacement)
+    hooks.onLogin.mockClear()
     await expect(control.account()).resolves.toEqual(replacement)
+    // Every window still shows it as signed out, not only the one that asked.
+    expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+      loginId: null,
+      success: true,
+      error: null,
+    })
   })
 
   it('believes the CLI again a while after a refusal: the same account can sign in elsewhere', async () => {

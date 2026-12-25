@@ -1653,6 +1653,7 @@ export class ProviderControls {
     const reading = read()
       .then(
         (raw) => {
+          const wasRefused = this.#signInRefused.has(key)
           // A real sign-out lets the next CLI login through. The refusal only
           // overrides a stale positive answer for the same identity.
           if (
@@ -1660,7 +1661,6 @@ export class ProviderControls {
             (!raw.signedIn || (entry.value?.email && raw.email && entry.value.email !== raw.email))
           )
             this.#signInRefused.delete(key)
-          const wasRefused = this.#signInRefused.has(key)
           const account =
             raw.signedIn && this.#isSignInRefused(key) ? { ...raw, signedIn: false } : raw
           if (owned()) {
