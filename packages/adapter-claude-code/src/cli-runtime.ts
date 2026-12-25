@@ -120,6 +120,10 @@ export function claudeCliArgs(options: Options): string[] {
   if (options.allowedTools?.length) args.push(`--allowedTools=${options.allowedTools.join(',')}`)
   if (options.disallowedTools?.length)
     args.push(`--disallowedTools=${options.disallowedTools.join(',')}`)
+  if (options.tools !== undefined)
+    args.push(
+      Array.isArray(options.tools) ? `--tools=${options.tools.join(',')}` : '--tools=default',
+    )
   if (options.mcpServers && Object.keys(options.mcpServers).length > 0)
     args.push('--mcp-config', JSON.stringify({ mcpServers: options.mcpServers }))
   if (options.settingSources !== undefined)

@@ -297,6 +297,7 @@ export async function runBackgroundCompletion(input: {
     ...(input.runtimeChoice ? { runtime: input.runtimeChoice } : {}),
     approval: 'ask',
     ephemeral: true,
+    toolless: true,
     instructions: BACKGROUND_INSTRUCTIONS,
   })
   let session: Awaited<ReturnType<ProviderRuntime['start']>>['session'] | undefined
