@@ -79,6 +79,7 @@ import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
+import { ContextChip } from '../features/context/ContextChip'
 import { FolderChip } from '../features/editors/FolderChip'
 import {
   chatNow,
@@ -1446,6 +1447,7 @@ export function ChatView({
             items={data.items}
             onChanges={onChanges}
           />
+          <ContextChip context={info?.context} onInfo={onInfo} />
           {/* Which agent works right now, last so nothing moves; gone when the turn ends
               (WorkingMark.tsx). */}
           {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
