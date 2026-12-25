@@ -128,6 +128,8 @@ export async function dropLocalCopies(worktree: Worktree): Promise<string[]> {
     const own = path.join(top, file)
     const copy = path.join(worktree.path, file)
     try {
+      // Through a folder link the "copy" can be the project's own file, and its only one.
+      if (!(await reachable(worktree.path, file)) || !(await reachable(top, file))) continue
       const info = await lstat(copy)
       if (!info.isFile() || info.size !== (await lstat(own)).size) continue
       if (!(await readFile(copy)).equals(await readFile(own))) continue

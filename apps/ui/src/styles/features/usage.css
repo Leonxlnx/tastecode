@@ -218,7 +218,7 @@
 
 .f-usage-more {
   align-self: flex-start;
-  margin: 4px 0 0 -9px;
+  margin: 4px 0 0;
 }
 
 /* ---------- What the figures mean ---------- */
@@ -237,34 +237,4 @@
 .f-usage-heading {
   display: flex;
   justify-content: space-between;
-}
-
-.f-usage-limits,
-.f-usage-index {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-height: 52px;
-  padding: 9px 8px 10px 14px;
-}
-
-.f-usage-limits {
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.f-usage-limits .yl-set__words {
-  flex-basis: 150px;
-}
-
-.f-usage-ask {
-  padding: 0 8px 10px 14px;
-}
-
-.f-usage-ask .yl-set__ask > span {
-  text-wrap: pretty;
-}
-
-.f-usage-error {
-  padding: 0 12px 10px 14px;
 }

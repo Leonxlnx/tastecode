@@ -89,6 +89,9 @@ const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+// The menus glide their highlight, which the test page can't.
+Element.prototype.animate ??= (() => ({ cancel: () => {}, finished: Promise.resolve() })) as never
+
 const schedule = (extra: Partial<ScheduledChat> = {}): ScheduledChat => ({
   id: 's1',
   name: 'Nightly',
@@ -129,6 +132,8 @@ beforeEach(() => {
     runnable: new Set(['codex:gpt-5.5']),
   })
   el = document.createElement('div')
+  // The designer's menus open inside the app's root.
+  el.className = 'nd'
   document.body.append(el)
   root = createRoot(el)
 })
@@ -183,9 +188,8 @@ describe('Settings › Schedules', () => {
     fake.schedules = state([schedule({ cwd: 'C:\\work\\old' })])
     await draw()
     await act(async () => button('Edit').click())
-    const list = el.querySelector<HTMLSelectElement>('form select')!
-    expect(list.value).toBe('C:\\work\\old')
-    expect(list.selectedOptions[0]?.textContent).toBe('old (removed)')
+    const project = () => el.querySelector<HTMLElement>('form [aria-label^="Project: "]')!
+    expect(project().textContent).toBe('old (removed)')
     await act(async () =>
       el
         .querySelector<HTMLFormElement>('form')!
@@ -193,12 +197,13 @@ describe('Settings › Schedules', () => {
     )
     expect((fake.saved as ScheduleDraft[])[0]?.cwd).toBe('C:\\work\\old')
     // Another project chosen: the removed one isn't offered any more.
-    await act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
-      set.call(list, '/w/api')
-      list.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    expect([...list.options].map((one) => one.textContent)).toEqual(['site', 'api'])
+    const choices = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    await act(async () => project().click())
+    expect(choices().map((one) => one.textContent)).toEqual(['old (removed)', 'site', 'api'])
+    await act(async () => choices()[2]!.click())
+    expect(project().textContent).toBe('api')
+    await act(async () => project().click())
+    expect(choices().map((one) => one.textContent)).toEqual(['site', 'api'])
   })
 
   it('leaves the model alone when only the name changed, listed or not', async () => {
@@ -234,16 +239,17 @@ describe('Settings › Schedules', () => {
     await type(field('Name'), 'Nightly')
     await type(field('Prompt'), 'Run the tests.')
     const add = () => button('Add')
+    const allow = () => form.querySelector<HTMLElement>('[role="switch"]')!
     expect(add().hasAttribute('disabled')).toBe(false)
     await act(async () => radio('Full access').click())
     expect(add().hasAttribute('disabled')).toBe(true)
-    await act(async () => form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+    await act(async () => allow().click())
     expect(add().hasAttribute('disabled')).toBe(false)
     // Away and back: the earlier yes does not count.
     await act(async () => radio('Ask first').click())
     await act(async () => radio('Full access').click())
     expect(add().hasAttribute('disabled')).toBe(true)
-    expect(form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false)
+    expect(allow().getAttribute('aria-checked')).toBe('false')
   })
 
   it('closes the form with Escape, not the whole of Settings', async () => {
@@ -266,10 +272,10 @@ describe('Settings › Schedules', () => {
     expect(el.querySelector('form')).not.toBeNull()
     fake.schedules = state([])
     await draw()
-    // Its place closes first (Fold.tsx).
+    expect(el.querySelector('form')!.closest('[inert]')).not.toBeNull()
+    expect(closeInnermost()).toBe(false)
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
     expect(el.querySelector('form')).toBeNull()
-    expect(closeInnermost()).toBe(false)
   })
 
   it('shows one project’s schedules alone when its menu opened Schedules', async () => {
@@ -313,7 +319,7 @@ describe('Settings › Schedules', () => {
       el.querySelector<HTMLElement>(`[role="group"][aria-label="Step ${number}"]`)!
     expect(step(2).textContent).toContain('New chat on sonnet-4 · Cursor')
     expect(step(3).textContent).toContain('Same chat')
-    expect(step(3).querySelector<HTMLInputElement>('[type="checkbox"]')!.checked).toBe(true)
+    expect(step(3).querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
 
     await act(async () => button('New step').click())
     // A step without words can't be saved.
@@ -361,7 +367,7 @@ describe('Settings › Schedules', () => {
     delete hooked.next
     fake.schedules = state([hooked])
     await draw()
-    expect(text()).toContain('When its webhook is called')
+    expect(text()).toContain('When a program starts it')
     await act(async () => button('Show address').click())
     expect(fake.asked).toEqual([['webhook', 's1', false]])
     const url = 'http://127.0.0.1:4311/hooks/s1/secret'

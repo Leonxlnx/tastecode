@@ -253,7 +253,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
               ref={glyph}
               type="button"
               className="yl-np__glyph yl-hov yl-tipped"
-              aria-label="Icon and colour"
+              aria-label="Icon and color"
               data-color={colorValue(color) ? '' : undefined}
               style={
                 colorValue(color) ? ({ '--yl-pc': colorValue(color) } as CSSProperties) : undefined
@@ -269,7 +269,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
               >
                 <ProjectIcon id={icon} size={20} />
               </span>
-              {!iconMenu && <Tip label="Icon and colour" />}
+              {!iconMenu && <Tip label="Icon and color" />}
             </button>
 
             {kind === 'folder' ? (

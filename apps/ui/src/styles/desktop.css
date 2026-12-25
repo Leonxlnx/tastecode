@@ -579,7 +579,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .nd {
-  --nd-text-3: #8a8a90;
+  /* The quietest text still reads at 4.5:1 on the page, the sidebar and a card (WCAG AA), and the
+     step over it stays a step (contrast.test.ts). */
+  --nd-text-2: #606065;
+  --nd-text-3: #6e6e73;
   --yl-menu-hover: var(--yl-soft);
   --yl-menu-line: #eceef1;
   --yl-menu-tray: #ebebed;
@@ -1320,8 +1323,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --nd-card-shadow: none;
   --nd-surface: #131313;
   --nd-text: #e6e6e7;
-  --nd-text-2: #9a9a9d;
-  --nd-text-3: #6b6b6e;
+  --nd-text-2: #a2a2a6;
+  --nd-text-3: #86868b;
   --nd-accent: #e6e6e7;
   --nd-line: rgb(255 255 255 / 6%);
   --nd-line-highlight: transparent;
@@ -3778,6 +3781,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-working 2s ease-in-out infinite;
 }
 
+/* The window is not the one in use (running.ts): ten steps a second. Drawn at every frame, the
+   logos had the whole window put together again as often, also behind other windows. */
+html[data-away] .yl-working {
+  animation-timing-function: steps(10);
+}
+
 .yl-working > .yl-logo {
   width: 14px;
   height: 14px;
@@ -4543,7 +4552,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   justify-content: space-between;
   height: 32px;
-  padding: 0 4px 0 14px;
+  /* The title starts where the section list's icons do. */
+  padding: 0 0 0 10px;
 }
 
 .yl-set__title {
@@ -4556,10 +4566,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   justify-content: space-between;
   height: 28px;
-  margin: 22px 0 6px;
-  padding: 0 4px 0 14px;
-  color: var(--nd-text-2);
-  font: 500 12px / 16px var(--font-ui);
+  margin: 28px 0 6px;
+  /* One edge for the whole page: a heading, its hint and every row's words start 18 px in, and
+     what stands at a row's end stops 16 px before the sheet's. */
+  padding: 0 16px 0 18px;
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
+}
+
+/* A tool's own picture ends there, not its box. */
+.yl-set__heading > .yl-tool:last-of-type,
+.yl-set__heading > span:last-child > .yl-tool:last-child {
+  margin-right: -6px;
 }
 
 .yl-set__heading h2 {
@@ -4568,9 +4586,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-set__hint {
   margin: 0 0 10px;
-  padding: 0 14px;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
+  padding: 0 16px 0 18px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
 }
 
 .yl-set__sheet {
@@ -4613,7 +4632,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   gap: 9px;
   height: 36px;
-  padding: 0 12px 0 10px;
+  padding: 0 12px 0 14px;
 }
 
 .yl-set__agent-name {
@@ -4629,9 +4648,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-set__install {
   margin: 0;
-  padding: 0 12px 10px 35px;
+  padding: 0 12px 10px 39px;
   color: var(--nd-text-2);
-  font: 400 12.5px / 18px var(--font-ui);
+  font: 400 13px / 18px var(--font-ui);
   user-select: text;
 }
 
@@ -4644,10 +4663,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-set__line {
+  container: settings-line / inline-size;
   display: flex;
   align-items: center;
   gap: 4px;
   padding-right: 4px;
+}
+
+/* A button at a row's end stops where the switches and menus do. */
+.yl-set__line > .yl-set__btn:last-child {
+  margin-right: 8px;
 }
 
 .yl-set__row {
@@ -4657,7 +4682,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 9px;
   min-width: 0;
   height: 32px;
-  padding: 0 8px 0 10px;
+  padding: 0 8px 0 14px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   text-align: left;
@@ -4709,7 +4734,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font-weight: 500;
-  font-size: 11px;
 }
 
 .yl-set__state {
@@ -4743,6 +4767,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    name gives way (cut with an ellipsis) instead. */
 .yl-set__state[data-whole] {
   flex: none;
+}
+
+@container settings-line (width < 440px) {
+  .yl-set__state:has(.yl-set__state-of) {
+    flex: none;
+  }
+
+  .yl-set__state-of {
+    display: none;
+  }
 }
 
 .yl-set__state-text {
@@ -4779,6 +4813,39 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
+/* In Settings every button wears the same quiet ground, so what can be pressed is seen without
+   pointing at it and its shape ends where the switches do. */
+:is(.yl-set, .yl-prof) .yl-set__btn:not([data-ink]) {
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
+}
+
+.yl-set .yl-set__btn:disabled {
+  color: var(--nd-text-3);
+  cursor: default;
+}
+
+/* What is chosen, and the menu of the others behind it. */
+.yl-set__pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 60%;
+  padding-right: 7px;
+}
+
+.yl-set__pick > span {
+  overflow: hidden;
+  line-height: 16px;
+  text-overflow: ellipsis;
+}
+
+.yl-set__pick > svg {
+  flex: none;
+  color: var(--nd-text-2);
+}
+
 .yl-set__btn[data-ink] {
   background: var(--th-action, var(--nd-text));
   color: var(--th-on-action, var(--yl-on-ink));
@@ -4792,7 +4859,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 6px 12px 12px 35px;
+  padding: 6px 12px 12px 39px;
 }
 
 .yl-set__detail .yl-limit + .yl-limit {
@@ -4808,14 +4875,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-set__ask {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-left: -9px;
+  gap: 6px;
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
 }
 
 .yl-set__ask > span {
-  margin: 0 auto 0 9px;
+  margin: 0 auto 0 0;
 }
 
 .yl-set__add {
@@ -4824,7 +4890,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 9px;
   height: 28px;
   margin: 4px;
-  padding: 0 10px;
+  padding: 0 12px 0 14px;
   border-radius: var(--yl-r-control) var(--yl-r-control) calc(var(--yl-r-panel) - 4px)
     calc(var(--yl-r-panel) - 4px);
   corner-shape: squircle;
@@ -4982,10 +5048,56 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: linear-gradient(var(--lk-card) 58%, var(--lk-tray) 58%);
 }
 
+/* A setting: its words at the start, one control at its end (settings/parts.tsx). A row that is a
+   control as a whole (.yl-set__toggle) is laid out the same. */
+.yl-set__option {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 44px;
+  padding: 9px 12px 10px 14px;
+}
+
+.yl-set__option > .yl-set__words {
+  flex-basis: 150px;
+}
+
+/* Where a row's choices do not fit beside its label (Colour's seven are about 405 px), they go on a
+   line of their own under it and wrap there, at their own size: nothing leaves the card or covers the
+   label. The sliding pill only moves sideways, so on these rows the chosen tab is drawn itself. */
+@container (width < 520px) {
+  .yl-set__option > .yl-seg[data-many] {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+  }
+
+  .yl-set__option > .yl-seg[data-many] > .yl-seg__pill {
+    display: none;
+  }
+
+  .yl-set__option > .yl-seg[data-many] > .yl-seg__tab[aria-checked='true'] {
+    background: var(--yl-paper);
+    box-shadow:
+      0 0 0 0.5px rgb(var(--yl-fg) / 8%),
+      0 1px 2px rgb(0 0 0 / 8%);
+  }
+
+  :root[data-theme='dark']
+    .yl-set__option
+    > .yl-seg[data-many]
+    > .yl-seg__tab[aria-checked='true'] {
+    background: rgb(var(--yl-fg) / 12%);
+    box-shadow: none;
+  }
+}
+
 .yl-set__toggle {
   display: flex;
   align-items: center;
   gap: 16px;
+  min-height: 44px;
   padding: 9px 12px 10px 14px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -5740,6 +5852,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-np__input {
   width: 100%;
+  /* Its words start under its name. */
+  padding: 0;
   border: 0;
   outline: none;
   background: none;
@@ -6977,17 +7091,34 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   position: relative;
   flex: 1;
   max-width: 300px;
-  margin: 0 16px;
+  margin: 0 auto 0 16px;
+}
+
+/* The search starts where the page under it does: past the section list. */
+@media (width >= 860px) {
+  .yl-set__title {
+    flex: none;
+    width: 186px;
+  }
+
+  .yl-set__find {
+    margin-left: 28px;
+  }
+
+  .yl-set__find + .yl-set__btn {
+    margin-left: 16px;
+  }
 }
 
 .yl-set__search {
   width: 100%;
   height: 28px;
   padding: 0 10px;
-  border: 0.5px solid var(--yl-card-line);
+  border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--yl-menu-tray);
+  /* The soft field of the other searches (Pull requests, the model picker). */
+  background: var(--yl-menu-hover);
   color: var(--nd-text);
   font: 400 13px / 16px var(--font-ui);
   user-select: text;
@@ -7142,7 +7273,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(5px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
-  font: 400 11.5px / 16px var(--font-mono, ui-monospace, monospace);
+  font: 400 12px / 16px var(--font-mono, ui-monospace, monospace);
   user-select: text;
 }
 
@@ -7160,9 +7291,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: 44px;
   margin: 0;
-  padding: 0 12px;
+  padding: 0 12px 0 14px;
   color: var(--nd-text-3);
   font: 400 13px / 16px var(--font-ui);
 }
@@ -7223,7 +7354,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-set__new-name {
-  font-size: 15px;
+  font-size: 14px;
   line-height: 20px;
 }
 
@@ -7277,9 +7408,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 8px 0 16px;
+  padding: 8px 16px 0 18px;
   color: var(--nd-text-2);
-  font: 400 12.5px / 16px var(--font-ui);
+  font: 400 13px / 18px var(--font-ui);
   animation: yl-np-row 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
@@ -7296,8 +7427,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   gap: 12px;
   min-height: 32px;
-  padding: 0 10px 0 12px;
-  font: 400 13.5px / 18px var(--font-ui);
+  padding: 0 8px 0 14px;
+  font: 400 14px / 18px var(--font-ui);
 }
 
 .yl-set__caps {
@@ -7323,7 +7454,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-set__or {
   color: var(--nd-text-3);
-  font: 400 11.5px / 1 var(--font-ui);
+  font: 400 12px / 1 var(--font-ui);
 }
 
 @media (width < 860px) {
@@ -7425,7 +7556,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: 5px;
   background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
-  font: 400 11.5px / 16px var(--font-mono, ui-monospace, monospace);
+  font: 400 12px / 16px var(--font-mono, ui-monospace, monospace);
   user-select: text;
 }
 
@@ -7957,8 +8088,8 @@ button.yl-usage__use {
 
 /* TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx, ApiConnection.tsx, pr/Review.tsx, features/git) still use these rules of his earlier forms (Segments, Field). */
 .yl-np__label {
-  color: var(--nd-text-3);
-  font: 500 11px / 14px var(--font-ui);
+  color: var(--nd-text-2);
+  font: 500 12px / 14px var(--font-ui);
 }
 
 .yl-seg {
@@ -8074,7 +8205,7 @@ button.yl-usage__use {
 .yl-seg--small .yl-seg__tab {
   height: 26px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .yl-set__submit {
@@ -8178,7 +8309,7 @@ button.yl-usage__use {
   flex-direction: row;
   align-items: center;
   gap: 16px;
-  padding: 16px 18px 16px 16px;
+  padding: 18px;
 }
 
 .yl-prof__face {
@@ -8278,8 +8409,8 @@ button.yl-usage__use {
 
 .yl-prof__since {
   overflow: hidden;
-  color: var(--nd-text-3);
-  font: 400 12.5px / 16px var(--font-ui);
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -8295,10 +8426,10 @@ button.yl-usage__use {
   justify-content: space-between;
   gap: 8px;
   height: 28px;
-  margin: 22px 0 6px;
-  padding: 0 4px 0 14px;
-  color: var(--nd-text-2);
-  font: 500 12px / 16px var(--font-ui);
+  margin: 28px 0 6px;
+  padding: 0 16px 0 18px;
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
 }
 
 .yl-prof__heading h2 {
@@ -8308,6 +8439,7 @@ button.yl-usage__use {
 .yl-prof__heading > span:not(.yl-set__tag) {
   color: var(--nd-text-3);
   font-weight: 400;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -8315,12 +8447,12 @@ button.yl-usage__use {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 2px 4px;
-  padding: 8px 6px;
+  padding: 8px;
 }
 
 .yl-prof__stats--three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 0 6px 8px;
+  padding: 0 4px 8px;
 }
 
 @container prof (width < 600px) {
@@ -8353,7 +8485,7 @@ button.yl-usage__use {
 
 .yl-prof__label {
   color: var(--nd-text-2);
-  font: 500 12.5px / 16px var(--font-ui);
+  font: 400 13px / 16px var(--font-ui);
 }
 
 .yl-prof__detail {
@@ -8366,20 +8498,21 @@ button.yl-usage__use {
 }
 
 .yl-prof__note {
-  padding: 9px 14px 10px;
+  margin: 0;
+  padding: 9px 16px 10px 18px;
   color: var(--nd-text-3);
   font: 400 12px / 16px var(--font-ui);
   text-wrap: pretty;
 }
 
 .yl-prof__quiet {
-  padding: 0 12px 10px 35px;
+  padding: 0 12px 10px 39px;
   color: var(--nd-text-3);
-  font: 400 12.5px / 18px var(--font-ui);
+  font: 400 13px / 18px var(--font-ui);
 }
 
 .yl-prof__heat {
-  padding: 14px 14px 12px 10px;
+  padding: 14px 16px 12px 18px;
 }
 
 .yl-heat {
@@ -8422,7 +8555,7 @@ button.yl-usage__use {
   width: 26px;
   padding-top: 20px;
   color: var(--nd-text-3);
-  font: 400 10.5px / 1 var(--font-ui);
+  font: 400 11px / 1 var(--font-ui);
   text-align: right;
 }
 
@@ -8561,7 +8694,7 @@ button.yl-usage__use {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 18px;
-  padding: 9px 14px 10px;
+  padding: 9px 16px 10px 18px;
   color: var(--nd-text-3);
   font: 400 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -8581,7 +8714,7 @@ button.yl-usage__use {
   align-items: center;
   gap: 9px;
   min-height: 44px;
-  padding: 4px 12px 4px 10px;
+  padding: 4px 12px 4px 14px;
 }
 
 .yl-prof__acct-words {
@@ -8622,7 +8755,7 @@ button.yl-usage__use {
   align-items: center;
   gap: 10px;
   height: 32px;
-  padding: 0 12px 0 10px;
+  padding: 0 12px 0 14px;
 }
 
 .yl-prof__model-name {
@@ -8671,7 +8804,7 @@ button.yl-usage__use {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px 6px 12px;
+  padding: 12px 12px 6px 14px;
 }
 
 .yl-prof__gh-words {

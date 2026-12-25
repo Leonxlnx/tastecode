@@ -39,6 +39,7 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { DemoImports, demoProfile, DemoSchedules } from './demo-pages.js'
 import { burstsOf, sceneOf, scenePartsOf, type ScenePart } from './demo-scenes.js'
 import { DemoThemes } from './demo-themes.js'
 
@@ -189,6 +190,8 @@ export class DemoServer {
   #contextSettings: ProviderContextSettingsMap = {}
   #backgroundModel: BackgroundModelPreference = { mode: 'automatic' }
   #skillOverrides = new Map<string, boolean>()
+  readonly #imports: DemoImports
+  readonly #schedules: DemoSchedules
   readonly #handlers: Handlers
 
   constructor(options: DemoServerOptions) {
@@ -237,6 +240,9 @@ export class DemoServer {
       })
     }
     if (options.chats) this.#arrange(options.chats)
+    const world = { platform: this.platform, home: this.home, now: this.#now }
+    this.#imports = new DemoImports(world)
+    this.#schedules = new DemoSchedules(world)
     this.#handlers = this.#createHandlers()
   }
 
@@ -1226,6 +1232,41 @@ export class DemoServer {
         }
       },
       'usage.history': ({ range }) => this.#usageHistory(range),
+      'profile.stats': () => demoProfile(this.#now()),
+      'chatImport.scan': () => this.#imports.scan(),
+      'chatImport.start': (params) => {
+        const job = this.#imports.start('chats' in params ? params.chats : [])
+        const step = () => {
+          const next = this.#imports.step(3)
+          if (!next) return
+          this.#push('chatImport.progress', next)
+          if (next.state === 'running') this.#later(this.#timing.stepMs, step)
+        }
+        this.#later(this.#timing.stepMs, step)
+        return job
+      },
+      'chatImport.stop': () => {
+        const job = this.#imports.step(0, true)
+        if (job) this.#push('chatImport.progress', job)
+        return job ?? null
+      },
+      'schedules.list': () => ({ schedules: this.#schedules.list() }),
+      'schedules.save': ({ id, setup }) => {
+        const saved = this.#schedules.save(id, setup)
+        this.#push('schedules.changed', { schedules: this.#schedules.list() })
+        return saved
+      },
+      'schedules.setPaused': ({ id, paused }) => {
+        const saved = this.#schedules.setPaused(id, paused)
+        if (!saved) throw new Error('This schedule does not exist in the design sandbox.')
+        this.#push('schedules.changed', { schedules: this.#schedules.list() })
+        return saved
+      },
+      'schedules.remove': ({ id }) => {
+        this.#schedules.remove(id)
+        this.#push('schedules.changed', { schedules: this.#schedules.list() })
+        return {}
+      },
       'usage.consumeReset': () => ({ outcome: 'nothingToReset' }),
       // A stand-in for an engine's own limit-reset dialog: it spends nothing and ends on any key.
       'usage.openLimitReset': () => {
@@ -1280,7 +1321,7 @@ export class DemoServer {
               title: thread.title,
               provider: thread.provider,
               createdAt: thread.createdAt,
-              running: this.#runs.has(thread.id),
+              running: this.#runs.has(thread.id) || thread.at !== undefined,
               pinned: thread.pinned,
               status: this.#sessionStatus(thread),
               unread: thread.unread,
@@ -1399,7 +1440,7 @@ export class DemoServer {
         return {
           events:
             after === undefined ? thread.log : thread.log.filter((entry) => entry.seq > after),
-          running: this.#runs.has(thread.id),
+          running: this.#runs.has(thread.id) || thread.at !== undefined,
           approval: thread.approval,
         }
       },
