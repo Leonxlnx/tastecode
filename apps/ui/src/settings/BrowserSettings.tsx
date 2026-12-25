@@ -158,8 +158,8 @@ export function BrowserSettings() {
     <>
       <Heading title="Extensions" />
       <p className="yl-set__hint">
-        Unpacked Chrome extensions for the Browser tool. Content scripts and background work run;
-        toolbar buttons and their pop-ups don’t show.
+        Chrome extensions for the Browser tool, added from a folder. Their toolbar buttons don’t
+        show.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -170,7 +170,7 @@ export function BrowserSettings() {
                 Reading them…
               </p>
             ) : extensions.length === 0 ? (
-              <p className="yl-set__loading">None yet.</p>
+              <p className="yl-set__loading">No extensions yet.</p>
             ) : null}
           </Fold>
           <FoldEach items={extensions ?? NONE} keyOf={(extension) => extension.folder}>
@@ -187,7 +187,7 @@ export function BrowserSettings() {
           <span className="yl-set__icon yl-set__plus">
             <PlusIcon />
           </span>
-          Add unpacked extension
+          Add from a folder…
         </button>
       </div>
       <Heading title="Site permissions" />
@@ -200,9 +200,7 @@ export function BrowserSettings() {
                 Reading them…
               </p>
             ) : sites.length === 0 ? (
-              <p className="yl-set__loading">
-                No site has asked for the camera, microphone or notifications.
-              </p>
+              <p className="yl-set__loading">No site has asked for anything yet.</p>
             ) : null}
           </Fold>
           <FoldEach items={sites ?? NONE} keyOf={(entry) => entry.site}>
@@ -235,7 +233,7 @@ export function BrowserSettings() {
       </div>
       <Heading title="Browsing data" />
       <p className="yl-set__hint">
-        Sign-ins, cookies and site data of pages in the Browser tool stay after a restart.
+        The Browser tool keeps your sign-ins and cookies after a restart.
       </p>
       <div className="yl-set__sheet">
         {clearing === 'ask' ? (

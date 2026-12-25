@@ -8,6 +8,8 @@ export type PendingMove = {
   model: string
   effort: string
   tier?: string | undefined
+  /** The account to be on there; without one, the one that is active there. */
+  account?: string | undefined
   mode?: ChatMode | undefined
   /** True when the user explicitly picked a mode while this move was pending. */
   explicitMode?: boolean | undefined

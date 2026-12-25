@@ -48,8 +48,10 @@ export function createQueue<C extends Queued>(deps: {
   why: (error: unknown) => string
   /** Locally pending unsent items shown as queued (after server-queued items). */
   localItems?: (chat: C) => readonly string[]
+  /** Whether a Stop holds those until you send again. */
+  holds?: (chat: C) => boolean
 }) {
-  const { request, emit, chatOf, flush, note, why, localItems } = deps
+  const { request, emit, chatOf, flush, note, why, localItems, holds } = deps
   /** Chats for which local-only queue updates were emitted before any server `thread.queue`. */
   const emittedLocal = new Set<string>()
 
@@ -74,7 +76,9 @@ export function createQueue<C extends Queued>(deps: {
   /** Those being taken back in this window. */
   const taking = new Set<string>()
   function say(chat: C, said: Told) {
-    const held = said.back || said.held
+    // Of those it lists the server says it: it may send them while others are held here.
+    const ownWord = said.items.length > 0 && said.held !== undefined
+    const held = (!ownWord && holds?.(chat)) || said.back || said.held
     const extra = localItems?.(chat).filter((id) => !said.items.includes(id)) ?? []
     const items = extra.length > 0 ? [...said.items, ...extra] : said.items
     emittedLocal.delete(chat.ui)
@@ -95,7 +99,14 @@ export function createQueue<C extends Queued>(deps: {
     const local = localItems?.(chat) ?? []
     if (local.length > 0) emittedLocal.add(chat.ui)
     else if (!emittedLocal.delete(chat.ui)) return
-    emit({ type: 'chat.queue', chat: chat.ui, items: [...local], steer: false })
+    const held = local.length > 0 && holds?.(chat)
+    emit({
+      type: 'chat.queue',
+      chat: chat.ui,
+      items: [...local],
+      steer: false,
+      ...(held ? { held } : {}),
+    })
   }
 
   /** Whether the server sends a chat's waiting messages by itself: no Stop holds them, and the
@@ -109,6 +120,8 @@ export function createQueue<C extends Queued>(deps: {
     const said = told.get(chat.ui)
     return said !== undefined && said.items.length > 0 && (said.held === true || said.back)
   }
+  /** The one that goes next of those the server lists. */
+  const first = (chat: C) => told.get(chat.ui)?.items[0]
   const lists = (chat: C, item: string) => told.get(chat.ui)?.items.includes(item) === true
   const away = (chat: C): string[] => [...(told.get(chat.ui)?.away ?? [])]
 
@@ -122,6 +135,12 @@ export function createQueue<C extends Queued>(deps: {
       say(chat, said)
     }
     return were
+  }
+
+  /** These are on their way no longer, though no turn started for them. */
+  function settled(chat: C, items: readonly string[]) {
+    const said = told.get(chat.ui)
+    for (const id of items) said?.away.delete(id)
   }
 
   /** No turn runs or starts, the server says: nothing is on its way, and what still waits does so
@@ -212,9 +231,11 @@ export function createQueue<C extends Queued>(deps: {
     stopRefused,
     goes,
     rests,
+    first,
     lists,
     away,
     began,
+    settled,
     nothingStarts,
     canSteer: (chat: C) => told.get(chat.ui)?.steer === true,
   }

@@ -53,7 +53,7 @@ describe('Settings: while the agents are not known', () => {
     expect(shown()).toBe(CONNECTING)
   })
 
-  it('says why this window’s server did not start, with Retry', () => {
+  it('says why this window’s server did not start, with Try again', () => {
     line.state = 'connecting'
     line.failed = { kind: 'port-taken', port: 5250 }
     expect(shown()).toContain('Port 5250 is in use.')

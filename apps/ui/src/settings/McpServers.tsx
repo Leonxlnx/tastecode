@@ -385,13 +385,13 @@ function AddServer({
         <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
           <PlusIcon />
         </span>
-        Add a server
+        Add a connection
       </button>
       <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
         <div className="yl-acc__inner">
           <form
             className="yl-set__form"
-            aria-label={`Add a server for ${agentName}`}
+            aria-label={`Add a connection for ${agentName}`}
             onSubmit={(e) => {
               e.preventDefault()
               void add()
@@ -409,14 +409,14 @@ function AddServer({
                 label="Kind"
                 value={form.kind}
                 options={[
-                  { id: 'http', label: 'URL' },
-                  { id: 'stdio', label: 'Command' },
+                  { id: 'http', label: 'Web address' },
+                  { id: 'stdio', label: 'Command on this computer' },
                 ]}
                 onChange={(kind) => setForm({ ...form, kind })}
               />
             </div>
             <Field
-              label={form.kind === 'http' ? 'URL' : 'Command'}
+              label={form.kind === 'http' ? 'Address' : 'Command'}
               value={form.target}
               mono
               placeholder={
@@ -557,7 +557,7 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
 
   return (
     <>
-      <Heading title="Every agent’s servers">
+      <Heading title="Connections">
         <span className="f-mcp-tools-head">
           <AgentPicker agents={state.agents} value={state.agent} onPick={pick} />
           <button
@@ -574,8 +574,8 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       </Heading>
       <p className="yl-set__hint">
         {agentName
-          ? `What ${possessive(agentName)} chats load${project ? ` in ${project}` : ''}: the servers added here, and the ones in ${possessive(agentName)} own settings.`
-          : `Each agent’s servers, as ${PRODUCT_NAME} gives them to its chats.`}
+          ? `Tools and services ${agentName} can use${project ? ` in ${project}` : ''}, connected through MCP servers.`
+          : 'Tools and services an agent can use, connected through MCP servers.'}
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -605,7 +605,7 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
               ) : (
                 <p className="yl-set__loading">
                   {current?.error ||
-                    (noMcp ? `${agentName} can’t use MCP servers.` : 'No MCP servers yet.')}
+                    (noMcp ? `${agentName} can’t use MCP servers.` : 'Nothing connected yet.')}
                 </p>
               )
             ) : null}
@@ -651,8 +651,8 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       )}
       {current?.known && !current.listed && !noMcp && (
         <p className="yl-set__hint yl-set__hint--after">
-          Servers in {possessive(agentName)} own settings load in its chats, but can’t be shown
-          here.
+          Connections from {possessive(agentName)} own settings work in its chats too, but can’t be
+          shown here.
         </p>
       )}
     </>

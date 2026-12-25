@@ -1469,6 +1469,13 @@ fixed colour of his gets the same treatment.
 - `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
 - `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
 
+### `apps/ui/src` what waits and what is left behind (2026-12-25)
+
+- `panel/Terminal.tsx`: a shell nobody used ends once two other folders were gone to since.
+- `MentionMenu.tsx`, `Composer.tsx`, `panel/QuickOpen.tsx` (`useFilesReading`): the @ list says that
+  the files are being read when their first list takes a while (`features/composer/slowFiles.ts`, ours).
+- `chat/items.tsx` (`PromptWords`): words under a picture or file start at the edge.
+
 ### `apps/ui/src` keyboard shortcuts a person can change (2026-12-25)
 
 - `Settings.tsx`: the page Keyboard shortcuts is `ShortcutsPage` (`features/shortcuts`, ours): the
@@ -1480,17 +1487,46 @@ fixed colour of his gets the same treatment.
   key chosen or the one written there.
 - `Terminal.tsx`: `leftToApp` also leaves a chosen key to the app, unless it is a plain Ctrl and a
   letter.
+- `pages/NewDesign.tsx`: a press the Mac's own menu would take (⌘W) is kept from it once its key is
+  given to something else. `Settings.tsx`: "(not in a Terminal)" stands
+  on the Mac as well.
 
 ### `apps/ui/src` a new project and a new branch in fewer steps (2026-12-25)
 
 - `NewProject.tsx`: what is put in to clone may be `owner/name`, a page of the repository or a whole
   `git clone` line (`features/projects/address.ts`, ours); something else says why it is none. The
   folder the last project went to is offered for the next.
+  When that folder is gone, the usual one is taken and a line says so (`noPlace` in
+  `project.made`, `packages/host-contracts` and `connect.ts`).
 - `NewProject.tsx`, `projectDialog.ts`: choosing "Existing folder" asks for the folder at once, the
   keyboard then stands on Add, and New project opens on the kind used last.
 - `Composer.tsx`: the Branch menu of a new chat makes a branch with TasteCode's server too
   (`startBranch`, `features/git/where.ts`), not where a private checkout starts.
 - `ChoiceMenu.tsx`: in a menu that can make something new, Enter takes the best match first.
+
+### `apps/ui/src`: one look for the settings and the lists (2026-12-25, polish-a)
+
+- `Settings.tsx`: General is one page of shared rows (`settings/parts.tsx`: `SettingRow`, `Pick`),
+  light or dark moved to the Appearance page, `Toggle` may have no second line, `Field` takes a
+  date or a time. `Segments.tsx`: `data-many` for more than four choices, so they take a line of
+  their own in a narrow card.
+- `styles/desktop.css`: `--nd-text-2` and `--nd-text-3` with more contrast, one text edge and one
+  type scale for every Settings page and the profile, `.yl-set__option` and `.yl-set__pick`.
+  `styles/panel.css`: a tab's name goes before only a sliver of it is left.
+- Dates in English (`locale.ts`; the clock still follows the system) and plan names with a capital
+  (`planName` in `agents.ts`): `agents.ts`, `Composer.tsx`, `OverCards.tsx`, `Profile.tsx`,
+  `ProfileMenu.tsx`, `PullRequests.tsx`. The profile's list of agents is headed Agents.
+
+### `apps/ui/src`: work nobody sees (2026-12-25)
+
+- `chat/ChatView.tsx`, `chat/store.ts` (`useChat` takes what to read and whether it is in front):
+  a chat in a tab out of sight keeps what it drew while its agent works (`chat/heldChat.ts`, ours)
+  and has no moving mark and no clock. It draws everything at once when you come back.
+- `running.ts`, `running.worker.ts`, `.yl-working` in `styles/desktop.css`: while the window isn't the
+  one in use, the working marks draw about 20 times a second and the logos breathe in steps.
+- `pages/SwapText.tsx`, `.nd-swap__ch[data-unseen]` in `styles/desktop.css`: spaces, and with `room` the
+  letters past the end of their place, don't move in a swap. `PageTabs.tsx` gives the 200 px of a tab's name.
+- `flip.ts`: a still picture is made only of a row that left, not of every row beforehand.
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
@@ -1504,6 +1540,16 @@ fixed colour of his gets the same treatment.
 - `chats.ts`: `snoozed` on a chat, `isPutAway`, and the snoozed ones from `organize`.
 - `desktopMenu.ts`: `archivable` is false for a snoozed chat.
 - `appKeys.ts`: Undo Archive or Snooze, Ctrl/⌘ Z outside a text field while the notice stays.
+
+### `apps/ui/src` faults found before the first release (2026-12-25)
+
+- `Composer.tsx`: a chat keeps its own access level when its agent is changed while the chat still
+  loads. The level under Persistent is the chat's own (`levelUnder` in `models.ts` takes the chat).
+- `OverCards.tsx`, `ProfileMenu.tsx` and `Settings.tsx` read the limits again once an account's
+  window has reset, and show no share from before the reset.
+- `ChatList.tsx`: a chat name that is cut says itself in full on hover.
+- `panel/Files.tsx`: a new file opens in the chat it was made in. `panel/Changes.tsx` tells the
+  commit form which folder its list is of, so that a drafted message outlives a change of chat.
 
 ### Removed here (13)
 

@@ -51,28 +51,31 @@ import { chooseTheme, startThemes, wallpaperFound } from '../themes/store'
 import { Appearance } from './Appearance'
 import { HomeBackdrop } from './home'
 
-const rain: Theme = readTheme(
-  {
-    id: 'rain',
-    file: 'theme.json',
-    source: JSON.stringify({
-      name: 'Rain',
-      look: 'dark',
-      base: '#101418',
-      text: '#dfe6ee',
-      accent: '#79b8ff',
-      wallpaper: {
-        program: 'rain.glsl',
-        still: '#0b0d10',
-        sliders: { rain: { label: 'Rain', min: 0, max: 2, step: 0.5, value: 1 } },
-      },
-    }),
-    programs: { 'rain.glsl': 'vec3 paint(vec2 uv, vec2 px, float t) { return base * rain; }' },
-    pictures: [],
-    problems: [],
-  },
-  '1',
-)
+const withWallpaper = (id: string, name: string): Theme =>
+  readTheme(
+    {
+      id,
+      file: 'theme.json',
+      source: JSON.stringify({
+        name,
+        look: 'dark',
+        base: '#101418',
+        text: '#dfe6ee',
+        accent: '#79b8ff',
+        wallpaper: {
+          program: 'rain.glsl',
+          still: '#0b0d10',
+          sliders: { rain: { label: 'Rain', min: 0, max: 2, step: 0.5, value: 1 } },
+        },
+      }),
+      programs: { 'rain.glsl': 'vec3 paint(vec2 uv, vec2 px, float t) { return base * rain; }' },
+      pictures: [],
+      problems: [],
+    },
+    '1',
+  )
+const rain = withWallpaper('rain', 'Rain')
+const mist = withWallpaper('mist', 'Mist')
 
 let page: HTMLDivElement
 let root: Root
@@ -98,7 +101,7 @@ beforeAll(() => {
   for (const listener of line.listeners)
     listener({
       type: 'themes.state',
-      themes: { known: true, available: true, list: [rain] },
+      themes: { known: true, available: true, list: [rain, mist] },
     } as never)
 })
 beforeEach(async () => {
@@ -144,6 +147,30 @@ describe('the background under a theme', () => {
     expect(chosen()).toBe('Clouds')
     await press('Theme')
     expect(drawn()).toBe('theme')
+  })
+
+  it('is each theme’s own choice: one theme’s wallpaper leaves the other’s as it was', async () => {
+    await press('Pattern')
+    await act(async () => void (await chooseTheme('mist')))
+    expect(chosen()).toBe('Theme')
+    await press('Off')
+    expect(drawn()).toBeUndefined()
+    await press('Theme')
+    expect(drawn()).toBe('theme')
+    // Off was taken back under Mist; under Rain it was never chosen.
+    await act(async () => void (await chooseTheme('rain')))
+    expect(chosen()).not.toBe('Theme')
+    expect(chosen()).not.toBe('Clouds')
+    await press('Theme')
+  })
+
+  it('comes with the theme though the background was off under one without a wallpaper', async () => {
+    await act(async () => void (await chooseTheme('syntax')))
+    await press('Off')
+    expect(drawn()).toBeUndefined()
+    await act(async () => void (await chooseTheme('rain')))
+    expect(drawn()).toBe('theme')
+    expect(chosen()).toBe('Theme')
   })
 
   it('has the numbers its program lets people move', async () => {
