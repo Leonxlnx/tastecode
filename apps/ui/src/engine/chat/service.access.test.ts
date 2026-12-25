@@ -285,6 +285,45 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     expect(h.asked('thread.changeProvider')).toHaveLength(1)
   })
 
+  it('hands back a message for an account picked during loading that a running turn rules out', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.sendTurn': () => ({ queued: true, turnId: 't2' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.send('one')
+    history.resolve(runningHistory())
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.asked('thread.changeProvider')).toEqual([])
+  })
+
+  it('hands back a message behind two accounts picked during loading when the move is refused', async () => {
+    const history = deferred()
+    const move = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.changeProvider': () => move.promise,
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.setSetup({ account: 'other' })
+    history.resolve(emptyHistory({ approval: 'ask' }))
+    await vi.waitFor(() => expect(h.asked('thread.changeProvider')).toHaveLength(1))
+    h.send('one')
+    await wait()
+    move.reject(new Error(HELD_MOVE_ERROR))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+  })
+
   it('applies Ask picked while thread.start is in flight before sendTurn, and preserves it on failure', async () => {
     const starts = [deferred(), deferred()]
     let attempt = 0

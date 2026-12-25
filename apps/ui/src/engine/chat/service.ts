@@ -2873,8 +2873,12 @@ export function createChatService(deps: {
     // Another account of its agent: the chat moves there now. The server refuses while a
     // turn runs or messages wait; any message queued behind a failed move aborts.
     if (change.account && change.account !== chat.mirror.info.account && !chat.move) {
-      if (chat.mirror.running) note(chat, ACCOUNT_LATER)
-      else if (fromLoad && chat.onTheWay > 0) {
+      if (chat.mirror.running) {
+        note(chat, ACCOUNT_LATER)
+        // What was written after it, while the log was read, waits for the account it named.
+        const owed = laterWaits.get(change)?.account
+        if (owed) owed.failed = new Error(ACCOUNT_LATER)
+      } else if (fromLoad && chat.onTheWay > 0) {
         // A send is already waiting in chat.chain behind chat.reading: let deliver()'s own
         // moveIfAsked() perform the account move before thread.sendTurn.
         chat.account = change.account
@@ -2883,16 +2887,19 @@ export function createChatService(deps: {
         chat.account = change.account
         const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
         chat.accountMove = accountMove
-        chat.chain = chat.chain.then(() =>
-          moveIfAsked(chat, threadId, next)
+        chat.chain = chat.chain.then(() => {
+          // It moves to the newest pick, and is refused for that one too.
+          const newest = chat.accountMove
+          return moveIfAsked(chat, threadId, next)
             .catch((error) => {
               accountMove.failed = error
+              if (newest) newest.failed = error
               back(error)
             })
             .finally(() => {
               if (chat.accountMove === accountMove) chat.accountMove = undefined
-            }),
-        )
+            })
+        })
       }
     }
 
