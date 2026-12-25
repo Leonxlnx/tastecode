@@ -122,6 +122,8 @@ import {
 import { askToClose, paneKey } from '../panel/leave'
 import { useFolder } from '../panel/parts'
 import { askRun, useScripts } from '../panel/scripts'
+import { EDITOR_KEYS, openInEditor, useEditors } from '../features/editors/editors'
+import { EditorIcon } from '../features/editors/EditorIcon'
 import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
@@ -494,6 +496,7 @@ export function NewDesign() {
   // The project's own scripts, among the palette's actions.
   const { path: folderPath } = useFolder()
   const scripts = useScripts(folderPath, search === 'open')
+  const [editor] = useEditors(search === 'open')
   const searchTimer = useRef(0)
   const workspace = useWorkspace()
   const newProject = useNewProject()
@@ -869,6 +872,15 @@ export function NewDesign() {
         icon: <FolderOpenIcon />,
         run: () => void openFolder().then((opened) => opened && fresh()),
       },
+      editor !== undefined &&
+        folderPath !== null && {
+          id: 'editor',
+          label: `Open in ${editor.name}`,
+          detail: folderOf(folderPath),
+          keys: EDITOR_KEYS,
+          icon: <EditorIcon />,
+          run: () => void openInEditor({ root: folderPath }),
+        },
       {
         id: 'settings',
         label: 'Settings',
@@ -1071,6 +1083,10 @@ export function NewDesign() {
       } else if (key === 'k') {
         e.preventDefault()
         openSearch()
+      } else if (key === 'o' && host.available) {
+        // The folder in view in the person's code editor; held down, it opens once.
+        e.preventDefault()
+        if (!e.repeat && folderPath) void openInEditor({ root: folderPath })
       } else if (key === '.' && chat) {
         const here = chats.find((one) => one.id === chat)
         if (here?.state === 'running' || here?.state === 'waiting') {

@@ -9,6 +9,7 @@
  */
 import { WAITING_KEYS } from './features/waiting/keys'
 import { WAITING_WORDS } from './features/waiting/items'
+import { EDITOR_KEYS } from './features/editors/editors'
 import { panelTools } from './RightPanel'
 
 const MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')
@@ -86,6 +87,12 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
           label: notInTerminal('Hide the chat'),
           keys: alt('E'),
           chords: [primary('e', { alt: true })],
+          fromPages: false,
+        },
+        {
+          label: notInTerminal('Open the folder in your code editor'),
+          keys: EDITOR_KEYS,
+          chords: [primary('o')],
           fromPages: false,
         },
         {

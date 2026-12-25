@@ -1454,6 +1454,17 @@ fixed colour of his gets the same treatment.
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
 
+### `apps/ui/src` editor, context and quotes (2026-12-25)
+
+- `chat/ChatView.tsx`: the folder in the header is `FolderChip` (`features/editors`, ours), a small
+  menu with the code editors on this computer, the file manager and Copy path, in place of a press
+  that showed the folder. It opens the chat's own checkout. After the header's changes comes
+  `ContextChip` (`features/context`, ours) once the context is 70% full, and beside the transcript
+  `Quote` (`features/quote`, ours) over words selected in a reply.
+- `panel/Files.tsx`: a row's menu and an open file have "Open in" with the editor used last.
+- `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
+- `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

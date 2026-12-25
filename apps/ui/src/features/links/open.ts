@@ -172,6 +172,14 @@ export const opensWithApp = (file: Pick<OpenFile, 'path' | 'dir' | 'masked'>) =>
   (WITH_APP.test(file.path) ||
     (window.yolren?.platform === 'win32' && WITH_APP_MARKED.test(file.path)))
 
+/** Whether a file is one for the person's code editor (features/editors): not a folder, and no
+    picture, sound or document, which it doesn't show; an SVG and a page are code too. */
+export const inEditor = (file: Pick<OpenFile, 'path' | 'dir' | 'masked'>) =>
+  !file.dir &&
+  !file.masked &&
+  !WITH_APP_MARKED.test(file.path) &&
+  (!WITH_APP.test(file.path) || /\.(?:svg|html?)$/i.test(file.path))
+
 /** Which way a click goes, by its keys. */
 export function targetOf(e: Keys): OpenTarget {
   const system = wantsSystem(e)

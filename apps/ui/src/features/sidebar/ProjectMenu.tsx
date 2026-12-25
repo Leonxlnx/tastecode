@@ -2,7 +2,8 @@
  * A project's menu in the chat list (right-click on its row), for a project TasteCode's
  * server keeps: Pin or Unpin (pinned projects come first), Rename (in place, on the row),
  * its icon and colour (Yolren's grid, IconMenu.tsx), Schedules… (Settings › Schedules with
- * this project's alone, features/schedules), and on the tray Delete chats and Remove
+ * this project's alone, features/schedules), the folder in the person's code editor
+ * (features/editors) and in the file manager, and on the tray Delete chats and Remove
  * from sidebar, each asking first in the menu. The classic sidebar's project menu, in the
  * chat list's own menu sheet (ChoiceMenu.tsx).
  */
@@ -11,9 +12,13 @@ import type { Place } from '@yolren/contracts'
 import { deleteChat } from '../../chat/store'
 import type { Chat } from '../../chats'
 import { ChoiceMenu, type Action, type Choice } from '../../ChoiceMenu'
+import { host, revealEntry } from '../../host'
 import { HistoryIcon, PencilIcon, PinIcon, TrashIcon } from '../../icons'
-import { ProjectIcon } from '../../pages/NavIcons'
+import { FolderOpenIcon, ProjectIcon } from '../../pages/NavIcons'
 import { colorClass } from '../../projectLook'
+import { REVEAL } from '../../system'
+import { openInEditor, useEditors } from '../editors/editors'
+import { EditorIcon } from '../editors/EditorIcon'
 import { showSchedulesOf } from '../schedules/schedules'
 import { RemoveFolderIcon } from './icons'
 import { pinPlace, removePlace } from './store'
@@ -54,6 +59,7 @@ export function ProjectMenu({
   onGone: (id: string) => void
   onClose: (returnFocus: boolean) => void
 }) {
+  const [editor] = useEditors(open)
   const choices: Choice[] = place
     ? [
         {
@@ -68,6 +74,12 @@ export function ProjectMenu({
           icon: <ProjectIcon id={look.icon} className={colorClass(look.color)} />,
         },
         { id: 'schedules', label: 'Schedules…', icon: <HistoryIcon /> },
+        ...(host.available && editor
+          ? [{ id: 'editor', label: `Open in ${editor.name}`, icon: <EditorIcon /> }]
+          : []),
+        ...(host.available
+          ? [{ id: 'reveal', label: REVEAL, icon: <FolderOpenIcon /> }]
+          : []),
       ]
     : []
 
@@ -120,6 +132,8 @@ export function ProjectMenu({
     else if (id === 'look') onLook()
     // Settings › Schedules, with this project's schedules alone.
     else if (id === 'schedules') showSchedulesOf(place.path)
+    else if (id === 'editor') void openInEditor({ root: place.path })
+    else if (id === 'reveal') revealEntry(place.path)
   }
 
   return (
