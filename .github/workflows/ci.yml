@@ -14,7 +14,23 @@ on:
         required: true
         default: demo
         type: choice
-        options: [demo, app]
+        options: [demo, app, test]
+      folder:
+        description: "For test: the package folder, for example apps/ui"
+        required: false
+        default: apps/ui
+        type: string
+      files:
+        description: "For test: the test files, separated by spaces"
+        required: false
+        default: ''
+        type: string
+      os:
+        description: "For test: the system"
+        required: false
+        default: ubuntu-latest
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
       token:
         description: Finds this run again
         required: false
@@ -25,11 +41,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ui-build-${{ inputs.ref }}-${{ inputs.kind }}
+  group: ui-build-${{ inputs.ref }}-${{ inputs.kind }}-${{ inputs.kind == 'test' && inputs.token || '' }}
   cancel-in-progress: true
 
 jobs:
   ui:
+    if: inputs.kind != 'test'
     name: ui ${{ inputs.kind }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -60,3 +77,49 @@ jobs:
           path: out
           retention-days: 2
           if-no-files-found: error
+
+  test:
+    if: inputs.kind == 'test'
+    name: test ${{ inputs.folder }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build what the folder needs
+        shell: bash
+        env:
+          FOLDER: ${{ inputs.folder }}
+        run: pnpm --filter "{./$FOLDER}^..." build
+      - name: Types
+        id: types
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.folder }}
+        run: pnpm exec tsc --noEmit -p . 2>&1 | tee "$RUNNER_TEMP/types.log"; exit ${PIPESTATUS[0]}
+      - name: Tests
+        id: tests
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.folder }}
+        env:
+          FILES: ${{ inputs.files }}
+        run: pnpm exec vitest run $FILES 2>&1 | tee "$RUNNER_TEMP/tests.log"; exit ${PIPESTATUS[0]}
+      - shell: bash
+        run: |
+          mkdir -p out && cp "$RUNNER_TEMP/types.log" "$RUNNER_TEMP/tests.log" out/
+          git rev-parse HEAD > out/COMMIT.txt
+          echo "types ${{ steps.types.outcome }}, tests ${{ steps.tests.outcome }}" > out/RESULT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-test
+          path: out
+          retention-days: 2
