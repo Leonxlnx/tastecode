@@ -2475,7 +2475,9 @@ export const methods = {
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.unsettle': {
-    params: z.object({ threadId: z.string().min(1) }),
+    /** `undo`: the archiving is taken back, so the chat keeps the place it had in the list
+        instead of counting as just used. Older servers ignore it. */
+    params: z.object({ threadId: z.string().min(1), undo: z.boolean().optional() }),
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.snooze': {
@@ -2486,7 +2488,8 @@ export const methods = {
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.unsnooze': {
-    params: z.object({ threadId: z.string().min(1) }),
+    /** `undo`: as for `thread.unsettle`. */
+    params: z.object({ threadId: z.string().min(1), undo: z.boolean().optional() }),
     result: z.object({ lifecycle: ThreadLifecycleSchema }),
   },
   'thread.setKeepActive': {
@@ -3579,6 +3582,10 @@ export const channels = {
   'thread.lifecycle': z.object({
     threadId: z.string().min(1),
     lifecycle: ThreadLifecycleSchema,
+    /** The chat's row as the change left it: one that comes back may be unread and first in
+        the list. Absent from older servers. */
+    unread: z.boolean().optional(),
+    lastActiveAt: z.number().int().nonnegative().optional(),
   }),
   'sidebar.settings': SidebarSettingsSchema,
   /**

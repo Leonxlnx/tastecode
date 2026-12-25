@@ -625,6 +625,10 @@ describe('Settings › Import chats', () => {
     await click(button('Bring in 4 chats'))
     // Sent in the rows' order (T3 Code's chat sits under Claude Code), so the done count says which row runs.
     expect(fake.started[0]!.at(-1)).toBe('codex:d')
+    // Within a row the newest first.
+    const dates = new Map(SCANNED.chats.map((one) => [one.id, one.updatedAt]))
+    const row = fake.started[0]!.slice(0, 3).map((id) => dates.get(id)!)
+    expect(row).toEqual([...row].sort((a, b) => b - a))
     expect([...fake.started[0]!.slice(0, 3)].sort()).toEqual([
       'claude-code:a',
       'claude-code:c',

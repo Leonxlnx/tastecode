@@ -13,7 +13,7 @@
  * Drawn as the agents card is drawn (AgentsCard.tsx: its fold, card, type and buttons).
  * Styles: desktop.css (`.yl-agents*`), styles/features/upgrade.css (`.yl-newlook__acts`).
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { connected, useAgents } from '../../agents'
 import { useChats, useChatsKnown } from '../../chat/store'
 import { host } from '../../host'
@@ -48,9 +48,14 @@ function keep(value: Exclude<Kept, null>) {
   }
 }
 
-/** Answered elsewhere (the first start's chats step): the card never asks after that. */
+/** Told when the offer was answered elsewhere, so a card already open goes too. */
+const answered = new Set<() => void>()
+
+/** Answered elsewhere (the first start's chats step, an import in Settings): the card never
+    asks after that. */
 export function answerImportOffer() {
   keep('done')
+  for (const tell of answered) tell()
 }
 
 export function ImportOffer() {
@@ -63,6 +68,11 @@ export function ImportOffer() {
     keep(next)
     setDecided(next)
   }
+  useEffect(() => {
+    const tell = () => setDecided('done')
+    answered.add(tell)
+    return () => void answered.delete(tell)
+  }, [])
   if (decided !== 'due' || kept() === 'done') return null
   if (onboard !== null && onboard !== 'done' && onboard !== 'skip') return null
   return <Card onAnswer={() => setDecided('done')} />
