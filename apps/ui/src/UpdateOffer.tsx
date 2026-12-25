@@ -91,7 +91,7 @@ export function useUpdateOffer(): UpdateOffer | null {
           : undefined
 
   const text = retry
-    ? 'Retry update'
+    ? 'Try again'
     : downloading
       ? `Downloading update${update.progress === undefined ? '' : ` · ${update.progress}%`}`
       : preparing
@@ -104,7 +104,7 @@ export function useUpdateOffer(): UpdateOffer | null {
               ? waitingLabel(running)
               : 'Update'
   const label = retry
-    ? `Retry the ${PRODUCT_NAME} update`
+    ? `Try the ${PRODUCT_NAME} update again`
     : waiting
       ? `${waitingLabel(running)}. Update options`
       : update.status === 'ready' && !busy

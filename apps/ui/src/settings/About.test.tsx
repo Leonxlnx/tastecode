@@ -92,11 +92,9 @@ describe('Settings › About › diagnostics', () => {
     ])
     for (const sheet of host.querySelectorAll('.yl-set__sheet'))
       expect(sheet.querySelectorAll('.yl-set__card')).toHaveLength(1)
-    expect(host.querySelector('.label')!.textContent).toBe(
-      'Keep a diagnostics log on this computer',
-    )
+    expect(host.querySelector('.label')!.textContent).toBe('Keep an error log')
     expect(host.querySelector('.detail')!.textContent).toBe(
-      'Writes crashes, hangs and errors of the app’s window to a file that stays on this computer',
+      'Crashes and errors, in a file that stays on this computer',
     )
   })
 
@@ -121,7 +119,7 @@ describe('Settings › About › diagnostics', () => {
   it('opens the log’s folder through the shell', async () => {
     act(() => root.render(<About />))
     await settle()
-    act(() => button('Open diagnostics folder')!.click())
+    act(() => button('Open its folder')!.click())
     await settle()
     expect(shell!.openDiagnostics).toHaveBeenCalledOnce()
   })
@@ -131,7 +129,7 @@ describe('Settings › About › diagnostics', () => {
     act(() => root.render(<About />))
     await settle()
     expect(toggle()).toBeNull()
-    expect(button('Open diagnostics folder')).toBeUndefined()
+    expect(button('Open its folder')).toBeUndefined()
     expect(host.textContent).toContain('Browser')
   })
 })
@@ -170,7 +168,7 @@ describe("Settings › About's updates", () => {
     signals.update = update
     act(() => root.render(<About />))
     return [...host.querySelectorAll('button')].find((button) =>
-      ['Update', 'Retry', 'Check for updates'].includes(button.textContent ?? ''),
+      ['Update', 'Try again', 'Check for updates'].includes(button.textContent ?? ''),
     )!
   }
 
@@ -181,13 +179,13 @@ describe("Settings › About's updates", () => {
     expect(signals.requestInstall).toHaveBeenCalledOnce()
   })
 
-  it('says why an update failed, with Retry', async () => {
+  it('says why an update failed, with Try again', async () => {
     const button = draw({
       status: 'error',
       currentVersion: '1.2.3',
       error: 'GitHub answered the update check with HTTP 502.',
     })
-    expect(button.textContent).toBe('Retry')
+    expect(button.textContent).toBe('Try again')
     const line = host.querySelector<HTMLElement>('.yl-set__note--error')!
     expect(line.textContent).toBe(
       'The update didn’t work. GitHub has trouble answering right now. Try again in a few minutes.',

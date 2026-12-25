@@ -1,6 +1,6 @@
 import { reducedMotion } from './pages/motion'
 
-export type Snapshot = Map<string, { box: DOMRect; copy?: HTMLElement }>
+export type Snapshot = Map<string, { box: DOMRect; copy?: HTMLElement; item?: HTMLElement }>
 
 const EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 const SHIFT: KeyframeAnimationOptions = { duration: 340, easing: EASE, id: 'flip' }
@@ -32,11 +32,13 @@ export function stillCopy(item: HTMLElement) {
   return copy
 }
 
+/** Where the rows are. The still pictures come later (`play`), of the rows that left and only of
+    those: opening a chat took one of every row in the list, for nothing. */
 export function snapshot(root: HTMLElement, extra: Snapshot = new Map()): Snapshot {
   const from: Snapshot = new Map()
   for (const item of root.querySelectorAll<HTMLElement>('[data-flip]')) {
     if (!shown(item)) continue
-    from.set(item.dataset['flip']!, { box: item.getBoundingClientRect(), copy: stillCopy(item) })
+    from.set(item.dataset['flip']!, { box: item.getBoundingClientRect(), item })
   }
   for (const [key, place] of extra) from.set(key, place)
   return from
@@ -80,8 +82,11 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
       .animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], SHIFT)
       .finished.then(reset, reset)
   }
-  for (const [key, { box, copy }] of from) {
-    if (used.has(key) || !copy) continue
+  for (const [key, { box, item, copy: made }] of from) {
+    if (used.has(key)) continue
+    // React lets go of a row whole, so it still looks as it did when it was listed.
+    const copy = made ?? (item && stillCopy(item))
+    if (!copy) continue
     Object.assign(copy.style, {
       position: 'absolute',
       left: `${box.left - origin.left}px`,

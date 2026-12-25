@@ -127,4 +127,17 @@ describe('dropLocalCopies', () => {
     expect(readFileSync(path.join(worktree.path, '.env.local'), 'utf8')).toBe('KEY=changed\n')
     expect(await localFiles(repo)).toEqual(['.env', '.env.local'])
   })
+
+  it('leaves the project its own file where the checkout has a link to its folder', async () => {
+    write('.gitignore', 'local\n')
+    commit()
+    write('.worktreeinclude', 'local/\n')
+    write('local/notes.db', 'the only one\n')
+    const worktree = await checkout()
+    // What an agent makes instead of a copy of a large folder.
+    symlinkSync(path.join(repo, 'local'), path.join(worktree.path, 'local'), 'junction')
+
+    expect(await dropLocalCopies(worktree)).toEqual([])
+    expect(readFileSync(path.join(repo, 'local', 'notes.db'), 'utf8')).toBe('the only one\n')
+  })
 })

@@ -180,13 +180,13 @@ describe('a notice of what you just did', () => {
 })
 
 describe('the sidebar line when the window’s server could not start', () => {
-  it('says the port is in use, in place of Connecting, with Retry', async () => {
+  it('says the port is in use, in place of Connecting, with Try again', async () => {
     await draw()
     await act(async () => vi.advanceTimersByTime(1500))
     expect(text()).toBe(CONNECTING)
     await say({ kind: 'port-taken', port: 4311 })
     expect(text()).toBe(
-      `Port 4311 is in use by another program, so ${PRODUCT_NAME} can’t start its server. Close that program, then press Retry. Retry`,
+      `Another program is using port 4311, which ${PRODUCT_NAME} needs. Close that program, then try again. Try again`,
     )
     await act(async () => place.querySelector('button')!.click())
     expect(desktop.retries).toBe(1)
@@ -196,15 +196,15 @@ describe('the sidebar line when the window’s server could not start', () => {
     await draw()
     await say({ kind: 'failed', reason: 'Error: Cannot open the database: EPERM' })
     expect(text()).toBe(
-      `${PRODUCT_NAME}’s server couldn’t start: Error: Cannot open the database: EPERM Retry`,
+      `${PRODUCT_NAME} couldn’t start: Error: Cannot open the database: EPERM Try again`,
     )
   })
 
-  it('says why, with Retry, once a server that starts keeps stopping', async () => {
+  it('says why, with Try again, once a server that starts keeps stopping', async () => {
     engine.state = 'reconnecting'
     await draw()
     await say({ kind: 'stopping', reason: 'it ran out of memory' })
-    expect(text()).toBe(`${PRODUCT_NAME}’s server keeps stopping: it ran out of memory Retry`)
+    expect(text()).toBe(`${PRODUCT_NAME} keeps stopping: it ran out of memory Try again`)
     await act(async () => place.querySelector('button')!.click())
     expect(desktop.retries).toBe(1)
   })
