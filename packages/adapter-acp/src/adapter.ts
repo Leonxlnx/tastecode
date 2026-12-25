@@ -573,6 +573,25 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
   }
 
+  /**
+   * Restarts the agent for a changed model or effort before the turn is put together, so
+   * what the restart ended is told with this message and not with the one after it.
+   */
+  prepareTurn(_threadId: string, settings: AcpTurnSettings = {}): Promise<void> | undefined {
+    if (!this.#rpc || !this.#sessionId || !this.#relaunchesFor(settings)) return undefined
+    if (this.#activeTurn || this.#relaunching || this.#preparing)
+      throw new Error('ACP already has a running turn')
+    return this.#applySettings(settings)
+  }
+
+  #relaunchesFor(settings: AcpTurnSettings): boolean {
+    return (
+      this.#argsFor !== undefined &&
+      ((settings.model ?? this.#settings.model) !== this.#settings.model ||
+        (settings.effort ?? this.#settings.effort) !== this.#settings.effort)
+    )
+  }
+
   async #sendPreparedTurn(
     threadId: string,
     text: string,
@@ -940,7 +959,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       model: settings.model ?? this.#settings.model,
       effort: settings.effort ?? this.#settings.effort,
     }
-    if (next.model === this.#settings.model && next.effort === this.#settings.effort) return
+    if (!this.#relaunchesFor(settings)) return
     if (!this.#loadSession) {
       throw new Error(
         `${this.#spec.name} cannot reload this chat, so it keeps the model and effort it started with. Start a new chat to change them.`,

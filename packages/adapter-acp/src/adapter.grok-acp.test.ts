@@ -932,6 +932,30 @@ describe('S111: background task retention, task list, stop, and loss reporting',
   })
 })
 
+describe('a changed effort while a background command runs', () => {
+  it('ends the command before the turn is sent, so this message can tell of it', async () => {
+    const { adapter, fake, thread } = await startGrok('full', {
+      argsFor: ({ effort }) => (effort ? ['--effort', effort] : []),
+    })
+    await adapter.sendTurn(thread.id, 'Start the server')
+    fake.taskBg('task-1', 'npm run dev', 'dev server')
+    fake.endPrompt()
+    await tick()
+    const lost: string[][] = []
+    adapter.onBackgroundTasksLost((tasks) => lost.push([...tasks]))
+
+    expect(adapter.prepareTurn(thread.id, {})).toBeUndefined()
+    await adapter.prepareTurn(thread.id, { effort: 'high' })
+    expect(lost).toEqual([['dev server']])
+
+    const loads = () => fake.requests.filter((request) => request.method === 'session/load').length
+    expect(loads()).toBe(1)
+    await adapter.sendTurn(thread.id, 'Go on', [], { effort: 'high' })
+    expect(loads()).toBe(1)
+    expect(() => adapter.prepareTurn(thread.id, { effort: 'low' })).toThrow(/running turn/)
+  })
+})
+
 describe('S112: provider_session_missing classification on session/load', () => {
   it('tags ACP -32002 and Grok FS_NOT_FOUND / Path not found. only when workspace exists', async () => {
     const existing = tempWorkspace()
