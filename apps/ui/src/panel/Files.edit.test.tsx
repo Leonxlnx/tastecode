@@ -355,6 +355,20 @@ describe('text typed in a file and not saved', () => {
     expect(words()).toBe('one\ntwo')
   })
 
+  it('says why it could not be written', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    answers.write = async () => ({ ok: false, error: 'ENOSPC: no space left on device, write' })
+    await press(button('Save'))
+    expect(place.querySelector('.yl-view__failed')?.textContent).toBe(
+      "Couldn't save: the disk is full",
+    )
+    answers.write = async () => ({ ok: false, error: 'something else' })
+    await press(button('Save'))
+    expect(place.querySelector('.yl-view__failed')?.textContent).toBe("Couldn't save")
+  })
+
   it('asks when the file changed on disk meanwhile, and overwrites nothing by itself', async () => {
     await draw()
     await openFile(file)

@@ -190,6 +190,18 @@ const UNREAD = {
   failed: 'The disk gave an error.',
 } as const
 
+/** Why a file wasn't written, from the system's code at the start of what it said. */
+const UNSAVED: [RegExp, string][] = [
+  [/^ENOSPC|^EDQUOT/, 'the disk is full'],
+  [/^EBUSY/, 'another program has it open'],
+  [/^E(?:ACCES|PERM|ROFS)/, "you can't change this file"],
+  [/^ENOENT/, 'its folder is gone'],
+]
+const unsavedWords = (error: string | undefined) => {
+  const why = UNSAVED.find(([code]) => code.test(error ?? ''))?.[1]
+  return why ? `Couldn't save: ${why}` : "Couldn't save"
+}
+
 /** How often an open file is looked at while it is in view. */
 const CHECK_MS = 2000
 
@@ -1350,6 +1362,7 @@ function Viewer({
   const [state, setState] = useState<
     'saving' | 'leaving' | 'changed' | 'letters' | 'failed' | null
   >(null)
+  const [why, setWhy] = useState('')
   const mtime = useRef<number | undefined>(undefined)
   /** What the file is written in, where that isn't UTF-8: a save keeps to it. */
   const [encoding, setEncoding] = useState<FileView['encoding']>()
@@ -1470,7 +1483,11 @@ function Viewer({
       setState(null)
       return true
     }
-    setState(done.error === 'changed' || done.error === 'letters' ? done.error : 'failed')
+    if (done.error === 'changed' || done.error === 'letters') setState(done.error)
+    else {
+      setWhy(unsavedWords(done.error))
+      setState('failed')
+    }
     return false
   }
 
@@ -1655,7 +1672,9 @@ function Viewer({
         ) : (
           <>
             {state === 'failed' ? (
-              <span className="yl-view__size yl-view__failed">Couldn't save</span>
+              <span className="yl-view__size yl-view__failed" role="alert" title={why}>
+                {why}
+              </span>
             ) : (
               view &&
               view.kind !== 'missing' && (
