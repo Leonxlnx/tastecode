@@ -94,6 +94,15 @@ describe('the card of changed files', () => {
     expect(buttons()).toContain('Create PR')
   })
 
+  it('says before the press that both ask the agent', () => {
+    git.repo = true
+    render()
+    const hint = (name: string) =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent === name)?.title
+    expect(hint('Commit')).toBe('Asks the agent to commit')
+    expect(hint('Create PR')).toBe('Asks the agent to open a pull request')
+  })
+
   it('offers neither once its changes were undone', () => {
     git.repo = true
     render(true)

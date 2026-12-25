@@ -58,6 +58,24 @@ const KINDS: {
 
 const EXIT_MS = 100
 
+/** Tab goes round inside the sheet: behind it the app can't be used. */
+function keepInside(e: KeyboardEvent, sheet: HTMLElement | null) {
+  const stops = [...(sheet?.querySelectorAll<HTMLElement>('button, input') ?? [])].filter(
+    (one) => !one.closest('[inert]') && !one.matches(':disabled') && one.tabIndex >= 0,
+  )
+  const at = stops.indexOf(document.activeElement as HTMLElement)
+  const to = e.shiftKey
+    ? at <= 0
+      ? stops.length - 1
+      : null
+    : at < 0 || at === stops.length - 1
+      ? 0
+      : null
+  if (to === null) return
+  e.preventDefault()
+  stops[to]?.focus()
+}
+
 export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () => void }) {
   const [kind, setKind] = useState(start)
   const [closing, setClosing] = useState(false)
@@ -84,6 +102,13 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const goButton = useRef<HTMLButtonElement>(null)
   // One per sheet: closing it while a project is being made calls that off.
   const [calledOff] = useState(() => new AbortController())
+  // Where the keyboard was, to give it back; and whether a project was made, which takes it.
+  const before = useRef<Element | null>(null)
+  const made = useRef(false)
+
+  useEffect(() => {
+    before.current = document.activeElement
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -99,6 +124,10 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     setClosing(true)
     setKindMenu(null)
     setIconMenu(null)
+    // The chat box of the new project takes the keyboard only now: behind an open sheet, what is
+    // typed would go there unseen.
+    if (made.current) onDone()
+    else if (before.current instanceof HTMLElement) before.current.focus({ preventScroll: true })
     setTimeout(closeNewProject, EXIT_MS)
   }
 
@@ -112,7 +141,9 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing || kindMenu || iconMenu) return
+      if (kindMenu || iconMenu || e.isComposing) return
+      if (e.key === 'Tab') return keepInside(e, sheet.current)
+      if (e.key !== 'Escape') return
       e.preventDefault()
       e.stopPropagation()
       close()
@@ -160,34 +191,34 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (!ready) return
     setBusy(true)
     setError('')
-    const made =
+    const result =
       kind === 'folder'
         ? { path: folder }
         : kind === 'clone'
           ? await cloneProject(parent, address!, name.trim() || undefined, calledOff.signal)
           : await createProject(parent, finalName, git, calledOff.signal)
-    if (!made.path) {
+    if (!result.path) {
       // Cancelled meanwhile: the folder is gone again and the sheet is closed.
       if (calledOff.signal.aborted) return
       // Where the last project went is no longer there (a drive that was unplugged).
-      const usual = 'noPlace' in made && made.noPlace ? await projectsHome() : parent
+      const usual = 'noPlace' in result && result.noPlace ? await projectsHome() : parent
       setBusy(false)
       if (usual !== parent) {
         setParent(usual)
         return setError(`${shortPath(parent)} is gone. The project goes to the folder above now.`)
       }
-      setError(made.error ?? 'That didn’t work.')
+      setError(result.error ?? 'That didn’t work.')
       return
     }
     if (kind !== 'folder') keepHome(parent)
     keepKind(kind)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
-    await addFolder(made.path, icon, color)
+    await addFolder(result.path, icon, color)
     if (calledOff.signal.aborted) return
     setBusy(false)
-    onDone()
-    if ('note' in made && made.note) {
-      setNote(made.note)
+    made.current = true
+    if ('note' in result && result.note) {
+      setNote(result.note)
       return
     }
     close()
@@ -201,7 +232,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
         className="yl-np__scrim"
         data-closing={closing || undefined}
         onPointerDown={() => {
-          if (!kindMenu && !iconMenu) close()
+          // A stray click beside it doesn't call off a clone under way: Cancel and Escape do.
+          if (!kindMenu && !iconMenu && !busy) close()
         }}
       />
       <div

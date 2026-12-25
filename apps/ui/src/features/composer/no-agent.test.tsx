@@ -28,6 +28,7 @@ vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../../Tip', () => ({ Tip: () => null }))
 
 const { Composer } = await import('../../Composer')
+const { onSettingsAsk } = await import('../../settingsAsk')
 
 const tell = async (message: unknown) => {
   await act(async () => {
@@ -95,7 +96,12 @@ describe('the new chat box when no agent can take a chat', () => {
     expect(notes()).toEqual([])
     await tell({ type: 'agents.state', complete: true, agents: [agent(null, false)] })
     await flush()
-    expect(notes()).toEqual(['No agent is set up yet. Add one in Settings › Agents.'])
+    expect(notes()).toEqual(['No agent is set up yet.Set up an agent'])
+    const asked: string[] = []
+    const stop = onSettingsAsk((section) => asked.push(section))
+    await act(async () => host.querySelector<HTMLElement>('.yl-chat__note button')!.click())
+    stop()
+    expect(asked).toEqual(['agents'])
     const field = await typeAndEnter('hello')
     expect(sent.filter((one) => one.type === 'chat.send')).toEqual([])
     expect(field.textContent).toBe('hello')
@@ -107,7 +113,7 @@ describe('the new chat box when no agent can take a chat', () => {
     await act(async () => root.render(<Composer />))
     await tell({ type: 'agents.state', complete: true, agents: [agent(null, true)] })
     await flush()
-    expect(notes()).toEqual(['No agent is set up yet. Add one in Settings › Agents.'])
+    expect(notes()).toEqual(['No agent is set up yet.Set up an agent'])
   })
 
   it('says nothing once an agent can take it', async () => {

@@ -3444,6 +3444,7 @@ export function createChatService(deps: {
       case 'chat.restore':
       case 'chat.undoRestore':
       case 'chat.undoTurn':
+      case 'chat.putBackTurn':
         return points.handle(message)
       case 'chat.check':
       case 'chat.stopCheck':

@@ -158,7 +158,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
       rows: [
         {
           id: 'newTab',
-          label: 'New tab',
+          label: 'New chat in a new tab',
           shell: !MAC,
           keys: `${mod('T')}  or  ${mod('N')}`,
           chords: [primary('t'), primary('n')],

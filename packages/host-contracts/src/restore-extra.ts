@@ -30,16 +30,20 @@ export type RestoreClientMessage =
   /** Undoes the changes of a turn (`turn`: its end's item id), the newest that changed files,
       while nothing runs: `chat.restored`. */
   | { type: 'chat.undoTurn'; id: string; chat: string; turn: string }
+  /** Puts back what that undo took out, while it can (`putBack`): `chat.restored`. */
+  | { type: 'chat.putBackTurn'; id: string; chat: string; turn: string }
 
 export type RestoreHostMessage =
   /** Where the chat can go back to, oldest first. `undo`: the turn (its end's item id) whose
-      changes can be undone; `undone`: the one whose changes were. */
+      changes can be undone; `undone`: the one whose changes were, and `putBack` while they can
+      be put back (until the chat's next turn). */
   | {
       type: 'chat.checkpoints'
       chat: string
       checkpoints: ChatCheckpoint[]
       undo?: string
       undone?: string
+      putBack?: boolean
     }
   /** The files changed since a checkpoint (paths from the chat's folder), or why they
       couldn't be read. */

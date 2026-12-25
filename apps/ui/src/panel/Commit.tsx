@@ -610,7 +610,14 @@ export function CommitBox({
                   aria-label={COMMIT_WORDS.commit(files)}
                 >
                   <Busyable busy={busy === 'commit'}>{COMMIT_WORDS.commit(files)}</Busyable>
-                  <Tip label="Commit" keys={SUBMIT_KEYS} above end />
+                  <Tip
+                    label={
+                      branch && onDefaultBranch(branch, state) ? `Commit to ${branch}` : 'Commit'
+                    }
+                    keys={SUBMIT_KEYS}
+                    above
+                    end
+                  />
                 </button>
               </div>
             </form>

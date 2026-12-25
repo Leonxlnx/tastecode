@@ -100,6 +100,7 @@ import {
   effortNote,
   FILES_LOADING,
   goneFolderNote,
+  goneProjectNote,
   leftOutNote,
   modelNote,
   PARALLEL_NO_FILES,
@@ -167,6 +168,7 @@ import {
   versionOf,
   type Entry,
 } from './models'
+import { askSettings } from './settingsAsk'
 import { cantAsk, cantRun, NO_AGENT, noPictures, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
@@ -1273,6 +1275,7 @@ export function Composer({
         undefined,
         !chat && runsIn === 'worktree' && real() ? { isolate: true, ...other } : undefined,
         steer,
+        extras.from(),
       )
       if (goalText) keepGoal(id, goalText.slice(0, 280))
       if (chat) return
@@ -1463,6 +1466,19 @@ export function Composer({
     </button>
   )
 
+  const openAgents = (
+    <button type="button" className="yl-set__btn" onClick={() => askSettings('agents')}>
+      Set up an agent
+    </button>
+  )
+  // Why Worktree is not on offer, where it isn't: said on the one choice there is.
+  const noWorktree =
+    isolates || repo?.failed || (here.opened && !repo)
+      ? null
+      : here.opened
+        ? 'A worktree needs Git in this folder'
+        : 'A worktree needs a project with Git'
+
   return (
     <form
       ref={form}
@@ -1514,8 +1530,13 @@ export function Composer({
       ) : worktreeBlocked ? (
         <p className="yl-chat__note" role="alert">
           {repo?.failed
-            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Try again or switch to Local to run in this folder.'
+            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Try again, or switch to Local to run in this folder.'
             : 'This folder isn’t a Git repository, so a new worktree can’t be created. Switch to Local to run in this folder.'}
+          {repo?.failed && (
+            <button type="button" className="yl-set__btn" onClick={() => setReadAt((at) => at + 1)}>
+              Try again
+            </button>
+          )}
         </p>
       ) : readUnsent ? (
         <p className="yl-chat__note" role="alert">
@@ -1531,11 +1552,17 @@ export function Composer({
         </p>
       ) : note === 'folder-gone' ? (
         <p className="yl-chat__note" role="alert">
-          {goneFolderNote(goneFolder)}
+          {chat ? goneFolderNote(goneFolder) : goneProjectNote(goneFolder)}
+          {!chat && (
+            <button type="button" className="yl-set__btn" onClick={() => void openFolder()}>
+              Open folder…
+            </button>
+          )}
         </p>
       ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
           {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner, noAgent)}
+          {noAgent && openAgents}
         </p>
       ) : note === 'example' ? (
         <p className="yl-chat__note">
@@ -1547,7 +1574,10 @@ export function Composer({
       ) : note === 'not-in-build' && withheld ? (
         <p className="yl-chat__note">{notInBuildNote(withheld)}</p>
       ) : note === 'no-agent' ? (
-        <p className="yl-chat__note">{NO_AGENT}</p>
+        <p className="yl-chat__note">
+          {NO_AGENT}
+          {openAgents}
+        </p>
       ) : note === 'no-pictures' && runner ? (
         <p className="yl-chat__note" role="status">
           {noPictures(runner.name)}
@@ -1558,7 +1588,9 @@ export function Composer({
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
         </p>
-      ) : null}
+      ) : (
+        extras.carry
+      )}
       {parallel && parallelNote ? (
         <p className="yl-chat__note" role="status" style={{ whiteSpace: 'pre-line' }}>
           {parallelNote}
@@ -2071,7 +2103,7 @@ export function Composer({
         choices={WORKSPACES.filter((one) => one.id === 'local' || isolates).map((one) => ({
           id: one.id,
           label: one.label,
-          detail: one.detail,
+          detail: noWorktree ?? one.detail,
           icon: <one.icon />,
         }))}
         value={runsIn}

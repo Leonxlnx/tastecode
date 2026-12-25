@@ -95,7 +95,7 @@ describe('a new chat box when no agent is signed in', () => {
       expect(notes().length).toBe(1)
     })
     expect(notes()).toEqual([
-      'Opus 5.5 runs on Claude Code, which you’re not signed in to. Sign in to it in Settings › Agents to send.',
+      'Opus 5.5 runs on Claude Code, which you’re not signed in to. Sign in to it in Settings › Agents to send.Set up an agent',
     ])
     expect(host.textContent).not.toContain('Pick another model')
   })

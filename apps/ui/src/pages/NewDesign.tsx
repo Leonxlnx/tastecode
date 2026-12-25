@@ -1197,7 +1197,15 @@ export function NewDesign() {
       } else if (key === 'o' && host.available) {
         // The folder in view in the person's code editor; held down, it opens once.
         e.preventDefault()
-        if (!e.repeat && folderPath) void openInEditor({ root: folderPath })
+        if (e.repeat) return
+        if (folderPath) void openInEditor({ root: folderPath })
+        // None in view: the folder to work in is chosen first, as in Search.
+        else
+          void openFolder().then((opened) => {
+            if (!opened) return
+            go('new-chat')
+            focusBox()
+          })
       } else if (key === '.' && chat) {
         const here = chats.find((one) => one.id === chat)
         if (here?.state === 'running' || here?.state === 'waiting') {

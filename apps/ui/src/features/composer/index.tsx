@@ -11,6 +11,8 @@ import { useResourceMenu } from '../../ResourceMenu'
 import { Voice } from '../../Voice'
 import { DICTATION_IN_BUILD } from './voice'
 import { CreatifyButton } from './CreatifyButton'
+import { CarryNote } from '../carry/CarryNote'
+import { carriedChat, startFresh, useCarried } from '../carry/carry'
 import { creatifyStarted, isCreatify, withCreatify } from './creatify'
 
 export function useComposerExtras({
@@ -42,7 +44,15 @@ export function useComposerExtras({
   place: () => Range
 }) {
   const resources = useResourceMenu({ field, form, cwd, agent: agent ?? '', account, place })
+  const carried = useCarried()
   return {
+    /** Over New chat's box when nothing else is said there: the chat it carries on. */
+    carry:
+      chat === null && carried !== null ? (
+        <CarryNote chat={carried} onDone={() => field.current?.focus()} />
+      ) : null,
+    /** The chat a new one carries on, given with its first message. */
+    from: () => (chat === null ? (carriedChat() ?? undefined) : undefined),
     /** Mounted beside the slash menu. */
     menu: resources.menu,
     /** The + menu's Skills (`$`) and MCP servers (`@`) rows. */
@@ -60,7 +70,10 @@ export function useComposerExtras({
     ),
     /** The message as it goes: with Creatify's marker while Creatify is on. */
     outgoing: (parts: ChatPart[]) => (isCreatify(chat) ? withCreatify(parts) : parts),
-    /** New chat started a chat: it keeps Creatify. */
-    started: (id: string) => creatifyStarted(id),
+    /** New chat started a chat: it keeps Creatify, and the next one starts fresh. */
+    started: (id: string) => {
+      creatifyStarted(id)
+      startFresh()
+    },
   }
 }

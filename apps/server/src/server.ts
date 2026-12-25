@@ -2626,7 +2626,13 @@ export function startServer(
 
       case 'thread.undoTurnChanges': {
         const p = parseParams(method, params)
-        await orchestrator.undoTurnChanges(p.threadId, p.turnId, p.expectedDiff)
+        const undo = await orchestrator.undoTurnChanges(p.threadId, p.turnId, p.expectedDiff)
+        return undo ? { undo } : {}
+      }
+
+      case 'thread.putBackTurnChanges': {
+        const p = parseParams(method, params)
+        await orchestrator.putBackTurnChanges(p.threadId, p.undo)
         return {}
       }
 
