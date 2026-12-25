@@ -236,6 +236,25 @@ describe('chat.helpers', () => {
     ])
   })
 
+  it('says there are none only once it knows, also when watched before the projects came', async () => {
+    let come = (_: unknown) => {}
+    const { send, lists } = engine({
+      'projects.list': () => new Promise((resolve) => (come = resolve)),
+      'thread.subagents': () => ({
+        subagents: [{ itemId: 'c1', createdAt: 1000, subagent: agent() }],
+      }),
+    })
+    send({ type: 'chat.helpers', chat: 'th-1', watch: true })
+    send({ type: 'chat.helpers', chat: 'draft-1', watch: true })
+    await wait(60)
+    expect(lists('th-1')).toEqual([])
+    expect(lists('draft-1')).toEqual([])
+    come({ projects: PROJECTS })
+    await wait(60)
+    expect(lists('th-1').map((one) => one.helpers.map((helper) => helper.item))).toEqual([['c1']])
+    expect(lists('draft-1').map((one) => one.helpers)).toEqual([[]])
+  })
+
   it('tells nothing for streamed text, and only a change', async () => {
     const { send, lists, transport } = engine({
       'thread.history': () => ({
