@@ -93,6 +93,8 @@ An imported chat reads like one made here: your message, one line for the work, 
   A hit of the palette waits for its message (`comes`) and keeps to its match when others come in
   above it.
 - `chat/follow.ts`: a view held where work was opened follows the end again once it is closed there.
+- `chat/items.tsx` (`Question`), `chat/VisualKinds.tsx` (`Tabs`): a card that walks to a new height says
+  `MEASURED` (`chat/follow.ts`, ours) once it was measured, and the chat stays at its end.
 - `chat/items.tsx`: `Steps`, `Work` and `Turn` have no default in their props: with Babel 8 the React
   compiler leaves such a component out (`chat/compiled.test.ts` watches the chat's files).
 - `panel/SideChat.tsx`: a side chat with no rows shows `Nothing` too.

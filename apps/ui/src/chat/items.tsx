@@ -69,7 +69,7 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
-import { gliding, readFrom } from './follow'
+import { gliding, MEASURED, readFrom } from './follow'
 import {
   answerAsk,
   arrivesQuietly,
@@ -1443,6 +1443,7 @@ export function Question({
         ],
         { duration: 300, easing: GLIDE },
       )
+      el.dispatchEvent(new Event(MEASURED, { bubbles: true }))
     }
     if (closing.current?.playState !== 'running') height.current = el.getBoundingClientRect().height
   })
