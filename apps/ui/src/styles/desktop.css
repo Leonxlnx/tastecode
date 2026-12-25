@@ -1619,11 +1619,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-tab-join: 10px;
 
   --yl-chat-edge-w: 1px;
-  --yl-chat-edge: var(--th-prompt-edge, var(--yl-edge));
+  --yl-chat-edge: var(--th-prompt-edge, rgb(var(--yl-fg) / 10%));
+  --yl-chat-edge-on: var(--th-prompt-edge, rgb(var(--yl-fg) / 15%));
   --yl-chat-tray-bg: var(--th-prompt-tray, var(--yl-menu-tray));
-  --yl-chat-hint: rgb(var(--yl-fg) / 38%);
+  --yl-chat-hint: rgb(var(--yl-fg) / 54%);
   --yl-chat-hover: var(--yl-soft);
   --yl-chat-tray-hover: rgb(var(--yl-fg) / 5%);
+  --yl-chat-shadow:
+    0 1px 2px light-dark(rgb(20 20 40 / 5%), rgb(0 0 0 / 14%)),
+    0 12px 28px -14px light-dark(rgb(20 20 50 / 9%), rgb(0 0 0 / 26%)),
+    0 36px 72px -30px light-dark(rgb(20 20 50 / 15%), rgb(0 0 0 / 44%));
 
   position: relative;
   isolation: isolate;
@@ -1634,18 +1639,35 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 14px / 1 var(--font-ui);
 }
 
-.yl-chat::before {
+/* The box is one piece: a body (what New chat's page shows through it is in features/composer.css),
+   one hairline around it and a soft shade under it. Its upper part, with send's pocket, is the
+   paper; the foot is the body itself, one quiet tone deeper, with no line between the two. */
+.yl-chat::before,
+.yl-chat::after {
   content: '';
   position: absolute;
-  z-index: -2;
-  inset: var(--yl-r-panel) 0 0;
-  border-radius: 0 0 var(--yl-r-panel) var(--yl-r-panel);
+  inset: calc(var(--yl-chat-edge-w) * -1);
+  border-radius: calc(var(--yl-r-panel) + var(--yl-chat-edge-w));
   corner-shape: squircle;
-  background: var(--yl-chat-tray-bg);
+  pointer-events: none;
+}
+
+.yl-chat::before {
+  z-index: -2;
+  background: var(--th-prompt-tray, light-dark(#f4f4f6, #161617));
+}
+
+.yl-chat::after {
+  z-index: -1;
   box-shadow:
-    0 0 0 var(--yl-chat-edge-w) var(--yl-chat-edge),
-    0 1px 1.5px rgb(0 0 0 / 4%),
-    0 2px 6px -2px rgb(0 0 0 / 6%);
+    inset 0 0 0 var(--yl-chat-edge-w) var(--yl-chat-edge),
+    var(--yl-chat-shadow);
+  transition: box-shadow 420ms var(--nd-glide);
+}
+
+/* Typing in it: the hairline a little clearer, nothing else. */
+.yl-chat:focus-within {
+  --yl-chat-edge: var(--yl-chat-edge-on);
 }
 
 .yl-chat__card {
@@ -1660,7 +1682,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   pointer-events: none;
 }
 
-.yl-chat__paper::before,
 .yl-chat__paper::after {
   --r: calc(var(--yl-r-panel) + var(--g));
   --rc: calc(var(--r) * 0.09);
@@ -1669,6 +1690,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --j: calc(min(var(--yl-tab-join), var(--d) - var(--yl-tab-r)) - var(--g));
   --w: calc(var(--yl-tab-w) + var(--g) * 2);
   --d: var(--yl-tab-depth);
+  --g: 0px;
 
   content: '';
   position: absolute;
@@ -1691,15 +1713,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
       calc(100% - var(--d) - var(--rc)),
     close
   );
-}
-
-.yl-chat__paper::before {
-  --g: var(--yl-chat-edge-w);
-  background: var(--yl-chat-edge);
-}
-
-.yl-chat__paper::after {
-  --g: 0px;
   background: var(--yl-paper);
 }
 
@@ -2334,23 +2347,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    its folder), the prompt's text a step smaller, less air above and below it. Send is the
    same button; with no tray to stand in, it sits at the end of the first line inside the card. */
 .yl-chat[data-docked]::before {
-  display: none;
+  background: var(--yl-paper);
 }
 
 .yl-chat[data-docked] .yl-chat__paper {
-  inset: 0;
-  border-radius: var(--yl-r-panel);
-  corner-shape: squircle;
-  box-shadow:
-    0 1px 1.5px rgb(0 0 0 / 4%),
-    0 2px 6px -2px rgb(0 0 0 / 6%);
-}
-
-.yl-chat[data-docked] .yl-chat__paper::before,
-.yl-chat[data-docked] .yl-chat__paper::after {
-  clip-path: none;
-  border-radius: calc(var(--yl-r-panel) + var(--g));
-  corner-shape: squircle;
+  display: none;
 }
 
 .yl-chat[data-docked] .yl-chat__field {
