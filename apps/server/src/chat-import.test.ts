@@ -1241,7 +1241,10 @@ describe('full T3 Code import', () => {
         folder: folder('site'),
         items: [
           { type: 'user_message', payload: { text: 'Build it' } },
-          { type: 'command_execution', payload: { input: 'build', output: 'x'.repeat(200_000) } },
+          {
+            type: 'command_execution',
+            payload: { input: 'build', output: `${'x'.repeat(200_000)} failed` },
+          },
         ],
       },
     ])
@@ -1255,6 +1258,7 @@ describe('full T3 Code import', () => {
     expect(command?.command).toBe('build')
     expect(command?.text?.length).toBeLessThan(65_000)
     expect(command?.text).toContain('shortened on import')
+    expect(command?.text).toMatch(/x failed$/)
   })
 
   it('can import only an empty project', async () => {

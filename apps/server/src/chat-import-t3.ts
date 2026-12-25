@@ -23,6 +23,8 @@ const V2_FILE = 'statev2.sqlite'
 const LEGACY_FILE = 'state.sqlite'
 /** What a tool step keeps. A preview tool saved whole screenshots as text. */
 const TOOL_TEXT_CHARACTERS = 64_000
+/** How much of that is its end, where a failed build says why. */
+const TOOL_TEXT_END_CHARACTERS = 24_000
 const ATTACHMENT_EXTENSIONS = new Map([
   ['image/png', '.png'],
   ['image/jpeg', '.jpg'],
@@ -686,7 +688,9 @@ function toolCall(
 function capped(value: string): string {
   if (value.length <= TOOL_TEXT_CHARACTERS) return value
   // A sliced V8 string keeps the full backing store alive. Copy only the preview.
-  return Buffer.from(value.slice(0, TOOL_TEXT_CHARACTERS)).toString() + '… (shortened on import)'
+  const part = (from: number, to?: number) => Buffer.from(value.slice(from, to)).toString()
+  const start = part(0, TOOL_TEXT_CHARACTERS - TOOL_TEXT_END_CHARACTERS)
+  return `${start}\n… (shortened on import)\n${part(-TOOL_TEXT_END_CHARACTERS)}`
 }
 
 function duration(payload: Row): Pick<Item, 'durationMs'> | undefined {
