@@ -20,6 +20,8 @@ const answers = {
   start: { ok: true } as Done,
   patch: '' as string,
   nothing: undefined as Patch['nothing'],
+  /** The files of the chat's review, with their hunks. */
+  review: undefined as unknown,
 }
 /** Set: git takes until this is done to answer. */
 const hold: { wait?: (() => Promise<void>) | undefined } = {}
@@ -41,8 +43,11 @@ vi.mock('../host', () => ({
     patch: answers.patch,
     ...(answers.nothing ? { nothing: answers.nothing } : {}),
   }),
-  request: async (make: (id: string) => ClientMessage) =>
-    make('ask').type === 'repo.draft' ? { message: 'fix: keep the thing' } : {},
+  request: async (make: (id: string) => ClientMessage) => {
+    const { type } = make('ask')
+    if (type === 'repo.draft') return { message: 'fix: keep the thing' }
+    return type === 'chat.diff' ? { files: answers.review } : {}
+  },
   startRepository: async (path: string) => {
     started.push(path)
     if (answers.start.ok) answers.changes = STARTED
@@ -86,6 +91,7 @@ beforeEach(() => {
   answers.start = { ok: true }
   answers.patch = ''
   answers.nothing = undefined
+  answers.review = undefined
   started.length = 0
   read.length = 0
   delete chat.checkout
@@ -240,6 +246,55 @@ describe('A diff edited outside the app', () => {
     expect(diffText()).toContain('the agent wrote this')
     expect(diffText()).not.toContain('the agnet wrote this')
   })
+})
+
+it('leaves files out of the commit, one by one or all that is listed', async () => {
+  desktop.engine = true
+  const files = ['a.ts', 'b.ts'].map((file) => ({ ...STARTED.files[0]!, file }))
+  answers.changes = { ...STARTED, files }
+  await draw()
+  const picks = () => [...place.querySelectorAll<HTMLElement>('.yl-chg [role=checkbox]')]
+  const ticked = () => picks().map((one) => one.getAttribute('aria-checked'))
+  const press = (one: HTMLElement) => act(async () => one.click())
+  expect(ticked()).toEqual(['true', 'true'])
+  await press(picks()[0]!)
+  expect(ticked()).toEqual(['false', 'true'])
+  expect(button('Commit 1 of 2')).toBeDefined()
+  // Ticking says nothing about opening the file.
+  expect(place.querySelector('.yl-chg__row')?.getAttribute('aria-expanded')).toBe('false')
+  await press(picks()[0]!)
+  expect(button('Commit 2 files')).toBeDefined()
+})
+
+it('takes hunks out of the commit one by one, and the file with the last of them', async () => {
+  desktop.engine = true
+  const two = '@@ -1,1 +1,1 @@\n-a\n+b\n@@ -20,1 +20,1 @@\n-c\n+d\n'
+  const hunk = (id: string, header: string) => ({ id, header, added: 1, removed: 1 })
+  answers.review = [
+    {
+      path: 'a.ts',
+      status: 'modified',
+      binary: false,
+      hunks: [hunk('h1', '@@ -1,1 +1,1 @@'), hunk('h2', '@@ -20,1 +20,1 @@')],
+    },
+  ]
+  answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, file: 'a.ts' }] }
+  answers.patch = two
+  await draw()
+  await act(async () => place.querySelector<HTMLElement>('.yl-chg__row')!.click())
+  await act(async () => undefined)
+  const boxes = (where: string) => [...place.querySelectorAll<HTMLElement>(`${where} .f-pick`)]
+  const ticks = (where: string) => boxes(where).map((one) => one.getAttribute('aria-checked'))
+  const press = (one: HTMLElement) => act(async () => one.click())
+  expect(ticks('.yl-diff')).toEqual(['true', 'true'])
+  await press(boxes('.yl-diff')[1]!)
+  expect(ticks('.yl-diff')).toEqual(['true', 'false'])
+  expect(ticks('.yl-chg')[0]).toBe('mixed')
+  expect(button('Commit selected')).toBeDefined()
+  await press(boxes('.yl-diff')[0]!)
+  expect(ticks('.yl-chg')).toEqual(['false', 'false', 'false'])
+  await press(boxes('.yl-diff')[0]!)
+  expect(ticks('.yl-chg')).toEqual(['mixed', 'true', 'false'])
 })
 
 it('a drafted message outlives a switch to a window tab whose Changes has an older list', async () => {

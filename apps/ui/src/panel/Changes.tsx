@@ -9,12 +9,20 @@ import {
   type CSSProperties,
 } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
-import { readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
+import { host, readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon, CheckIcon } from '../pages/NavIcons'
 import { useFileMenu } from '../features/links/FileMenu'
 import type { OpenFile } from '../features/links/open'
 import type { PaneProps } from '../RightPanel'
+import {
+  choose,
+  chooseHunk,
+  keepHunks,
+  useLeftOut,
+  useLeftParts,
+} from '../features/commit/foot'
+import { Pick, type Mark } from '../features/commit/Pick'
 import { LeftComments, ReviewBar, useLineComments } from '../features/review/Review'
 import {
   FileActions,
@@ -321,6 +329,22 @@ export function ChangesPane({ active }: PaneProps) {
   const removed = files.reduce((sum, one) => sum + one.removed, 0)
   const shown = more ? files : files.slice(0, FIRST_ROWS)
   const listed = every.map((one) => one.file)
+  // What goes into the next commit: every file until you leave it out.
+  const picking = host.engine ? folder.path : null
+  const out = new Set(useLeftOut(picking))
+  const parts = useLeftParts(picking)
+  const leftOut = files.filter((one) => out.has(one.file)).length
+  const inPart = files.some((one) => parts[one.file] !== undefined)
+  const reviewed = hunks.files
+  useEffect(() => {
+    if (picking === null) return
+    for (const [file, { hunks: all }] of reviewed)
+      keepHunks(
+        picking,
+        file,
+        all.map((one) => one.id),
+      )
+  }, [picking, reviewed])
 
   return (
     <>
@@ -367,6 +391,21 @@ export function ChangesPane({ active }: PaneProps) {
       </PaneHead>
       {scoped && (
         <div className="yl-chgs__scope" ref={scopeBox}>
+          {picking && files.length > 0 && (
+            <Pick
+              mark={
+                leftOut === files.length ? 'none' : leftOut > 0 || inPart ? 'some' : 'all'
+              }
+              label={leftOut === 0 && !inPart ? 'Leave all out of the commit' : 'Commit all of these'}
+              onPick={(on) =>
+                choose(
+                  picking,
+                  files.map((one) => one.file),
+                  on,
+                )
+              }
+            />
+          )}
           <Segments
             label="Which changes"
             value={scope}
@@ -489,6 +528,20 @@ export function ChangesPane({ active }: PaneProps) {
                 open={openFiles.includes(change.file)}
                 patch={freshPatch(change.file) ?? patches[keyOf(change)]}
                 review={hunks.review(change.file)}
+                picked={
+                  !picking
+                    ? undefined
+                    : out.has(change.file)
+                      ? 'none'
+                      : parts[change.file]
+                        ? 'some'
+                        : 'all'
+                }
+                left={parts[change.file]}
+                onPick={(on) => picking && choose(picking, [change.file], on)}
+                onPickHunk={(all, hunk, on) =>
+                  picking && chooseHunk(picking, change.file, all, hunk, on)
+                }
                 chat={chat}
                 seen={scoped ? seen.files?.get(change.file) : undefined}
                 onSeen={() => look(change.file)}
@@ -550,6 +603,10 @@ function ChangeRow({
   open,
   patch,
   review: reviewed,
+  picked,
+  left,
+  onPick,
+  onPickHunk,
   chat,
   seen,
   onSeen,
@@ -561,6 +618,12 @@ function ChangeRow({
   open: boolean
   patch: Patch | undefined
   review: FileReview | undefined
+  /** It goes into the next commit; undefined where nothing can be committed. */
+  picked: Mark | undefined
+  /** The hunks of it that don't, when the rest does. */
+  left: readonly string[] | undefined
+  onPick: (on: boolean) => void
+  onPickHunk: (hunks: readonly string[], hunk: string, on: boolean) => void
   chat: string | null
   /** What you looked at of it; undefined where that can't be told. */
   seen: SeenFile | undefined
@@ -580,6 +643,24 @@ function ChangeRow({
       if (decision === 'accept' && !hunk && seen) onSeen()
     }) satisfies FileReview['decide'],
   }
+  // Only a file changed in several places can go in part: a new one or a renamed one is one thing.
+  const places = reviewed?.file
+  const pickHunk: PickHunk | undefined =
+    picked !== undefined &&
+    places &&
+    places.status === 'modified' &&
+    !places.binary &&
+    places.hunks.length > 1
+      ? {
+          on: (hunk) => picked === 'all' || (picked === 'some' && !left?.includes(hunk)),
+          pick: (hunk, on) =>
+            onPickHunk(
+              places.hunks.map((one) => one.id),
+              hunk,
+              on,
+            ),
+        }
+      : undefined
   const { menuOn, keyedClick, menu } = useFileMenu(undefined, false)
   const { dir, name } = split(change.file)
   const [drawn, setDrawn] = useState(open)
@@ -595,6 +676,9 @@ function ChangeRow({
       data-flip={change.file}
       data-seen={seen?.state === 'seen' ? '' : undefined}
     >
+      {picked !== undefined && (
+        <Pick mark={picked} label={`Commit ${name}`} onPick={onPick} />
+      )}
       <button
         className="yl-row yl-chg__row"
         aria-expanded={open}
@@ -636,6 +720,7 @@ function ChangeRow({
               patch={patch}
               since={since}
               review={review}
+              pickHunk={pickHunk}
               seen={
                 seen && {
                   on: seen.state === 'seen',
@@ -694,11 +779,15 @@ const NO_LINES: Record<NonNullable<Patch['nothing']>, string> = {
   unread: "Couldn't read this file's changes.",
 }
 
+/** Which hunks of a file go into the next commit, and what changes that. */
+type PickHunk = { on: (hunk: string) => boolean; pick: (hunk: string, on: boolean) => void }
+
 function Diff({
   change,
   patch,
   since,
   review: hunks,
+  pickHunk,
   seen,
 }: {
   change: Change
@@ -707,6 +796,7 @@ function Diff({
       the whole diff to show. */
   since: string | null | undefined
   review?: FileReview | undefined
+  pickHunk?: PickHunk | undefined
   seen?: FileSeen | undefined
 }) {
   const [all, setAll] = useState(false)
@@ -733,7 +823,7 @@ function Diff({
     return (
       <>
         {actions}
-        <p className="yl-diff__quiet">A binary file: no lines to show.</p>
+        <p className="yl-diff__quiet">Not a text file: no lines to show.</p>
       </>
     )
   return (
@@ -763,6 +853,7 @@ function Diff({
           part={cut}
           truncated={patch.truncated === true && !cut}
           hunks={shown}
+          pickHunk={pickHunk}
           review={review}
           all={all}
           onAll={() => setAll(true)}
@@ -781,6 +872,7 @@ function DiffLines({
   part,
   truncated,
   hunks,
+  pickHunk,
   review,
   all,
   onAll,
@@ -793,6 +885,7 @@ function DiffLines({
   part: boolean
   truncated: boolean
   hunks: FileReview | undefined
+  pickHunk: PickHunk | undefined
   review: ReturnType<typeof useLineComments>
   all: boolean
   onAll: () => void
@@ -818,7 +911,17 @@ function DiffLines({
           <Fragment key={i}>
             <DiffLine
               kind={line.kind}
-              number={marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
+              number={
+                hunk && pickHunk ? (
+                  <Pick
+                    mark={pickHunk.on(hunk.id) ? 'all' : 'none'}
+                    label={`Commit ${line.text}`}
+                    onPick={(on) => pickHunk.pick(hunk.id, on)}
+                  />
+                ) : (
+                  (marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>)
+                )
+              }
               picked={marks?.picked(i)}
               text={line.text}
               {...at(i)}

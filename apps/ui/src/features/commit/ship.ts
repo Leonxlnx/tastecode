@@ -11,11 +11,12 @@
  * stops after the commit, without GitHub after the push, each with what to do.
  */
 import type { ClientMessage, HostMessage, RepoState } from '@yolren/contracts'
+import type { Chosen } from './foot'
 
 export type ShipStep = 'branch' | 'commit' | 'push' | 'pr'
 
 /** What the person confirmed in the form. */
-export type ShipPlan = {
+export type ShipPlan = Partial<Chosen> & {
   /** A new branch to start first: set when the folder is on its default branch. */
   branch?: string
   message: string
@@ -162,7 +163,14 @@ export async function ship(
 
   onStep('commit')
   const committed = await ask(
-    (id) => ({ type: 'repo.commit', id, ...place, message: plan.message }),
+    (id) => ({
+      type: 'repo.commit',
+      id,
+      ...place,
+      message: plan.message,
+      ...(plan.files ? { files: plan.files } : {}),
+      ...(plan.without ? { without: plan.without } : {}),
+    }),
     'repo.committed',
   )
   if (committed.error || !committed.commit)

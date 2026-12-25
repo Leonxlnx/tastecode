@@ -53,7 +53,7 @@ vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { CommitBox, pullRequestFrom } = await import('./Commit')
 const { onPullRequestAsk } = await import('../features/commit/ask')
-const { forgetFeet } = await import('../features/commit/foot')
+const { choose, footOf, forgetFeet } = await import('../features/commit/foot')
 
 const HASH = 'a'.repeat(40)
 const change = (file: string, added = 1) => ({
@@ -148,6 +148,46 @@ describe('the commit box at the foot of Changes', () => {
     expect($('.f-commit-done')?.textContent).toBe('Committed aaaaaaa to feature')
     expect(field.value).toBe('')
     expect(changed).toBe(1)
+  })
+
+  it('commits, drafts and ships only the files that are chosen', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH, branch: 'feature' })
+    engine.answers['repo.draft'] = () => ({ message: 'fix: two' })
+    const moved = { ...change('new.ts'), status: 'renamed' as const, from: 'old.ts' }
+    const files = [change('a.ts'), change('b.ts'), moved]
+    await draw(changes(files))
+    await settle()
+    await act(async () => choose('E:/work/app', ['b.ts'], false))
+    await click(button('Draft'))
+    await settle()
+    await click(button('Commit 2 of 3'))
+    await settle()
+    const asked = (type: string) => engine.sent.find((one) => one.type === type)
+    expect(asked('repo.draft')).toMatchObject({ files: ['a.ts', 'old.ts', 'new.ts'] })
+    expect(asked('repo.commit')).toMatchObject({
+      message: 'fix: two',
+      files: ['a.ts', 'old.ts', 'new.ts'],
+    })
+    // The file left out stays so; once it has no changes any more, its next ones count again.
+    await draw(changes([change('b.ts')]))
+    expect(button('Commit 0 of 1')?.disabled).toBe(true)
+    await draw(changes([change('c.ts')]))
+    expect(button('Commit 1 file')).toBeDefined()
+    expect(footOf('E:/work/app').out).toEqual([])
+  })
+
+  it('names no files when every one is chosen, and keeps what is left out over a restart', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH })
+    await draw(changes())
+    await settle()
+    await act(async () => choose('E:/work/app', ['a.ts', 'c.ts'], false))
+    forgetFeet()
+    expect(footOf('E:/work/app').out).toEqual(['a.ts', 'c.ts'])
+    await act(async () => choose('E:/work/app', ['a.ts', 'c.ts'], true))
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'All')
+    await click(button('Commit 3 files'))
+    await settle()
+    expect(engine.sent.find((one) => one.type === 'repo.commit')).not.toHaveProperty('files')
   })
 
   it('says why nothing was committed, under the box', async () => {

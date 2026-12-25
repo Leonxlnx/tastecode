@@ -235,6 +235,7 @@ const SLOW_REQUEST_MS: SlowRequests = {
   // Git with the person's hooks and network (COMMIT_TIMEOUT_MS and PUSH_TIMEOUT_MS in the
   // server's workspace-git.ts).
   'workspace.commit': TRANSPORT_LIMITS.checkoutTimeoutMs,
+  'workspace.commitFiles': TRANSPORT_LIMITS.checkoutTimeoutMs,
   'workspace.push': TRANSPORT_LIMITS.pushTimeoutMs,
   'pullRequests.create': TRANSPORT_LIMITS.checkoutTimeoutMs,
   'simulator.configure': DEVICE_TIMEOUT_MS,

@@ -256,6 +256,27 @@ describe('the repo.* messages against the server', () => {
     ])
   })
 
+  it('commits only the files it is given, and drafts the message for those', async () => {
+    const { ask, calls } = engine({
+      'workspace.commitFiles': () => ({ commit: HASH }),
+      'backgroundModel.generateCommitMessage': () => ({ message: 'One' }),
+    })
+    const place = { path: 'E:/work/app', files: ['src/one.ts'] }
+    await ask({ type: 'repo.draft', id: 'd1', ...place })
+    expect(await ask({ type: 'repo.commit', id: 'c1', ...place, message: 'One' })).toEqual({
+      type: 'repo.committed',
+      id: 'c1',
+      commit: HASH,
+    })
+    const sent = { projectPath: 'E:/work/app', files: ['src/one.ts'] }
+    expect(calls('backgroundModel.generateCommitMessage')).toEqual([sent])
+    expect(calls('workspace.commitFiles')).toEqual([{ ...sent, message: 'One' }])
+    expect(calls('workspace.commit')).toEqual([])
+    const without = [{ path: 'src/one.ts', hunks: ['h2'] }]
+    await ask({ type: 'repo.commit', id: 'c2', ...place, message: 'Part', without })
+    expect(calls('workspace.commitFiles')[1]).toEqual({ ...sent, message: 'Part', without })
+  })
+
   it('names the chat when it works in the folder, not when it has a checkout of its own', async () => {
     const { ask, calls } = engine({
       'workspace.commit': () => ({ commit: HASH }),

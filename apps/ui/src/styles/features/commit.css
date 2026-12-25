@@ -309,6 +309,84 @@
   color: var(--nd-text-3);
 }
 
+/* ---------- What the commit takes (features/commit/Pick.tsx) ----------
+   A box before each file of the list, and one over them by the list's choice, in one column.
+   The box is the import list's; around it the whole height of a row takes the press. */
+.f-pick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-pick__box {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgb(var(--yl-fg) / 28%);
+  border-radius: calc(4px * var(--th-round, 1));
+  corner-shape: squircle;
+  color: var(--yl-paper);
+}
+
+.f-pick:hover .f-pick__box {
+  border-color: rgb(var(--yl-fg) / 55%);
+}
+
+.f-pick__box:not([data-mark='none']) {
+  border-color: transparent;
+  background: var(--nd-text-2);
+}
+
+.f-pick:hover .f-pick__box:not([data-mark='none']) {
+  border-color: transparent;
+  background: var(--nd-text);
+}
+
+.f-pick:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -3px;
+}
+
+.f-pick__dash {
+  width: 7px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.yl-chg:has(> .f-pick) {
+  position: relative;
+}
+
+.yl-chg > .f-pick {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+}
+
+.yl-chg > .f-pick + .yl-chg__row {
+  padding-left: 30px;
+}
+
+/* A hunk's box stands in its header line, where the other lines have their number. */
+.yl-diff__line > .f-pick {
+  width: 42px;
+  height: 18px;
+}
+
+/* The scope's row starts where the files do. */
+.yl-chgs__scope:has(> .f-pick) {
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
+}
+
 /* ---------- Ship (panel/Ship.tsx) ----------
    The pull request's form above, with a new branch's name in the route row when the folder
    is on its default branch, and the steps in the box's row while the chain runs: the Pull

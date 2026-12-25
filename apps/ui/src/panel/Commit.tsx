@@ -23,6 +23,7 @@ import { chatFolder } from '../chat/folder'
 import { askPullRequest, type AskedPullRequest } from '../features/commit/ask'
 import {
   boxDrawn,
+  chosenOf,
   footOf,
   isDrawn,
   resultSeen,
@@ -75,7 +76,10 @@ export const COMMIT_WORDS = {
   draft: 'Draft',
   drafting: 'Drafting…',
   draftHint: 'Draft a message',
-  commit: (files: number) => `Commit ${files} ${files === 1 ? 'file' : 'files'}`,
+  commit: (files: number, of = files, inPart = false) =>
+    inPart && files > 0
+      ? 'Commit selected'
+      : files === of ? `Commit ${files} ${files === 1 ? 'file' : 'files'}` : `Commit ${files} of ${of}`,
   committed: (commit: string, branch?: string) =>
     `Committed ${commit.slice(0, 7)}${branch ? ` to ${branch}` : ''}`,
   push: 'Push',
@@ -113,8 +117,8 @@ export function pullRequestFrom(message: string | null) {
 
 /** Changes' answer as a word: a new word means new changes, which a drafted message
     nobody touched no longer describes. */
-const versionOf = (changes: Changes) =>
-  changes.files.map((one) => `${one.file}:${one.status}:${one.added}:${one.removed}`).join('|')
+const versionOf = (files: Changes['files']) =>
+  files.map((one) => `${one.file}:${one.status}:${one.added}:${one.removed}`).join('|')
 
 /** An error as git or the server said it, a line for each of its lines (git's run on over
     several, and a command to type is one of them): a line that is a git command is shown as
@@ -157,7 +161,6 @@ export function CommitBox({
   const chat = summary && chatFolder(summary) === path ? summary.id : undefined
   const running = chat !== undefined && summary?.state === 'running'
   const files = changes.files.length
-  const version = versionOf(changes)
 
   const [state, setState] = useState<RepoState | null>(null)
   const [reads, setReads] = useState(0)
@@ -165,7 +168,13 @@ export function CommitBox({
   const [answers, setAnswers] = useState(0)
   // Kept outside: what runs goes on, and what was typed stays, when another folder's chat
   // comes on the card.
-  const { message, drafted, last, form, ship, busy, error, done, writes } = useFoot(path)
+  const { message, out, parts, drafted, last, form, ship, busy, error, done, writes } = useFoot(path)
+  // The files the next commit takes; `only` names them when it isn't every one.
+  const left = new Set(out)
+  const chosen = changes.files.filter((one) => !left.has(one.file))
+  const only = chosenOf(changes.files, out, parts)
+  const version = versionOf(chosen) + (only?.without ? JSON.stringify(only.without) : '')
+  const commitWord = COMMIT_WORDS.commit(chosen.length, files, only?.without !== undefined)
   const alive = useRef(true)
   const place = { path, ...(chat ? { inChat: chat } : {}) }
 
@@ -254,6 +263,19 @@ export function CommitBox({
     if (drafted !== null && drafted !== version) setFoot(path, { drafted: null, message: '' })
   }, [active, upToDate, path, drafted, version])
 
+  // A file that has no changes any more is not left out of the next ones it gets.
+  const named = [...out, ...Object.keys(parts)]
+  const gone = named.length > 0 && named.some((one) => !changes.files.some(({ file }) => file === one))
+  useEffect(() => {
+    if (!active || !upToDate || !gone) return
+    const listed = new Set(changes.files.map((one) => one.file))
+    const now = footOf(path)
+    setFoot(path, {
+      out: now.out.filter((one) => listed.has(one)),
+      parts: Object.fromEntries(Object.entries(now.parts).filter(([file]) => listed.has(file))),
+    })
+  }, [active, upToDate, path, gone, changes])
+
   if (!host.engine) return null
 
   const branch = state?.branch ?? changes.branch ?? undefined
@@ -263,12 +285,15 @@ export function CommitBox({
   const anything = files > 0 || push || create || pr || error || done || form || ship
   if (!anything) return null
 
-  const ready = message.trim().length > 0 && !busy && !running
+  const ready = message.trim().length > 0 && chosen.length > 0 && !busy && !running
 
   const draft = async () => {
     if (busy) return
     setFoot(path, { busy: 'draft', error: null })
-    const answer = await ask((id) => ({ type: 'repo.draft', id, ...place }), 'repo.drafted')
+    const answer = await ask(
+      (id) => ({ type: 'repo.draft', id, ...place, ...only }),
+      'repo.drafted',
+    )
     setFoot(
       path,
       answer.error || !answer.message
@@ -282,7 +307,13 @@ export function CommitBox({
     const text = message
     setFoot(path, { busy: 'commit', error: null, done: null })
     const answer = await ask(
-      (id) => ({ type: 'repo.commit', id, ...place, message: text }),
+      (id) => ({
+        type: 'repo.commit',
+        id,
+        ...place,
+        message: text,
+        ...only,
+      }),
       'repo.committed',
     )
     if (answer.error || !answer.commit)
@@ -497,6 +528,7 @@ export function CommitBox({
           run={ship}
           branch={branch}
           state={state}
+          only={only}
           blocked={running}
           onDone={shipped}
           onCancel={() => setFoot(path, { error: null, ship: null })}
@@ -548,7 +580,7 @@ export function CommitBox({
                 type="button"
                 className="f-commit-btn yl-hov yl-tipped"
                 aria-label={COMMIT_WORDS.draftHint}
-                disabled={busy !== null}
+                disabled={busy !== null || chosen.length === 0}
                 aria-busy={busy === 'draft' || undefined}
                 onClick={() => void draft()}
               >
@@ -568,7 +600,7 @@ export function CommitBox({
                   type="button"
                   className="f-commit-btn yl-hov yl-tipped"
                   aria-label={SHIP_WORDS.shipHint}
-                  disabled={busy !== null || running}
+                  disabled={busy !== null || running || chosen.length === 0}
                   onClick={() => {
                     setFoot(path, {
                       error: null,
@@ -594,9 +626,11 @@ export function CommitBox({
                 data-ink=""
                 disabled={!ready}
                 aria-busy={busy === 'commit' || undefined}
-                aria-label={COMMIT_WORDS.commit(files)}
+                aria-label={commitWord}
               >
-                <Busyable busy={busy === 'commit'}>{COMMIT_WORDS.commit(files)}</Busyable>
+                <Busyable busy={busy === 'commit'}>
+                  {commitWord}
+                </Busyable>
                 <Tip label="Commit" keys={SUBMIT_KEYS} above end />
               </button>
             </div>
