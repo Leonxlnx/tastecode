@@ -195,6 +195,45 @@ describe('Settings › Import chats', () => {
       }),
     )
     expect(text()).toContain('1 new project · 0 new chats · 1 already here')
+    expect(button('Bring in more')).toBeDefined()
+  })
+  it("keeps the other agents' chats to choose once T3 Code's projects are in", async () => {
+    const workspace = { projects: 2, chats: 1, pinned: 0, archived: 0, unavailable: 0 }
+    const scanned: ImportsState = {
+      ...SCANNED,
+      sources: SCANNED.sources.map((one) => (one.id === 't3-code' ? { ...one, workspace } : one)),
+    }
+    fake.imports = scanned
+    await draw()
+    await click(button('Import all from T3 Code'))
+    expect(agents()).toEqual([])
+    const job = {
+      state: 'finished' as const,
+      done: 1,
+      total: 1,
+      imported: 1,
+      matched: 0,
+      failed: 0,
+      workspace: 't3-code' as const,
+      projects: ['/w/api'],
+    }
+    const chats = scanned.chats.map((one) =>
+      one.source === 't3-code' ? { ...one, imported: true } : one,
+    )
+    await act(() => setImports({ ...scanned, chats, job }))
+    expect(text()).toContain('T3 Code · 1 new project · 1 new chat')
+    expect(text()).not.toContain('already here')
+    expect(button('Import all from T3 Code')).toBeUndefined()
+    expect(agents().map((one) => one[0])).toEqual(['Claude Code', 'Codex'])
+    await click(agent('Codex'))
+    await click(button('Bring in 1 chat'))
+    expect(fake.started.at(-1)).toEqual(['codex:d'])
+    expect(text()).not.toContain('new project')
+    // Stopped half way, the way on is its own rest.
+    await act(() =>
+      setImports({ ...scanned, chats, job: { ...job, state: 'finished', stopped: true } }),
+    )
+    expect(button('Bring in the rest')).toBeDefined()
   })
   it('opens with nothing on: one switch per agent with its count, and no long list', async () => {
     await draw()
