@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,6 +14,7 @@ import {
   runGitCommand,
   stoppable,
   stopWrites,
+  undoCommit,
   type GitCommand,
 } from './workspace-git.js'
 
@@ -343,6 +344,56 @@ describe('committing chosen files of a checkout', () => {
       'A merge is committed whole. Choose every file, then commit again.',
     )
     expect(await failure(await folder(), ['x'])).toBe('This folder is not a git checkout.')
+  })
+}, 120_000)
+
+describe('taking back a commit', () => {
+  it('leaves its changes as they were, ready to commit again', async () => {
+    const { work } = await checkout()
+    const before = git(work, 'rev-parse', 'HEAD')
+    await writeFile(path.join(work, 'tracked.txt'), 'two\n')
+    await writeFile(path.join(work, 'new.txt'), 'new\n')
+    const { commit } = await commitCheckout(work, { message: 'oops', includeUntracked: true })
+    // Changed again since: that stays too.
+    await writeFile(path.join(work, 'tracked.txt'), 'three\n')
+
+    await undoCommit(work, commit)
+
+    expect(git(work, 'rev-parse', 'HEAD')).toBe(before)
+    expect(git(work, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(await readFile(path.join(work, 'tracked.txt'), 'utf8')).toBe('three\n')
+    const again = await commitCheckout(work, { message: 'right', includeUntracked: true })
+    expect(again.commit).toBe(git(work, 'rev-parse', 'HEAD'))
+    expect(committedFiles(work)).toEqual(['A\tnew.txt', 'M\ttracked.txt'])
+  })
+
+  it('takes back the first commit of all', async () => {
+    const work = await folder()
+    git(work, 'init', '-q', '-b', 'main')
+    git(work, 'config', 'user.email', 'test@example.com')
+    git(work, 'config', 'user.name', 'Test')
+    git(work, 'config', 'commit.gpgsign', 'false')
+    await writeFile(path.join(work, 'one.txt'), 'one\n')
+    const { commit } = await commitCheckout(work, { message: 'first', includeUntracked: true })
+    await undoCommit(work, commit)
+    expect(git(work, 'status', '--porcelain')).toBe('A  one.txt')
+  })
+
+  it('refuses one that is pushed, no longer the last, or a merge', async () => {
+    const { work } = await checkout()
+    const failure = (commit: string) =>
+      undoCommit(work, commit).catch((error: unknown) => (error as Error).message)
+    const first = git(work, 'rev-parse', 'HEAD')
+    expect(await failure(first)).toBe('This commit is pushed already, so it stays.')
+    git(work, 'switch', '-q', '-c', 'side')
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'side')
+    git(work, 'switch', '-q', 'main')
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'second')
+    expect(await failure(first)).toBe('There is a newer commit, so this one stays.')
+    git(work, 'merge', '-q', '--no-edit', 'side')
+    const merge = git(work, 'rev-parse', 'HEAD')
+    expect(await failure(merge)).toBe('A merge can’t be undone here.')
+    expect(git(work, 'rev-parse', 'HEAD')).toBe(merge)
   })
 }, 120_000)
 

@@ -237,6 +237,44 @@ export async function madeCommit(
   return { commit, ...(branch ? { branch } : {}) }
 }
 
+/**
+ * Take back the commit made last: the branch goes back to the one before it, files and index
+ * stay, so its changes are there to commit again. Refused where that would lose or rewrite
+ * anything: another commit came on top, a remote has it, or it is a merge.
+ */
+export async function undoCommit(
+  cwd: string,
+  commit: string,
+  git: GitCommand = runGitCommand,
+): Promise<void> {
+  const [head, sent] = await Promise.all([
+    git(cwd, ['rev-list', '--parents', '--max-count=1', 'HEAD']),
+    git(cwd, [
+      'for-each-ref',
+      '--count=1',
+      '--format=%(refname)',
+      '--contains',
+      commit,
+      'refs/remotes',
+    ]),
+  ])
+  if (head.code !== 0) throw notACheckout(cwd, head)
+  const [last, parent, second] = head.stdout.trim().split(' ')
+  if (last !== commit) throw new Error('There is a newer commit, so this one stays.')
+  if (sent.code !== 0) throw gitError(sent, 'Git could not read the branch.')
+  if (sent.stdout.trim()) throw new Error('This commit is pushed already, so it stays.')
+  if (second) throw new Error('A merge can’t be undone here.')
+  // Only from `commit`: git refuses when the branch moved in the meantime.
+  const moved = await git(
+    cwd,
+    parent
+      ? ['update-ref', '-m', 'undo: back before the last commit', 'HEAD', parent, commit]
+      : ['update-ref', '-d', 'HEAD', commit],
+    { userAction: true },
+  )
+  if (moved.code !== 0) throw gitError(moved, 'Git could not undo the commit.')
+}
+
 /** A git that was ended in the middle of its work can leave the index locked. */
 async function cutOff(cwd: string, result: GitCommandResult, git: GitCommand): Promise<Error> {
   const { code, stdout } = await git(cwd, ['rev-parse', '--git-path', 'index.lock'])

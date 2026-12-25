@@ -102,6 +102,7 @@ import {
   runGitCommand,
   stoppable,
   stopWrites,
+  undoCommit,
 } from './workspace-git.js'
 import { lastTurnFailure, lastTurnState, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
@@ -2214,6 +2215,17 @@ export function startServer(
               : commitFiles(checkout, { message, files }, runGitCommand, signal),
           ),
         )
+      }
+
+      case 'workspace.undoCommit': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        try {
+          await orchestrator.whileCheckoutIdle(checkout, () => undoCommit(checkout, p.commit))
+          return {}
+        } finally {
+          checkoutChanged(checkout)
+        }
       }
 
       case 'workspace.createBranch': {
