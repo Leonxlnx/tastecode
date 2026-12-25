@@ -1608,6 +1608,7 @@ export async function patchSince(
     `:(literal)${rawScope}`,
   ])
   if (statusRaw === undefined) return undefined
+  const changes: { code: string; file: string }[] = []
   const exactChanged: string[] = []
   const addedOwned: string[] = []
   const unpairedDeleted: string[] = []
@@ -1616,6 +1617,7 @@ export async function patchSince(
     const code = statusFields[at]!
     const file = statusFields[at + 1]!
     if (!code || !file) continue
+    changes.push({ code, file })
     if (matchesFileSet(file, expandedKeys)) {
       exactChanged.push(file)
       if (code.startsWith('A')) addedOwned.push(file)
@@ -1630,6 +1632,19 @@ export async function patchSince(
     throw new Error(
       `Refusing to build an undo patch that deletes added file "${move.to}" while "${move.from}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
     )
+  }
+  // A folder that is gone goes by its own name: its files' names may not fit on a command line.
+  let named = exactChanged
+  for (const removed of cleanFileNames(rootFiles.filter((file) => file.endsWith('/')))) {
+    const inside = `${fileKey(removed)}/`
+    const under = changes.filter(({ file }) => fileKey(file).startsWith(inside))
+    const whole = under.every(
+      ({ code, file }) => code.startsWith('D') && matchesFileSet(file, expandedKeys),
+    )
+    if (!under[0] || !whole) continue
+    // As git writes it, which a command may not have.
+    const folder = under[0].file.split('/').slice(0, removed.split('/').length).join('/')
+    named = [...named.filter((file) => !fileKey(file).startsWith(inside)), folder]
   }
   const needsPrecompose = precompose || (await precomposeUnicode(root, exactChanged))
   const folderPrefix = toGitPath(realpathSync(repoPath), needsPrecompose)
@@ -1658,7 +1673,7 @@ export async function patchSince(
       commit,
       now.commit,
       '--',
-      ...exactChanged.map((file) => `:(literal)${toGitPath(file, needsPrecompose)}`),
+      ...named.map((file) => `:(literal)${toGitPath(file, needsPrecompose)}`),
     ],
     // A binary hunk ends in an empty line; trimmed, git apply calls the patch corrupt.
     { untrimmed: true },

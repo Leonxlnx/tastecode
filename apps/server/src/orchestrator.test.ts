@@ -12390,6 +12390,36 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it('shows the files of a folder the turn removed on its card', async () => {
+    const { orchestrator, sessions, store } = harness()
+    mkdirSync(path.join(repo, 'old'))
+    writeFileSync(path.join(repo, 'old', 'a.txt'), 'in the old folder\n')
+    const thread = await orchestrator.startThread('claude-code', repo)
+    await orchestrator.sendTurn(thread.id, 'replace the old folder')
+    rmSync(path.join(repo, 'old'), { recursive: true })
+    writeFileSync(path.join(repo, 'made.txt'), 'new words\n')
+    sessions[0]!.emit({
+      type: 'item.completed',
+      item: {
+        id: 'c1',
+        turnId: 's1-turn',
+        type: 'command',
+        status: 'completed',
+        command: 'rm -rf old',
+        createdAt: 1,
+      },
+    })
+    sessions[0]!.emit(fileEdit('made.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+    await vi.waitFor(
+      () => expect(store.turnDiff(thread.id, 's1-turn')).toContain('-in the old folder'),
+      { timeout: 15_000 },
+    )
+    expect(store.turnDiff(thread.id, 's1-turn')).toContain('+new words')
+    await orchestrator.disposeAll()
+  })
+
   it('leaves a file alone when an earlier command had gone to another folder', async () => {
     const { orchestrator, sessions } = harness()
     const command = (id: string, line: string, turnId: string): DomainEvent => ({

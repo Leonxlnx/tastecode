@@ -518,6 +518,17 @@ describe('files that went away while the chat worked', () => {
     expect(existsSync(path.join(repo, 'src/new/deep/b.ts'))).toBe(false)
   })
 
+  it('are in the undo patch of a turn that removed their folder and wrote another file', async () => {
+    const repo = makeRepo({ 'src/old/a.ts': 'a\n', 'src/old/deep/b.ts': 'b\n' })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src/old'), { recursive: true })
+    writeFileSync(path.join(repo, 'src/new.ts'), 'all new words\n')
+
+    const patch = await patchSince(repo, c0.commit, ['src/new.ts', 'src/old/'])
+    for (const file of ['src/new.ts', 'src/old/a.ts', 'src/old/deep/b.ts'])
+      expect(patch).toContain(`diff --git a/${file} b/${file}`)
+  })
+
   it('are named by every way to remove a folder', () => {
     expect(commandWrittenPaths('git rm -r src')).toEqual(['src/'])
     expect(commandWrittenPaths('rm -rf -- src/ lib')).toEqual(['src/', 'lib/'])
