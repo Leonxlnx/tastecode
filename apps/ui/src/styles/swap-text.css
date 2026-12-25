@@ -89,4 +89,9 @@
   .nd-swap__ch {
     animation: none !important;
   }
+
+  /* Its letters don't roll away: it is gone at once, not drawn under the new word until then. */
+  .nd-swap__word[data-out] {
+    visibility: hidden;
+  }
 }

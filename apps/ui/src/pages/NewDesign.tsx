@@ -1,6 +1,5 @@
 import {
   Activity,
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -82,6 +81,7 @@ import {
   switchProject,
   useWorkspace,
 } from '../workspace'
+import { early, loadAhead } from './ahead'
 import { NewChatIcon } from './NewChatIcon'
 import { ChatList } from '../ChatList'
 import { ModuleNav } from '../ModuleNav'
@@ -195,17 +195,19 @@ const railFade = (open: number) => {
   return t * t * (3 - 2 * t)
 }
 
-const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
-const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
-const Waiting = lazy(() =>
+const Settings = early(() => import('../Settings').then((m) => ({ default: m.Settings })))
+const NewProject = early(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
+const Waiting = early(() =>
   import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
 )
-const PullRequests = lazy(() =>
+const PullRequests = early(() =>
   import('../PullRequests').then((m) => ({ default: m.PullRequests })),
 )
-const Profile = lazy(() => import('../Profile').then((m) => ({ default: m.Profile })))
-const BrowserPane = lazy(() => import('../panel/Browser').then((m) => ({ default: m.BrowserPane })))
-const TerminalPane = lazy(() =>
+const Profile = early(() => import('../Profile').then((m) => ({ default: m.Profile })))
+const BrowserPane = early(() =>
+  import('../panel/Browser').then((m) => ({ default: m.BrowserPane })),
+)
+const TerminalPane = early(() =>
   import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
 
@@ -233,6 +235,7 @@ export function NewDesign() {
   const rail = useRef<HTMLElement>(null)
   const [pages, setPages] = useState(loadPages)
   useEffect(() => savePages(pages), [pages])
+  useEffect(() => loadAhead(), [])
   // A chat that's gone (deleted here, or in another window) takes its tabs with it. A plain
   // browser's examples aren't the store's chats, so nothing is closed for it there.
   const chats = useChats()

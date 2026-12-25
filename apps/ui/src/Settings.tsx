@@ -1,3 +1,4 @@
+import { Crossfade } from './Crossfade'
 import { Fold } from './Fold'
 import { Acts } from './settings/Acts'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -1149,6 +1150,9 @@ export function Settings({
 
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
+  /** Another section starts at its top, before the one it takes the place of is drawn over it. */
+  const toTop = () => page.current?.closest('.nd-body')?.scrollTo({ top: 0 })
+
   // TasteCode's: when it comes back, it is put back where it was scrolled (settings/place.ts);
   // another section starts at its top.
   const place = useRef({ section, run })
@@ -1236,29 +1240,31 @@ export function Settings({
             </button>
           ))}
         </nav>
-        <div className="yl-set__content" key={section}>
-          {section === 'general' && <General />}
-          {section === 'appearance' && (
-            <>
-              <LightOrDark />
-              <ThemePicker />
-              <Backdrop />
-              <ReadingSetting />
-            </>
-          )}
-          {section === 'agents' && <Agents />}
-          {section === 'import' && <ImportChats />}
-          {section === 'models' && <Models />}
-          {section === 'usage' && <Usage />}
-          {section === 'connections' && <Connections />}
-          {section === 'github' && <GitHub />}
-          {section === 'phone' && <Phone />}
-          {section === 'skills' && <Skills />}
-          {section === 'schedules' && <Schedules />}
-          {section === 'browser' && <BrowserSettings />}
-          {section === 'shortcuts' && <ShortcutsPage groups={shortcutGroups} />}
-          {section === 'about' && <About />}
-        </div>
+        <Crossfade of={section} onSettle={toTop}>
+          <div className="yl-set__content" key={section}>
+            {section === 'general' && <General />}
+            {section === 'appearance' && (
+              <>
+                <LightOrDark />
+                <ThemePicker />
+                <Backdrop />
+                <ReadingSetting />
+              </>
+            )}
+            {section === 'agents' && <Agents />}
+            {section === 'import' && <ImportChats />}
+            {section === 'models' && <Models />}
+            {section === 'usage' && <Usage />}
+            {section === 'connections' && <Connections />}
+            {section === 'github' && <GitHub />}
+            {section === 'phone' && <Phone />}
+            {section === 'skills' && <Skills />}
+            {section === 'schedules' && <Schedules />}
+            {section === 'browser' && <BrowserSettings />}
+            {section === 'shortcuts' && <ShortcutsPage groups={shortcutGroups} />}
+            {section === 'about' && <About />}
+          </div>
+        </Crossfade>
       </div>
     </div>
   )

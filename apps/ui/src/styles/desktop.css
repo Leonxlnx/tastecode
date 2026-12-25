@@ -968,6 +968,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-still,
 .yl-still * {
   animation: none !important;
+  transition: none !important;
 }
 
 @starting-style {
@@ -980,6 +981,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   .yl-room[data-open]:not([data-still]) > .yl-acc__inner {
     overflow: hidden;
   }
+}
+
+/* One thing in the place of another (Crossfade.tsx): the old one's still picture fades over the new. */
+.yl-crossfade {
+  position: relative;
+  min-width: 0;
+}
+
+.yl-crossfade__was {
+  position: absolute;
+  margin: 0;
+  pointer-events: none;
 }
 
 /* What was waited for (a list, a count, a page's first look) comes in where it stands. */
@@ -1552,11 +1565,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   visibility: hidden;
 }
 
-/* One page gives way to another: the one that leaves fades first, the other comes in a beat behind.
+/* One page gives way to another, both at once: with a beat between them what is the same on both
+   (the chat box) would dim and come back.
    By opacity alone: a page is measured as it comes in (the chat box's glide, the transcript's end),
    and a moved one would be measured off its place. The page the window starts with is simply there. */
 .nd-main > .yl-page {
-  transition: opacity var(--dur-page-in) var(--ease-out) var(--dur-page-gap);
+  transition: opacity var(--dur-page-in) var(--ease-out);
 }
 
 .nd-main > .yl-page:not([data-on]) {
