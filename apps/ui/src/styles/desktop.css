@@ -8407,6 +8407,16 @@ textarea.yl-np__input {
   white-space: nowrap;
 }
 
+/* These lines are as tall as their letters, and hiding what is too long would cut the tails of g,
+   p and y as well: room below and above that takes none in the row. */
+.nd .nd-workspace__name,
+.yl-crow__title,
+.yl-dd__label,
+.yl-pal__label {
+  margin-block: -2px;
+  padding-block: 2px;
+}
+
 .yl-ptab__face {
   width: 16px;
   height: 16px;
