@@ -2,7 +2,15 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ownPress, whoHas, windowChords, windowKeyGroups, panelKeyRows } from '../../appKeys'
-import { chooseKeys, chosenFrom, keyLabel, resetKeys, useKeys, type Choices } from './keys'
+import {
+  chooseKeys,
+  chosenFrom,
+  chosenInTerminal,
+  keyLabel,
+  resetKeys,
+  useKeys,
+  type Choices,
+} from './keys'
 import { ShortcutsPage } from './ShortcutsPage'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -80,6 +88,17 @@ describe('a key the person chose', () => {
       alt: false,
     })
     expect(windowChords()).not.toContainEqual({ mod: 'control', key: 'tab' })
+  })
+
+  it('is the app’s in a Terminal too, but a plain Ctrl and a letter stays the shell’s', () => {
+    const wide = press('L', 'KeyL', { shiftKey: true })
+    expect(chosenInTerminal(wide)).toBe(false)
+    choose('sidebar', wide)
+    expect(chosenInTerminal(wide)).toBe(true)
+    const plain = press('l', 'KeyL')
+    choose('sidebar', plain)
+    // ⌘ and a letter means nothing to a shell.
+    expect(chosenInTerminal(plain)).toBe(MAC)
   })
 
   it('stays after a restart, and a damaged list changes nothing', async () => {
