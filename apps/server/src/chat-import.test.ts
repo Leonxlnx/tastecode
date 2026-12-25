@@ -1173,6 +1173,30 @@ describe('full T3 Code import', () => {
     expect(items().at(-1)?.text).toBe('And on')
   })
 
+  it('shortens a very long command output, as it does a tool result', async () => {
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [
+      {
+        id: 'chat',
+        folder: folder('site'),
+        items: [
+          { type: 'user_message', payload: { text: 'Build it' } },
+          { type: 'command_execution', payload: { input: 'build', output: 'x'.repeat(200_000) } },
+        ],
+      },
+    ])
+    const { service: scanner, run } = await service({ t3 })
+    await scanner.scan()
+    await run('t3-code')
+    const command = store
+      .history(importedThreadId('t3-code', 'chat'))
+      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
+      .find((item) => item.type === 'command')
+    expect(command?.command).toBe('build')
+    expect(command?.text?.length).toBeLessThan(65_000)
+    expect(command?.text).toContain('shortened on import')
+  })
+
   it('can import only an empty project', async () => {
     const site = folder('site')
     const t3 = path.join(root, 't3')

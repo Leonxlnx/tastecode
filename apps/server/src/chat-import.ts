@@ -15,7 +15,7 @@ import type {
 } from '@harness/contracts'
 import { withKeptPictures } from './imported-pictures.js'
 import {
-  importedEvents,
+  importedEventsInSlices,
   folderKey,
   ProjectFolders,
   savedFolder,
@@ -664,7 +664,7 @@ export class ChatImportService {
 
   async #entries(reader: ChatImportReader, saved: SavedChat, threadId: string) {
     return withKeptPictures(
-      importedEvents(await reader.read(saved), threadId, []),
+      await importedEventsInSlices(await reader.read(saved), threadId, []),
       this.deps.attachmentsDir,
       this.deps.log,
     )

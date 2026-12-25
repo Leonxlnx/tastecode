@@ -594,7 +594,8 @@ function v2Item(type: string, payload: Row, base: ItemBase): Item | undefined {
         ...item,
         type: 'command',
         command: text(payload['input']) ?? '',
-        ...(text(payload['output']) ? { text: text(payload['output'])! } : {}),
+        // As with tool steps: the output of a few builds made one chat hundreds of megabytes.
+        ...(text(payload['output']) ? { text: capped(text(payload['output'])!) } : {}),
         ...duration(payload),
       }
     case 'file_change':
