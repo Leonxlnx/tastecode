@@ -181,12 +181,15 @@ it('ends the shells nobody used in folders left behind, and starts one anew ther
   expect(shells()).toEqual(['/tmp/d', '/tmp/e', '/tmp/a'])
 })
 
-it('keeps a shell that was typed in, and one that was asked for, however far one goes', async () => {
+it.each([
+  { key: 'l', code: 'KeyL' },
+  { key: '{', code: 'Digit7', ctrlKey: true, altKey: true },
+])('keeps a shell $key was typed in, and one that was asked for, however far', async (typed) => {
   const folders = ['a', 'b', 'c', 'd', 'e', 'f']
   await list(folders.map((one) => chat(one, { cwd: `/tmp/${one}` })))
   await renderSamePane('a')
   await act(async () => {
-    activeShell()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))
+    activeShell()!.dispatchEvent(new KeyboardEvent('keydown', { ...typed, bubbles: true }))
   })
   const typedIn = activeShell()!.dataset['id']
   await renderSamePane('b')

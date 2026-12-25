@@ -191,7 +191,6 @@
   /* One page of the main card, or one tool of the right panel, giving way to another. */
   --dur-page-in: 200ms;
   --dur-page-out: 120ms;
-  --dur-page-gap: 40ms;
   /* One view sliding over another in the same place: a list and what was opened from it. */
   --dur-view-in: 300ms;
   --dur-view-out: 220ms;
@@ -470,13 +469,16 @@ html.is-macos-font-smoothing {
   background: transparent;
 }
 
+/* No time at all for a transition, not next to none: with any, everything that is handed down (the
+   color, being visible) starts one of its own at every level, and a page or the side panel comes up
+   a level a frame. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }

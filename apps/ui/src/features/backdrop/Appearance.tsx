@@ -298,8 +298,13 @@ export function AppearanceNavIcon({ size = 16 }: { size?: number }) {
 type Choice = SceneId | Exclude<BackdropSource, 'scene'> | 'theme'
 const isScene = (choice: Choice): choice is SceneId => SCENE_IDS.some((id) => id === choice)
 
-/** Tiles in one row (backdrop.css, `.yl-bg__looks`), for the arrow keys. */
-const IN_A_ROW = 4
+/** Nothing behind the page. */
+const OffMark = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden>
+    <circle cx="9" cy="9" r="6.25" strokeWidth="1.5" />
+    <path d="m4.7 13.3 8.6-8.6" strokeWidth="1.5" />
+  </svg>
+)
 
 /** Every background as a small picture of itself, one to choose. */
 function Choices({
@@ -327,14 +332,17 @@ function Choices({
     { id: 'gradient', name: 'Gradient', shows: picture(dark ? gradientDark : gradientLight) },
     { id: 'pattern', name: 'Pattern', shows: picture(dark ? patternDark : patternLight) },
     { id: 'picture', name: 'Picture', shows: own ? picture(own) : <PhotoIcon size={18} /> },
-    { id: 'off', name: 'Off' },
+    { id: 'off', name: 'Off', shows: <OffMark /> },
   ]
   const at = Math.max(
     0,
     choices.findIndex((one) => one.id === value),
   )
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowRight: 1, ArrowDown: IN_A_ROW, ArrowLeft: -1, ArrowUp: -IN_A_ROW }[e.key]
+    // As many as stand in the first row now: a narrow page has fewer beside each other.
+    const top = refs.current[0]?.offsetTop
+    const row = refs.current.filter((tile) => tile?.offsetTop === top).length
+    const step = { ArrowRight: 1, ArrowDown: row, ArrowLeft: -1, ArrowUp: -row }[e.key]
     if (!step) return
     e.preventDefault()
     const next = choices[(at + step + choices.length) % choices.length]!

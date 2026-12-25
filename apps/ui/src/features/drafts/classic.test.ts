@@ -22,6 +22,10 @@ describe('the words of a 0.5.1 draft', () => {
       'use $cook $docs now.',
     )
     expect(classicWords(`(${chip(SKILL, 'docs')}).`, [])).toBe('($docs).')
+    for (const rest of ['-x', '_x', '/a', '.md', ':3000', '(a)'])
+      expect(classicWords(chip(SKILL, 'docs') + rest, [])).toBe(`$docs ${rest}`)
+    for (const rest of ['.', ', then', '? No', '"'])
+      expect(classicWords(chip(SKILL, 'docs') + rest, [])).toBe(`$docs${rest}`)
   })
 
   it('have nothing left of one that was cut through', () => {

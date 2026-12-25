@@ -28,6 +28,8 @@ type Told = {
   items: string[]
   steer: boolean
   held: boolean | undefined
+  /** `held` is this window's word: it asked for the Stop, whose hold has not come yet. */
+  asked?: true
   /** Those that left the server's list and whose turn has not started: on their way to the
       agent, or taken back in another window. */
   away: Set<string>
@@ -159,13 +161,20 @@ export function createQueue<C extends Queued>(deps: {
   function stopping(chat: C) {
     const said = told.get(chat.ui)
     if (!said || said.held !== false || said.items.length === 0) return
-    say(chat, { ...said, held: true })
+    const stopped: Told = { ...said, held: true, asked: true }
+    told.set(chat.ui, stopped)
+    say(chat, stopped)
   }
 
   /** The Stop was refused: back to what the server last said. */
   function stopRefused(chat: C) {
     const said = told.get(chat.ui)
-    if (said) say(chat, said)
+    if (!said) return
+    if (said.asked) {
+      said.held = false
+      delete said.asked
+    }
+    say(chat, said)
   }
 
   /** Hands a waiting message to the agent now. Refused, it goes on waiting (the server puts

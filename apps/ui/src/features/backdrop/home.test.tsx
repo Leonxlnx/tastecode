@@ -119,7 +119,10 @@ describe('the New chat backdrop', () => {
   })
 
   it('shows the kept framing, and the default for a look that no longer exists', async () => {
-    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient', look: 'right' }))
+    localStorage.setItem(
+      'yolren.backdrop',
+      JSON.stringify({ version: 2, source: 'gradient', look: 'right' }),
+    )
     await show()
     expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('right')
 
@@ -135,7 +138,10 @@ describe('the New chat backdrop', () => {
   })
 
   it('keeps the animation for whoever chose it, and nothing while it is off', async () => {
-    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'pattern', amount: 20 }))
+    localStorage.setItem(
+      'yolren.backdrop',
+      JSON.stringify({ version: 2, source: 'pattern', amount: 20 }),
+    )
     await show()
     await act(async () => {
       await new Promise((done) => setTimeout(done, 0))

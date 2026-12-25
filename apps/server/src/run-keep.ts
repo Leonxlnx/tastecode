@@ -9,8 +9,10 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   rmdirSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -188,7 +190,11 @@ export async function saveWork(
     const realIndex = own.stdout.trim()
     let staged: string | undefined
     if (own.code === 0 && realIndex && existsSync(realIndex)) {
+      // With the time it had: git reads a file again that was written in the same second as its
+      // index. A copy dated now looks later than that, and an edit of the same length is missed.
+      const { atime, mtime } = statSync(realIndex)
       copyFileSync(realIndex, env.GIT_INDEX_FILE)
+      utimesSync(env.GIT_INDEX_FILE, atime, mtime)
       staged = await step(['write-tree']).catch(() => undefined)
     }
     if (staged === undefined) {

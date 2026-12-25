@@ -1,5 +1,8 @@
 import { reducedMotion } from './pages/motion'
 
+/** Where a row was, for a list that comes in anew: it fades in instead of gliding from there. */
+export const beforeKey = (key: string) => `before ${key}`
+
 export type Snapshot = Map<string, { box: DOMRect; copy?: HTMLElement; item?: HTMLElement }>
 
 const EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
@@ -21,7 +24,8 @@ function shown(item: HTMLElement) {
 export function stillCopy(item: HTMLElement) {
   const copy = item.cloneNode(true) as HTMLElement
   for (const el of [copy, ...copy.querySelectorAll<HTMLElement>('[id], [data-flip]')]) {
-    el.removeAttribute('id')
+    // An icon finds its own mask by its id.
+    if (!el.closest('svg')) el.removeAttribute('id')
     el.removeAttribute('data-flip')
   }
   copy.removeAttribute('data-dragged')
@@ -57,6 +61,17 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
     const key = item.dataset['flip']!
     const was = from.get(key)
     if (!was) {
+      const before = from.get(beforeKey(key))
+      const now = boxes[i]!
+      // It stood here before the list came in: it stays.
+      if (
+        before &&
+        Math.abs(before.box.left - now.left) < 0.5 &&
+        Math.abs(before.box.top - now.top) < 0.5
+      ) {
+        used.add(beforeKey(key))
+        continue
+      }
       item.animate(
         [
           { opacity: 0, translate: '0 -3px' },
@@ -65,7 +80,8 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
         {
           duration: 200,
           easing: 'ease-out',
-          delay: ARRIVE_AT + Math.min(arrived++, ARRIVE_MAX) * ARRIVE_STEP,
+          // One that stood elsewhere is seen going there: no gap before it is back.
+          delay: before ? 0 : ARRIVE_AT + Math.min(arrived++, ARRIVE_MAX) * ARRIVE_STEP,
           fill: 'backwards',
         },
       )

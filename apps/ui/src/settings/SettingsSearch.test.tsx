@@ -22,6 +22,7 @@ const { searchSettings, SEARCH_INDEX } = await import('./SettingsSearch')
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
 Element.prototype.scrollIntoView ??= () => {}
+Element.prototype.animate ??= () => ({ finished: Promise.resolve() }) as unknown as Animation
 
 let root: Root
 let page: HTMLElement

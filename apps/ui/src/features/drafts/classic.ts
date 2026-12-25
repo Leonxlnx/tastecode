@@ -18,10 +18,12 @@ export function classicWords(text: string, resources: unknown): string {
   const words = text
     .replace(CHIP, (chip: string, mark: string, name: string, at: number) => {
       const before = text[at - 1]
-      const after = text[at + chip.length]
+      const rest = text.slice(at + chip.length)
       // Right against a word it is still its own.
       const apart = before !== undefined && !/[\s([{"']/.test(before) ? ' ' : ''
-      return `${apart}${SIGNS[mark]}${name}${after !== undefined && /[\p{L}\p{N}]/u.test(after) ? ' ' : ''}`
+      // Punctuation may follow, unless it goes on as a name does (".md", "-x").
+      const ends = !rest || (/^[\s.,;:!?)\]}"']/.test(rest) && !/^[\w.:-]*\w/.test(rest))
+      return `${apart}${SIGNS[mark]}${name}${ends ? '' : ' '}`
     })
     .replace(FRAGMENT, '')
   const picked = (Array.isArray(resources) ? resources : []).flatMap((one: unknown) => {

@@ -866,7 +866,10 @@ export class ChatMirror {
   }
 
   /** Every file of an edit's step, and what its ask names besides them. */
-  private wantsFiles(request: ApprovalRequest, step: Item | undefined): { full?: string } {
+  private wantsFiles(
+    request: ApprovalRequest,
+    step: Item | undefined,
+  ): { detail?: string; full?: string } {
     if (step?.type !== 'file_change') return {}
     const paths = new Map<string, string>()
     const keyOf = (path: string) => shown(path, this.cwd).replace(/\\/g, '/').toLowerCase()
@@ -890,7 +893,11 @@ export class ChatMirror {
     const more =
       !asked || held(asked) ? [] : list.some(held) ? list.filter((one) => !held(one)) : [asked]
     const all = [...paths.values(), ...more.map((one) => shown(one, this.cwd))].filter(Boolean)
-    return all.length > 1 ? { full: all.join('\n') } : {}
+    return {
+      // The step names none: its row would say that a file changes, and not which.
+      ...(paths.size === 0 && all[0] ? { detail: all[0] } : {}),
+      ...(all.length > 1 ? { full: all.join('\n') } : {}),
+    }
   }
 
   /** Tools and thinks whose text streamed since they were last told: told again, once each.

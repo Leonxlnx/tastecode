@@ -242,8 +242,9 @@ export interface SubagentHost {
    * has prompts waiting, was closed, or its account is at a limit.
    */
   wakeParent?(threadId: string, options: { plan?: true }): Promise<boolean>
-  /** Commits what the child left in its own checkout to its branch, and removes the checkout. */
-  settleCheckout?(threadId: string): Promise<SubagentCheckoutLeft>
+  /** Commits what the child left in its own checkout to its branch, and removes the checkout, once
+      `after` is done. */
+  settleCheckout?(threadId: string, after?: Promise<void>): Promise<SubagentCheckoutLeft>
   /** Stops the child's running turn; its chat stays readable. */
   stopChild(threadId: string): Promise<void>
   /** Ends the child's agent process; its chat stays readable. */
@@ -317,6 +318,8 @@ const BACKGROUND_WORK_GRACE_MS = 5_000
  * such as a dev server does not hold its sub-agent run open indefinitely.
  */
 const BACKGROUND_WORK_MAX_MS = 10 * 60_000
+/** How long the save of a stopped run waits for the sub-agents of its own to stop. */
+const OWN_STOP_MS = 45_000
 const TOOL_ITEM_TYPES = new Set<Item['type']>(['tool_call', 'command', 'file_change'])
 
 /** What a wait reports per sub-agent, as the calling agent reads it. */
@@ -2190,9 +2193,12 @@ export class SubagentBroker implements AgentToolsBroker {
    * Saves what a run left in its own checkout, so its row and its parent can say where the
    * work is. The branch goes with it when there is nothing on it.
    */
-  async #saveCheckout(live: LiveRun): Promise<void> {
+  async #saveCheckout(live: LiveRun, after?: Promise<void>): Promise<void> {
+    const threadId = live.run.threadId!
     try {
-      const left = await this.#host.settleCheckout!(live.run.threadId!)
+      const left = await (after
+        ? this.#host.settleCheckout!(threadId, after)
+        : this.#host.settleCheckout!(threadId))
       live.branch = left.branch
       live.checkout = left.text
     } catch (error) {
@@ -2264,16 +2270,23 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#wake(live.run.parentThreadId)
     const { threadId, parentThreadId } = live.run
     // Nobody is left to read what its own sub-agents find.
-    if (threadId !== undefined) void this.stopFor(threadId)?.catch(() => undefined)
-    if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live)
+    const own = threadId === undefined ? undefined : this.stopFor(threadId)?.catch(() => undefined)
+    // Longer than the app gives an agent to end a stopped turn: one that never answers must not
+    // keep this run from going on.
+    const ended =
+      own && Promise.race([own, new Promise<void>((done) => setTimeout(done, OWN_STOP_MS).unref())])
+    if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live, ended)
     this.#pump()
     // A check of a turn is the user's; a run dismissed by Restore is gone: neither wakes the chat.
     if (!live.run.check && !live.silent) this.#resultsReady(parentThreadId)
   }
 
-  /** A stopped run's row does not wait for git; it names the branch once that is done. */
-  #saveStopped(live: LiveRun): void {
-    void this.#saveCheckout(live).then(() => {
+  /**
+   * A stopped run's row does not wait for git; it names the branch once that is done. Its own
+   * sub-agents work in the same checkout, which cannot be saved before they have stopped.
+   */
+  #saveStopped(live: LiveRun, own?: Promise<void>): void {
+    void this.#saveCheckout(live, own).then(() => {
       const { run } = live
       // Prompted again, or deleted, meanwhile.
       if (this.#disposed || this.#live.has(run.itemId) || !this.#runs.get(run.itemId)) return

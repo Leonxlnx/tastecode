@@ -98,7 +98,7 @@ import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
-import { useRepo } from '../features/git/where'
+import { useCommits, useRepo } from '../features/git/where'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
@@ -1679,10 +1679,12 @@ export function Turn({
   // line under it would say the same again, and only holds Copy and Fork there.
   const card = last && !busy && (!!item.cut || limit)
   const why = whyFailed(item.error)
-  // Commit and Create PR only where the chat's folder is a Git repository (read once for the
-  // last turn's card; a folder without one has nothing to commit to).
+  // Commit and Create PR only where the chat's folder is a Git repository (read for the last
+  // turn's card; a folder without one has nothing to commit to), and Commit only while something
+  // in it is uncommitted: read again after a commit in Changes.
   const folder = useContext(ChatFolder)
-  const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
+  const offers = last && item.files.length > 0
+  const repo = useRepo(offers ? folder : null, useCommits(offers))
   const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
   const allId = `files:${item.id}`
@@ -1732,7 +1734,7 @@ export function Turn({
               </button>
               {undo}
               <span className="yl-files__gap" />
-              {git && (
+              {git && !repo.clean && (
                 <button
                   className="yl-set__btn"
                   title={COMMIT_HINT}

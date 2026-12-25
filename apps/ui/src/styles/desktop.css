@@ -968,6 +968,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-still,
 .yl-still * {
   animation: none !important;
+  transition: none !important;
 }
 
 @starting-style {
@@ -980,6 +981,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   .yl-room[data-open]:not([data-still]) > .yl-acc__inner {
     overflow: hidden;
   }
+}
+
+/* One thing in the place of another (Crossfade.tsx): the old one's still picture fades over the new. */
+.yl-crossfade {
+  position: relative;
+  min-width: 0;
+}
+
+.yl-crossfade__was {
+  position: absolute;
+  margin: 0;
+  pointer-events: none;
 }
 
 /* What was waited for (a list, a count, a page's first look) comes in where it stands. */
@@ -1552,11 +1565,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   visibility: hidden;
 }
 
-/* One page gives way to another: the one that leaves fades first, the other comes in a beat behind.
+/* One page gives way to another, both at once: with a beat between them what is the same on both
+   (the chat box) would dim and come back.
    By opacity alone: a page is measured as it comes in (the chat box's glide, the transcript's end),
    and a moved one would be measured off its place. The page the window starts with is simply there. */
 .nd-main > .yl-page {
-  transition: opacity var(--dur-page-in) var(--ease-out) var(--dur-page-gap);
+  transition: opacity var(--dur-page-in) var(--ease-out);
 }
 
 .nd-main > .yl-page:not([data-on]) {
@@ -4561,6 +4575,7 @@ html[data-away] .yl-working {
 }
 
 .nd-body[data-page='settings'] {
+  container: settings / inline-size;
   display: block;
   padding: 0;
   overflow-y: auto;
@@ -5146,6 +5161,29 @@ html[data-away] .yl-working {
     box-shadow:
       0 0 0 0.5px rgb(var(--yl-fg) / 8%),
       0 1px 2px rgb(0 0 0 / 8%);
+  }
+}
+
+/* On a very narrow page a few choices wrap as well, at their own size. */
+@container (width < 380px) {
+  .yl-set__option > .yl-seg {
+    flex-wrap: wrap;
+  }
+
+  .yl-set__option > .yl-seg > .yl-seg__pill {
+    display: none;
+  }
+
+  .yl-set__option > .yl-seg > .yl-seg__tab[aria-checked='true'] {
+    background: var(--yl-paper);
+    box-shadow:
+      0 0 0 0.5px rgb(var(--yl-fg) / 8%),
+      0 1px 2px rgb(0 0 0 / 8%);
+  }
+
+  :root[data-theme='dark'] .yl-set__option > .yl-seg > .yl-seg__tab[aria-checked='true'] {
+    background: rgb(var(--yl-fg) / 12%);
+    box-shadow: none;
   }
 }
 
@@ -7162,7 +7200,7 @@ html[data-away] .yl-working {
 }
 
 /* The search starts where the page under it does: past the section list. */
-@media (width >= 860px) {
+@container settings (width >= 620px) {
   .yl-set__title {
     flex: none;
     width: 186px;
@@ -7549,7 +7587,8 @@ html[data-away] .yl-working {
   font: 400 12px / 1 var(--font-ui);
 }
 
-@media (width < 860px) {
+/* The page's own width, not the window's: an open side panel makes it as narrow. */
+@container settings (width < 620px) {
   .yl-set__layout {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -1632,6 +1632,42 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(git('show', `${branch}:b.txt`)).toBe('not committed')
   })
 
+  it('goes on only once it is saved, when it is told to while those below it still stop', async () => {
+    const h = harness({ worktrees: own })
+    const git = repository(h)
+    const { options, child, folder } = await isolatedChild(h)
+    writeFileSync(path.join(folder, 'b.txt'), 'new\n')
+    const starts = (session: FakeSession, threadId: string) =>
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId, status: 'running', createdAt: Date.now() },
+      })
+    const ends = (session: FakeSession) =>
+      session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'interrupted' })
+    starts(child, 'thread-2')
+    await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it' })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    const below = h.sessions[2]!
+    starts(below, 'thread-3')
+    // It takes the Stop at once and ends its turn later.
+    below.interrupt = async () => {}
+    child.interrupt = async () => ends(child)
+
+    await callTool(options, 'stop_agent', { agent_id: 'a1' })
+    const told = callTool(options, 'message_agent', { agent_id: 'a1', message: 'Go on.' })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const toldTo = () =>
+      h.sessions.filter(({ sent }) => sent.some((text) => text.includes('Go on.')))
+    expect(toldTo()).toEqual([])
+    ends(below)
+    expect(await told).toMatchObject({ status: 'running' })
+    await until(() => toldTo().length === 1)
+    expect(git('log', '--all', '--format=%s')).toContain('Save the work of')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(toldTo()[0]!.disposed).toBe(false)
+    expect(existsSync(folder)).toBe(true)
+  })
+
   it('leaves nothing behind when it changed nothing', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)

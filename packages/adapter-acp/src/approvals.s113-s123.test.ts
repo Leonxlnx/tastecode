@@ -160,6 +160,25 @@ describe('askedFor (S113 MCP arguments & redaction, S123 full command & diff kin
     )
   })
 
+  it('keeps the whole command on the step after it was asked for', () => {
+    const streamer = new Streamer('turn')
+    const call = { sessionUpdate: 'tool_call', toolCallId: 'c1', kind: 'execute', title: 'npm' }
+    streamer.translate(call)
+    streamer.note('c1', { rawInput: { command: 'npm install left-pad' } })
+    const done = { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' }
+    expect(streamer.translate(done)).toMatchObject([
+      { type: 'item.completed', item: { type: 'command', command: 'npm install left-pad' } },
+    ])
+  })
+
+  it('says a command or an address once when the words name it', () => {
+    const words = (text: string) => [{ type: 'content' as const, content: { type: 'text', text } }]
+    const run = 'Requesting approval to perform: Run command `npm test`'
+    expect(askedFor({ kind: 'execute', title: 'Shell: npm test', content: words(run) })).toBe(run)
+    const fetch = 'Fetch https://a.b/c.'
+    expect(askedFor({ kind: 'fetch', title: 'https://a.b/c', content: words(fetch) })).toBe(fetch)
+  })
+
   it('shows a command that the words name only by chance', () => {
     const text = 'Let me make sure the folder is clean.'
     const content = [{ type: 'content' as const, content: { type: 'text', text } }]
@@ -168,6 +187,18 @@ describe('askedFor (S113 MCP arguments & redaction, S123 full command & diff kin
     expect(askedFor({ kind: 'execute', title: 'make', content })).toBe(`make\n${text}`)
     const said = [{ type: 'content' as const, content: { type: 'text', text: 'Run: make' } }]
     expect(askedFor({ kind: 'execute', title: 'make', content: said })).toBe('Run: make')
+  })
+
+  it('shows the command of a title that the words only mention', () => {
+    for (const [title, text] of [
+      ['./deploy.sh', 'Let me see what ./deploy.sh does first.'],
+      ['docker-compose', 'Check that docker-compose is installed.'],
+      ['Shell: npm test', 'Let me find out why npm test fails.'],
+      ['npm test', 'Let me find out why npm test fails.'],
+    ] as const) {
+      const content = [{ type: 'content' as const, content: { type: 'text', text } }]
+      expect(askedFor({ kind: 'execute', title, content })).toBe(`${title}\n${text}`)
+    }
   })
 
   it('names the file of a delete, a move or a read whose title is only the tool', () => {

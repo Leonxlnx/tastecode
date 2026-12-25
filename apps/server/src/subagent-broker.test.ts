@@ -2204,6 +2204,64 @@ describe('a sub-agent in a checkout of its own', () => {
     await settle()
     expect(f.lastRow().subagent).toMatchObject({ state: 'interrupted', branch: 'harness/abc' })
   })
+
+  it('is saved in the end when one of its own never stops', async () => {
+    const f = fixture()
+    const saved = vi.fn()
+    f.host.settleCheckout = async (threadId, after) => {
+      await after
+      saved(threadId)
+      return { branch: 'harness/abc', text: 'On harness/abc.' }
+    }
+    const { stopChild } = f.host
+    f.host.stopChild = (threadId) =>
+      threadId === 'child-2' ? new Promise(() => {}) : stopChild(threadId)
+    await f.broker.start(caller, { provider: 'codex', task: 'Try it', checkout: 'own' })
+    await settle()
+    await f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' })
+    await settle()
+    const later: (() => void)[] = []
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms !== undefined && ms >= 30_000) later.push(run)
+      return { unref: () => undefined }
+    }) as never)
+    await f.broker.stop(caller, { agent_id: 'a1' }).finally(() => timer.mockRestore())
+    await settle()
+    expect(saved).not.toHaveBeenCalled()
+    for (const run of later) run()
+    await settle()
+    expect(saved).toHaveBeenCalledExactlyOnceWith('child-1')
+  })
+
+  it('is saved only once the sub-agents of its own have stopped', async () => {
+    const f = fixture()
+    const saved = vi.fn()
+    const settling = vi.fn(async (threadId: string, after?: Promise<void>) => {
+      await after
+      saved(threadId)
+      return { branch: 'harness/abc', text: 'On harness/abc.' }
+    })
+    f.host.settleCheckout = settling
+    const { stopChild } = f.host
+    let ended = () => {}
+    f.host.stopChild = (threadId) =>
+      threadId === 'child-2' ? new Promise((resolve) => (ended = resolve)) : stopChild(threadId)
+    await f.broker.start(caller, { provider: 'codex', task: 'Try it', checkout: 'own' })
+    await settle()
+    await f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' })
+    await settle()
+    await f.broker.stop(caller, { agent_id: 'a1' })
+    await settle()
+    // The host knows of it at once, so a message to the sub-agent waits for it.
+    expect(settling).toHaveBeenCalledOnce()
+    expect(saved).not.toHaveBeenCalled()
+    ended()
+    await settle()
+    expect(saved).toHaveBeenCalledExactlyOnceWith('child-1')
+  })
 })
 
 describe('sub-agents the app closed under', () => {

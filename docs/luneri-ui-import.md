@@ -1490,17 +1490,6 @@ fixed colour of his gets the same treatment.
 - `Segments.tsx`: counts are written as in the rest.
 - `styles/desktop.css`: a header's shade stays away where nothing scrolls.
 
-### `apps/ui/src`: work nobody sees (2026-12-25)
-
-- `chat/ChatView.tsx`, `chat/store.ts` (`useChat` takes what to read and whether it is in front):
-  a chat in a tab out of sight keeps what it drew while its agent works (`chat/heldChat.ts`, ours)
-  and has no moving mark and no clock. It draws everything at once when you come back.
-- `running.ts`, `running.worker.ts`, `.yl-working` in `styles/desktop.css`: while the window isn't the
-  one in use, the working marks draw about 20 times a second and the logos breathe in steps.
-- `pages/SwapText.tsx`, `.nd-swap__ch[data-unseen]` in `styles/desktop.css`: spaces, and with `room` the
-  letters past the end of their place, don't move in a swap. `PageTabs.tsx` gives the 200 px of a tab's name.
-- `flip.ts`: a still picture is made only of a row that left, not of every row beforehand.
-
 ### `apps/ui/src` editor, context and quotes (2026-12-25)
 
 - `chat/ChatView.tsx`: the folder in the header is `FolderChip` (`features/editors`, ours), a small
@@ -1599,7 +1588,6 @@ His files use them, with no other change to what they show:
   `Info.tsx`, `SideChat.tsx`, `Tasks.tsx`, `Changes.tsx`, `Runs.tsx`, `QuickOpen.tsx`, `Profile.tsx`,
   `PictureCrop.tsx`, `ImagePeek.tsx` and `tabs.ts`: exits, rooms and arrivals. A fold keeps its last
   words while it closes.
-
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 

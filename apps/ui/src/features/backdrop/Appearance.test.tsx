@@ -132,6 +132,8 @@ describe('Settings › Appearance', () => {
         expect.stringContaining(`${name}-dark-small`),
       ),
     )
+    // Off is said by a mark, not by an empty frame.
+    expect(tiles()[7]!.querySelector('svg')).not.toBeNull()
     await act(async () => setThemeChoice('light'))
     expect(shown()[1]).toContain('dunes-light-small')
     await choose('Dunes')
@@ -140,6 +142,9 @@ describe('Settings › Appearance', () => {
       act(async () => {
         document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
       })
+    // Nothing is laid out here: four in a row, as on a page with room.
+    for (const [at, tile] of tiles().entries())
+      Object.defineProperty(tile, 'offsetTop', { value: Math.floor(at / 4) * 120 })
     tiles()[1]!.focus()
     await arrow('ArrowRight')
     expect(config.backdrop().scene).toBe('horizon')
@@ -249,7 +254,7 @@ describe('Settings › Appearance', () => {
   it('leaves Motion and Behind chats as they were set', async () => {
     localStorage.setItem(
       'yolren.backdrop',
-      JSON.stringify({ source: 'pattern', still: true, behindChats: true }),
+      JSON.stringify({ version: 2, source: 'pattern', still: true, behindChats: true }),
     )
     const config = await open()
     await press(
