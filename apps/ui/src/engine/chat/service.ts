@@ -124,6 +124,9 @@ import {
 
 /** What happens in a chat goes to the window together, this often (the host's `FLUSH_MS`). */
 export const FLUSH_MS = 24
+/** Streamed text of a chat nothing on screen shows goes to the window this often: each time the
+    window takes some in, it copies the chat's rows and asks all it shows whether they changed. */
+export const AWAY_MS = 1_000
 /** How long the line of a move stays when the server's own line doesn't come to replace it. */
 const MOVE_SIGN_MS = 10_000
 /** How many of a chat's newest turns come when it's opened, and how many more per ask. */
@@ -249,6 +252,8 @@ type Open = {
   /** Read before anyone opened it (`chat.open` with `ahead`), and nothing has shown it since. */
   ahead?: boolean
   timer: ReturnType<typeof setTimeout> | undefined
+  /** The same for text that streams while nothing shows the chat (`AWAY_MS`). */
+  awayTimer?: ReturnType<typeof setTimeout>
   /** When the server is asked next whether the turn that is to start still comes. */
   due?: ReturnType<typeof setTimeout>
   /** Where its earlier turns start, when not all of them are here. */
@@ -825,9 +830,14 @@ export function createChatService(deps: {
 
   /* ---------- Telling the window ---------- */
 
-  function sendHistory(chat: Open) {
+  function unschedule(chat: Open) {
     clearTimeout(chat.timer)
-    chat.timer = undefined
+    clearTimeout(chat.awayTimer)
+    chat.timer = chat.awayTimer = undefined
+  }
+
+  function sendHistory(chat: Open) {
+    unschedule(chat)
     // What's queued is in the history itself.
     chat.mirror.drain()
     chat.sent = true
@@ -840,8 +850,7 @@ export function createChatService(deps: {
   }
 
   function flush(chat: Open) {
-    clearTimeout(chat.timer)
-    chat.timer = undefined
+    unschedule(chat)
     // Not shown yet: what's queued goes with the history when it does.
     if (!chat.sent || chat.loading) return
     const { events, reset } = chat.mirror.drain()
@@ -849,11 +858,16 @@ export function createChatService(deps: {
     else if (events.length > 0) emit({ type: 'chat.events', chat: chat.ui, events })
     // A long output and a think are told in steps (mirror.ts): the rest follows, also when
     // nothing more comes.
-    if (chat.mirror.pending) schedule(chat)
+    if (chat.mirror.pending) scheduleText(chat)
   }
 
   const schedule = (chat: Open) => {
     chat.timer ??= setTimeout(() => flush(chat), FLUSH_MS)
+  }
+  /** For streamed text: what else happens in a chat is told at once, shown or not. */
+  const scheduleText = (chat: Open) => {
+    if (chat.shown) schedule(chat)
+    else chat.awayTimer ??= setTimeout(() => flush(chat), AWAY_MS)
   }
 
   const note = (chat: Open, text: string) => {
@@ -923,7 +937,7 @@ export function createChatService(deps: {
       if (chat.loading) chat.buffer.push({ seq, event })
       else {
         chat.mirror.delta(event.itemId, event.turnId, event.textDelta, seq)
-        schedule(chat)
+        scheduleText(chat)
       }
       return
     }
@@ -1484,6 +1498,7 @@ export function createChatService(deps: {
   function looked(chat: Open, shown: boolean): void {
     chat.shown = shown
     if (shown) chat.ahead = false
+    if (shown && chat.awayTimer) flush(chat)
     if (chat.stale) behind(chat)
   }
 
@@ -1639,7 +1654,7 @@ export function createChatService(deps: {
   }
 
   function forget(chat: Open) {
-    clearTimeout(chat.timer)
+    unschedule(chat)
     rested(chat, true)
     chats.delete(chat.ui)
     if (chat.thread) threads.delete(chat.thread)
