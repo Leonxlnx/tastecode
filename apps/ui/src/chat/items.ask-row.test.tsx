@@ -106,6 +106,48 @@ describe('what an ask wants to be allowed', () => {
   })
 })
 
+describe('a command its row shows whole', () => {
+  const COMMAND = 'pnpm exec vitest run src/styles/muted-text-contrast.test.ts'
+  const run = (over: Partial<Tool>): Tool => ({
+    id: 'r2',
+    kind: 'tool',
+    tool: 'run',
+    name: 'command',
+    title: 'Run',
+    detail: COMMAND,
+    state: 'done',
+    output: '4 passed',
+    ...over,
+  })
+  const open = (tool: Tool) => {
+    act(() => root.render(<Steps chat="c1" items={[tool]} live={false} />))
+    act(() => host.querySelector<HTMLButtonElement>('.yl-tl .yl-tl__row')!.click())
+  }
+
+  it('is not said again under it once opened', () => {
+    open(run({}))
+    expect(host.querySelector('.yl-tl__detail')?.textContent).toBe(COMMAND)
+    expect(host.querySelector('.yl-tl__out')?.textContent).toContain('4 passed')
+    expect(host.querySelector('.yl-tl__full')).toBeNull()
+  })
+
+  it('is there whole where the row is too narrow for it, and while it asks', () => {
+    const wide = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth')
+    Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get: () => 900 })
+    try {
+      open(run({}))
+      expect(host.querySelector('.yl-tl__full')?.textContent).toBe(COMMAND)
+    } finally {
+      if (wide) Object.defineProperty(Element.prototype, 'scrollWidth', wide)
+      else Reflect.deleteProperty(Element.prototype, 'scrollWidth')
+    }
+    act(() =>
+      root.render(<Steps chat="c1" items={[run({ id: 'r3', state: 'asking' })]} live={false} />),
+    )
+    expect(host.querySelector('.yl-tl__full')?.textContent).toBe(COMMAND)
+  })
+})
+
 describe('a step whose title carries its object', () => {
   it('shows the verb and the query, never a dangling colon', () => {
     const search = (title: string): Tool => ({
