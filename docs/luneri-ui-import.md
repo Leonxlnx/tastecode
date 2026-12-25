@@ -1465,6 +1465,18 @@ fixed colour of his gets the same treatment.
 - `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
 - `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
 
+### `apps/ui/src` keyboard shortcuts a person can change (2026-12-25)
+
+- `Settings.tsx`: the page Keyboard shortcuts is `ShortcutsPage` (`features/shortcuts`, ours): the
+  same rows and key caps, and the keys of the window, the tabs and the right panel can be pressed
+  to change them. `appKeys.ts` gives its rows an `id` and turns a chosen press into the one the
+  window's handler knows (`ownPress`).
+- `pages/NewDesign.tsx`: the handler reads `ownPress(event)`; its hints, and those of `PageTabs.tsx`,
+  `RightPanel.tsx`, `ProfileMenu.tsx` and `chat/ChatView.tsx`, go through `useKeys`, which gives the
+  key chosen or the one written there.
+- `Terminal.tsx`: `leftToApp` also leaves a chosen key to the app, unless it is a plain Ctrl and a
+  letter.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

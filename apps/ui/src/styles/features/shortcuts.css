@@ -1,0 +1,71 @@
+/* Settings › Keyboard shortcuts, the keys a person can change (features/shortcuts). A key looks as
+   the ones beside it; the press area around it shows only under the pointer. */
+.yl-keys__change {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin-right: -5px;
+  padding: 2px 5px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.yl-keys__change:focus-visible,
+.yl-keys__field:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.yl-keys__none,
+.yl-keys__note {
+  color: var(--nd-text-3);
+}
+
+.yl-keys__none {
+  padding: 0 4px;
+  font: 400 12px / 22px var(--font-ui);
+}
+
+.yl-keys__asking {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+}
+
+.yl-keys__say {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-align: right;
+}
+
+.yl-keys__field {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: calc(5px * var(--th-round, 1));
+  background: rgb(var(--yl-fg) / 8%);
+  color: var(--nd-text);
+  font: 500 12px / 1 var(--font-ui);
+  white-space: nowrap;
+}
+
+.yl-keys__field:focus-visible {
+  outline-offset: 0;
+}
+
+/* What it says can be longer than the row has room for: it wraps, and the name stays whole. */
+.yl-set__caps:has(> .yl-keys__asking) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.yl-keys__asking {
+  padding: 3px 0;
+}
+
+.yl-set__keyrow:has(.yl-keys__asking) > :first-child {
+  flex: none;
+  max-width: 50%;
+}

@@ -11,6 +11,7 @@ import { PathIcon } from '../../icons'
 import { FolderIcon, FolderOpenIcon } from '../../pages/NavIcons'
 import { REVEAL, WINDOWS } from '../../system'
 import { Tip } from '../../Tip'
+import { useKeys } from '../shortcuts/keys'
 import { sayNotice } from '../sidebar/store'
 import { EDITOR_KEYS, openInEditor, useEditors } from './editors'
 import { EditorIcon } from './EditorIcon'
@@ -21,12 +22,13 @@ export function FolderChip({ name, folder }: { name: string; folder: string }) {
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const chip = useRef<HTMLButtonElement>(null)
   const editors = useEditors()
+  const keys = useKeys()('editor', EDITOR_KEYS)
   const choices: Choice[] = [
     ...editors.map(({ id, name: label }, at) => ({
       id: EDITOR + id,
       label,
       icon: <EditorIcon />,
-      ...(at === 0 ? { end: EDITOR_KEYS } : {}),
+      ...(at === 0 && keys ? { end: keys } : {}),
     })),
     { id: 'reveal', label: REVEAL, icon: <FolderOpenIcon /> },
   ]
@@ -47,9 +49,7 @@ export function FolderChip({ name, folder }: { name: string; folder: string }) {
       >
         <FolderIcon size={14} />
         <span className="yl-thread__name">{name}</span>
-        {!menu && (
-          <Tip label="Open folder" {...(editors.length > 0 ? { keys: EDITOR_KEYS } : {})} />
-        )}
+        {!menu && <Tip label="Open folder" {...(editors.length > 0 && keys ? { keys } : {})} />}
       </button>
       <ChoiceMenu
         open={menu !== null}

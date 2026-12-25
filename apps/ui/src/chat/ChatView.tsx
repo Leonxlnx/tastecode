@@ -82,6 +82,7 @@ import { chatFolder } from './folder'
 import { ContextChip } from '../features/context/ContextChip'
 import { FolderChip } from '../features/editors/FolderChip'
 import { Quote } from '../features/quote/Quote'
+import { useKeys } from '../features/shortcuts/keys'
 import {
   chatNow,
   folderOf,
@@ -715,6 +716,7 @@ const HeadChanges = memo(
     items: ChatItem[]
     onChanges: () => void
   }) {
+    const keys = useKeys()
     const paths = new Set<string>()
     let [added, removed] = [0, 0]
     for (const item of items) {
@@ -736,7 +738,7 @@ const HeadChanges = memo(
         <ChangesIcon size={14} />
         <span className="yl-thread__name">{files}</span>
         <Counts file={{ added, removed }} />
-        <Tip label="Changes" keys={CHANGES_KEYS} />
+        <Tip label="Changes" keys={keys('tool:changes', CHANGES_KEYS)} />
       </button>
     )
   },
@@ -768,6 +770,7 @@ export function ChatView({
   onFork: (fork: string) => void
 }) {
   const known = useChatsKnown()
+  const keys = useKeys()
   const summary = useSummary(id)
   const data = useChat(id)
   const info = data.info
@@ -1437,7 +1440,7 @@ export function ChatView({
             >
               <BranchIcon size={14} />
               <span className="yl-thread__name">{summary.branch}</span>
-              <Tip label="Changes" keys={CHANGES_KEYS} />
+              <Tip label="Changes" keys={keys('tool:changes', CHANGES_KEYS)} />
             </button>
           )}
           <HeadChanges
@@ -1493,7 +1496,7 @@ export function ChatView({
             }}
           />
         )}
-        <HeadTool label="Chat info" keys={INFO_KEYS} onClick={onInfo}>
+        <HeadTool label="Chat info" keys={keys('tool:info', INFO_KEYS)} onClick={onInfo}>
           <InfoIcon />
         </HeadTool>
       </header>

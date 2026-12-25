@@ -1,0 +1,229 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ownPress, whoHas, windowChords, windowKeyGroups, panelKeyRows } from '../../appKeys'
+import { chooseKeys, chosenFrom, keyLabel, resetKeys, useKeys, type Choices } from './keys'
+import { ShortcutsPage } from './ShortcutsPage'
+
+const MAC = navigator.userAgent.includes('Mac')
+
+/** A press with the app's own modifier (⌘ on a Mac, Ctrl elsewhere). */
+const press = (key: string, code: string, more: KeyboardEventInit = {}) =>
+  new KeyboardEvent('keydown', {
+    key,
+    code,
+    ctrlKey: !MAC,
+    metaKey: MAC,
+    bubbles: true,
+    cancelable: true,
+    ...more,
+  })
+
+const choose = (id: 'search' | 'sidebar' | 'nextTab', e: KeyboardEvent) =>
+  chooseKeys({ [id]: chosenFrom(e)! })
+
+beforeEach(() => resetKeys())
+afterEach(() => {
+  cleanup()
+  resetKeys()
+  localStorage.clear()
+})
+
+describe('a key the person chose', () => {
+  it('acts as the one its shortcut comes with, which then means nothing', () => {
+    choose('sidebar', press('L', 'KeyL', { shiftKey: true }))
+    expect(ownPress(press('L', 'KeyL', { shiftKey: true }))).toMatchObject({
+      key: 'b',
+      code: 'KeyB',
+      ctrlKey: !MAC,
+      metaKey: MAC,
+      shiftKey: false,
+      altKey: false,
+    })
+    expect(ownPress(press('b', 'KeyB'))).toBeNull()
+    // Every other shortcut is as it was.
+    const search = press('k', 'KeyK')
+    expect(ownPress(search)).toBe(search)
+    const panel = press('b', 'KeyB', { altKey: true })
+    expect(ownPress(panel)).toBe(panel)
+  })
+
+  it('stops the press it was made from', () => {
+    choose('sidebar', press('l', 'KeyL'))
+    const e = press('l', 'KeyL')
+    ownPress(e)!.preventDefault()
+    expect(e.defaultPrevented).toBe(true)
+  })
+
+  it('works by its place on the keyboard, in any layout', () => {
+    choose('sidebar', press('l', 'KeyL'))
+    expect(ownPress(press('д', 'KeyL'))).toMatchObject({ key: 'b' })
+  })
+
+  it('can be the one another shortcut had, once that one has none', () => {
+    chooseKeys({ search: null, sidebar: chosenFrom(press('k', 'KeyK'))! })
+    expect(ownPress(press('k', 'KeyK'))).toMatchObject({ key: 'b' })
+    expect(ownPress(press('b', 'KeyB'))).toBeNull()
+  })
+
+  it('leaves every press alone while nothing was chosen', () => {
+    const e = press('b', 'KeyB')
+    expect(ownPress(e)).toBe(e)
+  })
+
+  it('is what a Browser page gives up for a tab key', () => {
+    choose('nextTab', press('PageDown', 'PageDown'))
+    expect(windowChords()).toContainEqual({
+      mod: 'primary',
+      code: 'PageDown',
+      shift: false,
+      alt: false,
+    })
+    expect(windowChords()).not.toContainEqual({ mod: 'control', key: 'tab' })
+  })
+
+  it('stays after a restart, and a damaged list changes nothing', async () => {
+    choose('sidebar', press('l', 'KeyL'))
+    vi.resetModules()
+    const again = await import('./keys')
+    expect(keyLabel(again.chosenKeys().sidebar!)).toBe(MAC ? '⌘L' : 'Ctrl L')
+    localStorage.setItem('yolren.keys', '{"sidebar":{"mod":"hyper"},"search":null,"x":7}')
+    vi.resetModules()
+    expect((await import('./keys')).chosenKeys()).toEqual({ search: null })
+  })
+})
+
+describe('what can be a shortcut', () => {
+  it('needs Ctrl or ⌘ and a key that edits nothing', () => {
+    const plain = { ctrlKey: false, metaKey: false }
+    expect(chosenFrom(press('l', 'KeyL', plain))).toBeUndefined()
+    expect(chosenFrom(press('Enter', 'Enter'))).toBeUndefined()
+    expect(chosenFrom(press('ArrowLeft', 'ArrowLeft'))).toBeUndefined()
+    expect(chosenFrom(press('l', 'KeyL', { ctrlKey: true, metaKey: true }))).toBeUndefined()
+  })
+
+  it.skipIf(MAC)('is not a press that types a character (AltGr)', () => {
+    expect(chosenFrom(press('€', 'KeyE', { altKey: true }))).toBeUndefined()
+    expect(chosenFrom(press('e', 'KeyE', { altKey: true }))).toBeDefined()
+  })
+
+  it('is named by its key, not by what Shift makes of it', () => {
+    const name = (e: KeyboardEvent) => chosenFrom(e)?.name
+    expect(name(press('!', 'Digit1', { shiftKey: true }))).toBe('1')
+    expect(name(press('L', 'KeyL', { shiftKey: true }))).toBe('L')
+    expect(name(press('ö', 'Semicolon'))).toBe('Ö')
+  })
+
+  it('says what already has it', () => {
+    expect(whoHas(press('k', 'KeyK'), 'sidebar')).toMatchObject({ id: 'search', label: 'Search' })
+    expect(whoHas(press('k', 'KeyK'), 'search')).toBeUndefined()
+    const copy = whoHas(press('c', 'KeyC'), 'sidebar')
+    expect(copy?.label).toBe('Copy')
+    expect(copy?.id).toBeUndefined()
+    // A number goes to a tab: that one can't be given up.
+    expect(whoHas(press('3', 'Digit3'), 'sidebar')?.id).toBeUndefined()
+    expect(whoHas(press('3', 'Digit3'), 'sidebar')?.label).toBe('Go to a tab')
+    expect(whoHas(press('l', 'KeyL'), 'sidebar')).toBeUndefined()
+  })
+})
+
+const groups = (chosen: Choices) => [
+  ...windowKeyGroups(chosen),
+  { name: 'Right panel', rows: panelKeyRows(chosen) },
+]
+
+/** Stands for any button that shows a shortcut. */
+function Hint() {
+  return <output>{useKeys()('sidebar', 'own') ?? 'none'}</output>
+}
+
+describe('Settings › Keyboard shortcuts', () => {
+  const open = () => {
+    const heard = vi.fn()
+    document.addEventListener('keydown', heard)
+    const ui = render(
+      <>
+        <ShortcutsPage groups={groups} />
+        <Hint />
+        <button>Elsewhere</button>
+      </>,
+    )
+    const key = (label: string) =>
+      ui.getByRole('button', { name: new RegExp(`^${label}: .*Change$`) })
+    const send = (e: KeyboardEvent) => act(() => void document.activeElement!.dispatchEvent(e))
+    return {
+      ui,
+      key,
+      send,
+      heard,
+      hint: () => ui.container.querySelector('output')!.textContent,
+      end: () => document.removeEventListener('keydown', heard),
+    }
+  }
+  const SIDEBAR = 'Open or close the sidebar'
+
+  it('takes the next keys, shows them everywhere, and gives the old ones back', () => {
+    const { ui, key, send, heard, hint, end } = open()
+    expect(ui.queryByRole('button', { name: 'Reset all' })).toBeNull()
+    fireEvent.click(key(SIDEBAR))
+    expect(document.activeElement?.textContent).toBe('Press keys')
+    send(press('Control', 'ControlLeft'))
+    send(press('l', 'KeyL'))
+    // The keys were a choice: nothing in the window acted on them.
+    expect(heard).not.toHaveBeenCalled()
+    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘L' : 'Ctrl L')).toBeTruthy()
+    expect(document.activeElement).toBe(key(SIDEBAR))
+    expect(hint()).toBe(MAC ? '⌘L' : 'Ctrl L')
+    fireEvent.click(ui.getByRole('button', { name: `Reset ${SIDEBAR}` }))
+    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘B' : 'Ctrl B')).toBeTruthy()
+    expect(hint()).toBe('own')
+    expect(localStorage.getItem('yolren.keys')).toBeNull()
+    end()
+  })
+
+  it('says what has the keys already, and takes them in one press', () => {
+    const { ui, key, send, end } = open()
+    fireEvent.click(key(SIDEBAR))
+    send(press('k', 'KeyK'))
+    expect(ui.getByRole('status').textContent).toBe(
+      `${MAC ? '⌘K' : 'Ctrl K'} is used for “Search”.`,
+    )
+    fireEvent.click(ui.getByRole('button', { name: 'Use it here' }))
+    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘K' : 'Ctrl K')).toBeTruthy()
+    expect(within(key('Search')).getByText('None')).toBeTruthy()
+    fireEvent.click(ui.getByRole('button', { name: 'Reset all' }))
+    expect(within(key('Search')).getByText(MAC ? '⌘K' : 'Ctrl K')).toBeTruthy()
+    end()
+  })
+
+  it('never offers the keys a text needs', () => {
+    const { ui, key, send, end } = open()
+    fireEvent.click(key(SIDEBAR))
+    send(press('c', 'KeyC'))
+    expect(ui.getByRole('status').textContent).toMatch(/is used for “Copy”\.$/)
+    expect(ui.queryByRole('button', { name: 'Use it here' })).toBeNull()
+    send(press('x', 'KeyX', { ctrlKey: false, metaKey: false }))
+    expect(ui.getByRole('status').textContent).toMatch(/^Use /)
+    end()
+  })
+
+  it('Escape and a press elsewhere change nothing; Backspace takes the key away', () => {
+    const { ui, key, send, heard, hint, end } = open()
+    const plain = { ctrlKey: false, metaKey: false }
+    fireEvent.click(key(SIDEBAR))
+    send(press('Escape', 'Escape', plain))
+    expect(document.activeElement).toBe(key(SIDEBAR))
+    // Settings would have closed with it.
+    expect(heard).not.toHaveBeenCalled()
+    fireEvent.click(key(SIDEBAR))
+    act(() => ui.getByRole('button', { name: 'Elsewhere' }).focus())
+    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘B' : 'Ctrl B')).toBeTruthy()
+    expect(hint()).toBe('own')
+    fireEvent.click(key(SIDEBAR))
+    send(press('Backspace', 'Backspace', plain))
+    expect(within(key(SIDEBAR)).getByText('None')).toBeTruthy()
+    expect(hint()).toBe('none')
+    expect(ownPress(press('b', 'KeyB'))).toBeNull()
+    end()
+  })
+})

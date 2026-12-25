@@ -1,0 +1,218 @@
+/**
+ * Settings › Keyboard shortcuts. The keys of the app's own shortcuts are buttons: press one, then
+ * the new keys. Backspace takes the key away, Escape leaves it as it was. Keys that already do
+ * something say what, and can be taken from another shortcut in one press. A changed one offers
+ * its own key back, and the page all of them.
+ */
+import { useEffect, useRef, useState } from 'react'
+import { Heading } from '../../Settings'
+import { whoHas } from '../../appKeys'
+import {
+  chooseKeys,
+  chosenFrom,
+  keyLabel,
+  resetKeys,
+  useKeys,
+  type Choices,
+  type Chosen,
+  type KeyId,
+} from './keys'
+import '../../styles/features/shortcuts.css'
+
+const MAC = navigator.userAgent.includes('Mac')
+
+export type ShortcutRow = {
+  label: string
+  keys: string
+  id?: KeyId | undefined
+  /** Said after the name: where the key does not work. */
+  note?: string | undefined
+}
+
+const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'Dead'])
+
+type Trouble = { text: string; take?: { from: KeyId; key: Chosen } }
+
+function Caps({ keys }: { keys: string }) {
+  return keys.split(/\s{2}or\s{2}/).map((one, at) => (
+    <span key={one} className="yl-set__cap-group">
+      {at > 0 && <span className="yl-set__or">or</span>}
+      <kbd className="yl-dd__key">{one}</kbd>
+    </span>
+  ))
+}
+
+/** Listens for the new keys of one shortcut. */
+function Asking({ id, label, onDone }: { id: KeyId; label: string; onDone: () => void }) {
+  const [trouble, setTrouble] = useState<Trouble | null>(null)
+  const field = useRef<HTMLButtonElement>(null)
+  const take = useRef<HTMLButtonElement>(null)
+  const done = useRef(onDone)
+  useEffect(() => {
+    done.current = onDone
+  })
+  useEffect(() => field.current?.focus({ preventScroll: true }), [])
+  useEffect(() => {
+    // Before everything else in the window: the keys pressed now are a choice, not a command.
+    const onKey = (e: KeyboardEvent) => {
+      // The offer's own button is pressed with the keyboard as any other.
+      if (
+        document.activeElement === take.current &&
+        (e.key === 'Enter' || e.key === ' ') &&
+        !e.ctrlKey &&
+        !e.metaKey
+      )
+        return
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey
+      if (e.key === 'Tab' && plain) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.repeat || MODIFIERS.has(e.key)) return
+      if (e.key === 'Escape') return done.current()
+      if ((e.key === 'Backspace' || e.key === 'Delete') && plain) {
+        chooseKeys({ [id]: null })
+        return done.current()
+      }
+      const key = chosenFrom(e)
+      if (!key)
+        return setTrouble({
+          text: MAC
+            ? 'Use ⌘ or ⌃ with a letter, a number or a sign.'
+            : 'Use Ctrl with a letter, a number or a sign.',
+        })
+      const other = whoHas(e, id)
+      if (other)
+        return setTrouble({
+          text: `${keyLabel(key)} is used for “${other.label}”.`,
+          ...(other.id ? { take: { from: other.id, key } } : {}),
+        })
+      chooseKeys({ [id]: key })
+      done.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [id])
+  return (
+    <span
+      className="yl-keys__asking"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) onDone()
+      }}
+    >
+      <span className="yl-keys__say" role="status">
+        {trouble?.text ?? 'Backspace for none'}
+      </span>
+      {trouble?.take && (
+        <button
+          ref={take}
+          className="yl-set__btn"
+          onClick={() => {
+            const { from, key } = trouble.take!
+            chooseKeys({ [from]: null, [id]: key })
+            onDone()
+          }}
+        >
+          Use it here
+        </button>
+      )}
+      <button
+        ref={field}
+        className="yl-keys__field"
+        aria-label={`New keys for ${label}`}
+        onClick={onDone}
+      >
+        Press keys
+      </button>
+    </span>
+  )
+}
+
+export function ShortcutsPage({
+  groups,
+}: {
+  groups: (chosen: Choices) => { name: string; rows: ShortcutRow[] }[]
+}) {
+  const chosen = useKeys().choices
+  const [asking, setAsking] = useState<KeyId | null>(null)
+  const page = useRef<HTMLDivElement>(null)
+  const back = useRef<KeyId | null>(null)
+  const stop = (id: KeyId) => {
+    back.current = id
+    setAsking((now) => (now === id ? null : now))
+  }
+  // The keyboard goes back to the row it was on, unless it went elsewhere meanwhile.
+  useEffect(() => {
+    if (asking || !back.current) return
+    const id = back.current
+    back.current = null
+    const at = document.activeElement
+    if (at && at !== document.body) return
+    page.current
+      ?.querySelector<HTMLElement>(`[data-key-id="${id}"]`)
+      ?.focus({ preventScroll: true })
+  }, [asking])
+  return (
+    <div ref={page}>
+      {groups(chosen).map((group, at) => (
+        <div key={group.name}>
+          <Heading title={group.name}>
+            {at === 0 && Object.keys(chosen).length > 0 && (
+              <button className="yl-set__btn" onClick={() => resetKeys()}>
+                Reset all
+              </button>
+            )}
+          </Heading>
+          {at === 0 && <p className="yl-set__hint">Click a key to change it.</p>}
+          <div className="yl-set__sheet">
+            <div className="yl-set__card yl-set__keys">
+              {group.rows.map(({ id, label, keys, note }) => (
+                <div key={label} className="yl-set__keyrow">
+                  <span>
+                    {label}
+                    {note && <span className="yl-keys__note"> {note}</span>}
+                  </span>
+                  <span className="yl-set__caps">
+                    {id === undefined ? (
+                      <Caps keys={keys} />
+                    ) : asking === id ? (
+                      <Asking id={id} label={label} onDone={() => stop(id)} />
+                    ) : (
+                      <>
+                        {chosen[id] !== undefined && (
+                          <button
+                            className="yl-set__btn"
+                            aria-label={`Reset ${label}`}
+                            onClick={() => {
+                              resetKeys(id)
+                              page.current
+                                ?.querySelector<HTMLElement>(`[data-key-id="${id}"]`)
+                                ?.focus({ preventScroll: true })
+                            }}
+                          >
+                            Reset
+                          </button>
+                        )}
+                        <button
+                          className="yl-keys__change yl-hov"
+                          data-key-id={id}
+                          aria-label={`${label}: ${keys || 'no key'}. Change`}
+                          onClick={() => setAsking(id)}
+                        >
+                          {keys ? (
+                            <Caps keys={keys} />
+                          ) : (
+                            <span className="yl-keys__none">None</span>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
