@@ -1,7 +1,13 @@
 import type { Item } from '@harness/contracts'
 import { readableApiError } from './api-error.js'
 import { splitAttachedFilePaths, type SavedPromptParts } from '@harness/proc/attached-files'
-import { exitCodeIn, shownResult, toolUseItemFields, writtenOver } from './events.js'
+import {
+  exitCodeIn,
+  movedToBackground,
+  shownResult,
+  toolUseItemFields,
+  writtenOver,
+} from './events.js'
 
 export type SavedRecord = Record<string, unknown>
 
@@ -292,7 +298,9 @@ export function historyItems(
           ...(typeof result.durationMs === 'number' ? { durationMs: result.durationMs } : {}),
         }
         // A Write over a file that was there reads as a change, as it does live.
-        const shown = edited ? writtenOver(item, text, row.toolUseResult) : item
+        const shown = edited
+          ? writtenOver(item, text, row.toolUseResult)
+          : movedToBackground(item, row.toolUseResult)
         if (call) tools.set(string(block.tool_use_id) ?? '', shown)
         return [shown]
       }

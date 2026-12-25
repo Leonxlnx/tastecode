@@ -57,6 +57,7 @@ import { checkpointLabel } from './slice-code-units.js'
 import {
   checkoutFiles,
   ChatShell,
+  ranBehind,
   RECOVERY_CHECKPOINT_LABEL,
   writtenPaths,
 } from './restore-scope.js'
@@ -4596,7 +4597,6 @@ export class Orchestrator {
     const { branch: own, path: folder, repoPath } = worktree
     if (!existsSync(folder)) return { branch: own, text: `Its commits are on the branch ${own}.` }
     const stored = this.#store.thread(threadId)!
-    const owner = this.#store.thread(stored.ownerThreadId!)
     // Its agent works in there: that process ends first, and so do the turns of those below it. One
     // may have taken its Stop already and still end what it does.
     await this.#disposeThreadRuntime(threadId)
@@ -4608,9 +4608,7 @@ export class Orchestrator {
       const saved = await saveWork(runGitCommand, folder, `Save the work of ${stored.title}`, own)
       const head = await runGitCommand(folder, ['symbolic-ref', '--short', '-q', 'HEAD'])
       const branch = saved?.branch ?? (head.stdout.trim() || own)
-      // The checkout of the one that started it can be gone before it.
-      const ownerFolder =
-        owner?.worktreePath && existsSync(owner.worktreePath) ? owner.worktreePath : repoPath
+      const ownerFolder = this.#checkoutSource(threadId, repoPath)
       const base = await runGitCommand(ownerFolder, ['rev-parse', '--verify', 'HEAD'])
       const counted =
         base.code === 0
@@ -4671,14 +4669,31 @@ export class Orchestrator {
     })
   }
 
+  /**
+   * The folder a sub-agent's own checkout is made from: that of the one that started it. When that
+   * one's checkout is gone first, the next one up that still has its own, else the project's.
+   */
+  #checkoutSource(threadId: string, repoPath: string): string {
+    const seen = new Set([threadId])
+    for (
+      let owner = this.#store.thread(threadId)?.ownerThreadId;
+      owner !== undefined && !seen.has(owner);
+      owner = this.#store.thread(owner)?.ownerThreadId
+    ) {
+      seen.add(owner)
+      const folder = this.#store.thread(owner)?.worktreePath
+      if (folder && existsSync(folder)) return folder
+    }
+    return repoPath
+  }
+
   /** A sub-agent whose checkout was removed gets it back before it goes on. */
   async #reopenSubagentCheckout(threadId: string): Promise<void> {
     const worktree = this.#subagentCheckout(threadId)
     if (!worktree) return
     await this.#settlingCheckouts.get(threadId)?.catch(() => undefined)
     if (existsSync(worktree.path)) return
-    const owner = this.#store.thread(this.#store.thread(threadId)!.ownerThreadId!)
-    const from = owner?.worktreePath ?? worktree.repoPath
+    const from = this.#checkoutSource(threadId, worktree.repoPath)
     await restoreWorktree(worktree, from)
     await this.#bringLocalFiles({ ...worktree, repoPath: from })
   }
@@ -6037,7 +6052,12 @@ export class Orchestrator {
       const succeeded =
         event.item.status === 'completed' &&
         (event.item.exitCode === undefined || event.item.exitCode === 0)
-      const targets = shell.ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
+      const targets = shell.ran(
+        event.item.id,
+        event.item.command,
+        event.item.cwd,
+        !succeeded || ranBehind(event.item.background, event.item.text),
+      )
       if (targets.length > 0 && succeeded) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
         const prefix = `${event.item.id}:`
@@ -6772,13 +6792,11 @@ export class Orchestrator {
   /** The files a chat's agent said it wrote after `seq`, as it named them. */
   #writtenAfter(threadId: string, seq: number): string[] {
     const shell = this.#shellOf(threadId)
-    for (const { id, command, cwd, status, exitCode } of this.#store.commandsUpTo(threadId, seq)) {
-      shell.ran(
-        id,
-        command,
-        cwd ?? undefined,
-        status !== 'completed' || Number(exitCode ?? 0) !== 0,
-      )
+    for (const ran of this.#store.commandsUpTo(threadId, seq)) {
+      const failed = ran.status !== 'completed' || Number(ran.exitCode ?? 0) !== 0
+      const told = ran.background === null ? undefined : Boolean(ran.background)
+      const stays = failed || ranBehind(told, ran.answered)
+      shell.ran(ran.id, ran.command, ran.cwd ?? undefined, stays)
     }
     return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
   }
@@ -9272,9 +9290,14 @@ export class Orchestrator {
   }
 
   /** A start whose cleanup failed may leave its agent running; a later stop retries it. */
-  #stopFailedStartup(owner: string, directory: string, error: StartupCleanupError): Promise<void> {
+  #stopFailedStartup(
+    owner: string,
+    /** The folder it may still write to; none for one stopped before it got a prompt. */
+    directory: string | undefined,
+    error: StartupCleanupError,
+  ): Promise<void> {
     this.#onLog(`[startup] agent cleanup failed: ${errorMessage(error.cleanupError)}`)
-    this.#checkoutAccess.retainStopping(directory, owner)
+    if (directory !== undefined) this.#checkoutAccess.retainStopping(directory, owner)
     return this.#stopThreadProvider(owner, error.session as AgentSession)
   }
 
@@ -9471,7 +9494,8 @@ export class Orchestrator {
           })
     ).catch((error: unknown) => {
       if (!(error instanceof StartupCleanupError)) throw error
-      void this.#stopFailedStartup(threadId, workspacePath, error).catch((stopError: unknown) =>
+      const folder = generation.cancelled ? undefined : workspacePath
+      void this.#stopFailedStartup(threadId, folder, error).catch((stopError: unknown) =>
         this.#onLog(`[startup] agent still not stopped: ${errorMessage(stopError)}`),
       )
       throw error.startError
@@ -9499,7 +9523,7 @@ export class Orchestrator {
       throw new Error(`thread ${threadId} was closed while resuming`)
     }
     if (generation.cancelled) {
-      this.#checkoutAccess.retainStopping(workspacePath, threadId)
+      // It never got the prompt and writes nothing, so its folder is free while it ends.
       await this.#stopThreadProvider(threadId, result.session)
       throw new Error('turn cancelled while resuming')
     }

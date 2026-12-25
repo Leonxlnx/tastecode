@@ -36,6 +36,7 @@ import type {
   ApprovalMode,
   Capabilities,
   DomainEvent,
+  Item,
   McpServer,
   McpServerConfig,
   Model,
@@ -2559,6 +2560,22 @@ const fileEdit = (path: string, turnId: string): DomainEvent => ({
     status: 'completed',
     path,
     createdAt: 0,
+  },
+})
+
+const BEHIND_ANSWER =
+  'Command running in background with ID: b1. Output is being written to: b1.output'
+
+const ranCommand = (id: string, command: string, more: Partial<Item> = {}): DomainEvent => ({
+  type: 'item.completed',
+  item: {
+    id,
+    turnId: 's1-turn',
+    type: 'command',
+    status: 'completed',
+    command,
+    createdAt: 0,
+    ...more,
   },
 })
 
@@ -11629,6 +11646,48 @@ describe('rolling a session back', () => {
     expect(orchestrator.checkpoints(shortThread.id)[0]?.label).toBe('keep this short')
   })
 
+  it.each(['comes up late', 'does not end at once'])(
+    'frees the folder at a Stop when the agent that was starting %s',
+    async (how) => {
+      const { orchestrator, store, sessions, resumeBarriers } = harness()
+      let ended!: () => void
+      const end = new Promise<void>((resolve) => (ended = resolve))
+      const dispose = vi.fn(() => end)
+      const add = sessions.push.bind(sessions)
+      sessions.push = (...added) => add(...added.map((one) => Object.assign(one, { dispose })))
+      let goOn!: () => void
+      resumeBarriers.push(
+        new Promise<void>((resolve, reject) => {
+          const leftRunning = new StartupCleanupError(
+            new Error('The session start was cancelled.'),
+            new Error('it is still running'),
+            { dispose },
+          )
+          goOn = how === 'comes up late' ? resolve : () => reject(leftRunning)
+        }),
+      )
+      try {
+        store.addProject(repo)
+        store.addThread({ id: 'saved', projectPath: repo, provider: 'codex', title: 'Saved' })
+        const sending = expect(orchestrator.submitTurn('saved', 'go on')).rejects.toThrow(
+          'turn cancelled while resuming',
+        )
+        await orchestrator.interrupt('saved')
+        await sending
+        goOn()
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
+        // It never got the prompt, so nothing is being written while it takes its time to end.
+        await expect(orchestrator.whileCheckoutIdle(repo, async () => 'committed')).resolves.toBe(
+          'committed',
+        )
+      } finally {
+        ended()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
   it('refuses restore through another task while the shared checkout is busy', async () => {
     const { orchestrator, sessions } = harness()
     const first = await orchestrator.startThread('codex', repo)
@@ -12537,6 +12596,31 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it('names on the card, and undoes, the file written beside a command in the background', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const other = path.join(repo, 'packages', 'web', 'file.txt')
+    mkdirSync(path.dirname(other), { recursive: true })
+    writeFileSync(other, 'original\n')
+    const thread = await orchestrator.startThread('claude-code', repo)
+    await orchestrator.sendTurn(thread.id, 'start the app and change the file')
+    sessions[0]!.emit(ranCommand('c1', 'cd packages/web && pnpm dev', { background: true }))
+    writeFileSync(path.join(repo, 'file.txt'), 'the chat changed this\n')
+    writeFileSync(other, 'the user changed this\n')
+    sessions[0]!.emit(ranCommand('c2', 'echo "the chat changed this" > file.txt'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+    await vi.waitFor(() => expect(store.turnDiff(thread.id, 's1-turn')).toBeTruthy(), {
+      timeout: 15_000,
+    })
+    const diff = store.turnDiff(thread.id, 's1-turn')!
+    expect(diff).toContain('+the chat changed this')
+    expect(diff).not.toContain('packages/web')
+    await orchestrator.undoTurnChanges(thread.id, 's1-turn', diff)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    expect(readFileSync(other, 'utf8')).toBe('the user changed this\n')
+    await orchestrator.disposeAll()
+  })
+
   it('leaves a file alone when an earlier command had gone to another folder', async () => {
     const { orchestrator, sessions } = harness()
     const command = (id: string, line: string, turnId: string): DomainEvent => ({
@@ -12557,6 +12641,42 @@ describe('rolling a session back', () => {
     expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual([])
     await orchestrator.disposeAll()
   })
+
+  it.each([
+    // Moved there while it ran, so only its end says so.
+    ['in the background', { background: true }, 'file.txt'],
+    // Rows from before that was told: Claude Code's answer tells it.
+    ['in the background, by its answer', { text: BEHIND_ANSWER }, 'file.txt'],
+    ['in front', { text: 'ready' }, 'packages/web/file.txt'],
+  ])(
+    'puts back what the chat wrote after an earlier command went elsewhere %s',
+    async (_where, end, written) => {
+      const { orchestrator, sessions } = harness()
+      const files = ['file.txt', 'packages/web/file.txt']
+      mkdirSync(path.join(repo, 'packages', 'web'), { recursive: true })
+      for (const file of files) writeFileSync(path.join(repo, file), 'original\n')
+      const thread = await orchestrator.startThread('claude-code', repo)
+      await orchestrator.sendTurn(thread.id, 'start the app')
+      const moving = 'cd packages/web && pnpm dev'
+      sessions[0]!.emit(ranCommand('c1', moving, { status: 'started' }))
+      sessions[0]!.emit(ranCommand('c1', moving, end))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      await orchestrator.sendTurn(thread.id, 'change the file')
+      // One by the chat, the other of the same name by the user.
+      for (const file of files) writeFileSync(path.join(repo, file), 'changed\n')
+      sessions[0]!.emit(ranCommand('c2', 'echo changed > file.txt'))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+      const point = orchestrator.checkpoints(thread.id).at(-1)!
+      expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual([written])
+      await orchestrator.restoreCheckpoint(thread.id, point.id)
+      for (const file of files)
+        expect(readFileSync(path.join(repo, file), 'utf8')).toBe(
+          file === written ? 'original\n' : 'changed\n',
+        )
+      await orchestrator.disposeAll()
+    },
+  )
 
   it('leaves a file alone that only a sub-agent in its own checkout changed there', async () => {
     const { orchestrator, sessions, store } = harness()

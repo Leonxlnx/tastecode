@@ -552,6 +552,8 @@ type ActiveTracker = {
   entries: Map<KillableProcess, TrackedProcessEntry>
   pendingStartTime: Set<KillableProcess>
   startTimeTimer?: NodeJS.Timeout | undefined
+  /** Ends the questions about start times with it: each is a program this one would wait for. */
+  asking: AbortController
   disposed: boolean
 }
 
@@ -582,10 +584,11 @@ export function enableOwnedProcessTracking(dataDir: string): () => void {
     file: path.join(dir, `owner-${process.pid}-${token}.json`),
     entries: new Map(),
     pendingStartTime: new Set(),
+    asking: new AbortController(),
     disposed: false,
   }
   activeTracker = tracker
-  void readProcessStartTimesAsync([process.pid]).then((times) => {
+  void readProcessStartTimesAsync([process.pid], tracker.asking.signal).then((times) => {
     if (tracker.disposed) return
     const own = times.get(process.pid)
     if (!own) return
@@ -600,6 +603,7 @@ export function disableOwnedProcessTracking(target?: ActiveTracker): void {
   const tracker = activeTracker
   if (!tracker || (target && tracker !== target)) return
   tracker.disposed = true
+  tracker.asking.abort()
   removeActiveTrackerFile()
   tracker.pendingStartTime.clear()
   tracker.entries.clear()
@@ -671,7 +675,7 @@ async function populateTrackedStartTimes(tracker: ActiveTracker): Promise<void> 
   tracker.pendingStartTime.clear()
   const pids = batch.map((child) => tracker.entries.get(child)?.pid).filter(isPid)
   if (pids.length === 0) return
-  const times = await readProcessStartTimesAsync(pids)
+  const times = await readProcessStartTimesAsync(pids, tracker.asking.signal)
   if (tracker.disposed || times.size === 0) return
   let changed = false
   for (const child of batch) {
@@ -832,23 +836,28 @@ function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
   }
 }
 
-function runProcessQuery({
-  program,
-  args,
-  options,
-}: ReturnType<typeof processQuery>): Promise<string | undefined> {
+function runProcessQuery(
+  { program, args, options }: ReturnType<typeof processQuery>,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(systemProgram(program), args, { ...options, windowsHide: true }, (error, stdout) =>
-      resolve(error ? undefined : stdout),
+    execFile(
+      systemProgram(program),
+      args,
+      { ...options, windowsHide: true, ...(signal ? { signal } : {}) },
+      (error, stdout) => resolve(error ? undefined : stdout),
     )
   })
 }
 
-async function readProcessStartTimesAsync(pids: readonly number[]): Promise<Map<number, string>> {
+async function readProcessStartTimesAsync(
+  pids: readonly number[],
+  signal?: AbortSignal,
+): Promise<Map<number, string>> {
   const valid = [...new Set(pids.filter(isPid))]
   if (valid.length === 0) return new Map()
   const query = processQuery(process.platform, valid)
-  const output = await runProcessQuery(query)
+  const output = await runProcessQuery(query, signal)
   return output === undefined ? new Map() : query.parseStartTimes(output)
 }
 

@@ -230,7 +230,7 @@ const FAILED_OUTCOMES = [
 function outcome(
   item: Item,
   value: JsonRpcValue | undefined,
-): Pick<Item, 'status' | 'text' | 'exitCode'> {
+): Pick<Item, 'status' | 'text' | 'exitCode' | 'background'> {
   const result = object(value)
   const failure = 'success' in result ? undefined : FAILED_OUTCOMES.find((name) => name in result)
   const given = object(result[failure ?? 'success'])
@@ -243,6 +243,7 @@ function outcome(
       status,
       ...(output ? { text: output } : {}),
       ...(code.success ? { exitCode: code.data } : {}),
+      ...(result['isBackground'] === true ? { background: true } : {}),
     }
   }
   // An edit's row shows the change itself; only why it failed is said in words.

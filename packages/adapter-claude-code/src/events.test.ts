@@ -549,6 +549,31 @@ describe('the time a command gets', () => {
   })
 })
 
+describe('a command in the background', () => {
+  const run = (input: Record<string, unknown>, toolUseResult: unknown) => {
+    const tools = new Map<string, Item>()
+    const call = { type: 'tool_use', id: 'c1', name: 'Bash', input }
+    toDomainEvents({ type: 'assistant', message: { id: 'm1', content: [call] } }, 't1', tools)
+    const block = { type: 'tool_result', tool_use_id: 'c1', content: 'ok' }
+    const [done] = toDomainEvents(
+      { type: 'user', message: { content: [block] }, tool_use_result: toolUseResult },
+      't1',
+      tools,
+    )
+    return done?.type === 'item.completed' ? done.item : undefined
+  }
+
+  it('says so when it was sent there, and when it was moved there while it ran', () => {
+    const command = 'cd web && pnpm dev'
+    expect(run({ command, run_in_background: true }, undefined)).toMatchObject({ background: true })
+    // `backgroundTaskId` as in the SDK's BashOutput (0.3.296).
+    expect(run({ command }, { stdout: '', backgroundTaskId: 'b1' })).toMatchObject({
+      background: true,
+    })
+    expect(run({ command }, { stdout: 'ok' })).not.toHaveProperty('background')
+  })
+})
+
 describe('a command that failed', () => {
   const result = (content: string, is_error: boolean) => {
     const tools = new Map<string, Item>()

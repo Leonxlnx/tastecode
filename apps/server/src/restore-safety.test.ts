@@ -317,6 +317,33 @@ describe('a command that ran in a subfolder', () => {
     expect(own(cmdEvent('c1', 'cd .. && ls'), edit)).toEqual(home)
     expect(own(cmdEvent('c1', `cd '${os.tmpdir()}' && ls`), edit)).toEqual(home)
     expect(own(cmdEvent('c1', 'cd && ls'), edit)).toEqual(home)
+    // Sent to the background: its own files are where it went, and the shell stays.
+    const behind = (command: string, id = 'c1'): WriteEvent => {
+      const event = cmdEvent(id, command)
+      return event.type === 'diff.updated'
+        ? event
+        : { ...event, item: { ...event.item, background: true } }
+    }
+    expect(own(behind('cd packages/web && npm run dev'), edit)).toEqual(home)
+    expect(own(behind('cd packages/web && rm package.json'))).toEqual(there)
+    expect(own(cmdEvent('c0', 'cd packages/web'), behind('cd ../.. && ls'), edit)).toEqual(there)
+    // Stored before commands said so, it is told by what Claude Code answered to it.
+    const answering = (text: string): WriteEvent => {
+      const event = cmdEvent('c1', 'cd packages/web && npm run dev')
+      return event.type === 'diff.updated' ? event : { ...event, item: { ...event.item, text } }
+    }
+    for (const answer of [
+      'Command running in background with ID: b1. Output is being written to: b1.output',
+      'ready\nCommand was manually backgrounded by user with ID: b1. Output is being written to: b1',
+      'Command did not complete within its 120s timeout and was moved to the background (ID: b1).',
+    ])
+      expect(own(answering(answer), edit)).toEqual(home)
+    expect(own(answering('ready in 312 ms'), edit)).toEqual(there)
+    // The first one of a new engine process says that the shell is back in the project folder.
+    for (const line of ['npm run dev', 'cd packages/web && npm run dev'])
+      expect(own(web, inFolder(behind(line, 'c3'), repo), edit)).toEqual(home)
+    // One that failed there, as it has no such folder in it, left the shell where it was.
+    expect(own(web, cmdEvent('c3', 'cd packages/web && ls', 'completed', 1), edit)).toEqual(there)
     // Reported twice, it still ran once.
     const moving = cmdEvent('c1', 'cd packages/web && rm package.json')
     expect(own(moving, moving)).toEqual(['packages/web/package.json'])
