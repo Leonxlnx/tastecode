@@ -6733,13 +6733,9 @@ export class Orchestrator {
   /** The files a chat's agent said it wrote after `seq`, as it named them. */
   #writtenAfter(threadId: string, seq: number): string[] {
     const shell = this.#shellOf(threadId)
-    for (const { id, command, cwd, status, exitCode } of this.#store.commandsUpTo(threadId, seq)) {
-      shell.ran(
-        id,
-        command,
-        cwd ?? undefined,
-        status !== 'completed' || Number(exitCode ?? 0) !== 0,
-      )
+    for (const ran of this.#store.commandsUpTo(threadId, seq)) {
+      const failed = ran.status !== 'completed' || Number(ran.exitCode ?? 0) !== 0
+      shell.ran(ran.id, ran.command, ran.cwd ?? undefined, failed || Boolean(ran.background))
     }
     return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
   }

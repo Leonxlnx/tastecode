@@ -1045,6 +1045,8 @@ type RanCommandRow = {
   cwd: string | null
   status: string | null
   exitCode: SqliteInteger | null
+  /** Null for one that ran in front, and for a row from before this was told. */
+  background: SqliteInteger | null
 }
 type SnapshotCommitRow = {
   snapshot_commit: string
@@ -7456,7 +7458,8 @@ export class Store {
            json_extract(e.payload, '$.item.command') AS command,
            json_extract(e.payload, '$.item.cwd') AS cwd,
            json_extract(e.payload, '$.item.status') AS status,
-           json_extract(e.payload, '$.item.exitCode') AS exitCode
+           json_extract(e.payload, '$.item.exitCode') AS exitCode,
+           json_extract(e.payload, '$.item.background') AS background
          FROM events e
          LEFT JOIN provider_history_events p ON p.event_seq = e.seq
          WHERE e.thread_id = ? AND e.seq <= ? AND (p.active IS NULL OR p.active = 1)

@@ -12639,6 +12639,41 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it.each([
+    // Moved there while it ran, so only its end says so.
+    ['in the background', { background: true }, 'file.txt'],
+    // A row from before that was told reads the same.
+    ['in front', {}, 'packages/web/file.txt'],
+  ])(
+    'puts back what the chat wrote after an earlier command went elsewhere %s',
+    async (_where, end, written) => {
+      const { orchestrator, sessions } = harness()
+      const files = ['file.txt', 'packages/web/file.txt']
+      mkdirSync(path.join(repo, 'packages', 'web'), { recursive: true })
+      for (const file of files) writeFileSync(path.join(repo, file), 'original\n')
+      const thread = await orchestrator.startThread('claude-code', repo)
+      await orchestrator.sendTurn(thread.id, 'start the app')
+      const moving = 'cd packages/web && pnpm dev'
+      sessions[0]!.emit(ranCommand('c1', moving, { status: 'started' }))
+      sessions[0]!.emit(ranCommand('c1', moving, end))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      await orchestrator.sendTurn(thread.id, 'change the file')
+      // One by the chat, the other of the same name by the user.
+      for (const file of files) writeFileSync(path.join(repo, file), 'changed\n')
+      sessions[0]!.emit(ranCommand('c2', 'echo changed > file.txt'))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+      const point = orchestrator.checkpoints(thread.id).at(-1)!
+      expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual([written])
+      await orchestrator.restoreCheckpoint(thread.id, point.id)
+      for (const file of files)
+        expect(readFileSync(path.join(repo, file), 'utf8')).toBe(
+          file === written ? 'original\n' : 'changed\n',
+        )
+      await orchestrator.disposeAll()
+    },
+  )
+
   it('leaves a file alone that only a sub-agent in its own checkout changed there', async () => {
     const { orchestrator, sessions, store } = harness()
     const thread = await orchestrator.startThread('codex', repo)
