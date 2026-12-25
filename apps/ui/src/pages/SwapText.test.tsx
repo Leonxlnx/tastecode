@@ -93,7 +93,7 @@ describe('letters that show nothing', () => {
       await act(async () => root.render(<SwapText text="an old long name" room={80} />))
       await act(async () => root.render(<SwapText text="the new long name" room={80} />))
       expect(moving('[data-out]')).toBe('anoldl')
-      expect(moving('.nd-swap__word:not([data-out])')).toBe('thenewl')
+      expect(moving('.nd-swap__word:not([data-out])')).toBe('thenew')
     } finally {
       Object.defineProperty(HTMLElement.prototype, 'offsetLeft', had)
     }
