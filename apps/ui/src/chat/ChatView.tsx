@@ -867,7 +867,7 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [lingering])
   const plan = (working && fresh) || lingering
-  const word = nowWord(data.items)
+  const word = nowWord(data.items, thoughts)
 
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [length, setLength] = useState(data.items.length)
