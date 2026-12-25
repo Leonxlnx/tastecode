@@ -44,10 +44,7 @@ vi.mock('../../pages/SwapText', () => ({ SwapText: ({ text }: { text: string }) 
 vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
 vi.mock('./PictureBackdrop', () => ({ PictureBackdrop: () => null, usePictureUrl: () => null }))
 vi.mock('./GroundCues', () => ({ GroundCues: () => null }))
-vi.mock('./GradientBackdrop', () => ({
-  GradientBackdrop: () => <div data-drawn="own" />,
-  GRADIENT_PICTURES: {},
-}))
+vi.mock('./SceneBackdrop', () => ({ SceneBackdrop: () => <div data-drawn="own" /> }))
 vi.mock('../themes/ThemeBackdrop', () => ({ ThemeBackdrop: () => <div data-drawn="theme" /> }))
 import { setThemeChoice, startTheme } from '../../theme'
 import { chooseTheme, startThemes, wallpaperFound } from '../themes/store'
@@ -80,11 +77,17 @@ const rain: Theme = readTheme(
 let page: HTMLDivElement
 let root: Root
 const drawn = () => page.querySelector('[data-drawn]')?.getAttribute('data-drawn')
-const chosen = () => page.querySelector('[data-group=Background]')?.getAttribute('data-value')
-const options = () =>
-  [...page.querySelectorAll('[data-group=Background] [data-option]')].map((one) => one.textContent)
+const tiles = () => [
+  ...page.querySelectorAll<HTMLElement>('[role=radiogroup][aria-label=Background] [role=radio]'),
+]
+const chosen = () => tiles().find((one) => one.getAttribute('aria-checked') === 'true')?.textContent
+const options = () => tiles().map((one) => one.textContent)
 const press = (option: string) =>
-  act(async () => page.querySelector<HTMLElement>(`[data-option=${option}]`)?.click())
+  act(async () =>
+    tiles()
+      .find((one) => one.textContent === option)
+      ?.click(),
+  )
 
 beforeAll(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -119,18 +122,27 @@ afterEach(async () => {
 describe('the background under a theme', () => {
   it('is the person’s own while the theme brings none, with nothing new to choose', () => {
     expect(drawn()).toBe('own')
-    expect(options()).toEqual(['Gradient', 'Pattern', 'Picture', 'Off'])
+    expect(options()).toEqual([
+      'Clouds',
+      'Dunes',
+      'Horizon',
+      'Syntax',
+      'Gradient',
+      'Pattern',
+      'Picture',
+      'Off',
+    ])
   })
 
   it('is the theme’s wallpaper once one is used, until the person takes their own', async () => {
     await act(async () => void (await chooseTheme('rain')))
     expect(drawn()).toBe('theme')
-    expect(chosen()).toBe('theme')
+    expect(chosen()).toBe('Theme')
     expect(options()[0]).toBe('Theme')
-    await press('gradient')
+    await press('Clouds')
     expect(drawn()).toBe('own')
-    expect(chosen()).toBe('gradient')
-    await press('theme')
+    expect(chosen()).toBe('Clouds')
+    await press('Theme')
     expect(drawn()).toBe('theme')
   })
 
