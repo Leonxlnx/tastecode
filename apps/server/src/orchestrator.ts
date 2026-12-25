@@ -4909,10 +4909,25 @@ export class Orchestrator {
       if (this.#threads.get(threadId) !== entry) {
         throw new Error('turn cancelled because the provider session changed')
       }
+      const assertNoOtherTurn = () => {
+        if (this.#activeTurnIds.has(threadId) && this.#activeTurnIds.get(threadId) !== turnBefore)
+          throw new BackgroundTurnStarted(
+            'The agent started another turn while preparing the prompt.',
+          )
+      }
+      assertNoOtherTurn()
       // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
-      const preparation = entry.session.prepareTurn?.(threadId, options)
-      if (preparation) {
-        await answered(preparation)
+      const prepare = async () => {
+        const preparation = entry.session.prepareTurn?.(threadId, options)
+        if (preparation) await answered(preparation)
+        return preparation !== undefined
+      }
+      // An agent refuses it while a turn runs. One of its own is waited for, as further down.
+      const prepared = await prepare().catch((error: unknown) => {
+        assertNoOtherTurn()
+        throw error
+      })
+      if (prepared) {
         if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
           throw new Error('turn cancelled during provider configuration')
         }
@@ -4964,10 +4979,7 @@ export class Orchestrator {
       this.#refuseTakenBack(submissionId)
       if (this.#staleSignIns.has(entry.session))
         throw new Error('The account changed while the message was starting. Send it again.')
-      if (this.#activeTurnIds.has(threadId) && this.#activeTurnIds.get(threadId) !== turnBefore)
-        throw new BackgroundTurnStarted(
-          'The agent started another turn while preparing the prompt.',
-        )
+      assertNoOtherTurn()
       this.#notePromptWrapping(threadId, sent !== text)
       pendingStart.dispatched = true
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))

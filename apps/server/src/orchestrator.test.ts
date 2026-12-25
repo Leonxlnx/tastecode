@@ -6574,15 +6574,20 @@ describe('several sessions at once', () => {
     expect(orchestrator.queue(id).items).toHaveLength(0)
   })
 
-  it.each([false, true])(
-    'keeps the user message when a background turn wins during preparation (queued %s)',
-    async (queued) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])(
+    'keeps the user message when a background turn wins during preparation (queued %s, refused %s)',
+    async (queued, refused) => {
       const { sessions, orchestrator, store } = harness()
       const thread = await orchestrator.startThread('codex', '/repo')
       const session = sessions[0]!
       if (queued) await orchestrator.submitTurn(thread.id, 'first')
       session.prepareTurn = vi.fn().mockImplementationOnce(() => {
         session.emit(turnStarted(thread.id, 'background'))
+        if (refused) throw new Error('The agent already has a running turn')
       })
       const result = await orchestrator.submitTurn(thread.id, 'keep this', [], {}, 'user-id')
       expect(result.queued).toBe(true)
