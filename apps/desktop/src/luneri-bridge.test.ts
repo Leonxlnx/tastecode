@@ -103,6 +103,28 @@ describe('createLuneriBridge', () => {
     )
   })
 
+  it('presses the key of a menu item, told apart from a real press', async () => {
+    // Node's own events drop what a keyboard event has: kept here to be read.
+    class Pressed extends Event {
+      constructor(
+        type: string,
+        readonly init: Record<string, unknown>,
+      ) {
+        super(type, init)
+      }
+    }
+    vi.stubGlobal('KeyboardEvent', Pressed)
+    const body = new EventTarget()
+    vi.stubGlobal('document', { activeElement: null, body })
+    const pressed = vi.fn()
+    body.addEventListener('keydown', pressed)
+    await bridge()
+    emit(LUNERI_CHANNELS.key, {}, { key: 'b', code: 'KeyB', primary: true })
+    expect(pressed).toHaveBeenCalledOnce()
+    // The interface does the item's command by it, whatever key the person gave the shortcut.
+    expect(pressed.mock.calls[0]![0].init).toMatchObject({ key: 'b', code: 'KeyB', detail: 1 })
+  })
+
   it('hands a web address to open in a tab to the page and drops anything else', async () => {
     await bridge()
     emit(LUNERI_CHANNELS.openTab, {}, 'https://example.com/a')

@@ -76,8 +76,9 @@ export function Appearance() {
   const quietly = shown && !(source === 'theme' && wallpaper?.kind === 'colour')
   const choose = (next: BackdropSource | 'theme') => {
     setOwnBackground(next !== 'theme')
-    if (next === 'theme') setBackdrop({ source: 'gradient' })
-    else if (next === 'pattern' && cfg.amount <= 0)
+    // The background of one's own stays as it was: the themes it was chosen for still have it.
+    if (next === 'theme') return
+    if (next === 'pattern' && cfg.amount <= 0)
       setBackdrop({ source: next, amount: DEFAULT_BACKDROP.amount })
     else setBackdrop({ source: next })
   }

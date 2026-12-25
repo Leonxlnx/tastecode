@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChoiceMenu } from './ChoiceMenu'
 import { cloneProject, createProject, projectsHome } from './connect'
 import { Fold } from './Fold'
+import { keepHome, keepKind, lastHome, repoAddress, repoName } from './features/projects/address'
 import { pickFolder } from './host'
 import { BranchIcon, RunningIcon } from './icons'
 import { closeNewProject, type ProjectKind } from './projectDialog'
@@ -57,16 +58,6 @@ const KINDS: {
 
 const EXIT_MS = 100
 
-const cloneName = (url: string) =>
-  url
-    .trim()
-    .replace(/\/+$/, '')
-    .split(/[/:]/)
-    .pop()
-    ?.replace(/\.git$/, '') ?? ''
-
-const isAddress = (url: string) => /^(https:\/\/|git@|ssh:\/\/)\S+$/.test(url.trim())
-
 export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () => void }) {
   const [kind, setKind] = useState(start)
   const [closing, setClosing] = useState(false)
@@ -78,7 +69,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [git, setGit] = useState(true)
-  const [parent, setParent] = useState('')
+  const [parent, setParent] = useState(lastHome)
   const [folder, setFolder] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -90,6 +81,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const chooser = useRef<HTMLButtonElement>(null)
   const glyph = useRef<HTMLButtonElement>(null)
   const kindChip = useRef<HTMLButtonElement>(null)
+  const goButton = useRef<HTMLButtonElement>(null)
   // One per sheet: closing it while a project is being made calls that off.
   const [calledOff] = useState(() => new AbortController())
 
@@ -111,10 +103,12 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   }
 
   useEffect(() => {
-    const target = kind === 'clone' ? urlField : kind === 'empty' ? nameField : chooser
+    // With its folder chosen there is only Add left: Enter does that, and doesn't ask again.
+    const target =
+      kind === 'clone' ? urlField : kind === 'empty' ? nameField : folder ? goButton : chooser
     const timer = setTimeout(() => target.current?.focus({ preventScroll: true }), 20)
     return () => clearTimeout(timer)
-  }, [kind])
+  }, [kind, folder])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -131,17 +125,20 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (next === kind || busy) return
     setKind(next)
     setError('')
+    // There is nothing to do first but to choose the folder.
+    if (next === 'folder' && !folder) void pickExisting()
   }
 
   const the = KINDS.find((one) => one.id === kind)!
-  const suggested = kind === 'clone' ? cloneName(url) : ''
+  const address = kind === 'clone' ? repoAddress(url) : null
+  const suggested = address ? repoName(address) : ''
   const finalName = name.trim() || suggested
   const ready =
     !busy &&
     (kind === 'folder'
       ? !!folder
       : kind === 'clone'
-        ? isAddress(url) && !!parent
+        ? !!address && !!parent
         : !!finalName && !!parent)
 
   const pickParent = async () => {
@@ -158,6 +155,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   const submit = async () => {
     if (note) return close()
+    if (!busy && kind === 'clone' && url.trim() && !address)
+      return setError('That isn’t a repository. Paste its address, or owner/name for GitHub.')
     if (!ready) return
     setBusy(true)
     setError('')
@@ -165,15 +164,23 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
       kind === 'folder'
         ? { path: folder }
         : kind === 'clone'
-          ? await cloneProject(parent, url.trim(), name.trim() || undefined, calledOff.signal)
+          ? await cloneProject(parent, address!, name.trim() || undefined, calledOff.signal)
           : await createProject(parent, finalName, git, calledOff.signal)
     if (!made.path) {
       // Cancelled meanwhile: the folder is gone again and the sheet is closed.
       if (calledOff.signal.aborted) return
+      // Where the last project went is no longer there (a drive that was unplugged).
+      const usual = 'noPlace' in made && made.noPlace ? await projectsHome() : parent
       setBusy(false)
+      if (usual !== parent) {
+        setParent(usual)
+        return setError(`${shortPath(parent)} is gone. The project goes to the folder above now.`)
+      }
       setError(made.error ?? 'That didn’t work.')
       return
     }
+    if (kind !== 'folder') keepHome(parent)
+    keepKind(kind)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
     await addFolder(made.path, icon, color)
     if (calledOff.signal.aborted) return
@@ -229,7 +236,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                   ref={urlField}
                   className="yl-mp__input"
                   value={url}
-                  placeholder="https://github.com/owner/name"
+                  placeholder="Address, or owner/name"
                   aria-label="Repository address"
                   spellCheck={false}
                   autoComplete="off"
@@ -368,6 +375,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             Cancel
           </button>
           <button
+            ref={goButton}
             type="button"
             className="yl-np__go"
             data-ready={ready || busy || !!note || undefined}

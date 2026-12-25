@@ -275,7 +275,7 @@ export type OutboxRecoveryPlan = {
   unstarted: Array<{ chat: string; start: OutboxStart; entries: OutboxEntry[] }>
   /** Existing threads present on the server: reconcile against history + queue before recovery. */
   reconcile: Array<{ chat: string; thread: string; entries: OutboxEntry[] }>
-  /** Entries whose target thread was deleted on the server (or invalid): forget without routing. */
+  /** Entries whose chat the server does not list: deleted, hidden with its project, or invalid. */
   orphans: OutboxEntry[]
 }
 

@@ -18,6 +18,8 @@ const world = vi.hoisted(() => ({
   branch: 'main' as string | null,
   sent: [] as { type: string; [key: string]: unknown }[],
   heard: new Set<(message: unknown) => void>(),
+  /** The branches it asked to be switched to, or started. */
+  moves: [] as string[],
   /** Ends the switch asked for last. */
   answer: (_done: { ok: boolean; error?: string }) => {},
 }))
@@ -43,7 +45,8 @@ vi.mock('../../host', async (original) => ({
   readChanges: async () => ({ repo: true, root: APP, branch: world.branch, files: [] }),
   request: (make: (id: string) => { type: string; branch?: string }) => {
     const { type, branch } = make('1')
-    if (type !== 'branch.switch') return new Promise(() => {})
+    if (type !== 'branch.switch' && type !== 'repo.branch') return new Promise(() => {})
+    world.moves.push(`${type} ${branch}`)
     return new Promise((resolve) => {
       world.answer = (done) => {
         if (done.ok) world.branch = branch!
@@ -122,6 +125,7 @@ async function send(text: string) {
 beforeEach(() => {
   world.branch = 'main'
   world.sent.length = 0
+  world.moves.length = 0
   host = document.createElement('div')
   // The menus open inside the page's own frame.
   host.className = 'nd'
@@ -191,6 +195,56 @@ describe('the branch a new chat shows', () => {
     await flush()
     expect(branch()).toBe('feature')
     expect(host.textContent).toContain('Commit your changes first.')
+  })
+})
+
+describe('a branch that is not there yet', () => {
+  /** Opens the menu, types in its field and presses Enter. */
+  async function find(text: string) {
+    await act(async () => host.querySelector<HTMLElement>('[aria-label^="Branch:"]')!.click())
+    await flush()
+    const field = document.querySelector<HTMLInputElement>('input[placeholder*="branch"]')!
+    const placeholder = field.placeholder
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      )
+    })
+    await flush()
+    return placeholder
+  }
+
+  it('is started in the folder, and says why when git won’t', async () => {
+    await draw()
+    expect(await find('new idea')).toBe('Find or create a branch')
+    expect(world.moves).toEqual(['repo.branch new-idea'])
+    expect(branch()).toBe('new-idea')
+    await act(async () => world.answer({ ok: true }))
+    await flush()
+    expect(branch()).toBe('new-idea')
+
+    await find('bad..name')
+    await act(async () => world.answer({ ok: false, error: '“bad..name” can’t be a branch name.' }))
+    await flush()
+    expect(branch()).toBe('new-idea')
+    expect(host.textContent).toContain('can’t be a branch name')
+  })
+
+  it('is not made of the first letters of one that is there', async () => {
+    await draw()
+    await find('feat')
+    expect(world.moves).toEqual(['branch.switch feature'])
+  })
+
+  it('is not offered where a private checkout starts', async () => {
+    await draw()
+    await pick('Runs', /worktree/i)
+    expect(await find('new-idea')).toBe('Find a branch')
+    expect(world.moves).toEqual([])
   })
 })
 

@@ -245,6 +245,30 @@ describe('a repository that arrives with its own config', () => {
     ).resolves.toEqual({ patch: '', nothing: 'unread' })
   }, 60_000)
 
+  it('shows the same hunks whatever git is set to print', async () => {
+    const lines = Array.from({ length: 30 }, (_, at) => `line ${at + 1}`)
+    writeFileSync(path.join(repo, 'long.txt'), `${lines.join('\n')}\n`)
+    plain('add', 'long.txt')
+    plain('commit', '-q', '-m', 'long')
+    lines[9] = 'ten'
+    lines[19] = 'twenty'
+    writeFileSync(path.join(repo, 'long.txt'), `${lines.join('\n')}\n`)
+    plain('config', 'color.ui', 'always')
+    plain('config', 'diff.interHunkContext', '10')
+    plain('config', 'diff.context', '1')
+    const { patch, nothing } = await readPatch(repo, {
+      file: 'long.txt',
+      status: 'modified',
+      added: 2,
+      removed: 2,
+    })
+    expect(nothing).toBeUndefined()
+    expect(patch!.split('\n').filter((line) => line.startsWith('@@'))).toEqual([
+      expect.stringMatching(/^@@ -7,7 \+7,7 @@/),
+      expect.stringMatching(/^@@ -17,7 \+17,7 @@/),
+    ])
+  }, 60_000)
+
   it('reads no more of a large new file than it shows, and none twice', async () => {
     const line = `${'x'.repeat(99)}\n`
     writeFileSync(path.join(repo, 'data.csv'), line.repeat(20_000))

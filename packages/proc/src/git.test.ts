@@ -23,6 +23,7 @@ import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  gitEnvironment,
   gitGuardEnvironment,
   guardedArgs,
   onlyReads,
@@ -953,5 +954,18 @@ describe('the guards on the command line', () => {
       GIT_CONFIG_VALUE_3: windows ? 'NUL' : '/dev/null',
     })
     expect(gitGuardEnvironment({ GIT_CONFIG_COUNT: 'x' })).toEqual({})
+  })
+})
+
+describe('the language git answers in', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('is English, with names written as the system writes them', () => {
+    vi.stubEnv('LC_ALL', 'de_DE.UTF-8')
+    const env = gitEnvironment()
+    expect(env['LC_MESSAGES']).toBe('C')
+    expect(env['LC_CTYPE']).toBe('de_DE.UTF-8')
+    expect(env['LC_ALL']).toBeUndefined()
+    expect(gitEnvironment({ LC_ALL: 'C' })['LC_ALL']).toBe('C')
   })
 })
