@@ -42,11 +42,15 @@ describe('Settings rows on a narrow card', () => {
     expect(rule('\\.yl-set__option > \\.yl-seg\\[data-many\\]', narrow?.[2] ?? '')).toMatch(
       /--yl-seg-wraps:\s*1/,
     )
-    const body =
-      css.match(/@container style\(--yl-seg-wraps: 1\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
+    const body = css.match(/@container style\(--yl-seg-wraps: 1\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
     expect(rule('\\.yl-seg__pill', body)).toMatch(/display:\s*none/)
     expect(rule("\\.yl-seg__tab\\[aria-checked='true'\\]", body)).toMatch(
       /background:\s*var\(--yl-paper\)/,
     )
   })
+})
+
+// The magnifier has no class of its own: a rule for one left it standing above the field.
+it('puts the search picture into the field, whatever class it has', () => {
+  expect(rule('\\.yl-set__find > svg')).toMatch(/position:\s*absolute/)
 })

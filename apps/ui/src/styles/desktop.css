@@ -7134,7 +7134,7 @@ html[data-away] .yl-working {
 }
 
 /* The search of the other pages (Pull requests), its picture and its words on the rows' columns. */
-.yl-set__find > .nd-icon {
+.yl-set__find > svg {
   position: absolute;
   top: 9px;
   left: 18px;
@@ -7220,7 +7220,8 @@ html[data-away] .yl-working {
 }
 
 .yl-set__content > :first-child,
-.yl-set__content > div:first-child > .yl-set__heading:first-child {
+.yl-set__content > div:first-child > .yl-set__heading:first-child,
+.yl-set__content > div:first-child > div:first-child > .yl-set__heading:first-child {
   margin-top: 0;
 }
 

@@ -1063,7 +1063,7 @@ function shortcutGroups(chosen: Choices): { name: string; rows: ShortcutRow[] }[
       rows: fixed([
         ['Send', '↵'],
         ['Send now, into the running turn', STEER_KEYS],
-        ['New line', '⇧↵'],
+        ['New line', MAC ? '⇧↵' : 'Shift ↵'],
         ['Your last message again, in an empty box', '↑'],
         ['Commands', '/'],
         ['Find in the chat', mod('F')],
