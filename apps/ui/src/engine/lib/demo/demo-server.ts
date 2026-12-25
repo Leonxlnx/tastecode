@@ -39,6 +39,7 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { burstsOf, sceneOf, scenePartsOf, type ScenePart } from './demo-scenes.js'
 import { DemoThemes } from './demo-themes.js'
 
 /**
@@ -74,9 +75,10 @@ export type DemoServerOptions = {
 }
 
 /** none: a first start. one: a single chat. busy: one asks for approval, one works.
-    long: titles that are hard to set. */
-export type DemoChats = 'none' | 'one' | 'busy' | 'long'
-export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long']
+    long: titles that are hard to set. huge: one chat of 1,000 turns (2,000 messages). */
+export type DemoChats = 'none' | 'one' | 'busy' | 'long' | 'huge'
+export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long', 'huge']
+const HUGE_TURNS = 1_000
 
 const LONG_TITLES = [
   'Why does the transcript lose its place when an answer streams',
@@ -124,13 +126,16 @@ type DemoProjectState = {
   chat?: true
 }
 
-type Step = { delay: number; run: () => void }
+/** `asks`: the turn goes on once this approval is answered. */
+type Step = { delay: number; run: () => void; asks?: string }
 type Run = {
   turnId: string
   steps: Step[]
   /** Items started and not completed yet, with the text streamed so far. */
   open: Map<string, Item>
   timer: ReturnType<typeof setTimeout> | undefined
+  /** The approval it waits for. */
+  asks?: string | undefined
 }
 
 /** What a check of a turn finds in the sandbox. */
@@ -318,6 +323,17 @@ export class DemoServer {
       LONG_TITLES.forEach((title, i) => {
         if (latest[i]) latest[i].title = title
       })
+    } else if (chats === 'huge') {
+      const thread = this.#thread('demo-focus-ring')
+      const turns = DEMO_PROJECTS.flatMap((project) => project.chats)
+        .flatMap((chat) => chat.turns)
+        .filter((turn) => !turn.error)
+      thread.log = []
+      for (let i = 0; i < HUGE_TURNS; i += 1) {
+        const turn = turns[i % turns.length]!
+        const agoMs = (HUGE_TURNS - i) * 6 * 60_000
+        this.#seedTurn(thread, { ...turn, prompt: `${i + 1}. ${turn.prompt}`, agoMs }, i, now)
+      }
     } else {
       const asks = this.#thread('demo-sidebar-audit')
       this.#beginTurn(asks, 'demo-busy-ask', now - 3 * 60_000)
@@ -528,6 +544,11 @@ export class DemoServer {
     const provider = demoProvider(thread.provider)
     const reply = demoReply(prompt, provider?.status.displayName ?? thread.provider)
     const steps: Step[] = []
+    const scene = sceneOf(prompt)
+    if (scene)
+      return scenePartsOf(scene, demoReply('specimen', '').answer).flatMap((part) =>
+        this.#sceneSteps(thread, run, part),
+      )
     if (provider?.status.capabilities?.reasoningItems) {
       steps.push(
         ...this.#streamSteps(thread, run, { type: 'reasoning' }, reply.thinking, {
@@ -547,6 +568,76 @@ export class DemoServer {
     })
     steps.push(...this.#answerSteps(thread, run, reply.answer))
     return steps
+  }
+
+  #sceneSteps(thread: DemoThread, run: Run, part: ScenePart): Step[] {
+    const { stepMs, wordMs, thinkingWordMs } = this.#timing
+    if ('think' in part)
+      return this.#streamSteps(thread, run, { type: 'reasoning' }, part.think, {
+        wordMs: thinkingWordMs,
+      })
+    const id = `item-${randomId()}`
+    if ('say' in part) {
+      const base = { type: 'message', role: 'assistant' } as const
+      if (!part.bursts) return this.#streamSteps(thread, run, base, part.say, { wordMs })
+      return [
+        { delay: stepMs, run: () => this.#startItem(thread, run, id, base) },
+        ...burstsOf(part.say).map(({ text, wait }) => ({
+          delay: wait,
+          run: () => this.#delta(thread, run, id, text),
+        })),
+        { delay: stepMs, run: () => this.#completeItem(thread, run, id) },
+      ]
+    }
+    if ('step' in part)
+      return [
+        { delay: stepMs, run: () => this.#startItem(thread, run, id, part.step) },
+        { delay: part.ms, run: () => this.#completeItem(thread, run, id, part.done) },
+      ]
+    if ('ask' in part)
+      return [
+        {
+          delay: stepMs,
+          run: () => this.#startItem(thread, run, id, { type: 'command', command: part.ask }),
+        },
+        {
+          delay: stepMs,
+          asks: id,
+          run: () =>
+            this.#record(thread, {
+              type: 'approval.requested',
+              request: {
+                id,
+                kind: 'command',
+                command: part.ask,
+                cwd: thread.projectPath,
+                createdAt: this.#now(),
+              },
+            }),
+        },
+        {
+          delay: this.#timing.toolMs,
+          run: () =>
+            this.#completeItem(thread, run, id, {
+              text: part.output,
+              exitCode: 0,
+              durationMs: this.#timing.toolMs,
+            }),
+        },
+      ]
+    return [
+      {
+        delay: stepMs,
+        run: () => {
+          this.#record(thread, {
+            type: 'thread.error',
+            threadId: thread.id,
+            message: part.fail,
+          })
+          this.#finishTurn(thread, run, 'failed')
+        },
+      },
+    ]
   }
 
   #answerSteps(thread: DemoThread, run: Run, text: string): Step[] {
@@ -626,11 +717,12 @@ export class DemoServer {
       run.timer = undefined
       if (this.#runs.get(thread.id) !== run) return
       step.run()
-      this.#advance(thread, run)
+      if (step.asks) run.asks = step.asks
+      else this.#advance(thread, run)
     }, step.delay)
   }
 
-  #finishTurn(thread: DemoThread, run: Run, status: 'completed' | 'interrupted'): void {
+  #finishTurn(thread: DemoThread, run: Run, status: 'completed' | 'interrupted' | 'failed'): void {
     clearTimeout(run.timer)
     run.timer = undefined
     // A stopped turn keeps what streamed so far; a tool cut off mid-call failed.
@@ -642,6 +734,8 @@ export class DemoServer {
     }
     run.open.clear()
     const now = this.#now()
+    if (run.asks) this.#record(thread, { type: 'approval.resolved', id: run.asks })
+    run.asks = undefined
     if (status === 'completed') {
       thread.tokens += 2_600
       const window = demoProvider(thread.provider)?.status.capabilities?.context?.windows[0]
@@ -731,6 +825,13 @@ export class DemoServer {
 
   /** The arranged ask is answered: its chat works on, or its turn ends. */
   #answer(thread: DemoThread, approvalId: string, allow: boolean): void {
+    const run = this.#runs.get(thread.id)
+    if (run?.asks === approvalId) {
+      if (!allow) return this.#finishTurn(thread, run, 'interrupted')
+      run.asks = undefined
+      this.#record(thread, { type: 'approval.resolved', id: approvalId })
+      return this.#advance(thread, run)
+    }
     if (thread.at !== 'approval') return
     this.#record(thread, { type: 'approval.resolved', id: approvalId })
     thread.lastActiveAt = this.#now()
@@ -769,7 +870,8 @@ export class DemoServer {
   }
 
   #sessionStatus(thread: DemoThread) {
-    if (this.#runs.has(thread.id)) return 'working' as const
+    const run = this.#runs.get(thread.id)
+    if (run) return run.asks ? ('approval' as const) : ('working' as const)
     if (thread.at) return thread.at
     if (thread.queue.length > 0) return 'queued' as const
     return thread.unread ? ('ready' as const) : ('idle' as const)
