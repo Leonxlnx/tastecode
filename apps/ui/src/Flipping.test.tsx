@@ -23,11 +23,12 @@ vi.mock('./flip', () => ({
 let root: Root
 let host: HTMLElement
 let reduced = false
+const settled = vi.fn()
 
 const list = (keys: string[], title = '') =>
   act(async () =>
     root.render(
-      <Flipping of={keys.join(' ')} className="rows" title={title}>
+      <Flipping of={keys.join(' ')} className="rows" title={title} onSettle={settled}>
         {keys.map((key) => (
           <p key={key} data-flip={key} />
         ))}
@@ -39,6 +40,7 @@ beforeEach(() => {
   reduced = false
   flip.seen = []
   flip.play.mockClear()
+  settled.mockReset()
   vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
   host = document.createElement('div')
   document.body.append(host)
@@ -57,6 +59,19 @@ it('reads where the rows were before they change, and moves them once they have'
   expect(flip.seen).toEqual([['a', 'b']])
   expect(flip.play).toHaveBeenCalledTimes(1)
   expect(host.querySelector('.rows')!.classList.contains('yl-flipping')).toBe(true)
+})
+
+it('lets the list be scrolled before anything glides, and with reduced motion too', async () => {
+  settled.mockImplementation(() => expect(flip.play).not.toHaveBeenCalled())
+  await list(['a', 'b'])
+  expect(settled).not.toHaveBeenCalled()
+  await list(['b'])
+  expect(settled).toHaveBeenCalledTimes(1)
+  expect(flip.play).toHaveBeenCalledTimes(1)
+  settled.mockReset()
+  reduced = true
+  await list(['b', 'c'])
+  expect(settled).toHaveBeenCalledTimes(1)
 })
 
 it('does nothing while the same rows are listed', async () => {

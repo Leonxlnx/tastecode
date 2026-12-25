@@ -217,11 +217,16 @@ export function Waiting({
     shown.current = next
   }, [on?.key])
 
+  // A change of the list brings its row into view before the rows glide (Flipping's onSettle).
+  const bring = () => {
+    if (!active) return
+    rowsIn(page.current)?.querySelector<HTMLElement>(PICKED)?.scrollIntoView({ block: 'nearest' })
+  }
+  useLayoutEffect(bring, [active])
   useLayoutEffect(() => {
     if (!active) return
     const rows = rowsIn(page.current)
     const row = rows?.querySelector<HTMLElement>(PICKED)
-    row?.scrollIntoView({ block: 'nearest' })
     // The focus goes with the row picked. One that was answered took it along: it is on the page's
     // body then, where no key reaches the list. Words being typed, or another pane, keep it.
     const held = document.activeElement
@@ -303,6 +308,7 @@ export function Waiting({
           <div className="yl-edge" aria-hidden />
           <Flipping
             of={`${list.map((entry) => entry.key).join(' ')} ${on?.key ?? ''}`}
+            onSettle={bring}
             className="yl-prs__rows"
             role="list"
             tabIndex={-1}
