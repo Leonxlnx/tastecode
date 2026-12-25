@@ -1,5 +1,7 @@
 const BLOCKED_RETRY_MS = 30_000
-const MAX_TIMEOUT_MS = 2_147_000_000
+/** The longest it sleeps before it looks at the clock again (without a read): a timer stands
+    still while the computer sleeps, and a snoozed chat is due by the clock on the wall. */
+const MAX_TIMEOUT_MS = 60_000
 
 /**
  * Sleeps until the next persisted lifecycle deadline.
@@ -95,8 +97,7 @@ export class LifecycleScheduler {
       this.#clearTimer()
       return
     }
-    const delay = Math.min(MAX_TIMEOUT_MS, nextAt <= now ? overdueDelay : nextAt - now)
-    const scheduledRefreshAt = now + delay
+    const scheduledRefreshAt = nextAt <= now ? now + overdueDelay : nextAt
     if (
       this.#timer !== undefined &&
       this.#scheduledRefreshAt !== undefined &&
@@ -106,22 +107,35 @@ export class LifecycleScheduler {
     }
     this.#clearTimer()
     this.#scheduledRefreshAt = scheduledRefreshAt
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined
-      this.#scheduledRefreshAt = undefined
-      try {
-        this.refreshNow()
-      } catch {
-        // The refresh or its next-deadline read can fail. Retry without
-        // another persistence read, replacing any timer refreshNow installed.
-        this.#clearTimer()
-        this.#scheduleKnown = false
-        if (this.#disposed) return
+    this.#sleep(scheduledRefreshAt, now)
+  }
+
+  #sleep(until: number, now: number): void {
+    this.#timer = setTimeout(
+      () => {
         const now = this.now()
-        this.#scheduleAt(now + BLOCKED_RETRY_MS, BLOCKED_RETRY_MS, now)
-      }
-    }, delay)
+        if (now < until) this.#sleep(until, now)
+        else this.#due()
+      },
+      Math.min(MAX_TIMEOUT_MS, until - now),
+    )
     this.#timer.unref?.()
+  }
+
+  #due(): void {
+    this.#timer = undefined
+    this.#scheduledRefreshAt = undefined
+    try {
+      this.refreshNow()
+    } catch {
+      // The refresh or its next-deadline read can fail. Retry without
+      // another persistence read, replacing any timer refreshNow installed.
+      this.#clearTimer()
+      this.#scheduleKnown = false
+      if (this.#disposed) return
+      const now = this.now()
+      this.#scheduleAt(now + BLOCKED_RETRY_MS, BLOCKED_RETRY_MS, now)
+    }
   }
 
   #clearTimer(): void {
