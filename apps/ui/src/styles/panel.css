@@ -748,7 +748,10 @@
 }
 
 .yl-panel__card > .yl-pane:not([data-on]) {
-  transition: visibility 0s var(--dur-page-in);
+  opacity: 0;
+  transition:
+    opacity 0s var(--dur-page-in),
+    visibility 0s var(--dur-page-in);
 }
 
 @starting-style {

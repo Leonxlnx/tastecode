@@ -765,6 +765,8 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       // Another document: its own icon comes with it (the title too, or the address stands).
       // A document came in: the page's process is up and answering.
       if (e.type === 'did-navigate') {
+        // Its paper comes with it: a long page paints words long before its DOM is ready.
+        if (mounted !== undefined) setPainted(mounted)
         asking.current = null
         repeat.current = null
         setRefusedLink(null)

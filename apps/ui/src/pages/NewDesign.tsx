@@ -244,11 +244,13 @@ export function NewDesign() {
   if (recent[0] !== pages.on) setRecent(recentFirst(recent, pages.on, pages.tabs))
   // The pages drawn: a visited tab's page stays mounted while another is up, if its kind keeps it,
   // and one that leaves stays until it has faded (linger.ts).
-  const [firstSheet] = useState(() => {
-    const tab = pages.tabs.find((one) => one.id === pages.on)
-    return tab && sheetOf(tab)
-  })
+  const front = liveTabs.get(pages.on)
+  // The page the window started with is there without a fade, and so is a chat just sent from New
+  // chat. Both for that once: a page that is come back to fades as any other.
+  const [firstSheet, setFirstSheet] = useState(() => (front ? sheetOf(front) : null))
+  if (firstSheet !== null && (!front || sheetOf(front) !== firstSheet)) setFirstSheet(null)
   const [sentTo, setSentTo] = useState<string | null>(null)
+  if (sentTo !== null && front?.page !== `chat:${sentTo}`) setSentTo(null)
   const [crashed, setCrashed] = useState<string | null>(null)
   const isGoneChat = (id: string | null) =>
     id !== null &&
@@ -1376,7 +1378,7 @@ export function NewDesign() {
                 <ChatView
                   key={id}
                   id={id}
-                  resting={!gone && rests(recent, tab.id)}
+                  resting={rests(recent, tab.id)}
                   active={on}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}

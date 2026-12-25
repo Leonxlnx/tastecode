@@ -956,6 +956,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-room-gap: 6px;
 }
 
+/* In a room its lower margin has no heading's to fall together with. */
+.yl-room > .yl-acc__inner > .yl-set__hint--after {
+  margin-bottom: 0;
+}
+
+/* A still picture of what left or is moved (flip.ts): nothing in it comes in a second time. */
+.yl-still,
+.yl-still * {
+  animation: none !important;
+}
+
 @starting-style {
   .yl-room[data-open]:not([data-still]) {
     grid-template-rows: 0fr;
@@ -1533,6 +1544,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .nd-main > .yl-page[data-sent]:not([data-on]) .yl-chat {
   visibility: hidden;
+}
+
+/* At once: the shared rule for reduced motion shortens what lasts, not what waits. */
+@media (prefers-reduced-motion: reduce) {
+  .nd-main > .yl-page,
+  .nd-main > .yl-page:not([data-on]) {
+    transition: none;
+  }
 }
 
 /* The right panel belongs to a tab, but it narrows the main card that every page sits in: a

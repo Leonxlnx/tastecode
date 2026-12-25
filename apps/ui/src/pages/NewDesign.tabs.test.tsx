@@ -323,6 +323,19 @@ describe('one page giving way to another', () => {
     expect(left.map((page) => page.matches('[data-sent][inert]'))).toEqual([true])
     await faded()
     expect(host.querySelectorAll('.nd-main > .yl-page')).toHaveLength(1)
+    // For that once: come back to, it fades in as any other page.
+    await press('t')
+    await press('1')
+    expect(pagesOf('chat')[0]!.matches('[data-on]')).toBe(true)
+    expect(host.querySelector('[data-sent]')).toBeNull()
+  })
+
+  it('has only the page the window started with there without a fade, and only then', async () => {
+    await start()
+    expect(host.querySelectorAll('.yl-page[data-on][data-first]')).toHaveLength(1)
+    await press('t')
+    await press('1')
+    expect(host.querySelector('[data-first]')).toBeNull()
   })
 })
 
