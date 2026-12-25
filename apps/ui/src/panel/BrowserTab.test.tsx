@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react'
+import { act, type MouseEvent, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
@@ -14,6 +14,25 @@ vi.mock('../host', () => ({
   listPorts: async () => [],
 }))
 vi.mock('../chat/store', () => ({ useCurrentChat: () => null, useChatTakesImages: () => true }))
+// The menu is a dialog of the app's page, which these tests don't draw.
+vi.mock('../ChoiceMenu', () => ({
+  ChoiceMenu: ({
+    open,
+    choices,
+    onPick,
+  }: {
+    open: boolean
+    choices: { id: string; label: string; detail?: string }[]
+    onPick: (id: string) => void
+  }) =>
+    open
+      ? choices.map((one) => (
+          <button key={one.id} aria-label={one.label} onClick={() => onPick(one.id)}>
+            {one.detail}
+          </button>
+        ))
+      : null,
+}))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./parts', () => ({
   Tool: ({
@@ -23,7 +42,7 @@ vi.mock('./parts', () => ({
     children,
   }: {
     label: string
-    onClick: () => void
+    onClick: (e: MouseEvent) => void
     disabled?: boolean
     children: ReactNode
   }) => (
@@ -86,6 +105,11 @@ const view = () => {
 const field = () => host.querySelector<HTMLInputElement>('input.yl-address__field')!
 const button = (label: string) =>
   host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+/** Something of the bar's menu. */
+const choose = async (label: string) => {
+  await act(async () => button('More')!.click())
+  await act(async () => button(label)!.click())
+}
 const fire = (name: string, extra: Record<string, unknown>) =>
   act(async () => {
     view()!.dispatchEvent(Object.assign(new Event(name), extra))
@@ -207,6 +231,8 @@ describe('a Browser in a top tab', () => {
     stopAsks = onTabAsk(() => {})
     const { tab } = tabOf({ url: 'http://127.0.0.1:4941/a', session: 'user' })
     await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await act(async () => button('More')!.click())
+    expect(button('Open in your browser')).not.toBeNull()
     expect(button('Open in a tab')).toBeNull()
   })
 })
@@ -354,7 +380,7 @@ describe('Open in a tab on the panel’s Browser', () => {
     await act(async () => root.render(<BrowserPane active />))
     await openAddress('http://127.0.0.1:4941/moving')
     await fire('page-title-updated', { title: 'Moving' })
-    await act(async () => button('Open in a tab')!.click())
+    await choose('Open in a tab')
     expect(asked).toEqual([
       {
         page: 'browser',
@@ -371,7 +397,7 @@ describe('Open in a tab on the panel’s Browser', () => {
     // The agent opens a page (its own session), then the user moves it up.
     await act(async () => agent.open!('http://127.0.0.1:4941/agent', 'agent'))
     expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
-    await act(async () => button('Open in a tab')!.click())
+    await choose('Open in a tab')
     expect(asked).toEqual([
       { page: 'browser', state: { url: 'http://127.0.0.1:4941/agent', session: 'agent' } },
     ])
@@ -379,15 +405,16 @@ describe('Open in a tab on the panel’s Browser', () => {
 
   it('is not offered on the start page', async () => {
     await act(async () => root.render(<BrowserPane active />))
-    const span = button('Open in a tab')?.parentElement
-    expect(span?.hasAttribute('data-shown')).toBe(false)
-    expect(span?.hasAttribute('inert')).toBe(true)
+    const span = button('More')!.parentElement!
+    expect(span.hasAttribute('data-shown')).toBe(false)
+    expect(span.hasAttribute('inert')).toBe(true)
   })
 
   it('is not offered for a file of the chat’s folder, whose address only this view can show', async () => {
     await act(async () => root.render(<BrowserPane active />))
     await openAddress('http://127.0.0.1:4941/page')
-    const offered = () => !button('Open in a tab')!.parentElement!.hasAttribute('inert')
+    await act(async () => button('More')!.click())
+    const offered = () => button('Open in a tab') !== null
     expect(offered()).toBe(true)
     await fire('did-navigate', { url: `syntax-page://${'a'.repeat(32)}/report.html` })
     expect(offered()).toBe(false)

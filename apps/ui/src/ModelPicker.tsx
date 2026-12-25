@@ -15,9 +15,9 @@ import { FastRow, fastTierOf, toggleFast } from './features/agentset/fast'
 import { useAgents } from './agents'
 import {
   loadPinned,
-  loadRecent,
   pinModel,
   rememberModel,
+  savedRecent,
   usable,
   type Entry,
   type Provider,
@@ -28,6 +28,7 @@ import { SwapText } from './pages/SwapText'
 import { ProviderLogo } from './ProviderLogo'
 import { light } from './menu'
 import { glideHeight } from './glide'
+import { EDGE_RIGHT } from './menuPlace'
 import { askSettings } from './settingsAsk'
 
 const EXIT_MS = 100
@@ -88,11 +89,14 @@ const listRow = (model: Provider['models'][number], provider: Provider): Row => 
 
 function find(query: string, models: Entry[]): Entry[] {
   const q = query.trim().toLowerCase()
+  const words = q.split(/\s+/)
   const rank = (entry: Entry) => {
     const name = entry.name.toLowerCase()
     if (name.split(/[\s-]+/).some((word) => word.startsWith(q))) return 0
     if (name.includes(q)) return 1
-    if (entry.provider.name.toLowerCase().includes(q)) return 2
+    // The provider's name, also together with the model's: "claude opus".
+    const all = `${entry.provider.name} ${name}`.toLowerCase()
+    if (words.every((word) => all.includes(word))) return 2
     return -1
   }
   return models
@@ -293,7 +297,7 @@ export function ModelPicker({
   useEffect(() => {
     if (open) {
       const inUse = models.find((model) => model.id === value)
-      const remembered = loadRecent()
+      const remembered = savedRecent()
       const pins = loadPinned()
       setShown(true)
       setClosing(false)
@@ -301,7 +305,11 @@ export function ModelPicker({
       setQuery('')
       setRecent(remembered)
       setPinned(pins)
-      setOpened(new Set())
+      // Nothing pinned or used before to pick from at once: the models of the agent in use (or
+      // of the only one there is) are, without opening it first.
+      const quick = models.some((model) => pins.includes(model.id) || remembered.includes(model.id))
+      const own = inUse?.provider ?? (providers.length === 1 ? providers[0] : undefined)
+      setOpened(new Set(quick || !own ? [] : [own.id]))
       setOlderOpened(new Set())
       setDrag(null)
       setActive(
@@ -311,7 +319,9 @@ export function ModelPicker({
             ? `pinned:${inUse.id}`
             : remembered.includes(inUse.id)
               ? `recent:${inUse.id}`
-              : `provider:${inUse.provider.id}`,
+              : quick
+                ? `provider:${inUse.provider.id}`
+                : `model:${inUse.id}`,
       )
       return
     }
@@ -334,7 +344,10 @@ export function ModelPicker({
     const list = view.current
     if (!at || !box || !list) return
     const left = Math.round(
-      Math.min(Math.max(at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE), innerWidth - WIDTH - EDGE),
+      Math.min(
+        Math.max(at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE),
+        innerWidth - WIDTH - EDGE_RIGHT,
+      ),
     )
     const height = box.getBoundingClientRect().height
     // Everything but the list: the search, the tray.

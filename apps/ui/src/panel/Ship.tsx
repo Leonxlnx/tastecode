@@ -11,7 +11,7 @@
  */
 import type { RepoState } from '@yolren/contracts'
 import { useEffect, useRef, type KeyboardEvent } from 'react'
-import { footOf, setFoot, type ShipRun } from '../features/commit/foot'
+import { footOf, setFoot, type Chosen, type ShipRun } from '../features/commit/foot'
 import {
   branchProblem,
   goalOf,
@@ -38,6 +38,7 @@ export function ShipForm({
   run,
   branch,
   state,
+  only,
   blocked,
   onDone,
   onCancel,
@@ -52,6 +53,8 @@ export function ShipForm({
   run: ShipRun
   branch: string | undefined
   state: RepoState | null
+  /** What is chosen for the commit; undefined: every change. */
+  only: Chosen | undefined
   /** The chat's turn runs: nothing starts until it ends. */
   blocked: boolean
   onDone: (result: ShipResult, message: string) => void
@@ -79,16 +82,18 @@ export function ShipForm({
     if (drafting) return
     if (message.trim()) return field.current?.focus()
     change({ drafting: true, draftError: null })
-    void request((id) => ({ type: 'repo.draft', id, ...place }), 'repo.drafted').then((answer) => {
-      const typed = footOf(path).ship?.message ?? ''
-      change({
-        drafting: false,
-        ...(answer.message
-          ? { message: typed.trim() ? typed : answer.message }
-          : { draftError: answer.error ?? SHIP_WORDS.fallback }),
-      })
-      field.current?.focus()
-    })
+    void request((id) => ({ type: 'repo.draft', id, ...place, ...only }), 'repo.drafted').then(
+      (answer) => {
+        const typed = footOf(path).ship?.message ?? ''
+        change({
+          drafting: false,
+          ...(answer.message
+            ? { message: typed.trim() ? typed : answer.message }
+            : { draftError: answer.error ?? SHIP_WORDS.fallback }),
+        })
+        field.current?.focus()
+      },
+    )
   }, [active])
 
   const busy = step !== null
@@ -112,6 +117,7 @@ export function ShipForm({
       {
         ...(base ? { branch: name.trim() } : {}),
         message: text,
+        ...only,
         draft,
         ...(state?.into ? { into: state.into } : {}),
       },

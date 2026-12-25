@@ -113,6 +113,36 @@ export async function reviewDiffFile(
   return readSessionDiff(repoPath, threadId, store)
 }
 
+/**
+ * The changes of `parts`' files as a patch to stage, without the hunks left out of each.
+ * Undefined when one of those hunks isn't there any more, or nothing of a file would be left.
+ */
+export async function patchWithout(
+  repoPath: string,
+  parts: readonly { path: string; hunks: readonly string[] }[],
+): Promise<Buffer | undefined> {
+  const diff = await parseDiff(repoPath, `workspace-${digest(repoPath)}`)
+  let patch = ''
+  for (const part of parts) {
+    const file = diff.files.find((entry) => entry.value.path === part.path)
+    if (!file || file.value.status !== 'modified' || file.value.binary) return undefined
+    const left = new Set(part.hunks)
+    // Git looks for a hunk's lines first where its header says they come to stand: each hunk
+    // left out above it moves that place by the lines it would have added or removed.
+    let shift = 0
+    let taken = ''
+    for (const { value, raw } of file.hunks) {
+      if (left.delete(value.id)) shift += value.newLines - value.oldLines
+      else taken += raw.replace(/^(@@ -\S+ \+)\d+/, (_all, to) => `${to}${value.newStart - shift}`)
+    }
+    if (left.size > 0 || !taken) return undefined
+    const header = file.patch.slice(0, file.patch.indexOf('\n@@ ')).split('\n')
+    // A change of its permissions stays with what was left out.
+    patch += `${header.filter((line) => !/^(?:(?:old|new) mode|index) /.test(line)).join('\n')}\n${taken}`
+  }
+  return encodePatch(patch)
+}
+
 /** Git refused to apply a patch: nothing was written. */
 export class ApplyRefusedError extends Error {
   constructor(cause: Error) {

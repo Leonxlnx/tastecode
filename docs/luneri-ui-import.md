@@ -1463,6 +1463,33 @@ fixed colour of his gets the same treatment.
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
 
+### `apps/ui/src`: the side panel polished (2026-12-25)
+
+- `panel/Changes.tsx`, `styles/panel.css`: a tick before each file and hunk says what the next
+  commit takes (`features/commit/Pick.tsx`, `foot.ts`, ours). A file with one hunk has its
+  Keep and Undo once. A folder that can't be read says why and offers Try again.
+- `panel/Files.tsx`: a file without text always has one way to open it, a folder that can't be
+  read says so, and the breadcrumb gives way before the file's name does.
+- `panel/Browser.tsx`: Critique, Find on the page, Open in a tab and Open in your browser moved
+  into a More menu. A failed page covers the white of the one under it.
+- `panel/Terminal.tsx`, `Terminal.tsx`: a terminal that ended says how to start it again and
+  takes Enter for it. Tab names, the head's words and the terminal's text start on one line.
+- `panel/Tasks.tsx`: a task without output leads to its chat instead of opening an empty box.
+- `panel/Agents.tsx`: a failed helper's reason has its own line.
+- `ModelPicker.tsx`: with nothing pinned or recent it opens on the models of the agent in use.
+- `ChoiceMenu.tsx`, `menuPlace.ts`: a menu keeps 16 px from the window's right edge, clear of
+  the panel's own.
+- `agents.ts`, `PullRequests.tsx`, `RightPanel.tsx`, `panel/CodeEditor.tsx`: numbers, days and
+  months are written in English like the rest; the clock stays the computer's.
+- `places.ts`, `Composer.tsx`: where a chat runs is said without "checkout".
+- `panel/SideChat.tsx`: a deleted side chat can be brought back for ten seconds
+  (`features/sidechat/later.ts`, ours); Stop stays while something is typed.
+- `panel/Info.tsx`, `styles/chat.css`: a changed file opens from its row.
+- `panel/Runs.tsx`: Keep asks under its run, and an empty list offers to start some.
+- `tasks.ts`, `panel/Tasks.tsx`: nothing is said to be running or not before the list came.
+- `Segments.tsx`: counts are written as in the rest.
+- `styles/desktop.css`: a header's shade stays away where nothing scrolls.
+
 ### `apps/ui/src` editor, context and quotes (2026-12-25)
 
 - `chat/ChatView.tsx`: the folder in the header is `FolderChip` (`features/editors`, ours), a small

@@ -91,15 +91,18 @@ import {
   temporaryAttachments,
 } from './uploaded-attachment.js'
 import type { UsageHistoryService } from './usage-history.js'
+import { commitParts } from './commit-parts.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import {
   commitCheckout,
+  commitFiles,
   createCheckoutBranch,
   pushCheckout,
   runGitCommand,
   stoppable,
   stopWrites,
+  undoCommit,
 } from './workspace-git.js'
 import { lastTurnFailure, lastTurnState, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
@@ -2208,6 +2211,30 @@ export function startServer(
         )
       }
 
+      case 'workspace.commitFiles': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        const { message, files, without } = p
+        return stoppable(checkout, (signal) =>
+          orchestrator.whileCheckoutIdle(checkout, () =>
+            without
+              ? commitParts(checkout, { message, files, without }, runGitCommand, signal)
+              : commitFiles(checkout, { message, files }, runGitCommand, signal),
+          ),
+        )
+      }
+
+      case 'workspace.undoCommit': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        try {
+          await orchestrator.whileCheckoutIdle(checkout, () => undoCommit(checkout, p.commit))
+          return {}
+        } finally {
+          checkoutChanged(checkout)
+        }
+      }
+
       case 'workspace.createBranch': {
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
@@ -2257,7 +2284,19 @@ export function startServer(
 
       case 'backgroundModel.generateCommitMessage': {
         const p = parseParams(method, params)
-        const diff = await readWorkspaceDiff(workspaceForRequest(store, p))
+        const all = await readWorkspaceDiff(workspaceForRequest(store, p))
+        const only = p.files && new Set(p.files)
+        const left = new Set(p.without?.flatMap((one) => one.hunks))
+        const diff = {
+          ...all,
+          files: all.files
+            .filter((one) => !only || only.has(one.path))
+            .map((one) =>
+              left.size === 0
+                ? one
+                : { ...one, hunks: one.hunks.filter((hunk) => !left.has(hunk.id)) },
+            ),
+        }
         return { message: await orchestrator.generateBackgroundCommitMessage(diff, p.threadId) }
       }
 

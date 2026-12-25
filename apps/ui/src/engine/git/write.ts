@@ -1,7 +1,7 @@
 /**
  * The `repo.*` messages: commit, push and open a pull request from the right panel's
- * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.createBranch`,
- * `workspace.push`, `workspace.stopWrites`,
+ * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.commitFiles`,
+ * `workspace.undoCommit`, `workspace.createBranch`, `workspace.push`, `workspace.stopWrites`,
  * `backgroundModel.generateCommitMessage`, `pullRequests.forCheckout`,
  * `pullRequests.create`), which owns the git and gh command lines. The desktop host only
  * reads git; it writes nothing.
@@ -28,6 +28,7 @@ export const REPO_WORDS = {
   unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
   draft: 'The message couldn’t be drafted.',
   commit: 'It couldn’t be committed.',
+  undo: 'The commit couldn’t be undone.',
   branch: 'The branch couldn’t be started.',
   push: 'It couldn’t be pushed.',
   pr: 'The pull request couldn’t be opened.',
@@ -223,10 +224,11 @@ export function createRepoService(deps: {
   async function draft(message: Extract<RepoClientMessage, { type: 'repo.draft' }>) {
     try {
       const place = await placeOf(message.path, message.inChat)
-      const { message: text } = await connection.request(
-        'backgroundModel.generateCommitMessage',
-        place,
-      )
+      const { message: text } = await connection.request('backgroundModel.generateCommitMessage', {
+        ...place,
+        ...(message.files ? { files: message.files } : {}),
+        ...(message.without ? { without: message.without } : {}),
+      })
       answer({ type: 'repo.drafted', id: message.id, message: text })
     } catch (error) {
       answer({ type: 'repo.drafted', id: message.id, error: said(error, REPO_WORDS.draft) })
@@ -237,11 +239,18 @@ export function createRepoService(deps: {
     try {
       const place = await placeOf(message.path, message.inChat)
       // Changes lists new files, so committing what it shows takes them too.
-      const done = await connection.request('workspace.commit', {
-        ...place,
-        message: message.message,
-        includeUntracked: true,
-      })
+      const done = message.files
+        ? await connection.request('workspace.commitFiles', {
+            ...place,
+            message: message.message,
+            files: message.files,
+            ...(message.without ? { without: message.without } : {}),
+          })
+        : await connection.request('workspace.commit', {
+            ...place,
+            message: message.message,
+            includeUntracked: true,
+          })
       answer({
         type: 'repo.committed',
         id: message.id,
@@ -255,6 +264,16 @@ export function createRepoService(deps: {
         id: message.id,
         error: noIdentity(text) ? REPO_WORDS.identity : text,
       })
+    }
+  }
+
+  async function undo(message: Extract<RepoClientMessage, { type: 'repo.undo' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      await connection.request('workspace.undoCommit', { ...place, commit: message.commit })
+      answer({ type: 'repo.undone', id: message.id })
+    } catch (error) {
+      answer({ type: 'repo.undone', id: message.id, error: said(error, REPO_WORDS.undo) })
     }
   }
 
@@ -318,6 +337,8 @@ export function createRepoService(deps: {
           return void draft(message)
         case 'repo.commit':
           return void commit(message)
+        case 'repo.undo':
+          return void undo(message)
         case 'repo.branch':
           return void branch(message)
         case 'repo.push':

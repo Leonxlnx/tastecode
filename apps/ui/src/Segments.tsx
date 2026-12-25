@@ -51,7 +51,9 @@ export function Segments<T extends string>({
           onClick={() => onChange(one.id)}
         >
           {one.label}
-          {one.count !== undefined && <span className="yl-seg__count">{one.count}</span>}
+          {one.count !== undefined && (
+            <span className="yl-seg__count">{one.count.toLocaleString('en-US')}</span>
+          )}
         </button>
       ))}
     </div>

@@ -1,18 +1,20 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DubiousOwnership } from './git-ownership.js'
 import {
   commitCheckout,
+  commitFiles,
   createCheckoutBranch,
   gitError,
   pushCheckout,
   runGitCommand,
   stoppable,
   stopWrites,
+  undoCommit,
   type GitCommand,
 } from './workspace-git.js'
 
@@ -82,6 +84,9 @@ async function conflicted(
   await put(1)
   expect(() => git(work, 'merge', '-q', 'other')).toThrow()
 }
+
+const committedFiles = (work: string) =>
+  git(work, '-c', 'core.quotePath=false', 'show', '--name-status', '--format=', 'HEAD').split('\n')
 
 /** A pre-commit hook of the checkout. */
 async function hook(root: string, work: string, script: string): Promise<void> {
@@ -277,6 +282,121 @@ describe('committing a checkout', () => {
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 120_000)
 
+describe('committing chosen files of a checkout', () => {
+  it('takes changed, new, deleted and renamed ones and leaves the rest as it was', async () => {
+    const { work } = await checkout()
+    for (const name of ['gone.txt', 'old name.txt', 'other.txt', 'staged.txt'])
+      await writeFile(path.join(work, name), `${name}\nwith\nlines\n`)
+    git(work, 'add', '--all')
+    git(work, 'commit', '-q', '-m', 'more')
+    await writeFile(path.join(work, 'tracked.txt'), 'two\n')
+    await writeFile(path.join(work, 'other.txt'), 'not yet\n')
+    await writeFile(path.join(work, 'staged.txt'), 'staged\n')
+    git(work, 'add', 'staged.txt')
+    await rm(path.join(work, 'gone.txt'))
+    git(work, 'mv', 'old name.txt', 'Grüße [1].txt')
+    await writeFile(path.join(work, 'new.txt'), 'new\n')
+    await writeFile(path.join(work, 'later.txt'), 'later\n')
+
+    const result = await commitFiles(work, {
+      message: 'feat: some',
+      files: ['tracked.txt', 'gone.txt', 'old name.txt', 'Grüße [1].txt', 'new.txt'],
+    })
+
+    expect(result).toEqual({ commit: git(work, 'rev-parse', 'HEAD'), branch: 'main' })
+    expect(committedFiles(work)).toEqual([
+      'R100\told name.txt\tGrüße [1].txt',
+      'D\tgone.txt',
+      'A\tnew.txt',
+      'M\ttracked.txt',
+    ])
+    expect(git(work, 'status', '--porcelain').split('\n')).toEqual([
+      'M other.txt',
+      'M  staged.txt',
+      '?? later.txt',
+    ])
+  })
+
+  it('names files from the top of the repository, also for a project further down', async () => {
+    const { work } = await checkout()
+    const project = path.join(work, 'apps', 'web')
+    await mkdir(project, { recursive: true })
+    await writeFile(path.join(project, 'one.txt'), 'one\n')
+    await writeFile(path.join(project, 'two.txt'), 'two\n')
+
+    await commitFiles(project, { message: 'one', files: ['apps/web/one.txt'] })
+
+    expect(committedFiles(work)).toEqual(['A\tapps/web/one.txt'])
+    expect(git(work, 'status', '--porcelain')).toBe('?? apps/web/two.txt')
+  })
+
+  it('says why a part of a merge, a file that went back, or no checkout makes no commit', async () => {
+    const { work } = await checkout()
+    const failure = (cwd: string, files: string[]) =>
+      commitFiles(cwd, { message: 'x', files }).catch((error: unknown) => (error as Error).message)
+    expect(await failure(work, ['tracked.txt'])).toBe('There is nothing to commit.')
+    expect(await failure(work, ['never-there.txt'])).toBe(
+      'Some of these files changed in the meantime. Look at them, then commit again.',
+    )
+    await conflicted(work, { 'tracked.txt': ['one\n', 'main\n', 'other\n'] })
+    await writeFile(path.join(work, 'tracked.txt'), 'both\n')
+    expect(await failure(work, ['tracked.txt'])).toBe(
+      'A merge is committed whole. Choose every file, then commit again.',
+    )
+    expect(await failure(await folder(), ['x'])).toBe('This folder is not a git checkout.')
+  })
+}, 120_000)
+
+describe('taking back a commit', () => {
+  it('leaves its changes as they were, ready to commit again', async () => {
+    const { work } = await checkout()
+    const before = git(work, 'rev-parse', 'HEAD')
+    await writeFile(path.join(work, 'tracked.txt'), 'two\n')
+    await writeFile(path.join(work, 'new.txt'), 'new\n')
+    const { commit } = await commitCheckout(work, { message: 'oops', includeUntracked: true })
+    // Changed again since: that stays too.
+    await writeFile(path.join(work, 'tracked.txt'), 'three\n')
+
+    await undoCommit(work, commit)
+
+    expect(git(work, 'rev-parse', 'HEAD')).toBe(before)
+    expect(git(work, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(await readFile(path.join(work, 'tracked.txt'), 'utf8')).toBe('three\n')
+    const again = await commitCheckout(work, { message: 'right', includeUntracked: true })
+    expect(again.commit).toBe(git(work, 'rev-parse', 'HEAD'))
+    expect(committedFiles(work)).toEqual(['A\tnew.txt', 'M\ttracked.txt'])
+  })
+
+  it('takes back the first commit of all', async () => {
+    const work = await folder()
+    git(work, 'init', '-q', '-b', 'main')
+    git(work, 'config', 'user.email', 'test@example.com')
+    git(work, 'config', 'user.name', 'Test')
+    git(work, 'config', 'commit.gpgsign', 'false')
+    await writeFile(path.join(work, 'one.txt'), 'one\n')
+    const { commit } = await commitCheckout(work, { message: 'first', includeUntracked: true })
+    await undoCommit(work, commit)
+    expect(git(work, 'status', '--porcelain')).toBe('A  one.txt')
+  })
+
+  it('refuses one that is pushed, no longer the last, or a merge', async () => {
+    const { work } = await checkout()
+    const failure = (commit: string) =>
+      undoCommit(work, commit).catch((error: unknown) => (error as Error).message)
+    const first = git(work, 'rev-parse', 'HEAD')
+    expect(await failure(first)).toBe('This commit is pushed already, so it stays.')
+    git(work, 'switch', '-q', '-c', 'side')
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'side')
+    git(work, 'switch', '-q', 'main')
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'second')
+    expect(await failure(first)).toBe('There is a newer commit, so this one stays.')
+    git(work, 'merge', '-q', '--no-edit', 'side')
+    const merge = git(work, 'rev-parse', 'HEAD')
+    expect(await failure(merge)).toBe('A merge can’t be undone here.')
+    expect(git(work, 'rev-parse', 'HEAD')).toBe(merge)
+  })
+}, 120_000)
+
 describe('pushing a checkout', () => {
   it('refuses a folder that is not a checkout, and names an ownership refusal', async () => {
     await expect(pushCheckout(await folder())).rejects.toThrow('This folder is not a git checkout.')
@@ -380,9 +500,52 @@ describe('pushing a checkout', () => {
     git(work, 'commit', '-q', '--allow-empty', '-m', 'mine')
 
     await expect(pushCheckout(work)).rejects.toThrow(
-      'origin has commits this branch does not have. Pull them first, then push again.',
+      /^origin has commits this branch does not have\. Pull them first, then push again\.\ngit pull --no-rebase --no-edit origin main$/,
     )
     expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(theirs)
+
+    // The command it names does it. A name a shell would read is never put into one.
+    git(work, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main')
+    await expect(pushCheckout(work)).resolves.toEqual({ branch: 'main', remote: 'origin' })
+    git(work, 'switch', '-q', '-c', 'a;b')
+    await pushCheckout(work)
+    git(work, 'commit', '-q', '--allow-empty', '--amend', '-m', 'other')
+    await expect(pushCheckout(work)).rejects.toThrow(/then push again\.$/)
+  })
+
+  it('says what to do without a connection, on a protected branch and without access', async () => {
+    const { work } = await checkout()
+    const refused = (stderr: string) =>
+      pushCheckout(work, async (cwd, args, options) =>
+        args[0] === 'push' ? { code: 128, stdout: '', stderr } : runGitCommand(cwd, args, options),
+      ).catch((error: Error) => error.message)
+    const offline = 'Could not reach origin. Check your connection, then push again.'
+    expect(
+      await refused(
+        "fatal: unable to access 'https://github.com/acme/editor.git/': Could not resolve host: github.com\n",
+      ),
+    ).toBe(offline)
+    expect(
+      await refused(
+        'ssh: connect to host github.com port 22: Connection timed out\nfatal: Could not read from remote repository.\n',
+      ),
+    ).toBe(offline)
+    expect(
+      await refused(
+        'remote: error: GH006: Protected branch update failed for refs/heads/main.\n ! [remote rejected] main -> main (protected branch hook declined)\n',
+      ),
+    ).toBe('main is protected on origin. Start a new branch, then open a pull request.')
+    expect(
+      await refused(
+        'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n',
+      ),
+    ).toBe(
+      'origin did not accept your sign-in, or you may not push there.\ngit@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.',
+    )
+    // A hook's own words are not taken for the remote's.
+    const hook =
+      "connect ECONNREFUSED: Connection refused\nerror: failed to push some refs to 'origin'"
+    expect(await refused(`${hook}\n`)).toBe(hook)
   })
 
   it('refuses a detached HEAD, an unborn branch and a checkout without a remote', async () => {

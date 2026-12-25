@@ -53,7 +53,7 @@ vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { CommitBox, pullRequestFrom } = await import('./Commit')
 const { onPullRequestAsk } = await import('../features/commit/ask')
-const { forgetFeet } = await import('../features/commit/foot')
+const { choose, footOf, forgetFeet } = await import('../features/commit/foot')
 
 const HASH = 'a'.repeat(40)
 const change = (file: string, added = 1) => ({
@@ -62,7 +62,9 @@ const change = (file: string, added = 1) => ({
   added,
   removed: 0,
 })
-const changes = (files = [change('a.ts'), change('b.ts'), change('c.ts')]): Changes => ({
+const changes = (
+  files: Changes['files'] = [change('a.ts'), change('b.ts'), change('c.ts')],
+): Changes => ({
   repo: true,
   root: 'E:/work/app',
   branch: 'feature',
@@ -72,6 +74,7 @@ const changes = (files = [change('a.ts'), change('b.ts'), change('c.ts')]): Chan
 let root: Root
 let place: HTMLDivElement
 let changed = 0
+const ran: string[] = []
 const draw = (data: Changes) =>
   act(async () =>
     root.render(
@@ -81,6 +84,7 @@ const draw = (data: Changes) =>
         active
         upToDate
         onChanged={() => void changed++}
+        onRun={(line) => void ran.push(line)}
       />,
     ),
   )
@@ -120,6 +124,7 @@ beforeEach(() => {
   chats.said = []
   chats.reads = 0
   changed = 0
+  ran.length = 0
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)
@@ -145,9 +150,109 @@ describe('the commit box at the foot of Changes', () => {
       path: 'E:/work/app',
       message: 'Fix the thing',
     })
-    expect($('.f-commit-done')?.textContent).toBe('Committed aaaaaaa to feature')
+    expect($('.f-commit-done')?.textContent).toBe('Committed aaaaaaa to featureUndo')
     expect(field.value).toBe('')
     expect(changed).toBe(1)
+  })
+
+  it('takes a commit back: its message and what was left out are there again', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH, branch: 'feature' })
+    engine.answers['repo.undo'] = () => ({})
+    await draw(changes())
+    await settle()
+    await act(async () => choose('E:/work/app', ['b.ts'], false))
+    const field = $<HTMLTextAreaElement>('.f-commit-box textarea')!
+    await type(field, 'Oops')
+    await click(button('Commit 2 of 3'))
+    await settle()
+    await draw(changes([change('b.ts')]))
+    await click(button('Undo'))
+    await settle()
+    expect(engine.sent.find((one) => one.type === 'repo.undo')).toMatchObject({
+      path: 'E:/work/app',
+      commit: HASH,
+    })
+    expect(changed).toBe(2)
+    await draw(changes())
+    expect(field.value).toBe('Oops')
+    expect(button('Commit 2 of 3')?.disabled).toBe(false)
+    expect($('.f-commit-done')?.textContent).toBe('Commit undone. Its changes are here again.')
+  })
+
+  it('keeps what was typed after the commit, and says why one stays', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH })
+    engine.answers['repo.undo'] = () => ({ error: 'This commit is pushed already, so it stays.' })
+    await draw(changes())
+    await settle()
+    const field = $<HTMLTextAreaElement>('.f-commit-box textarea')!
+    await type(field, 'One')
+    await click(button('Commit 3 files'))
+    await settle()
+    await type(field, 'Two')
+    await click(button('Undo'))
+    await settle()
+    expect($('[role=alert]')?.textContent).toBe('This commit is pushed already, so it stays.')
+    expect(field.value).toBe('Two')
+    expect(button('Undo')).toBeUndefined()
+  })
+
+  it('gives back the message a draft took the place of', async () => {
+    engine.answers['repo.draft'] = () => ({ message: 'fix: drafted' })
+    await draw(changes())
+    await settle()
+    const field = $<HTMLTextAreaElement>('.f-commit-box textarea')!
+    await type(field, 'My own words')
+    await click(button('Draft'))
+    await settle()
+    expect(field.value).toBe('fix: drafted')
+    await click(button('Undo'))
+    expect(field.value).toBe('My own words')
+    expect($('.f-commit-done')).toBeNull()
+    // Edited since: Undo would take the edit with it.
+    await click(button('Draft'))
+    await settle()
+    await type(field, 'fix: drafted, and mine')
+    expect(button('Undo')).toBeUndefined()
+  })
+
+  it('commits, drafts and ships only the files that are chosen', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH, branch: 'feature' })
+    engine.answers['repo.draft'] = () => ({ message: 'fix: two' })
+    const moved = { ...change('new.ts'), status: 'renamed' as const, from: 'old.ts' }
+    const files: Changes['files'] = [change('a.ts'), change('b.ts'), moved]
+    await draw(changes(files))
+    await settle()
+    await act(async () => choose('E:/work/app', ['b.ts'], false))
+    await click(button('Draft'))
+    await settle()
+    await click(button('Commit 2 of 3'))
+    await settle()
+    const asked = (type: string) => engine.sent.find((one) => one.type === type)
+    expect(asked('repo.draft')).toMatchObject({ files: ['a.ts', 'old.ts', 'new.ts'] })
+    expect(asked('repo.commit')).toMatchObject({
+      message: 'fix: two',
+      files: ['a.ts', 'old.ts', 'new.ts'],
+    })
+    // The file left out stays so; once it has no changes any more, its next ones count again.
+    await draw(changes([change('b.ts')]))
+    expect(button('Commit 0 of 1')?.disabled).toBe(true)
+    await draw(changes([change('c.ts')]))
+    expect(button('Commit 1 file')).toBeDefined()
+    expect(footOf('E:/work/app').out).toEqual([])
+  })
+
+  it('names no files when every one is chosen, and keeps what is left out over a restart', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH })
+    await draw(changes())
+    await settle()
+    await act(async () => choose('E:/work/app', ['a.ts', 'c.ts'], false))
+    forgetFeet()
+    expect(footOf('E:/work/app').out).toEqual(['a.ts', 'c.ts'])
+    await act(async () => choose('E:/work/app', ['a.ts', 'c.ts'], true))
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'All')
+    await click(button('Commit 3 files'))
+    await settle()
+    expect(engine.sent.find((one) => one.type === 'repo.commit')).not.toHaveProperty('files')
   })
 
   it('says why nothing was committed, under the box', async () => {
@@ -176,14 +281,73 @@ describe('the commit box at the foot of Changes', () => {
     await click(button('Commit 3 files'))
     await settle()
     const alert = $('[role=alert]')!
-    expect([...alert.children].map((one) => [one.tagName, one.textContent])).toEqual([
-      [
-        'SPAN',
-        'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
-      ],
-      ['CODE', 'git config --global user.name "Your Name"'],
-      ['CODE', 'git config --global user.email "you@example.com"'],
+    expect([...alert.children].map((one) => one.textContent)).toEqual([
+      'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+      'git config --global user.name "Your Name"',
+      'git config --global user.email "you@example.com"',
     ])
+    expect([...alert.querySelectorAll('code')].map((one) => one.textContent)).toEqual([
+      'git config --global user.name "Your Name"',
+      'git config --global user.email "you@example.com"',
+    ])
+    // There is something to fill in: neither can run as it stands.
+    expect(button('Run')).toBeUndefined()
+  })
+
+  it('runs the command an error names, unless a shell would read more into it', async () => {
+    const pull = 'git pull --no-rebase --no-edit origin feature'
+    engine.answers['repo.read'] = state({
+      branch: 'feature',
+      push: { ahead: 1, upstream: 'origin/feature' },
+    })
+    engine.answers['repo.push'] = () => ({ error: `Pull first.\n${pull}` })
+    await draw(changes([]))
+    await settle()
+    await click(button(/^Push/))
+    await settle()
+    await click(button('Run'))
+    expect(ran).toEqual([pull])
+    engine.answers['repo.push'] = () => ({ error: 'A hook said:\ngit status; rm -r x' })
+    await click(button(/^Push/))
+    await settle()
+    expect($('[role=alert] code')?.textContent).toBe('git status; rm -r x')
+    expect(button('Run')).toBeUndefined()
+  })
+
+  it('says a folder is on no branch, and starts one with the changes', async () => {
+    chats.current = 'th-1'
+    chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: 'idle', title: 'Fix the login bug' }
+    engine.answers['repo.read'] = state({})
+    engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
+    await draw({ ...changes(), branch: null })
+    await settle()
+    expect($('.f-commit-head')?.textContent).toBe('Not on a branchNew branch')
+    await click(button('New branch'))
+    const name = $<HTMLInputElement>('.f-commit-naming input')!
+    expect(name.value).toBe('fix-the-login-bug')
+    await press(name, 'Escape')
+    expect(button('New branch')).toBeDefined()
+    await click(button('New branch'))
+    await type($<HTMLInputElement>('.f-commit-naming input')!, 'login fix')
+    await click(button('Start'))
+    await settle()
+    expect(engine.sent.find((one) => one.type === 'repo.branch')).toMatchObject({
+      path: 'E:/work/app',
+      branch: 'login-fix',
+    })
+    expect($('.f-commit-done')?.textContent).toBe('Started login-fix. Your changes came along.')
+    expect(changed).toBe(1)
+  })
+
+  it('names the branch once while a form is open', async () => {
+    engine.answers['repo.read'] = state({ branch: 'feature', defaultBranch: 'main' })
+    await draw(changes())
+    await settle()
+    expect($('.f-commit-name')?.textContent).toBe('feature')
+    await click(button('Ship'))
+    await settle()
+    expect($('.f-commit-head')).toBeNull()
+    expect($('.f-commit-route')?.textContent).toContain('feature')
   })
 
   it('drafts a message, and drops it when the changes move on unless it was edited', async () => {
@@ -599,7 +763,7 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     const name = form.querySelector<HTMLInputElement>('.f-ship-branch')!
     expect(name.value).toBe('fix-the-login-bug')
     expect(form.querySelector('.f-ship-hint')?.textContent).toBe(
-      'main is the default branch: Ship starts a new one first.',
+      'Goes on a new branch, so main stays as it is.',
     )
     // Never the default branch itself.
     await type(name, 'main')

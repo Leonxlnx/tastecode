@@ -12,6 +12,8 @@ type OnDisk = Pick<FileView, 'kind' | 'text' | 'encoding' | 'mtime' | 'why' | 't
 const disk = new Map<string, OnDisk>()
 type Written = [path: string, text: string, mtime?: number, encoding?: FileView['encoding']]
 const written: Written[] = []
+/** Folders that can't be read. */
+const shut = new Set<string>()
 const answers: { write?: ((...asked: Written) => Promise<Done>) | undefined } = {}
 let clock = 1000
 
@@ -37,6 +39,7 @@ vi.mock('../host', () => ({
   // The code editors on this computer: none.
   request: async () => ({ editors: [] }),
   listFolder: async (dir: string) => ({
+    ...(shut.has(dir) ? { error: 'EACCES' } : {}),
     entries: [...disk.keys()]
       .filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/'))
       .map((path) => ({ name: path.slice(dir.length + 1), dir: false, ignored: false })),
@@ -52,6 +55,7 @@ vi.mock('../host', () => ({
     put(path, '')
     return { ok: true }
   },
+  trashEntry: async (path: string) => disk.delete(path),
   writeFile: async (...asked: Written) => {
     written.push(asked)
     return answers.write ? answers.write(...asked) : writeNow(...asked)
@@ -203,6 +207,47 @@ describe('a file that isn’t UTF-8', () => {
   })
 })
 
+describe('a file without text', () => {
+  const shell = globalThis as { harness?: unknown }
+  afterEach(() => void delete shell.harness)
+
+  it('opens where it can be looked at: a PDF in the Browser, or else in its own app', async () => {
+    disk.set(`${A}/plan.pdf`, { kind: 'binary' })
+    shell.harness = { pageForProjectFile: async () => undefined }
+    await draw()
+    await press(row(`${A}/plan.pdf`))
+    const offered = () => place.querySelector('.yl-empty .yl-button')?.textContent
+    expect(offered()).toBe('Open in Browser')
+    delete shell.harness
+    await restart()
+    await press(row(`${A}/plan.pdf`))
+    expect(offered()).toBe('Open with default app')
+  })
+})
+
+it('says that the folder can’t be read, and tries again', async () => {
+  put(`${A}/old.ini`, 'x')
+  shut.add(A)
+  await draw()
+  expect(place.querySelector('.yl-empty__title')?.textContent).toBe('Can’t read this folder')
+  shut.delete(A)
+  await press(button('Try again'))
+  expect(row(`${A}/old.ini`)).not.toBeNull()
+})
+
+it('says where a deleted file is', async () => {
+  put(`${A}/old.ini`, 'x')
+  await draw()
+  await act(async () =>
+    row(`${A}/old.ini`)!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }),
+    ),
+  )
+  await settle()
+  expect(row(`${A}/old.ini`)).toBeNull()
+  expect(place.querySelector('.yl-files__notice')?.textContent).toMatch(/^“old\.ini” is in the /)
+})
+
 describe('a file another program holds', () => {
   it('says so, and opens once it is let go', async () => {
     disk.set(`${A}/held.md`, { kind: 'missing', why: 'locked' })
@@ -338,6 +383,20 @@ describe('text typed in a file and not saved', () => {
     await restart()
     await editorUp()
     expect(words()).toBe('one\ntwo')
+  })
+
+  it('says why it could not be written', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    answers.write = async () => ({ ok: false, error: 'ENOSPC: no space left on device, write' })
+    await press(button('Save'))
+    expect(place.querySelector('.yl-view__failed')?.textContent).toBe(
+      'Couldn’t save: the disk is full',
+    )
+    answers.write = async () => ({ ok: false, error: 'something else' })
+    await press(button('Save'))
+    expect(place.querySelector('.yl-view__failed')?.textContent).toBe('Couldn’t save')
   })
 
   it('asks when the file changed on disk meanwhile, and overwrites nothing by itself', async () => {
@@ -533,7 +592,7 @@ describe('an open file that is written elsewhere', () => {
 
   it.each<[string, Partial<OnDisk>, string]>([
     ['past the limit', { truncated: true }, 'Too long to edit here'],
-    ['into no text', { kind: 'binary' }, 'A binary file'],
+    ['into no text', { kind: 'binary' }, 'This file can’t be shown here'],
   ])('is no longer edited once it grew %s', async (_how, more, says) => {
     await draw()
     await openFile(file)

@@ -426,8 +426,8 @@ function FileRows({ detail, url }: { detail: PullRequestDetail; url: string }) {
             )}
             <span className="yl-prd__itemquiet">{slash > 0 ? file.path.slice(0, slash) : ''}</span>
             <span className="yl-prd__size">
-              <span>+{file.added}</span>
-              <span>−{file.removed}</span>
+              <span>+{file.added.toLocaleString('en-US')}</span>
+              <span>−{file.removed.toLocaleString('en-US')}</span>
             </span>
             <span className="yl-prd__blocks" aria-hidden>
               {[0, 1, 2, 3, 4].map((at) => (
@@ -764,8 +764,8 @@ function Detail({
           </div>
           <div className="yl-prd__facts">
             <span className="yl-prd__size">
-              <span>+{pr.added}</span>
-              <span>−{pr.removed}</span>
+              <span>+{pr.added.toLocaleString('en-US')}</span>
+              <span>−{pr.removed.toLocaleString('en-US')}</span>
             </span>
             {detail ? (
               <>
@@ -819,7 +819,7 @@ function Detail({
             >
               {busy ? <RunningIcon kind="chase" /> : <BranchIcon size={14} />}
               Check out
-              <Tip label={`gh pr checkout in ${placeName(pr.folder)}`} />
+              <Tip label={`Switch ${placeName(pr.folder)} to this branch`} />
             </button>
           )}
           <span className="yl-prd__where">
@@ -1183,7 +1183,7 @@ export function PullRequests({
       : state === 'signed-out'
         ? {
             title: 'Sign in to GitHub',
-            detail: `${PRODUCT_NAME} reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.`,
+            detail: `See, review and merge your pull requests here. Your sign-in stays with GitHub’s own tool; ${PRODUCT_NAME} never sees it.`,
           }
         : state === 'failed'
           ? {

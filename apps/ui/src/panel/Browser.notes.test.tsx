@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react'
+import { act, type MouseEvent, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatPart } from '@yolren/contracts'
@@ -21,6 +21,25 @@ const box = vi.hoisted(() => ({ handed: [] as { chat: string | null; parts: Chat
 vi.mock('../features/answers/drafts', () => ({
   handToBox: (to: string | null, parts: ChatPart[]) => box.handed.push({ chat: to, parts }),
 }))
+// The menu is a dialog of the app's page, which these tests don't draw.
+vi.mock('../ChoiceMenu', () => ({
+  ChoiceMenu: ({
+    open,
+    choices,
+    onPick,
+  }: {
+    open: boolean
+    choices: { id: string; label: string; detail?: string }[]
+    onPick: (id: string) => void
+  }) =>
+    open
+      ? choices.map((one) => (
+          <button key={one.id} aria-label={one.label} onClick={() => onPick(one.id)}>
+            {one.detail}
+          </button>
+        ))
+      : null,
+}))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 // Critique's picture (no canvas in this test's window): a stand-in, or a failure when asked.
 const shot = vi.hoisted(() => ({ fail: false, asked: [] as unknown[] }))
@@ -40,7 +59,7 @@ vi.mock('./parts', () => ({
     children,
   }: {
     label: string
-    onClick: () => void
+    onClick: (e: MouseEvent) => void
     pressed?: boolean
     children: ReactNode
   }) => (
@@ -120,6 +139,11 @@ afterEach(async () => {
 
 const view = () => fakeView(host.querySelector('webview')!) as HTMLElement
 const button = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+/** Something of the bar's menu. */
+const choose = async (label: string) => {
+  await act(async () => button('More')!.click())
+  await act(async () => button(label)!.click())
+}
 const bar = () => host.querySelector('[data-notes] .f-browser-agent__words')?.textContent ?? ''
 const layer = () => host.querySelector<HTMLElement>('.f-browser-notes')
 
@@ -406,7 +430,7 @@ describe('notes on the page', () => {
 describe('Critique', () => {
   it('puts the page’s picture and a request naming the taste skill into the box, sending nothing', async () => {
     await openPage()
-    await act(async () => button('Critique')!.click())
+    await choose('Critique')
     expect(box.handed).toHaveLength(1)
     expect(box.handed[0]).toEqual({
       chat: 'chat-1',
@@ -423,9 +447,9 @@ describe('Critique', () => {
   it('says so for a chat whose agent takes no pictures, and takes none', async () => {
     chat.images = false
     await openPage()
-    const critique = button('Critique needs an agent that takes pictures')!
-    expect(critique).not.toBeNull()
-    await act(async () => critique.click())
+    await act(async () => button('More')!.click())
+    expect(button('Critique')!.textContent).toBe('Needs an agent that takes pictures')
+    await act(async () => button('Critique')!.click())
     expect(shot.asked).toEqual([])
     expect(box.handed).toEqual([])
     expect(bar()).toBe('Critique needs an agent that takes pictures')
@@ -436,7 +460,7 @@ describe('Critique', () => {
     await openPage()
     vi.useFakeTimers()
     try {
-      await act(async () => button('Critique')!.click())
+      await choose('Critique')
       expect(box.handed).toEqual([])
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000)
@@ -444,7 +468,7 @@ describe('Critique', () => {
       expect(box.handed).toHaveLength(1)
       expect(bar()).toBe('Critique added to the chat box')
       // Not left busy: a second press is taken.
-      await act(async () => button('Critique')!.click())
+      await choose('Critique')
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000)
       })
@@ -457,7 +481,7 @@ describe('Critique', () => {
   it('says it when the picture can’t be taken, and puts nothing in the box', async () => {
     shot.fail = true
     await openPage()
-    await act(async () => button('Critique')!.click())
+    await choose('Critique')
     expect(box.handed).toEqual([])
     expect(bar()).toBe('Couldn’t take a picture of this page')
   })

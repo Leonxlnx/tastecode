@@ -62,13 +62,13 @@ describe('failureOf', () => {
 
 // S03-04: a failed helper's row said only "Failed · <ago>", with no reason.
 describe('a failed helper in the Helpers overview', () => {
-  it('says the first line of its error after how it ended, the whole on hover', async () => {
+  it('says the first line of its error under its task, the whole on hover', async () => {
     listed.helpers = [failed('The disk is on fire.\nat write (disk.ts:3)')]
     await act(async () => root.render(<HelpersPane active />))
     const row = host.querySelector<HTMLElement>('.f-subagents-row')!
-    expect(row.querySelector('.f-subagents-when')!.textContent).toBe(
-      'Failed · 5m ago · The disk is on fire.',
-    )
+    expect(row.querySelector('.f-subagents-when')!.textContent).toBe('Failed · 5m ago')
+    expect(row.querySelector('.f-subagents-task')!.textContent).toBe('Read the tests')
+    expect(row.querySelector('.f-subagents-why')!.textContent).toBe('The disk is on fire.')
     expect(row.title).toBe('The disk is on fire.\nat write (disk.ts:3)')
   })
 
@@ -77,6 +77,7 @@ describe('a failed helper in the Helpers overview', () => {
     await act(async () => root.render(<HelpersPane active />))
     const row = host.querySelector<HTMLElement>('.f-subagents-row')!
     expect(row.querySelector('.f-subagents-when')!.textContent).toBe('Failed · 5m ago')
+    expect(row.querySelector('.f-subagents-why')).toBeNull()
     expect(row.hasAttribute('title')).toBe(false)
   })
 })
@@ -87,7 +88,9 @@ describe('a helper that waits its turn', () => {
       { item: 'call-2', name: 'Fixer', state: 'running', queued: true, at: Date.now() - 60_000 },
     ]
     await act(async () => root.render(<HelpersPane active />))
-    expect(host.textContent).toContain('1 running')
+    expect(host.querySelector('.f-subagents-group')!.textContent).toBe('Running1')
+    // Counted once.
+    expect(host.textContent!.match(/running/gi)).toHaveLength(1)
     expect(host.querySelector('.f-subagents-when')?.textContent).toBe('Waiting its turn')
   })
 })

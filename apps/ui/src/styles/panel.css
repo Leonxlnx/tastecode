@@ -1079,13 +1079,14 @@
   scale: 0.7;
 }
 
-:is(.yl-tree__row:hover, .yl-task__main:hover)
+/* A row that opens nothing keeps its mark. */
+:is(.yl-tree__row:hover, .yl-task__main[aria-expanded]:enabled:hover)
   :is(.yl-tree__folder, .yl-task__mark > :first-child) {
   opacity: 0;
   scale: 0.7;
 }
 
-:is(.yl-tree__row:hover, .yl-task__main:hover) .yl-row__chevron {
+:is(.yl-tree__row:hover, .yl-task__main[aria-expanded]:enabled:hover) .yl-row__chevron {
   opacity: 1;
   scale: 1;
 }
@@ -1127,7 +1128,7 @@
 .yl-empty__detail {
   max-width: 270px;
   margin: 3px 0 0;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 400 13px / 18px var(--font-ui);
   text-wrap: pretty;
 }
@@ -1283,6 +1284,14 @@
   color: var(--nd-text-3);
   white-space: nowrap;
   mask-image: linear-gradient(to left, transparent, #000 14px);
+  container-type: inline-size;
+}
+
+/* Two or three letters of a folder tell nothing: it's left out then. */
+@container (max-width: 40px) {
+  .yl-chg__dir > span {
+    display: none;
+  }
 }
 
 .yl-chg__end {
@@ -1294,37 +1303,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.yl-chg__binary {
-  color: var(--nd-text-3);
-  font-family: var(--font-ui);
-  font-weight: 400;
-}
-
 .yl-chg__letter {
   width: 12px;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 600 10.5px / 1 var(--font-mono);
   text-align: center;
-}
-
-.yl-bar {
-  display: flex;
-  gap: 1.5px;
-}
-
-.yl-bar i {
-  width: 5px;
-  height: 5px;
-  border-radius: 1.4px;
-  background: var(--th-fill, light-dark(#e2e3e7, rgb(255 255 255 / 10%)));
-}
-
-.yl-bar i[data-kind='add'] {
-  background: var(--yl-add);
-}
-
-.yl-bar i[data-kind='del'] {
-  background: var(--yl-del);
 }
 
 .yl-diff {
@@ -1421,6 +1404,12 @@
 .yl-diff__line[data-kind='hunk'] .yl-diff__text,
 .yl-diff__line[data-kind='note'] .yl-diff__text {
   color: var(--nd-text-3);
+}
+
+.yl-diff__line[data-kind='hunk'] .yl-diff__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .yl-diff__quiet {
@@ -1629,14 +1618,17 @@
   padding: 0 14px 0 8px;
 }
 
-/* Folders keep their names whole; where the header is narrow the outer folders slide out on
-   the left (end-aligned, clipped) and the file's own name stays, shortened last. */
+/* Folders and the file's own name are never cut in the middle: what doesn't fit wraps onto lines
+   above the last one, which is the only one seen, so the outer folders go first and the name
+   stays, shortened only where it alone is too long. */
 .yl-view__crumbs {
   display: flex;
   flex: 0 1 auto;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-content: flex-end;
   align-items: center;
   min-width: 0;
+  height: 22px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -1652,7 +1644,7 @@
   flex: none;
   max-width: 120px;
   height: 22px;
-  padding: 0 4px;
+  padding: 0 3px;
   border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -1674,7 +1666,7 @@
 
 .yl-view__sep {
   flex: none;
-  padding: 0 5px 0 1px;
+  padding: 0 1px;
   color: var(--nd-text-3);
   opacity: 0.6;
   font: 400 13px / 16px var(--font-ui);
@@ -1686,11 +1678,12 @@
 }
 
 .yl-view__name {
-  flex: 0 1 auto;
-  min-width: 48px;
+  flex: none;
+  max-width: 100%;
+  padding: 0 3px;
   overflow: hidden;
   color: var(--nd-text);
-  font: 500 13px / 16px var(--font-ui);
+  font: 500 13px / 22px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1710,6 +1703,17 @@
   color: var(--nd-text-3);
   font: 400 12px / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
+}
+
+/* A narrow header is the name's: a text's length also stands in its line numbers. */
+.yl-view__head {
+  container: yl-view-head / inline-size;
+}
+
+@container yl-view-head (max-width: 460px) {
+  .yl-view__size[data-text] {
+    display: none;
+  }
 }
 
 .yl-view__body {
@@ -1777,7 +1781,8 @@
   display: flex;
   flex: none;
   gap: 2px;
-  padding: 0 10px 6px 12px;
+  /* A tab's name, the head's words and the terminal's text start on one line. */
+  padding: 0 10px 6px 8px;
   overflow-x: auto;
 }
 
@@ -1848,7 +1853,7 @@
 
 .yl-term {
   position: absolute;
-  inset: 0 6px 8px 16px;
+  inset: 0 6px 8px 18px;
 }
 
 .yl-term:not([data-current]) {
@@ -1884,10 +1889,18 @@
   color: var(--nd-text-3);
   position: relative;
   overflow: hidden;
+  container: yl-address / inline-size;
 }
 
 .yl-address svg {
   flex: none;
+}
+
+/* A narrow panel's room is the address's. */
+@container yl-address (max-width: 150px) {
+  .yl-address > svg {
+    display: none;
+  }
 }
 
 .yl-address__field {
@@ -2047,6 +2060,11 @@
   background: var(--nd-main-bg);
   transition: background-color 160ms ease;
   animation: yl-fade 240ms ease backwards;
+}
+
+/* A page's own white would show through at the rounded corners. */
+.yl-browser:has(> .yl-browser__over) > .yl-browser__view {
+  opacity: 0;
 }
 
 .yl-browser__view[data-painted] {
@@ -2279,6 +2297,25 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
+.yl-side__gone {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 4px 20px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.yl-side__gone > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .yl-side__group {
   margin: 0;
   padding: 12px 8px 5px;
@@ -2339,6 +2376,7 @@
 
 .yl-hist__text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
@@ -2883,6 +2921,23 @@
   color: var(--yl-error);
 }
 
+/* What Keep will do, under the run it was pressed on, with its yes and no. */
+.yl-prun__ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 10px 35px;
+}
+
+.yl-prun__question {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
 .yl-prun__name {
   overflow: hidden;
   color: var(--nd-text);
@@ -2903,12 +2958,32 @@
   margin-right: 6px;
 }
 
-.yl-prun .yl-task__main:disabled {
+/* What a run did follows its state, as one sentence would. */
+.yl-prun .yl-task__meta {
+  gap: 0;
+}
+
+.yl-prun .yl-task__when {
+  margin-left: 0;
+}
+
+/* The state stays whole; a long reason or branch gives way. */
+.yl-prun .yl-task__from[data-long='false'] {
+  flex: none;
+}
+
+.yl-prun .yl-task__when::before {
+  content: '·';
+  margin: 0 5px;
+}
+
+.yl-task__main:disabled {
   cursor: default;
 }
 
 /* Where a run's work is after Keep (its branch), or why its checkout stayed. */
 .yl-prun__where {
+  flex: 0 1 auto;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -4296,6 +4371,10 @@
 }
 
 .yl-view__failed {
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: 1.4;
+  text-overflow: ellipsis;
   color: var(--yl-del);
 }
 
@@ -4842,7 +4921,7 @@ section + section > .yl-filter__group {
 }
 
 .yl-filter__dir {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--nd-text-3);

@@ -193,6 +193,18 @@ const UNREAD = {
   failed: 'The disk gave an error.',
 } as const
 
+/** Why a file wasn't written, from the system's code at the start of what it said. */
+const UNSAVED: [RegExp, string][] = [
+  [/^ENOSPC|^EDQUOT/, 'the disk is full'],
+  [/^EBUSY/, 'another program has it open'],
+  [/^E(?:ACCES|PERM|ROFS)/, 'you can’t change this file'],
+  [/^ENOENT/, 'its folder is gone'],
+]
+const unsavedWords = (error: string | undefined) => {
+  const why = UNSAVED.find(([code]) => code.test(error ?? ''))?.[1]
+  return why ? `Couldn’t save: ${why}` : 'Couldn’t save'
+}
+
 /** How often an open file is looked at while it is in view. */
 const CHECK_MS = 2000
 
@@ -694,6 +706,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
       setOpenDirs((all) => all.filter((one) => !inside(one, path)))
       setSelected(null)
     })
+    say(`“${baseOf(path)}” is in the ${TRASH}.`)
   }
 
   const isDirPath = (path: string) =>
@@ -894,6 +907,18 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const level = (dir: string, depth: number) => {
     const listing = tree[dir]
     if (!listing) return null
+    if (listing.error && dir === root)
+      return (
+        <Empty
+          title="Can’t read this folder"
+          detail="It may have moved, or you may not have access to it."
+          action={{
+            label: 'Try again',
+            icon: <RefreshIcon />,
+            onClick: () => setSpins((n) => n + 1),
+          }}
+        />
+      )
     if (listing.error) return <p className="yl-tree__note">Can’t read this folder.</p>
     const field = newField(dir, depth)
     if (!listing.entries.length) {
@@ -1038,7 +1063,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   return (
     <>
       <PaneHead title="Files" detail={root ? <FittedPath path={folder.display} /> : undefined}>
-        {root && (
+        {/* With the tree up its filter finds files by name; the keys work in both. */}
+        <ToolFold shown={!!root && viewing}>
           <Tool
             label="Go to file"
             keys={`${MOD}P`}
@@ -1048,7 +1074,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           >
             <SearchIcon />
           </Tool>
-        )}
+        </ToolFold>
         <ToolFold shown={!!root && !viewing}>
           <Tool label="New file" onClick={() => void startNew(false)}>
             <FilePlusIcon />
@@ -1183,7 +1209,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         anchor={menuAnchor}
         point={menu?.point ?? null}
         label={menu ? baseOf(menu.path) : 'File'}
-        width={WINDOWS ? 264 : 232}
+        width={WINDOWS ? 300 : 260}
         choices={menu ? menuChoices(menu.path, menu.dir) : []}
         value=""
         actions={trashAction}
@@ -1356,6 +1382,7 @@ function Viewer({
   const [state, setState] = useState<
     'saving' | 'leaving' | 'changed' | 'letters' | 'failed' | null
   >(null)
+  const [why, setWhy] = useState('')
   const mtime = useRef<number | undefined>(undefined)
   /** What the file is written in, where that isn't UTF-8: a save keeps to it. */
   const [encoding, setEncoding] = useState<FileView['encoding']>()
@@ -1476,7 +1503,11 @@ function Viewer({
       setState(null)
       return true
     }
-    setState(done.error === 'changed' || done.error === 'letters' ? done.error : 'failed')
+    if (done.error === 'changed' || done.error === 'letters') setState(done.error)
+    else {
+      setWhy(unsavedWords(done.error))
+      setState('failed')
+    }
     return false
   }
 
@@ -1517,6 +1548,25 @@ function Viewer({
 
   /** This file another way (features/links/open.ts); the desktop decides what may open. */
   const openElsewhere = (target: OpenTarget) => void openFile({ root, path: relative }, target)
+
+  /** Where a file without text can be looked at: here in the Browser (a PDF), in its own app, or
+      at least in its folder. */
+  const elsewhere = () => {
+    const file = { path: relative }
+    if (opensInBrowser(file))
+      return {
+        label: 'Open in Browser',
+        icon: <BrowserIcon />,
+        onClick: () => openElsewhere('browser'),
+      }
+    if (opensWithApp(file))
+      return {
+        label: 'Open with default app',
+        icon: <ExternalIcon />,
+        onClick: () => openElsewhere('system'),
+      }
+    return { label: REVEAL, icon: <FolderOpenIcon />, onClick: () => openElsewhere('reveal') }
+  }
 
   const head = useRef<HTMLDivElement>(null)
   const leave = (next: () => void = onBack) => {
@@ -1589,7 +1639,9 @@ function Viewer({
                   </span>
                 </span>
               ))}
-          <span className="yl-view__name">{relative.slice(at + 1)}</span>
+          <span className="yl-view__name" title={relative}>
+            {relative.slice(at + 1)}
+          </span>
         </span>
         <span
           className="yl-view__dot"
@@ -1640,13 +1692,21 @@ function Viewer({
         ) : (
           <>
             {state === 'failed' ? (
-              <span className="yl-view__size yl-view__failed">Couldn’t save</span>
+              <span className="yl-view__size yl-view__failed" role="alert" title={why}>
+                {why}
+              </span>
             ) : (
               view &&
               view.kind !== 'missing' && (
-                <span className="yl-view__size" data-hidden={dirty || undefined}>
+                <span
+                  className="yl-view__size"
+                  data-text={text || undefined}
+                  data-hidden={dirty || undefined}
+                >
                   {size && `${size.w} × ${size.h} · `}
-                  {text ? `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ` : ''}
+                  {text
+                    ? `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'} · `
+                    : ''}
                   {bytes(view.size)}
                 </span>
               )
@@ -1736,18 +1796,12 @@ function Viewer({
           </div>
         ) : (
           <Empty
-            title={view.kind === 'binary' ? 'A binary file' : 'Can’t read this file'}
-            detail={
-              view.kind === 'binary' ? 'There are no lines to show.' : UNREAD[view.why ?? 'gone']
+            title={
+              view.kind === 'binary' ? 'This file can’t be shown here' : 'Can’t read this file'
             }
+            detail={view.kind === 'binary' ? undefined : UNREAD[view.why ?? 'gone']}
             {...(view.kind === 'binary'
-              ? {
-                  action: {
-                    label: REVEAL,
-                    icon: <FolderOpenIcon />,
-                    onClick: () => openElsewhere('reveal'),
-                  },
-                }
+              ? { action: elsewhere() }
               : view.why
                 ? { action: { label: 'Try again', icon: <RefreshIcon />, onClick: onRetry } }
                 : {})}

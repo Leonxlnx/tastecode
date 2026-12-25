@@ -53,6 +53,8 @@ type Watch = {
   ui: string
   thread: string | undefined
   runs: Map<string, Run>
+  /** The server's list was read, or couldn't be: an empty list then says there are none. */
+  read: boolean
   timer: ReturnType<typeof setTimeout> | undefined
   /** The list as last told, to tell only a change. */
   last: string
@@ -181,6 +183,7 @@ export function createHelpersService(deps: {
     )
     watch.list = helpers
     followSaved(watch)
+    if (helpers.length === 0 && !watch.read) return
     const said = JSON.stringify(helpers)
     if (said === watch.last) return
     watch.last = said
@@ -202,11 +205,30 @@ export function createHelpersService(deps: {
         if (had?.done) continue
         watch.runs.set(one.itemId, { at: one.createdAt, subagent: one.subagent, done: false })
       }
-      later(watch)
     } catch {
       // A server without the list: the rows still show.
     }
+    watch.read = true
+    later(watch)
   }
+
+  /** Reads a watched chat's list once the server's id for it is known. */
+  function findThread(watch: Watch) {
+    if (watch.thread) return
+    watch.thread = threadOf(watch.ui)
+    if (watch.thread) {
+      watchOf.set(watch.thread, watch)
+      void readListed(watch)
+    } else if (projects.known && !watch.read) {
+      // A chat the server doesn't have yet has no list there.
+      watch.read = true
+      later(watch)
+    }
+  }
+  // The tool can be up before the projects are, as when the app starts with it open.
+  projects.subscribe(() => {
+    for (const watch of watches.values()) findThread(watch)
+  })
 
   function watch(ui: string, on: boolean) {
     const had = watches.get(ui)
@@ -223,16 +245,16 @@ export function createHelpersService(deps: {
     }
     const fresh: Watch = {
       ui,
-      thread: threadOf(ui),
+      thread: undefined,
       runs: new Map(),
+      read: false,
       timer: undefined,
       last: '',
       list: [],
     }
     watches.set(ui, fresh)
-    if (fresh.thread) watchOf.set(fresh.thread, fresh)
+    findThread(fresh)
     tell(fresh)
-    void readListed(fresh)
   }
 
   connection.on('thread.event', ({ threadId, event }) => {
@@ -272,13 +294,7 @@ export function createHelpersService(deps: {
     const watched = watches.get(message.chat)
     if (!changed || !watched) return
     // A chat made here gets its server id a moment after it's shown.
-    if (!watched.thread) {
-      watched.thread = threadOf(watched.ui)
-      if (watched.thread) {
-        watchOf.set(watched.thread, watched)
-        void readListed(watched)
-      }
-    }
+    findThread(watched)
     later(watched)
   }
 

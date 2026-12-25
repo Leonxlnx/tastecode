@@ -366,8 +366,8 @@ function NewsNote({ id, news }: { id: PaneId; news: News }) {
   if (id === 'changes' && news && (news.added || news.removed)) {
     return (
       <span className="yl-news">
-        <span className="yl-plus">+{news.added.toLocaleString()}</span>
-        <span className="yl-minus">−{news.removed.toLocaleString()}</span>
+        <span className="yl-plus">+{news.added.toLocaleString('en-US')}</span>
+        <span className="yl-minus">−{news.removed.toLocaleString('en-US')}</span>
       </span>
     )
   }

@@ -2308,7 +2308,18 @@ html[data-render='soft'] .yl-thread__scroll {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 26px;
+  width: calc(100% + 16px);
+  min-height: 28px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: inherit;
+  text-align: left;
+}
+
+.yl-info__file:disabled {
+  cursor: default;
 }
 
 .yl-info__file .yl-files__name {

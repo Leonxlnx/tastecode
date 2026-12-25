@@ -52,6 +52,21 @@
   flex: 1;
 }
 
+/* A folder on no branch: the name of the one to start, in the branch's place. */
+/* Typed into at once: its surface shows that, without a second ring around it. */
+.f-commit-naming input:focus-visible {
+  outline: 0;
+  background: rgb(var(--yl-fg) / 9%);
+}
+
+.f-commit-naming {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 /* A button of the foot: the size of a confirm button, quiet (its grey comes in under the
    pointer, yl-hov) or ink for the thing to do. */
 .f-commit-btn {
@@ -93,6 +108,13 @@
 .f-commit-btn:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* Off, the filled one is a quiet surface with words that can still be read. */
+.f-commit-btn[data-ink]:disabled:not([aria-busy='true']) {
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text-3);
+  opacity: 1;
 }
 
 /* Busy is disabled too, but it's the thing happening: it stays at full strength. */
@@ -247,10 +269,16 @@
 }
 
 .f-commit-note .f-commit-cmd {
-  width: fit-content;
-  max-width: 100%;
-  margin-top: 4px;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.f-commit-todo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin-top: 2px;
 }
 
 .f-commit-head + .f-commit-note {
@@ -319,6 +347,94 @@
 .f-commit-sep {
   flex: none;
   color: var(--nd-text-3);
+}
+
+/* ---------- What the commit takes (features/commit/Pick.tsx) ----------
+   A box before each file of the list, and one over them by the list's choice, in one column.
+   The box is the import list's; around it the whole height of a row takes the press. */
+.f-pick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-pick__box {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgb(var(--yl-fg) / 28%);
+  border-radius: calc(4px * var(--th-round, 1));
+  corner-shape: squircle;
+  color: var(--nd-text);
+}
+
+.f-pick:hover .f-pick__box {
+  border-color: rgb(var(--yl-fg) / 55%);
+}
+
+.f-pick__box:not([data-mark='none']) {
+  border-color: transparent;
+  background: rgb(var(--yl-fg) / 13%);
+}
+
+.f-pick:hover .f-pick__box:not([data-mark='none']) {
+  border-color: transparent;
+  background: rgb(var(--yl-fg) / 22%);
+}
+
+.f-pick:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -3px;
+}
+
+.f-pick__dash {
+  width: 7px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.yl-chg:has(> .f-pick) {
+  position: relative;
+}
+
+.yl-chg > .f-pick {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+}
+
+.yl-chg > .f-pick + .yl-chg__row {
+  padding-left: 30px;
+}
+
+/* The boxes stand under the first words of the head, in the files' rows and the scope's. */
+:is(.yl-chg, .yl-chgs__scope) > .f-pick {
+  padding-left: 6px;
+}
+
+/* Words in place of lines start under the file's name. */
+.yl-chg:has(> .f-pick) .yl-diff__quiet {
+  margin-left: 55px;
+}
+
+/* A hunk's box stands in its header line, where the other lines have their number. */
+.yl-diff__line > .f-pick {
+  width: 42px;
+  height: 18px;
+}
+
+/* The scope's row starts where the files do. */
+.yl-chgs__scope:has(> .f-pick) {
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
 }
 
 /* ---------- Ship (panel/Ship.tsx) ----------

@@ -32,6 +32,7 @@ import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
+import { AGENTS_LOADING } from '../chat/composerNote'
 import { Nothing } from '../chat/Nothing'
 import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
@@ -39,7 +40,6 @@ import { rowsOf } from '../chat/rows'
 import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
 import {
-  deleteChat,
   isBlank,
   openChat,
   sendMessage,
@@ -59,7 +59,9 @@ import {
   withoutLast,
   wordsIn,
 } from '../features/answers/drafts'
+import { NO_AGENT } from '../engine/agents/words'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
+import { deleteLater, undoDelete, useGoing } from '../features/sidechat/later'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import { Fold } from '../Fold'
 import { useLinger } from '../linger'
@@ -81,7 +83,7 @@ import {
   WaitingIcon,
 } from '../icons'
 import { ModelPicker } from '../ModelPicker'
-import { defaultModel, modelById } from '../models'
+import { defaultModel, modelById, usable } from '../models'
 import { useAgents } from '../agents'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
@@ -153,7 +155,9 @@ export function SideChatPane({
   windowed?: boolean
 }) {
   const windowed = windowedIn ?? false
-  const threads = useSideChats()
+  const all = useSideChats()
+  const going = useGoing()
+  const threads = all.filter((one) => one.id !== going?.id)
   const [handed] = useState(() => (windowed ? readHandoff(localStorage.getItem(OUT)) : null))
   const [current, setCurrent] = useState<string | null>(handed?.thread ?? null)
   const [opened, setOpened] = useState<{ id: string; count: number } | null>(null)
@@ -185,7 +189,7 @@ export function SideChatPane({
   const working = busy(chat)
   const { rows } = rowsOf(data.items)
   // The agents' models arrive from the agents service: read again when they change.
-  useAgents()
+  const roster = useAgents()
   // With none picked, the default of now: one kept from when the pane opened can belong to an
   // agent since signed out, and a side chat opened later (popped out) would show another.
   const model = picked || defaultModel()
@@ -317,7 +321,18 @@ export function SideChatPane({
   const send = (what: string) => {
     const said = what.trim()
     const agent = runs(model)
-    if (!said || working || !agent) return
+    if (!said || working) return
+    if (!agent) {
+      setText(said)
+      setWhy(
+        !roster.complete
+          ? AGENTS_LOADING
+          : usable(roster.agents, true).length === 0
+            ? NO_AGENT
+            : `${entry.name || 'This model'} can’t run now. Pick another model to send.`,
+      )
+      return
+    }
     // Its model's lowest level of effort, asking first where the agent can (else its most
     // careful mode).
     const setup: ChatSetup = {
@@ -350,10 +365,15 @@ export function SideChatPane({
     setQuery('')
   }
 
-  const remove = (id: string) => {
+  const remove = (one: ChatSummary) => {
     if (list.current) flipFrom.current = snapshot(list.current)
-    deleteChat(id)
-    if (id === current) setCurrent(null)
+    if (busy(one)) stopChat(one.id)
+    deleteLater(one)
+    if (one.id === current) setCurrent(null)
+  }
+  const bringBack = () => {
+    if (list.current) flipFrom.current = snapshot(list.current)
+    undoDelete()
   }
 
   const now = Date.now()
@@ -581,7 +601,7 @@ export function SideChatPane({
                 <ChevronIcon size={12} />
               </button>
               <span className="yl-side__gap" />
-              {working && !text.trim() ? (
+              {working ? (
                 <button
                   type="button"
                   className="yl-side__send"
@@ -595,8 +615,8 @@ export function SideChatPane({
                 <button
                   className="yl-side__send"
                   aria-label="Send"
-                  disabled={!text.trim() || working}
-                  data-ready={text.trim() && !working ? true : undefined}
+                  disabled={!text.trim()}
+                  data-ready={text.trim() ? true : undefined}
                 >
                   <SendIcon />
                 </button>
@@ -610,6 +630,7 @@ export function SideChatPane({
             value={entry.id}
             onSelect={(id) => {
               setPicked(id)
+              setWhy('')
               try {
                 localStorage.setItem(MODEL_KEY, id)
               } catch {}
@@ -688,7 +709,7 @@ export function SideChatPane({
                       <button
                         className="yl-hist__delete"
                         aria-label={`Delete “${one.title}”`}
-                        onClick={() => remove(one.id)}
+                        onClick={() => remove(one)}
                       >
                         <TrashIcon />
                       </button>
@@ -698,6 +719,14 @@ export function SideChatPane({
               ))
             )}
           </div>
+          {going && (
+            <div className="yl-side__gone" role="status">
+              <span>Deleted “{going.title}”</span>
+              <button className="yl-textbtn" onClick={bringBack}>
+                Undo
+              </button>
+            </div>
+          )}
         </section>
       </div>
     </>
