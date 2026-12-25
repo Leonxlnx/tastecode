@@ -60,6 +60,7 @@ import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
+import { useSlowFiles } from './features/composer/slowFiles'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { usePromptCommands } from './features/prompts/prompts'
@@ -574,11 +575,12 @@ export function Composer({
     () => (typedAt !== undefined && files ? filesFor(files, root, typedAt) : []),
     [files, root, typedAt],
   )
+  const filesSlow = useSlowFiles(root, mention !== null && files === null)
   const mentionAt = Math.min(mention?.active ?? 0, Math.max(0, found.length - 1))
   const mentionOpen =
     mention !== null &&
     mentionShut !== mention.typed &&
-    (found.length > 0 || (filesCut && mention.typed !== ''))
+    (found.length > 0 || filesSlow || (filesCut && mention.typed !== ''))
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -2160,6 +2162,7 @@ export function Composer({
         open={mentionOpen}
         anchor={form}
         found={found}
+        reading={filesSlow}
         cut={filesCut}
         active={mentionAt}
         onActive={(at) => mention && setMention({ ...mention, active: at })}

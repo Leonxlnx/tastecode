@@ -272,6 +272,7 @@ describe('Settings › Schedules', () => {
     expect(el.querySelector('form')).not.toBeNull()
     fake.schedules = state([])
     await draw()
+    // It folds away as it does when it is closed, out of reach meanwhile.
     expect(el.querySelector('form')!.closest('[inert]')).not.toBeNull()
     expect(closeInnermost()).toBe(false)
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))

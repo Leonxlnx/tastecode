@@ -1266,9 +1266,11 @@ export function UserMessage({
           <PromptFold long={long}>
             {item.parts.map((part, i) =>
               'text' in part ? (
-                <span key={i}>
-                  {promptLines(bullets ? part.text.replace(BULLET, '$1• ') : part.text)}
-                </span>
+                <PromptWords
+                  key={i}
+                  text={bullets ? part.text.replace(BULLET, '$1• ') : part.text}
+                  under={i > 0 && !('text' in item.parts[i - 1]!)}
+                />
               ) : 'image' in part ? (
                 <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
               ) : (
@@ -1333,6 +1335,13 @@ function lineKind(line: string, next: string | undefined): string {
     its Show more stay whole under it); a short one as it was. */
 function PromptFold({ long, children }: { long: boolean; children: ReactNode }) {
   return long ? <div className="yl-msg__fold">{children}</div> : children
+}
+
+/** Words of a prompt. `under` a picture or a file they start a row of their own (chat.css), where
+    the space that kept them apart in the box would only push them in. */
+export function PromptWords({ text, under }: { text: string; under: boolean }) {
+  const words = under ? text.trimStart() : text
+  return words || !under ? <span>{promptLines(words)}</span> : null
 }
 
 /** A prompt this long folds to its first lines, with Show more under it (after Sable: more
