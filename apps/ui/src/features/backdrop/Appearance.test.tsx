@@ -115,40 +115,40 @@ describe('Settings › Appearance', () => {
       ...page.querySelectorAll<HTMLElement>('[aria-label="Background"] .yl-bg__look'),
     ]
     expect(tiles().map((t) => t.textContent)).toEqual([
-      'Clouds',
       'Dunes',
       'Horizon',
+      'Clouds',
       'Syntax',
       'Gradient',
       'Pattern',
       'Picture',
       'Off',
     ])
-    expect(checked('Background')).toBe('Clouds')
+    expect(checked('Background')).toBe('Dunes')
     const shown = () => tiles().map((t) => t.querySelector('img')?.getAttribute('src'))
     await act(async () => setThemeChoice('dark'))
     expect(shown().slice(0, 6)).toEqual(
-      ['clouds', 'dunes', 'horizon', 'syntax', 'gradient', 'pattern'].map((name) =>
+      ['dunes', 'horizon', 'clouds', 'syntax', 'gradient', 'pattern'].map((name) =>
         expect.stringContaining(`${name}-dark-small`),
       ),
     )
     await act(async () => setThemeChoice('light'))
-    expect(shown()[1]).toContain('dunes-light-small')
-    await choose('Dunes')
-    expect(config.backdrop()).toMatchObject({ source: 'scene', scene: 'dunes' })
+    expect(shown()[1]).toContain('horizon-light-small')
+    await choose('Horizon')
+    expect(config.backdrop()).toMatchObject({ source: 'scene', scene: 'horizon' })
     const arrow = (key: string) =>
       act(async () => {
         document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
       })
     tiles()[1]!.focus()
     await arrow('ArrowRight')
-    expect(config.backdrop().scene).toBe('horizon')
-    expect(document.activeElement?.textContent).toBe('Horizon')
+    expect(config.backdrop().scene).toBe('clouds')
+    expect(document.activeElement?.textContent).toBe('Clouds')
     await arrow('ArrowDown')
     expect(config.backdrop().source).toBe('picture')
     await arrow('ArrowUp')
     // A picture of the app's has its two switches and nothing to tune.
-    expect(checked('Background')).toBe('Horizon')
+    expect(checked('Background')).toBe('Clouds')
     expect(named('radiogroup', 'Effect')).toBeNull()
     expect(named('radiogroup', 'Position')).toBeNull()
     await press(named('switch', 'Motion')!)
@@ -162,9 +162,9 @@ describe('Settings › Appearance', () => {
       [...page.querySelectorAll<HTMLElement>('.yl-bg__preview .yl-backdrop-layer')].map(
         (el) => el.dataset['scene'] ?? el.dataset['kind'],
       )
-    expect(names()).toEqual(['clouds'])
+    expect(names()).toEqual(['dunes'])
     await choose('Syntax')
-    expect(names()).toEqual(['clouds', 'syntax'])
+    expect(names()).toEqual(['dunes', 'syntax'])
     expect(page.querySelector('.yl-bg__preview canvas')).toBeNull()
   })
 
@@ -173,7 +173,7 @@ describe('Settings › Appearance', () => {
     localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'bands' }))
     const config = await open()
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(checked('Background')).toBe('Clouds')
+    expect(checked('Background')).toBe('Dunes')
     expect(named('radiogroup', 'New chat page')).toBeNull()
     await press(named('switch', 'Behind chats'))
     expect(config.backdrop().behindChats).toBe(true)
@@ -325,7 +325,7 @@ describe('Settings › Appearance', () => {
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(checked('Background')).toBe('Clouds')
+    expect(checked('Background')).toBe('Dunes')
     await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })

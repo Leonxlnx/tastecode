@@ -49,25 +49,34 @@ export interface Scene {
   answers?: boolean
 }
 
+/** How far down the dunes are seen, by the shape of the window. */
+const DUNES_UP = [
+  [1.2, 0.3],
+  [1.37, 0.2],
+  [1.63, 0.09],
+  [1.9, 0.09],
+  [2.3, 0.14],
+] as const
+
+/** The value at `x` on a line through `points`; before the first and after the last it stays level. */
+function along(points: readonly (readonly [number, number])[], x: number): number {
+  let [fromX, fromY] = points[0]!
+  for (const [toX, toY] of points) {
+    if (x < toX) return x <= fromX ? fromY : fromY + ((toY - fromY) * (x - fromX)) / (toX - fromX)
+    ;[fromX, fromY] = [toX, toY]
+  }
+  return fromY
+}
+
 export const SCENES: Record<SceneId, Scene> = {
-  clouds: {
-    id: 'clouds',
-    name: 'Clouds',
-    still: { dark: cloudsDark, light: cloudsLight },
-    small: { dark: cloudsDarkSmall, light: cloudsLightSmall },
-    ground: { dark: '#141d49', light: '#c3cfea' },
-    // Narrow windows look a little to the left, so that the great cloud does not stand in the middle.
-    focus: (shape) => [0.42 + 0.19 * Math.min(1, Math.max(0, (shape - 1.1) / 0.3)), 0.5],
-    live: (look) => import('./scenes/clouds').then(({ clouds }) => clouds(look)),
-  },
   dunes: {
     id: 'dunes',
     name: 'Dunes',
     still: { dark: dunesDark, light: dunesLight },
     small: { dark: dunesDarkSmall, light: dunesLightSmall },
-    ground: { dark: '#0a0f26', light: '#e9e9f2' },
-    // Narrow windows look a little to the right, where the light falls.
-    focus: (shape) => [0.5 + 0.16 * Math.min(1, Math.max(0, (1.3 - shape) / 0.3)), 1],
+    ground: { dark: '#070c1e', light: '#b0bedf' },
+    // The taller the window, the more of the sand below; a flat one keeps the sky.
+    focus: (shape) => [0.5, along(DUNES_UP, shape)],
     live: (look) => import('./scenes/dunes').then(({ dunes }) => dunes(look)),
   },
   horizon: {
@@ -79,6 +88,16 @@ export const SCENES: Record<SceneId, Scene> = {
     // Narrow windows look a little toward the sun.
     focus: (shape) => [shape >= 1.2 ? 0.6 : 0.7, 1],
     live: (look) => import('./scenes/horizon').then(({ horizon }) => horizon(look)),
+  },
+  clouds: {
+    id: 'clouds',
+    name: 'Clouds',
+    still: { dark: cloudsDark, light: cloudsLight },
+    small: { dark: cloudsDarkSmall, light: cloudsLightSmall },
+    ground: { dark: '#141d49', light: '#c3cfea' },
+    // Narrow windows look a little to the left, so that the great cloud does not stand in the middle.
+    focus: (shape) => [0.42 + 0.19 * Math.min(1, Math.max(0, (shape - 1.1) / 0.3)), 0.5],
+    live: (look) => import('./scenes/clouds').then(({ clouds }) => clouds(look)),
   },
   syntax: {
     id: 'syntax',

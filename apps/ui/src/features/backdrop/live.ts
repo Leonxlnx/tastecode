@@ -33,8 +33,11 @@ export interface Painter {
   draw(frame: LiveFrame): void
   /** Frames a second while it only lives; 30 unless told. */
   fps?: number
-  /** A picture made of cells: one drawn pixel covers this many CSS px, in whole device pixels. */
-  cell?: number
+  /**
+   * A picture made of cells: one drawn pixel covers this many CSS px (on a page of this size), in
+   * whole device pixels.
+   */
+  cell?: number | ((box: LiveFrame['box']) => number)
   /** The most pixels it draws; on a bigger page they are scaled up (the picture is soft). */
   most?: number
 }
@@ -305,7 +308,7 @@ export class LiveCanvas {
     let width: number
     let height: number
     if (cell) {
-      const side = Math.max(1, Math.round(cell * dpr))
+      const side = Math.max(1, Math.round((typeof cell === 'function' ? cell(box) : cell) * dpr))
       px = dpr / side
       // One more than fits: the page seldom ends where a cell does, and the first one begins on a
       // whole device pixel.

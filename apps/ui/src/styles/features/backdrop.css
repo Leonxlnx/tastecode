@@ -195,11 +195,11 @@
 }
 
 .nd-body:has(> .yl-backdrop-layer[data-scene='dunes']:not([data-leaving])) {
-  --home-tint: #ffb49e;
+  --home-tint: #f8c4a0;
 }
 
 .nd-body:has(> .yl-backdrop-layer[data-scene='horizon']:not([data-leaving])) {
-  --home-tint: #ecc3ad;
+  --home-tint: #f0c3b0;
 }
 
 .nd-body:has(> .yl-backdrop-layer[data-scene='syntax']:not([data-leaving])),
@@ -214,12 +214,12 @@
 
 :root:not([data-theme='dark'])
   .nd-body:has(> .yl-backdrop-layer[data-scene='dunes']:not([data-leaving])) {
-  --home-tint: #a04c52;
+  --home-tint: #8a3d33;
 }
 
 :root:not([data-theme='dark'])
   .nd-body:has(> .yl-backdrop-layer[data-scene='horizon']:not([data-leaving])) {
-  --home-tint: #96543c;
+  --home-tint: #3d5486;
 }
 
 :root:not([data-theme='dark'])

@@ -158,6 +158,10 @@ describe('a living background', () => {
     expect(1.25 / px).toBe(3)
     expect(width).toBe(Math.ceil((1000 * 1.25) / 3) + 1)
     expect(cells.canvas.style.width).toBe(`${(width * 3) / 1.25}px`)
+    // As many cells across a page of any size: 1000 CSS px are 1250 device px, so 250 cells of 5.
+    const even = made({ alive: false }, { cell: (box) => box.width / 250 })
+    run(50)
+    expect(even.drawn[0]!.width).toBe(251)
     const soft = made({ alive: false }, { most: 100_000 })
     run(50)
     expect(soft.drawn[0]!.width * soft.drawn[0]!.height).toBeLessThan(100_500)

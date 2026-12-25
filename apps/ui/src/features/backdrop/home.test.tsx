@@ -58,9 +58,9 @@ describe('the New chat backdrop', () => {
   it('is the default picture for someone who never set it: still, at once, no canvas and no field', async () => {
     await show()
     const layer = page.querySelector<HTMLElement>('.yl-backdrop-layer')
-    expect(layer?.dataset).toMatchObject({ kind: 'scene', scene: 'clouds', shown: 'true' })
+    expect(layer?.dataset).toMatchObject({ kind: 'scene', scene: 'dunes', shown: 'true' })
     expect(layer?.getAttribute('aria-hidden')).toBe('true')
-    expect(layer?.querySelector('img')?.getAttribute('src')).toContain('clouds')
+    expect(layer?.querySelector('img')?.getAttribute('src')).toContain('dunes')
     expect(page.querySelector('canvas')).toBeNull()
     expect(page.querySelector('[data-field]')).toBeNull()
   })
@@ -68,30 +68,30 @@ describe('the New chat backdrop', () => {
   it('shows only the chosen picture, in the look of the page', async () => {
     const { setThemeChoice } = await import('../../theme')
     await show()
-    await change({ scene: 'dunes' })
+    await change({ scene: 'clouds' })
     await act(async () => setThemeChoice('dark'))
-    await until(() => expect(layers()).toEqual(['dunes']))
+    await until(() => expect(layers()).toEqual(['clouds']))
     expect([...page.querySelectorAll('img')].map((el) => el.getAttribute('src'))).toEqual([
-      expect.stringContaining('dunes-dark'),
+      expect.stringContaining('clouds-dark'),
     ])
     await act(async () => setThemeChoice('light'))
-    await until(() => expect(layers()).toEqual(['dunes']))
-    expect(page.querySelector('img')?.getAttribute('src')).toContain('dunes-light')
+    await until(() => expect(layers()).toEqual(['clouds']))
+    expect(page.querySelector('img')?.getAttribute('src')).toContain('clouds-light')
   })
 
   it('fades to another background: the old one stands under it until it lies there, then goes', async () => {
     await show()
     await change({ scene: 'horizon' })
-    expect(layers()).toEqual(['clouds', 'horizon'])
-    expect(page.querySelector<HTMLElement>('[data-scene="clouds"]')?.dataset['leaving']).toBe(
+    expect(layers()).toEqual(['dunes', 'horizon'])
+    expect(page.querySelector<HTMLElement>('[data-scene="dunes"]')?.dataset['leaving']).toBe(
       'under',
     )
     await until(() => expect(layers()).toEqual(['horizon']))
     // Tried one after the other: what was seen stays until the last one lies over it.
     await change({ scene: 'syntax' })
-    await change({ scene: 'dunes' })
-    expect(layers()).toEqual(['horizon', 'syntax', 'dunes'])
-    await until(() => expect(layers()).toEqual(['dunes']))
+    await change({ scene: 'clouds' })
+    expect(layers()).toEqual(['horizon', 'syntax', 'clouds'])
+    await until(() => expect(layers()).toEqual(['clouds']))
     // Nothing: the last one fades out by itself.
     await change({ source: 'off' })
     expect(page.querySelector<HTMLElement>('.yl-backdrop-layer')?.dataset['leaving']).toBe('out')
@@ -103,7 +103,7 @@ describe('the New chat backdrop', () => {
     const img = page.querySelector('img')
     await change({ still: true, behindChats: true })
     expect(page.querySelector('img')).toBe(img)
-    expect(layers()).toEqual(['clouds'])
+    expect(layers()).toEqual(['dunes'])
   })
 
   it('is the icon gradient for whoever chose it: its still picture and one shader canvas, no field', async () => {

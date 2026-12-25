@@ -123,9 +123,9 @@ describe('the background under a theme', () => {
   it('is the person’s own while the theme brings none, with nothing new to choose', () => {
     expect(drawn()).toBe('own')
     expect(options()).toEqual([
-      'Clouds',
       'Dunes',
       'Horizon',
+      'Clouds',
       'Syntax',
       'Gradient',
       'Pattern',
@@ -139,9 +139,9 @@ describe('the background under a theme', () => {
     expect(drawn()).toBe('theme')
     expect(chosen()).toBe('Theme')
     expect(options()[0]).toBe('Theme')
-    await press('Clouds')
+    await press('Dunes')
     expect(drawn()).toBe('own')
-    expect(chosen()).toBe('Clouds')
+    expect(chosen()).toBe('Dunes')
     await press('Theme')
     expect(drawn()).toBe('theme')
   })

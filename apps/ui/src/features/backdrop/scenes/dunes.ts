@@ -7,25 +7,33 @@ import { between, fromLab, light, map, texture, toLab, wholePage, type Triple } 
 
 /**
  * Dunes, alive: the last light on the sand, drawn as cells. One small map (three grey tiles: sunlight,
- * other light, warmth) is lit and dithered here once per cell and never per pixel, so every cell
- * covers whole device pixels at any screen scale. At 0 seconds nothing has moved yet: it is the still
- * picture. After that thin cloud shadows and gusts of wind pass over the sand and the sky drifts.
+ * other light, warmth) is lit and coloured here once per cell and never per pixel, so every cell
+ * covers whole device pixels at any screen scale. The light is what the cells draw: in the shade the
+ * colours run smoothly and the cells come out as it gets brighter. A small window has as many cells
+ * across the picture as a large one. At 0 seconds nothing has moved yet: it is the still picture.
+ * After that thin cloud shadows and gusts of wind pass over the sand and the sky drifts.
  */
 
 const COLOURS = {
   dark: {
     cool: '0:#05070f .10:#091024 .22:#0f1b42 .36:#182b66 .52:#2a4391 .68:#4c66bd .84:#8a9fe2 1:#d5ddfa',
-    warm: '0:#05070f .10:#0c0f28 .22:#211b4c .36:#482e71 .50:#7f4787 .63:#b75d92 .75:#de8098 .86:#f4b0a8 .95:#fbdac9 1:#fff3e6',
+    warm: '0:#05070f .10:#0a1024 .20:#171b43 .29:#342659 .38:#633259 .47:#954a57 .56:#c06559 .66:#e28a66 .77:#f3af85 .87:#f9cfad .95:#fde7d5 1:#fff7ee',
+    hush: 0,
   },
   light: {
-    cool: '0:#b1bddb .10:#bcc7e1 .25:#c9d3e9 .45:#d8e0f0 .70:#e8edf8 1:#fafbfe',
-    warm: '0:#b1bddb .10:#bfc3de .25:#d2c6de .40:#e6c8d6 .55:#f3cfcd .70:#fadccd .85:#feecdd 1:#fffcf6',
+    cool: '0:#93a5d1 .05:#a3b3da .11:#b4c2e2 .20:#c5d0ea .34:#d6def1 .60:#e8edf8 1:#fafbfe',
+    warm: '0:#93a5d1 .07:#a9b3da .15:#c0bcdc .25:#dbbed0 .36:#efc2bd .50:#f8cbb0 .66:#fbd8ba .82:#fde8cf 1:#fffaf0',
+    hush: 0.09,
   },
 }
 const TONES = 13
 /** Where the sentence stands, in CSS pixels: its width and height, and how far its middle is above the middle of the card. */
 const SENTENCE = { width: 606, height: 64, above: 95.5 }
-const MAP = { width: 1280, height: 832 }
+const MAP = { width: 1280, height: 1200 }
+/** Cells across the whole picture, as near as whole device pixels allow. */
+const ACROSS = 960
+const cover = (box: { width: number; height: number }) =>
+  Math.max(box.width / MAP.width, box.height / MAP.height)
 
 /** Which part of the map a page shows: `object-fit: cover` with this `object-position`. */
 function placement(width: number, height: number) {
@@ -62,6 +70,7 @@ uniform vec2 grid;       // cells in the canvas
 uniform vec4 crop;       // the part of the map: origin, size
 uniform vec4 rest;       // the place of the sentence: centre, half size (in cells). The light keeps off it
 uniform vec4 drift;      // cloud shadows x z, gusts, sky
+uniform float hush;      // how light the place of the sentence is
 uniform vec2 change;     // share of the cells that show the new colours, share that show at all
 uniform vec3 from[${TONES * 2}],to[${TONES * 2}];
 float tile(vec2 uv,float n){vec2 e=.5/vec2(${MAP.width}.,${MAP.height}.);uv=clamp(uv,e,1.-e);float v=texture2D(map,vec2(uv.x,(uv.y+n)/3.)).r;return v*v;}
@@ -72,7 +81,7 @@ void main(){
   vec2 cell=floor(vec2(gl_FragCoord.x,grid.y-gl_FragCoord.y));
   vec2 uv=crop.xy+(cell+.5)/grid*crop.zw;
   float sun=tile(uv,0.),glow=tile(uv,1.),warm=tile(uv,2.);
-  float under=uv.y-.17;
+  float under=(uv.y-.11787)*1.4423;
   if(under>.012){                                  // a place on the ground, in metres
     float z=165./under;vec2 g=vec2((uv.x-.5)*z*.9326,z);
     vec2 a=g/vec2(190.,240.);
@@ -86,16 +95,17 @@ void main(){
     vec2 s=vec2((uv.x-.5)*q*1.3,q*5.);
     glow*=1.+.55*(noise(s+vec2(drift.w,0.))-noise(s))*smoothstep(0.,.02,-under);
   }
-  vec2 r=(cell+.5-rest.xy)/rest.zw;r*=r;float calm=exp(-dot(r,r));
-  sun*=1.-.88*calm;glow*=1.-.45*calm;warm*=1.-.5*calm;
+  vec2 r=(cell+.5-rest.xy)/rest.zw;r*=r;float calm=exp(-(r.x*r.x*r.x+r.y*r.y));
+  sun*=1.-.9*calm;glow+=(hush-glow)*.45*calm;warm*=1.-.5*calm;
   vec3 n=(floor(texture2D(blue,(mod(cell,64.)+.5)/64.).rgb*255.+.5)+.5)/256.;
   if(n.z>change.y){gl_FragColor=vec4(0.);return;}
   float light=glow+sun*(1.-glow);
   float hue=warm+(1.-warm)*smoothstep(.05,.30,sun);
-  int tone=int(clamp(floor(light*${TONES - 1}.+n.x),0.,${TONES - 1}.))+(n.y<hue?${TONES}:0);
+  float tone=clamp(light,0.,1.)*${TONES - 1}.,part=fract(tone);
+  tone=min(floor(tone)+mix(part,step(1.,part+n.x),smoothstep(.10,.30,light)*(1.-calm)),${TONES - 1}.); // smooth in the shade, cells in the light
   bool fresh=n.z<change.x;vec3 c=vec3(0.);
-  for(int i=0;i<${TONES * 2};i++)if(i==tone)c=fresh?to[i]:from[i];
-  gl_FragColor=vec4(c,1.);
+  for(int i=0;i<${TONES};i++)c+=max(0.,1.-abs(tone-float(i)))*(fresh?mix(to[i],to[i+${TONES}],hue):mix(from[i],from[i+${TONES}],hue));
+  gl_FragColor=vec4(c+(n.y-.5)/255.,1.);
 }`
 
 export async function dunes(look: Look): Promise<BuildPainter> {
@@ -117,13 +127,20 @@ export async function dunes(look: Look): Promise<BuildPainter> {
     gl.uniform3fv(at('from[0]'), colours)
     gl.uniform3fv(at('to[0]'), colours)
     gl.uniform2f(at('change'), 1.01, 1.01)
-    const places = { grid: at('grid'), crop: at('crop'), rest: at('rest'), drift: at('drift') }
+    const places = {
+      grid: at('grid'),
+      crop: at('crop'),
+      rest: at('rest'),
+      hush: at('hush'),
+      drift: at('drift'),
+    }
+    gl.uniform1f(places.hush, COLOURS[look].hush)
     return {
       fps: 20,
-      cell: 2,
+      cell: (box) => (MAP.width * cover(box)) / ACROSS,
       draw({ width: cols, height: rows, box, px, seconds }) {
         const where = placement(box.width, box.height)
-        const scale = Math.max(box.width / MAP.width, box.height / MAP.height)
+        const scale = cover(box)
         const w = box.width / scale / MAP.width
         const h = box.height / scale / MAP.height
         gl.uniform2f(places.grid, cols, rows)
@@ -139,8 +156,8 @@ export async function dunes(look: Look): Promise<BuildPainter> {
           places.rest,
           (box.width / 2) * css,
           (box.height / 2 - SENTENCE.above) * css,
-          (SENTENCE.width / 2 + 60) * css,
-          (SENTENCE.height / 2 + 26) * css,
+          (Math.min(SENTENCE.width, 0.84 * box.width) / 2 + 70) * css,
+          (SENTENCE.height / 2 + 30) * css,
         )
         gl.uniform4f(
           places.drift,
