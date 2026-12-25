@@ -504,6 +504,123 @@ describe('S105: Grok subagent isolation, progress routing, and child permissions
   })
 })
 
+describe('Grok sub-agents that go on after the turn', () => {
+  const ALLOWED = { outcome: { outcome: 'selected', optionId: 'allow-once' } }
+  const CANCELLED = { outcome: { outcome: 'cancelled' } }
+
+  async function withBackgroundChild(
+    approval: 'ask' | 'full',
+    turn: { plan?: boolean } = {},
+    overrides: Partial<AcpLaunchOptions> = {},
+  ) {
+    const ctx = await startGrok(approval, overrides)
+    const turnId = await ctx.adapter.sendTurn(ctx.thread.id, 'Start a helper', [], turn)
+    ctx.fake.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_bg',
+      title: 'spawn_subagent',
+      rawInput: { description: 'helper', subagent_type: 'general-purpose' },
+    })
+    ctx.fake.xai({
+      sessionUpdate: 'subagent_spawned',
+      subagent_id: 'child-bg',
+      child_session_id: 'child-bg',
+      subagent_type: 'general-purpose',
+      description: 'helper',
+    })
+    const childEdit = (toolCallId: string) =>
+      ctx.fake.requestPerm({
+        toolCallId,
+        kind: 'edit',
+        title: 'Write helper.txt',
+        _meta: { 'x.ai/requestingSessionId': 'child-bg' },
+      })
+    const approvals = () =>
+      ctx.events.flatMap((event) =>
+        event.type === 'approval.requested'
+          ? [`asked ${event.request.id}`]
+          : event.type === 'approval.resolved'
+            ? [`closed ${event.id}`]
+            : event.type === 'turn.completed'
+              ? ['turn over']
+              : [],
+      )
+    return { ...ctx, turnId, childEdit, approvals }
+  }
+
+  it('allows what the access level allows, and asks for the rest', async () => {
+    const full = await withBackgroundChild('full')
+    full.fake.endPrompt()
+    await tick()
+    await expect(full.childEdit('edit-1')).resolves.toEqual(ALLOWED)
+
+    const ask = await withBackgroundChild('ask')
+    ask.fake.endPrompt()
+    await tick()
+    const answer = ask.childEdit('edit-2')
+    expect(ask.approvals()).toEqual(['turn over', 'asked edit-2'])
+    ask.adapter.respondToApproval('edit-2', 'approve')
+    await expect(answer).resolves.toEqual(ALLOWED)
+    expect(ask.events.filter((event) => event.type === 'turn.started')).toHaveLength(1)
+  })
+
+  it('keeps the question open over the end of the turn, and asks it again there', async () => {
+    const { adapter, fake, childEdit, approvals } = await withBackgroundChild('ask')
+    const answer = childEdit('edit-1')
+    fake.endPrompt()
+    await tick()
+    expect(approvals()).toEqual(['asked edit-1', 'turn over', 'closed edit-1', 'asked edit-1'])
+    adapter.respondToApproval('edit-1', 'approve')
+    await expect(answer).resolves.toEqual(ALLOWED)
+  })
+
+  it('refuses a sub-agent of a stopped turn without a card', async () => {
+    const { adapter, fake, childEdit, approvals } = await withBackgroundChild('ask')
+    const open = childEdit('edit-1')
+    await adapter.interrupt()
+    await expect(open).resolves.toEqual(CANCELLED)
+    await expect(childEdit('edit-2')).resolves.toEqual(CANCELLED)
+    fake.endPrompt('cancelled')
+    await tick()
+    await expect(childEdit('edit-3')).resolves.toEqual(CANCELLED)
+    expect(approvals()).toEqual(['asked edit-1', 'closed edit-1', 'turn over'])
+  })
+
+  it('closes the card of a sub-agent that ends, and of a process that is replaced', async () => {
+    const ended = await withBackgroundChild('ask')
+    const first = ended.childEdit('edit-1')
+    ended.fake.xai({
+      sessionUpdate: 'subagent_finished',
+      child_session_id: 'child-bg',
+      status: 'failed',
+      will_wake: false,
+    })
+    await expect(first).resolves.toEqual(CANCELLED)
+    expect(ended.approvals()).toEqual(['asked edit-1', 'closed edit-1'])
+
+    const replaced = await withBackgroundChild(
+      'ask',
+      {},
+      { argsFor: ({ effort }) => (effort ? ['--effort', effort] : []) },
+    )
+    replaced.fake.endPrompt()
+    await tick()
+    const second = replaced.childEdit('edit-2')
+    await replaced.adapter.sendTurn(replaced.thread.id, 'Think harder', [], { effort: 'high' })
+    await expect(second).resolves.toEqual(CANCELLED)
+  })
+
+  it('holds a sub-agent of a plan turn to reading after that turn', async () => {
+    const { adapter, fake, thread, childEdit } = await withBackgroundChild('full', { plan: true })
+    fake.endPrompt()
+    await tick()
+    await adapter.sendTurn(thread.id, 'Now something else')
+    await expect(childEdit('edit-1')).resolves.toEqual({
+      outcome: { outcome: 'selected', optionId: 'reject-once' },
+    })
+  })
+})
+
 describe('S106: Grok wake turns after background commands', () => {
   it('opens a provider-initiated turn, honors permissions in full/ask mode, and closes on turn_completed', async () => {
     const { adapter, fake, events, thread } = await startGrok('full')

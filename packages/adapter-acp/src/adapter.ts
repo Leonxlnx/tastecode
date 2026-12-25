@@ -259,6 +259,17 @@ const TURN_CONTENT_UPDATES = new Set([
 
 type BackgroundRow = { id: string; description: string }
 
+type PendingPermission = {
+  respond: (result: JsonRpcValue) => void
+  options: PermissionOption[]
+  call: ToolCallFields
+  request: Extract<DomainEvent, { type: 'approval.requested' }>['request']
+  /** The sub-agent that asks; its request outlives the turn that started it. */
+  childId?: string
+  /** Asked for a sub-agent that a plan turn started. */
+  plan: boolean
+}
+
 function sameBackgroundRows(a: readonly BackgroundRow[], b: readonly BackgroundRow[]): boolean {
   return (
     a.length === b.length &&
@@ -372,10 +383,9 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * held here rather than answered eagerly — replying early would be answering
    * on the user's behalf, which is the one thing an approval must never do.
    */
-  #pendingApprovals = new Map<
-    string,
-    { respond: (result: JsonRpcValue) => void; options: PermissionOption[]; call: ToolCallFields }
-  >()
+  #pendingApprovals = new Map<string, PendingPermission>()
+  /** Turns the user stopped: what their sub-agents still ask for is refused. */
+  #stoppedTurns = new Set<string>()
   /** `_x.ai/exit_plan_mode` requests waiting on the user to approve or revise the plan. */
   #pendingPlanExits = new Map<string, (result: JsonRpcValue) => void>()
   /** `_x.ai/ask_user_question` requests waiting on the user's answers. */
@@ -406,7 +416,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   constructor(agentId: string, launch?: AcpLaunchOptions, managedMcp?: AcpManagedMcp) {
     super()
-    this.#subagents = new AcpSubagentTracker((event) => this.emit('event', event))
+    this.#subagents = new AcpSubagentTracker(
+      (event) => this.emit('event', event),
+      (childId) => this.#cancelApprovals((pending) => pending.childId === childId),
+    )
     this.#managedMcp = managedMcp?.servers ?? []
     this.#spawn = launch?.spawn ?? spawnCli
     this.#provider = launch?.provider ?? 'acp'
@@ -658,6 +671,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // A notification, not a request: the agent acknowledges by resolving the
     // in-flight prompt with `cancelled`, not by replying to this.
     this.#rpc.notify('session/cancel', { sessionId: this.#sessionId })
+    for (const turnId of this.#activeTurn
+      ? [this.#activeTurn.turnId]
+      : this.#subagents.turnsWithRunningChildren()) {
+      this.#stoppedTurns.add(turnId)
+    }
     // An agent blocked on a permission request or question cannot resolve that
     // prompt, so the client cancels each waiting request after session/cancel.
     this.#cancelPendingRequests()
@@ -731,7 +749,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       }
     }
     for (const [id, pending] of this.#pendingApprovals) {
-      if (this.#autoDecision(pending.call) !== 'allow_once') continue
+      if (this.#autoDecision(pending.call, pending.plan) !== 'allow_once') continue
       const optionId = pending.options.find((option) => option.kind === 'allow_once')?.optionId
       if (!optionId) continue
       this.#pendingApprovals.delete(id)
@@ -843,10 +861,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     return () => this.off('commandsChanged', listener)
   }
 
-  #clearTurn(toolStatus: 'completed' | 'failed' = 'failed'): void {
+  /** `main`: a running sub-agent's requests stay open; it goes on after the turn. */
+  #clearTurn(
+    toolStatus: 'completed' | 'failed' = 'failed',
+    requests: 'all' | 'main' = 'all',
+  ): void {
     this.#finishStreamer(toolStatus)
     this.#activeTurn = undefined
-    this.#cancelPendingRequests()
+    this.#cancelPendingRequests(requests)
     this.#emitBackgroundState()
   }
 
@@ -890,6 +912,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#agentModeId = undefined
     this.#loadSession = false
     this.#completedPromptIds.clear()
+    this.#stoppedTurns.clear()
     this.#commands = []
     this.#commandsKey = '[]'
     this.#processStop = stopped
@@ -925,6 +948,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const previous = this.#rpc
     const generation = this.#generation
     this.#relaunching = true
+    this.#cancelPendingRequests()
     this.#rpc = undefined
     this.#sessionId = undefined
     this.#endBackgroundWork()
@@ -1208,7 +1232,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
     const isTool =
       update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update'
-    if (isTool) this.#subagents.noteParentUpdate(update)
+    if (isTool && this.#activeTurn) {
+      this.#subagents.noteParentUpdate(update, {
+        turnId: this.#activeTurn.turnId,
+        plan: this.#planTurn,
+      })
+    }
     for (const event of streamer.translate(update)) {
       this.emit('event', this.#subagents.decorateEvent(event))
     }
@@ -1460,15 +1489,17 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     let call = request.toolCall ?? {}
     const isOwnSession = !this.#isOtherSession(request.sessionId)
     const metaSession = asRecord(call._meta)?.['x.ai/requestingSessionId']
-    const isChildRequest = this.#isOtherSession(
-      typeof metaSession === 'string' ? metaSession : request.sessionId,
-    )
+    const askingSession = typeof metaSession === 'string' ? metaSession : request.sessionId
+    const isChildRequest = this.#isOtherSession(askingSession)
     if (!isOwnSession && !this.#subagents.hasChild(request.sessionId)) {
       respond({ outcome: { outcome: 'cancelled' } })
       return
     }
-    if (!this.#streamer && isOwnSession) this.#maybeStartWakeTurn()
-    if (!this.#streamer) {
+    if (!this.#streamer && !isChildRequest) this.#maybeStartWakeTurn()
+    // A sub-agent goes on after the turn that started it, unless the user stopped that turn.
+    const child = isChildRequest ? this.#subagents.runningChild(askingSession) : undefined
+    if (child ? this.#stoppedTurns.has(child.turnId) : !this.#streamer) {
+      this.emit('log', `${this.#spec.name} asked for permission outside a turn; refused`)
       respond({ outcome: { outcome: 'cancelled' } })
       return
     }
@@ -1483,13 +1514,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // command shows up as an anonymous "tool". A proposed edit is kept too: its
     // completion often no longer says what it changed. Child subagent calls are
     // not noted on the parent streamer so they do not pollute parent tool state.
-    if (!isChildRequest && call.toolCallId) {
+    if (!isChildRequest && call.toolCallId && this.#streamer) {
       // The request may name only what changed since the call started, so what an
       // earlier frame said of the call says what is asked here too.
       call = { ...call, ...this.#streamer.note(call.toolCallId, call) }
     }
 
-    const auto = this.#autoDecision(call)
+    const plan = child?.plan === true
+    const auto = this.#autoDecision(call, plan)
     if (auto) {
       const optionId = options.find((option) => option.kind === auto)?.optionId
       if (optionId) {
@@ -1500,23 +1532,27 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       // offer.
     }
 
-    this.#pendingApprovals.set(id, { respond, options, call })
-
     // Deletes and moves are file work, not commands. Everything else (a fetch, an MCP
     // tool, a read) is asked as a command, and a card reads that kind's text from
     // `command` alone: in `path` it stayed empty and nobody saw what they allowed.
     const kind = effectiveToolKind(call)
     const asked = askedFor(call)
-    this.emit('event', {
-      type: 'approval.requested',
-      request: {
-        id,
-        ...(kind === 'edit' || kind === 'delete' || kind === 'move'
-          ? { kind: 'file_change' as const, path: asked }
-          : { kind: 'command' as const, command: asked }),
-        createdAt: Date.now(),
-      },
+    const approval = {
+      id,
+      ...(kind === 'edit' || kind === 'delete' || kind === 'move'
+        ? { kind: 'file_change' as const, path: asked }
+        : { kind: 'command' as const, command: asked }),
+      createdAt: Date.now(),
+    }
+    this.#pendingApprovals.set(id, {
+      respond,
+      options,
+      call,
+      request: approval,
+      ...(child && askingSession ? { childId: askingSession } : {}),
+      plan,
     })
+    this.emit('event', { type: 'approval.requested', request: approval })
   }
 
   #parseRequest<T>(
@@ -1642,11 +1678,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * user actually sees — `full` answers all of them, `auto` answers the ones
    * that do not run a command or leave the project, and `ask` answers none.
    */
-  #autoDecision(call: ToolCallFields): PermissionOptionKind | undefined {
+  #autoDecision(call: ToolCallFields, plan = false): PermissionOptionKind | undefined {
     const kind = effectiveToolKind(call)
     // A plan turn runs read-only whatever the access level: looking goes through, a change to
     // a file is refused, and a command (which may change anything) is the user's to allow.
-    if (this.#planTurn) {
+    if (this.#planTurn || plan) {
       if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
       if (kind === 'edit' || kind === 'delete' || kind === 'move') return 'reject_once'
       return undefined
@@ -1688,7 +1724,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         : stopReason === 'error' || stopReason === 'refusal'
           ? 'failed'
           : 'completed'
-    this.#clearTurn(status === 'completed' ? 'completed' : 'failed')
+    this.#clearTurn(
+      status === 'completed' ? 'completed' : 'failed',
+      status === 'interrupted' ? 'all' : 'main',
+    )
     if (usage) this.emit('event', { type: 'usage.updated', usage })
     // A refused or truncated turn must not look identical to a successful
     // one — the stop reason goes to the user, not into a log nobody reads.
@@ -1704,6 +1743,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       this.emit('log', `turn ended: ${stopReason}`)
     }
     this.emit('event', { type: 'turn.completed', turnId, status })
+    // Clients drop a chat's open approvals when a turn ends, so what a sub-agent still waits
+    // for is asked again under the same id. A pair, because a client appends a repeated one.
+    for (const [id, pending] of this.#pendingApprovals) {
+      this.emit('event', { type: 'approval.resolved', id })
+      this.emit('event', { type: 'approval.requested', request: pending.request })
+    }
   }
 
   #finishStreamer(toolStatus: 'completed' | 'failed', streamer?: Streamer): void {
@@ -1716,15 +1761,20 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
   }
 
-  #cancelPendingRequests(): void {
-    // Anything still waiting is now unanswerable — the turn it belonged to is
-    // over. The agent is still blocked on its request, so it must hear
-    // "cancelled", not silence; the UI must hear "resolved".
+  #cancelApprovals(which: (pending: PendingPermission) => boolean): void {
     for (const [id, pending] of this.#pendingApprovals) {
+      if (!which(pending)) continue
+      this.#pendingApprovals.delete(id)
       pending.respond({ outcome: { outcome: 'cancelled' } })
       this.emit('event', { type: 'approval.resolved', id })
     }
-    this.#pendingApprovals.clear()
+  }
+
+  #cancelPendingRequests(requests: 'all' | 'main' = 'all'): void {
+    // Anything still waiting is now unanswerable — the turn it belonged to is
+    // over. The agent is still blocked on its request, so it must hear
+    // "cancelled", not silence; the UI must hear "resolved".
+    this.#cancelApprovals(({ childId }) => requests === 'all' || childId === undefined)
     for (const [id, respondPlan] of this.#pendingPlanExits) {
       respondPlan({ outcome: 'revise', feedback: null })
       this.emit('event', { type: 'approval.resolved', id })
