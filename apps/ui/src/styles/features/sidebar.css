@@ -181,8 +181,10 @@
   margin-right: 9px;
 }
 
+/* A line as high as its letters: with the row's own line height the clip cut p, g and y. */
 .yl-foot__text {
   overflow: hidden;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

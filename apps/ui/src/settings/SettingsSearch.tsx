@@ -28,19 +28,28 @@ export type SearchEntry = {
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
-    { label: 'Appearance', words: 'dark light system mode night colour look' },
-    { label: 'Close button', words: 'close tab x cross left right side' },
+    { label: 'Close button of a tab', words: 'close tab x cross left right side' },
+    { label: 'Show plan limits as', words: 'usage used remaining percent quota left' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
+    { label: 'Tell me when a chat stops', words: 'notifications alerts off never' },
     { label: 'Send a test', words: 'notification try' },
-    { label: 'Chat', words: 'composer message' },
+    { label: 'Chats', words: 'composer message' },
+    { label: 'Show thinking', words: 'thoughts reasoning steps' },
     { label: 'Bullet lists as you type', words: 'markdown formatting dashes' },
     { label: 'Saved prompts', words: 'slash templates snippets texts reuse' },
-    { label: 'While an agent works', words: 'queue send now steer busy follow-up' },
-    { label: 'Archive', words: 'archived chats old days' },
+    {
+      label: 'A message while an agent works',
+      words: 'queue send now steer busy follow-up interrupt',
+    },
+    { label: 'Archive quiet chats', words: 'archived chats old days' },
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
-    { label: 'Theme', words: 'appearance dark light colour look high contrast' },
+    {
+      label: 'Light or dark',
+      words: 'appearance theme dark light night system mode color colour look',
+    },
+    { label: 'Theme', words: 'appearance dark light color colour look high contrast' },
     { label: 'Text size', words: 'chat font reading code small medium large' },
     {
       label: 'Background',
@@ -49,7 +58,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     {
       label: 'Gradient',
-      words: 'logo right horizon icon colours wallpaper framing',
+      words: 'logo right horizon icon colors colours wallpaper framing',
       behind: 'New chat page',
     },
     {
@@ -65,7 +74,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
     {
       label: 'Fine tuning',
-      words: 'pattern style colour hue saturation speed amount reach detail angle pointer mouse',
+      words:
+        'pattern style color colour hue saturation speed amount reach detail angle pointer mouse',
       behind: 'New chat page',
     },
   ],
@@ -76,6 +86,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Add agents', words: 'install provider new agent' },
     { label: 'Found on this computer', words: 'detected installed agents' },
     { label: 'Sub-agents', words: 'delegate helpers other agents accounts' },
+    { label: 'Use your other agents', words: 'sub-agents helpers delegate' },
+    { label: 'Use your other accounts', words: 'sub-agents helpers delegate' },
     { label: 'Go on after a restart', words: 'sub-agents helpers continue resume closed' },
     { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Computer use', words: 'screen mouse keyboard control' },
@@ -92,18 +104,17 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   models: [{ label: 'Model picker', words: 'models hide show list choose' }],
   usage: [
     { label: 'Usage', words: 'tokens cost spend quota' },
-    { label: 'Usage index', words: 'rebuild count' },
-    { label: 'Rebuild the index', words: 'usage count again' },
+    { label: 'Count again from the start', words: 'usage rebuild index numbers wrong' },
   ],
   connections: [
-    { label: 'Every agent’s servers', words: 'mcp servers tools connections' },
-    { label: 'Add a server', words: 'mcp new tool connect' },
+    { label: 'Connections', words: 'mcp servers tools services' },
+    { label: 'Add a connection', words: 'mcp server new tool connect' },
   ],
   github: [
     { label: 'GitHub', words: 'gh cli sign in account git' },
     { label: 'Pull requests', words: 'prs review' },
     { label: 'Show drafts', words: 'pull requests draft' },
-    { label: 'Only repositories opened here', words: 'pull requests folders hide' },
+    { label: 'Only from your projects', words: 'pull requests repositories folders hide' },
   ],
   phone: [
     { label: 'Phone access', words: 'iphone mobile remote pair qr' },
@@ -111,7 +122,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Paired phones', words: 'devices remove' },
   ],
   skills: [
-    { label: 'Every agent’s skills', words: 'skills commands instructions' },
+    { label: 'Skills', words: 'commands instructions' },
     { label: 'Install from a folder', words: 'skill SKILL.md add' },
     { label: 'Included with', words: 'built-in bundled skills' },
   ],
@@ -135,8 +146,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   about: [
     { label: 'About', words: 'version' },
     { label: 'Check for updates', words: 'update version upgrade' },
-    { label: 'Keep a diagnostics log on this computer', words: 'logs crash debug' },
-    { label: 'Open diagnostics folder', words: 'logs crash' },
+    { label: 'Keep an error log', words: 'diagnostics logs crash debug' },
+    { label: 'Open its folder', words: 'diagnostics error logs crash' },
     { label: 'Open-source licences', words: 'licenses third party' },
     { label: 'Source', words: 'code github' },
   ],

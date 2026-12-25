@@ -8,11 +8,12 @@ import {
   type KeyboardEvent,
 } from 'react'
 import type { Agent, GitHubStatus, ProfileDay, ProfileStats } from '@yolren/contracts'
-import { logoFor, nameOf, tightest, useAgents } from './agents'
+import { logoFor, nameOf, planName, tightest, useAgents } from './agents'
 import { Avatar } from './Avatar'
 import { githubStatus, listPullRequests, useGitHubAccount, type PullRequests } from './connect'
 import { CameraIcon, GitHubIcon, PhotoIcon, TrashIcon } from './icons'
 import { keptStats, NAME_MAX, readStats, saveMe, useMe, faceOf } from './me'
+import { WORDS } from './locale'
 import { reducedMotion } from './pages/motion'
 import { PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
@@ -30,18 +31,18 @@ const WEEKS = 53
 const HIGH = 80
 const REREAD_MS = 1200
 
-const NUMBER = new Intl.NumberFormat()
-const COMPACT = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
-const DAY_LONG = new Intl.DateTimeFormat(undefined, {
+const NUMBER = new Intl.NumberFormat(WORDS)
+const COMPACT = new Intl.NumberFormat(WORDS, { notation: 'compact', maximumFractionDigits: 1 })
+const DAY_LONG = new Intl.DateTimeFormat(WORDS, {
   weekday: 'short',
   month: 'short',
   day: 'numeric',
   year: 'numeric',
 })
-const DAY_SHORT = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
-const MONTH = new Intl.DateTimeFormat(undefined, { month: 'short' })
-const MONTH_YEAR = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
-const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const DAY_SHORT = new Intl.DateTimeFormat(WORDS, { month: 'short', day: 'numeric' })
+const MONTH = new Intl.DateTimeFormat(WORDS, { month: 'short' })
+const MONTH_YEAR = new Intl.DateTimeFormat(WORDS, { month: 'long', year: 'numeric' })
+const WEEKDAY = new Intl.DateTimeFormat(WORDS, { weekday: 'short' })
 
 type WeekInfo = { firstDay: number }
 
@@ -366,7 +367,7 @@ function Stat({
   )
 }
 
-function Totals({ stats }: { stats: ProfileStats | null }) {
+function Totals({ stats, activeDays }: { stats: ProfileStats | null; activeDays: number }) {
   const dash = '–'
   const tiles = [
     { label: 'Chats', value: stats ? NUMBER.format(stats.chats) : dash },
@@ -383,9 +384,9 @@ function Totals({ stats }: { stats: ProfileStats | null }) {
         : '',
     },
     {
-      label: 'Since',
-      value: stats?.first ? MONTH.format(stats.first) : dash,
-      detail: stats?.first ? String(new Date(stats.first).getFullYear()) : '',
+      label: 'Active days',
+      value: stats ? NUMBER.format(activeDays) : dash,
+      detail: stats ? 'in the last year' : '',
     },
   ]
   return (
@@ -498,7 +499,9 @@ function Providers({ stats }: { stats: ProfileStats | null }) {
                     <span className="yl-prof__acct-words">
                       <span className="yl-prof__acct-top">
                         <span className="yl-set__name">{nameOf(agent, account)}</span>
-                        {account.plan && <span className="yl-set__tag">{account.plan}</span>}
+                        {account.plan && (
+                          <span className="yl-set__plan">{planName(account.plan)}</span>
+                        )}
                       </span>
                       <span className="yl-prof__acct-sub">
                         {used
@@ -818,13 +821,7 @@ export function Profile({
                 />
                 <p className="yl-prof__since">
                   {stats
-                    ? [
-                        since,
-                        plural(stats.chats, 'chat'),
-                        `${plural(year.active, 'day')} active in the last year`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')
+                    ? since || 'Your first chat starts the count.'
                     : unread
                       ? 'Your totals could not be read.'
                       : 'Reading your chats…'}
@@ -863,7 +860,7 @@ export function Profile({
                 </button>
               )}
             </div>
-            <Totals stats={stats} />
+            <Totals stats={stats} activeDays={year.active} />
           </section>
 
           <section className="yl-prof__section">
@@ -876,7 +873,7 @@ export function Profile({
 
           <section className="yl-prof__section">
             <div className="yl-prof__heading">
-              <h2>Providers</h2>
+              <h2>Agents</h2>
               <button type="button" className="yl-set__btn" onClick={() => onSettings('agents')}>
                 Accounts
               </button>

@@ -1,6 +1,15 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { AgentId, ChatInfo } from '@yolren/contracts'
-import { accountOf, logoFor, readLimits, resets, shortNameOf, useAgents, useNow } from './agents'
+import {
+  accountOf,
+  logoFor,
+  planName,
+  readLimits,
+  resets,
+  shortNameOf,
+  useAgents,
+  useNow,
+} from './agents'
 import { toneOf } from './logo-tones'
 import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
@@ -96,7 +105,7 @@ export function StatusBand({
           style={{ maskImage: logo, WebkitMaskImage: logo }}
         />
         <span className="yl-top__name">{on && agent ? shortNameOf(agent, on) : 'No account'}</span>
-        {on?.plan && <span className="yl-top__plan">{on.plan}</span>}
+        {on?.plan && <span className="yl-top__plan">{planName(on.plan)}</span>}
       </span>
       {on?.limits.map((limit) => {
         // The share it had before its reset says nothing any more (LimitBar.tsx).

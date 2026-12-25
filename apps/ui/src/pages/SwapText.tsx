@@ -12,11 +12,26 @@ const stepOf = (letters: number) => Math.min(STAGGER_MS, RUN_MS / letters)
 
 export const SWAP_WIDTH_MS = 460
 
-type Item = { text: string; key: number; out: boolean; dir: number }
+/** `seen`: its letters from this one on lie past what its place shows (`room`). */
+type Item = { text: string; key: number; out: boolean; dir: number; seen: number }
 
-const letters = (text: string) =>
+/** How many of a word's letters start within `room`. */
+const within = (word: Element | null | undefined, room: number) => {
+  if (!word || room === Infinity) return Infinity
+  const at = [...word.children].findIndex((ch) => (ch as HTMLElement).offsetLeft >= room)
+  return at < 0 ? Infinity : at
+}
+
+/** A letter on the move is drawn as a picture of its own in every frame: those that show nothing
+    (a space, one past the end of its place) keep still. */
+const letters = (text: string, seen = Infinity) =>
   [...text].map((ch, i) => (
-    <span key={i} className="nd-swap__ch" style={{ '--i': i } as CSSProperties}>
+    <span
+      key={i}
+      className="nd-swap__ch"
+      data-unseen={ch === ' ' || i >= seen || undefined}
+      style={{ '--i': i } as CSSProperties}
+    >
       {ch}
     </span>
   ))
@@ -27,17 +42,21 @@ export function SwapText({
   dir: dirIn,
   className: classNameIn,
   still: stillIn,
+  room: roomIn,
 }: {
   text: string
   dir?: 1 | -1
   still?: boolean
   className?: string
+  /** The most of it its place shows, in pixels; the rest is cut off. */
+  room?: number
 }) {
   const text = textIn ?? ''
   const dir = dirIn ?? 1
   const className = classNameIn ?? ''
   const still = stillIn ?? false
-  const [items, setItems] = useState<Item[]>([{ text, key: 0, out: false, dir: 0 }])
+  const room = roomIn ?? Infinity
+  const [items, setItems] = useState<Item[]>([{ text, key: 0, out: false, dir: 0, seen: Infinity }])
   const box = useRef<HTMLSpanElement>(null)
   const measure = useRef<HTMLSpanElement>(null)
   const last = useRef({ text, key: 0 })
@@ -57,9 +76,11 @@ export function SwapText({
         delete el.dataset['anchor']
         for (const name of PROPS) el.style.removeProperty(name)
       }
-      setItems([{ text, key, out: false, dir: 0 }])
+      setItems([{ text, key, out: false, dir: 0, seen: Infinity }])
       return
     }
+    const seen = within(measure.current, room)
+    const wasSeen = within(el?.querySelector('.nd-swap__word:not([data-out])'), room)
     if (el) {
       const from = el.getBoundingClientRect()
       const to = measure.current?.getBoundingClientRect().width ?? from.width
@@ -83,8 +104,8 @@ export function SwapText({
       el.style.setProperty('--yl-swap-p', '1')
     }
     setItems((list) => [
-      ...list.filter((i) => !i.out).map((i) => ({ ...i, out: true, dir })),
-      { text, key, out: false, dir },
+      ...list.filter((i) => !i.out).map((i) => ({ ...i, out: true, dir, seen: wasSeen })),
+      { text, key, out: false, dir, seen },
     ])
     const done = LETTER_MS + stepOf(longest) * longest
     timers.current.push(
@@ -118,7 +139,7 @@ export function SwapText({
           data-dir={item.dir || undefined}
           aria-hidden={item.out || undefined}
         >
-          {letters(item.text)}
+          {letters(item.text, item.seen)}
         </span>
       ))}
     </span>

@@ -1,6 +1,6 @@
 /**
  * Once, on the first start of a profile: a card at the foot of the sidebar that says how many
- * chats Claude Code, Codex and the other agents saved on this computer, with "Bring in", which
+ * chats Claude Code, Codex and the other agents saved on this computer, with "Import", which
  * opens Settings › Import chats (settings/ImportChats.tsx) to choose all or some folders, and
  * "Not now", which puts it away for good on this computer. Nothing is imported from the card.
  *
@@ -97,7 +97,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   // The Welcome sheet comes up while no agent is signed in (Welcome.tsx): wait until it can't.
   const welcomeMay = canSetUp() && !welcomeDone && !connected(agents.agents)
   // Only once every source has listed: a large history still listing would be left out of the
-  // counts, and of a Bring in all.
+  // counts, and of a Import all.
   const open =
     !leaving &&
     imports.known &&
@@ -133,7 +133,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
             )}
             {offer.total > 0 && (
               <div className="yl-agents__line">
-                Found {countsOf(offer.sources)} {offer.total === 1 ? 'session' : 'sessions'} in{' '}
+                Found {countsOf(offer.sources)} {offer.total === 1 ? 'chat' : 'chats'} in{' '}
                 {projects.toLocaleString('en-US')} {projects === 1 ? 'project' : 'projects'}.
               </div>
             )}
@@ -146,7 +146,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
             ))}
             <div className="yl-newlook__acts">
               <button className="yl-agents__go" onClick={() => answer(true)}>
-                Bring in
+                Import
               </button>
               <button className="yl-agents__go" data-quiet="" onClick={() => answer(false)}>
                 Not now

@@ -62,7 +62,7 @@ vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
 vi.mock('../../ProviderLogo', () => ({ ProviderLogo: () => null }))
 /** What is picked in the chats step, as it comes up. */
-const PICKED = { label: 'Bring in 1 chat', disabled: false }
+const PICKED = { label: 'Import 1 chat', disabled: false }
 let picked = PICKED
 vi.mock('../imports/ImportPicker', async () => {
   const { useEffect } = await import('react')
@@ -82,7 +82,7 @@ vi.mock('../imports/ImportPicker', async () => {
           <button
             onClick={() => {
               props.onFinished?.({ state: 'finished' })
-              props.onActions?.({ label: 'Bring in', disabled: true, bring, done: true })
+              props.onActions?.({ label: 'Import', disabled: true, bring, done: true })
             }}
           >
             finish
@@ -204,7 +204,7 @@ describe('the steps', () => {
   })
 
   it('keeps the place of the way on while nothing is chosen, so Not now stays where it is', () => {
-    picked = { label: 'Bring in', disabled: true }
+    picked = { label: 'Import', disabled: true }
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -357,7 +357,7 @@ describe('the earlier chats step', () => {
     expect(fake.answered).toBe(0)
   })
 
-  it("hosts the picker: its Bring in is the step's main action, and nothing starts by itself", () => {
+  it("hosts the picker: its Import is the step's main action, and nothing starts by itself", () => {
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -368,7 +368,7 @@ describe('the earlier chats step', () => {
     draw()
     expect(host.querySelector('.picker')).not.toBeNull()
     expect(fake.started).toEqual([])
-    press('Bring in 1 chat')
+    press('Import 1 chat')
     expect(fake.started).toEqual([['picked']])
     press('finish')
     expect(fake.answered).toBe(1)
@@ -405,7 +405,7 @@ describe('the earlier chats step', () => {
     const step = host.querySelector('.f-onboard__step')
     const picker = host.querySelector('.picker')
     const entered = (step as HTMLElement).dataset.enter
-    press('Bring in 1 chat')
+    press('Import 1 chat')
     // The chats are in: nothing is left to offer, and the picker shows its done state itself.
     fake.imports = {
       ...fake.imports,

@@ -36,6 +36,7 @@ import {
   SearchIcon,
   SkippedIcon,
 } from './icons'
+import { WORDS } from './locale'
 import { lastChatModel } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
@@ -142,7 +143,7 @@ function ago(at: number, now: number) {
   if (hours < 24) return `${hours}h`
   const days = Math.round(hours / 24)
   if (days < 7) return `${days}d`
-  return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
 }
 
 function agoWords(at: number, now: number) {

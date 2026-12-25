@@ -170,7 +170,7 @@ export function IconMenu({
       ref={sheet}
       className="yl-dd yl-np__icons nd-menu"
       role="dialog"
-      aria-label="Icon and colour"
+      aria-label="Icon and color"
       data-side={place?.bottom !== undefined ? 'above' : undefined}
       data-closing={closing || undefined}
       style={
@@ -202,7 +202,7 @@ export function IconMenu({
             }}
           />
         </label>
-        <div className="yl-np__colors" role="radiogroup" aria-label="Colour">
+        <div className="yl-np__colors" role="radiogroup" aria-label="Color">
           {PROJECT_COLORS.map((one) => (
             <button
               key={one.id || 'none'}
