@@ -81,6 +81,7 @@ import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
 import { ContextChip } from '../features/context/ContextChip'
 import { FolderChip } from '../features/editors/FolderChip'
+import { Quote } from '../features/quote/Quote'
 import {
   chatNow,
   folderOf,
@@ -1533,6 +1534,7 @@ export function ChatView({
           </Folds>
         </div>
       </div>
+      <Quote />
       {!rested && (
         <ChatRail
           marks={marks}
