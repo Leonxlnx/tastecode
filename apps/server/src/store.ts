@@ -1779,7 +1779,7 @@ export class Store {
     )
     this.#wakeSnoozedThreadStatement = this.#db.prepare(
       `UPDATE threads SET lifecycle_state = 'active', lifecycle_at = NULL,
-       lifecycle_reason = NULL, wake_at = NULL, woke_at = ?, last_active_at = ?
+       lifecycle_reason = NULL, wake_at = NULL, woke_at = ?, last_active_at = ?, unread = 1
        WHERE id = ? AND closed_at IS NULL AND lifecycle_state = 'snoozed'
          AND ephemeral = 0 AND wake_at <= ? RETURNING woke_at, keep_active`,
     )
@@ -3552,6 +3552,7 @@ export class Store {
     return lifecycle
   }
 
+  /** Back from its shelf as if it had never gone: its last activity and unread stay. */
   activateThread(id: string, at = Date.now()): ThreadLifecycle {
     const row = sqliteRow<ActiveLifecycleRow>(this.#activateThreadStatement, at, id)
     if (!row) throw new Error('thread not found')
@@ -3563,12 +3564,14 @@ export class Store {
     return lifecycle
   }
 
+  /** Its time has come: first in the list and unread, so that the user notices. */
   wakeSnoozedThread(id: string, dueAt: number, at = Date.now()): ThreadLifecycle | undefined {
     const row = sqliteRow<ActiveLifecycleRow>(this.#wakeSnoozedThreadStatement, at, at, id, dueAt)
     if (!row) return undefined
     const lifecycle = toActiveLifecycle(row)
-    this.#updateCachedThread(id, (thread) => ({ ...thread, lifecycle, lastActiveAt: at }))
-    this.#updateSidebarThread(id, (thread) => ({ ...thread, lifecycle }))
+    const woken = { lifecycle, lastActiveAt: at, unread: true }
+    this.#updateCachedThread(id, (thread) => ({ ...thread, ...woken }))
+    this.#updateSidebarThread(id, (thread) => ({ ...thread, ...woken }))
     return lifecycle
   }
 

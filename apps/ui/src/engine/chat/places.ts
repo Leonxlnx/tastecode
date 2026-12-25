@@ -10,6 +10,7 @@
  *   put away; those the server settles by itself after days of quiet only once you've asked
  *   for that, which is the server's Inbox sidebar mode (`sidebar.settings`): the classic
  *   client's own sidebar keeps listing them otherwise, and so does this one.
+ * - Put away until a time is its "snoozed" lifecycle: the server brings the chat back.
  */
 import type { EngineState, Place, PlacesClientMessage } from '@yolren/contracts'
 import type { ConnectionState, ResultOf } from '../core/dev'
@@ -44,6 +45,10 @@ export function isArchived(session: ServerSession, settings: SidebarSettings): b
   if (lifecycle?.state !== 'settled') return false
   return lifecycle.reason === 'manual' || settings.mode === 'inbox'
 }
+
+/** Until when the server keeps a chat away (its "snoozed" lifecycle); undefined: it doesn't. */
+export const snoozedUntil = ({ lifecycle }: ServerSession): number | undefined =>
+  lifecycle?.state === 'snoozed' ? lifecycle.wakeAt : undefined
 
 /** The days after which chats are put away by themselves; null: never. */
 export const archiveAfter = (settings: SidebarSettings): number | null =>

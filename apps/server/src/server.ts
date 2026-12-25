@@ -666,8 +666,14 @@ export function startServer(
         ...(agent === undefined ? {} : { agent }),
         ...(accountId ? { accountId } : {}),
       }),
-    onLifecycle: (threadId, lifecycle) =>
-      push.broadcast('thread.lifecycle', { threadId, lifecycle }),
+    onLifecycle: (threadId, lifecycle) => {
+      const thread = store.thread(threadId)
+      push.broadcast('thread.lifecycle', {
+        threadId,
+        lifecycle,
+        ...(thread ? { unread: thread.unread, lastActiveAt: thread.lastActiveAt } : {}),
+      })
+    },
     onLifecycleScheduleChanged: (hint) => notifyLifecycleScheduleChanged(hint),
     onTerminalOutput: (terminalId, data, outputOffset) =>
       push.broadcast('terminal.output', { terminalId, data, outputOffset }),
@@ -2489,7 +2495,7 @@ export function startServer(
 
       case 'thread.unsettle': {
         const p = parseParams(method, params)
-        return { lifecycle: orchestrator.unsettleThread(p.threadId) }
+        return { lifecycle: orchestrator.unsettleThread(p.threadId, p.undo) }
       }
 
       case 'thread.snooze': {
@@ -2499,7 +2505,7 @@ export function startServer(
 
       case 'thread.unsnooze': {
         const p = parseParams(method, params)
-        return { lifecycle: orchestrator.unsnoozeThread(p.threadId) }
+        return { lifecycle: orchestrator.unsnoozeThread(p.threadId, p.undo) }
       }
 
       case 'thread.setKeepActive': {

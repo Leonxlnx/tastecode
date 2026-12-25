@@ -1995,6 +1995,19 @@ describe('threads', () => {
     expect(() => store.touchThread('missing', false, 50)).toThrow('thread not found')
   })
 
+  it('brings a snoozed thread back first and unread at its time, in both lists', () => {
+    store.addThread({ id: 'woken', projectPath: '/repo', provider: 'codex', title: 'Woken' })
+    store.touchThread('woken', false, 10)
+    store.sidebarThreads()
+    store.snoozeThread('woken', 100, 20)
+    expect(store.wakeSnoozedThread('woken', 99, 99)).toBeUndefined()
+    store.wakeSnoozedThread('woken', 100, 100)
+
+    const back = { lifecycle: { state: 'active', wokeAt: 100 }, unread: true, lastActiveAt: 100 }
+    expect(store.thread('woken')).toMatchObject(back)
+    expect(store.sidebarThreads().find((one) => one.id === 'woken')).toMatchObject(back)
+  })
+
   it('lists compact inactive candidates with the same eligibility and order', () => {
     store.addThread({
       id: 'early',

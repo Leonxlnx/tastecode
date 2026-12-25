@@ -59,6 +59,36 @@ export function UnarchiveIcon({ size = 16 }: { size?: number }) {
   )
 }
 
+/** Snooze: a solid clock, its hands cut out. */
+export function SnoozeIcon({ size = 16 }: { size?: number }) {
+  const cut = useMaskId('snooze')
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <defs>
+        <Cut id={cut}>
+          <path d="M8 4.6V8l2.3 1.5" strokeWidth="1.5" {...cutLine} />
+        </Cut>
+      </defs>
+      <circle mask={`url(#${cut})`} cx="8" cy="8" r="6.5" />
+    </svg>
+  )
+}
+
+/** Wake now: the same clock, an arrow rising out of it cut out (as for Unarchive). */
+export function WakeIcon({ size = 16 }: { size?: number }) {
+  const cut = useMaskId('wake')
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <defs>
+        <Cut id={cut}>
+          <path d="M8 10.9V5.3M5.7 7.5 8 5.2l2.3 2.3" strokeWidth="1.5" {...cutLine} />
+        </Cut>
+      </defs>
+      <circle mask={`url(#${cut})`} cx="8" cy="8" r="6.5" />
+    </svg>
+  )
+}
+
 const BELL =
   'M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.6L2.3 10.7a.85.85 0 0 0 .73 1.3h9.94a.85.85 0 0 0 .73-1.3L12.5 8.6V6A4.5 4.5 0 0 0 8 1.5ZM6.2 13.1a1.85 1.85 0 0 0 3.6 0Z'
 
