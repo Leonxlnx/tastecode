@@ -7,7 +7,15 @@ import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { askTab } from '../tabAsk'
 import { Empty, PaneHead } from './parts'
-import { clearFinished, runningCount, shownLine, stopTask, useTasks, type Task } from '../tasks'
+import {
+  clearFinished,
+  runningCount,
+  shownLine,
+  stopTask,
+  useTasks,
+  useTasksHeard,
+  type Task,
+} from '../tasks'
 
 const S = 1000
 const M = 60 * S
@@ -51,6 +59,7 @@ export function TasksPane({ active }: PaneProps) {
     clearFinished()
   }
 
+  const heard = useTasksHeard()
   const running = runningCount(tasks)
   const finished = tasks.length - running
 
@@ -64,7 +73,7 @@ export function TasksPane({ active }: PaneProps) {
         )}
       </PaneHead>
       <div className="yl-pane__body">
-        {tasks.length === 0 ? (
+        {tasks.length === 0 && !heard ? null : tasks.length === 0 ? (
           <Empty
             title="Nothing running"
             detail="Servers, watchers and builds that agents start show up here."

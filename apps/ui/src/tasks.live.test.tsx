@@ -54,6 +54,9 @@ describe('the Background tasks tool in the app', () => {
     act(() => root!.render(<TasksPane active={false} />))
     // It asks the server for the list once something shows it.
     expect(sent.filter((one) => one.type.startsWith('tasks.'))).toEqual([{ type: 'tasks.watch' }])
+    // Until the first list came, it doesn't claim that nothing runs.
+    expect(box.querySelector('.yl-pane__body')?.textContent).toBe('')
+    tell({ type: 'tasks.list', tasks: [] })
     expect(box.textContent).toContain('Nothing running')
 
     tell({ type: 'tasks.list', tasks: [row] })

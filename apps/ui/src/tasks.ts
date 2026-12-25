@@ -115,6 +115,8 @@ const EXAMPLES: Task[] = [
 ]
 
 let tasks = host.demo ? EXAMPLES : []
+/** The list came at least once: until then nobody knows whether something runs. */
+let heard = host.demo
 const listeners = new Set<() => void>()
 let feeds: number[] = []
 let watching = false
@@ -167,6 +169,7 @@ export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now())
       ? { ...task, from: row.chat }
       : task
   })
+  heard = true
   set([...named, ...added])
 }
 
@@ -226,6 +229,7 @@ function subscribe(listener: () => void) {
 }
 
 export const useTasks = () => useSyncExternalStore(subscribe, () => tasks)
+export const useTasksHeard = () => useSyncExternalStore(subscribe, () => heard)
 
 export const runningCount = (all: Task[]) => all.filter((task) => task.status === 'running').length
 
