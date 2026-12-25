@@ -473,8 +473,8 @@ describe('agent computer tools', () => {
       expect(describe(name)).toContain('never type passwords or other secrets')
     for (const name of ['browser_click', 'browser_type', 'browser_console'])
       expect(describe(name)).toContain('as browser_open: never password or payment fields')
-    // All 18 tools: 11,300 characters of tools/list instead of 14,361.
-    expect(JSON.stringify(tools).length).toBeLessThanOrEqual(11_300)
+    // All of them: 12,106 characters of tools/list instead of 15,167.
+    expect(JSON.stringify(tools).length).toBeLessThanOrEqual(12_106)
   })
 
   it('runs an action for the calling chat with defaults filled in', async () => {
