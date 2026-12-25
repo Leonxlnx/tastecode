@@ -1510,6 +1510,14 @@ fixed colour of his gets the same treatment.
   (`planName` in `agents.ts`): `agents.ts`, `Composer.tsx`, `OverCards.tsx`, `Profile.tsx`,
   `ProfileMenu.tsx`, `PullRequests.tsx`. The profile's list of agents is headed Agents.
 
+### `apps/ui/src`: work nobody sees (2026-12-25)
+
+- `chat/ChatView.tsx`, `chat/store.ts` (`useChat` takes what to read and whether it is in front):
+  a chat in a tab out of sight keeps what it drew while its agent works (`chat/heldChat.ts`, ours)
+  and has no moving mark and no clock. It draws everything at once when you come back.
+- `running.ts`, `running.worker.ts`, `.yl-working` in `styles/desktop.css`: while the window isn't the
+  one in use, the working marks draw about 20 times a second and the logos breathe in steps.
+
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
 - `ChatList.tsx`: Snooze in a chat's menu, under Archive's rule (`archivable`), with the times that

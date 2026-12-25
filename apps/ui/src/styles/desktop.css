@@ -3781,6 +3781,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-working 2s ease-in-out infinite;
 }
 
+/* The window is not the one in use (running.ts): ten steps a second. Drawn at every frame, the
+   logos had the whole window put together again as often, also behind other windows. */
+html[data-away] .yl-working {
+  animation-timing-function: steps(10);
+}
+
 .yl-working > .yl-logo {
   width: 14px;
   height: 14px;
