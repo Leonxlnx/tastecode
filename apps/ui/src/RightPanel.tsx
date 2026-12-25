@@ -410,6 +410,7 @@ export function RightPanel({
   pane,
   onPane,
   onOpen,
+  onPick = onOpen,
   onClose,
   onMove,
 }: {
@@ -425,6 +426,8 @@ export function RightPanel({
   onPane: (tab: TabId) => void
   /** `tab`: which one of the tool's tabs, when it isn't the first. */
   onOpen: (tool: PaneId, another?: boolean, tab?: TabId) => void
+  /** One the person picked here: its field takes the typing. */
+  onPick?: (tool: PaneId, another?: boolean) => void
   onClose: (tab: TabId) => void
   onMove: (tab: TabId, to: number) => void
 }) {
@@ -664,7 +667,7 @@ export function RightPanel({
             </div>
           )}
           <div ref={card} className="yl-panel__card">
-            {tabs.length === 0 && <Launcher news={news} onOpen={onOpen} />}
+            {tabs.length === 0 && <Launcher news={news} onOpen={onPick} />}
             {panes.map(({ key, gone }) => {
               const [who, tab] = key.split(' ') as [string, TabId]
               const Pane = toolOf(toolOfTab(tab)).pane
@@ -718,7 +721,7 @@ export function RightPanel({
             }
           })}
           value=""
-          onPick={(id) => onOpen(id as PaneId, true)}
+          onPick={(id) => onPick(id as PaneId, true)}
           onClose={(returnFocus) => {
             setMenu(null)
             if (returnFocus) plus.current?.focus({ preventScroll: true })

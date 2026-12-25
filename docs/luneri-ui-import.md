@@ -93,6 +93,8 @@ An imported chat reads like one made here: your message, one line for the work, 
   A hit of the palette waits for its message (`comes`) and keeps to its match when others come in
   above it.
 - `chat/follow.ts`: a view held where work was opened follows the end again once it is closed there.
+- `chat/items.tsx` (`Question`), `chat/VisualKinds.tsx` (`Tabs`): a card that walks to a new height says
+  `MEASURED` (`chat/follow.ts`, ours) once it was measured, and the chat stays at its end.
 - `chat/items.tsx`: `Steps`, `Work` and `Turn` have no default in their props: with Babel 8 the React
   compiler leaves such a component out (`chat/compiled.test.ts` watches the chat's files).
 - `panel/SideChat.tsx`: a side chat with no rows shows `Nothing` too.
@@ -1274,7 +1276,8 @@ place is ours (`settings/place.ts`).
 - `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
   `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
   it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
-- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
+- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`). `onPick` is a tool the
+  person picked there: an empty Browser's address takes the typing (`pickTool`, `pages/NewDesign.tsx`).
 - `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
@@ -1443,7 +1446,8 @@ fixed colour of his gets the same treatment.
   `chat/Queued.tsx`, `chat/composerNote.ts` and `chat/refill.ts` show unsent messages and retries.
 - `chat/ChatView.tsx`, `chat/FindBar.tsx`, `chat/KeepPlace.tsx`, `chat/rows.ts` and `chat/window.ts`
   keep text matches and the reader's place when only part of the chat is on screen.
-  `chat/items.tsx` keeps approvals tied to their requests. `chat/Restore.tsx` keeps earlier Undo steps.
+  `chat/items.tsx` keeps approvals tied to their requests, an approval card says a long reason
+  once, and a turn whose changes were undone offers no Commit (`undone`, from `ChatView.tsx`). `chat/Restore.tsx` keeps earlier Undo steps.
 - `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late

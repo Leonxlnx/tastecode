@@ -688,6 +688,7 @@ const ChatRow = memo(function ChatRow({
           onAgain={() => again(item.id)}
           more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item.id)}
+          undone={points.undone === item.id}
           checks={flow.checks(item, (text) => say(text, true))}
           folded={folded}
         />
