@@ -56,7 +56,11 @@ let host: HTMLElement
 const row = () => host.querySelector<HTMLButtonElement>('.yl-foot__update')
 const settings = () => host.querySelector<HTMLButtonElement>('.yl-foot__settings')!
 /** The line over the row, when something went wrong. */
-const why = () => host.querySelector('[role="alert"]')?.textContent?.trim()
+/** The reason on screen, not one whose room is closing (Fold.tsx). */
+const why = () =>
+  [...host.querySelectorAll('[role="alert"]')]
+    .find((one) => !one.closest('[inert]'))
+    ?.textContent?.trim()
 const menuText = () => document.body.textContent ?? ''
 const toggle = vi.fn()
 

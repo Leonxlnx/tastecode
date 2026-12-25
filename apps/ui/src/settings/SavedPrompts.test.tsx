@@ -46,7 +46,7 @@ const fill = (selector: string, value: string) =>
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
 
-it('keeps a new prompt, and its words while the server refuses it', () => {
+it('keeps a new prompt, and its words while the server refuses it', async () => {
   show({})
   act(() => button('New prompt').click())
   fill('input', ' Review ')
@@ -60,6 +60,9 @@ it('keeps a new prompt, and its words while the server refuses it', () => {
   act(() => button('Add').click())
   show({ saving: true })
   show({ list: [REVIEW] })
+  // The form closes its place first (Fold.tsx), out of reach meanwhile.
+  expect(host.querySelector('form')!.closest('[inert]')).not.toBeNull()
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
   expect(host.querySelector('form')).toBeNull()
   expect(host.querySelector('.yl-set__name')?.textContent).toBe('Review')
 })

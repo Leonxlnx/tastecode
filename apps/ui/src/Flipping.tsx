@@ -27,7 +27,7 @@ export class Flipping extends Component<Props> {
   }
 
   override render() {
-    const { of, className, ...rest } = this.props
+    const { of: _listed, className, ...rest } = this.props
     return (
       <div
         {...rest}
