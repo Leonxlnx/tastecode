@@ -2,46 +2,49 @@
  * A side chat you delete leaves the list at once and is deleted a little later, so Undo can
  * bring it back. Kept for the window, not the pane: closing the panel doesn't cut the time
  * short. A window that closes may be gone before its deletion is, so the chat is written down
- * from the start, and the main window finishes what was left.
+ * from the start (left.ts), and the main window finishes what was left. A chat that was used
+ * since Delete was pressed is never deleted: when in doubt it stays.
  */
 import { useSyncExternalStore } from 'react'
+import type { ChatSummary } from '@yolren/contracts'
 import { deleteChat } from '../../chat/store'
 import { host } from '../../host'
+import { chatOf, clearNote, noteOf, UNDO_MS, writeNote, type Note } from './left'
 
-export const UNDO_MS = 10_000
+export { UNDO_MS }
 
-/** One entry a chat, so windows never write over each other's: when its Undo ends. */
-const LEFT = 'yolren.sidechat.deleting.'
 /** A window in the back is late with its timers: until then its Undo may still be pressed. */
 const LATE_MS = 60_000
+/** An agent still writes to its log a little after a turn, and as the app closes. */
+const TAIL_MS = 5_000
+/** The windows hear of a turn's start a moment apart. */
+const APART_MS = 1_000
 /** Where the engine keeps which chat of a window is which of the server's (engine/chat/local.ts). */
 const ALIASES = 'tastecode.ui.chatAliases'
 
-function read(key: string) {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-function write(id: string, until: number) {
-  try {
-    localStorage.setItem(LEFT + id, String(until))
-    return true
-  } catch {
-    return false
-  }
-}
-function clear(id: string) {
-  try {
-    localStorage.removeItem(LEFT + id)
-  } catch {
-    // Nothing could be written there either.
-  }
+/** The chats as the server listed them last. */
+let listed: ReadonlyMap<string, ChatSummary> = new Map()
+
+const working = (chat: ChatSummary | undefined) =>
+  chat?.state === 'running' || chat?.state === 'waiting'
+
+/**
+ * Whether a chat was used since Delete was pressed. Its `updated` is when a turn of it last began or
+ * ended, or its agent last wrote to its log. Opening it moves that not at all, and a start of the
+ * server only where the app closed in the middle of a turn: that chat stays then. Within the time
+ * for Undo it says nothing (a stopped turn ends in it), but a chat at work does, and one that a
+ * message is sent to in the app has its note cleared at once (chat/store.ts).
+ */
+function used(chat: ChatSummary | undefined, { pressed, stopped }: Note) {
+  if (!chat) return false
+  if (chat.updated > pressed + UNDO_MS + TAIL_MS) return true
+  // A turn that is still being stopped began before the press.
+  return working(chat) && !(stopped && chat.updated <= pressed + APART_MS)
 }
 
 type Going = { id: string; title: string }
 let going: Going | null = null
+let noted: Note = { until: 0, pressed: 0 }
 let written = false
 let timer: ReturnType<typeof setTimeout> | undefined
 const listeners = new Set<() => void>()
@@ -55,46 +58,75 @@ function set(next: Going | null) {
 function deleteNow() {
   const gone = going
   if (!gone) return
-  // Undone in another window: it stays.
-  if (written && read(LEFT + gone.id) === null) return set(null)
+  const note = written ? noteOf(gone.id) : noted
+  // Undone in another window, or used there: it stays.
+  if (!note || used(listed.get(gone.id), note)) {
+    clearNote(gone.id)
+    return set(null)
+  }
   // Out of the chats first: with `going` cleared before, its row would come back for a moment.
-  deleteChat(gone.id)
+  ask(gone.id, gone.id)
   set(null)
 }
 
 export function deleteLater(chat: Going) {
   deleteNow()
+  const pressed = Date.now()
+  const stopped = working(listed.get(chat.id))
+  noted = { until: pressed + UNDO_MS, pressed, ...(stopped ? { stopped } : {}) }
   set({ id: chat.id, title: chat.title })
-  written = write(chat.id, Date.now() + UNDO_MS)
+  written = writeNote(chat.id, noted)
   timer = setTimeout(deleteNow, UNDO_MS)
 }
 
 export function undoDelete() {
-  if (going) clear(going.id)
+  if (going) clearNote(going.id)
   set(null)
 }
 
-// No one can press Undo any more: the main window hears of it, or finds it at its next start.
+/** No one can press its Undo any more: it is due at once. */
+function overdue(id: string) {
+  const note = noteOf(id)
+  return !!note && writeNote(id, { ...note, until: Date.now() - LATE_MS })
+}
+
+// The main window hears of what is left, or finds it at its next start.
 window.addEventListener('pagehide', () => {
-  if (!going) return
-  if (!written || read(LEFT + going.id) === null) return deleteNow()
-  if (write(going.id, Date.now() - LATE_MS)) set(null)
+  if (written && going && overdue(going.id)) set(null)
   else deleteNow()
+  // Asked for, and not heard about: it may not have got through.
+  for (const id of asked.values()) overdue(id)
 })
 
 /** The chats asked for under the server's id, and the id they were written down with. */
 const asked = new Map<string, string>()
-// Gone, or refused: then it is back in the list with the reason, and isn't tried again.
+
+function ask(chat: string, id: string) {
+  asked.set(chat, id)
+  deleteChat(chat)
+}
+
+/** The main window's part (`finishDeletions`): what is written down, and looked at again. */
+const left = new Set<string>()
+let waiting: ReturnType<typeof setTimeout> | undefined
+
 host.on((message) => {
-  if (message.type !== 'chat.deleted') return
-  clear(asked.get(message.chat) ?? message.chat)
-  asked.delete(message.chat)
+  if (message.type === 'chat.list') {
+    listed = new Map(message.chats.map((chat) => [chat.id, chat]))
+    // It rested and is at work again before the time for Undo is up: it is back at once.
+    if (going && !noted.stopped && used(listed.get(going.id), noted)) deleteNow()
+    if (left.size) settle()
+  } else if (message.type === 'chat.deleted') {
+    // Gone, or refused: then it is back in the list with the reason, and isn't tried again.
+    clearNote(asked.get(message.chat) ?? message.chat)
+    asked.delete(message.chat)
+  }
 })
 
 /** The server's id of a chat another window started, which this one may not have heard of. */
 function serverId(id: string): string | undefined {
   try {
-    const pairs: unknown = JSON.parse(read(ALIASES) ?? '[]')
+    const pairs: unknown = JSON.parse(localStorage.getItem(ALIASES) ?? '[]')
     const pair: unknown = Array.isArray(pairs)
       ? pairs.find((one) => Array.isArray(one) && one[0] === id)
       : undefined
@@ -104,41 +136,44 @@ function serverId(id: string): string | undefined {
   }
 }
 
+/** Deletes what is due of what was left, and comes back for what isn't yet. */
+function settle() {
+  clearTimeout(waiting)
+  let next = Infinity
+  for (const id of left) {
+    const note = noteOf(id)
+    if (!note) left.delete(id)
+    // Asked for already: it stays written down until that is answered.
+    if (!note || [...asked.values()].includes(id)) continue
+    const early = note.until + LATE_MS - Date.now()
+    if (early > 0) {
+      next = Math.min(next, early)
+      continue
+    }
+    const chat = listed.get(id) ?? listed.get(serverId(id) ?? '')
+    if (!chat) continue
+    if (used(chat, note)) clearNote(id)
+    else ask(chat.id, id)
+  }
+  // Never longer than a note is young: the clock may have been set back since.
+  if (next < Infinity) waiting = setTimeout(settle, Math.min(next, UNDO_MS + LATE_MS))
+}
+
 /** The main window's part: deletes what a window that closed had still to delete. */
 export function finishDeletions() {
-  const left = new Set<string>()
-  let listed: ReadonlySet<string> = new Set()
   const note = (key: string | null) => {
-    if (!key?.startsWith(LEFT)) return
-    const id = key.slice(LEFT.length)
-    // Asked for already: it stays written down until that is answered.
-    if ([...asked.values()].includes(id)) return
-    const until = read(key)
-    if (until !== null && Number(until) <= Date.now() - LATE_MS) left.add(id)
-  }
-  const finish = () => {
-    for (const id of left) {
-      const chat = [id, serverId(id)].find((one) => one !== undefined && listed.has(one))
-      if (chat === undefined) continue
-      left.delete(id)
-      if (read(LEFT + id) === null) continue
-      asked.set(chat, id)
-      deleteChat(chat)
-    }
+    const id = chatOf(key)
+    if (id !== undefined) left.add(id)
+    return id !== undefined
   }
   try {
     for (let i = 0; i < localStorage.length; i += 1) note(localStorage.key(i))
   } catch {
     // No storage: nothing was written down.
   }
-  host.on((message) => {
-    if (message.type !== 'chat.list') return
-    listed = new Set(message.chats.map((chat) => chat.id))
-    if (left.size) finish()
-  })
+  settle()
   window.addEventListener('storage', (e) => {
-    note(e.key)
-    if (left.size) finish()
+    if (note(e.key)) settle()
   })
 }
 
