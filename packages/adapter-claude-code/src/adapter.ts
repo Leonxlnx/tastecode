@@ -930,6 +930,8 @@ type PendingApproval = {
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
   request: ApprovalRequest
+  /** The project file it edits, which "for this session" covers from then on. */
+  editedFile: string | undefined
   /** The sub-agent that asks (`CanUseTool` `agentID`); absent for the main agent. */
   agentId: string | undefined
 }
@@ -1054,6 +1056,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #contextTokens = 0
   #disposed = false
   readonly #pendingApprovals = new Map<string, PendingApproval>()
+  /** Files the user allowed edits of for the session. Each card named exactly one. */
+  readonly #sessionFiles = new Set<string>()
   readonly #pendingUserInputs = new Map<string, PendingUserInput>()
   #streamMessageId: string | undefined
   readonly #streamBlocks = new Map<number, StreamBlock>()
@@ -1577,6 +1581,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       this.#assertThread(this.#threadId)
       this.#options = { ...this.#options, approval }
+      this.#sessionFiles.clear()
       this.#allowWhatNoLongerAsks(approval)
     })
   }
@@ -1630,6 +1635,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const pending = this.#pendingApprovals.get(approvalId)
     if (!pending) return
     if (decision === 'approve' || decision === 'approve-session') {
+      if (decision === 'approve-session' && pending.editedFile !== undefined)
+        this.#sessionFiles.add(pending.editedFile)
       const updatedPermissions =
         decision === 'approve-session'
           ? sessionPermissionUpdates(pending.toolName, pending.suggestions)
@@ -2068,6 +2075,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#pendingTaskTools.clear()
     this.#disposed = false
     this.#sessionGeneration += 1
+    this.#sessionFiles.clear()
     this.#threadId = threadId
     this.#lastTurnId = undefined
     this.#sessionId = sessionId
@@ -3198,6 +3206,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!this.#planMode && !asksIn(this.#options.approval)) {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
+    const editedFile = editedProjectFile(toolName, parsedInput, options)
+    if (!this.#planMode && editedFile !== undefined && this.#sessionFiles.has(editedFile)) {
+      return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
+    }
     // No turn needs to run: a background agent asks after the turn that started it ended.
     const id = crypto.randomUUID()
     const request = approvalRequest(id, toolName, parsedInput, options)
@@ -3225,6 +3237,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         suggestions: options.suggestions ?? [],
         toolUseId: options.toolUseID,
         request,
+        editedFile,
         agentId: options.agentID,
       })
       options.signal.addEventListener('abort', onAbort, { once: true })
@@ -3436,6 +3449,26 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 function withoutDiff(item: Item): Item {
   const { text: _text, linesAdded: _added, linesRemoved: _removed, ...rest } = item
   return rest
+}
+
+/**
+ * The file an edit changes, when "for this session" may cover it: Claude offers to accept edits
+ * without asking only for an ordinary file of the project, and the card names this one alone.
+ */
+function editedProjectFile(
+  toolName: string,
+  input: ToolInput,
+  { blockedPath, suggestions = [] }: Parameters<CanUseTool>[2],
+): string | undefined {
+  const file = input['file_path']
+  if (toolName !== 'Edit' && toolName !== 'Write') return undefined
+  if (typeof file !== 'string' || !path.isAbsolute(file)) return undefined
+  if (blockedPath !== undefined && blockedPath !== file) return undefined
+  if (suggestions.some((update) => update.type === 'addDirectories')) return undefined
+  if (!suggestions.some((update) => update.type === 'setMode' && update.mode === 'acceptEdits'))
+    return undefined
+  const resolved = path.resolve(file)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
 function approvalRequest(
