@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DubiousOwnership } from './git-ownership.js'
 import {
   commitCheckout,
+  commitFiles,
   createCheckoutBranch,
   gitError,
   pushCheckout,
@@ -82,6 +83,9 @@ async function conflicted(
   await put(1)
   expect(() => git(work, 'merge', '-q', 'other')).toThrow()
 }
+
+const committedFiles = (work: string) =>
+  git(work, '-c', 'core.quotePath=false', 'show', '--name-status', '--format=', 'HEAD').split('\n')
 
 /** A pre-commit hook of the checkout. */
 async function hook(root: string, work: string, script: string): Promise<void> {
@@ -275,6 +279,71 @@ describe('committing a checkout', () => {
     expect((refused as DubiousOwnership).message).toContain(work)
   })
   // Every step spawns git, which takes a while on a busy Windows machine.
+}, 120_000)
+
+describe('committing chosen files of a checkout', () => {
+  it('takes changed, new, deleted and renamed ones and leaves the rest as it was', async () => {
+    const { work } = await checkout()
+    for (const name of ['gone.txt', 'old name.txt', 'other.txt', 'staged.txt'])
+      await writeFile(path.join(work, name), `${name}\nwith\nlines\n`)
+    git(work, 'add', '--all')
+    git(work, 'commit', '-q', '-m', 'more')
+    await writeFile(path.join(work, 'tracked.txt'), 'two\n')
+    await writeFile(path.join(work, 'other.txt'), 'not yet\n')
+    await writeFile(path.join(work, 'staged.txt'), 'staged\n')
+    git(work, 'add', 'staged.txt')
+    await rm(path.join(work, 'gone.txt'))
+    git(work, 'mv', 'old name.txt', 'Grüße [1].txt')
+    await writeFile(path.join(work, 'new.txt'), 'new\n')
+    await writeFile(path.join(work, 'later.txt'), 'later\n')
+
+    const result = await commitFiles(work, {
+      message: 'feat: some',
+      files: ['tracked.txt', 'gone.txt', 'old name.txt', 'Grüße [1].txt', 'new.txt'],
+    })
+
+    expect(result).toEqual({ commit: git(work, 'rev-parse', 'HEAD'), branch: 'main' })
+    expect(committedFiles(work)).toEqual([
+      'R100\told name.txt\tGrüße [1].txt',
+      'D\tgone.txt',
+      'A\tnew.txt',
+      'M\ttracked.txt',
+    ])
+    expect(git(work, 'status', '--porcelain').split('\n')).toEqual([
+      'M other.txt',
+      'M  staged.txt',
+      '?? later.txt',
+    ])
+  })
+
+  it('names files from the top of the repository, also for a project further down', async () => {
+    const { work } = await checkout()
+    const project = path.join(work, 'apps', 'web')
+    await mkdir(project, { recursive: true })
+    await writeFile(path.join(project, 'one.txt'), 'one\n')
+    await writeFile(path.join(project, 'two.txt'), 'two\n')
+
+    await commitFiles(project, { message: 'one', files: ['apps/web/one.txt'] })
+
+    expect(committedFiles(work)).toEqual(['A\tapps/web/one.txt'])
+    expect(git(work, 'status', '--porcelain')).toBe('?? apps/web/two.txt')
+  })
+
+  it('says why a part of a merge, a file that went back, or no checkout makes no commit', async () => {
+    const { work } = await checkout()
+    const failure = (cwd: string, files: string[]) =>
+      commitFiles(cwd, { message: 'x', files }).catch((error: unknown) => (error as Error).message)
+    expect(await failure(work, ['tracked.txt'])).toBe('There is nothing to commit.')
+    expect(await failure(work, ['never-there.txt'])).toBe(
+      'Some of these files changed in the meantime. Look at them, then commit again.',
+    )
+    await conflicted(work, { 'tracked.txt': ['one\n', 'main\n', 'other\n'] })
+    await writeFile(path.join(work, 'tracked.txt'), 'both\n')
+    expect(await failure(work, ['tracked.txt'])).toBe(
+      'A merge is committed whole. Choose every file, then commit again.',
+    )
+    expect(await failure(await folder(), ['x'])).toBe('This folder is not a git checkout.')
+  })
 }, 120_000)
 
 describe('pushing a checkout', () => {

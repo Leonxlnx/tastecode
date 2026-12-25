@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { GitError, runGit } from '@harness/proc/git'
@@ -12,7 +13,7 @@ const READ_TIMEOUT_MS = 10_000
 // Hooks run linters, tests and builds, and a first push can be gigabytes. The window waits a
 // little longer than each of these (timeoutOf in its transport.ts), so it hears the answer.
 /** A whole commit, staging included. */
-const COMMIT_TIMEOUT_MS = 10 * 60_000
+export const COMMIT_TIMEOUT_MS = 10 * 60_000
 /** A push without a word: neither progress nor output of its hook. */
 const PUSH_QUIET_MS = 10 * 60_000
 const PUSH_TIMEOUT_MS = 60 * 60_000
@@ -29,7 +30,7 @@ export type GitCommand = (
   cwd: string,
   args: string[],
   options?: {
-    stdin?: string
+    stdin?: string | Uint8Array
     timeoutMs?: number
     /** Also ended after this long without output. */
     quietMs?: number
@@ -72,6 +73,14 @@ export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
 }
 
 const STOPPED = 'Stopped.'
+
+export const MERGE_IS_WHOLE = 'A merge is committed whole. Choose every file, then commit again.'
+export const CHANGED_MEANWHILE =
+  'Some of these files changed in the meantime. Look at them, then commit again.'
+
+/** File names as git reads them from a list: from the repository's top, any character in them. */
+export const namesForGit = (names: string[]) =>
+  names.map((name) => `:(top,literal)${name}\0`).join('')
 
 /** The commits and pushes that run now, by their checkout. */
 const running = new Map<string, Set<AbortController>>()
@@ -135,6 +144,79 @@ export async function commitCheckout(
     stdin: request.message,
     ...write(),
   })
+  return madeCommit(cwd, committed, git)
+}
+
+/**
+ * Commit only `files`, as they are on disk; what else changed or was staged stays as it was.
+ * The names are the repository's own, from its top folder, and reach git in a list, never as
+ * argv: there can be thousands, and any character can be in one.
+ */
+export async function commitFiles(
+  cwd: string,
+  request: { message: string; files: string[] },
+  git: GitCommand = runGitCommand,
+  signal?: AbortSignal,
+): Promise<{ commit: string; branch?: string }> {
+  const untracked = await git(cwd, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    '--full-name',
+    '-z',
+    '--',
+    ':/',
+  ])
+  if (untracked.code !== 0) throw notACheckout(cwd, untracked)
+  await refuseConflicts(cwd, git)
+
+  const until = Date.now() + COMMIT_TIMEOUT_MS
+  const write = () => ({ timeoutMs: Math.max(1, until - Date.now()), userAction: true, signal })
+
+  // Git takes a changed or deleted file by its name alone; a new one it has to know first.
+  const unknown = new Set(untracked.stdout.split('\0'))
+  const added = request.files.filter((name) => unknown.has(name))
+  if (added.length > 0) {
+    const staged = await git(cwd, ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+      stdin: namesForGit(added),
+      ...write(),
+    })
+    if (staged.code === -1) throw await cutOff(cwd, staged, git)
+    if (staged.code !== 0) throw gitError(staged, 'Git could not stage the changes.')
+  }
+
+  // The message is on stdin, so the names are in a file.
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'tastecode-commit-'))
+  try {
+    const list = path.join(folder, 'files')
+    await writeFile(list, namesForGit(request.files))
+    const committed = await git(
+      cwd,
+      [
+        'commit',
+        '--quiet',
+        '--file=-',
+        '--only',
+        `--pathspec-from-file=${list}`,
+        '--pathspec-file-nul',
+      ],
+      { stdin: request.message, ...write() },
+    )
+    if (/cannot do a partial commit during/i.test(committed.stderr)) throw new Error(MERGE_IS_WHOLE)
+    if (/pathspec .* did not match any file/i.test(committed.stderr))
+      throw new Error(CHANGED_MEANWHILE)
+    return await madeCommit(cwd, committed, git)
+  } finally {
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
+  }
+}
+
+/** The commit git just made, or why it made none. */
+export async function madeCommit(
+  cwd: string,
+  committed: GitCommandResult,
+  git: GitCommand,
+): Promise<{ commit: string; branch?: string }> {
   if (committed.code === -1) throw await cutOff(cwd, committed, git)
   if (committed.code !== 0) {
     if (/nothing (?:added )?to commit|no changes added to commit/i.test(output(committed))) {
@@ -175,7 +257,7 @@ const CONFLICT_MARK = /^(?:<{7,}|\|{7,}|>{7,})(?: |\r?$)/m
  * binary file, or one that a side deleted, staging would silently pick the version that
  * happens to lie there.
  */
-async function refuseConflicts(cwd: string, git: GitCommand): Promise<void> {
+export async function refuseConflicts(cwd: string, git: GitCommand): Promise<void> {
   const unmerged = await git(cwd, ['ls-files', '--unmerged', '-z', '--', ':/'])
   if (unmerged.code !== 0) throw gitError(unmerged, 'Git could not read the changes.')
   /** Each file with the sides of it that are ordinary files. */
