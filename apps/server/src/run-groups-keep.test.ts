@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
@@ -17,7 +18,7 @@ import path from 'node:path'
 import { PRODUCT_NAME, type ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RunGroups, type RunCheckout, type RunGroupStarts } from './run-groups.js'
-import { gitSentence, restoreBackup } from './run-keep.js'
+import { gitSentence, restoreBackup, saveWork } from './run-keep.js'
 import { Store } from './store.js'
 import { createWorktree, removeWorktree } from './worktree.js'
 import { runGitCommand, type GitCommand } from './workspace-git.js'
@@ -635,6 +636,22 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     expect(view?.keepNote).toMatch(/file\.txt, landed\.txt changed after the apply wrote them/)
     expect(view?.keepNote).not.toMatch(/put back as it was/)
     expect(existsSync(path.join(backups, group.id))).toBe(true)
+  })
+
+  it('saves an edit of the same length made in the second the checkout was written', async () => {
+    const { repo } = fixture()
+    git(repo, 'switch', '-c', 'harness/run')
+    // Only the second a file was written in tells git here, as where it knows no finer time.
+    git(repo, 'config', 'core.trustctime', 'false')
+    const file = path.join(repo, 'file.txt')
+    const second = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
+    utimesSync(file, second, second)
+    git(repo, 'update-index', '--refresh')
+    writeFileSync(file, 'changed!\n')
+    utimesSync(file, second, second)
+    utimesSync(path.join(repo, '.git', 'index'), second, second)
+    const saved = await saveWork(runGitCommand, repo, 'save')
+    expect(saved && git(repo, 'show', `${saved.commit}:file.txt`)).toBe('changed!')
   })
 
   it('puts back what the Keep before could not, and never deletes the only copy of it', async () => {
