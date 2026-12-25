@@ -99,7 +99,10 @@
    so the letters stand in the middle, and the word's box reaches past them: the fill is cut to it. */
 .f-home-line__word[data-last] {
   margin-right: -0.015em;
+  margin-bottom: -0.16em;
   padding-right: 0.06em;
+  /* The interface's font reaches further down than its line. */
+  padding-bottom: 0.16em;
   background: linear-gradient(
     100deg in oklab,
     var(--f-home-ink) 6%,

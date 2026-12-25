@@ -243,6 +243,11 @@ describe('where the line stands', () => {
 
   it('runs into the tint the background names, and is all ink without one or in forced colours', () => {
     expect(plain).toMatch(/var\(--home-tint, /)
+    // The fill is cut to the word's box: it reaches under the "g" and takes no room for that.
+    const last = rule(/\n\.f-home-line__word\[data-last\]/)
+    const [, room] = last.match(/padding-bottom:\s*([\d.]+)em/) ?? []
+    expect(Number(room)).toBeGreaterThan(0.1)
+    expect(last).toContain(`margin-bottom: -${room}em`)
     expect(plain).toMatch(
       /@media \(forced-colors: active\) \{ \.f-home-line__word\[data-last\] \{ background: none/,
     )
