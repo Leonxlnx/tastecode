@@ -56,6 +56,7 @@ import {
   isQueuedMoveError,
   isTurnBusyMoveError,
   resolvePendingMoveMode,
+  refusalOf,
   runnableModeFor,
   sourceHasModel,
   sourceSupportsMode,
@@ -2285,10 +2286,13 @@ export function createChatService(deps: {
       if (chat.later.length > 0) {
         if (chat.loading && chat.reading) await chat.reading.catch(() => undefined)
         if (!chat.loading) applyDeferredSetup(chat)
+        // Taken back meanwhile: it is not handed back a second time.
+        if (item.cancelled) return finishPending()
       }
       // An account move requested right before this message was refused, maybe only now that the log
       // is read: never send on the old account.
-      if (waitAccount?.failed !== undefined) {
+      const refusal = refusalOf(waitAccount)
+      if (refusal !== undefined) {
         owed = false
         chat.onTheWay--
         outbox.forget(id)
@@ -2296,7 +2300,7 @@ export function createChatService(deps: {
         if (chat.onTheWay === 0) restsUnlessStarting(chat, threadId)
         if (number >= chat.stopTo && stopping(lives, threadId, false)) tellList()
         if (chat.removed) return
-        return returnDraft(chat, id, parts, notSent(why(waitAccount.failed)), false)
+        return returnDraft(chat, id, parts, notSent(why(refusal)), false)
       }
       const modeChange = chat.modeChange ?? waitMode
       await chat.approvalChain
@@ -2947,7 +2951,10 @@ export function createChatService(deps: {
         // A send is already waiting in chat.chain behind chat.reading: let deliver()'s own
         // moveIfAsked() perform the account move before thread.sendTurn.
         chat.account = change.account
-        chat.accountMove = laterWaits.get(change)?.account ?? { target: change.account }
+        const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
+        // A message can wait for the pick before this one, which is not made any more.
+        if (chat.accountMove && chat.accountMove !== accountMove) chat.accountMove.by = accountMove
+        chat.accountMove = accountMove
       } else {
         chat.account = change.account
         const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
