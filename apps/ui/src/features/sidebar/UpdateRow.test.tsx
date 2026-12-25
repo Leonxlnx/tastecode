@@ -102,6 +102,14 @@ describe('the update row at the sidebar foot', () => {
     expect(fake.installUpdate).toHaveBeenCalledTimes(1)
   })
 
+  it('closes its place when the news is gone, and cannot be pressed meanwhile', async () => {
+    await push(READY)
+    await push({ status: 'current', currentVersion: '0.4.2' })
+    expect(row()!.closest<HTMLElement>('.yl-room')!.inert).toBe(true)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 260)))
+    expect(row()).toBeNull()
+  })
+
   it('says how far a download is, and cannot be pressed meanwhile', async () => {
     await push({ ...READY, status: 'downloading', progress: 42 })
     expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Downloading update')
