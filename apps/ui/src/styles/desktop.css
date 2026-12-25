@@ -8330,7 +8330,8 @@ button.yl-usage__use {
   align-items: center;
   gap: 6px;
   height: 32px;
-  margin: 0 2px 14px 10px;
+  /* Over cards alone, the title starts where their headings and words do. */
+  margin: 0 2px 14px 18px;
 }
 
 .yl-prof__title {

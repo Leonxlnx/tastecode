@@ -104,7 +104,7 @@ describe('the profile page', () => {
     await page()
     expect(texts('.yl-prof__label')).toEqual(['Chats', 'Turns', 'Tokens', 'Active days'])
     expect(texts('.yl-prof__detail')).toEqual([
-      '5 messages from you',
+      '5 messages',
       `${COMPACT.format(1_887)} in · ${COMPACT.format(194)} out`,
       'in the last year',
     ])

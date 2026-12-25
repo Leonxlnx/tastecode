@@ -371,7 +371,7 @@ function Totals({ stats, activeDays }: { stats: ProfileStats | null; activeDays:
     {
       label: 'Turns',
       value: stats ? NUMBER.format(stats.turns) : dash,
-      detail: stats ? plural(stats.messages, 'message') + ' from you' : undefined,
+      detail: stats ? plural(stats.messages, 'message') : undefined,
     },
     {
       label: 'Tokens',

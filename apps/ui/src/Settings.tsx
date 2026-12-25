@@ -999,11 +999,12 @@ function GitHub() {
           {canSignIn && (
             <GitHubSignIn
               look="row"
+              more={!signedOutAll && status.accounts.length > 0}
               label={
                 signedOutAll
                   ? 'Sign in again'
                   : status.accounts.length
-                    ? 'Add another account'
+                    ? 'Add account'
                     : 'Sign in with GitHub'
               }
               onDone={() => void read()}

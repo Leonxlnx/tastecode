@@ -91,7 +91,7 @@ export function useUpdateOffer(): UpdateOffer | null {
           : undefined
 
   const text = retry
-    ? 'Try again'
+    ? 'Try the update again'
     : downloading
       ? `Downloading update${update.progress === undefined ? '' : ` · ${update.progress}%`}`
       : preparing
