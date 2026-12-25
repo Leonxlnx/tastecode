@@ -32,7 +32,6 @@ import {
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
-  folderOf,
   askFind,
   leaveChatsAhead,
   leaveCrashedChat,
@@ -78,6 +77,7 @@ import {
   allProjects,
   chooseProject,
   openFolder,
+  placeName,
   refreshProject,
   switchProject,
   useWorkspace,
@@ -979,7 +979,7 @@ export function NewDesign() {
         folderPath !== null && {
           id: 'editor',
           label: `Open in ${editor.name}`,
-          detail: folderOf(folderPath),
+          detail: placeName(folderPath),
           keys: keys('editor', EDITOR_KEYS),
           icon: <EditorIcon />,
           run: () => void openInEditor({ root: folderPath }),
@@ -1045,7 +1045,7 @@ export function NewDesign() {
           id: `chat:${one.id}`,
           group: 'Chats' as const,
           label: one.title || 'New chat',
-          detail: one.cwd ? folderOf(one.cwd) : 'No folder',
+          detail: placeName(one.cwd),
           icon: <ChatIcon />,
           run: () => {
             go(`chat:${one.id}`)

@@ -40,7 +40,6 @@ import { WORDS } from './locale'
 import { lastChatModel } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
-import { folderName } from './places'
 import { PrActions } from './pr/Actions'
 import { checksOf, unread } from './pr/checks'
 import { PrDetailsSection } from './pr/Details'
@@ -49,7 +48,7 @@ import { listAgainIn, retryIn } from './pr/pace'
 import { PrReview } from './pr/Review'
 import { useDetail } from './pr/useDetail'
 import { Tip } from './Tip'
-import { projectFolders, useWorkspace } from './workspace'
+import { placeName, projectFolders, useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
 import { copyText } from './clipboard'
@@ -793,7 +792,7 @@ function Detail({
             Chat about it
             <Tip
               label={
-                pr.folder ? `A new chat in ${folderName(pr.folder)}` : 'A new chat, with no folder'
+                pr.folder ? `A new chat in ${placeName(pr.folder)}` : 'A new chat, with no folder'
               }
             />
           </button>
@@ -820,14 +819,14 @@ function Detail({
             >
               {busy ? <RunningIcon kind="chase" /> : <BranchIcon size={14} />}
               Check out
-              <Tip label={`gh pr checkout in ${folderName(pr.folder)}`} />
+              <Tip label={`gh pr checkout in ${placeName(pr.folder)}`} />
             </button>
           )}
           <span className="yl-prd__where">
             {pr.folder ? (
               <>
                 <FolderIcon size={14} />
-                {folderName(pr.folder)}
+                {placeName(pr.folder)}
               </>
             ) : (
               'Not opened here'
@@ -1166,7 +1165,7 @@ export function PullRequests({
     setBusy(pr.url)
     const done = await checkOutPr(pr.folder, pr.repo, pr.number)
     setBusy(null)
-    if (done.ok) say(`${done.branch ?? pr.branch} is checked out in ${folderName(pr.folder)}`)
+    if (done.ok) say(`${done.branch ?? pr.branch} is checked out in ${placeName(pr.folder)}`)
     else say(done.error ?? 'It couldn’t be checked out.', true)
   }
 

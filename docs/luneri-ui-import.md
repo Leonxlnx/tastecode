@@ -1448,6 +1448,11 @@ fixed colour of his gets the same treatment.
   keep text matches and the reader's place when only part of the chat is on screen.
   `chat/items.tsx` keeps approvals tied to their requests, an approval card says a long reason
   once, and a turn whose changes were undone offers no Commit (`undone`, from `ChatView.tsx`). `chat/Restore.tsx` keeps earlier Undo steps.
+- `styles/desktop.css`: `.yl-edge::after` rests clear and its fade ends at full. Why: a box too short
+  to scroll has no scroll timeline, so the fade lay over the first message of a short side chat.
+- `chat/ChatView.tsx`, `Composer.tsx`, `pages/NewDesign.tsx`, `panel/SideChat.tsx`, `panel/parts.tsx` and
+  `PullRequests.tsx` name a folder with `placeName` (`workspace.ts`). Why: a renamed or imported project
+  had its name in the sidebar and the folder's in the head of its chats.
 - `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late

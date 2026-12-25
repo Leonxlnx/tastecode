@@ -40,7 +40,6 @@ import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
 import {
   deleteChat,
-  folderOf,
   isBlank,
   openChat,
   sendMessage,
@@ -87,6 +86,7 @@ import { useAgents } from '../agents'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
+import { placeName } from '../workspace'
 
 const DAY = 24 * 60 * 60 * 1000
 const NONE: string[] = []
@@ -673,7 +673,7 @@ export function SideChatPane({
                         <span className="yl-hist__text">
                           <span className="yl-hist__title">{one.title}</span>
                           <span className="yl-hist__sub">
-                            {folderOf(one.cwd)}
+                            {placeName(one.cwd)}
                             {one.state === 'waiting'
                               ? ' · needs you'
                               : one.state === 'running'

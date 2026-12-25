@@ -13,8 +13,8 @@ import { useCurrentChat, useSummary } from '../chat/store'
 import { chatFolder } from '../chat/folder'
 import { useGoneFolders } from '../features/sidebar/gone'
 import { shortPath } from '../paths'
-import { folderName, NO_FOLDER } from '../places'
-import { openFolder, projectOf, useWorkspace } from '../workspace'
+import { NO_FOLDER } from '../places'
+import { openFolder, placeName, projectOf, useWorkspace } from '../workspace'
 
 export function PaneHead({
   title,
@@ -173,7 +173,7 @@ export function useFolder(of?: string | null): {
     const path = chatFolder(summary)
     return {
       path,
-      name: summary.cwd ? folderName(summary.cwd) : 'No folder',
+      name: placeName(summary.cwd),
       display: summary.checkout
         ? shortPath(summary.checkout)
         : summary.cwd
