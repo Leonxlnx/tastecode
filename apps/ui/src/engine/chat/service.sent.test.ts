@@ -14,6 +14,7 @@ import {
   memoryKept,
   runningHistory,
   turnCompleted,
+  turnStarted,
   type Answers,
 } from './chat.test-support'
 import { OUTBOX_KEY } from './outbox'
@@ -57,6 +58,7 @@ const engine = (
       'thread.changeProvider': () => ({}),
       'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
       'thread.steerQueuedTurn': () => ({}),
+      'thread.interrupt': () => ({}),
     },
     answers,
   })
@@ -207,6 +209,88 @@ describe('each message goes to the agent it was written for', () => {
     await wait()
     expect(went(h)).toEqual(['one', 'two'])
     expect(h.latestInfo().setup?.agent).toBe('claude-code')
+  })
+})
+
+describe('a message that waits to move the chat stays when Stop is pressed', () => {
+  const stop = (h: Awaited<ReturnType<typeof openChat>>) =>
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+  /** One waits for Claude, Stop is pressed and the turn ends on it. */
+  const stopped = async (answers: Answers = running) => {
+    const h = await openChat(answers)
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    stop(h)
+    await wait()
+    h.pushEvent(turnCompleted('t1', 'interrupted'), 4)
+    await wait(4000)
+    return h
+  }
+
+  it('until you send again, then goes before the new one', async () => {
+    const h = await stopped()
+    expect(went(h)).toEqual([])
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    expect(h.of('chat.queue').at(-1)).toMatchObject({ held: true })
+    expect(h.of('chat.queue').at(-1)!.items).toHaveLength(1)
+    expect(h.of('chat.list').at(-1)!.chats[0]!.state).toBe('idle')
+
+    h.send('and you too', { setup: CLAUDE })
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'for Claude', 'and you too'])
+  })
+
+  it('and goes with its own Send now', async () => {
+    const h = await stopped()
+    const [item] = h.of('chat.queue').at(-1)!.items
+    h.service.handle({ type: 'chat.queued', chat: 'th-1', item: item! })
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'for Claude'])
+  })
+
+  it('and lets one the server holds go first when you send that', async () => {
+    const h = await stopped(oneWaits)
+    h.transport.emit('thread.queue', {
+      ...nothingWaits,
+      items: oneWaits['thread.queue']().items,
+      held: true,
+    })
+    h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
+    await wait()
+    expect(h.asked('thread.steerQueuedTurn')).toHaveLength(1)
+    h.transport.emit('thread.queue', nothingWaits)
+    h.pushEvent(turnStarted('t2'), 5)
+    await wait(4000)
+    expect(went(h)).toEqual([])
+    h.pushEvent(turnCompleted('t2'), 6)
+    await wait(4000)
+    expect(went(h)).toEqual(['claude-code', 'for Claude'])
+  })
+
+  it('and is gone for good once you take it back', async () => {
+    const h = await stopped()
+    const [item] = h.of('chat.queue').at(-1)!.items
+    h.service.handle({ type: 'chat.unqueue', id: 'u1', chat: 'th-1', item: item! })
+    h.send('for Codex', { setup: CODEX })
+    await wait()
+    expect(went(h)).toEqual(['for Codex'])
+  })
+
+  it('but goes after the turn when the Stop was refused', async () => {
+    const h = await openChat({
+      ...running,
+      'thread.interrupt': () => {
+        throw new Error('no')
+      },
+    })
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    stop(h)
+    await wait()
+    expect(went(h)).toEqual([])
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'for Claude'])
   })
 })
 

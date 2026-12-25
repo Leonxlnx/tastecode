@@ -48,8 +48,10 @@ export function createQueue<C extends Queued>(deps: {
   why: (error: unknown) => string
   /** Locally pending unsent items shown as queued (after server-queued items). */
   localItems?: (chat: C) => readonly string[]
+  /** Whether a Stop holds those until you send again. */
+  holds?: (chat: C) => boolean
 }) {
-  const { request, emit, chatOf, flush, note, why, localItems } = deps
+  const { request, emit, chatOf, flush, note, why, localItems, holds } = deps
   /** Chats for which local-only queue updates were emitted before any server `thread.queue`. */
   const emittedLocal = new Set<string>()
 
@@ -74,7 +76,7 @@ export function createQueue<C extends Queued>(deps: {
   /** Those being taken back in this window. */
   const taking = new Set<string>()
   function say(chat: C, said: Told) {
-    const held = said.back || said.held
+    const held = holds?.(chat) || said.back || said.held
     const extra = localItems?.(chat).filter((id) => !said.items.includes(id)) ?? []
     const items = extra.length > 0 ? [...said.items, ...extra] : said.items
     emittedLocal.delete(chat.ui)
@@ -95,7 +97,14 @@ export function createQueue<C extends Queued>(deps: {
     const local = localItems?.(chat) ?? []
     if (local.length > 0) emittedLocal.add(chat.ui)
     else if (!emittedLocal.delete(chat.ui)) return
-    emit({ type: 'chat.queue', chat: chat.ui, items: [...local], steer: false })
+    const held = local.length > 0 && holds?.(chat)
+    emit({
+      type: 'chat.queue',
+      chat: chat.ui,
+      items: [...local],
+      steer: false,
+      ...(held ? { held } : {}),
+    })
   }
 
   /** Whether the server sends a chat's waiting messages by itself: no Stop holds them, and the
