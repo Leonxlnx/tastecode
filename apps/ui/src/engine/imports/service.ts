@@ -89,7 +89,8 @@ export function createImportsService(deps: {
   let queued = false
   let asking = false
   let again = false
-  let waiting = false
+  /** The ask planned next. A sooner one takes its place. */
+  let waiting: { ms: number } | undefined
   /** How long the next ask after a failure waits. */
   let retry = RETRY_FAILED_MS
 
@@ -161,21 +162,22 @@ export function createImportsService(deps: {
       read()
       return
     }
-    if (waiting) return
     // A source that failed to list is asked for again too, more slowly: left alone, a count
     // that leaves a tool out would stand until the list happened to be read again.
-    let wait: number | undefined
-    if (!readFailed && scanning()) wait = RESCAN_MS
-    else if (readFailed || failing()) {
-      wait = retry
-      retry = Math.min(retry * 2, RETRY_FAILED_MAX_MS)
-    } else retry = RETRY_FAILED_MS
-    if (wait === undefined) return
-    waiting = true
+    const listing = !readFailed && scanning()
+    if (!listing && !readFailed && !failing()) {
+      retry = RETRY_FAILED_MS
+      return
+    }
+    const next = { ms: listing ? RESCAN_MS : retry }
+    if (waiting && waiting.ms <= next.ms) return
+    if (!listing) retry = Math.min(retry * 2, RETRY_FAILED_MAX_MS)
+    waiting = next
     later(() => {
-      waiting = false
+      if (waiting !== next) return
+      waiting = undefined
       if (watching) read()
-    }, wait)
+    }, next.ms)
   }
 
   // Before the line is dialled: a push is only read for a channel someone listens to.
@@ -191,6 +193,7 @@ export function createImportsService(deps: {
     if (next.state === 'finished' && was !== 'finished') read()
   })
   connection.onResync(() => {
+    retry = RETRY_FAILED_MS
     if (watching) read()
   })
 
