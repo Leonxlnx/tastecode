@@ -1159,7 +1159,7 @@ describe('cached account reads', () => {
 
   it('believes the CLI again a while after a refusal: the same account can sign in elsewhere', async () => {
     const account = vi.fn().mockResolvedValue(signedIn)
-    const { registry } = setup({
+    const { registry, hooks } = setup({
       accountCacheMs: 60_000,
       services: { 'claude-code': { account } },
     })
@@ -1172,8 +1172,14 @@ describe('cached account reads', () => {
       await registry.recheckAccount('claude-code')
       now.mockReturnValue(refused + 60_000)
       await expect(control.account()).resolves.toMatchObject({ signedIn: false })
+      hooks.onLogin.mockClear()
       now.mockReturnValue(refused + 6 * 60_000)
       await expect(control.account()).resolves.toEqual(signedIn)
+      expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+        loginId: null,
+        success: true,
+        error: null,
+      })
     } finally {
       now.mockRestore()
     }

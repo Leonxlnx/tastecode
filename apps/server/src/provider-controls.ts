@@ -1660,11 +1660,15 @@ export class ProviderControls {
             (!raw.signedIn || (entry.value?.email && raw.email && entry.value.email !== raw.email))
           )
             this.#signInRefused.delete(key)
+          const wasRefused = this.#signInRefused.has(key)
           const account =
             raw.signedIn && this.#isSignInRefused(key) ? { ...raw, signedIn: false } : raw
           if (owned()) {
             entry.value = account
             entry.at = Date.now()
+            // Windows show it as signed out and need not ask again by themselves.
+            if (wasRefused && account.signedIn && !this.#closed)
+              this.#options.onLogin?.(provider, { loginId: null, success: true, error: null })
           }
           if (newest()) this.#settleLaunch(provider, entry, owned(), account)
           return account
