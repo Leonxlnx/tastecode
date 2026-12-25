@@ -249,19 +249,31 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     timer = setTimeout(() => void refresh(), CHANGED_MS)
   })
   // Settled, snoozed or woken, by any client: the list says the same, without a read.
-  connection.on('thread.lifecycle', ({ threadId, lifecycle }) => {
+  connection.on('thread.lifecycle', ({ threadId, lifecycle, unread, lastActiveAt }) => {
     let found = false
+    /** The chat's row as the change left it: one that came back may be new and first. */
+    const changed = (session: ServerSession): ServerSession => ({
+      ...session,
+      lifecycle,
+      ...(lastActiveAt === undefined ? {} : { lastActiveAt }),
+      ...(unread === undefined ? {} : { unread }),
+      // Its status says the same of a chat at rest.
+      ...(unread !== undefined && (!session.status || /^(idle|ready)$/.test(session.status))
+        ? { status: unread ? ('ready' as const) : ('idle' as const) }
+        : {}),
+    })
     read = read.map((project) => {
       if (!project.sessions.some((session) => session.id === threadId)) return project
       found = true
       return {
         ...project,
         sessions: project.sessions.map((session) =>
-          session.id === threadId ? { ...session, lifecycle } : session,
+          session.id === threadId ? changed(session) : session,
         ),
       }
     })
     if (!found) return
+    settle()
     // The server's word on it is newer than one of ours: a chat put away wakes up when a
     // message is sent to it, say.
     const patch = patches.get(threadId)

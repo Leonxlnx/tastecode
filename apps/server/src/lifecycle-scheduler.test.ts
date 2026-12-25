@@ -33,6 +33,29 @@ describe('LifecycleScheduler', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('wakes by the clock on the wall after the computer slept', async () => {
+    vi.useFakeTimers({ now: 0 })
+    const HOUR = 3_600_000
+    let nextAt: number | undefined = 10 * HOUR
+    const refresh = vi.fn(() => {
+      nextAt = undefined
+    })
+    const readNextAt = vi.fn(() => nextAt)
+    const scheduler = new LifecycleScheduler(refresh, readNextAt)
+
+    scheduler.changed()
+    await vi.advanceTimersByTimeAsync(HOUR)
+    expect(refresh).not.toHaveBeenCalled()
+    // Looking at the clock reads nothing.
+    expect(readNextAt).toHaveBeenCalledOnce()
+    // The lid closes for the night: the clock moves on, the timers do not.
+    vi.setSystemTime(10 * HOUR + 1)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('retries a due but blocked thread without a tight timer loop', async () => {
     vi.useFakeTimers({ now: 10_000 })
     const refresh = vi.fn()

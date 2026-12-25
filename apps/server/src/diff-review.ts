@@ -1311,6 +1311,20 @@ export class LostLettersError extends Error {
   }
 }
 
+/** An Undo that could not write a file, such as one another program has open. */
+export class UndoStoppedError extends Error {
+  /** `left`: the files that could not be put back as they were before the Undo either. */
+  constructor(left: readonly string[], cause: unknown) {
+    super(
+      left.length === 0
+        ? 'A file could not be written, so nothing was changed. Close it in other programs and try again.'
+        : `Undo stopped part-way and could not put these files back: ${left.slice(0, 5).join(', ')}${left.length > 5 ? ', …' : ''}.`,
+      { cause },
+    )
+    this.name = 'UndoStoppedError'
+  }
+}
+
 /**
  * Reverse one provider or Git-generated patch without touching unrelated work. A turn's patch is
  * kept as text, in which a letter of a file that is not UTF-8 is lost: those lines are taken
@@ -1872,6 +1886,56 @@ async function reverseSectionsAtomically(
     }
   }
 
+  try {
+    await writeReversed(root, touchedPaths, deleting, { original, final })
+  } catch (error) {
+    // Part of it is on disk by now, and what was deleted is only in memory.
+    throw new UndoStoppedError(await putBackOriginals(root, touchedPaths, original), error)
+  }
+}
+
+/** Puts files back as they were read before the first write. Returns those it could not. */
+async function putBackOriginals(
+  root: string,
+  touchedPaths: readonly string[],
+  original: ReadonlyMap<string, StagedEntry>,
+): Promise<string[]> {
+  const left: string[] = []
+  const was = (rel: string) => original.get(rel) ?? null
+  // What was not there goes first: a file can stand where a folder was.
+  const order = [
+    ...touchedPaths.filter((rel) => was(rel) === null),
+    ...touchedPaths.filter((rel) => was(rel)?.kind === 'dir'),
+    ...touchedPaths.filter((rel) => was(rel)?.kind === 'file'),
+  ]
+  for (const rel of order) {
+    const abs = path.join(root, ...rel.split('/'))
+    const before = was(rel)
+    try {
+      const now = await readStagedEntry(abs).catch(() => null)
+      if (now !== 'unsupported' && sameStagedEntry(now, before)) continue
+      if (now !== null && now !== 'unsupported' && now.kind === 'file' && before?.kind !== 'file')
+        await rm(abs, { force: true })
+      if (before === null) await pruneEmptyDirs(root, abs)
+      else if (before.kind === 'dir') await mkdir(abs, { recursive: true })
+      else {
+        await mkdir(path.dirname(abs), { recursive: true })
+        await writeFile(abs, before.bytes)
+        if (process.platform !== 'win32') await chmod(abs, before.mode)
+      }
+    } catch {
+      left.push(rel)
+    }
+  }
+  return left
+}
+
+async function writeReversed(
+  root: string,
+  touchedPaths: readonly string[],
+  deleting: ReadonlySet<string>,
+  { original, final }: PreparedReverse,
+): Promise<void> {
   // Phase 1: remove deleted files and prune empty parent directories inside root.
   for (const rel of deleting) {
     const abs = path.join(root, ...rel.split('/'))
