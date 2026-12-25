@@ -852,7 +852,11 @@ export class RunGroups {
       )
     }
 
-    const backup = path.join(this.#backups, groupId)
+    // Copies an earlier Keep could not put back stay where its message said they are:
+    // they may be the only ones left of what the person had in those files.
+    let backup = path.join(this.#backups, groupId)
+    for (let next = 2; hasBackup(backup); next += 1)
+      backup = path.join(this.#backups, `${groupId}-${next}`)
     rmSync(backup, { recursive: true, force: true })
     let keepingStarted = false
     let restoreFailed = false
