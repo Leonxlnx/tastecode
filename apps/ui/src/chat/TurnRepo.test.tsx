@@ -5,7 +5,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const git = vi.hoisted(() => ({ repo: false, clean: false, asked: [] as (string | null)[] }))
+const git = vi.hoisted(() => ({
+  repo: false,
+  clean: false,
+  asked: [] as (string | null)[],
+  reads: [] as unknown[],
+}))
 vi.mock('../agents', async (actual) => ({
   ...(await actual<typeof import('../agents')>()),
   useAccountOut: () => false,
@@ -17,8 +22,9 @@ vi.mock('../icons', async (actual) => ({
 }))
 vi.mock('../features/git/where', async (actual) => ({
   ...(await actual<typeof import('../features/git/where')>()),
-  useRepo: (path: string | null) => {
+  useRepo: (path: string | null, fresh?: unknown) => {
     git.asked.push(path)
+    if (fresh !== git.reads.at(-1)) git.reads.push(fresh)
     return path
       ? {
           path,
@@ -51,6 +57,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   git.asked = []
+  git.reads = []
   git.clean = false
 })
 afterEach(() => {
@@ -124,5 +131,16 @@ describe('the card of changed files', () => {
     expect(buttons()).toContain('Review changes')
     expect(buttons()).not.toContain('Commit')
     expect(buttons()).not.toContain('Create PR')
+  })
+
+  it('reads the folder again when its changes are undone and when they are put back', () => {
+    git.repo = true
+    render(true)
+    expect(git.reads).toHaveLength(1)
+    render()
+    expect(git.reads).toHaveLength(2)
+    expect(buttons()).toContain('Commit')
+    render(true)
+    expect(git.reads).toHaveLength(3)
   })
 })
