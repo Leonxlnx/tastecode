@@ -483,9 +483,14 @@ async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolea
 
 const OWNED_PROCESSES_SUBDIR = 'owned-processes'
 const OWNER_FILE_PATTERN = /^owner-(\d+)-[0-9a-f]+\.json$/
-const START_TIME_BATCH_MS = 15
+/** On Windows each question starts a PowerShell, so only what still runs after a while is asked
+    about: a short git or version call has ended by then. Until then a child is known by its
+    program and when it was started. */
+const START_TIME_BATCH_MS = process.platform === 'win32' ? 4_000 : 15
 const START_TIME_TOLERANCE_MS = 3_000
 const BOOT_TOLERANCE_MS = 10_000
+/** A `.cmd` shim starts the real program well within this, on a slow computer too. */
+const SHIM_CHILD_MS = 60_000
 const MAX_DESCENDANT_ONLY_AGE_MS = 24 * 60 * 60 * 1_000
 const SYNC_SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4))
 
@@ -1005,6 +1010,19 @@ function identityMismatch(
   }
 }
 
+/** Written before this computer started: nothing of it can run any more. */
+function isPreBoot(record: OwnedProcessRecord, options: ReapOrphansOptions): boolean {
+  const now = options.now ?? Date.now()
+  const cutoff = (options.bootTimeMs ?? now - os.uptime() * 1_000) - BOOT_TOLERANCE_MS
+  return (
+    record.ownerRecordedAt < cutoff && record.entries.every((entry) => entry.spawnedAtMs < cutoff)
+  )
+}
+
+/** Whether what runs now has to be asked for (seconds on a busy Windows PC) to judge the records. */
+const needsSnapshot = ({ candidates, options }: ReturnType<typeof prepareReap>): boolean =>
+  candidates.some(({ record }) => record.entries.length > 0 && !isPreBoot(record, options))
+
 type ReapTarget = ReapOrphansResult['reaped'][number]
 
 function planOrphanReap(
@@ -1012,8 +1030,6 @@ function planOrphanReap(
   snapshot: readonly LiveProcessInfo[],
 ) {
   const now = options.now ?? Date.now()
-  const bootTimeMs = options.bootTimeMs ?? now - os.uptime() * 1_000
-  const bootCutoff = bootTimeMs - BOOT_TOLERANCE_MS
   const byPid = new Map<number, LiveProcessInfo>()
   for (const proc of snapshot) byPid.set(proc.pid, proc)
   const selfPgid = options.selfPgid ?? byPid.get(selfPid)?.pgid
@@ -1048,9 +1064,7 @@ function planOrphanReap(
   }
 
   for (const { file, record } of candidates) {
-    const preBoot =
-      record.ownerRecordedAt < bootCutoff &&
-      record.entries.every((entry) => entry.spawnedAtMs < bootCutoff)
+    const preBoot = isPreBoot(record, options)
     const alive = !preBoot && ownerIsAlive(record, byPid.get(record.ownerPid), options)
     if (!alive) removableFiles.push(file)
     if (preBoot || alive) {
@@ -1082,11 +1096,19 @@ function planOrphanReap(
       } else if (stale) {
         skipped.push({ pid, reason: 'stale-leaderless' })
       } else {
+        // Windows gives a process id out again, and a child keeps its dead parent's. While the
+        // record was written the parent still ran, so what it names then is that parent's; one
+        // started later may belong to another program, unless the owner was just seen to end.
+        const latest = options.ownerConfirmedDead
+          ? Infinity
+          : Math.max(record.ownerRecordedAt, entry.spawnedAtMs + SHIM_CHILD_MS) +
+            START_TIME_TOLERANCE_MS
         const orphans = snapshot.filter(
           (proc) =>
             proc.ppid === pid &&
             proc.pid !== selfPid &&
-            proc.startedAtMs >= entry.spawnedAtMs - START_TIME_TOLERANCE_MS,
+            proc.startedAtMs >= entry.spawnedAtMs - START_TIME_TOLERANCE_MS &&
+            proc.startedAtMs <= latest,
         )
         if (orphans.length === 0) skipped.push({ pid, reason: 'gone' })
         for (const orphan of orphans) schedule({ pid: orphan.pid, command })
@@ -1166,7 +1188,9 @@ export async function reapOrphanedProcesses(
 ): Promise<ReapOrphansResult> {
   const request = prepareReap(dataDir, options)
   if (!request.candidates.length) return { reaped: [], skipped: [] }
-  const snapshot = options.snapshot ?? (await readProcessSnapshotAsync(request.platform))
+  const snapshot =
+    options.snapshot ??
+    (needsSnapshot(request) ? await readProcessSnapshotAsync(request.platform) : [])
   if (!snapshot) return { reaped: [], skipped: [] }
   const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
   const reaped: ReapOrphansResult['reaped'] = []
@@ -1191,7 +1215,8 @@ export function reapOrphanedProcessesSync(
 ): ReapOrphansResult {
   const request = prepareReap(dataDir, options)
   if (!request.candidates.length) return { reaped: [], skipped: [] }
-  const snapshot = options.snapshot ?? readProcessSnapshotSync(request.platform)
+  const snapshot =
+    options.snapshot ?? (needsSnapshot(request) ? readProcessSnapshotSync(request.platform) : [])
   if (!snapshot) return { reaped: [], skipped: [] }
   const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
   for (const target of targets) void terminateTarget(target, options, 'sync')
