@@ -151,3 +151,26 @@ describe('Continue after the app closed', () => {
     expect(sent('chat.queued')).toEqual([{ type: 'chat.queued', chat: 'c1', item: 'go' }])
   })
 })
+
+describe('the messages that wait', () => {
+  it('closes the place of one that went, and only then lets go of it', async () => {
+    await state('running')
+    await tell({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [{ item: asked('q2', 'then ship', true) }],
+    })
+    await queue(['q1', 'q2'], false)
+    expect(waiting()).toEqual(['and the tests', 'then ship'])
+    await tell({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [{ item: asked('q1', 'and the tests') }],
+    })
+    await queue(['q2'], false)
+    const rows = [...page.querySelectorAll('.yl-queue__row')]
+    expect(rows.map((row) => row.closest('.yl-room')!.hasAttribute('inert'))).toEqual([true, false])
+    await act(() => new Promise((done) => setTimeout(done, 300)))
+    expect(waiting()).toEqual(['then ship'])
+  })
+})

@@ -84,6 +84,7 @@ import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
 import { ContextChip } from '../features/context/ContextChip'
 import { FolderChip } from '../features/editors/FolderChip'
+import { FoldEach } from '../Fold'
 import { Quote } from '../features/quote/Quote'
 import { useKeys } from '../features/shortcuts/keys'
 import {
@@ -445,6 +446,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
   )
 }
 
+const queueKey = (item: ChatItem) => item.id
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
 
 /** About how many steps' height a row inside a finished turn's work takes. */
@@ -1607,46 +1609,50 @@ export function ChatView({
           <div className="yl-acc__inner">
             <div className="yl-queue">
               <div className="yl-queue__card">
-                {queueShown.map((item, index) =>
-                  item.kind === 'user' ? (
-                    <div key={item.id} className="yl-queue__row">
-                      <span className="yl-queue__mark">
-                        <HistoryIcon size={14} />
-                      </span>
-                      <span className="yl-queue__words">
-                        {(() => {
-                          return item.parts.map((part, i) =>
-                            'text' in part ? (
-                              <span key={i}>{part.text}</span>
-                            ) : 'image' in part ? (
-                              <span
-                                key={i}
-                                className="yl-msg__chip"
-                                title={part.image}
-                                data-peek={part.thumb}
-                              >
-                                {part.thumb && <img src={part.thumb} alt="" />}
-                                Image {imageNumber(item.parts, i)}
-                              </span>
-                            ) : (
-                              <span key={i} className="yl-msg__chip" title={part.file}>
-                                <span className="yl-msg__name">{part.file}</span>
-                              </span>
-                            ),
-                          )
-                        })()}
-                      </span>
-                      {index > 0 && (
-                        <button
-                          className="yl-queue__one yl-hov"
-                          onClick={() => sendQueuedNow(id, item.id)}
-                        >
-                          Send now
-                        </button>
-                      )}
-                      <QueueRowActs chat={id} item={item} />
-                    </div>
-                  ) : null,
+                {queueShown.length > 0 && (
+                  <FoldEach items={queueShown} keyOf={queueKey}>
+                    {(item) =>
+                      item.kind === 'user' && (
+                        <div className="yl-queue__row">
+                          <span className="yl-queue__mark">
+                            <HistoryIcon size={14} />
+                          </span>
+                          <span className="yl-queue__words">
+                            {(() => {
+                              return item.parts.map((part, i) =>
+                                'text' in part ? (
+                                  <span key={i}>{part.text}</span>
+                                ) : 'image' in part ? (
+                                  <span
+                                    key={i}
+                                    className="yl-msg__chip"
+                                    title={part.image}
+                                    data-peek={part.thumb}
+                                  >
+                                    {part.thumb && <img src={part.thumb} alt="" />}
+                                    Image {imageNumber(item.parts, i)}
+                                  </span>
+                                ) : (
+                                  <span key={i} className="yl-msg__chip" title={part.file}>
+                                    <span className="yl-msg__name">{part.file}</span>
+                                  </span>
+                                ),
+                              )
+                            })()}
+                          </span>
+                          {item !== queueShown[0] && (
+                            <button
+                              className="yl-queue__one yl-hov"
+                              onClick={() => sendQueuedNow(id, item.id)}
+                            >
+                              Send now
+                            </button>
+                          )}
+                          <QueueRowActs chat={id} item={item} />
+                        </div>
+                      )
+                    }
+                  </FoldEach>
                 )}
               </div>
               <div className="yl-queue__tray">
