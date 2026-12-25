@@ -10,6 +10,7 @@
  * picker asks for it; in a plain browser its path is typed). Answered by the engine's
  * `skills` service (engine/skills/service.ts), as the classic client's Settings › Skills did.
  */
+import { Fold } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { AgentSkill, AgentSkillsState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
@@ -114,7 +115,7 @@ function SkillRow({
                 It needs {one.dependency}: {one.message}
               </p>
             ))}
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             <p className="yl-set__note">
               {skill.path ? (
                 <span className="yl-set__path">{skill.path}</span>
@@ -199,7 +200,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
                   Install
                 </button>
               </div>
-              {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+              <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             </form>
           </div>
         </div>
