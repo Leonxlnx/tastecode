@@ -98,7 +98,8 @@ describe('New project', () => {
     }
     const { done, go } = await create()
     expect(addFolder).toHaveBeenCalledOnce()
-    expect(done).toHaveBeenCalledOnce()
+    // The chat box behind the sheet takes the keyboard only once the sheet goes.
+    expect(done).not.toHaveBeenCalled()
     const note = page.querySelector('.yl-np__error')!
     expect(note.textContent).toBe('Git isn’t installed, so shop was made without a repository.')
     expect(note.hasAttribute('data-note')).toBe(true)
@@ -107,8 +108,37 @@ describe('New project', () => {
     expect(closeNewProject).not.toHaveBeenCalled()
     await act(async () => go.click())
     await settle()
+    expect(done).toHaveBeenCalledOnce()
     expect(closeNewProject).toHaveBeenCalledOnce()
     expect(addFolder).toHaveBeenCalledOnce()
+  })
+
+  const press = (key: string, more: KeyboardEventInit = {}) =>
+    act(async () => {
+      const on = document.activeElement ?? document.body
+      on.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
+      )
+    })
+
+  it('keeps Tab inside, and gives the keyboard back when it is closed', async () => {
+    const from = document.createElement('button')
+    page.before(from)
+    from.focus()
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
+    await settle()
+    const go = page.querySelector<HTMLButtonElement>('.yl-np__go')!
+    const glyph = page.querySelector<HTMLButtonElement>('.yl-np__glyph')!
+    go.focus()
+    await press('Tab')
+    expect(document.activeElement).toBe(glyph)
+    await press('Tab', { shiftKey: true })
+    expect(document.activeElement).toBe(go)
+    await press('Escape')
+    await settle()
+    expect(closeNewProject).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(from)
+    from.remove()
   })
 
   const typeInto = (input: HTMLInputElement, words: string) =>
@@ -130,6 +160,10 @@ describe('New project', () => {
     )
     await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
     const signal = cloneProject.mock.calls[0]![3]!
+    expect(signal.aborted).toBe(false)
+    // A stray click beside the sheet is no Cancel.
+    const beside = page.querySelector('.yl-np__scrim')!
+    await act(async () => beside.dispatchEvent(new Event('pointerdown', { bubbles: true })))
     expect(signal.aborted).toBe(false)
     await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__cancel')!.click())
     expect(signal.aborted).toBe(true)

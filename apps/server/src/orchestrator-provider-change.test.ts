@@ -853,6 +853,26 @@ describe('another account of the same provider', () => {
     await orchestrator.disposeAll()
   })
 
+  it('continues a chat in another project as text that names the folder it was about', async () => {
+    const { orchestrator, store, launches, sessions, repo, chat } = await chatWithAnswer({
+      forks: ['codex'],
+    })
+    const other = repository()
+
+    const later = await orchestrator.startThread('codex', other, { continueFrom: chat.id })
+    await send(orchestrator, later.id, 'Do the same here')
+
+    // No copy of the session: it would go on in the first project's folder.
+    expect(launches.at(-1)).toMatchObject({ kind: 'start', workspacePath: other })
+    expect(store.thread(later.id)?.projectPath).toBe(other)
+    const first = sessions[1]!.sent[0]!
+    expect(first).toContain('Renamed it in loader.ts.')
+    expect(first).toContain(`It worked in another project, ${repo}.`)
+    expect(first).not.toContain('The workspace can already hold')
+    expect(withoutContinuationContext(first)).toBe('Do the same here')
+    await orchestrator.disposeAll()
+  })
+
   it('does not carry on a session that lacks part of the conversation', async () => {
     const { orchestrator, store, launches, chat } = await chatWithAnswer({ forks: ['codex'] })
     // The chat moved here and has sent nothing since: its session is empty.

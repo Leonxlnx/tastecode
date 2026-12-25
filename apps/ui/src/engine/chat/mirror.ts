@@ -1079,7 +1079,8 @@ export class ChatMirror {
    * checkpoint then, for an agent that reports none of its own. It knows which files were
    * there before, which the agent's own items may not (a whole-file Write reads as a new
    * file), so the turn's card and the chat's count go by it. An empty one (the change was
-   * undone since) leaves the files on the card, which then no longer count for the chat.
+   * undone since) leaves the files on the card, which then no longer count for the chat;
+   * one put back counts again.
    */
   private diffAfterEnd(event: TurnDiff): void {
     const { turnId, diff } = event
@@ -1090,7 +1091,8 @@ export class ChatMirror {
     const files = this.shownFiles(filesOfTurn(event))
     if (files.length === 0) return
     this.countedBySteps.delete(turnId)
-    this.put({ ...row, files })
+    const { undone: _undone, ...was } = row
+    this.put({ ...was, files })
     this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
     this.countRows(turnId, files)
   }

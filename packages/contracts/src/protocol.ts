@@ -2706,6 +2706,16 @@ export const methods = {
         .min(1)
         .max(64 * 1024 * 1024),
     }),
+    /** `undo`: what `thread.putBackTurnChanges` takes to put the changes back, while it can. */
+    result: z.object({ undo: z.string().min(1).optional() }),
+  },
+  /**
+   * Puts back what `thread.undoTurnChanges` took out, with the `undo` it answered. Good until
+   * the chat's next turn starts; refused, with nothing written, when the files changed since so
+   * that it no longer applies.
+   */
+  'thread.putBackTurnChanges': {
+    params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({}),
   },
   'thread.reviewHunk': {

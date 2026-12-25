@@ -62,6 +62,7 @@ import {
   verbAndObject,
   type ReadLine,
 } from './step-text'
+import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -1732,7 +1733,12 @@ export function Turn({
               {undo}
               <span className="yl-files__gap" />
               {git && (
-                <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
+                <button
+                  className="yl-set__btn"
+                  title={COMMIT_HINT}
+                  disabled={busy}
+                  onClick={() => onSay(COMMIT)}
+                >
                   Commit
                 </button>
               )}
@@ -1746,6 +1752,7 @@ export function Turn({
                   <button
                     className="yl-set__btn"
                     data-ink=""
+                    title={PULL_REQUEST_HINT}
                     disabled={busy}
                     onClick={() => onSay(PULL_REQUEST)}
                   >

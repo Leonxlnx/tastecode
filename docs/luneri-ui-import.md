@@ -1594,6 +1594,35 @@ His files use them, with no other change to what they show:
 - `desktopMenu.ts`: `archivable` is false for a snoozed chat.
 - `appKeys.ts`: Undo Archive or Snooze, Ctrl/⌘ Z outside a text field while the notice stays.
 
+### `apps/ui/src`: a chat carried on in another project (2026-12-25)
+
+- `ChatList.tsx`: Continue in project… in a chat's menu, with the other projects in a picker of their
+  own (`features/carry/CarryMenu.tsx`, ours). It opens New chat there.
+- `Composer.tsx`: the message over the box, last in line, may be the chat a new one carries on
+  (`features/carry/CarryNote.tsx`, ours, through `features/composer`), and the first message names it.
+  Why: people start a chat in the wrong project, or want the same done in the next one.
+
+### `apps/ui/src`: fewer dead ends (2026-12-25)
+
+- `Composer.tsx`: the note over the box has the button that helps: set up an agent, open a folder in
+  place of one that is gone, ask git again. Where it runs says why Worktree is not offered.
+- `NewProject.tsx`: a click beside the sheet no longer calls off a clone, Tab stays inside, and the
+  keyboard goes back where it was; the new project's chat box takes it once the sheet has closed.
+- `ChatList.tsx`: the arrow keys, Home and End walk the rows of every list, not only All chats. The
+  times to snooze until stand at the ends of their rows (`ChoiceMenu.tsx`: an option may have an
+  `end`).
+- `RightPanel.tsx`: each tool is drawn in a `RecoverPart` (`Recover.tsx`, ours), so an error in one
+  no longer takes the window.
+- `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) with no folder in view asks for one. `appKeys.ts`: New tab's
+  row says that it is a new chat.
+
+### `apps/ui/src`: small gaps on the first day (2026-12-25)
+
+- `ChoiceMenu.tsx`: the press that opened a question under a row does not answer it while it is
+  held, and Tab reaches Cancel and the confirming button instead of closing the menu.
+- `chat/items.tsx` and `panel/Info.tsx`: Commit and Create PR say on hover that they ask the agent
+  (`features/commit/hints.ts`), and Chat info leaves both out for a folder that is no repository.
+
 ### `apps/ui/src` faults found before the first release (2026-12-25)
 
 - `Composer.tsx`: a chat keeps its own access level when its agent is changed while the chat still

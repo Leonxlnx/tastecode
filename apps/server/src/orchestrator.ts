@@ -165,12 +165,14 @@ import type {
 import {
   readSessionDiff,
   restoreRejectedFiles,
+  restoreReversedFiles,
   reviewDiffFile,
   reviewDiffHunk,
   LostLettersError,
   reverseUnifiedDiff,
   StaleDiffSnapshotError,
   type RejectedFiles,
+  type ReversedFile,
   UndoStoppedError,
 } from './diff-review.js'
 import { markSeen, readSeen, seenPatch } from './seen-changes.js'
@@ -869,6 +871,11 @@ export class Orchestrator {
   #keepRuns = new Map<string, Promise<unknown>>()
   /** Chat -> what each reject in Changes took out, by its undo token, until the next turn. */
   #reviewUndos = new Map<string, Map<string, RejectedFiles>>()
+  /** Chat -> what the Undo of its newest changes took out, by its token, until the next turn. */
+  #turnUndos = new Map<
+    string,
+    { token: string; turnId: string; diff: string; files: ReversedFile[] }
+  >()
   #queuedTurns = new Map<string, QueuedTurnEntry[]>()
   /** Chat -> ids of the engine's own sub-agents that run now (see #noteEngineSubagent). */
   #engineSubagents = new Map<string, Set<string>>()
@@ -3205,6 +3212,18 @@ export class Orchestrator {
     )
   }
 
+  /** The folder a continued chat worked in, when its project is another one than `projectPath`. */
+  #movedFrom(earlierId: string, projectPath: string): string | undefined {
+    const earlier = this.#store.thread(earlierId)
+    if (!earlier) return undefined
+    const key = (folder: string) => {
+      const full = path.resolve(resolveWorkspacePath(folder))
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    }
+    if (key(earlier.projectPath) === key(projectPath)) return undefined
+    return earlier.worktreePath ?? earlier.projectPath
+  }
+
   /**
    * Where the uncommitted changes of the chat this one continues went, for its
    * first prompt and its note. Undefined when there were none to carry.
@@ -3592,9 +3611,12 @@ export class Orchestrator {
 
     // A chat that continues another of the same provider carries its session on;
     // one on another provider gets the conversation in its first prompt only.
+    // So does one in another project: a copied session would go on working in the
+    // folder it was about, and has no place to be told otherwise.
     const saved =
       continueFrom !== undefined &&
       options.agent === undefined &&
+      this.#movedFrom(continueFrom, projectPath) === undefined &&
       this.#store.thread(continueFrom)?.provider === provider
         ? this.#savedSession(continueFrom)
         : undefined
@@ -4895,8 +4917,9 @@ export class Orchestrator {
     const panicGeneration = this.#panicGeneration
     const pendingStart = this.#beginTurnStart(threadId, submission, planMode)
     this.#addSidebarStatus(this.#startingTurns, threadId)
-    // An undo in Changes can be put back only until the next turn.
+    // An undo, in Changes or under an answer, can be put back only until the next turn.
     this.#reviewUndos.delete(threadId)
+    this.#turnUndos.delete(threadId)
     let releaseTurnStart: () => void = () => undefined
     const turnStartBarrier: TurnStartBarrier = {
       done: new Promise<void>((resolve) => {
@@ -6266,8 +6289,15 @@ export class Orchestrator {
     return seenPatch(root, threadId, file, this.#store.seenChanges)
   }
 
-  /** Reverse only the exact provider patch shown in the latest edit block. */
-  async undoTurnChanges(threadId: string, turnId: string, expectedDiff: string): Promise<void> {
+  /**
+   * Reverse only the exact provider patch shown in the latest edit block. Answers what
+   * `putBackTurnChanges` takes to put it back, where that can be done.
+   */
+  async undoTurnChanges(
+    threadId: string,
+    turnId: string,
+    expectedDiff: string,
+  ): Promise<string | undefined> {
     if (this.isTurnRunning(threadId)) {
       throw new Error('cannot undo changes while the agent turn is running')
     }
@@ -6287,8 +6317,9 @@ export class Orchestrator {
         // would leave them changed.
         const leftOut = filesLeftOut(diff)
         if (leftOut.length > 0) throw new Error(tooLargeToUndo(leftOut))
+        let files: ReversedFile[] | undefined
         try {
-          await reverseUnifiedDiff(
+          files = await reverseUnifiedDiff(
             this.#repoPath(threadId),
             diff,
             this.#commitBeforeTurn(threadId, turnId),
@@ -6307,6 +6338,32 @@ export class Orchestrator {
           })
         }
         this.#record(threadId, { type: 'diff.updated', turnId, diff: '' })
+        this.#turnUndos.delete(threadId)
+        if (!files) return undefined
+        const token = crypto.randomUUID()
+        this.#turnUndos.set(threadId, { token, turnId, diff, files })
+        return token
+      } finally {
+        this.#reviewingDiffs.delete(threadId)
+        this.#pruneIdleThreadRuntimes()
+      }
+    })
+  }
+
+  /**
+   * Puts back what `undoTurnChanges` took out (`undo`, as it answered). Good until the chat's
+   * next turn; refused with nothing written when the files changed since.
+   */
+  async putBackTurnChanges(threadId: string, undo: string): Promise<void> {
+    return this.#withRestoreLock(threadId, async () => {
+      const undone = this.#turnUndos.get(threadId)
+      if (undone?.token !== undo) throw new Error('This undo can’t be put back any more.')
+      this.#reviewingDiffs.add(threadId)
+      try {
+        await restoreReversedFiles(this.#repoPath(threadId), undone.files)
+        this.#turnUndos.delete(threadId)
+        // The turn's changes stand again, so they can be undone again.
+        this.#record(threadId, { type: 'diff.updated', turnId: undone.turnId, diff: undone.diff })
       } finally {
         this.#reviewingDiffs.delete(threadId)
         this.#pruneIdleThreadRuntimes()
@@ -6602,6 +6659,7 @@ export class Orchestrator {
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
     this.#reviewUndos.delete(threadId)
+    this.#turnUndos.delete(threadId)
     this.#background.forget(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#planAsked.delete(threadId)
@@ -6626,6 +6684,7 @@ export class Orchestrator {
         this.#revokeAgentTools(childId)
         this.#forgetDeletedTurnPaths(childId)
         this.#reviewUndos.delete(childId)
+        this.#turnUndos.delete(childId)
         this.#unsavedEvents.discard(childId)
         this.#subagentParents.delete(childId)
         this.#background.forget(childId)
@@ -7536,6 +7595,8 @@ export class Orchestrator {
       // describing work that no longer exists on disk.
       try {
         this.#dropInboxProjection(threadId)
+        // The turn may be gone from the chat, and its files are no longer as its Undo left them.
+        this.#turnUndos.delete(threadId)
         // Stacked restores keep earlier undo refs alive until the chat continues or each is undone.
         const release = this.checkpointRelease(threadId)
         const undo = this.#store.saveRestoreUndo(
@@ -7648,10 +7709,15 @@ export class Orchestrator {
     const chats = await this.#earlierChats(threadId)
     const continued = chats.pop()
     if (!continued) return prompt
+    const thread = this.#store.thread(threadId)
     return (
       continuationPromptFromReplay(continued, prompt, {
         earlier: chats,
         changes: this.earlierChanges(threadId),
+        movedFrom:
+          thread?.continuedFrom === undefined
+            ? undefined
+            : this.#movedFrom(thread.continuedFrom, thread.projectPath),
       }) ?? prompt
     )
   }
@@ -8525,6 +8591,7 @@ export class Orchestrator {
     this.#store.closeThread(threadId)
     this.#until.stop(threadId)
     this.#reviewUndos.delete(threadId)
+    this.#turnUndos.delete(threadId)
     this.#revokeAgentTools(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
     this.#onLifecycleScheduleChanged()

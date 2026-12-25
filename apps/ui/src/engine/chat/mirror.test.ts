@@ -590,6 +590,20 @@ describe('tools', () => {
     })
   })
 
+  it('counts the change of an ended turn again once it is put back', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: diff }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: '' },
+      { type: 'diff.updated', turnId: 't1', diff },
+    ])
+    const turn = chat.history().items.find((one) => one.kind === 'turn')
+    expect(turn).toMatchObject({ files: [{ path: 'src/a.ts', added: 1, removed: 1 }] })
+    expect(turn).not.toHaveProperty('undone')
+  })
+
   it('reads a tool call by its name and arguments', () => {
     const chat = run([
       started(),

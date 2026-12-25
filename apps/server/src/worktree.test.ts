@@ -667,6 +667,27 @@ describe('carryUncommittedChanges', () => {
     git(repo, 'commit', '-m', 'second')
   })
 
+  it('carries nothing into another repository, even where it would fit', async () => {
+    const other = mkdtempSync(path.join(os.tmpdir(), 'harness-other-repo-'))
+    try {
+      git(other, 'init', '-b', 'main')
+      git(other, 'config', 'user.email', 'test@example.com')
+      git(other, 'config', 'user.name', 'Test')
+      writeFileSync(path.join(other, 'README.md'), 'other\n')
+      git(other, 'add', '.')
+      git(other, 'commit', '-m', 'first')
+      const earlier = await createWorktree(repo, 'thread-earlier-0009', root)
+      writeFileSync(path.join(earlier.path, 'new.txt'), 'new\n')
+      const next = await createWorktree(other, 'thread-next-0009', root)
+
+      expect(await carryUncommittedChanges(earlier.path, next)).toBeUndefined()
+
+      expect(existsSync(path.join(next.path, 'new.txt'))).toBe(false)
+    } finally {
+      rmSync(other, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('copies modified, added, deleted, untracked and binary files into the new checkout', async () => {
     const earlier = await createWorktree(repo, 'thread-earlier-0001', root)
     writeFileSync(path.join(earlier.path, 'file.txt'), 'edited\n')

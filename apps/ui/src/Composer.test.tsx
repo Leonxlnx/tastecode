@@ -69,6 +69,7 @@ const { handedBack, takeBack } = await import('./features/answers/drafts')
 const { boxes, keptDraft } = await import('./features/drafts/kept')
 const { deleteChat } = await import('./chat/store')
 const { FILES_WAIT_MS } = await import('./features/composer/held')
+const { carryOn, startFresh } = await import('./features/carry/carry')
 const { SLOW_FILES_MS } = await import('./features/composer/slowFiles')
 
 const agent = {
@@ -1095,5 +1096,48 @@ describe('a picture for an agent that takes none', () => {
     await draw()
     await paste([png()])
     expect(note()).toBe('')
+  })
+})
+
+describe('New chat carrying an earlier chat on', () => {
+  const EARLIER = { ...chatOf({ title: 'Hero copy' }), id: 'earlier' }
+  const from = () => messages().map((one) => ('from' in one ? one.from : undefined))
+
+  it('says which one, gives it with the first message, and starts the next one fresh', async () => {
+    await draw(null)
+    await tell({ type: 'chat.list', chats: [EARLIER] })
+    await act(async () => carryOn('earlier'))
+    expect(note()).toBe('Carries on from “Hero copy”Start fresh')
+    await type('Do the same here')
+    await press('Enter')
+    expect(said()).toEqual(['Do the same here'])
+    expect(from()).toEqual(['earlier'])
+    expect(note()).toBe('')
+    await type('Something else')
+    await press('Enter')
+    expect(from()).toEqual(['earlier', undefined])
+  })
+
+  it('starts fresh when asked to, with the box ready to type in', async () => {
+    await draw(null)
+    await tell({ type: 'chat.list', chats: [EARLIER] })
+    await act(async () => carryOn('earlier'))
+    await act(async () => shell.querySelector<HTMLElement>('.yl-chat__note button')!.click())
+    expect(note()).toBe('')
+    expect(document.activeElement).toBe(field)
+    await type('Hello')
+    await press('Enter')
+    expect(from()).toEqual([undefined])
+  })
+
+  it('is nothing to the box of a chat that is open', async () => {
+    await tell({ type: 'chat.list', chats: [EARLIER] })
+    await act(async () => carryOn('earlier'))
+    await draw()
+    expect(note()).toBe('')
+    await type('Go on')
+    await press('Enter')
+    expect(from()).toEqual([undefined])
+    await act(async () => startFresh())
   })
 })
