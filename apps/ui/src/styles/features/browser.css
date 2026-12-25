@@ -88,7 +88,6 @@
 }
 
 .f-browser-notes__pinned {
-  animation: yl-arrive var(--dur-popup-in) var(--ease-out) backwards;
   border-width: 2px;
   background: color-mix(in srgb, var(--attention) 8%, transparent);
 }

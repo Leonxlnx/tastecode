@@ -1471,8 +1471,9 @@ His files use them, with no other change to what they show:
   no room for both. `RightPanel.tsx`: tools, tool list and tab strip fade.
 - `Settings.tsx`, `Feedback.tsx`, `NewProject.tsx`, `GitHubSignIn.tsx`, `ModuleNav.tsx`,
   `PullRequests.tsx`, `Avatar.tsx`, `ModelPicker.tsx`, `flip.ts`, `panel/Browser.tsx`, `Files.tsx`,
-  `Info.tsx`, `SideChat.tsx`, `Tasks.tsx` and `Changes.tsx`: exits, rooms and arrivals. A fold keeps
-  its last words while it closes.
+  `Info.tsx`, `SideChat.tsx`, `Tasks.tsx`, `Changes.tsx`, `Runs.tsx`, `QuickOpen.tsx`, `Profile.tsx`,
+  `PictureCrop.tsx`, `ImagePeek.tsx` and `tabs.ts`: exits, rooms and arrivals. A fold keeps its last
+  words while it closes.
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 

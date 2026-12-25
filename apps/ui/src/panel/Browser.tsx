@@ -977,7 +977,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
 
   // What lies over the page, or stands for it, fades off it instead of being cut.
   const over = useLinger(failed ? [failed] : NONE, overKey, OVER_OUT_MS)[0]
-  const starting = useLinger(first ? NONE : START, String, OVER_OUT_MS)[0]
+  const starting = useLinger(first ? NONE : waiting ? HELD : START, startKey, OVER_OUT_MS)[0]
 
   return (
     <>
@@ -1181,7 +1181,14 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             />
           </div>
         )}
-        {starting && <StartPage ports={ports} onOpen={go} waiting={waiting} gone={starting.gone} />}
+        {starting && (
+          <StartPage
+            ports={ports}
+            onOpen={go}
+            waiting={starting.item === 'held'}
+            gone={starting.gone}
+          />
+        )}
       </div>
       {real && <Downloads />}
       {real && <FullScreenNote view={view} />}
@@ -1209,6 +1216,9 @@ export const WAITING_DETAIL =
 
 const NONE: readonly never[] = []
 const START: readonly string[] = ['start']
+const HELD: readonly string[] = ['held']
+/** One page either way, whose words are what it last said as it leaves. */
+const startKey = () => 'start'
 const overKey = (one: { url: string; code: number }) => `${one.code} ${one.url}`
 const OVER_OUT_MS = 120
 

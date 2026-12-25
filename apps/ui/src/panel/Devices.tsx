@@ -10,7 +10,7 @@
  * Its look is the Background tasks list's: two-line rows on the white card, the name over a
  * quieter line, the action at the row's end. Styles: styles/features/browser.css.
  */
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import type { Device, DevicesState } from '@yolren/contracts'
 import { Flipping } from '../Flipping'
 import { Fold } from '../Fold'
@@ -41,12 +41,12 @@ export function DevicesPane({ active }: PaneProps) {
   }, [active, devices.on])
 
   // The device the agent opened, brought into view: before the rows glide to their new order.
-  useLayoutEffect(() => {
+  const bring = () => {
     if (!opened) return
     list.current
       ?.querySelector(`[data-device="${CSS.escape(opened)}"]`)
       ?.scrollIntoView({ block: 'nearest' })
-  }, [opened])
+  }
 
   const running = devices.devices.filter((device) => device.running).length
   const reading = devices.busy?.includes('read') ?? false
@@ -66,7 +66,7 @@ export function DevicesPane({ active }: PaneProps) {
         )}
       </PaneHead>
       <div className="yl-pane__body">
-        <Body devices={devices} opened={opened} list={list} />
+        <Body devices={devices} opened={opened} list={list} onSettle={bring} />
       </div>
     </>
   )
@@ -76,10 +76,13 @@ function Body({
   devices,
   opened,
   list,
+  onSettle,
 }: {
   devices: DevicesState
   opened: string | null
   list: RefObject<HTMLDivElement | null>
+  /** The rows stand in a new order, nothing gliding yet. */
+  onSettle: () => void
 }) {
   if (!devices.known) return null
   if (!devices.available && devices.failed)
@@ -141,7 +144,7 @@ function Body({
     <div className="f-browser-devices" ref={list}>
       <Flipping
         className="f-browser-devices__rows"
-        of={sorted.map((device) => device.id).join(' ')}
+        of={[opened, ...sorted.map((device) => device.id)].join(' ')}
       >
         {sorted.map((device) => (
           <DeviceRow key={device.id} device={device} first={device.id === opened} />
