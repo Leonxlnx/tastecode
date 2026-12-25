@@ -7,6 +7,10 @@
  */
 import { reducedMotion } from '../pages/motion'
 
+/** Past this many rows the columns take their new place at once: every cell glides on its own, and
+    hundreds of glides at a time would hold up the words that still arrive. */
+const MOST_ROWS = 40
+
 const GLIDE = { duration: 240, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' } as const
 
 /** Watches the table in `box` (its scroller). Gives the end of it. */
@@ -25,7 +29,7 @@ export function glideColumns(box: HTMLElement): () => void {
     lefts = leftsOf(heads())
     rows = rowsOf()
     room = space
-    if (!grew || !same || was.length !== lefts.length || reducedMotion()) return
+    if (!grew || !same || rows > MOST_ROWS || was.length !== lefts.length || reducedMotion()) return
     lefts.forEach((left, at) => {
       const by = was[at]! - left
       if (!by) return

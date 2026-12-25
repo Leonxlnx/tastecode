@@ -59,6 +59,15 @@ describe('glideColumns', () => {
     expect(resized).toBeUndefined()
   })
 
+  it('takes the new place at once in a table of many rows', () => {
+    const { box, place, moved, row } = table()
+    glideColumns(box)
+    for (let i = 0; i < 40; i++) row()
+    place.second = 120
+    resized!()
+    expect(moved).toEqual([])
+  })
+
   it('moves nothing when the chat itself got wider', () => {
     const { box, place, moved, row } = table()
     glideColumns(box)
