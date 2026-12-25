@@ -152,6 +152,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   flex: 1;
 }
 
+/* Of no width themselves, the free space and the folded tools take no gap of the head either: in a
+   narrow column that room is the title's and the chips'. */
+.yl-thread__head > :is(.yl-thread__gap, .yl-tfold:not([data-shown])) {
+  margin-left: -10px;
+}
+
 .yl-thread__scroll {
   flex: 1;
   min-height: 0;
