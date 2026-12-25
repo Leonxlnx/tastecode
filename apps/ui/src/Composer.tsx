@@ -1360,8 +1360,11 @@ export function Composer({
             ...(runsIt.agent !== currentAgent
               ? {
                   agent: runsIt.agent,
-                  // In a mode the agent it moves to can run.
-                  mode: runnableMode(runsIt.agent, change.mode ?? mode.id),
+                  // In a mode the agent it moves to can run. Before the chat is read the box
+                  // still has New chat's mode: the engine takes the chat's own then.
+                  ...(chatRead || change.mode || pickedBeforeRead.current.mode
+                    ? { mode: runnableMode(runsIt.agent, change.mode ?? mode.id) }
+                    : {}),
                 }
               : {}),
           }
