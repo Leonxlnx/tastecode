@@ -340,6 +340,7 @@ describe('the commit box at the foot of Changes', () => {
   })
 
   it('names the branch once while a form is open', async () => {
+    engine.answers['repo.read'] = state({ branch: 'feature', defaultBranch: 'main' })
     await draw(changes())
     await settle()
     expect($('.f-commit-name')?.textContent).toBe('feature')
