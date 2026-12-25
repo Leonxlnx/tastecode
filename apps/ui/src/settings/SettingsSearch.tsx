@@ -26,7 +26,7 @@ export type SearchEntry = {
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
-    { label: 'Appearance', words: 'dark light system colour look' },
+    { label: 'Appearance', words: 'dark light system mode night colour look' },
     { label: 'Close button', words: 'close tab x cross left right side' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
     { label: 'Send a test', words: 'notification try' },
@@ -38,7 +38,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
-    { label: 'Theme', words: 'appearance dark light system mode colour look' },
+    { label: 'Theme', words: 'appearance dark light colour look high contrast' },
     { label: 'Text size', words: 'chat font reading code small medium large' },
     {
       label: 'Background',
