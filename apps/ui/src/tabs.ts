@@ -17,7 +17,8 @@ const TAB_MIN = 34
 const TAB_FOOT = 8
 const ROW_GAP = 4
 const UP_BASE = 43
-const LABEL_MAX = 200
+/** The most a tab shows of its name (`.yl-ptab__label` in panel.css). */
+export const LABEL_MAX = 200
 const MORE_W = 40
 
 const snap = (px: number) => Math.round(px * devicePixelRatio) / devicePixelRatio
