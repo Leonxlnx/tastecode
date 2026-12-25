@@ -406,8 +406,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // (what an ask wants to be allowed) comes under it.
   const whole = item.tool === 'run' ? (item.full ?? full) : full
   const more = item.tool === 'run' ? undefined : item.full
-  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well.
-  const cut = short !== whole || short !== shortDetail(item.tool, full, pathy ? full : undefined)
+  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well. One
+  // that asks takes as many lines as it needs, so nothing of it has to be said again below.
+  const cut =
+    short !== whole || (!asking && short !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
