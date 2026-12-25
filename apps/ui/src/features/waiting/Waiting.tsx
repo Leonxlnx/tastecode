@@ -315,7 +315,7 @@ export function Waiting({
           >
             {list.length === 0 && (
               <div className="yl-prs__empty">
-                <WaitingIcon />
+                <WaitingIcon size={16} />
                 <p>{WAITING_WORDS.empty}</p>
               </div>
             )}

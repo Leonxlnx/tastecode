@@ -12,7 +12,8 @@
 .yl-set__form > :is(.yl-set__option, .yl-set__toggle),
 .yl-set__form > .yl-room > .yl-acc__inner > .yl-set__toggle {
   min-height: 36px;
-  padding: 4px 4px 4px 10px;
+  /* A control ends where the fields do. */
+  padding: 4px 0 4px 10px;
 }
 
 .f-sched-step > .yl-set__toggle {

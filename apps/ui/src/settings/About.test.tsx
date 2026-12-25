@@ -130,7 +130,7 @@ describe('Settings › About › diagnostics', () => {
     await settle()
     expect(toggle()).toBeNull()
     expect(button('Open its folder')).toBeUndefined()
-    expect(host.textContent).toContain('Browser')
+    expect(host.textContent).toContain('In the browser')
   })
 })
 

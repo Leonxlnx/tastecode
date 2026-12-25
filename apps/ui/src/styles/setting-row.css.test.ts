@@ -33,7 +33,7 @@ describe('Settings rows on a narrow card', () => {
   it('do the same for four choices where a card is narrowest (beside the right panel)', () => {
     const body = css.match(/@container \(width < 380px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
     const four = rule('\\.yl-set__option > \\.yl-seg\\[data-four\\]', body)
-    expect(four).toMatch(/flex:\s*1 0 100%/)
+    expect(four).toMatch(/flex:\s*0 1 auto/)
     expect(four).toMatch(/flex-wrap:\s*wrap/)
     expect(four).toMatch(/--yl-seg-wraps:\s*1/)
   })

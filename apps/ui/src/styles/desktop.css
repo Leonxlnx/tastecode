@@ -2595,7 +2595,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   height: 14px;
   margin-left: auto;
   border-radius: calc(7px * var(--th-round, 1));
-  background: var(--th-fill-strong, light-dark(#dedfe3, #343436));
+  background: var(--th-fill-strong, light-dark(#d3d4d9, #434346));
   transition: background-color 180ms ease;
 }
 
@@ -2624,7 +2624,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-dd__tray .yl-switch:not([data-on]) {
-  background: var(--th-fill-strong, light-dark(#cbccd2, #3a3a3c));
+  background: var(--th-fill-strong, light-dark(#c6c7cd, #48484b));
 }
 
 .yl-dd[data-side='above']:not([data-closing]) {
@@ -4867,6 +4867,13 @@ html[data-away] .yl-working {
   background: var(--th-action-hover, var(--yl-ink-hover));
 }
 
+/* Not to be pressed yet: as quiet as any button that can’t be, not the brightest thing there. */
+.yl-set .yl-set__btn[data-ink]:disabled {
+  background: var(--yl-menu-hover);
+  color: var(--nd-text-3);
+  opacity: 1;
+}
+
 .yl-set__detail {
   display: flex;
   flex-direction: column;
@@ -5093,7 +5100,8 @@ html[data-away] .yl-working {
   .yl-set__option > .yl-seg[data-four] {
     --yl-seg-wraps: 1;
 
-    flex: 1 0 100%;
+    /* As wide as its choices, as three are; past the card's edge it wraps. */
+    flex: 0 1 auto;
     flex-wrap: wrap;
   }
 }
@@ -5108,11 +5116,6 @@ html[data-away] .yl-working {
     box-shadow:
       0 0 0 0.5px rgb(var(--yl-fg) / 8%),
       0 1px 2px rgb(0 0 0 / 8%);
-  }
-
-  :root[data-theme='dark'] .yl-set__option > .yl-seg > .yl-seg__tab[aria-checked='true'] {
-    background: rgb(var(--yl-fg) / 12%);
-    box-shadow: none;
   }
 }
 
@@ -6322,6 +6325,11 @@ html[data-away] .yl-working {
 
 .yl-prs__empty p {
   margin: 0;
+}
+
+/* Quiet, also a mark that is ink elsewhere (Waiting's). */
+.yl-prs__empty > svg {
+  color: inherit;
 }
 
 .yl-prs__pane {
@@ -8593,6 +8601,12 @@ button.yl-usage__use {
   color: var(--nd-text-3);
   font: 400 11px / 1 var(--font-ui);
   text-align: right;
+}
+
+/* A name is taller than a small day: without a height of its own it leaves the rows to the grid. */
+.yl-heat__days > span {
+  height: 0;
+  line-height: 0;
 }
 
 .yl-heat__scroll {

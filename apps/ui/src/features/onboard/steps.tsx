@@ -469,12 +469,17 @@ function AgentList() {
 function useAgentsView(moves: StepMoves): StepView {
   const setup = useSetup()
   const { agents } = useAgents()
-  const any = firstStartRoster(setup.roster).some((choice) =>
+  const shown = firstStartRoster(setup.roster)
+  const signed = shown.filter((choice) =>
     agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signedIn),
   )
+  const any = signed.length > 0
   return {
     title: 'Your agents',
-    lead: 'Sign in to the ones you use.',
+    lead:
+      any && signed.length === shown.length
+        ? 'You are signed in to all of them.'
+        : 'Sign in to the ones you use.',
     body: <AgentList />,
     // With nobody signed in yet, going on is the quiet way past, not a done.
     primary: { label: 'Continue', run: moves.next, quiet: !any },
