@@ -837,7 +837,7 @@ export function lastSaid(chat: string | null) {
   const items = state.open[chat]?.items ?? []
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!
-    if (item.kind === 'user') return item.parts.every((part) => 'text' in part) ? wordsOf(item) : ''
+    if (item.kind === 'user' && item.parts.every((part) => 'text' in part)) return wordsOf(item)
   }
   return ''
 }

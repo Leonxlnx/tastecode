@@ -12,14 +12,21 @@
  * - Turns this view never drew (a long chat that was all loaded before it was opened here)
  *   take no space: they're drawn STEP at a time as you near the top, the way a long chat's
  *   earlier turns come in from the server (ChatView's OLDER_NEAR).
- * - With find open every turn is drawn: FindBar searches the page.
+ * - With words to find every turn is drawn: FindBar searches the page.
  * - Chats of FIRST_TURNS or fewer are drawn whole, as before, unless their column is very
  *   tall (TALL_PX: a few long replies).
  *
  * Nothing here runs per streamed piece: `update` runs on scroll, when the number of turns
  * changes and when find closes.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { flushSync } from 'react-dom'
 
 /** Turns drawn when a long chat opens: more than the newest turns it comes with from the
@@ -764,6 +771,8 @@ export function useTurnWindow({
   const expandAnchor = useRef<{
     key: string
     offset: number
+    /** The scroll place it was seen at. */
+    top: number
     wasDrawn: Set<string>
   } | null>(null)
   useLayoutEffect(() => {
@@ -788,9 +797,11 @@ export function useTurnWindow({
           )
           if (visible) anchor = { key: k, offset: topOf(first, base) - box.scrollTop }
         }
-        expandAnchor.current = anchor ? { ...anchor, wasDrawn } : null
+        expandAnchor.current = anchor ? { ...anchor, top: box.scrollTop, wasDrawn } : null
       }
-      setWin((was) => (was.all ? was : { ...was, all: true, fill: false }))
+      // In between other work: 2,000 messages drawn in one go froze the page for seconds, the
+      // words being typed with it.
+      startTransition(() => setWin((was) => (was.all ? was : { ...was, all: true, fill: false })))
       return
     }
     const kept = expandAnchor.current
@@ -803,7 +814,9 @@ export function useTurnWindow({
     )
     const at = turnTop(col, kept.key, box.getBoundingClientRect().top - box.scrollTop)
     if (at === null) return
-    const shift = at - box.scrollTop - kept.offset
+    // Scrolled meanwhile, the place to keep is where it is now.
+    const offset = kept.offset - (box.scrollTop - kept.top)
+    const shift = at - box.scrollTop - offset
     if (Math.abs(shift) >= 0.5) box.scrollTop += shift
     if (watch.current && watch.current.col !== col) {
       watch.current.observer.observe(col)
@@ -811,7 +824,7 @@ export function useTurnWindow({
     }
     settle.current = {
       key: kept.key,
-      offset: kept.offset,
+      offset,
       top: box.scrollTop,
       until: performance.now() + SETTLE_MS,
     }

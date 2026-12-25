@@ -341,6 +341,25 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('stays where the wheel went when it hears of it only after the scroll', () => {
+    vi.useFakeTimers()
+    try {
+      const { box, inner, size } = scroller(1000, 500)
+      const follower = followEnd(box, inner)
+      size.top = 210
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -300 }))
+      box.dispatchEvent(new Event('scroll'))
+      vi.advanceTimersByTime(1000)
+      size.tall += 60
+      layout()
+      for (let i = 0; i < 10; i++) frame()
+      expect(size.top).toBe(210)
+      follower.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('goes on following when a turn of the wheel upwards moved nothing', () => {
     vi.useFakeTimers()
     const { box, inner, size } = scroller(1000, 500)

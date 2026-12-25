@@ -910,9 +910,9 @@ export function ChatView({
     opened,
     searching,
     set: (key: string, open: boolean) => {
-      // A finished turn's work is opened to be read from its start: the view stays at its line
+      // What is opened in a chat at rest is read from its start: the view stays at its line
       // instead of following the end, which can be thousands of steps further down.
-      if (open && key.startsWith('work:') && !working) follower.current?.hold()
+      if (open && !working) follower.current?.hold()
       setOpened((was) => {
         if (was.has(key) === open) return was
         const next = new Set(was)
@@ -924,6 +924,8 @@ export function ChatView({
   }
 
   const [finding, setFinding] = useState(false)
+  // Find has had words since it opened: only then are all turns of a long chat drawn for it.
+  const [sought, setSought] = useState(false)
   const findAsk = useFindAsk(id)
   const [askSeen, setAskSeen] = useState(0)
   if (findAsk && findAsk.run !== askSeen) {
@@ -1003,7 +1005,7 @@ export function ChatView({
     count: starts.length,
     keyOf,
     more: info?.older === true,
-    finding,
+    finding: finding && sought,
     scroller,
     column,
     resting: rested,
@@ -1505,12 +1507,15 @@ export function ChatView({
           <FindBar
             column={column}
             scroller={scroller}
-            whole={data.loaded && !more}
+            whole={data.loaded && !more && span.from === 0 && span.to === starts.length}
             live={working}
             boxOf={boxOf}
             comes={comes}
             onSearch={(on) => {
-              if (on) setSearching(true)
+              if (on) {
+                setSearching(true)
+                setSought(true)
+              }
               setLeaving(!on)
             }}
             onReveal={(keys) => {
@@ -1520,6 +1525,7 @@ export function ChatView({
             ask={findAsk}
             onClose={() => {
               setFinding(false)
+              setSought(false)
               scroller.current
                 ?.closest('.yl-thread')
                 ?.querySelector<HTMLElement>('.yl-chat__field')
@@ -1584,7 +1590,10 @@ export function ChatView({
           className="yl-thread__jump"
           data-shown={away || undefined}
           inert={!away}
-          onClick={toLatest}
+          onClick={(e) => {
+            toLatest()
+            backToBox(e.currentTarget)
+          }}
         >
           <ChevronIcon size={14} />
           Latest

@@ -203,6 +203,8 @@ export function followEnd(
   const letGo = () => {
     if (!stuck || box.scrollTop <= 0) return
     const from = box.scrollTop
+    // Heard late (the page was busy), the browser scrolled already: that was a move.
+    const moved = put - from > 2
     seen = from
     away = true
     stuck = false
@@ -213,7 +215,7 @@ export function followEnd(
     clearTimeout(unmoved)
     // Nothing scrolled after all (the key was another's): it goes on following.
     unmoved = window.setTimeout(() => {
-      if (!away || box.scrollTop !== from) return
+      if (moved || !away || box.scrollTop !== from) return
       away = false
       stuck = true
       toEnd()
