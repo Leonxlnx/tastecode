@@ -787,6 +787,70 @@ describe('going back', () => {
     expect(of('chat.checkpoints').at(-1)).toMatchObject({ undone: 'turn:t1' })
   })
 
+  it('puts the undone changes back until the next turn, and not once the server forgot them', async () => {
+    let log: DomainEvent[] = LOG
+    let refuse = ''
+    const { service, of, asked, transport } = engine({
+      'thread.history': () => history(log)(),
+      'thread.checkpoints': () => ({ checkpoints: [] }),
+      'thread.undoTurnChanges': () => {
+        log = [...log, diff('t1', '')]
+        return { undo: 'token' }
+      },
+      'thread.putBackTurnChanges': () => {
+        if (refuse) throw new Error(refuse)
+        log = [...log, diff('t1', 'diff --git a/x b/x\n')]
+        return {}
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const send = async (type: 'chat.undoTurn' | 'chat.putBackTurn', id: string) => {
+      service.handle({ type, id, chat: 'th-1', turn: 'turn:t1' })
+      await wait()
+      return { answer: of('chat.restored').at(-1), now: of('chat.checkpoints').at(-1) }
+    }
+    expect((await send('chat.undoTurn', 'u1')).now).toMatchObject({
+      undone: 'turn:t1',
+      putBack: true,
+    })
+    // Files that changed since: it says so, and stays while they can be made to fit again.
+    refuse = 'These files changed since the undo, so nothing was put back.'
+    const stale = await send('chat.putBackTurn', 'p1')
+    expect(stale.answer).toMatchObject({ id: 'p1', ok: false, error: refuse })
+    expect(stale.now).toMatchObject({ putBack: true })
+    refuse = ''
+    const back = await send('chat.putBackTurn', 'p2')
+    expect(asked('thread.putBackTurnChanges').at(-1)).toEqual({ threadId: 'th-1', undo: 'token' })
+    expect(back.answer).toEqual({ type: 'chat.restored', id: 'p2', ok: true })
+    expect(back.now).toMatchObject({ undo: 'turn:t1' })
+    expect(back.now?.putBack).toBeUndefined()
+
+    // The server started again since: nothing is left to put back, so nothing offers it.
+    await send('chat.undoTurn', 'u2')
+    refuse = 'This undo can’t be put back any more.'
+    const gone = await send('chat.putBackTurn', 'p3')
+    expect(gone.answer).toMatchObject({ ok: false, error: refuse })
+    expect(gone.now).toMatchObject({ undone: 'turn:t1' })
+    expect(gone.now?.putBack).toBeUndefined()
+
+    // The next turn ends it, also one that changes no file.
+    const tell = async (event: DomainEvent) => {
+      log = [...log, event]
+      transport.emit('thread.event', { threadId: 'th-1', seq: log.length, event })
+      await wait(FLUSH_MS)
+    }
+    await tell(diff('t1', 'diff --git a/x b/x\n'))
+    expect((await send('chat.undoTurn', 'u3')).now).toMatchObject({ putBack: true })
+    await tell(started('t2', 3000))
+    await tell(ended('t2'))
+    service.handle({ type: 'chat.checkpoints', chat: 'th-1' })
+    await wait()
+    expect(of('chat.checkpoints').at(-1)).toMatchObject({ undone: 'turn:t1' })
+    expect(of('chat.checkpoints').at(-1)?.putBack).toBeUndefined()
+  })
+
   it('undoes a change the log gave only a part of by all of it', async () => {
     const whole = `diff --git a/x b/x\n${'+line\n'.repeat(900)}`
     const part = {

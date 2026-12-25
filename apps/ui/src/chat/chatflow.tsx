@@ -79,7 +79,14 @@ export function chatflow({
     undo(turn: string): ReactNode {
       if (working || points.restored || (points.undo !== turn && points.undone !== turn))
         return undefined
-      return <UndoChanges chat={chat} turn={turn} done={points.undone === turn} />
+      return (
+        <UndoChanges
+          chat={chat}
+          turn={turn}
+          done={points.undone === turn}
+          putBack={points.putBack === true}
+        />
+      )
     },
   }
 }
