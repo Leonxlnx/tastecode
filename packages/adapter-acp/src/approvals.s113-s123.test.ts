@@ -160,6 +160,25 @@ describe('askedFor (S113 MCP arguments & redaction, S123 full command & diff kin
     )
   })
 
+  it('keeps the whole command on the step after it was asked for', () => {
+    const streamer = new Streamer('turn')
+    const call = { sessionUpdate: 'tool_call', toolCallId: 'c1', kind: 'execute', title: 'npm' }
+    streamer.translate(call)
+    streamer.note('c1', { rawInput: { command: 'npm install left-pad' } })
+    const done = { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' }
+    expect(streamer.translate(done)).toMatchObject([
+      { type: 'item.completed', item: { type: 'command', command: 'npm install left-pad' } },
+    ])
+  })
+
+  it('says a command or an address once when the words name it', () => {
+    const words = (text: string) => [{ type: 'content' as const, content: { type: 'text', text } }]
+    const run = 'Requesting approval to perform: Run command `npm test`'
+    expect(askedFor({ kind: 'execute', title: 'Shell: npm test', content: words(run) })).toBe(run)
+    const fetch = 'Fetch https://a.b/c.'
+    expect(askedFor({ kind: 'fetch', title: 'https://a.b/c', content: words(fetch) })).toBe(fetch)
+  })
+
   it('shows a command that the words name only by chance', () => {
     const text = 'Let me make sure the folder is clean.'
     const content = [{ type: 'content' as const, content: { type: 'text', text } }]

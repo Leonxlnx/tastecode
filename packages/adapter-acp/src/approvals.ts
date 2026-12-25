@@ -140,21 +140,26 @@ function permissionContentText(content: ToolCallFields['content']): string {
 }
 
 /** Whether words say what is asked for. One word of it, such as "make", can stand in a sentence
-    by chance: it counts in backticks or as the end of a line's own ("Run: make"). */
+    by chance: it counts in backticks or as the end of a line's own ("Run: make"). An address or
+    a path can not. */
 function names(words: string, asked: string): boolean {
   if (!words.includes(asked)) return false
   if (/\s/.test(asked) || words.includes(`\`${asked}\``)) return true
+  if (
+    /[^a-z]/i.test(asked) &&
+    words.split(/\s+/).some((one) => one.replace(/[.,;:!?)]+$/, '') === asked)
+  )
+    return true
   return words.split('\n').some((line) => line.replace(/^.*:\s+/, '').trim() === asked)
 }
 
 /** Whether a text says all that a title does. A title cut in its middle ("npm run bui...h --all")
     counts by its two ends, when they are long enough to tell. */
 function saysTitle(text: string, title: string): boolean {
-  if (names(text, title)) return true
-  const ends = title
-    .replace(/^\w+:\s+/, '')
-    .split(/\.{3}|…/)
-    .map((end) => end.trim())
+  // "Shell: npm test" is the tool's name in front of the command.
+  const bare = title.replace(/^\w+:\s+/, '')
+  if (names(text, title) || names(text, bare)) return true
+  const ends = bare.split(/\.{3}|…/).map((end) => end.trim())
   return ends.length > 1 && ends.every((end) => end.length >= 12 && text.includes(end))
 }
 
