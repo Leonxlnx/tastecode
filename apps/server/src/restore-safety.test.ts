@@ -461,6 +461,19 @@ describe('files that went away while the chat worked', () => {
     ).rejects.toThrow('"src/tool.ts" is missing and "lib/tool.ts" may be its only copy')
   })
 
+  it('do not stop it for a name that many folders have', async () => {
+    const repo = makeRepo({ 'src/a/index.ts': 'a\n', 'src/b/index.ts': 'b\n' })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src/a'), { recursive: true })
+    mkdirSync(path.join(repo, 'src/new'))
+    writeFileSync(path.join(repo, 'src/new/index.ts'), 'all new words\n')
+
+    const own = ['src/new/index.ts']
+    await expect(patchSince(repo, c0.commit, own)).resolves.toContain('src/new/index.ts')
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    expect(existsSync(path.join(repo, 'src/new/index.ts'))).toBe(false)
+  })
+
   it('come back with the folder a command removed', async () => {
     const repo = makeRepo({ 'src/old/a.ts': 'a\n', 'src/old/deep/b.ts': 'b\n', 'src/c.ts': 'c\n' })
     const c0 = await takeSnapshot(repo)

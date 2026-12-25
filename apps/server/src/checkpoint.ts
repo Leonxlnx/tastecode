@@ -852,7 +852,9 @@ export async function restoreSnapshot(
   if (options?.guardUnpairedMoves && ownedKeys && removing.length > 0) {
     // A heavily rewritten move can look like an unrelated deletion and addition.
     // Refuse to remove a potential sole copy. Rollback uses an already verified file set.
-    const move = possibleMove(
+    const move = await possibleMove(
+      repoPath,
+      commit,
       rollbackAdded.filter((file) => !listed(file)),
       removing,
     )
@@ -936,14 +938,30 @@ type Rename = { from: string; to: string }
 
 /**
  * An added file that could be all that is left of a deleted one: moved and then rewritten until
- * git no longer sees it. The same name elsewhere counts, and the only file gone beside the only
- * one added, of the same kind. Any other deletion has nothing to do with the added files.
+ * git no longer sees it. The same name elsewhere counts when `commit` has it only once (many
+ * folders have an index.ts), and the only file gone beside the only one added, of the same kind.
+ * Any other deletion has nothing to do with the added files.
  */
-function possibleMove(deleted: readonly string[], added: readonly string[]): Rename | undefined {
-  const named = new Map(deleted.map((file) => [fileKey(path.posix.basename(file)), file]))
-  for (const to of added) {
-    const from = named.get(fileKey(path.posix.basename(to)))
-    if (from !== undefined) return { from, to }
+async function possibleMove(
+  root: string,
+  commit: string,
+  deleted: readonly string[],
+  added: readonly string[],
+): Promise<Rename | undefined> {
+  const nameKey = (file: string) => fileKey(path.posix.basename(file))
+  const named = new Map(deleted.map((file) => [nameKey(file), file]))
+  const alike = added.flatMap((to) => {
+    const from = named.get(nameKey(to))
+    return from === undefined ? [] : [{ from, to }]
+  })
+  if (alike.length > 0) {
+    const tree = await git(root, ['ls-tree', '-r', '--name-only', '-z', commit])
+    if (tree === undefined) return alike[0]
+    const times = new Map<string, number>()
+    for (const file of tree.split('\0'))
+      times.set(nameKey(file), (times.get(nameKey(file)) ?? 0) + 1)
+    const move = alike.find(({ from }) => (times.get(nameKey(from)) ?? 0) <= 1)
+    if (move) return move
   }
   const [from, to] = [deleted[0], added[0]]
   if (from === undefined || to === undefined || deleted.length > 1 || added.length > 1)
@@ -1627,7 +1645,7 @@ export async function patchSince(
   }
   if (exactChanged.length === 0) return ''
   // An unmatched deletion could make this new file the only surviving copy.
-  const move = possibleMove(unpairedDeleted, addedOwned)
+  const move = await possibleMove(root, commit, unpairedDeleted, addedOwned)
   if (move) {
     throw new Error(
       `Refusing to build an undo patch that deletes added file "${move.to}" while "${move.from}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
