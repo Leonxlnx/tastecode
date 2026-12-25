@@ -412,7 +412,11 @@ export function ImportPicker({
       ),
     )
     const ranked = (id: string) => order.get(agentOf.get(id) ?? '') ?? groups.length
-    const ordered = [...ids].sort((a, b) => ranked(a) - ranked(b))
+    // Within a row the newest first, so the chats in use are there while the rest still come in.
+    const dates = new Map(imports.chats.map((chat) => [chat.id, chat.updatedAt]))
+    const ordered = [...ids].sort(
+      (a, b) => ranked(a) - ranked(b) || (dates.get(b) ?? 0) - (dates.get(a) ?? 0),
+    )
     const shares = new Map<string, number>()
     for (const id of ordered) {
       const agent = agentOf.get(id) ?? ''
