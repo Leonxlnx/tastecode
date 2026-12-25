@@ -53,6 +53,12 @@
 }
 
 /* A folder on no branch: the name of the one to start, in the branch's place. */
+/* Typed into at once: its surface shows that, without a second ring around it. */
+.f-commit-naming input:focus-visible {
+  outline: 0;
+  background: rgb(var(--yl-fg) / 9%);
+}
+
 .f-commit-naming {
   display: flex;
   flex: 1;

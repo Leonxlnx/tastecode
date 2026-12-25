@@ -1031,7 +1031,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   return (
     <>
       <PaneHead title="Files" detail={root ? <FittedPath path={folder.display} /> : undefined}>
-        {root && (
+        {/* With the tree up its filter finds files by name; the keys work in both. */}
+        <ToolFold shown={!!root && viewing}>
           <Tool
             label="Go to file"
             keys={`${MOD}P`}
@@ -1041,7 +1042,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           >
             <SearchIcon />
           </Tool>
-        )}
+        </ToolFold>
         <ToolFold shown={!!root && !viewing}>
           <Tool label="New file" onClick={() => void startNew(false)}>
             <FilePlusIcon />
@@ -1176,7 +1177,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         anchor={menuAnchor}
         point={menu?.point ?? null}
         label={menu ? baseOf(menu.path) : 'File'}
-        width={WINDOWS ? 264 : 232}
+        width={WINDOWS ? 300 : 260}
         choices={menu ? menuChoices(menu.path, menu.dir) : []}
         value=""
         actions={trashAction}
