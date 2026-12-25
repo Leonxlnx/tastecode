@@ -95,7 +95,7 @@ import { useImageMenu } from '../ImageMenu'
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
 const FIRST_ENTRIES = 400
-const PUSH_MS = 420
+const PUSH_MS = 300
 const OPEN_ON_HOVER_MS = 650
 const NOTICE_MS = 3200
 

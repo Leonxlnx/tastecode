@@ -12,6 +12,7 @@
  * is said in the page's notice and the field empties; why not is a line under the card, the
  * words kept. They are also kept when you leave the page, until they are sent.
  */
+import { Fold } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { PrState, PullRequest } from '@yolren/contracts'
 import { actOnPr, readPr } from '../features/git/prs'
@@ -170,11 +171,13 @@ export function PrReview({
           </button>
         </div>
       </div>
-      {error && (
-        <p className="f-git-pr-error" role="alert">
-          {error}
-        </p>
-      )}
+      <Fold>
+        {error && (
+          <p className="f-git-pr-error" role="alert">
+            {error}
+          </p>
+        )}
+      </Fold>
     </section>
   )
 }

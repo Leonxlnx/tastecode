@@ -489,12 +489,10 @@ export function ModelPicker({
         )
     }
     if (pop) {
-      list
-        .querySelector(`[data-row="${pop}"] .yl-pin`)
-        ?.animate([{ scale: 0.55 }, { scale: 1.12, offset: 0.6 }, { scale: 1 }], {
-          duration: 420,
-          easing: 'cubic-bezier(0.3, 0, 0.2, 1)',
-        })
+      list.querySelector(`[data-row="${pop}"] .yl-pin`)?.animate([{ scale: 0.7 }, { scale: 1 }], {
+        duration: 200,
+        easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
+      })
     }
   })
 

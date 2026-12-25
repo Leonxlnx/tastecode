@@ -105,6 +105,12 @@ const buttons = (name: string) =>
 /** The yes to the question Keep asks under its run. */
 const confirm = () => host.querySelector<HTMLButtonElement>('.yl-prun__ask [data-ink]')!
 
+/** The notes on screen, without one whose room is closing (Fold.tsx). */
+const said = () =>
+  [...host.querySelectorAll('.yl-runs__said')]
+    .filter((one) => !one.closest('[inert]'))
+    .map((one) => one.textContent)
+
 describe('the Runs pane', () => {
   it('says what each run changed and when one can be kept', () => {
     expect(changeWords(run(1))).toBe('1 file')
@@ -181,7 +187,6 @@ describe('the Runs pane', () => {
     await act(async () => root.render(<RunsPane active />))
     await act(async () => buttons('Keep')[0]!.click())
     await act(async () => confirm().click())
-    const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
     expect(said()).toEqual(['Keeping…'])
     // The connection went while the server went on: the groups read since say it was kept.
     await act(async () => listed.keepEnds!('Connection to the server was lost.'))
@@ -202,7 +207,6 @@ describe('the Runs pane', () => {
       listed.groups = [group([run(1), run(2)], over)]
       await act(async () => root.render(<RunsPane active />))
     }
-    const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
     const keepFails = async (error: string) => {
       await act(async () => buttons('Keep')[0]!.click())
       await act(async () => confirm().click())

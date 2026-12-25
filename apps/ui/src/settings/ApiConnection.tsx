@@ -6,6 +6,8 @@
  * TasteCode knows) and the key. The key goes to the server once and is never shown again; a
  * connection only says whether one is saved. Shown only where the server keeps connections.
  */
+import { Fold } from '../Fold'
+import { Acts } from './Acts'
 import { useState, type FormEvent } from 'react'
 import type { ApiConnection as Connection, ApiProtocol, ApiService } from '@yolren/contracts'
 import { logoFor } from '../agents'
@@ -143,9 +145,9 @@ function ConnectionRow({ connection }: { connection: Connection }) {
                 Save
               </button>
             </form>
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>Remove {connection.name}? Chats on it can’t go on.</span>
                 <button
                   className="yl-set__btn"
@@ -163,13 +165,13 @@ function ConnectionRow({ connection }: { connection: Connection }) {
                   {busy === 'remove' && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask">
+              <Acts at="acts">
                 <button className="yl-set__btn" onClick={() => setAsking(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>
@@ -299,12 +301,14 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                   Add
                 </button>
               </div>
-              {form.url.trim() !== '' && !validUrl(form.url) && (
-                <p className="yl-set__note yl-set__note--error">
-                  The address needs https, or http on 127.0.0.1.
-                </p>
-              )}
-              {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+              <Fold>
+                {form.url.trim() !== '' && !validUrl(form.url) && (
+                  <p className="yl-set__note yl-set__note--error">
+                    The address needs https, or http on 127.0.0.1.
+                  </p>
+                )}
+              </Fold>
+              <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             </form>
           </div>
         </div>

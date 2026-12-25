@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ChatSummary } from '@yolren/contracts'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as store from '../chat/store'
@@ -30,6 +30,12 @@ const chat = (id: string): ChatSummary => ({
   unread: false,
 })
 
+/** The box of the page in front: the one that leaves is still drawn while it fades. */
+const box = () =>
+  within(document.querySelector<HTMLElement>('.yl-page[data-on]')!).getByRole('textbox', {
+    name: 'Message',
+  })
+
 it('leaves the focus with the first start’s sheet while that is up', async () => {
   vi.spyOn(store, 'useChats').mockReturnValue([chat('First')])
   vi.spyOn(store, 'useSummary').mockReturnValue(chat('First'))
@@ -41,7 +47,7 @@ it('leaves the focus with the first start’s sheet while that is up', async () 
     render(<NewDesign />)
     fireEvent.click(screen.getByText('First'))
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: 'Message' }))
+    expect(document.activeElement).not.toBe(box())
   } finally {
     sheet.remove()
   }
@@ -54,7 +60,7 @@ it('focuses an opened chat after restoring its draft and when returning to its t
   keepDraft('First', 'Unfinished')
   render(<NewDesign />)
   fireEvent.click(screen.getByText('First'))
-  const first = screen.getByRole('textbox', { name: 'Message' })
+  const first = box()
   expect(document.activeElement).toBe(first)
   expect(first.textContent).toBe('Unfinished')
   expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(first.childNodes.length)

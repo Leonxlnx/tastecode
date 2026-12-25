@@ -181,6 +181,17 @@ describe('a Browser in a top tab', () => {
     expect(told.at(-1)).toEqual({})
   })
 
+  it('has the page’s white paper only once there is a page to show, and then for good', async () => {
+    const { tab } = tabOf({ url: 'http://127.0.0.1:4941/a', session: 'user' })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    expect(view()!.hasAttribute('data-painted')).toBe(false)
+    await fire('dom-ready', {})
+    expect(view()!.hasAttribute('data-painted')).toBe(true)
+    await fire('did-start-loading', {})
+    await fire('did-navigate', { url: 'http://127.0.0.1:4941/two', isMainFrame: true })
+    expect(view()!.hasAttribute('data-painted')).toBe(true)
+  })
+
   it('never runs an agent’s commands, which stay the panel Browser’s', async () => {
     const { tab } = tabOf({})
     await act(async () => root.render(<BrowserPane active tab={tab} />))

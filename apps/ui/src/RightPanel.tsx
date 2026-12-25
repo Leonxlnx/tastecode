@@ -31,6 +31,7 @@ import {
 import { browserHolds, useAgentBrowserPanel, type BrowserHolds } from './panel/AgentBrowser'
 import { paneKey } from './panel/leave'
 import { serverDevices, useDevicesPanel } from './panel/server-devices'
+import { useLinger } from './linger'
 import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
 import { useFolder } from './panel/parts'
@@ -388,12 +389,14 @@ export function useChosen(owner: string, up: TabId | null, chat?: string | null)
   return chosen
 }
 
-const ENTER_AT = 110
-const ENTER_STEP = 28
-const ENTER_MS = 420
+const ENTER_AT = 60
+const ENTER_STEP = 18
+const ENTER_MS = 240
 const ENTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const LEAVE_MS = 140
-const SHUT_MS = 300
+const SHUT_MS = 240
+/** How long a closed tab's tool stays drawn while it fades (--dur-page-out). */
+const GONE_MS = 120
 /** `shown`: open, or still sliding shut (the tools stay drawn until it's gone). */
 export function RightPanel({
   ref,
@@ -448,6 +451,8 @@ export function RightPanel({
   if (shown && pane && !kept.includes(paneKey(owner, pane))) kept.push(paneKey(owner, pane))
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
 
+  const panes = useLinger(kept, String, GONE_MS)
+
   const chosen = useChosen(owner, open ? pane : null, chat)
 
   const wasOpen = useRef(open)
@@ -486,7 +491,7 @@ export function RightPanel({
           rise(
             el,
             ENTER_AT + Math.max(0, rows.indexOf(el)) * ENTER_STEP,
-            rows.includes(el) ? 8 : 12,
+            rows.includes(el) ? 6 : 8,
           ),
         ),
         ...[...tabsIn, ...plusIn].flatMap((els, i) =>
@@ -655,19 +660,20 @@ export function RightPanel({
           )}
           <div ref={card} className="yl-panel__card">
             {tabs.length === 0 && <Launcher news={news} onOpen={onOpen} />}
-            {kept.map((key) => {
+            {panes.map(({ key, gone }) => {
               const [who, tab] = key.split(' ') as [string, TabId]
               const Pane = toolOf(toolOfTab(tab)).pane
               const mine = who === owner
-              const on = mine && tab === pane
+              const on = mine && tab === pane && !gone
               return (
                 <section
                   key={key}
-                  id={mine ? `yl-pane-${tab}` : undefined}
+                  id={mine && !gone ? `yl-pane-${tab}` : undefined}
                   className="yl-pane"
                   role="tabpanel"
                   aria-label={tabLabel(tab, false)}
                   data-on={on || undefined}
+                  data-gone={gone || undefined}
                   inert={!on}
                 >
                   <Suspense fallback={null}>
