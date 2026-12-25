@@ -205,6 +205,52 @@ describe('a chat opened from the sidebar', () => {
   })
 })
 
+describe('the Browser opened beside a chat', () => {
+  const openBrowser = () =>
+    act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'B',
+          code: 'KeyB',
+          shiftKey: true,
+          ctrlKey: !MAC,
+          metaKey: MAC,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+  const address = () => document.querySelector('.yl-panel .yl-address__field')
+
+  it('takes an address at once, also from the message box', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    await click('row')
+    expect(focused()).toBe('chat-box')
+    await openBrowser()
+    await vi.waitFor(async () => {
+      await settle()
+      expect(address()).toBeTruthy()
+      expect(document.activeElement).toBe(address())
+    }, 20_000)
+  })
+
+  it('leaves the focus where the person went meanwhile', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    await openBrowser()
+    document.getElementById('nav-new')!.focus()
+    await vi.waitFor(async () => {
+      await settle()
+      expect(address()).toBeTruthy()
+    }, 20_000)
+    await settle()
+    expect(focused()).toBe('nav-new')
+  })
+})
+
 describe('Settings closing gives the focus back', () => {
   it('to what opened it while it is still there', async () => {
     await act(async () => root.render(<NewDesign />))

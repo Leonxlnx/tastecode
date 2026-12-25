@@ -21,7 +21,14 @@ import { sayNotice } from '../features/sidebar/store'
 import { useFolderDrop } from '../features/sidebar/folderDrop'
 import { Welcome } from '../Welcome'
 import { useOnboardAsked } from '../features/onboard/state'
-import { afterSettings, mayMoveFocus, shownAddress, shownChatBox, shownField } from './focusReturn'
+import {
+  afterSettings,
+  emptyPanelAddress,
+  mayMoveFocus,
+  shownAddress,
+  shownChatBox,
+  shownField,
+} from './focusReturn'
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
@@ -553,6 +560,16 @@ export function NewDesign() {
     })
   }
   const focusAddress = () => focusShown(shownAddress)
+  // The panel's Browser opened by the person, with no page yet: its address takes the typing, as
+  // a Terminal's prompt does, unless the focus went somewhere else meanwhile.
+  const focusPanelAddress = () => {
+    const from = document.activeElement
+    const still = () => {
+      const now = document.activeElement
+      return !now || now === from || now === document.body
+    }
+    focusShown(emptyPanelAddress, still, 60)
+  }
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -717,6 +734,13 @@ export function NewDesign() {
     else setPanelOpen(true, { tabs, pane })
   }
 
+  /** A tool opened by the person (its key, the panel's list, the palette), not by a link or an
+      agent that needs it. */
+  const pickTool = (tool: PaneId, another = false) => {
+    openTool(tool, another)
+    if (tool === 'browser') focusPanelAddress()
+  }
+
   const closeTool = (tab: TabId) => {
     const { on } = pages
     const close = () =>
@@ -733,7 +757,7 @@ export function NewDesign() {
 
   const toolKey = (tool: PaneId) => {
     if (panel.open && panel.pane && toolOfTab(panel.pane) === tool) setPanelOpen(false)
-    else openTool(tool)
+    else pickTool(tool)
   }
 
   /**
@@ -909,7 +933,7 @@ export function NewDesign() {
         label: tool.label,
         keys: tool.keys,
         icon: <tool.icon />,
-        run: () => openTool(tool.id),
+        run: () => pickTool(tool.id),
       })),
       ...scripts.map((script) => ({
         id: `run:${script.run}`,
@@ -1462,6 +1486,7 @@ export function NewDesign() {
         pane={panel.pane}
         onPane={showPane}
         onOpen={openTool}
+        onPick={pickTool}
         onClose={closeTool}
         onMove={(tab, to) =>
           setPages((was) => {

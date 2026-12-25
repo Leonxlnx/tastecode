@@ -1276,7 +1276,8 @@ place is ours (`settings/place.ts`).
 - `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
   `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
   it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
-- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
+- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`). `onPick` is a tool the
+  person picked there: an empty Browser's address takes the typing (`pickTool`, `pages/NewDesign.tsx`).
 - `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
