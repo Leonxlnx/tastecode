@@ -626,7 +626,18 @@ export async function readPatch(root: string, change: Change): Promise<FilePatch
   const paths = change.from ? [change.from, change.file] : [change.file]
   let out: string
   try {
-    const args = ['diff', '-M', base, '--', ...paths]
+    // Its lines are read here and its hunks are found again by their headers (features/review):
+    // never coloured, joined or widened by the person's own git settings.
+    const args = [
+      'diff',
+      '--no-color',
+      '--unified=3',
+      '--inter-hunk-context=0',
+      '-M',
+      base,
+      '--',
+      ...paths,
+    ]
     out = (await runGit(args, { cwd: root, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout
   } catch {
     return { patch: '', nothing: 'unread' as const }

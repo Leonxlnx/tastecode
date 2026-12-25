@@ -119,6 +119,42 @@ describe('a step on a history page', () => {
     expect(kept.content[0]!.text.startsWith('row\nrow\n')).toBe(true)
   })
 
+  describe('a patch of many files', () => {
+    const names = Array.from({ length: 8 }, (_, index) => `src/${index}.ts`)
+    const text = names
+      .map(
+        (name, at) =>
+          `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1,30 @@\n-gone\n${lines(30, (n) => `+const line${n} = ${at}${'.'.repeat(20)}`)}\n`,
+      )
+      .join('')
+
+    it('names each of them, with the counts of those whose lines are left out', () => {
+      const item = shortened({ type: 'file_change', text })
+      expect([...item.text!.matchAll(/^\+\+\+ b\/(.*)$/gm)].map(([, name]) => name)).toEqual(names)
+      expect(item.text!.match(/^Lines left out: \+30 -1$/gm)!.length).toBeGreaterThan(3)
+      expect(item.text!.length).toBeLessThan(5_000)
+    })
+
+    it('names no more of them than a page can carry', () => {
+      const many = lines(5_000, (n) => `--- a/${n}.ts\n+++ b/${n}.ts\n@@ -1 +1 @@\n-a\n+b`)
+      expect(shortened({ type: 'file_change', text: many }).text!.length).toBeLessThan(13_000)
+    })
+
+    it('is whole while it may wait to be allowed', () => {
+      const event: DomainEvent = {
+        type: 'item.started',
+        item: {
+          id: 'step',
+          turnId: 'turn',
+          type: 'file_change',
+          status: 'started',
+          createdAt: 0,
+          text,
+        },
+      }
+      expect(shortenEvent(event)).toBe(event)
+    })
+  })
   it("counts a file change's lines before cutting it", () => {
     const text = `--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1,5000 @@\n${lines(5_000, (n) => `+line ${n}`)}`
     const item = shortened({ type: 'file_change', path: 'src/new.ts', text })

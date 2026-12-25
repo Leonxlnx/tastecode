@@ -40,7 +40,7 @@ import {
   useNow,
 } from './agents'
 import { openLink } from './chat/store'
-import { accountCanReadLimits } from './engine/agents/limits'
+import { accountCanReadLimits, lastReset } from './engine/agents/limits'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { faceOf, shownName, useMe } from './me'
 import { useKeys } from './features/shortcuts/keys'
@@ -187,6 +187,18 @@ export function ProfileMenu({
     if (row && accountCanReadLimits(row.agent, row.account))
       readLimits(row.agent.id, row.account.id)
   }
+
+  // And again once a window of an open row has started over.
+  const resets = useRef(new Map<string, number>())
+  useEffect(() => {
+    for (const { key, agent, account } of usage) {
+      const reset = lastReset(account, now)
+      const before = resets.current.get(key) ?? 0
+      resets.current.set(key, reset)
+      if (open && reset > before && expanded[key] && accountCanReadLimits(agent, account))
+        readLimits(agent.id, account.id)
+    }
+  })
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const keys = reachable()

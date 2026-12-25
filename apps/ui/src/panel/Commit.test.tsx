@@ -777,6 +777,20 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     expect($<HTMLTextAreaElement>('.f-commit-box textarea')!.value).toBe('Fix')
   })
 
+  it('a commit that is refused leaves what was written in Ship’s own form', async () => {
+    happy()
+    engine.answers['repo.read'] = state({ branch: 'feature', defaultBranch: 'main' })
+    engine.answers['repo.commit'] = () => ({ error: 'pre-commit hook failed' })
+    await draw(changes())
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+    await click(button('Ship'))
+    await type($<HTMLTextAreaElement>('.f-commit-form textarea')!, 'Fix the login for good')
+    await click($('button[aria-label="Commit, push and open a pull request"][data-ink]'))
+    await settle()
+    expect($<HTMLTextAreaElement>('.f-commit-box textarea')!.value).toBe('Fix the login for good')
+  })
+
   it('without a remote it commits and says there is nowhere to push', async () => {
     happy()
     // A folder without a remote: the server says no GitHub, and no default branch.

@@ -1510,6 +1510,16 @@ fixed colour of his gets the same treatment.
 - `desktopMenu.ts`: `archivable` is false for a snoozed chat.
 - `appKeys.ts`: Undo Archive or Snooze, Ctrl/⌘ Z outside a text field while the notice stays.
 
+### `apps/ui/src` faults found before the first release (2026-12-25)
+
+- `Composer.tsx`: a chat keeps its own access level when its agent is changed while the chat still
+  loads. The level under Persistent is the chat's own (`levelUnder` in `models.ts` takes the chat).
+- `OverCards.tsx`, `ProfileMenu.tsx` and `Settings.tsx` read the limits again once an account's
+  window has reset, and show no share from before the reset.
+- `ChatList.tsx`: a chat name that is cut says itself in full on hover.
+- `panel/Files.tsx`: a new file opens in the chat it was made in. `panel/Changes.tsx` tells the
+  commit form which folder its list is of, so that a drafted message outlives a change of chat.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
