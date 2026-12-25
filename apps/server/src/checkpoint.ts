@@ -1114,7 +1114,8 @@ async function restoreFileKeys(
       if (there !== 'folder' || (wasFile && !writtenAgain)) keys.add(fileKey(removed))
       continue
     }
-    if (writtenAgain || (there === 'file' && foreign(removed))) continue
+    const parentGone = foldersAbove(removed).some((folder) => standsAt(root, folder) === 'file')
+    if (writtenAgain || parentGone || (there === 'file' && foreign(removed))) continue
     // Made again, but ignored since: the snapshot has it as gone.
     if (there === 'folder' && held.some((file) => foreign(file) && standsAt(root, file))) continue
     const movedOut = ({ renames }: { renames: readonly Rename[] }) =>

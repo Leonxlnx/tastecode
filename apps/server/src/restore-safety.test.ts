@@ -620,6 +620,18 @@ describe('files that went away while the chat worked', () => {
     expect(await changedSinceFor(repo, c0.commit)).toEqual([])
   })
 
+  it('stay away when something of the person took the place of a folder above', async () => {
+    const repo = makeRepo({ 'src/old/a.ts': 'first file\n' })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src'), { recursive: true })
+    writeFileSync(path.join(repo, 'src'), 'mine\n')
+
+    const own = ['src/old/', 'src/old']
+    expect(await changedSinceFor(repo, c0.commit, own)).toEqual([])
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    expect(readFileSync(path.join(repo, 'src'), 'utf8')).toBe('mine\n')
+  })
+
   it('are named when a file goes to the folder the shell stands in', () => {
     expect(commandWrittenPaths('mv old/keep.ts .')).toEqual(['old/keep.ts', 'keep.ts'])
     expect(commandWrittenPaths('cd src && mv old/keep.ts ..')).toEqual([
@@ -627,6 +639,9 @@ describe('files that went away while the chat worked', () => {
       'keep.ts',
     ])
     expect(commandWrittenPaths('mv keep.ts ..')).toEqual(['keep.ts'])
+    // One of the person's own, from elsewhere: a Restore must not delete it.
+    expect(commandWrittenPaths('mv ~/Downloads/logo.png .')).toEqual([])
+    expect(commandWrittenPaths('mv ../logo.png .')).toEqual([])
   })
 
   it('are a move when its command names the folder with a slash at the end', async () => {
