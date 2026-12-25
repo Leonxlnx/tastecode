@@ -597,7 +597,7 @@ function ScheduleForm({
           ))}
         </select>
       </label>
-      <div className="yl-set__form-row">
+      <div className="yl-set__form-row f-sched-wrap">
         <Segments value={kind} options={KINDS} onChange={setKind} label="When" />
       </div>
       {kind === 'weekdays' && (
