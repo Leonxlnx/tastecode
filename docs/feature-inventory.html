@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-23 dev 97319e149</span>
+        <span class="meta">2026-12-25 night/1225 f55506877</span>
       </div>
     </div>
 
@@ -274,7 +274,11 @@
         features listed below. On 2026-12-23 the lines were brought up to dev 97319e149: the preview
         line of 20 December (#3329), large imported chats (#3330), the full code audit (#3331) and
         four packages of corrections (#3332 to #3335). These lines, too, come from reading the code,
-        the agents' reports and the hosted CI, not from a full run of the app.
+        the agents' reports and the hosted CI, not from a full run of the app. On 2026-12-25 the
+        lines the night to 25 December changed were brought up to its branch night/1225 (on dev
+        efec27b4f), with the start page of feat/home-line; what is new stands under
+        <a href="#new-1225">New on 25 December 2026</a>. The changes dev took on 24 December are not
+        gone through line by line.
       </p>
       <p class="intro">
         Every feature the app had with its classic client, as concrete as it gets. This is the
@@ -2162,7 +2166,7 @@
                 more than 20 models notes how many of them the model picker shows
                 <span
                   class="ui ui-yes"
-                  title="Settings › Models: a switch per model, Show all and Hide all per agent, how many show, kept on the server (#2723); an agent whose list failed to load says so with Try again (settings2)."
+                  title="Settings › Models: a switch per model, one button per agent that shows or hides all of them, how many show, kept on the server (#2723); an agent whose list failed to load says so with Try again (settings2)."
                   >new UI</span
                 ></span
               ></label
@@ -2200,7 +2204,7 @@
                 compatible current-context numerator
                 <span
                   class="ui ui-part"
-                  title="Context usage is in Chat info, not beside the picker."
+                  title="Context usage is in Chat info and, from 70 % on, in the chat’s header (features/context/ContextChip.tsx), not beside the picker."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2800,7 +2804,7 @@
                 this turn
                 <span
                   class="ui ui-yes"
-                  title="Copy; Edit as a new message puts the words in the box, whose undo brings back what was there (#2713); Restore to before a message or turn, with Undo (#2722); Fork stays hidden."
+                  title="Copy; Edit as a new message puts the words in the box, whose undo brings back what was there (#2713); Restore to before a message or turn, with Undo (#2722); Quote puts selected words of a reply in the box; Fork stays hidden."
                   >new UI</span
                 ></span
               ></label
@@ -3073,7 +3077,7 @@
                   >reverses only that block's exact patch, keeps the conversation and unrelated
                   work, and fails closed when a file changed afterwards; a turn whose patch is over
                   4 MB cannot be undone from its card: it names the files that are too large and
-                  changes nothing</span
+                  changes nothing; once undone, the card offers no commit and no pull request</span
                 ></span
               ></label
             >
@@ -3150,10 +3154,11 @@
                   are, the confirmation lists only the chat's files (with none, it says "None of
                   this chat’s files changed since."). Undo steps through consecutive restores in
                   reverse order until the chat continues. Undo of a restore refuses when the
-                  restored files were edited since, and names them. Turns a restore took out do not
-                  come back from the provider's saved session. A changed checkout is saved with 8
-                  git starts instead of 12 before the agent gets the message, and saved states
-                  nobody needs any more are removed</span
+                  restored files were edited since, and names them. A folder the agent removed comes
+                  back with a restore, and a restore goes on when files that have nothing to do with
+                  it are gone. Turns a restore took out do not come back from the provider's saved
+                  session. A changed checkout is saved with 8 git starts instead of 12 before the
+                  agent gets the message, and saved states nobody needs any more are removed</span
                 ></span
               ></label
             >
@@ -3260,15 +3265,15 @@
                   of the agents the build offers; an older profile's brought-in chats stay readable,
                   #3265), thousands grouped (&quot;1,524&quot;) as the picker and the import
                   progress write them (a tool whose listing failed is named under it, and the list
-                  is asked again every 10 s until it is read), with Bring in (opens Settings, Import
+                  is asked again every 10 s until it is read), with Import (opens Settings, Import
                   chats) and Not now (kept; a profile that already had chats is never offered).
                   Settings, Import chats holds the import picker (features/imports/ImportPicker.tsx,
                   also step three of the first start): one card with a row per agent (its mark,
                   name, how many chats it has, a switch) and a time span (Last 7 days, Last 30 days,
                   This year, All time); nothing is switched on by itself, but the first start
                   switches on the agents just signed in to; Choose chats opens the folders and
-                  single chats with a search; Bring in shows its progress on each row and can be
-                  stopped, then Bring in the rest; a folder that got no chat before the stop is no
+                  single chats with a search; Import shows its progress on each row and can be
+                  stopped, then Import the rest; a folder that got no chat before the stop is no
                   project; a search for chats that failed says why, with Try again, and is never
                   shown as no chats; an import cut off by a restart ends with "The import was
                   interrupted.". Before it (replaced): each folder with a switch (all on), All
@@ -3278,20 +3283,22 @@
                   chats stay out of individual selection. Import all from T3 Code includes archived
                   chats, empty projects, custom names, project pins and ordered chat pins. It keeps
                   local edits when it finds an existing chat, adds what the chat went on with in T3
-                  Code since, and removes provider chats that an imported chat holds in full. The
-                  classic interface's page had: Settings, Import chats listed what Codex, Claude
-                  Code, Grok, T3 Code and OpenCode saved on this computer, wherever it ran: an app
-                  filter with a count per app, one framed list of folders with a count and last use
-                  (each folder names its apps once), search over titles and paths, and a tick for a
-                  whole folder or a single chat, kept across filters, with the Import bar held at
-                  the foot of the pane. Archived chats stay out until asked for. Importing makes
-                  each chosen folder a project, brings in only what was chosen, keeps what was left
-                  out available for later, and reports progress and how many chats could not be
-                  read. A chat a provider can resume keeps its session, and one T3 Code ran on a
-                  provider session is listed once; any other chat is marked Copy and its next prompt
-                  hands the transcript to a new session. The other apps' stores are only read, and
-                  T3 Code attachments are copied into the app's data folder. Desktop only: phone
-                  links cannot call it</span
+                  Code since, and removes provider chats that an imported chat holds in full. It
+                  leaves out chats deleted here, tool steps, pictures and long outputs come in
+                  complete, and the other agents' chats can still be chosen afterwards. The classic
+                  interface's page had: Settings, Import chats listed what Codex, Claude Code, Grok,
+                  T3 Code and OpenCode saved on this computer, wherever it ran: an app filter with a
+                  count per app, one framed list of folders with a count and last use (each folder
+                  names its apps once), search over titles and paths, and a tick for a whole folder
+                  or a single chat, kept across filters, with the Import bar held at the foot of the
+                  pane. Archived chats stay out until asked for. Importing makes each chosen folder
+                  a project, brings in only what was chosen, keeps what was left out available for
+                  later, and reports progress and how many chats could not be read. A chat a
+                  provider can resume keeps its session, and one T3 Code ran on a provider session
+                  is listed once; any other chat is marked Copy and its next prompt hands the
+                  transcript to a new session. The other apps' stores are only read, and T3 Code
+                  attachments are copied into the app's data folder. Desktop only: phone links
+                  cannot call it</span
                 ></span
               ></label
             >
@@ -4127,7 +4134,7 @@
                 >Archive chats from the Classic sidebar
                 <span
                   class="ui ui-yes"
-                  title="Archive in the chat menu and an Archived shelf (#2719); no snooze or keep active (gap 44)."
+                  title="Archive in the chat menu and an Archived shelf (#2719), with Snooze beside it and Undo after both since 25 December; no keep active (gap 44)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4147,7 +4154,11 @@
             <label
               ><input type="checkbox" /><span
                 >Undo recently deleted chats
-                <span class="ui ui-gap">UI removed, gap 46</span>
+                <span
+                  class="ui ui-gap"
+                  title="Delete asks first and cannot be taken back; Undo is there after Archive and Snooze."
+                  >UI removed, gap 46</span
+                >
                 <span class="d"
                   >sidebar delete actions show a top toast with a white Undo button. The toast
                   closes after 5 seconds, pausing on hover or focus within the 10-second undo
@@ -4433,7 +4444,7 @@
                 >Custom keybinds with hints rendered in the UI
                 <span
                   class="ui ui-part"
-                  title="A fixed, read-only list; off macOS every shortcut label reads Ctrl with the keys apart, such as Ctrl G (#2816, #2824)."
+                  title="Settings › Keyboard shortcuts changes the keys of the window, the tabs and the right panel’s tools (features/shortcuts, 25 December); no search on that page and no keys of one’s own for chat, project and workspace actions. Off macOS every shortcut label reads Ctrl with the keys apart, such as Ctrl G (#2816, #2824)."
                   >new UI: partial, gap 73</span
                 >
                 <span class="d"
@@ -4973,8 +4984,10 @@
                 >New chat with a centered prompt
                 <span class="ui ui-yes" title="apps/ui/src/features/home/HomeLine.tsx">new UI</span>
                 <span class="d"
-                  >The question “What are we building?” sits above the prompt. Arrow Up recalls the
-                  last prompt when the field is empty. Recent chats stay in the sidebar.</span
+                  >One wide sentence, “What are we building?”, and the chat box stand together in
+                  the middle of the page. Arrow Up in an empty field brings back the last prompt
+                  and, pressed again, older ones; Arrow Down goes forward again. Recent chats stay
+                  in the sidebar.</span
                 ></span
               ></label
             >
@@ -4989,7 +5002,7 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >General keeps the System, Light and Dark options. Appearance lists built-in and
+                  >Appearance has Light or dark (as the system, Light, Dark) and lists built-in and
                   local themes for the active look. The default is Syntax. Local theme files can be
                   changed in a text editor.</span
                 ></span
@@ -5044,20 +5057,20 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Gradient background behind New chat and the first start, the default
+                >Gradient background behind New chat and the first start
                 <span
                   class="ui ui-yes"
-                  title="features/backdrop (in dev with #3329). It replaced the animated background as the default; an animation, a picture or Off that was chosen before stays."
+                  title="features/backdrop (in dev with #3329). The default until the app’s own pictures (Dunes first) took its place on 25 December; a background that was chosen before stays."
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings › Appearance › Background: Gradient, Pattern, Picture or Off, with
-                  Reset; the gradient draws the colours of the app's icon in one of three framings
-                  (Logo, Right, Horizon) in a dark and a light version; Motion lets its light
-                  breathe and answer the agents, and off, with reduced motion or on a computer that
-                  draws in software it is a still picture; an effect lies over it with an amount of
-                  its own (None, Grain or Dither, and Drift over a picture); Behind chats, off by
-                  default, shows it quiet and still behind open chats too</span
+                  >Settings › Appearance › New chat page › Gradient; the gradient draws the colours
+                  of the app's icon in one of three positions (Left, Right, Low) in a dark and a
+                  light version; Motion lets its light breathe and answer the agents, and off, with
+                  reduced motion or on a computer that draws in software it is a still picture; an
+                  effect lies over it with an amount of its own (None, Grain or Dither, and Drift
+                  over a picture); Behind chats, off by default, shows the chosen background quiet
+                  and still behind open chats too; Reset brings the defaults back</span
                 ></span
               ></label
             >
@@ -5068,22 +5081,21 @@
                 >Animated pattern behind New chat, from Sable
                 <span
                   class="ui ui-yes"
-                  title="#2839; the gradient is the default since #3329, and Quiet is the preset the pattern starts from. Not ported: Sable's image source (the app has a Picture of its own), the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  title="#2839; the default until the gradient (#3329), and Quiet is the preset the pattern starts from. Not ported: Sable's image source (the app has a Picture of its own), the band behind a chat's composer, beats on send and done, the per-agent colours."
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings › Appearance › Background › Pattern (the default until the gradient
-                  replaced it; it starts as the Quiet preset) draws Sable's light field over the New
-                  chat page: Streaks, Tubes, Tiles or Aurora as Dither, ASCII, Halftone or Soft, in
-                  Ember, Iris, Mint, Forest, Spectrum, Mono or a custom hue, with Amount, Reach,
-                  Detail, Speed and Angle steppers, a live miniature whose focus point can be
-                  dragged, and Sable's eight presets as live swatches. It draws in a worker on an
-                  OffscreenCanvas, holds still while the window is hidden or out of focus, its page
-                  tab is in the background or the wide panel covers it, rests after 20 s without
-                  input, is one still frame with reduced motion, and lowers its own quality when the
-                  machine is busy; the light can follow the pointer. An Amount of 0 is Off: stepping
-                  Amount down to 0 turns the background off and keeps the last strength, which
-                  choosing Pattern again brings back</span
+                  >Settings › Appearance › New chat page › Pattern (it starts as the Quiet preset)
+                  draws Sable's light field over the New chat page: Streaks, Tubes, Tiles or Aurora
+                  as Dither, ASCII, Halftone or Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono
+                  or a custom hue, with Amount, Reach, Detail, Speed and Angle steppers, a live
+                  miniature whose focus point can be dragged, and Sable's eight presets as live
+                  swatches. It draws in a worker on an OffscreenCanvas, holds still while the window
+                  is hidden or out of focus, its page tab is in the background or the wide panel
+                  covers it, rests after 20 s without input, is one still frame with reduced motion,
+                  and lowers its own quality when the machine is busy; the light can follow the
+                  pointer. An Amount of 0 is Off: stepping Amount down to 0 turns the background off
+                  and keeps the last strength, which choosing Pattern again brings back</span
                 ></span
               ></label
             >
@@ -5098,8 +5110,8 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings › Appearance › Background › Picture, in place of the gradient or the
-                  pattern: the user picks a PNG, JPEG or WebP of up to 50 MB (Choose…, Change…,
+                  >Settings › Appearance › New chat page › Picture, in place of the app's own
+                  backgrounds: the user picks a PNG, JPEG or WebP of up to 50 MB (Choose…, Change…,
                   Remove), checked by its bytes. The window decodes it once and scales it to at most
                   2560 px (EXIF and GPS dropped); the desktop host copies that into the app's data
                   folder (background.*), so it is there after a restart and an update, never leaves
@@ -5119,12 +5131,14 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >New chat asks "What are we building?" as a heading over its chat box, centred, in
-                  the interface's sans at 24 px regular; the chat box stays where it stood and room
-                  is kept for the box's note, so nothing moves when a note comes or goes. Not shown
-                  where the page is too low for it, and the four steps of the first start cover it
-                  with the whole window; arrives with a short rise the first time New chat shows in
-                  a window (none with reduced motion)</span
+                  >New chat asks "What are we building?" as one wide sentence over its chat box, in
+                  Mona Sans at up to 58 px, its last word running into a tint of the background; the
+                  sentence and the box stand together in the middle of the page, and the sentence
+                  stays still while the box grows downwards or a note comes or goes. It takes two
+                  lines in a narrow window, gets smaller on a low page and is not shown where there
+                  is no room; the four steps of the first start cover it with the whole window. Its
+                  words arrive one after the other the first time New chat shows in a window (all at
+                  once with reduced motion)</span
                 ></span
               ></label
             >
@@ -5206,7 +5220,7 @@
                 >Twelve compact sections with flat selection states
                 <span
                   class="ui ui-part"
-                  title="Fourteen sections: General, Appearance (the background: Gradient, Pattern, Picture or Off), Agents, Import chats (desktop), Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Schedules, Browser (with the Browser's own profile), Keyboard shortcuts, About; no Profile, Keybinds or Data page of its own (read from the code of 97319e149; all but Schedules seen in a developer-edition build of 8af9892e2, 18 Dec). Left for another tab and come back to (its tab, Ctrl+, or the profile menu), Settings shows the section and scroll place it was left at, for as long as the app runs; a place that names a section goes there (the limit card's Accounts and the profile menu's Connect your agents open Agents); a new start opens General (w16-stay, 18 Dec)."
+                  title="Fourteen sections: General, Appearance (light or dark, themes, how large a chat is read, the New chat page’s background), Agents, Import chats (desktop), Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Schedules, Browser (with the Browser's own profile), Keyboard shortcuts, About; no Profile, Keybinds or Data page of its own (read from the code of 97319e149; all but Schedules seen in a developer-edition build of 8af9892e2, 18 Dec). Left for another tab and come back to (its tab, Ctrl+, or the profile menu), Settings shows the section and scroll place it was left at, for as long as the app runs; a place that names a section goes there (the limit card's Accounts and the profile menu's Connect your agents open Agents); a new start opens General (w16-stay, 18 Dec)."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -6619,7 +6633,7 @@
                   counted by the server over its own chats (<code>profile.stats</code>). Not shown:
                   time worked, prices, files changed, pull requests and Share
                   (<code>Profile.tsx</code>, <code>me.ts</code>, <code>host/profile.ts</code>,
-                  <code>profile-stats.ts</code>); the days read "active in the last year", and
+                  <code>profile-stats.ts</code>); the days read "Active days" in the last year, and
                   totals that could not be read say so with Try again</span
                 ></span
               ></label
@@ -6656,11 +6670,15 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >New project: make a folder with git init, or clone a repository
+                >New project: make a folder with git init, clone a repository, or add a folder that
+                is there
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  ><code>NewProject.tsx</code>; with Set up git on a computer without git the folder
-                  is still made and the sheet says &#8220;Git isn&#8217;t installed, so
+                  ><code>NewProject.tsx</code>; to clone it takes <code>owner/name</code>, a page of
+                  the repository from the browser or a whole git clone line; the next project goes
+                  where the last one went, and the sheet opens on the kind used last; Existing
+                  folder asks for the folder at once; with Set up git on a computer without git the
+                  folder is still made and the sheet says &#8220;Git isn&#8217;t installed, so
                   &lt;folder&gt; was made without a repository.&#8221; until Done (gaps G-03);
                   Cancel, Escape or closing the sheet calls a clone or a new folder off and removes
                   only the folder made for it; a clone has no fixed limit and ends once git has said
@@ -6812,9 +6830,10 @@
                 <span class="d"
                   >each chat and each New chat tab, the words only (no attachments), up to 100 of
                   them; what a closed New chat tab still held comes back in the next one (#3332);
-                  0.5.1's saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once
-                  and left as they were (<code>features/drafts/kept.ts</code>, #2752); while the app
-                  runs, a box that leaves its page comes back with its attachments too (#2789)</span
+                  0.5.1's saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once,
+                  their files included, and left as they were (<code>features/drafts/kept.ts</code>,
+                  #2752); while the app runs, a box that leaves its page comes back with its
+                  attachments too (#2789)</span
                 ></span
               ></label
             >
@@ -6854,6 +6873,279 @@
                 <span class="d"
                   >model, effort, permissions and Fast, once, while the window has chosen nothing of
                   its own (<code>features/defaults/choices.ts</code>, #2733)</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
+
+        <h3 id="new-1225">New on 25 December 2026</h3>
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Four backgrounds that come with the app: Dunes, Horizon, Clouds and Syntax
+                <span class="ui ui-yes" title="features/backdrop/scenes.ts, scenes/, live.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › Appearance › New chat page shows every background as a small picture
+                  of itself (these four, Gradient, Pattern, Picture, Off, and Theme where the theme
+                  brings a wallpaper); one press changes the page at once in a soft fade. Each of
+                  the four has a dark and a light version and moves slowly; Motion off, reduced
+                  motion or a window nobody is at leaves a still picture. Dunes is the default for
+                  whoever never chose one; a background that was chosen stays</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The chat box on New chat is a calm piece of glass
+                <span
+                  class="ui ui-yes"
+                  title="features/composer/BarLens.tsx, styles/features/composer.css"
+                  >new UI</span
+                >
+                <span class="d"
+                  >The background comes through softly and is bent a little along the rim. Only on
+                  New chat: in a chat the box stays solid, and so it is under a chosen theme, with
+                  less transparency asked for and in forced colours</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Open a folder or a file in the code editor
+                <span
+                  class="ui ui-yes"
+                  title="features/editors, apps/desktop/src/host/editors.ts. The window names an editor of a fixed list; the desktop host decides which program that is."
+                  >new UI</span
+                >
+                <span class="d"
+                  >The folder in a chat’s header is a menu with the editors found on this computer
+                  (Cursor, VS Code, Windsurf, Zed, Sublime Text, the JetBrains editors, Xcode and
+                  more), the file manager and Copy path; a file’s menu, a project’s menu and the
+                  palette have Open in &lt;editor&gt;; Ctrl/Cmd+O opens the folder in view in the
+                  editor used last. A chat with a checkout of its own opens that checkout, a file at
+                  its line where the editor can</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Snooze a chat
+                <span
+                  class="ui ui-yes"
+                  title="features/sidebar/snooze.ts, ChatList.tsx. Not in the phone app’s list until it is back; no system notification when it returns."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Snooze in the chat’s menu: Later today (at night This morning), Tomorrow morning
+                  or Next week. The chat waits in a folded Snoozed group before Archived, each row
+                  saying when it comes back, with Wake now in its menu. At its time it comes back
+                  first and unread, also after the computer slept; a message to it or a question of
+                  its agent brings it back at once. A running, waiting or pinned chat cannot be
+                  snoozed</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Undo after Archive and Snooze
+                <span class="ui ui-yes" title="features/sidebar/ConnectionLine.tsx">new UI</span>
+                <span class="d"
+                  >A line in the sidebar offers Undo for six seconds, longer under the pointer or
+                  the focus; Ctrl/Cmd+Z outside a text field does the same. The chat gets the place
+                  it had. Delete has no Undo and asks first</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Quote part of a reply
+                <span class="ui ui-yes" title="features/quote">new UI</span>
+                <span class="d"
+                  >Select words in a reply and press Quote: they stand in the chat box as a quote
+                  (plain “&gt; ” text, which every agent reads the same way), with the caret after
+                  it</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Change the app’s keyboard shortcuts
+                <span
+                  class="ui ui-yes"
+                  title="features/shortcuts, kept on this computer. The items of the Mac’s menu bar still name the key the app comes with."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › Keyboard shortcuts: press a key in the list, then the new one, for the
+                  window, the tabs, the code editor and each tool of the right panel. It says what
+                  has a key already and can take it over, Backspace leaves none, Reset and Reset all
+                  bring the app’s own keys back, and every hint in the app shows the key that works.
+                  A shortcut needs Ctrl or Cmd; keys for text (copy, paste, undo) and the numbers of
+                  the tabs cannot be taken</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The chat’s header says when its memory fills up
+                <span class="ui ui-yes" title="features/context/ContextChip.tsx">new UI</span>
+                <span class="d"
+                  >From 70 % on a small ring with “72% full”; the tokens on hover, a press opens
+                  Chat info. Below that nothing shows</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Start a branch from a new chat
+                <span class="ui ui-yes" title="Composer.tsx, features/git/where.ts">new UI</span>
+                <span class="d"
+                  >Type a name in the branch menu: when no branch has it, Create branch starts it
+                  from where the folder is, with what is uncommitted. Not offered for a private
+                  checkout, which has a branch of its own</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A new checkout gets the project’s local settings files
+                <span class="ui ui-na" title="apps/server/src/worktree-files.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >.env and its kind, .envrc and .dev.vars are copied into a chat’s private
+                  checkout, and what a .worktreeinclude file in the project names (at most 2,000
+                  files or 256 MB); only files git ignores in both places, never over one that is
+                  there and never through a link</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Pages, tools and notes come and go softly
+                <span class="ui ui-yes" title="linger.ts, Fold.tsx">new UI</span>
+                <span class="d"
+                  >Pages, tabs and tools fade over each other; notes, errors, forms and rows open
+                  and close their place instead of pushing what stands under them; lists that change
+                  by themselves glide to their new order; in a small window the side panel slides
+                  over the chat and back. A new web page no longer flashes white. With reduced
+                  motion all of it is simply there</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >An answer arrives calmly
+                <span class="ui ui-yes" title="chat/follow.ts, chat/smooth.ts">new UI</span>
+                <span class="d"
+                  >The view follows at an even speed and lets go at the first turn of the wheel;
+                  code has its colours from the start, a table comes in row by row, a picture opens
+                  its place in steps. The chat box and the cards over it glide to their height</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Why a turn failed, in plain words
+                <span class="ui ui-yes" title="chat/whyFailed.ts">new UI</span>
+                <span class="d"
+                  >Known reasons are said plainly with what to do next, the agent’s own words under
+                  them; a turn stopped at its limit says so once, on the limit card</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Chats that work out of sight are not drawn
+                <span
+                  class="ui ui-yes"
+                  title="Measured on 25 December in a headless browser, three chats streaming behind a fourth: main thread 509 to 51 ms a second. docs/ARCHITECTURE.md has the decision."
+                  >new UI</span
+                >
+                <span class="d"
+                  >A chat in a tab nobody looks at keeps its last page, takes streamed text once a
+                  second and draws everything at once when it is opened; questions, tools and the
+                  end of a turn arrive at once as before. While another program is in use the
+                  working marks draw less often</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The installed app’s server starts from a few files
+                <span
+                  class="ui ui-na"
+                  title="apps/desktop/scripts/build-server.js, apps/server/dist/packaged.js"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Bundled at build time, so the server reads 24 files instead of 322 before it
+                  listens; about half the processor time (measured on loose files, not from an
+                  installer)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Titles and commit messages are written without tools
+                <span
+                  class="ui ui-na"
+                  title="#2985, #2992 brought in on 25 December; the Claude Code part is not tried with a real CLI."
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Background writing on Claude Code starts without tools and without the user’s MCP
+                  servers, and falls back once on a CLI that refuses that; the browser and computer
+                  instructions every request carries are about a fifth shorter</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >An approval names everything it is about
+                <span class="ui ui-na" title="adapter-codex, adapter-acp, adapter-claude"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Moved, deleted and empty files, the host of a network request, the access asked
+                  for and the whole command stand on the card. “Always this session” on an edit of
+                  Claude Code counts for that one file</span
                 ></span
               ></label
             >
