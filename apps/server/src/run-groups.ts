@@ -38,6 +38,7 @@ import {
 } from './run-keep.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 import { runGitCommand, type GitCommand } from './workspace-git.js'
+import { WorktreeDirty } from './worktree.js'
 
 /**
  * Groups of runs: one prompt given to several chats at once, each in a private
@@ -765,9 +766,10 @@ export class RunGroups {
    * is discarded anywhere else: its chat is closed (it leaves the chat list, its
    * transcript is kept) and its branch stays, and so do the other runs. Its
    * uncommitted and untracked work is saved on its branch first; if that cannot
-   * be done, the checkout stays and this fails. `force` no longer throws work away.
+   * be done, the checkout stays and this fails. `force` no longer throws that work
+   * away: it only deletes the files an earlier removal could not.
    */
-  async removeCheckout(groupId: string, threadId: string, _force: boolean): Promise<RunGroup> {
+  async removeCheckout(groupId: string, threadId: string, force: boolean): Promise<RunGroup> {
     return this.#exclusive(groupId, async () => {
       const group = this.#table.get(groupId)
       if (!group) throw new Error('This group of runs no longer exists.')
@@ -777,7 +779,8 @@ export class RunGroups {
       const checkout = this.#reads.checkout(threadId)
       // A removal that began saved the work first. Git no longer knows the folder that is left,
       // so nothing can be saved from it, and the removal itself asks about files that came since.
-      if (checkout && !(await this.#reads.leftBehind?.(threadId))) {
+      const left = checkout !== undefined && (await this.#reads.leftBehind?.(threadId)) === true
+      if (checkout && !left) {
         const saved = await saveWork(
           this.#git,
           checkout.path,
@@ -790,7 +793,12 @@ export class RunGroups {
         })
         await this.#recordBranchTip(groupId, run, checkout.path, saved)
       }
-      await this.#reads.removeCheckout(threadId, false)
+      await this.#reads.removeCheckout(threadId, left && force).catch((error: unknown) => {
+        if (!left || force || !(error instanceof WorktreeDirty)) throw error
+        throw new Error(
+          `Run ${run.position + 1}'s work is saved on its branch, but files are left in ${checkout!.path}. Remove it with force to delete them.`,
+        )
+      })
       return this.#view(this.#table.get(groupId)!)
     })
   }
@@ -990,7 +998,8 @@ export class RunGroups {
   /** The commit holding everything the kept run left, its working tree saved on its branch first. */
   async #keptTip(group: StoredGroup, run: StoredRun): Promise<{ repo: string; commit: string }> {
     const checkout = this.#reads.checkout(run.threadId!)
-    if (!checkout) {
+    // What is left of a removal that began was saved before it (see removeCheckout).
+    if (!checkout || (await this.#reads.leftBehind?.(run.threadId!))) {
       const tipBranch = run.savedBranch ?? run.branch
       const tip = tipBranch
         ? await this.#git(group.projectPath, [
