@@ -6,6 +6,8 @@ import { pickerModel } from '../chat/outgoing'
 import { withTier } from '../chat/setupTier'
 import '../chat/tierResolver'
 import { sameSource } from '../engine/core/sources'
+import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
+import { useRepo } from '../features/git/where'
 import { showLimit, useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
@@ -117,6 +119,9 @@ export function InfoPane({ open }: PaneProps) {
   const { agents } = useAgents()
   const display = useLimitDisplay()
   const now = useNow()
+  // A folder git doesn't know has nothing to commit to: the two ways are left out there.
+  const repo = useRepo(info?.files.length ? (chat?.cwd ?? null) : null, 0)
+  const git = !repo || repo.repo || !!repo.failed
 
   if (!chat || !info) {
     return (
@@ -270,12 +275,20 @@ export function InfoPane({ open }: PaneProps) {
                 <button className="yl-button" onClick={() => open?.('changes')}>
                   Review changes
                 </button>
-                <button className="yl-button" disabled={busy} onClick={() => say(COMMIT)}>
-                  Commit
-                </button>
-                {!info.pr && (
+                {git && (
+                  <button
+                    className="yl-button"
+                    title={COMMIT_HINT}
+                    disabled={busy}
+                    onClick={() => say(COMMIT)}
+                  >
+                    Commit
+                  </button>
+                )}
+                {git && !info.pr && (
                   <button
                     className="yl-button yl-button--ink"
+                    title={PULL_REQUEST_HINT}
                     disabled={busy}
                     onClick={() => say(PULL_REQUEST)}
                   >

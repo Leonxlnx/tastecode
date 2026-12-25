@@ -49,7 +49,7 @@ vi.mock('../chat/store', () => ({
 // The running mark's dots are drawn by a worker the test page doesn't have.
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 // Hints open as popovers, which the test page doesn't draw.
-vi.mock('../Tip', () => ({ Tip: () => null }))
+vi.mock('../Tip', () => ({ Tip: ({ label }: { label: string }) => <i data-tip={label} /> }))
 
 const { CommitBox, pullRequestFrom } = await import('./Commit')
 const { onPullRequestAsk } = await import('../features/commit/ask')
@@ -130,6 +130,20 @@ afterEach(async () => {
 })
 
 describe('the commit box at the foot of Changes', () => {
+  it('names the branch on Commit when it is the default one', async () => {
+    const tip = () => $('.f-commit-btn[data-ink] [data-tip]')?.getAttribute('data-tip')
+    engine.answers['repo.read'] = state({ branch: 'main', defaultBranch: 'main' })
+    await draw({ ...changes(), branch: 'main' })
+    await settle()
+    expect(tip()).toBe('Commit to main')
+    act(() => root.unmount())
+    root = createRoot(place)
+    engine.answers['repo.read'] = state({ branch: 'feature', defaultBranch: 'main' })
+    await draw(changes())
+    await settle()
+    expect(tip()).toBe('Commit')
+  })
+
   it('commits what Changes lists with the message, from the keyboard too', async () => {
     engine.answers['repo.commit'] = () => ({ commit: HASH, branch: 'feature' })
     await draw(changes())

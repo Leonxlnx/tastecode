@@ -102,7 +102,7 @@ vi.mock('../../icons', async (real) => ({
 const { Onboarding } = await import('./Onboarding')
 const { PRODUCT_NAME } = await import('../../product')
 const state = await import('./state')
-const { rowState } = await import('./steps')
+const { inPlace, rowState } = await import('./steps')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -550,6 +550,23 @@ describe('an agent row: few words, one action', () => {
     )
     expect(row.act?.label).toBe('Get it')
     expect(JSON.stringify(row)).not.toContain('npm')
+  })
+})
+
+describe('the recent folders of the project step', () => {
+  const folder = (path: string) => ({ path })
+  it('stay where they are while more chats come in', () => {
+    const first = inPlace([], [folder('/a'), folder('/b')])
+    expect(first.map((one) => one.path)).toEqual(['/a', '/b'])
+    // A newer chat of another folder came in: it goes under the two, not over them.
+    const later = inPlace(
+      first.map((one) => one.path),
+      [folder('/new'), folder('/b'), folder('/a'), folder('/c'), folder('/d')],
+    )
+    expect(later.map((one) => one.path)).toEqual(['/a', '/b', '/new', '/c'])
+  })
+  it('leave out one that is gone', () => {
+    expect(inPlace(['/a', '/b'], [folder('/b')])).toEqual([folder('/b')])
   })
 })
 

@@ -1532,6 +1532,8 @@ fixed colour of his gets the same treatment.
 
 - `ChoiceMenu.tsx`: the press that opened a question under a row does not answer it while it is
   held, and Tab reaches Cancel and the confirming button instead of closing the menu.
+- `chat/items.tsx` and `panel/Info.tsx`: Commit and Create PR say on hover that they ask the agent
+  (`features/commit/hints.ts`), and Chat info leaves both out for a folder that is no repository.
 
 ### Removed here (13)
 

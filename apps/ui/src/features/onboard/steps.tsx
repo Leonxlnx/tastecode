@@ -584,7 +584,13 @@ export function recentFolders(imports: ReturnType<typeof useImports>, limit = 5)
   return list
 }
 
-function useProjectView(moves: StepMoves): StepView {
+/** The folders already shown stay where they are; what the import finds later comes after them. */
+export function inPlace<T extends { path: string }>(shown: string[], found: T[], limit = 4): T[] {
+  const kept = shown.flatMap((path) => found.find((folder) => folder.path === path) ?? [])
+  return [...kept, ...found.filter((folder) => !shown.includes(folder.path))].slice(0, limit)
+}
+
+function useProjectView(moves: StepMoves, up: boolean): StepView {
   const imports = useImports()
   const workspace = useWorkspace()
   const dialog = useNewProject()
@@ -598,7 +604,11 @@ function useProjectView(moves: StepMoves): StepView {
         label: workspace.project.split(/[\\/]/).filter(Boolean).at(-1) ?? 'project',
       })
   }
-  const recent = recentFolders(imports)
+  // Chats still come in while this step is up: a row never moves from under the pointer.
+  const [shown, setShown] = useState<string[]>([])
+  const recent = inPlace(shown, recentFolders(imports, Infinity))
+  if (up && recent.some((folder, at) => folder.path !== shown[at]))
+    setShown(recent.map((folder) => folder.path))
   const viaDialog = (kind: 'empty' | 'clone') => {
     setWaiting({ before: workspace.project, kind })
     openNewProject(kind)
@@ -649,9 +659,9 @@ function useProjectView(moves: StepMoves): StepView {
     moves.finish()
   }, [picked])
   const ways = rows.slice(0, 3)
-  const recentRows = rows.slice(3, 7)
+  const recentRows = rows.slice(3)
   /** A folder's parent, as the designer's lists show it under the name. */
-  const parentOf = (label: string) => label.split(/[\\/]/).slice(0, -1).join('\\') || label
+  const parentOf = (label: string) => label.replace(/[\\/][^\\/]*$/, '') || label
   return {
     title: 'Pick a first project',
     aside: <ReadyGroup />,
@@ -699,7 +709,7 @@ function useProjectView(moves: StepMoves): StepView {
 export function useStepView(step: Step, moves: StepMoves): StepView {
   const chats = useChatsView(moves)
   const agentsStep = useAgentsView(moves)
-  const project = useProjectView(moves)
+  const project = useProjectView(moves, step !== 'welcome' && step !== 'agents' && step !== 'chats')
   if (step === 'welcome') return welcomeView(moves)
   if (step === 'agents') return agentsStep
   if (step === 'chats') return chats

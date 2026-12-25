@@ -126,7 +126,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
             )}
             {offer.total > 0 && (
               <div className="yl-agents__line">
-                Found {countsOf(offer.sources)} {offer.total === 1 ? 'session' : 'sessions'} in{' '}
+                Found {countsOf(offer.sources)} {offer.total === 1 ? 'chat' : 'chats'} in{' '}
                 {projects.toLocaleString('en-US')} {projects === 1 ? 'project' : 'projects'}.
               </div>
             )}
