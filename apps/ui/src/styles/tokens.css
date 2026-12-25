@@ -191,7 +191,6 @@
   /* One page of the main card, or one tool of the right panel, giving way to another. */
   --dur-page-in: 200ms;
   --dur-page-out: 120ms;
-  --dur-page-gap: 40ms;
   /* One view sliding over another in the same place: a list and what was opened from it. */
   --dur-view-in: 300ms;
   --dur-view-out: 220ms;
