@@ -11,6 +11,7 @@
  * service (engine/mcp/service.ts), as the classic client's Settings › MCP servers did.
  */
 import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useEffect, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
@@ -242,7 +243,7 @@ function ServerRow({
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             <Fold>{said && <p className="yl-set__note">{said}</p>}</Fold>
             {removing ? (
-              <div className="yl-set__ask yl-arrive" key="asks">
+              <Acts at="asks">
                 <span>
                   {ours
                     ? `Remove ${server.name} from this project?`
@@ -269,9 +270,9 @@ function ServerRow({
                   {busy === 'remove' && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : again && !waiting ? (
-              <div className="yl-set__ask yl-arrive" key="again">
+              <Acts at="again">
                 <span>
                   Sign in to {server.name} again? The sign-in it has now may end, also if you
                   cancel.
@@ -292,10 +293,10 @@ function ServerRow({
                   {busy === 'signIn' && <RunningIcon />}
                   Sign in again
                 </button>
-              </div>
+              </Acts>
             ) : (
               Object.keys(server.can).length > 0 && (
-                <div className="yl-set__ask yl-arrive" key="acts">
+                <Acts at="acts">
                   {server.can.signIn && server.auth !== 'needed' && !waiting && (
                     <button
                       className="yl-set__btn"
@@ -330,7 +331,7 @@ function ServerRow({
                       Remove
                     </button>
                   )}
-                </div>
+                </Acts>
               )
             )}
           </div>

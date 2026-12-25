@@ -11,6 +11,7 @@
  * Desktop app only: the shell keeps both (apps/desktop browser-profile.ts).
  */
 import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useEffect, useState } from 'react'
 import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
@@ -80,7 +81,7 @@ function ExtensionRow({
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             {removing ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>Remove {extension.name}?</span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
@@ -92,13 +93,13 @@ function ExtensionRow({
                 >
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask">
+              <Acts at="acts">
                 <button className="yl-set__btn" onClick={() => setRemoving(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>

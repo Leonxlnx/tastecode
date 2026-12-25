@@ -7,6 +7,7 @@
  * connection only says whether one is saved. Shown only where the server keeps connections.
  */
 import { Fold } from '../Fold'
+import { Acts } from './Acts'
 import { useState, type FormEvent } from 'react'
 import type { ApiConnection as Connection, ApiProtocol, ApiService } from '@yolren/contracts'
 import { logoFor } from '../agents'
@@ -146,7 +147,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
             </form>
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>Remove {connection.name}? Chats on it can’t go on.</span>
                 <button
                   className="yl-set__btn"
@@ -164,13 +165,13 @@ function ConnectionRow({ connection }: { connection: Connection }) {
                   {busy === 'remove' && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask">
+              <Acts at="acts">
                 <button className="yl-set__btn" onClick={() => setAsking(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>

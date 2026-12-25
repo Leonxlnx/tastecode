@@ -67,6 +67,17 @@ it('keeps a new prompt, and its words while the server refuses it', async () => 
   expect(host.querySelector('.yl-set__name')?.textContent).toBe('Review')
 })
 
+it('opens an empty form while the last one is still closing', () => {
+  show({})
+  act(() => button('New prompt').click())
+  fill('input', 'Review')
+  act(() => button('New prompt').click())
+  expect(host.querySelector('form')!.closest('[inert]')).not.toBeNull()
+  act(() => button('New prompt').click())
+  expect(host.querySelector('form')!.closest('[inert]')).toBeNull()
+  expect(host.querySelector('input')?.value).toBe('')
+})
+
 it('removes one only after asking, and shows nothing where none can be kept', () => {
   show({ list: [REVIEW] })
   act(() => button('Remove').click())

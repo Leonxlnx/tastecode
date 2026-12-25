@@ -15,6 +15,7 @@
  * The server keeps and runs them, also with no window open (engine/schedules/service.ts).
  */
 import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   ChatMode,
@@ -87,6 +88,8 @@ export function Schedules() {
   const only = useSchedulesProject()
   const { opened } = useWorkspace()
   const [editing, setEditing] = useState<ScheduledChat | null>(null)
+  /** Counts the openings of the form: one that is still closing is not the next one. */
+  const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
   const closeForm = useCallback(() => {
     setAdding(false)
@@ -169,18 +172,20 @@ export function Schedules() {
                 started={schedules.started?.id === schedule.id}
                 address={schedules.webhook?.id === schedule.id ? schedules.webhook.url : undefined}
                 onEdit={() => {
+                  setRun(run + 1)
                   setAdding(false)
                   setEditing(schedule)
                 }}
               />
             )}
           </FoldEach>
-          {shown.length === 0 && <p className="yl-set__loading">No schedule yet.</p>}
+          <Fold>{shown.length === 0 && <p className="yl-set__loading">No schedule yet.</p>}</Fold>
         </div>
         <button
           className="yl-set__add"
           aria-expanded={formOpen}
           onClick={() => {
+            if (!formOpen) setRun(run + 1)
             setEditing(null)
             setAdding(!formOpen)
           }}
@@ -193,7 +198,7 @@ export function Schedules() {
         <Fold>
           {formOpen && (
             <ScheduleForm
-              key={editing?.id ?? 'new'}
+              key={run}
               editing={editing}
               project={only}
               saving={schedules.busy?.action === 'save'}
@@ -316,7 +321,7 @@ function ScheduleRow({
             <Fold>{started && <p className="yl-set__note">Started a new chat.</p>}</Fold>
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking || busy === 'remove' ? (
-              <div className="yl-set__ask yl-arrive" key="asks">
+              <Acts at="asks">
                 <span>Remove {schedule.name}? The chats it started stay.</span>
                 <button
                   className="yl-set__btn"
@@ -334,9 +339,9 @@ function ScheduleRow({
                   {busy === 'remove' && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask f-sched-wrap yl-arrive" key="acts">
+              <Acts at="acts" className="f-sched-wrap">
                 <button
                   className="yl-set__btn"
                   disabled={busy !== undefined}
@@ -362,7 +367,7 @@ function ScheduleRow({
                 >
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>

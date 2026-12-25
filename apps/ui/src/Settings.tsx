@@ -1,4 +1,5 @@
 import { Fold } from './Fold'
+import { Acts } from './settings/Acts'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, AgentAccount, AgentLimit, GitHubStatus } from '@yolren/contracts'
@@ -375,7 +376,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 )}
               </>
             ) : removing ? (
-              <div className="yl-set__ask yl-arrive" key="asks">
+              <Acts at="asks">
                 {/* TasteCode's: the server keeps the account's folder and its sign-in unless
                     asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
                 <span>
@@ -392,9 +393,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 >
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask yl-arrive" key="acts">
+              <Acts at="acts">
                 {canRename && (
                   <button className="yl-set__btn" onClick={startRename}>
                     Rename
@@ -408,7 +409,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 <button className="yl-set__btn" onClick={() => setRemoving(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>

@@ -4,6 +4,7 @@
  * is: a row for each opens to its text, Edit and Remove; "New prompt" unfolds the form.
  */
 import { Fold, FoldEach } from '../Fold'
+import { Acts } from './Acts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PromptsState, SavedPrompt } from '@yolren/contracts'
 import { removePrompt, savePrompt, typedName, usePrompts } from '../features/prompts/prompts'
@@ -19,6 +20,8 @@ const TEXT_MAX = 20_000
 export function SavedPrompts() {
   const prompts = usePrompts()
   const [editing, setEditing] = useState<SavedPrompt | null>(null)
+  /** Counts the openings of the form: one that is still closing is not the next one. */
+  const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
   const close = useCallback(() => {
     setAdding(false)
@@ -41,6 +44,7 @@ export function SavedPrompts() {
                   <PromptRow
                     prompt={prompt}
                     onEdit={() => {
+                      setRun(run + 1)
                       setAdding(false)
                       setEditing(prompt)
                     }}
@@ -54,6 +58,7 @@ export function SavedPrompts() {
           className="yl-set__add"
           aria-expanded={formOpen}
           onClick={() => {
+            if (!formOpen) setRun(run + 1)
             setEditing(null)
             setAdding(!formOpen)
           }}
@@ -64,14 +69,7 @@ export function SavedPrompts() {
           New prompt
         </button>
         <Fold>
-          {formOpen && (
-            <PromptForm
-              key={editing?.id ?? 'new'}
-              editing={editing}
-              prompts={prompts}
-              onDone={close}
-            />
-          )}
+          {formOpen && <PromptForm key={run} editing={editing} prompts={prompts} onDone={close} />}
         </Fold>
         <Fold>
           {prompts.failed && !formOpen && (
@@ -108,19 +106,26 @@ function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             <p className="yl-set__note f-prompts-text">{prompt.text}</p>
-            <div className="yl-set__ask">
-              {asking && <span>Remove {prompt.name}?</span>}
-              <button className="yl-set__btn" onClick={asking ? () => setAsking(false) : onEdit}>
-                {asking ? 'Cancel' : 'Edit'}
-              </button>
-              <button
-                className="yl-set__btn"
-                data-ink={asking ? '' : undefined}
-                onClick={asking ? () => removePrompt(prompt.id) : () => setAsking(true)}
-              >
-                Remove
-              </button>
-            </div>
+            {asking ? (
+              <Acts at="asks">
+                <span>Remove {prompt.name}?</span>
+                <button className="yl-set__btn" onClick={() => setAsking(false)}>
+                  Cancel
+                </button>
+                <button className="yl-set__btn" data-ink="" onClick={() => removePrompt(prompt.id)}>
+                  Remove
+                </button>
+              </Acts>
+            ) : (
+              <Acts at="acts">
+                <button className="yl-set__btn" onClick={onEdit}>
+                  Edit
+                </button>
+                <button className="yl-set__btn" onClick={() => setAsking(true)}>
+                  Remove
+                </button>
+              </Acts>
+            )}
           </div>
         </div>
       </div>
