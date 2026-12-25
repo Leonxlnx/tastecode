@@ -14,7 +14,7 @@ on:
         required: true
         default: demo
         type: choice
-        options: [demo, app, test]
+        options: [demo, app, test, full]
       folder:
         description: "For test: the package folder, for example apps/ui"
         required: false
@@ -41,12 +41,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ui-build-${{ inputs.ref }}-${{ inputs.kind }}-${{ inputs.kind == 'test' && inputs.token || '' }}
+  group: ui-build-${{ inputs.ref }}-${{ inputs.kind }}-${{ (inputs.kind == 'test' || inputs.kind == 'full') && inputs.token || '' }}
   cancel-in-progress: true
 
 jobs:
   ui:
-    if: inputs.kind != 'test'
+    if: inputs.kind == 'demo' || inputs.kind == 'app'
     name: ui ${{ inputs.kind }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -123,3 +123,52 @@ jobs:
           name: ui-test
           path: out
           retention-days: 2
+
+  full-checks:
+    if: inputs.kind == 'full'
+    name: format, types, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm -r typecheck
+        if: always()
+      - run: pnpm -r build
+
+  full-tests:
+    if: inputs.kind == 'full'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ui, rest]
+    name: tests ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "./packages/**" build
+      - if: matrix.part == 'ui'
+        run: pnpm --filter "@harness/ui" test
+      - if: matrix.part == 'rest'
+        run: pnpm -r --no-bail --workspace-concurrency=2 --filter "!@harness/ui" test
+        env:
+          VITEST_MAX_WORKERS: 2
