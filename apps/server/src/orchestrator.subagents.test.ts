@@ -1583,8 +1583,12 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(true)
 
     const [point] = h.orchestrator.checkpoints(parent.id)
-    await h.orchestrator.restoreCheckpoint(parent.id, point!.id)
+    const { undo } = await h.orchestrator.restoreCheckpoint(parent.id, point!.id)
     expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(false)
+
+    // The Undo brings its row back, which said that it works.
+    await h.orchestrator.undoRestore(parent.id, undo)
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent.state).toBe('interrupted')
   })
 
   it('starts no turn with its result while a Restore can still be undone', async () => {
@@ -1603,6 +1607,8 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(session.sent).toHaveLength(1)
     await h.orchestrator.undoRestore(parent.id, undo)
+    // Now it does.
+    await until(() => session.sent.length === 2)
   })
 
   it('is saved on close although a sub-agent of its own takes longer to end there', async () => {

@@ -7551,7 +7551,7 @@ export class Orchestrator {
    * ends the Undo, and the edit has no other copy.
    */
   async undoRestore(threadId: string, token: string): Promise<void> {
-    return this.#withRestoreLock(threadId, async () => {
+    await this.#withRestoreLock(threadId, async () => {
       const stored = this.#store.thread(threadId)
       const undo = this.#store.restoreUndo(threadId, token)
       if (!stored || !undo) throw new Error('restore can no longer be undone')
@@ -7589,7 +7589,11 @@ export class Orchestrator {
         await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
         throw error
       }
+      // Their rows are back as they were before the restore stopped them.
+      this.#subagents.showDismissed(undo.dismissedSubagents)
     })
+    // A result that came meanwhile started no turn, for that would have ended the Undo.
+    if (!this.#store.hasRestoreUndo(threadId)) this.#subagents.resultsReady(threadId)
   }
 
   /**

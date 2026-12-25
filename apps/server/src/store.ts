@@ -7396,16 +7396,21 @@ export class Store {
 
   /**
    * What the latest stacked restore replaced; `files` when it put back only those (an older row:
-   * the folder), and `restored`, the commit it put back (an older row does not say). Only the
-   * newest restore on the stack can be undone next.
+   * the folder), `restored`, the commit it put back (an older row does not say), and the
+   * sub-agents it dismissed. Only the newest restore on the stack can be undone next.
    */
   restoreUndo(
     threadId: string,
     token: string,
-  ): { commit: string; files?: string[]; restored?: string } | undefined {
-    const row = sqliteRow<SnapshotCommitRow & { token: string }>(
+  ):
+    | { commit: string; files?: string[]; restored?: string; dismissedSubagents: string[] }
+    | undefined {
+    const row = sqliteRow<
+      SnapshotCommitRow & { token: string; subagent_delivered_json: string | null }
+    >(
       this.#db.prepare(
-        `SELECT token, snapshot_commit, files_json, restored_commit FROM restore_undos
+        `SELECT token, snapshot_commit, files_json, restored_commit, subagent_delivered_json
+         FROM restore_undos
          WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1`,
       ),
       threadId,
@@ -7417,6 +7422,9 @@ export class Store {
       commit: row.snapshot_commit,
       ...(files ? { files } : {}),
       ...(row.restored_commit ? { restored: row.restored_commit } : {}),
+      dismissedSubagents: RestoredSubagentDeliveredSchema.parse(
+        JSON.parse(row.subagent_delivered_json ?? '[]'),
+      ).map(({ itemId }) => itemId),
     }
   }
 

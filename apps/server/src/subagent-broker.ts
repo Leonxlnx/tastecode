@@ -1296,7 +1296,7 @@ export class SubagentBroker implements AgentToolsBroker {
     })
   }
 
-  /** Shows runs a Restore ended as ended after all: the Restore failed, so their rows stay. */
+  /** Shows runs a Restore ended as ended: it failed or was undone, so the chat has their rows. */
   showDismissed(itemIds: readonly string[]): void {
     for (const itemId of itemIds) {
       const run = this.#runs.get(itemId)
