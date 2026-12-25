@@ -15,7 +15,15 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
-import { EDGE, keepInside, placeOver, placeSheet, unfoldedHeight, type Place } from './menuPlace'
+import {
+  EDGE,
+  EDGE_RIGHT,
+  keepInside,
+  placeOver,
+  placeSheet,
+  unfoldedHeight,
+  type Place,
+} from './menuPlace'
 
 export type Choice = {
   id: string
@@ -248,7 +256,7 @@ export function ChoiceMenu({
       : centred
         ? at.left + (at.width - width) / 2
         : at.left + iconMid - ICON_MID
-    const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
+    const left = Math.round(Math.max(Math.min(from, innerWidth - width - EDGE_RIGHT), EDGE))
     const height = box.offsetHeight
     const frame = height - list.offsetHeight
     const whole = over?.current?.getBoundingClientRect()
