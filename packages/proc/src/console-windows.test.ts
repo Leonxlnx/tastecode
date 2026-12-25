@@ -130,6 +130,9 @@ describe('a start of the app itself', () => {
     // Without a console of its own, every console program it starts would open a window.
     expect(detached.sort(), 'use spawnOwned, which detaches on macOS and Linux only').toEqual([
       'apps/desktop/src/crash-agent.ts',
+      // A code editor, as from the Start menu: else Windows ends it, unsaved work and all, with
+      // the app.
+      'apps/desktop/src/host/editors.ts',
       'apps/desktop/src/open-project-file.ts',
     ])
   }, 120_000)
