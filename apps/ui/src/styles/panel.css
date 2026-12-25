@@ -527,9 +527,9 @@
   translate: round(-50%, 1px) 0;
   scale: 1;
   transition:
-    opacity 100ms ease var(--yl-tip-delay),
-    translate 460ms var(--yl-pop) var(--yl-tip-delay),
-    scale 460ms var(--yl-pop) var(--yl-tip-delay);
+    opacity var(--dur-popup-in) ease var(--yl-tip-delay),
+    translate var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay),
+    scale var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay);
 }
 
 .nd :is(.yl-ptabs__add, .yl-ptabs__more) {
@@ -741,6 +741,34 @@
 
 .yl-pane:not([data-on]) {
   visibility: hidden;
+}
+
+/* One tool gives way to another as one page does (desktop.css, .yl-page): the new one comes in over
+   the old, which is still whole under it for as long as that takes. */
+.yl-panel__card > .yl-pane {
+  transition: opacity var(--dur-page-in) var(--ease-out);
+}
+
+.yl-panel__card > .yl-pane:not([data-on]) {
+  opacity: 0;
+  transition:
+    opacity 0s var(--dur-page-in),
+    visibility 0s var(--dur-page-in);
+}
+
+@starting-style {
+  .yl-panel__card > .yl-pane[data-on] {
+    opacity: 0;
+  }
+}
+
+/* A closed tab's tool goes over what is under it: the next tool, or the list of tools. */
+.yl-panel__card > .yl-pane[data-gone] {
+  z-index: 2;
+  opacity: 0;
+  transition:
+    opacity var(--dur-page-out) ease,
+    visibility 0s var(--dur-page-out);
 }
 
 .yl-pane__head {
@@ -1410,8 +1438,8 @@
   position: absolute;
   inset: 0;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 420ms var(--nd-glide);
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-in) var(--nd-glide);
 }
 
 .yl-files__tree {
@@ -1436,8 +1464,8 @@
   height: 80px;
   pointer-events: none;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 420ms var(--nd-glide);
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-in) var(--nd-glide);
 }
 
 .yl-files__foot::after {
@@ -1707,7 +1735,7 @@
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
+  animation: yl-pop-soft 220ms var(--nd-glide) backwards;
 }
 
 @keyframes yl-pop-soft {
@@ -1986,8 +2014,15 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: #fff;
+  /* The page's paper is white, but not before there is a page: until then the app's own, so a dark
+     window never flashes. */
+  background: var(--nd-main-bg);
+  transition: background-color 160ms ease;
   animation: yl-fade 240ms ease backwards;
+}
+
+.yl-browser__view[data-painted] {
+  background: #fff;
 }
 
 .yl-browser__over {
@@ -2063,8 +2098,8 @@
   display: flex;
   flex-direction: column;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 420ms var(--nd-glide);
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-in) var(--nd-glide);
 }
 
 .yl-side[data-history] .yl-side__main {
@@ -2223,8 +2258,8 @@
 
 .yl-hist,
 .yl-side__group {
-  animation: yl-hist-in 360ms var(--nd-glide) backwards;
-  animation-delay: calc(80ms + var(--i, 0) * 24ms);
+  animation: yl-hist-in 220ms var(--nd-glide) backwards;
+  animation-delay: calc(60ms + var(--i, 0) * 16ms);
 }
 
 @keyframes yl-hist-in {
@@ -2367,7 +2402,7 @@
 }
 
 .yl-side__start[data-enter] :is(.yl-side__hello, .yl-side__sub, .yl-starter) {
-  animation: yl-msg-in 380ms var(--nd-glide) backwards;
+  animation: yl-msg-in 220ms var(--nd-glide) backwards;
 }
 
 .yl-side__start[data-enter] .yl-side__sub {
@@ -2411,7 +2446,7 @@
 
 .yl-msg:is(.yl-msg--you, .yl-msg--agent) {
   margin: 0;
-  animation: yl-msg-in 340ms var(--nd-glide) backwards;
+  animation: yl-msg-in 220ms var(--nd-glide) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
 
@@ -2626,7 +2661,7 @@
 .yl-side__steps,
 .yl-side__card {
   margin: 0 -8px;
-  animation: yl-msg-in 340ms var(--nd-glide) backwards;
+  animation: yl-msg-in 220ms var(--nd-glide) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
 

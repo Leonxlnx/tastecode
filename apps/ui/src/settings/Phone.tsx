@@ -16,6 +16,7 @@
  * server says this one has it, `PhoneNavIcon` marks Settings' nav row and the stylesheet
  * leaves the row out. Styles: styles/features/phone.css.
  */
+import { Fold } from '../Fold'
 import { useEffect, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
@@ -272,7 +273,7 @@ function PhoneRow({
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             <p className="yl-set__note">Paired {pairedOn(device.pairedAt)}</p>
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking || removing ? (
               <div className="yl-set__ask">
                 <span>Remove {device.name}? It has to pair again to reach this computer.</span>

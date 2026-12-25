@@ -4,6 +4,7 @@
  * on, an agent still asks before its first action in each turn, unless the chat was allowed
  * for good ("Always"). Shown only where the server can do it (Windows for now).
  */
+import { Fold } from '../Fold'
 import { COMPUTER_USE_STOP_LABEL } from '@harness/contracts/computer-stop-key'
 import { Heading, Toggle } from '../Settings'
 import { setComputerUse, useComputerUse } from '../features/computer/computer'
@@ -34,7 +35,7 @@ export function ComputerUse() {
           />
         </div>
       </div>
-      {failed && <p className="yl-set__note yl-set__note--error">{failed}</p>}
+      <Fold>{failed && <p className="yl-set__note yl-set__note--error">{failed}</p>}</Fold>
     </>
   )
 }

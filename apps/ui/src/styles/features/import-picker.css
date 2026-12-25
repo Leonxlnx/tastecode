@@ -20,6 +20,10 @@
   min-width: 0;
 }
 
+.yl-ip > .yl-room {
+  --yl-room-gap: 12px;
+}
+
 /* Focus shows only for keyboard use, as the designer's calm surface lift, never a ring. */
 .yl-ip :focus-visible {
   outline: none;

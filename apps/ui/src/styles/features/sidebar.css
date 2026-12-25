@@ -116,6 +116,16 @@
   padding: 10px 8px 10px;
 }
 
+.yl-foot .yl-room {
+  --yl-room-gap: 2px;
+}
+
+.yl-foot > .yl-room > .yl-acc__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .yl-foot__settings {
   width: 100%;
 }

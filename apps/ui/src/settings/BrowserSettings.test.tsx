@@ -120,6 +120,12 @@ describe('Settings › Browser', () => {
     act(() => button('Clear').click())
     await settle()
     expect(host.querySelector('.yl-set__end')!.textContent).toBe('Cleared')
+    // The row closes its place first (Fold.tsx): nothing in it can be pressed by then.
+    const row = [...host.querySelectorAll('.yl-room')].find((one) =>
+      one.textContent!.includes('meet.example'),
+    )
+    expect(row!.matches('[inert]:not([data-open])')).toBe(true)
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
     expect(host.textContent).not.toContain('meet.example')
     expect(host.textContent).toContain('No site has asked')
   })

@@ -129,8 +129,8 @@ describe('Settings › Agents: what each account offers', () => {
 
   it('says why an account could not be added next to Add account', () => {
     const add = page.querySelector('.yl-set__add')!
-    expect(add.nextElementSibling?.textContent).toBe('Another account is already called “Work”.')
-    expect(add.nextElementSibling?.getAttribute('role')).toBe('alert')
+    const said = add.nextElementSibling?.querySelector('[role="alert"]')
+    expect(said?.textContent).toBe('Another account is already called “Work”.')
   })
 
   it('requests a non-forced visible limit read once per signed-in account as it opens, even with partial limits (S089)', () => {

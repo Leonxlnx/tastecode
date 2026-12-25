@@ -19,6 +19,7 @@
  * value, the thumb slides, the tray's words hand over (out first, then in). Transform and
  * opacity only; none with reduced motion.
  */
+import { Fold } from '../../Fold'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Agent, ImportJob, ImportsState } from '@yolren/contracts'
 import { logoFor, useAgents } from '../../agents'
@@ -802,18 +803,22 @@ export function ImportPicker({
         </p>
       )}
       {/* While it looks again with nothing listed yet, the last failure is not the news. */}
-      {imports.failed && !unlisted && (!looking || shownLines.length > 0) && (
-        <p className="yl-ip__note yl-set__note yl-set__note--error">{imports.failed}</p>
-      )}
-      {finished && finished.failed > 0 && (
-        <p className="yl-ip__note yl-set__note yl-set__note--error">
-          {plural(finished.failed, 'chat')} could not be read
-          {finished.failedChats?.length
-            ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
-            : ''}
-          .
-        </p>
-      )}
+      <Fold>
+        {imports.failed && !unlisted && (!looking || shownLines.length > 0) && (
+          <p className="yl-ip__note yl-set__note yl-set__note--error">{imports.failed}</p>
+        )}
+      </Fold>
+      <Fold>
+        {finished && finished.failed > 0 && (
+          <p className="yl-ip__note yl-set__note yl-set__note--error">
+            {plural(finished.failed, 'chat')} could not be read
+            {finished.failedChats?.length
+              ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
+              : ''}
+            .
+          </p>
+        )}
+      </Fold>
       {unread.length > 0 && (
         <p className="yl-ip__unread" aria-live="polite">
           <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}

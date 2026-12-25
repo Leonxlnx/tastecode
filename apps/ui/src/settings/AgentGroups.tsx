@@ -15,6 +15,7 @@
  * - API connections (ApiConnection.tsx), where the server keeps them.
  * - Computer use (ComputerUse.tsx), where the server can do it.
  */
+import { Fold } from '../Fold'
 import { useState } from 'react'
 import type { FoundAccount } from '@yolren/contracts'
 import { logoFor, useAgents } from '../agents'
@@ -79,7 +80,11 @@ function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string
           Add
         </button>
       </div>
-      {error && <p className="yl-set__note yl-set__note--error f-agentset-found__error">{error}</p>}
+      <Fold>
+        {error && (
+          <p className="yl-set__note yl-set__note--error f-agentset-found__error">{error}</p>
+        )}
+      </Fold>
     </>
   )
 }
