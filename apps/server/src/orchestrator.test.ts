@@ -12378,7 +12378,8 @@ describe('rolling a session back', () => {
       type: 'item.completed',
       item: { id, turnId, type: 'command', status: 'completed', command: line, createdAt: 1 },
     })
-    const thread = await orchestrator.startThread('codex', repo)
+    // An engine that keeps one shell for all of them.
+    const thread = await orchestrator.startThread('claude-code', repo)
     await orchestrator.sendTurn(thread.id, 'look around')
     sessions[0]!.emit(command('c1', 'cd packages/web && ls', 's1-turn'))
     sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
