@@ -35,6 +35,10 @@ vi.mock('./icons', async (actual) => ({
 
 import { PullRequests } from './PullRequests'
 
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {} })
+
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
