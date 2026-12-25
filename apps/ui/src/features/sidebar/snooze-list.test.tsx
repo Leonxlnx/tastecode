@@ -92,7 +92,7 @@ it('snoozes a chat out of the list, into a folded group that says when it comes 
   expect(group()).toBeNull()
   expect(await menuOf('First')).toEqual(expect.arrayContaining(['Archive', 'Snooze']))
   await pick('Snooze')
-  await pick('Tomorrow morning')
+  await pick('Tomorrow')
   expect(sent('chat.snooze')).toEqual([{ type: 'chat.snooze', chat: 'First', until: TOMORROW }])
   // At once, before the server has answered.
   expect(rows()).toEqual(['Second'])
@@ -176,4 +176,27 @@ it('wakes a snoozed chat you pin, which then stays in sight', async () => {
   expect(sent('chat.snooze')).toEqual([{ type: 'chat.snooze', chat: 'Soon', until: null }])
   expect(group()).toBeNull()
   expect(rows()).toEqual(['Soon', 'Here'])
+})
+
+it('walks the rows with the arrows in every list, projects and groups included', async () => {
+  // happy-dom lays nothing out: every row drawn counts as in sight.
+  const rects = vi
+    .spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockReturnValue([{}] as unknown as DOMRectList)
+  await list(chat('Kept', { pinned: true }), chat('First'), chat('Later', { snoozed: TOMORROW }))
+  const main = (title: string) => screen.getByText(title).closest('button')!
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key })
+  main('Kept').focus()
+  press('ArrowDown')
+  expect(document.activeElement!.className).toBe('yl-cproj')
+  press('ArrowDown')
+  expect(document.activeElement).toBe(main('First'))
+  press('ArrowDown')
+  expect(document.activeElement).toBe(group())
+  // The end stays the end.
+  press('ArrowDown')
+  expect(document.activeElement).toBe(group())
+  press('Home')
+  expect(document.activeElement).toBe(main('Kept'))
+  rects.mockRestore()
 })

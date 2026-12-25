@@ -1198,6 +1198,25 @@ export function ChatList({
     setAim((was) => ({ id: next.id, n: (was?.n ?? 0) + 1 }))
   }
 
+  /** The other lists (pinned, projects, snoozed, archived): the same keys walk every row that is
+      drawn, a project's own included, across the lists. Alt and an arrow still moves a row. */
+  const onListsKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const step = { ArrowUp: -1, ArrowDown: 1, Home: -Infinity, End: Infinity }[e.key]
+    const target = e.target as HTMLElement
+    if (step === undefined || target.matches('input, textarea, [contenteditable="true"]')) return
+    const rows = [
+      ...e.currentTarget.querySelectorAll<HTMLElement>('.yl-crow__main, .yl-cproj, .yl-cgroup'),
+    ].filter(shownRow)
+    const on = target.closest('.yl-crow')?.querySelector('.yl-crow__main') ?? target
+    const at = rows.indexOf(on as HTMLElement)
+    if (at < 0) return
+    e.preventDefault()
+    const next = rows[Math.max(0, Math.min(rows.length - 1, at + step))]
+    next?.focus({ preventScroll: true })
+    next?.scrollIntoView({ block: 'nearest' })
+  }
+
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
   // into view.
   useLayoutEffect(() => {
@@ -1388,7 +1407,12 @@ export function ChatList({
 
   return (
     <nav ref={scroller} className="yl-chats" aria-label="Chats">
-      <div ref={list} className="yl-chats__list" data-dragging={drag || lifted ? '' : undefined}>
+      <div
+        ref={list}
+        className="yl-chats__list"
+        data-dragging={drag || lifted ? '' : undefined}
+        onKeyDown={onListsKey}
+      >
         <div
           className="yl-acc yl-chats__dropwrap"
           data-open={folderOver || (drag && !drag.returning && pins.length === 0) ? '' : undefined}
@@ -1709,7 +1733,7 @@ export function ChatList({
         fromKeys={menuKeys}
         anchor={menuAnchor}
         label="Chat"
-        width={184}
+        width={200}
         iconMid={MORE_ICON}
         point={menuPoint}
         choices={chatChoices}

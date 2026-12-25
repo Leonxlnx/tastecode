@@ -7,6 +7,8 @@
 export type SnoozeTime = {
   id: 'later' | 'morning' | 'tomorrow' | 'week'
   label: string
+  /** When that is, at the row's end: "6:30 PM", "Mon 9:00 AM". */
+  end: string
   at: number
 }
 
@@ -34,7 +36,7 @@ function later(now: Date): Date {
     once (on a Sunday, next week begins tomorrow). */
 export function snoozeTimes(now: number): SnoozeTime[] {
   const date = new Date(now)
-  const times: SnoozeTime[] = []
+  const times: Omit<SnoozeTime, 'end'>[] = []
   if (date.getHours() < NIGHT_ENDS) {
     times.push({ id: 'morning', label: 'This morning', at: morning(date, 0) })
   } else {
@@ -43,10 +45,16 @@ export function snoozeTimes(now: number): SnoozeTime[] {
     if (at.getDate() === date.getDate() && hours <= EVENING_ENDS)
       times.push({ id: 'later', label: 'Later today', at: at.getTime() })
   }
-  times.push({ id: 'tomorrow', label: 'Tomorrow morning', at: morning(date, 1) })
+  times.push({ id: 'tomorrow', label: 'Tomorrow', at: morning(date, 1) })
   const toMonday = (8 - date.getDay()) % 7 || 7
   if (toMonday > 1) times.push({ id: 'week', label: 'Next week', at: morning(date, toMonday) })
-  return times
+  return times.map((one) => ({
+    ...one,
+    end:
+      one.id === 'week'
+        ? `${weekday.format(one.at)} ${clock.format(one.at)}`
+        : clock.format(one.at),
+  }))
 }
 
 // The interface's words are English; the clock is written as the system writes it.

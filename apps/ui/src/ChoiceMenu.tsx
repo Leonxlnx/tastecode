@@ -39,6 +39,9 @@ type Confirmation = {
   title?: string
 }
 
+/** One of an action's options; `end`: a few words at the row's end. */
+type Option = { id: string; label: string; end?: string }
+
 export type Action =
   | {
       id: string
@@ -53,7 +56,7 @@ export type Action =
       id: string
       label: string
       icon: ReactNode
-      options: { id: string; label: string }[]
+      options: Option[]
       /** The option that holds now. None: the options are things to do, none of them chosen. */
       value?: string
       step?: boolean
@@ -70,7 +73,7 @@ type Row =
   | { key: string; kind: 'choice'; choice: Choice }
   | { key: string; kind: 'create' }
   | { key: string; kind: 'action'; action: Action }
-  | { key: string; kind: 'option'; action: Select; option: { id: string; label: string } }
+  | { key: string; kind: 'option'; action: Select; option: Option }
 
 function narrow(choices: Choice[], query: string) {
   const q = query.trim().toLowerCase()
@@ -751,6 +754,7 @@ export function ChoiceMenu({
                           }
                         >
                           <span className="yl-dd__label">{option.label}</span>
+                          {option.end && <span className="yl-dd__end">{option.end}</span>}
                           {action.value !== undefined && (
                             <span className="yl-mp__check">{chosen && <CheckIcon />}</span>
                           )}

@@ -29,6 +29,14 @@ describe('snoozeTimes', () => {
     expect(offered(at(2026, 12, 23, 10, 40))[0]).toEqual(['later', at(2026, 12, 23, 14)])
   })
 
+  it('says when each is, at its end', () => {
+    const [later, tomorrow, week] = snoozeTimes(at(2026, 12, 23, 10, 10))
+    const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+    expect(later!.end).toBe(clock.format(at(2026, 12, 23, 13, 30)))
+    expect(tomorrow!.end).toBe(clock.format(at(2026, 12, 24, 9)))
+    expect(week!.end).toBe(`Mon ${clock.format(at(2026, 12, 28, 9))}`)
+  })
+
   it('leaves later today out once that would be late in the evening', () => {
     expect(offered(at(2026, 12, 23, 18))[0]).toEqual(['later', at(2026, 12, 23, 21)])
     expect(snoozeTimes(at(2026, 12, 23, 18, 1)).map((one) => one.id)).toEqual(['tomorrow', 'week'])
