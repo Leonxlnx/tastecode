@@ -663,7 +663,8 @@ async function staysInside(root: string, file: string): Promise<boolean> {
       const relative = path.relative(await realpath(root), real)
       return !relative.startsWith('..') && !path.isAbsolute(relative)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
       const up = path.dirname(folder)
       if (up === folder) return false
       folder = up
@@ -675,7 +676,8 @@ async function readBytes(file: string): Promise<Buffer | null> {
   try {
     return await readFile(file)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
     throw error
   }
 }
@@ -2004,7 +2006,9 @@ async function readStagedEntry(absPath: string): Promise<StagedEntry | 'unsuppor
     if (st.isDirectory()) return { kind: 'dir' }
     return 'unsupported'
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    // Where a file stands in the place of a folder above it, macOS and Linux say ENOTDIR.
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
     throw error
   }
 }
