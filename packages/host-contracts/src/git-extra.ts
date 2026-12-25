@@ -76,6 +76,9 @@ export type RepoClientMessage =
       files?: string[]
       without?: LeftOutHunks[]
     }
+  /** Takes back the commit made last, while it is on no remote: its changes are uncommitted
+      again. Answered by `repo.undone`. */
+  | { type: 'repo.undo'; id: string; path: string; inChat?: string; commit: string }
   /** Starts a new branch where the folder is and switches to it, its uncommitted changes
       kept. Answered by `repo.branched`. */
   | { type: 'repo.branch'; id: string; path: string; inChat?: string; branch: string }
@@ -105,6 +108,7 @@ export type RepoHostMessage =
   | { type: 'repo.state'; id: string; state: RepoState; error?: string }
   | { type: 'repo.drafted'; id: string; message?: string; error?: string }
   | { type: 'repo.committed'; id: string; commit?: string; branch?: string; error?: string }
+  | { type: 'repo.undone'; id: string; error?: string }
   | { type: 'repo.branched'; id: string; branch?: string; error?: string }
   | { type: 'repo.pushed'; id: string; branch?: string; remote?: string; error?: string }
   | {

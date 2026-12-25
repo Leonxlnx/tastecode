@@ -2138,6 +2138,20 @@ export const methods = {
     }),
   },
   /**
+   * Take back the commit made last: its changes are uncommitted again, in place.
+   * Refused when `commit` is not the last one any more, is on a remote already,
+   * or is a merge.
+   */
+  'workspace.undoCommit': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+      /** Full hash of the commit, as `workspace.commit` gave it. */
+      commit: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'expected a commit hash'),
+    }),
+    result: z.object({}),
+  },
+  /**
    * Start a new local branch at the checkout's HEAD and switch to it, keeping
    * every uncommitted change in place (`git switch -c`). Refused when the name
    * is not a valid branch name or a branch of that name already exists.

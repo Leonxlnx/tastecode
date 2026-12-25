@@ -251,6 +251,14 @@ describe('checkout pull-request contracts', () => {
     expect(params.safeParse({ ...some, message: ' ' }).success).toBe(false)
   })
 
+  it('takes back a commit by its full hash only', () => {
+    const undo = methods['workspace.undoCommit']
+    const params = { projectPath: 'D:\\project', commit: 'a'.repeat(40) }
+    expect(undo.params.parse(params)).toEqual(params)
+    for (const bad of ['', 'aaaaaaa', 'HEAD', '--hard', 'A'.repeat(40)])
+      expect(undo.params.safeParse({ ...params, commit: bad }).success).toBe(false)
+  })
+
   it('starts a new branch by a plain name only', () => {
     const create = methods['workspace.createBranch']
     const params = { projectPath: 'D:\\project', branch: 'fix-the-login' }
