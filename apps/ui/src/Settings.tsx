@@ -1257,6 +1257,8 @@ export function Settings({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+      // Another page is up and this one is only fading out: the key is that page's.
+      if (page.current?.closest('.yl-page[inert]')) return
       // A menu or a field of its own takes Escape first.
       if (document.querySelector(OPEN_MENU)) return
       if (
