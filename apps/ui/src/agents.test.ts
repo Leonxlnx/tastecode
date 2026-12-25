@@ -132,12 +132,11 @@ describe('shortNameOf', () => {
 describe('when', () => {
   const now = new Date(2026, 11, 23, 15, 0).getTime()
   const inDays = (days: number, hour = 14) => new Date(2026, 11, 23 + days, hour, 0)
-  const weekday = (date: Date) =>
-    new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(date)
+  const weekday = (date: Date) => new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(date)
   const clock = (date: Date) =>
     new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)
   const dayMonth = (date: Date) => {
-    const parts = new Intl.DateTimeFormat(undefined, {
+    const parts = new Intl.DateTimeFormat('en-US', {
       day: 'numeric',
       month: 'short',
     }).formatToParts(date)
@@ -159,5 +158,10 @@ describe('when', () => {
       for (const part of dayMonth(inDays(days))) expect(said).toContain(part)
       expect(resets(inDays(days).getTime(), now)).toBe(`Resets ${said}`)
     }
+  })
+
+  it('names days and months in English, whatever the computer speaks', () => {
+    expect(when(inDays(2).getTime(), now)).toMatch(/^Friday /)
+    expect(when(inDays(8).getTime(), now)).toMatch(/^Dec 31, /)
   })
 })

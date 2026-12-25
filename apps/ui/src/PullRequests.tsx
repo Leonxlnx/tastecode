@@ -141,7 +141,7 @@ function ago(at: number, now: number) {
   if (hours < 24) return `${hours}h`
   const days = Math.round(hours / 24)
   if (days < 7) return `${days}d`
-  return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 function agoWords(at: number, now: number) {

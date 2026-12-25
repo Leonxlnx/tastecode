@@ -287,13 +287,9 @@ export function tightest(account: AgentAccount, now = Date.now()): AgentLimit | 
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-const day = new Intl.DateTimeFormat(undefined, { weekday: 'long' })
-const dated = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  month: 'short',
-  hour: 'numeric',
-  minute: '2-digit',
-})
+// The app speaks English: the names of days and months do too. The clock stays the computer's.
+const day = new Intl.DateTimeFormat('en-US', { weekday: 'long' })
+const dated = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' })
 
 /** From this many days ahead a weekday alone reads as this week's, so the date is said. */
 const WEEKDAY_DAYS = 6
@@ -309,7 +305,7 @@ export function when(at: number, now = Date.now()) {
   const date = new Date(Math.round(at / 60_000) * 60_000)
   const days = daysAhead(date, now)
   if (days === 0) return clock.format(date)
-  if (days >= WEEKDAY_DAYS) return dated.format(date)
+  if (days >= WEEKDAY_DAYS) return `${dated.format(date)}, ${clock.format(date)}`
   return `${day.format(date)} ${clock.format(date)}`
 }
 
