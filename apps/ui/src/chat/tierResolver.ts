@@ -12,7 +12,7 @@ import { modelKey } from '../models'
 import { setTierResolver } from './setupTier'
 
 export function resolveSetupTier(setup: ChatSetup): ChatSetup {
-  if (setup.tier !== undefined || !setup.agent) return setup
+  if (!setup.agent) return setup
   const agent = agentsNow().agents.find(
     (one) => one.id === setup.agent || sameSource(one.id, setup.agent),
   )
@@ -20,8 +20,12 @@ export function resolveSetupTier(setup: ChatSetup): ChatSetup {
   const modelId =
     setup.model || (agent?.models?.find((one) => one.default) ?? agent?.models?.[0])?.id || ''
   if (!modelId) return setup
-  const picked = tierFor(modelKey(agentId, modelId))
-  return picked.tier ? { ...setup, tier: picked.tier } : setup
+  const tiers = agent?.models?.find((one) => one.id === modelId)?.tiers ?? []
+  // A chat's setup has the tier it ran on last. One the switches choose is theirs to say, so a
+  // follow-up is not sent on Fast after Fast was turned off.
+  if (setup.tier !== undefined && !tiers.some((one) => one.id === setup.tier)) return setup
+  const { tier: _last, ...rest } = setup
+  return { ...rest, ...tierFor(modelKey(agentId, modelId)) }
 }
 
 setTierResolver(resolveSetupTier)

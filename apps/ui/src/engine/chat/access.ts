@@ -8,6 +8,8 @@ export type PendingMove = {
   model: string
   effort: string
   tier?: string | undefined
+  /** The account to be on there; without one, the one that is active there. */
+  account?: string | undefined
   mode?: ChatMode | undefined
   /** True when the user explicitly picked a mode while this move was pending. */
   explicitMode?: boolean | undefined
@@ -18,6 +20,20 @@ export type AccountMove = {
   target: string
   failed?: unknown
 }
+
+/** A permission change on its way to the server. */
+export type ModeChange = {
+  mode: ChatMode
+  failed?: unknown
+}
+
+/** With Auto-review a reviewer lets pass what Auto would put to the person. */
+const FREEDOM: Record<ChatMode, number> = { ask: 0, auto: 1, review: 2, full: 3 }
+
+/** Whether a change the server refused holds back what was written after it: the message would
+    run with more access than was picked. `has`: what the server has, unless that is not known. */
+export const holdsBack = (change: ModeChange, has: ChatMode | undefined): boolean =>
+  change.failed !== undefined && FREEDOM[change.mode] < FREEDOM[has ?? 'full']
 
 /** Whether a source's declared capabilities allow a permission mode. Unknown capabilities stay permissive. */
 export function sourceSupportsMode(source: Source | undefined, mode: ChatMode): boolean {

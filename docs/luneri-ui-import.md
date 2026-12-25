@@ -93,6 +93,8 @@ An imported chat reads like one made here: your message, one line for the work, 
   A hit of the palette waits for its message (`comes`) and keeps to its match when others come in
   above it.
 - `chat/follow.ts`: a view held where work was opened follows the end again once it is closed there.
+- `chat/items.tsx` (`Question`), `chat/VisualKinds.tsx` (`Tabs`): a card that walks to a new height says
+  `MEASURED` (`chat/follow.ts`, ours) once it was measured, and the chat stays at its end.
 - `chat/items.tsx`: `Steps`, `Work` and `Turn` have no default in their props: with Babel 8 the React
   compiler leaves such a component out (`chat/compiled.test.ts` watches the chat's files).
 - `panel/SideChat.tsx`: a side chat with no rows shows `Nothing` too.
@@ -1274,7 +1276,8 @@ place is ours (`settings/place.ts`).
 - `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
   `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
   it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
-- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
+- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`). `onPick` is a tool the
+  person picked there: an empty Browser's address takes the typing (`pickTool`, `pages/NewDesign.tsx`).
 - `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
@@ -1443,7 +1446,8 @@ fixed colour of his gets the same treatment.
   `chat/Queued.tsx`, `chat/composerNote.ts` and `chat/refill.ts` show unsent messages and retries.
 - `chat/ChatView.tsx`, `chat/FindBar.tsx`, `chat/KeepPlace.tsx`, `chat/rows.ts` and `chat/window.ts`
   keep text matches and the reader's place when only part of the chat is on screen.
-  `chat/items.tsx` keeps approvals tied to their requests. `chat/Restore.tsx` keeps earlier Undo steps.
+  `chat/items.tsx` keeps approvals tied to their requests, an approval card says a long reason
+  once, and a turn whose changes were undone offers no Commit (`undone`, from `ChatView.tsx`). `chat/Restore.tsx` keeps earlier Undo steps.
 - `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late
@@ -1464,6 +1468,13 @@ fixed colour of his gets the same treatment.
 - `panel/Files.tsx`: a row's menu and an open file have "Open in" with the editor used last.
 - `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
 - `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
+
+### `apps/ui/src` what waits and what is left behind (2026-12-25)
+
+- `panel/Terminal.tsx`: a shell nobody used ends once two other folders were gone to since.
+- `MentionMenu.tsx`, `Composer.tsx`, `panel/QuickOpen.tsx` (`useFilesReading`): the @ list says that
+  the files are being read when their first list takes a while (`features/composer/slowFiles.ts`, ours).
+- `chat/items.tsx` (`PromptWords`): words under a picture or file start at the edge.
 
 ### `apps/ui/src` keyboard shortcuts a person can change (2026-12-25)
 
@@ -1492,6 +1503,30 @@ fixed colour of his gets the same treatment.
 - `Composer.tsx`: the Branch menu of a new chat makes a branch with TasteCode's server too
   (`startBranch`, `features/git/where.ts`), not where a private checkout starts.
 - `ChoiceMenu.tsx`: in a menu that can make something new, Enter takes the best match first.
+
+### `apps/ui/src`: one look for the settings and the lists (2026-12-25, polish-a)
+
+- `Settings.tsx`: General is one page of shared rows (`settings/parts.tsx`: `SettingRow`, `Pick`),
+  light or dark moved to the Appearance page, `Toggle` may have no second line, `Field` takes a
+  date or a time. `Segments.tsx`: `data-many` for more than four choices, so they take a line of
+  their own in a narrow card.
+- `styles/desktop.css`: `--nd-text-2` and `--nd-text-3` with more contrast, one text edge and one
+  type scale for every Settings page and the profile, `.yl-set__option` and `.yl-set__pick`.
+  `styles/panel.css`: a tab's name goes before only a sliver of it is left.
+- Dates in English (`locale.ts`; the clock still follows the system) and plan names with a capital
+  (`planName` in `agents.ts`): `agents.ts`, `Composer.tsx`, `OverCards.tsx`, `Profile.tsx`,
+  `ProfileMenu.tsx`, `PullRequests.tsx`. The profile's list of agents is headed Agents.
+
+### `apps/ui/src`: work nobody sees (2026-12-25)
+
+- `chat/ChatView.tsx`, `chat/store.ts` (`useChat` takes what to read and whether it is in front):
+  a chat in a tab out of sight keeps what it drew while its agent works (`chat/heldChat.ts`, ours)
+  and has no moving mark and no clock. It draws everything at once when you come back.
+- `running.ts`, `running.worker.ts`, `.yl-working` in `styles/desktop.css`: while the window isn't the
+  one in use, the working marks draw about 20 times a second and the logos breathe in steps.
+- `pages/SwapText.tsx`, `.nd-swap__ch[data-unseen]` in `styles/desktop.css`: spaces, and with `room` the
+  letters past the end of their place, don't move in a swap. `PageTabs.tsx` gives the 200 px of a tab's name.
+- `flip.ts`: a still picture is made only of a row that left, not of every row beforehand.
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
@@ -1534,6 +1569,16 @@ fixed colour of his gets the same treatment.
   held, and Tab reaches Cancel and the confirming button instead of closing the menu.
 - `chat/items.tsx` and `panel/Info.tsx`: Commit and Create PR say on hover that they ask the agent
   (`features/commit/hints.ts`), and Chat info leaves both out for a folder that is no repository.
+
+### `apps/ui/src` faults found before the first release (2026-12-25)
+
+- `Composer.tsx`: a chat keeps its own access level when its agent is changed while the chat still
+  loads. The level under Persistent is the chat's own (`levelUnder` in `models.ts` takes the chat).
+- `OverCards.tsx`, `ProfileMenu.tsx` and `Settings.tsx` read the limits again once an account's
+  window has reset, and show no share from before the reset.
+- `ChatList.tsx`: a chat name that is cut says itself in full on hover.
+- `panel/Files.tsx`: a new file opens in the chat it was made in. `panel/Changes.tsx` tells the
+  commit form which folder its list is of, so that a drafted message outlives a change of chat.
 
 ### Removed here (13)
 

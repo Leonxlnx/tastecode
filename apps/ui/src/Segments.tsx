@@ -30,7 +30,14 @@ export function Segments<T extends string>({
     }
   })
   return (
-    <div className="yl-seg yl-seg--small" ref={row} role="radiogroup" aria-label={label}>
+    <div
+      className="yl-seg yl-seg--small"
+      // More than fit beside a label in a narrow row: they may wrap there (desktop.css).
+      data-many={options.length > 4 || undefined}
+      ref={row}
+      role="radiogroup"
+      aria-label={label}
+    >
       <span className="yl-seg__pill" ref={pill} aria-hidden />
       {options.map((one) => (
         <button

@@ -275,7 +275,7 @@ export type OutboxRecoveryPlan = {
   unstarted: Array<{ chat: string; start: OutboxStart; entries: OutboxEntry[] }>
   /** Existing threads present on the server: reconcile against history + queue before recovery. */
   reconcile: Array<{ chat: string; thread: string; entries: OutboxEntry[] }>
-  /** Entries whose target thread was deleted on the server (or invalid): forget without routing. */
+  /** Entries whose chat the server does not list: deleted, hidden with its project, or invalid. */
   orphans: OutboxEntry[]
 }
 
@@ -531,6 +531,13 @@ export function createPendingQueue<M = unknown>() {
       return listOf(chat)
         .filter((one) => one.queued && unsent(one))
         .map((one) => one.id)
+    },
+
+    /** Counts every unsent item as waiting from now. Gives those that did not before. */
+    queueAll(chat: string): string[] {
+      const fresh = listOf(chat).filter((one) => unsent(one) && !one.queued)
+      for (const one of fresh) one.queued = true
+      return ids(fresh)
     },
 
     allIds: (chat: string) => ids(listOf(chat)),

@@ -137,6 +137,14 @@ describe('follow-up senders keep Ultracode and Fast active (S065)', () => {
     ).toMatchObject({ tier: 'custom' })
   })
 
+  it('leaves the tier the chat ran on last once its switch is off', () => {
+    const last = { agent: 'codex', model: 'gpt-5', effort: 'high', mode: 'auto' } as const
+    setFast(true)
+    expect(withTier({ ...last, tier: 'priority' })).toEqual({ ...last, tier: 'priority' })
+    setFast(false)
+    expect(withTier({ ...last, tier: 'priority' })).toEqual(last)
+  })
+
   it('sends Ultracode on Send review (ReviewBar)', async () => {
     setMode('ultracode', true)
     chatInfoState.current = {

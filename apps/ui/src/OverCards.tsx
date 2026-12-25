@@ -1,8 +1,17 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { AgentId, ChatInfo } from '@yolren/contracts'
-import { accountOf, logoFor, readLimits, resets, shortNameOf, useAgents, useNow } from './agents'
+import {
+  accountOf,
+  logoFor,
+  planName,
+  readLimits,
+  resets,
+  shortNameOf,
+  useAgents,
+  useNow,
+} from './agents'
 import { toneOf } from './logo-tones'
-import { accountCanReadLimits } from './engine/agents/limits'
+import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { CloseIcon } from './pages/NavIcons'
@@ -73,13 +82,14 @@ export function StatusBand({
   const display = useLimitDisplay()
   const agent = useAgents().agents.find((one) => one.id === agentId || sameSource(one.id, agentId))
   const on = agent && accountOf(agent, account || agent.active)
-  // Shows the account's limits: request a non-forced visible read once per account
-  // (the server reuses fresh cached values within its interval and fills missing/stale rows).
+  // Shows the account's limits: request a non-forced visible read once per account, and again
+  // once one of its windows has started over (the server reuses fresh cached values within its interval and fills missing/stale rows).
   const readable = agent && on && accountCanReadLimits(agent, on) ? on.id : undefined
   const source = agent?.id
+  const reset = on ? lastReset(on, now) : 0
   useEffect(() => {
     if (source !== undefined && readable !== undefined) readLimits(source, readable)
-  }, [source, readable])
+  }, [source, readable, reset])
   const context = info?.context
   const full = context && context.max ? Math.round((context.used / context.max) * 100) : null
   const logo = `url("${logoFor(agent)}")`
@@ -95,9 +105,20 @@ export function StatusBand({
           style={{ maskImage: logo, WebkitMaskImage: logo }}
         />
         <span className="yl-top__name">{on && agent ? shortNameOf(agent, on) : 'No account'}</span>
-        {on?.plan && <span className="yl-top__plan">{on.plan}</span>}
+        {on?.plan && <span className="yl-top__plan">{planName(on.plan)}</span>}
       </span>
       {on?.limits.map((limit) => {
+        // The share it had before its reset says nothing any more (LimitBar.tsx).
+        if (isElapsed(limit, now))
+          return (
+            <span key={limit.id} className="yl-top__item" title={`${limit.label}: reset passed`}>
+              <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
+                <circle cx="8" cy="8" r="6" pathLength={100} />
+              </svg>
+              <span className="yl-top__quiet">{short(limit.label)}</span>
+              <span className="yl-top__value">Unknown</span>
+            </span>
+          )
         const { percent, text, high } = showLimit(limit, display)
         return (
           <span

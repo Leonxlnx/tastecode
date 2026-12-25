@@ -130,6 +130,27 @@ describe('host', () => {
       { type: 'fs.read', id: 'ask-2', path: '/b', root: '/' },
       { type: 'mcp.list', cwd: '/p' },
     ])
+    // It is told that it failed: the file would say "saving" for good.
+    expect(heard).toContainEqual({
+      type: 'fs.done',
+      id: 'ask-3',
+      ok: false,
+      error: 'Files and Git started over. Try again.',
+    })
+  })
+
+  it('tells a write that it failed when the host stays down', async () => {
+    const host = await load()
+    give(port())
+    const heard: HostMessage[] = []
+    host.on((message) => heard.push(message))
+    host.send({ type: 'fs.write', id: 'ask-1', path: '/a', root: '/', text: 'x' })
+    give()
+    host.send({ type: 'fs.rename', id: 'ask-2', from: '/a', to: '/b', root: '/' })
+    expect(heard).toEqual([
+      expect.objectContaining({ type: 'fs.done', id: 'ask-1', ok: false }),
+      expect.objectContaining({ type: 'fs.done', id: 'ask-2', ok: false }),
+    ])
   })
 
   it('does not ask a read again that two hosts have ended over', async () => {

@@ -842,12 +842,16 @@ function isClaudeCodeModeSession(error: unknown): boolean {
 /**
  * A Claude CLI that does not know a flag fails at once with a usage error: commander
  * prints "error: unknown option '--x'". No real CLI may run where this was written,
- * so any such refusal of a toolless start counts, not one exact text.
+ * so any such refusal of a toolless start counts, not one exact text. The process writes it to
+ * stderr, which this adapter reads itself: the error then has it as `startExitDetail`.
  */
+const REFUSED_OPTION =
+  /unknown option|unrecognized option|unknown argument|invalid option|too many arguments/i
+
 function isRefusedOption(error: unknown): boolean {
-  return /unknown option|unrecognized option|unknown argument|invalid option|too many arguments/i.test(
-    error instanceof Error ? error.message : String(error),
-  )
+  if (REFUSED_OPTION.test(error instanceof Error ? error.message : String(error))) return true
+  const detail = (error as { startExitDetail?: unknown } | null)?.startExitDetail
+  return typeof detail === 'string' && REFUSED_OPTION.test(detail)
 }
 
 /**
@@ -2278,7 +2282,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       const message = redactor.redact(error instanceof Error ? error.message : String(error))
       // The process may still be handing over what it wrote; a moment at most.
       if (CLAUDE_PROCESS_EXIT.test(message)) await stderr.settled(STDERR_SETTLE_MS)
-      throw claudeStartError(message, error, true, stderr.lastLine())
+      throw claudeStartError(message, error, true, stderr.reason())
     } finally {
       try {
         await bootstrapReady?.then(
@@ -3796,8 +3800,10 @@ class StderrTail {
     })
   }
 
-  lastLine(): string | undefined {
-    return lastLine(this.#text)
+  /** Why the process ended: the line that refuses a flag (a hint can follow it), else the last. */
+  reason(): string | undefined {
+    const refused = this.#text.split(/\r?\n/).find((line) => REFUSED_OPTION.test(line))
+    return refused?.trim() ?? lastLine(this.#text)
   }
 }
 
@@ -3818,7 +3824,7 @@ function claudeStartError(
   message: string,
   cause: unknown,
   starting = false,
-  /** The last line the process wrote to stderr as the adapter read it, when the message has none. */
+  /** What the process wrote to stderr as the adapter read it, when the message has none. */
   written?: string,
 ): Error {
   const error = new Error(message)

@@ -188,7 +188,7 @@ describe('the first-start offer', () => {
     await draw()
     expect(open()).toBe(true)
     expect([...el.querySelectorAll('.yl-agents__line')].map((one) => one.textContent)).toEqual([
-      'Found 1 Codex session in 1 project.',
+      'Found 1 Codex chat in 1 project.',
       'Claude Code’s chats could not be read.',
     ])
   })
@@ -220,9 +220,9 @@ describe('the first-start offer', () => {
     expect(card()).toBeNull()
   })
 
-  it('Bring in opens Settings › Import chats', async () => {
+  it('Import opens Settings › Import chats', async () => {
     await draw()
-    await act(async () => button('Bring in').click())
+    await act(async () => button('Import').click())
     expect(fake.asked).toEqual(['import'])
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
   })

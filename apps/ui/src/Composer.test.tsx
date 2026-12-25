@@ -28,8 +28,13 @@ vi.mock('./host', async (original) => ({
       return () => heard.delete(listener)
     },
   },
-  listAllFiles: async () => ({ files: ['README.md', 'src/app.ts'], truncated: false }),
+  listAllFiles: async (path: string) => {
+    if (path === 'E:/slow') await slow.read
+    return { files: ['README.md', 'src/app.ts'], truncated: false }
+  },
 }))
+/** The folder whose files take a while to list. */
+const slow = vi.hoisted(() => ({ read: Promise.resolve() }))
 /** Whether the server has groups of runs, and how a start of one goes. */
 const runs = vi.hoisted(() => ({ on: false, starts: true }))
 vi.mock('./features/parallel/parallel', async (original) => ({
@@ -65,6 +70,7 @@ const { boxes, keptDraft } = await import('./features/drafts/kept')
 const { deleteChat } = await import('./chat/store')
 const { FILES_WAIT_MS } = await import('./features/composer/held')
 const { carryOn, startFresh } = await import('./features/carry/carry')
+const { SLOW_FILES_MS } = await import('./features/composer/slowFiles')
 
 const agent = {
   id: 'claude',
@@ -489,6 +495,21 @@ describe('a model or a level that isn’t there', () => {
 })
 
 describe('the menus and the caret', () => {
+  it('say that the files are being read while the first list of a folder takes a while', async () => {
+    let listed = () => {}
+    slow.read = new Promise<void>((resolve) => (listed = resolve))
+    const menu = () => document.querySelector('.yl-mention:not([data-closing])')
+    await draw({ cwd: 'E:/slow' })
+    await type('fix @app')
+    expect(menu()).toBeNull()
+    await wait(SLOW_FILES_MS + 50)
+    expect(menu()?.textContent).toContain('Reading the files…')
+    listed()
+    await wait()
+    expect(menu()?.textContent).toContain('app.ts')
+    expect(menu()?.textContent).not.toContain('Reading')
+  })
+
   it('let go of the @ when the caret goes back into the sentence', async () => {
     await draw()
     await type('fix the bug in @app')

@@ -1278,7 +1278,7 @@ export function ChatList({
             <Mark status={chat.status} id={chat.id} agent={chat.agent} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
-          <span className="yl-crow__title">
+          <span className="yl-crow__title" title={chat.title}>
             <span className="yl-crow__text">{chat.title}</span>
           </span>
           <span className="yl-crow__end">
