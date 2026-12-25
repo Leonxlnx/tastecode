@@ -432,9 +432,35 @@ export async function pushCheckout(
 /** A name that means the same in every shell, so a command can hold it as it is. */
 const PLAIN_NAME = /^\w[\w./-]*$/
 
+/** Git's own last word when the remote gave no answer. Without it, what stands before it can be
+    a hook's: tests it ran say "Connection refused" too. */
+const UNANSWERED = /^fatal: (?:unable to access|Could not read from remote repository)/m
+const OFFLINE =
+  /Could not resolve host|Failed to connect to|Temporary failure in name resolution|Network is unreachable|No route to host|Connection (?:timed out|refused|reset)|Operation timed out/i
+/** GitHub's and GitLab's words for a branch that takes no direct push. */
+const PROTECTED = /\[remote rejected\][^\n]*protected branch|GH006/i
+const NO_SIGN_IN = /^fatal: (?:Authentication failed|could not read (?:Username|Password))/m
+const NO_ACCESS =
+  /Permission (?:denied \(|to \S+ denied)|requested URL returned error: 40[13]|Repository not found/i
+
 /** `branch`: the remote's branch, when its commits can be pulled by name. */
 function pushFailure(pushed: GitCommandResult, remote: string, branch?: string): Error {
-  if (!/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr))
+  const said = pushed.stderr
+  const unanswered = UNANSWERED.test(said)
+  if (unanswered && OFFLINE.test(said))
+    return new Error(`Could not reach ${remote}. Check your connection, then push again.`)
+  if (PROTECTED.test(said))
+    return new Error(
+      `${branch ?? 'This branch'} is protected on ${remote}. Start a new branch, then open a pull request.`,
+    )
+  if (NO_SIGN_IN.test(said) || (unanswered && NO_ACCESS.test(said))) {
+    // Which account or key was refused is only in git's own words: they stay, under ours.
+    const git = gitError(pushed, '').message
+    return new Error(
+      `${remote} did not accept your sign-in, or you may not push there.${git ? `\n${git}` : ''}`,
+    )
+  }
+  if (!/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(said))
     return gitError(pushed, 'Git could not push the branch.')
   const reason = `${remote} has commits this branch does not have. Pull them first, then push again.`
   // Merging, whatever git is set to: nothing already committed here is rewritten.

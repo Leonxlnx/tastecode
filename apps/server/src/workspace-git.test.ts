@@ -513,6 +513,41 @@ describe('pushing a checkout', () => {
     await expect(pushCheckout(work)).rejects.toThrow(/then push again\.$/)
   })
 
+  it('says what to do without a connection, on a protected branch and without access', async () => {
+    const { work } = await checkout()
+    const refused = (stderr: string) =>
+      pushCheckout(work, async (cwd, args, options) =>
+        args[0] === 'push' ? { code: 128, stdout: '', stderr } : runGitCommand(cwd, args, options),
+      ).catch((error: Error) => error.message)
+    const offline = 'Could not reach origin. Check your connection, then push again.'
+    expect(
+      await refused(
+        "fatal: unable to access 'https://github.com/acme/editor.git/': Could not resolve host: github.com\n",
+      ),
+    ).toBe(offline)
+    expect(
+      await refused(
+        'ssh: connect to host github.com port 22: Connection timed out\nfatal: Could not read from remote repository.\n',
+      ),
+    ).toBe(offline)
+    expect(
+      await refused(
+        'remote: error: GH006: Protected branch update failed for refs/heads/main.\n ! [remote rejected] main -> main (protected branch hook declined)\n',
+      ),
+    ).toBe('main is protected on origin. Start a new branch, then open a pull request.')
+    expect(
+      await refused(
+        'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n',
+      ),
+    ).toBe(
+      'origin did not accept your sign-in, or you may not push there.\ngit@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.',
+    )
+    // A hook's own words are not taken for the remote's.
+    const hook =
+      "connect ECONNREFUSED: Connection refused\nerror: failed to push some refs to 'origin'"
+    expect(await refused(`${hook}\n`)).toBe(hook)
+  })
+
   it('refuses a detached HEAD, an unborn branch and a checkout without a remote', async () => {
     const { work } = await checkout()
     git(work, 'switch', '-q', '--detach')
