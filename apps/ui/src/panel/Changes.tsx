@@ -15,13 +15,7 @@ import { ChevronIcon, CheckIcon } from '../pages/NavIcons'
 import { useFileMenu } from '../features/links/FileMenu'
 import type { OpenFile } from '../features/links/open'
 import type { PaneProps } from '../RightPanel'
-import {
-  choose,
-  chooseHunk,
-  keepHunks,
-  useLeftOut,
-  useLeftParts,
-} from '../features/commit/foot'
+import { choose, chooseHunk, keepHunks, useLeftOut, useLeftParts } from '../features/commit/foot'
 import { Pick, type Mark } from '../features/commit/Pick'
 import { LeftComments, ReviewBar, useLineComments } from '../features/review/Review'
 import {
@@ -37,6 +31,7 @@ import { DiffLine, useDiffInk } from '../chat/DiffLine'
 import { chatNow, useCurrentChat, useSummary } from '../chat/store'
 import { Segments } from '../Segments'
 import { CommitBox } from './Commit'
+import { askRun } from './scripts'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
 const POLL_MS = 4000
@@ -85,7 +80,7 @@ type Scope = 'new' | 'turn' | 'all'
 
 const NONE: ReadonlySet<string> = new Set()
 
-export function ChangesPane({ active }: PaneProps) {
+export function ChangesPane({ active, open }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
   /** `data` was read since the tool came up. */
@@ -393,10 +388,10 @@ export function ChangesPane({ active }: PaneProps) {
         <div className="yl-chgs__scope" ref={scopeBox}>
           {picking && files.length > 0 && (
             <Pick
-              mark={
-                leftOut === files.length ? 'none' : leftOut > 0 || inPart ? 'some' : 'all'
+              mark={leftOut === files.length ? 'none' : leftOut > 0 || inPart ? 'some' : 'all'}
+              label={
+                leftOut === 0 && !inPart ? 'Leave all out of the commit' : 'Commit all of these'
               }
-              label={leftOut === 0 && !inPart ? 'Leave all out of the commit' : 'Commit all of these'}
               onPick={(on) =>
                 choose(
                   picking,
@@ -459,18 +454,31 @@ export function ChangesPane({ active }: PaneProps) {
             detail={`${folder.display} was moved or deleted. Put it back, or start a new chat in another project.`}
           />
         ) : unread && files.length === 0 ? (
-          <Empty title={UNREAD} detail={unread} />
+          <Empty
+            title={UNREAD}
+            detail={<WhyUnread error={unread} />}
+            action={{
+              label: 'Try again',
+              icon: <RefreshIcon />,
+              onClick: () => setSpins((n) => n + 1),
+            }}
+          />
         ) : !data ? (
           <Skeleton />
         ) : data.git === 'missing' ? (
           <Empty
-            title="Git isn't installed."
+            title="Git isn't installed"
             detail={
               <>
-                Install it in a terminal, then check again:{' '}
+                Install it with this line in a terminal:{' '}
                 <code>{MAC ? 'xcode-select --install' : 'winget install Git.Git'}</code>
               </>
             }
+            action={{
+              label: 'Check again',
+              icon: <RefreshIcon />,
+              onClick: () => setSpins((n) => n + 1),
+            }}
           />
         ) : !data.repo ? (
           <Empty
@@ -512,12 +520,7 @@ export function ChangesPane({ active }: PaneProps) {
         ) : files.length === 0 ? (
           <LeftComments
             files={listed}
-            empty={
-              <Empty
-                title="No changes"
-                detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
-              />
-            }
+            empty={<Empty title="No changes" detail="Everything is committed." />}
           />
         ) : (
           <div className="yl-chgs" ref={list}>
@@ -579,22 +582,16 @@ export function ChangesPane({ active }: PaneProps) {
           active={active}
           upToDate={upToDate}
           onChanged={() => setSpins((n) => n + 1)}
+          onRun={
+            open &&
+            ((run) => {
+              askRun(folder.path, { name: 'git', run })
+              open('terminal')
+            })
+          }
         />
       )}
     </>
-  )
-}
-
-function Bar({ added, removed }: { added: number; removed: number }) {
-  const total = added + removed
-  const plus = total ? Math.round((added / total) * 5) : 0
-  const minus = total ? Math.min(5 - plus, Math.round((removed / total) * 5)) : 0
-  return (
-    <span className="yl-bar" aria-hidden>
-      {Array.from({ length: 5 }, (_, i) => (
-        <i key={i} data-kind={i < plus ? 'add' : i < plus + minus ? 'del' : undefined} />
-      ))}
-    </span>
   )
 }
 
@@ -676,9 +673,7 @@ function ChangeRow({
       data-flip={change.file}
       data-seen={seen?.state === 'seen' ? '' : undefined}
     >
-      {picked !== undefined && (
-        <Pick mark={picked} label={`Commit ${name}`} onPick={onPick} />
-      )}
+      {picked !== undefined && <Pick mark={picked} label={`Commit ${name}`} onPick={onPick} />}
       <button
         className="yl-row yl-chg__row"
         aria-expanded={open}
@@ -697,15 +692,8 @@ function ChangeRow({
         </span>
         <span className="yl-chg__dir">{dir}</span>
         <span className="yl-chg__end">
-          {change.binary ? (
-            <span className="yl-chg__binary">Binary</span>
-          ) : (
-            <>
-              {change.added > 0 && <span className="yl-plus">+{change.added}</span>}
-              {change.removed > 0 && <span className="yl-minus">−{change.removed}</span>}
-              <Bar added={change.added} removed={change.removed} />
-            </>
-          )}
+          {change.added > 0 && <span className="yl-plus">+{change.added}</span>}
+          {change.removed > 0 && <span className="yl-minus">−{change.removed}</span>}
           <span className="yl-chg__letter" title={WORD[change.status]}>
             {LETTER[change.status]}
           </span>
@@ -735,6 +723,19 @@ function ChangeRow({
   )
 }
 
+/** Git's words for a folder it wouldn't read, without its own prefix. The one refusal with a known
+    way out says it: git reads no repository that another user of the computer owns. */
+function WhyUnread({ error }: { error: string }) {
+  const [, owned] = /detected dubious ownership in repository at '(.+?)'/.exec(error) ?? []
+  if (owned === undefined) return error.replace(/^(?:fatal|error): /, '')
+  return (
+    <>
+      The folder belongs to another user of this computer. If you trust it, run this in a terminal:{' '}
+      <code>git config --global --add safe.directory {JSON.stringify(owned)}</code>
+    </>
+  )
+}
+
 /** `raw`: a hunk's own header line, by which its actions find the server's hunk. */
 type Line = {
   kind: 'hunk' | 'add' | 'del' | 'ctx' | 'note'
@@ -753,11 +754,14 @@ function parse(patch: string): Line[] {
       const match = /@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)/.exec(line)
       old = Number(match?.[1] ?? 1)
       now = Number(match?.[3] ?? 1)
-      const span = Number(match?.[4] ?? 1)
+      // Where it only took lines away, it is named by those.
+      const gone = match?.[4] === '0'
+      const span = Number(match?.[gone ? 2 : 4] ?? 1)
+      const from = gone ? old : now
       const where = match?.[5]?.trim()
       lines.push({
         kind: 'hunk',
-        text: where || (span > 1 ? `Lines ${now}–${now + span - 1}` : `Line ${now}`),
+        text: where || (span > 1 ? `Lines ${from}–${from + span - 1}` : `Line ${from}`),
         raw: line,
       })
     } else if (line.startsWith('+')) lines.push({ kind: 'add', text: line.slice(1), n: now++ })
@@ -926,7 +930,8 @@ function DiffLines({
               text={line.text}
               {...at(i)}
             >
-              {hunk && hunks && (
+              {/* A file's only change has the file's own Keep and Undo, right over it. */}
+              {hunk && hunks && (hunks.file.hunks.length > 1 || hunk.decision === 'accept') && (
                 <HunkActions
                   review={hunks}
                   hunk={hunk}

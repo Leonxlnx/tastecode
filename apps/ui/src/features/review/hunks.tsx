@@ -452,7 +452,7 @@ export function FileActions({
   return (
     <div className="f-hunk-file">
       <span className="f-hunk-file__state">
-        {fileKept ? HUNK_WORDS.kept : hunks > 1 ? HUNK_WORDS.reviewed(kept, hunks) : ''}
+        {fileKept ? HUNK_WORDS.kept : hunks > 1 && kept > 0 ? HUNK_WORDS.reviewed(kept, hunks) : ''}
       </span>
       <span className="yl-side__gap" />
       {seenButton}

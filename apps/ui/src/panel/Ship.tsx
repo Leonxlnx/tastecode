@@ -82,19 +82,18 @@ export function ShipForm({
     if (drafting) return
     if (message.trim()) return field.current?.focus()
     change({ drafting: true, draftError: null })
-    void request(
-      (id) => ({ type: 'repo.draft', id, ...place, ...only }),
-      'repo.drafted',
-    ).then((answer) => {
-      const typed = footOf(path).ship?.message ?? ''
-      change({
-        drafting: false,
-        ...(answer.message
-          ? { message: typed.trim() ? typed : answer.message }
-          : { draftError: answer.error ?? SHIP_WORDS.fallback }),
-      })
-      field.current?.focus()
-    })
+    void request((id) => ({ type: 'repo.draft', id, ...place, ...only }), 'repo.drafted').then(
+      (answer) => {
+        const typed = footOf(path).ship?.message ?? ''
+        change({
+          drafting: false,
+          ...(answer.message
+            ? { message: typed.trim() ? typed : answer.message }
+            : { draftError: answer.error ?? SHIP_WORDS.fallback }),
+        })
+        field.current?.focus()
+      },
+    )
   }, [active])
 
   const busy = step !== null

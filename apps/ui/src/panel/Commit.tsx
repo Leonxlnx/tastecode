@@ -79,7 +79,9 @@ export const COMMIT_WORDS = {
   commit: (files: number, of = files, inPart = false) =>
     inPart && files > 0
       ? 'Commit selected'
-      : files === of ? `Commit ${files} ${files === 1 ? 'file' : 'files'}` : `Commit ${files} of ${of}`,
+      : files === of
+        ? `Commit ${files} ${files === 1 ? 'file' : 'files'}`
+        : `Commit ${files} of ${of}`,
   committed: (commit: string, branch?: string) =>
     `Committed ${commit.slice(0, 7)}${branch ? ` to ${branch}` : ''}`,
   push: 'Push',
@@ -102,6 +104,12 @@ export const COMMIT_WORDS = {
   failed: 'That didn’t work.',
   still: { commit: 'Still committing…', push: 'Still pushing…' },
   stop: 'Stop',
+  run: 'Run',
+  runHint: 'Run it in the terminal',
+  noBranch: 'Not on a branch',
+  newBranch: 'New branch',
+  start: 'Start',
+  started: (branch: string) => `Started ${branch}. Your changes came along.`,
   state: { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' },
 } as const
 
@@ -120,16 +128,30 @@ export function pullRequestFrom(message: string | null) {
 const versionOf = (files: Changes['files']) =>
   files.map((one) => `${one.file}:${one.status}:${one.added}:${one.removed}`).join('|')
 
+/** A git command with nothing left to fill in and nothing a shell would read as its own. */
+const RUNS_AS_IS = /^git [\w./:=@ -]+$/
+
 /** An error as git or the server said it, a line for each of its lines (git's run on over
     several, and a command to type is one of them): a line that is a git command is shown as
-    one, to select and copy. */
-export function ErrorLines({ text }: { text: string }) {
+    one, to select and copy, with a button that runs it where it can run as it stands. */
+export function ErrorLines({ text, onRun }: { text: string; onRun?: (line: string) => void }) {
   const lines = text.split(/\r?\n/).filter((line) => line.trim())
   return lines.map((line, at) =>
     /^git\s/.test(line.trim()) ? (
-      <code key={at} className="f-commit-cmd">
-        {line.trim()}
-      </code>
+      <span key={at} className="f-commit-line f-commit-todo">
+        <code className="f-commit-cmd">{line.trim()}</code>
+        {onRun && RUNS_AS_IS.test(line.trim()) && (
+          <button
+            type="button"
+            className="f-commit-btn yl-hov yl-tipped"
+            aria-label={COMMIT_WORDS.runHint}
+            onClick={() => onRun(line.trim())}
+          >
+            {COMMIT_WORDS.run}
+            <Tip label={COMMIT_WORDS.runHint} above end />
+          </button>
+        )}
+      </span>
     ) : (
       <span key={at} className="f-commit-line">
         {line}
@@ -144,6 +166,7 @@ export function CommitBox({
   active,
   upToDate,
   onChanged,
+  onRun,
 }: {
   /** The folder Changes lists. */
   path: string
@@ -154,6 +177,8 @@ export function CommitBox({
   upToDate: boolean
   /** A commit changed what Changes lists: read it again. */
   onChanged: () => void
+  /** Runs a command in the folder's terminal, which comes up. */
+  onRun?: (line: string) => void
 }) {
   const current = useCurrentChat()
   const summary = useSummary(current)
@@ -168,13 +193,16 @@ export function CommitBox({
   const [answers, setAnswers] = useState(0)
   // Kept outside: what runs goes on, and what was typed stays, when another folder's chat
   // comes on the card.
-  const { message, out, parts, drafted, last, form, ship, busy, error, done, writes } = useFoot(path)
+  const { message, out, parts, drafted, last, form, ship, busy, error, done, writes } =
+    useFoot(path)
   // The files the next commit takes; `only` names them when it isn't every one.
   const left = new Set(out)
   const chosen = changes.files.filter((one) => !left.has(one.file))
   const only = chosenOf(changes.files, out, parts)
   const version = versionOf(chosen) + (only?.without ? JSON.stringify(only.without) : '')
   const commitWord = COMMIT_WORDS.commit(chosen.length, files, only?.without !== undefined)
+  /** The name typed for a branch, while a folder on none gets one. */
+  const [naming, setNaming] = useState<string | null>(null)
   const alive = useRef(true)
   const place = { path, ...(chat ? { inChat: chat } : {}) }
 
@@ -265,7 +293,8 @@ export function CommitBox({
 
   // A file that has no changes any more is not left out of the next ones it gets.
   const named = [...out, ...Object.keys(parts)]
-  const gone = named.length > 0 && named.some((one) => !changes.files.some(({ file }) => file === one))
+  const gone =
+    named.length > 0 && named.some((one) => !changes.files.some(({ file }) => file === one))
   useEffect(() => {
     if (!active || !upToDate || !gone) return
     const listed = new Set(changes.files.map((one) => one.file))
@@ -342,6 +371,21 @@ export function CommitBox({
   const sent = () => {
     readFresh.add(path)
     setFoot(path, { writes: footOf(path).writes + 1 })
+  }
+
+  const startBranch = async (name: string) => {
+    if (busy || running || !name.trim()) return
+    setFoot(path, { busy: 'branch', error: null, done: null })
+    const answer = await ask(
+      (id) => ({ type: 'repo.branch', id, ...place, branch: name.trim() }),
+      'repo.branched',
+    )
+    if (answer.error || !answer.branch)
+      return setFoot(path, { busy: null, error: answer.error ?? COMMIT_WORDS.failed })
+    setNaming(null)
+    setFoot(path, { busy: null, done: { text: COMMIT_WORDS.started(answer.branch) } })
+    sent()
+    onChanged()
   }
 
   const pushIt = async () => {
@@ -438,9 +482,71 @@ export function CommitBox({
   const step = busy ?? ship?.step
   const writing = step === 'commit' || step === 'push' ? step : null
   const head = branch !== undefined
+  // A form names the branch itself; over it, the row stays only for a pull request.
+  const row = head && (pr !== undefined || !(ship || (form && create)))
+  // Read, and no branch: a commit here would be on none.
+  const loose = !head && state !== null && changes.repo
   return (
     <section className="f-commit" aria-label="Commit and push">
-      {head && (
+      {loose && (
+        <div className="f-commit-head">
+          <BranchIcon size={14} />
+          {naming === null ? (
+            <>
+              <span className="f-commit-name">{COMMIT_WORDS.noBranch}</span>
+              <span className="f-commit-gap" />
+              <button
+                className="f-commit-btn yl-hov"
+                disabled={busy !== null || running}
+                onClick={() => setNaming(summary?.title ? branchFrom(summary.title) : '')}
+              >
+                {COMMIT_WORDS.newBranch}
+              </button>
+            </>
+          ) : (
+            <form
+              className="f-commit-naming"
+              aria-label={COMMIT_WORDS.newBranch}
+              onSubmit={(e) => {
+                e.preventDefault()
+                void startBranch(naming)
+              }}
+            >
+              <input
+                className="f-ship-branch"
+                autoFocus
+                value={naming}
+                maxLength={200}
+                placeholder={COMMIT_WORDS.newBranch}
+                aria-label={COMMIT_WORDS.newBranch}
+                spellCheck={false}
+                autoComplete="off"
+                readOnly={busy !== null}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setNaming(e.target.value.replace(/\s+/g, '-'))}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+                  e.preventDefault()
+                  setNaming(null)
+                }}
+              />
+              <span className="f-commit-gap" />
+              <button type="button" className="f-commit-btn yl-hov" onClick={() => setNaming(null)}>
+                {COMMIT_WORDS.cancel}
+              </button>
+              <button
+                className="f-commit-btn"
+                data-ink=""
+                disabled={busy !== null || running || !naming.trim()}
+                aria-busy={busy === 'branch' || undefined}
+              >
+                <Busyable busy={busy === 'branch'}>{COMMIT_WORDS.start}</Busyable>
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+      {row && (
         <div className="f-commit-head">
           <span className="f-commit-branch">
             <BranchIcon size={14} />
@@ -628,9 +734,7 @@ export function CommitBox({
                 aria-busy={busy === 'commit' || undefined}
                 aria-label={commitWord}
               >
-                <Busyable busy={busy === 'commit'}>
-                  {commitWord}
-                </Busyable>
+                <Busyable busy={busy === 'commit'}>{commitWord}</Busyable>
                 <Tip label="Commit" keys={SUBMIT_KEYS} above end />
               </button>
             </div>
@@ -650,7 +754,7 @@ export function CommitBox({
       )}
       {error && (
         <p className="yl-set__note yl-set__note--error f-commit-note" role="alert">
-          <ErrorLines text={error} />
+          <ErrorLines text={error} {...(onRun ? { onRun } : {})} />
         </p>
       )}
       {done && !error && (

@@ -54,7 +54,7 @@ export const SHIP_WORDS = {
   ship: 'Ship',
   shipHint: 'Commit, push and open a pull request',
   newBranch: 'New branch',
-  branchHint: (base: string) => `${base} is the default branch: Ship starts a new one first.`,
+  branchHint: (base: string) => `Goes on a new branch, so ${base} stays as it is.`,
   message: 'Commit message and pull request',
   asDraft: 'Draft',
   cancel: 'Cancel',

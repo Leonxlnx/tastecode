@@ -72,6 +72,7 @@ const changes = (files = [change('a.ts'), change('b.ts'), change('c.ts')]): Chan
 let root: Root
 let place: HTMLDivElement
 let changed = 0
+const ran: string[] = []
 const draw = (data: Changes) =>
   act(async () =>
     root.render(
@@ -81,6 +82,7 @@ const draw = (data: Changes) =>
         active
         upToDate
         onChanged={() => void changed++}
+        onRun={(line) => void ran.push(line)}
       />,
     ),
   )
@@ -120,6 +122,7 @@ beforeEach(() => {
   chats.said = []
   chats.reads = 0
   changed = 0
+  ran.length = 0
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)
@@ -216,14 +219,72 @@ describe('the commit box at the foot of Changes', () => {
     await click(button('Commit 3 files'))
     await settle()
     const alert = $('[role=alert]')!
-    expect([...alert.children].map((one) => [one.tagName, one.textContent])).toEqual([
-      [
-        'SPAN',
-        'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
-      ],
-      ['CODE', 'git config --global user.name "Your Name"'],
-      ['CODE', 'git config --global user.email "you@example.com"'],
+    expect([...alert.children].map((one) => one.textContent)).toEqual([
+      'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+      'git config --global user.name "Your Name"',
+      'git config --global user.email "you@example.com"',
     ])
+    expect([...alert.querySelectorAll('code')].map((one) => one.textContent)).toEqual([
+      'git config --global user.name "Your Name"',
+      'git config --global user.email "you@example.com"',
+    ])
+    // There is something to fill in: neither can run as it stands.
+    expect(button('Run')).toBeUndefined()
+  })
+
+  it('runs the command an error names, unless a shell would read more into it', async () => {
+    const pull = 'git pull --no-rebase --no-edit origin feature'
+    engine.answers['repo.read'] = state({
+      branch: 'feature',
+      push: { ahead: 1, upstream: 'origin/feature' },
+    })
+    engine.answers['repo.push'] = () => ({ error: `Pull first.\n${pull}` })
+    await draw(changes([]))
+    await settle()
+    await click(button(/^Push/))
+    await settle()
+    await click(button('Run'))
+    expect(ran).toEqual([pull])
+    engine.answers['repo.push'] = () => ({ error: 'A hook said:\ngit status; rm -r x' })
+    await click(button(/^Push/))
+    await settle()
+    expect($('[role=alert] code')?.textContent).toBe('git status; rm -r x')
+    expect(button('Run')).toBeUndefined()
+  })
+
+  it('says a folder is on no branch, and starts one with the changes', async () => {
+    chats.current = 'th-1'
+    chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: 'idle', title: 'Fix the login bug' }
+    engine.answers['repo.read'] = state({})
+    engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
+    await draw({ ...changes(), branch: null })
+    await settle()
+    expect($('.f-commit-head')?.textContent).toBe('Not on a branchNew branch')
+    await click(button('New branch'))
+    const name = $<HTMLInputElement>('.f-commit-naming input')!
+    expect(name.value).toBe('fix-the-login-bug')
+    await press(name, 'Escape')
+    expect(button('New branch')).toBeDefined()
+    await click(button('New branch'))
+    await type($<HTMLInputElement>('.f-commit-naming input')!, 'login fix')
+    await click(button('Start'))
+    await settle()
+    expect(engine.sent.find((one) => one.type === 'repo.branch')).toMatchObject({
+      path: 'E:/work/app',
+      branch: 'login-fix',
+    })
+    expect($('.f-commit-done')?.textContent).toBe('Started login-fix. Your changes came along.')
+    expect(changed).toBe(1)
+  })
+
+  it('names the branch once while a form is open', async () => {
+    await draw(changes())
+    await settle()
+    expect($('.f-commit-name')?.textContent).toBe('feature')
+    await click(button('Ship'))
+    await settle()
+    expect($('.f-commit-head')).toBeNull()
+    expect($('.f-commit-route')?.textContent).toContain('feature')
   })
 
   it('drafts a message, and drops it when the changes move on unless it was edited', async () => {
@@ -639,7 +700,7 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     const name = form.querySelector<HTMLInputElement>('.f-ship-branch')!
     expect(name.value).toBe('fix-the-login-bug')
     expect(form.querySelector('.f-ship-hint')?.textContent).toBe(
-      'main is the default branch: Ship starts a new one first.',
+      'Goes on a new branch, so main stays as it is.',
     )
     // Never the default branch itself.
     await type(name, 'main')

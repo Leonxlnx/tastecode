@@ -44,7 +44,7 @@ export type Foot = {
   form: PullRequestText | null
   /** Ship's form, while it is up. */
   ship: ShipRun | null
-  busy: 'draft' | 'commit' | 'push' | 'pr' | null
+  busy: 'draft' | 'commit' | 'push' | 'pr' | 'branch' | null
   error: string | null
   done: { text: string; pr?: AskedPullRequest } | null
   /** Grows with each write to the branch: it is read again then. */

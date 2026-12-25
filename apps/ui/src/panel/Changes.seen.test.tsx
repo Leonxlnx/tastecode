@@ -340,14 +340,7 @@ describe('New', () => {
     expect(lines()).toEqual(['Line 1', 'seen', 'since'])
     expect(offered()).toEqual(['Mark seen', 'Show all'])
     await press('Show all')
-    expect(offered()).toEqual([
-      'Mark seen',
-      'Keep file',
-      'Undo file',
-      'Only what’s new',
-      'Keep',
-      'Undo',
-    ])
+    expect(offered()).toEqual(['Mark seen', 'Keep file', 'Undo file', 'Only what’s new'])
   })
 
   it('hands the keyboard on to the next file as one that was read leaves', async () => {

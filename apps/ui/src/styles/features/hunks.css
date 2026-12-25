@@ -53,7 +53,8 @@
   gap: 2px;
   height: 26px;
   margin: 2px 0 0 10px;
-  padding-left: 10px;
+  /* Its last button ends where a hunk's does, inside the diff's edge. */
+  padding: 0 7px 0 10px;
 }
 
 /* What was undone, with Put back, over the list. */
@@ -61,7 +62,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 2px 0 6px;
+  /* Its words start where the head's do, its last button ends under the head's last. */
+  margin: 2px 10px 6px 8px;
 }
 
 .f-hunk-note {

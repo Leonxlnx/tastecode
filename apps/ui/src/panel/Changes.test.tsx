@@ -109,13 +109,31 @@ describe('Changes in a folder git cannot read', () => {
   it('says git is not installed, with the line that installs it, and offers no repository', async () => {
     answers.changes = { ...NO_REPO, git: 'missing' }
     await draw()
-    expect(text()).toContain("Git isn't installed.")
+    expect(text()).toContain("Git isn't installed")
     const line = place.querySelector('code')?.textContent
     expect(line).toBe(
       navigator.userAgent.includes('Mac') ? 'xcode-select --install' : 'winget install Git.Git',
     )
     expect(text()).not.toContain('Not a git repository')
     expect(button('Start a repository here')).toBeUndefined()
+    answers.changes = STARTED
+    await act(async () => button('Check again')!.click())
+    await settle()
+    expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
+  })
+
+  it('says how a folder of another user can be read, and tries again when asked', async () => {
+    const error = "fatal: detected dubious ownership in repository at 'E:/work/notes'"
+    answers.changes = { ...NO_REPO, git: 'failed', error }
+    await draw()
+    expect(text()).not.toContain('dubious')
+    expect(place.querySelector('code')?.textContent).toBe(
+      'git config --global --add safe.directory "E:/work/notes"',
+    )
+    answers.changes = { ...answers.changes, error: 'fatal: bad object HEAD' }
+    await act(async () => button('Try again')!.click())
+    await settle()
+    expect(place.querySelector('.yl-empty__detail')?.textContent).toBe('bad object HEAD')
   })
 
   it('starts a repository in a folder that has none, then lists its files', async () => {
