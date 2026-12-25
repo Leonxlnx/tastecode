@@ -1094,13 +1094,20 @@ export class ChatMirror {
     const rowId = `turn:${turnId}`
     const row = this.rowAt(rowId)
     if (row?.kind !== 'turn') return
-    if (!diff) return this.put({ ...row, undone: true })
+    if (!diff) {
+      if (row.undone) return
+      this.put({ ...row, undone: true })
+      this.tell({ files: dropFiles(this.info.files, row.files) })
+      return
+    }
     const files = this.shownFiles(filesOfTurn(event))
     if (files.length === 0) return
     this.countedBySteps.delete(turnId)
-    const { undone: _undone, ...was } = row
+    const { undone, ...was } = row
     this.put({ ...was, files })
-    this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
+    // Undone, the ones on its card are out of the chat's count already.
+    const others = undone ? this.info.files : dropFiles(this.info.files, row.files)
+    this.tell({ files: mergeFiles(others, files) })
     this.countRows(turnId, files)
   }
 
@@ -1657,7 +1664,7 @@ export class ChatMirror {
         const files = this.countedBySteps.has(begun.id) ? written(begun) : []
         if (files.length > 0) {
           this.put({ ...end, files: mergeFiles(files, end.files) })
-          this.info.files = mergeFiles(files, this.info.files)
+          if (!end.undone) this.info.files = mergeFiles(files, this.info.files)
         }
       } else if (this.turn?.id === begun.id) {
         this.turn.files = mergeFiles(begun.files, this.turn.files)

@@ -604,6 +604,82 @@ describe('tools', () => {
     expect(turn).not.toHaveProperty('undone')
   })
 
+  it('leaves the files of an undone turn out of the chat’s own, also read again', () => {
+    const change = (path: string, more = '') =>
+      [
+        `--- a/${path}`,
+        `+++ b/${path}`,
+        more ? '@@ -1 +1,2 @@' : '@@ -1 +1 @@',
+        '-old',
+        `+new${more}`,
+      ].join('\n')
+    const patch = (path: string, more = '') =>
+      `diff --git a/${path} b/${path}\n${change(path, more)}`
+    const before: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: change('src/a.ts') }),
+      completed(),
+      started('t2'),
+      end({
+        id: 'f2',
+        turnId: 't2',
+        type: 'file_change',
+        path: 'src/a.ts',
+        text: change('src/a.ts', '\n+more'),
+      }),
+      end({
+        id: 'f3',
+        turnId: 't2',
+        type: 'file_change',
+        path: 'src/b.ts',
+        text: change('src/b.ts'),
+      }),
+      completed('t2'),
+    ]
+    const both = [
+      { path: 'src/a.ts', added: 3, removed: 2 },
+      { path: 'src/b.ts', added: 1, removed: 1 },
+    ]
+    // What the turn before it did to the same file still counts.
+    const first = [{ path: 'src/a.ts', added: 1, removed: 1 }]
+    const undo: DomainEvent = { type: 'diff.updated', turnId: 't2', diff: '' }
+    const putBack: DomainEvent = {
+      type: 'diff.updated',
+      turnId: 't2',
+      diff: `${patch('src/a.ts', '\n+more')}\n${patch('src/b.ts')}`,
+    }
+    const steps: [DomainEvent[], typeof both][] = [
+      [[], both],
+      [[undo], first],
+      [[undo, undo], first],
+      [[undo, putBack], both],
+      [[undo, putBack, undo], first],
+    ]
+    for (const [after, files] of steps) {
+      const events = [...before, ...after]
+      expect(run(events).info.files).toEqual(files)
+      const replayed = mirror()
+      replayed.replay(log(events))
+      expect(replayed.info.files).toEqual(files)
+    }
+  })
+
+  it('leaves them out as well when the turn began on an earlier page of the chat', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const wrote = (id: string, path: string) =>
+      end({ id, type: 'file_change', path, text: diff.replaceAll('src/a.ts', path) })
+    const read = (after: DomainEvent[]) => {
+      const newer = mirror()
+      newer.replay(log([wrote('f2', 'src/b.ts'), completed(), ...after], 3))
+      const older = mirror()
+      older.replay(log([started(), wrote('f1', 'src/a.ts')]))
+      newer.join(older)
+      return newer.info.files.map((file) => file.path).sort()
+    }
+    expect(read([])).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(read([{ type: 'diff.updated', turnId: 't1', diff: '' }])).toEqual([])
+  })
+
   it('reads a tool call by its name and arguments', () => {
     const chat = run([
       started(),
