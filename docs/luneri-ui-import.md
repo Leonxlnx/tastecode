@@ -1482,6 +1482,8 @@ fixed colour of his gets the same treatment.
 - `NewProject.tsx`: what is put in to clone may be `owner/name`, a page of the repository or a whole
   `git clone` line (`features/projects/address.ts`, ours); something else says why it is none. The
   folder the last project went to is offered for the next.
+- `NewProject.tsx`, `projectDialog.ts`: choosing "Existing folder" asks for the folder at once, the
+  keyboard then stands on Add, and New project opens on the kind used last.
 - `Composer.tsx`: the Branch menu of a new chat makes a branch with TasteCode's server too
   (`startBranch`, `features/git/where.ts`), not where a private checkout starts.
 - `ChoiceMenu.tsx`: in a menu that can make something new, Enter takes the best match first.

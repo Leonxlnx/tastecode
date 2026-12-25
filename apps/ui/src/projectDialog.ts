@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { lastKind } from './features/projects/address'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -22,7 +23,7 @@ export const useNewProject = () =>
     () => state,
   )
 
-export const openNewProject = (kind: ProjectKind = 'empty') =>
+export const openNewProject = (kind: ProjectKind = lastKind()) =>
   set({ open: true, kind, run: state.run + 1 })
 
 export const closeNewProject = () => set({ open: false })

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { createPortal } from 'react-dom'
 import { ChoiceMenu } from './ChoiceMenu'
 import { cloneProject, createProject, projectsHome } from './connect'
-import { keepHome, lastHome, repoAddress, repoName } from './features/projects/address'
+import { keepHome, keepKind, lastHome, repoAddress, repoName } from './features/projects/address'
 import { pickFolder } from './host'
 import { BranchIcon, RunningIcon } from './icons'
 import { closeNewProject, type ProjectKind } from './projectDialog'
@@ -80,6 +80,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const chooser = useRef<HTMLButtonElement>(null)
   const glyph = useRef<HTMLButtonElement>(null)
   const kindChip = useRef<HTMLButtonElement>(null)
+  const goButton = useRef<HTMLButtonElement>(null)
   // One per sheet: closing it while a project is being made calls that off.
   const [calledOff] = useState(() => new AbortController())
 
@@ -101,10 +102,12 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   }
 
   useEffect(() => {
-    const target = kind === 'clone' ? urlField : kind === 'empty' ? nameField : chooser
+    // With its folder chosen there is only Add left: Enter does that, and doesn't ask again.
+    const target =
+      kind === 'clone' ? urlField : kind === 'empty' ? nameField : folder ? goButton : chooser
     const timer = setTimeout(() => target.current?.focus({ preventScroll: true }), 20)
     return () => clearTimeout(timer)
-  }, [kind])
+  }, [kind, folder])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -121,6 +124,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (next === kind || busy) return
     setKind(next)
     setError('')
+    // There is nothing to do first but to choose the folder.
+    if (next === 'folder' && !folder) void pickExisting()
   }
 
   const the = KINDS.find((one) => one.id === kind)!
@@ -168,6 +173,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
       return
     }
     if (kind !== 'folder') keepHome(parent)
+    keepKind(kind)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
     await addFolder(made.path, icon, color)
     if (calledOff.signal.aborted) return
@@ -362,6 +368,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             Cancel
           </button>
           <button
+            ref={goButton}
             type="button"
             className="yl-np__go"
             data-ready={ready || busy || !!note || undefined}

@@ -44,6 +44,7 @@ vi.mock('./icons', async (actual) => ({
   RunningIcon: () => null,
 }))
 
+import { lastKind } from './features/projects/address'
 import { NewProject } from './NewProject'
 
 const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 150)))
@@ -223,6 +224,29 @@ describe('New project', () => {
     createProject.mockClear()
     await create()
     expect(createProject.mock.calls[0]![0]).toBe('D:/work')
+  })
+
+  const menuItem = (words: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"], [role="menuitemradio"]')].find(
+      (one) => one.textContent!.includes(words),
+    )!
+
+  it('asks for the folder as soon as an existing one is wanted, and is then one press from done', async () => {
+    pickFolder.mockClear().mockResolvedValue('D:/work/site')
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
+    await settle()
+    expect(pickFolder).not.toHaveBeenCalled()
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__kind')!.click())
+    await act(async () => menuItem('Existing folder').click())
+    await settle()
+    expect(pickFolder).toHaveBeenCalledOnce()
+    const go = page.querySelector<HTMLButtonElement>('.yl-np__go')!
+    expect(document.activeElement).toBe(go)
+    await act(async () => go.click())
+    await settle()
+    expect(addFolder).toHaveBeenCalledWith('D:/work/site', undefined, '')
+    // The next one is most likely such a folder too.
+    expect(lastKind()).toBe('folder')
   })
 
   it('closes at once when there is nothing to say', async () => {

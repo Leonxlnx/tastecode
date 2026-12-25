@@ -4,6 +4,8 @@
  * whole `git clone …` line from a guide.
  */
 
+import type { ProjectKind } from '../../projectDialog'
+
 /** Hosts whose repositories are always `host/owner/name`: what follows is a page of it. */
 const TWO_PARTS = /^(?:www\.)?(github\.com|bitbucket\.org)$/i
 const ADDRESS = /^(?:https:\/\/|git@|ssh:\/\/)\S+$/
@@ -55,6 +57,7 @@ export const repoName = (address: string) =>
     ?.replace(/\.git$/, '') ?? ''
 
 const HOME = 'yolren.projects.home'
+const KIND = 'yolren.projects.kind'
 
 /** Where the person put the last project they made: the next one goes there too. */
 export function lastHome(): string {
@@ -70,5 +73,25 @@ export function keepHome(folder: string) {
     localStorage.setItem(HOME, folder)
   } catch {
     // Asked again next time.
+  }
+}
+
+const KINDS: readonly ProjectKind[] = ['empty', 'clone', 'folder']
+
+/** How the person added the last project: New project opens on it. */
+export function lastKind(): ProjectKind {
+  try {
+    const kept = localStorage.getItem(KIND)
+    return KINDS.find((kind) => kind === kept) ?? 'empty'
+  } catch {
+    return 'empty'
+  }
+}
+
+export function keepKind(kind: ProjectKind) {
+  try {
+    localStorage.setItem(KIND, kind)
+  } catch {
+    // Opens on an empty folder next time.
   }
 }
