@@ -496,22 +496,23 @@ describe('files that went away while the chat worked', () => {
     expect(read('src/c.ts')).toBe('edited\n')
   })
 
-  it('come back too when only the chat wrote there again, or moved something out before', async () => {
-    const files = {
-      'src/c.ts': 'c\n',
-      'src/old/__init__.py': '',
-      'src/old/a.ts': 'first file\n',
-      'src/old/deep/b.ts': 'second file\n',
-    }
-    const write = (repo: string, file: string, text: string) => {
-      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
-      writeFileSync(path.join(repo, file), text)
-    }
-    const move = (repo: string, from: string, to: string) =>
-      renameSync(path.join(repo, from), path.join(repo, to))
-    const remove = (repo: string) => rmSync(path.join(repo, 'src/old'), { recursive: true })
-    const cases: { change: (repo: string) => void; own: string[]; theirs?: string }[] = [
+  const files = {
+    'src/c.ts': 'c\n',
+    'src/old/__init__.py': '',
+    'src/old/a.ts': 'first file\n',
+    'src/old/deep/b.ts': 'second file\n',
+  }
+  const write = (repo: string, file: string, text: string) => {
+    mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
+    writeFileSync(path.join(repo, file), text)
+  }
+  const move = (repo: string, from: string, to: string) =>
+    renameSync(path.join(repo, from), path.join(repo, to))
+  const remove = (repo: string) => rmSync(path.join(repo, 'src/old'), { recursive: true })
+  const cases: { when: string; change: (repo: string) => void; own: string[]; theirs?: string }[] =
+    [
       {
+        when: 'the chat wrote there again',
         change: (repo) => {
           remove(repo)
           write(repo, 'src/old/new.ts', 'all new words\n')
@@ -520,6 +521,7 @@ describe('files that went away while the chat worked', () => {
         own: ['src/old/', 'src/old/new.ts', 'src/old/a.ts'],
       },
       {
+        when: 'Git left what it ignores',
         // What Git ignores stays when `git rm -r` takes the folder.
         change: (repo) => {
           write(repo, '.git/info/exclude', 'node_modules\n')
@@ -530,6 +532,7 @@ describe('files that went away while the chat worked', () => {
         theirs: 'src/old/node_modules/x.js',
       },
       {
+        when: 'the chat moved a file out before',
         change: (repo) => {
           move(repo, 'src/old/a.ts', 'src/a.ts')
           remove(repo)
@@ -537,6 +540,7 @@ describe('files that went away while the chat worked', () => {
         own: ['src/old/a.ts', 'src', 'src/old/'],
       },
       {
+        when: 'the chat moved a folder out before',
         change: (repo) => {
           move(repo, 'src/old/deep', 'src/deep')
           remove(repo)
@@ -544,6 +548,7 @@ describe('files that went away while the chat worked', () => {
         own: ['src/old/deep', 'src', 'src/old/'],
       },
       {
+        when: 'an empty file came up elsewhere',
         change: (repo) => {
           remove(repo)
           write(repo, 'src/other/__init__.py', '')
@@ -552,42 +557,34 @@ describe('files that went away while the chat worked', () => {
         theirs: 'src/other/__init__.py',
       },
     ]
-    for (const { change, own, theirs } of cases) {
-      const repo = makeRepo(files)
-      const c0 = await takeSnapshot(repo)
-      change(repo)
-      expect(await patchSince(repo, c0.commit, own)).toMatch(/^-(?:first|second) file/m)
-      await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
-      if (theirs) {
-        expect(existsSync(path.join(repo, theirs))).toBe(true)
-        rmSync(path.join(repo, theirs))
-      }
-      expect(await changedSinceFor(repo, c0.commit)).toEqual([])
+  it.each(cases)('come back when $when', async ({ change, own, theirs }) => {
+    const repo = makeRepo(files)
+    const c0 = await takeSnapshot(repo)
+    change(repo)
+    expect(await patchSince(repo, c0.commit, own)).toMatch(/^-(?:first|second) file/m)
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    if (theirs) {
+      expect(existsSync(path.join(repo, theirs))).toBe(true)
+      rmSync(path.join(repo, theirs))
     }
+    expect(await changedSinceFor(repo, c0.commit)).toEqual([])
   })
 
-  it('stay away when the removed folder was made again, replaced or moved before', async () => {
-    const files = { 'src/old/a.ts': 'first file\n', 'src/old/deep/b.ts': 'second file\n' }
-    const write = (repo: string, file: string, text: string) => {
-      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
-      writeFileSync(path.join(repo, file), text)
-    }
-    const later: ((repo: string) => void)[] = [
-      (repo) => write(repo, 'src/old/a.ts', 'written by someone else\n'),
-      (repo) => write(repo, 'src/old', 'a file now\n'),
-      (repo) => write(repo, 'src/new/a.ts', files['src/old/a.ts']),
-    ]
-    for (const change of later) {
-      const repo = makeRepo(files)
-      const c0 = await takeSnapshot(repo)
-      rmSync(path.join(repo, 'src/old'), { recursive: true })
-      change(repo)
-      const now = await takeSnapshot(repo)
-      const own = ownedBy(repo, 'rm -rf src/old')
-      expect(await changedSinceFor(repo, c0.commit, own)).toEqual([])
-      await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
-      expect((await takeSnapshot(repo)).commit).toBe(now.commit)
-    }
+  const later: [string, (repo: string) => void][] = [
+    ['made again', (repo) => write(repo, 'src/old/a.ts', 'written by someone else\n')],
+    ['replaced by a file', (repo) => write(repo, 'src/old', 'a file now\n')],
+    ['moved before', (repo) => write(repo, 'src/new/a.ts', 'first file\n')],
+  ]
+  it.each(later)('stay away when the removed folder was %s', async (_when, change) => {
+    const repo = makeRepo(files)
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src/old'), { recursive: true })
+    change(repo)
+    const now = await takeSnapshot(repo)
+    const own = ownedBy(repo, 'rm -rf src/old')
+    expect(await changedSinceFor(repo, c0.commit, own)).toEqual([])
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    expect((await takeSnapshot(repo)).commit).toBe(now.commit)
   })
 
   it('are a move when its command names the folder with a slash at the end', async () => {
