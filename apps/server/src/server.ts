@@ -3323,6 +3323,9 @@ export function startServer(
       clearTimeout(listChange)
       // Before the first wait: a window must not be told that a message was refused which the
       // database keeps for the next start. It would hand the words back, and they go out twice.
+      // Closed to new ones with that: the hidden window asks for its socket again at once, and
+      // one let in now would be waited for until the desktop ends this process.
+      const windowsClosed = new Promise<void>((resolve) => wss.close(() => resolve()))
       for (const socket of wss.clients) socket.terminate()
       await phoneAccess.close().catch(() => undefined)
       simulatorProxy.close()
@@ -3335,7 +3338,7 @@ export function startServer(
         // before its database is closed, and the next start does the rest of this anyway.
         Promise.race([checkpointProtection, sleep(1_000, undefined, { ref: false })]),
         startWorkClosed,
-        new Promise<void>((resolve) => wss.close(() => resolve())),
+        windowsClosed,
         new Promise<void>((resolve) => {
           httpServer.closeAllConnections()
           httpServer.close(() => resolve())
