@@ -373,6 +373,10 @@ describe('the chat column while an answer streams', () => {
     await event(ended(1, 50, 0), { info: { files: [{ path: 'src/1.ts', added: 50, removed: 0 }] } })
     expect(chip()?.getAttribute('aria-label')).toBe('Changes: 2 files')
     expect(chip()?.textContent).toContain('+53')
+    // The last turn's are undone: only the earlier one's are left.
+    await event({ item: { ...ended(2, 3, 4).item, undone: true } })
+    expect(chip()?.getAttribute('aria-label')).toBe('Changes: 1 file')
+    expect(chip()?.textContent).toContain('+50')
     // An answer that streams on is no reason to count again.
     drawn.clear()
     await event({ add: 'x3', text: ' and' })
