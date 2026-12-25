@@ -434,11 +434,20 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
 
   it('and goes after the turn of the one before it, whose start was missed', async () => {
     let missed = false
+    let runs = true
+    const said = { id: 'q1', type: 'message', role: 'user', text: 'look here' } as const
     const h = await stopped({
       ...oneWaits,
       'thread.history': () =>
         missed
-          ? { ...runningHistory(), events: [{ seq: 5, event: turnStarted('t2') }] }
+          ? {
+              ...runningHistory(),
+              running: runs,
+              events: [
+                { seq: 5, event: turnStarted('t2') },
+                { seq: 6, event: itemCompleted({ ...said, turnId: 't2' }) },
+              ],
+            }
           : runningHistory(),
       'thread.queue': () => (missed ? nothingWaits : oneWaits['thread.queue']()),
       'thread.steerQueuedTurn': () => (h.transport.emit('thread.queue', nothingWaits), {}),
@@ -449,7 +458,8 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
     missed = true
     h.transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
     await wait()
-    h.pushEvent(turnCompleted('t2'), 6)
+    runs = false
+    h.pushEvent(turnCompleted('t2'), 7)
     await wait(4000)
     expect(went(h)).toEqual(['claude-code', 'for Claude', 'and you too'])
   })
@@ -483,9 +493,84 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
     stop(h)
     h.send('and you too', { setup: CLAUDE })
     await wait()
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
     h.pushEvent(endedByStop, 4)
     await listedWent(h)
     expect(went(h)).toEqual(['claude-code', 'for Claude', 'and you too'])
+  })
+
+  it('and lets one on the server go at once with its Send now', async () => {
+    const h = await openChat({
+      ...oneWaits,
+      'thread.steerQueuedTurn': () => (h.transport.emit('thread.queue', nothingWaits), {}),
+    })
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
+    await wait()
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    h.pushEvent(endedByStop, 4)
+    await listedWent(h)
+    expect(went(h)).toEqual(['claude-code', 'for Claude'])
+  })
+
+  it('and a Stop pressed right after that Send now holds that one too', async () => {
+    const ended = deferred()
+    const h = await openChat({ ...oneWaits, 'thread.interrupt': () => ended.promise })
+    h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
+    await wait()
+    stop(h)
+    ended.resolve({})
+    await wait()
+    expect(h.asked('thread.steerQueuedTurn')).toEqual([])
+  })
+
+  it('but goes when it was written after the Stop of a turn that was only starting', async () => {
+    const h = await openChat(oneWaits)
+    h.pushEvent(turnCompleted(), 4)
+    h.transport.emit('thread.queue', nothingWaits)
+    await wait(2000)
+    stop(h)
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    h.pushEvent(turnStarted('t2'), 5)
+    const ended = { ...turnCompleted('t2', 'interrupted'), stoppedByUser: true as const }
+    h.pushEvent(ended, 6)
+    await wait(4000)
+    expect(went(h)).toEqual(['claude-code', 'for Claude'])
+  })
+
+  it('and goes when the agent takes long to end the stopped turn before the one sent first', async () => {
+    let runs = true
+    const h = await stopped({
+      ...oneWaits,
+      'thread.history': () => ({ ...runningHistory(), running: runs }),
+    })
+    runs = false
+    h.transport.emit('thread.queue', heldThere)
+    h.send('and you too', { setup: CLAUDE })
+    h.transport.emit('thread.queue', { ...heldThere, held: false })
+    await wait(25_000)
+    h.transport.emit('thread.queue', nothingWaits)
+    await listedWent(h)
+    expect(went(h)).toEqual(['claude-code', 'for Claude', 'and you too'])
+  })
+
+  it('also when that Stop was pressed elsewhere while the chat was read again', async () => {
+    let missed = false
+    const h = await openChat({
+      'thread.history': () =>
+        missed
+          ? { ...runningHistory(), running: false, events: [{ seq: 5, event: endedByStop }] }
+          : runningHistory(),
+    })
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    missed = true
+    h.transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait(4000)
+    expect(went(h)).toEqual([])
+    expect(h.of('chat.queue').at(-1)).toMatchObject({ held: true })
   })
 
   it('and goes after those on the server with its own Send now, turn or no turn', async () => {
