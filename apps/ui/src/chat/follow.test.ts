@@ -256,6 +256,45 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('stays let go after a small step up, however long ago it was', () => {
+    vi.useFakeTimers()
+    try {
+      const { box, inner, size } = scroller(1000, 500)
+      const follower = followEnd(box, inner)
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+      size.top -= 30
+      box.dispatchEvent(new Event('scroll'))
+      vi.advanceTimersByTime(1000)
+      for (let i = 0; i < 10; i++) frame()
+      expect(size.top).toBe(470)
+      size.tall += 60
+      layout()
+      for (let i = 0; i < 10; i++) frame()
+      expect(size.top).toBe(470)
+      follower.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('follows again when the column got shorter up to the reader who had scrolled up', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    size.top = 400
+    box.dispatchEvent(new Event('scroll'))
+    // A turn's work folds up: the browser puts the view at the new end, above where it was.
+    size.tall = 850
+    size.top = 350
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    size.tall += 60
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(410)
+    follower.stop()
+  })
+
   it('goes on following when a turn of the wheel upwards moved nothing', () => {
     vi.useFakeTimers()
     const { box, inner, size } = scroller(1000, 500)

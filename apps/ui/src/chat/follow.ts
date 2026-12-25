@@ -172,7 +172,8 @@ export function followEnd(
   }
   const letGo = () => {
     if (!stuck || box.scrollTop <= 0) return
-    seen = box.scrollTop
+    const from = box.scrollTop
+    seen = from
     away = true
     stuck = false
     sent = false
@@ -182,7 +183,7 @@ export function followEnd(
     clearTimeout(unmoved)
     // Nothing scrolled after all (the key was another's): it goes on following.
     unmoved = window.setTimeout(() => {
-      if (!away || box.scrollTop !== seen) return
+      if (!away || box.scrollTop !== from) return
       away = false
       stuck = true
       toEnd()
@@ -260,6 +261,15 @@ export function followEnd(
         settling = requestAnimationFrame(() => {
           settling = requestAnimationFrame(settle)
         })
+    }
+    // The column got shorter below a reader who had scrolled up a little (a turn's work folded
+    // up) and the browser put them at its end: there is no way further down from there, so it
+    // follows again.
+    if (away && bottom < was && bottom - box.scrollTop < 1) {
+      away = false
+      stuck = true
+      put = Math.round(box.scrollTop)
+      onFar?.(0)
     }
     if (stuck && put > end() + 0.5) {
       clamped = true
