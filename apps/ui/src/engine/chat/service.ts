@@ -2934,17 +2934,27 @@ export function createChatService(deps: {
     const entry = threadId ? projects.session(threadId) : undefined
     if (!threadId || !entry) return
     if (places.archived(entry.session) === archived) return
-    const turn = (shelving.get(threadId) ?? 0) + 1
-    shelving.set(threadId, turn)
-    // Shown at once; the server's own lifecycle takes its place when it answers.
-    projects.patch(threadId, {
-      lifecycle: archived
+    shelve(
+      threadId,
+      archived
         ? { state: 'settled', settledAt: Date.now(), reason: 'manual' }
         : { state: 'active', keepActive: false },
-    })
-    const asked: Promise<ResultOf<'thread.settle'>> = archived
-      ? request('thread.settle', { threadId })
-      : request('thread.unsettle', { threadId })
+      archived ? request('thread.settle', { threadId }) : request('thread.unsettle', { threadId }),
+      archived ? NOT_ARCHIVED : NOT_UNARCHIVED,
+    )
+  }
+
+  /** Shows a chat's new lifecycle at once; the server's own takes its place when it answers,
+      and one it refused goes back, saying `refused`. */
+  function shelve(
+    threadId: string,
+    lifecycle: ResultOf<'thread.settle'>['lifecycle'],
+    asked: Promise<ResultOf<'thread.settle'>>,
+    refused: string,
+  ) {
+    const turn = (shelving.get(threadId) ?? 0) + 1
+    shelving.set(threadId, turn)
+    projects.patch(threadId, { lifecycle })
     asked
       .then(({ lifecycle }) => {
         if (shelving.get(threadId) === turn) projects.patch(threadId, { lifecycle })
@@ -2952,7 +2962,7 @@ export function createChatService(deps: {
       .catch(() => {
         if (shelving.get(threadId) !== turn) return
         projects.unpatch(threadId, 'lifecycle')
-        emit({ type: 'engine.notice', text: archived ? NOT_ARCHIVED : NOT_UNARCHIVED })
+        emit({ type: 'engine.notice', text: refused })
         void projects.refresh()
       })
       .finally(() => {
