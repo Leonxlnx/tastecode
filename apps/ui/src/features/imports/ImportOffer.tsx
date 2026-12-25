@@ -13,7 +13,7 @@
  * Drawn as the agents card is drawn (AgentsCard.tsx: its fold, card, type and buttons).
  * Styles: desktop.css (`.yl-agents*`), styles/features/upgrade.css (`.yl-newlook__acts`).
  */
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { connected, useAgents } from '../../agents'
 import { useChats, useChatsKnown } from '../../chat/store'
 import { host } from '../../host'
@@ -63,9 +63,10 @@ export function ImportOffer() {
     keep(next)
     setDecided(next)
   }
+  const answered = useCallback(() => setDecided('done'), [])
   if (decided !== 'due' || kept() === 'done') return null
   if (onboard !== null && onboard !== 'done' && onboard !== 'skip') return null
-  return <Card onAnswer={() => setDecided('done')} />
+  return <Card onAnswer={answered} />
 }
 
 function Card({ onAnswer }: { onAnswer: () => void }) {
@@ -98,6 +99,15 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
     onAnswer()
     if (bring) askSettings('import')
   }
+
+  // Brought in from Settings without the card: answered all the same, or it would come back.
+  const job = imports.job
+  const brought = !!job?.workspace && job.state === 'finished' && !job.stopped
+  useEffect(() => {
+    if (!brought) return
+    keep('done')
+    onAnswer()
+  }, [brought, onAnswer])
 
   const projects = offer.folders.length
   const failed = imports.sources.filter((source) => source.state === 'failed')

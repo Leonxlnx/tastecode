@@ -227,6 +227,19 @@ describe('the first-start offer', () => {
     expect(localStorage.getItem(OFFER_KEY)).toBe('done')
   })
 
+  it('is answered once the workspace was brought in from Settings', async () => {
+    const job = { state: 'finished', done: 1, total: 1, workspace: 't3-code' }
+    fake.imports = { ...SCANNED, job: { ...job, stopped: true } }
+    await draw()
+    expect(open()).toBe(true)
+    act(() => root.unmount())
+    root = createRoot(el)
+    fake.imports = { ...SCANNED, job }
+    await draw()
+    expect(card()).toBeNull()
+    expect(localStorage.getItem(OFFER_KEY)).toBe('done')
+  })
+
   it('comes back after a restart until it is answered', async () => {
     await draw()
     act(() => root.unmount())
