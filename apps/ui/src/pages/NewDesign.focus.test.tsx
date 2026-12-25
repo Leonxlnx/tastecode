@@ -228,6 +228,15 @@ describe('a chat opened from the sidebar', () => {
 })
 
 describe('the Browser opened beside a chat', () => {
+  // happy-dom runs frames without a pause: sixty of them are over before anything is drawn.
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
+      setTimeout(() => run(performance.now()), 5),
+    )
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
   const openBrowser = () =>
     act(async () => {
       document.dispatchEvent(
