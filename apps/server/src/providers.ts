@@ -369,6 +369,26 @@ export function providerBinary(provider: ProviderStatus['id']): Promise<string |
   return cliProbe.binary(entry.command, { readsVersion: entry.readsVersion !== false })
 }
 
+/** The standalone worker lists direct CLIs on PATH. It never has to log in or
+ * start a provider to answer the first pairing request. */
+export async function headlessProviders() {
+  const found = await Promise.all(
+    PROBES.map(async (entry) => {
+      if (
+        !entry.command ||
+        !providerOffered(entry.id) ||
+        !entry.capabilities?.approvals ||
+        !(entry.source ?? DIRECT_SOURCE).direct
+      )
+        return []
+      return (await cliProbe.installed(entry.command).catch(() => false))
+        ? [{ id: entry.id, name: entry.displayName }]
+        : []
+    }),
+  )
+  return found.flat()
+}
+
 /** The sign-in check a provider's probe declares, or `unknown` when it has none. */
 export function installTimeAuth(provider: ProviderStatus['id']): Promise<ProviderStatus['auth']> {
   return PROBES.find((entry) => entry.id === provider)?.auth?.() ?? Promise.resolve('unknown')

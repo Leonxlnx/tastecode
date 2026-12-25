@@ -1,0 +1,279 @@
+/* ---------- Work between devices (features/fleet/FleetJobs.tsx) ----------
+   A run is one of the chat's step rows (.yl-tl__row, chat.css) with its buttons beside it; its
+   steps are the same rows under it, on its words' edge. A step that needs a yes or a no is the
+   chat's own ask. These rules only place them, in Settings, over a chat's box and in Waiting. */
+
+.f-fleet {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.f-fleet__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.f-fleet__head > .yl-tl__row {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.f-fleet__head > .yl-over__close {
+  margin-left: 0;
+}
+
+.f-fleet .yl-tl__icon[data-now] {
+  color: var(--nd-text);
+}
+
+.f-fleet .yl-tl__note[data-high] {
+  color: var(--yl-warn);
+}
+
+.f-fleet .yl-tl__time:empty {
+  display: none;
+}
+
+.f-fleet .yl-set__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.f-fleet__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0 8px 24px;
+}
+
+/* The one step of a run stands under the run's own words, with no row of its own. */
+.f-fleet__steps[data-only] {
+  padding-left: 0;
+}
+
+.f-fleet__steps[data-only] > .f-fleet__ask {
+  margin-left: 24px;
+}
+
+.f-fleet__more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 8px 10px 32px;
+}
+
+/* What a step was given and came back with: a name and its value on a line each. */
+.f-fleet__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.f-fleet__fact {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+  color: var(--nd-text);
+  font: 400 12.5px / 18px var(--font-ui);
+}
+
+.f-fleet__fact > dt {
+  color: var(--nd-text-3);
+}
+
+.f-fleet__fact > dd {
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.f-fleet :is(code, [data-mono]) {
+  font: 400 12px / 18px var(--font-mono);
+}
+
+.f-fleet__prompt {
+  max-height: 160px;
+  margin: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  white-space: pre-wrap;
+}
+
+.f-fleet__files {
+  max-height: 160px;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--nd-text-2);
+  font: 400 12px / 18px var(--font-mono);
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.f-fleet__fact > dd > span:has(+ .f-fleet__link) {
+  margin-right: 8px;
+}
+
+.f-fleet__link {
+  color: var(--nd-text-2);
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--yl-fg) / 32%);
+  text-underline-offset: 3px;
+}
+
+.f-fleet__link:hover {
+  text-decoration-color: currentColor;
+}
+
+.f-fleet__link:focus-visible {
+  border-radius: 4px;
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-fleet__out {
+  max-height: 240px;
+  margin: 0;
+  user-select: text;
+}
+
+.f-fleet__out:focus-visible,
+.f-fleet__diff:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.f-fleet__patch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.f-fleet__diff {
+  max-height: 300px;
+  margin: 0;
+  overflow: auto;
+}
+
+.f-fleet__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+}
+
+.f-fleet__acts > .f-fleet__quiet {
+  flex: 1 1 140px;
+}
+
+.f-fleet__steps > .f-fleet__acts {
+  padding: 4px 0 0 32px;
+}
+
+.f-fleet__quiet {
+  margin: 0;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
+.f-fleet__problem {
+  margin: 0;
+  color: var(--yl-warn-2);
+  font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.f-fleet__run > .f-fleet__problem {
+  padding: 0 8px 6px 32px;
+}
+
+/* ---------- A step that needs a yes or a no ---------- */
+.f-fleet__ask + .f-fleet__ask {
+  margin-top: 8px;
+}
+
+.f-fleet__asked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+}
+
+.f-fleet__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
+}
+
+.f-fleet__name > svg {
+  flex: none;
+}
+
+.f-fleet__means {
+  margin: 0;
+  color: var(--nd-text-2);
+  font: 400 13px / 19px var(--font-ui);
+  text-wrap: pretty;
+}
+
+/* ---------- Over a chat's box ----------
+   One line for each run while closed; opened, its steps scroll in their own room, and an ask
+   keeps its buttons in sight under what it says. */
+.f-fleet-chat > .f-fleet {
+  padding: 0 0 6px;
+}
+
+.f-fleet-chat .f-fleet__steps {
+  max-height: min(36vh, 300px);
+  padding-left: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.f-fleet-chat .f-fleet__steps[data-only] > .f-fleet__ask {
+  margin-left: 0;
+}
+
+.f-fleet-chat .f-fleet__asked {
+  max-height: min(20vh, 170px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* ---------- In Waiting: under the chats' rows, in their column ---------- */
+.f-fleet-waiting {
+  width: var(--yl-pr-col);
+  margin: 0 auto;
+  padding: 0 0 56px;
+}
+
+.yl-prs__rows:has(+ .f-fleet-waiting) {
+  padding-bottom: 8px;
+}
+
+@media (max-width: 560px) {
+  .f-fleet__fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .f-fleet__steps {
+    padding-left: 0;
+  }
+
+  .f-fleet__steps[data-only] > .f-fleet__ask {
+    margin-left: 0;
+  }
+}

@@ -540,6 +540,8 @@ export class PhoneAccess {
 
   #acceptsUpgrade(request: IncomingMessage, socket: Duplex): boolean {
     const refuse = (status: number) => {
+      // The upgraded socket no longer has the HTTP server's error listener.
+      socket.on('error', () => socket.destroy())
       socket.end(`HTTP/1.1 ${status} ${status === 429 ? 'Too Many Requests' : 'Forbidden'}\r\n\r\n`)
       return false
     }

@@ -1532,6 +1532,61 @@ calls its webhook. Only the app's own window changes one.
 _Rejected:_ workflows as code files (a language, a sandbox and an editor for what a list of prompts
 does). Letting an agent save a schedule by itself (it would outlive every permission its chat had).
 
+## Paired computers and workflows
+
+A desktop profile owns its workflows. Each step runs on this computer or on a paired host.
+Both sides record the attempt in `fleet.sqlite` beside the chat database. The sender records
+the input before dispatch. The host records the request ID before it runs a step. Reopening
+the sender looks up the same job. A host that restarts during a step records an unknown
+outcome and waits for a human to check it. A retry uses the original input.
+
+**Desktop hosting.** Only the desktop window with this launch's token can manage devices. Hosting is
+off by default. Choose a private network address under Settings → Devices and make a
+single-use invitation. It lasts ten minutes. Pairing grants access in one direction. The
+host grants each action separately for one peer and project. The transport uses the existing
+Noise IK implementation with a separate identity in the OS credential store, a distinct
+protocol identifier and its own listener. The peer can list shared actions, submit one,
+read results, stop its own jobs and fetch a patch. It cannot supply an executable or arguments.
+
+**Run trusted code only.** A check or agent can execute project code with the host user's
+permissions. A temporary Git copy protects the original checkout. It provides no OS sandbox.
+Use checks that can run in a fresh checkout. Dependencies and tools must already be available
+to the command or installed by it. Provider sign-in stays on the host. A chat's agent may
+propose a run. The user must approve it locally before edits or instructions go to a peer.
+
+**Inputs and results.** To send local edits, both hosts need the same Git commit. The user selects up to 500
+changed files. New files start unticked. Git reads the working files, including unstaged
+changes. The transfer limit is 7 MiB for the base64 patch. The receiver verifies the
+resulting tree and file list before execution. Each step gets its own copy of this same
+input. Later agents get short reports from earlier groups. Returned patches are relative to
+the common commit, include the selected edits and require manual review. Syntax never
+applies them automatically. The local ledger retains recent jobs, input and patches on
+disk. Check the commit and selected files again from the chat when the source changes.
+
+**Workflows.** Create one in Devices or save a successful chat run. Up to 12 steps can run
+in sequence or in groups. Each host executes two at a time. An approval holds its group.
+A failed group stops later groups. Daily runs use the controller's local clock while the
+app is open. Daily and webhook runs require a clean checkout. Enable a webhook in the
+workflow row and copy the private address once. A local program sends a POST with a unique
+plain-text event ID of up to 256 characters. The ID identifies a delivery only. The receiver
+deduplicates accepted runs, rejects browser origins and stores only a digest of the secret.
+Saving edits disables that address. The port belongs to the running server and can change.
+
+**Standalone host.** The [headless CLI](./headless-host.md) runs its own worker, independent
+of Electron and the desktop profile. It requires `--allow-control` on each start. A paired
+desktop can register and remove its own programs and agents against the projects chosen on
+the host. Only this mode accepts remote setup. A direct run first resolves the host's HEAD
+and tree identity, then uses the normal durable dispatch and isolated checkout. No clone is
+required on the desktop. Each profile holds one device key in a private file. The CLI serves
+authenticated local management on an ephemeral loopback port and rejects browser origins.
+It exposes no general desktop control socket.
+
+**Background desktop helper.** After pairing and allowing a trusted action to start unattended,
+close Syntax on the worker. From the repository run `pnpm harness devices host --accept-work`
+with the same data folder. The worker serves incoming jobs until Ctrl+C. It leaves local
+schedules and the phone listener off. Steps that require approval before dispatch need
+the desktop. The computer must remain awake.
+
 ## Layout
 
 ```
@@ -1634,5 +1689,6 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |
 | 2026-12-23 | Gave the agent's Browser tab a place beside the user's, and had main tell the window what a Browser page was refused, downloaded or would lose.                                                                                                                                                           |
 | 2026-12-24 | Finished sub-agents start their chat again, can have a checkout of their own, take follow-ups, wait for room instead of a limit and go on after a restart; schedules got steps, webhooks and agent tools; work no longer moves between accounts by itself.                                                |
+| 2026-12-24 | Added paired computers, host-approved checks and agent workflows with a durable record of each run.                                                                                                                                                                                                       |
 | 2026-12-25 | The installed app starts its server from a few bundled files beside the compiled ones instead of more than 300 modules (`apps/desktop/scripts/build-server.js`): half the processor time until it listens. `pnpm dev` runs the compiled files.                                                            |
 | 2026-12-25 | A chat whose agent works in a tab out of sight keeps what it drew (`chat/heldChat.ts`), and the engine tells text of a chat nothing shows once a second: a tenth of the main thread's time for three such chats.                                                                                          |

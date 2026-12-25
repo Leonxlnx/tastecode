@@ -50,6 +50,9 @@ import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-us
 import { AgentToolError } from './agent-tools-mcp.js'
 import { AppAskRefusedError } from './app-asks.js'
 import { handleScheduleHook } from './schedule-hooks.js'
+import { FleetTools } from './fleet-tools.js'
+import { FleetService } from './fleet.js'
+import { executeDeviceRecipe } from './device-execute.js'
 import { ScheduleTools } from './schedule-tools.js'
 import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
@@ -272,6 +275,8 @@ export function startServer(
      * environment by the entry point: only its own window is admitted.
      */
     instanceToken?: string | undefined
+    fleetWindowToken?: string | undefined
+    deviceWorker?: boolean
     rendererOrigin?: string
     /** Resolved by the entry point, which also removes it from the environment. */
     feedback?: FeedbackConfig
@@ -313,6 +318,8 @@ export function startServer(
   }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
+  const deviceWindow =
+    ownWindow ?? (options.fleetWindowToken ? instanceProtocol(options.fleetWindowToken) : undefined)
   const toDesktop = options.toDesktop
   const computerIndicator = toDesktop ? new DesktopIndicator(toDesktop) : undefined
   const desktopTerminals = toDesktop ? new DesktopTerminals(toDesktop) : undefined
@@ -334,10 +341,10 @@ export function startServer(
     wss = new WebSocketServer({
       noServer: true,
       // Another window's handshake still completes, so it hears why it is closed.
-      ...(ownWindow
+      ...(deviceWindow
         ? {
             handleProtocols: (offered: Set<string>) =>
-              offered.has(ownWindow) ? ownWindow : (offered.values().next().value ?? false),
+              offered.has(deviceWindow) ? deviceWindow : (offered.values().next().value ?? false),
           }
         : {}),
     })
@@ -386,7 +393,15 @@ export function startServer(
   /** Set once the schedules are read; until then no address starts one. */
   let callScheduleHook: ScheduleBook['webhook'] = () => 'unknown'
   handleHttpRequest = async (req, res) => {
-    if (await handleScheduleHook(req, res, (...call) => callScheduleHook(...call))) return
+    if (
+      await handleScheduleHook(req, res, (id, secret, body) => {
+        if (options.deviceWorker) return 'unknown'
+        if (!id.startsWith('fleet-')) return callScheduleHook(id, secret, body)
+        if (req.socket.remoteAddress !== '127.0.0.1') return 'refused'
+        return fleet?.webhook(id.slice(6), secret, body) ?? 'unknown'
+      })
+    )
+      return
     if (await simulatorMcp.handleHttp(req, res)) return
     if (await simulatorProxy.handleHttp(req, res)) return
     res.writeHead(404, { 'content-type': 'text/plain' }).end('Not Found')
@@ -498,6 +513,11 @@ export function startServer(
   let notifyLifecycleScheduleChanged: (hint?: LifecycleScheduleHint) => void = () => {}
   // Both belong to the schedules, which are read further down.
   let noteScheduledTurn: (threadId: string, event: DomainEvent) => void = () => {}
+  let fleetTools: FleetTools | undefined
+  const readyFleetTools = () => {
+    if (!fleetTools) throw new AgentToolError('Devices are not ready yet.')
+    return fleetTools
+  }
   let scheduleTools: () => ScheduleTools = () => {
     throw new AgentToolError('Schedules are not ready yet. Try again shortly.')
   }
@@ -581,8 +601,18 @@ export function startServer(
       change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
       themes: createThemeTools(themes, appCommands),
     },
+    ...(deviceWindow && !options.deviceWorker
+      ? {
+          fleetTools: {
+            offered: (caller) => fleetTools?.offered(caller) ?? false,
+            list: (caller) => readyFleetTools().list(caller),
+            run: (caller, args) => readyFleetTools().run(caller, args),
+            runs: (caller, args) => readyFleetTools().runs(caller, args),
+          },
+        }
+      : {}),
     // Without the app's own window nobody could allow what an agent asks for here.
-    ...(ownWindow
+    ...(ownWindow && !options.deviceWorker
       ? {
           scheduleTools: {
             list: (caller) => scheduleTools().list(caller),
@@ -1185,8 +1215,10 @@ export function startServer(
     failed: (name, error) => console.error(`[server] ${name} failed: ${messageOf(error)}`),
     guard,
   })
-  startWork.add('starting schedules', () => schedules.start())
-  startWork.add('going on with sub-agents', () => orchestrator.continueSubagents())
+  if (!options.deviceWorker) {
+    startWork.add('starting schedules', () => schedules.start())
+    startWork.add('going on with sub-agents', () => orchestrator.continueSubagents())
+  }
   startWork.add('looking for agents', async () => (await providerService()).prewarmProviders())
   // A previous run killed mid-session leaves git believing in checkouts that
   // are gone. Clearing that up at startup means the next session on that path
@@ -1228,7 +1260,7 @@ export function startServer(
   let backgroundTimer: ReturnType<typeof setTimeout> | undefined
   wss.once('listening', () => {
     if (backgroundStarted || historyClosing || projectsSentAt !== undefined) return
-    const wait = ownWindow ? WINDOW_WAIT_MS : BACKGROUND_WORK_DELAY_MS
+    const wait = ownWindow && !options.deviceWorker ? WINDOW_WAIT_MS : BACKGROUND_WORK_DELAY_MS
     backgroundTimer = setTimeout(startBackgroundWork, wait)
     backgroundTimer.unref()
   })
@@ -1456,8 +1488,79 @@ export function startServer(
   }
   // One identity per data folder: a second profile pairs its own phones.
   const phoneKeyCredential = `phone-link.server-key.${createHash('sha256').update(databasePath).digest('hex').slice(0, 12)}`
+  const fleetKey =
+    'paired-devices.' + createHash('sha256').update(databasePath).digest('hex').slice(0, 20)
+  const fleet = deviceWindow
+    ? FleetService.open({
+        workerOnly: !!options.deviceWorker,
+        controlPort: boundPort,
+        file:
+          databasePath === ':memory:'
+            ? databasePath
+            : path.join(path.dirname(databasePath), 'fleet.sqlite'),
+        projects: () => [
+          ...store.projects(),
+          ...store.worktrees().map((tree) => ({ path: tree.path, name: tree.branch })),
+        ],
+        keys: {
+          get() {
+            try {
+              return readCredential(fleetKey)
+            } catch {
+              return undefined
+            }
+          },
+          set(value) {
+            writeCredential(fleetKey, value)
+          },
+        },
+        changed: () => push.broadcast('fleet.changed', {}),
+        execute: async (job) => {
+          if (job.recipe.kind === 'agent') announceListChange()
+          try {
+            return await executeDeviceRecipe({
+              ...job,
+              store,
+              orchestrator,
+              unattended: !!options.deviceWorker,
+            })
+          } finally {
+            if (job.recipe.kind === 'agent') announceListChange()
+          }
+        },
+      })
+    : undefined
+  let devicesReady = Promise.resolve(false)
+  if (fleet) {
+    fleetTools = new FleetTools({
+      fleet,
+      chat: (threadId) => {
+        const thread = store.thread(threadId)
+        if (!thread || thread.closedAt !== undefined) return undefined
+        return {
+          projectPath: thread.projectPath,
+          root: !thread.ephemeral && thread.ownerThreadId === undefined,
+          isolated: thread.worktreePath !== undefined,
+          planning: orchestrator.isPlanning(threadId),
+        }
+      },
+      sameProject: (a, b) => resolveWorkspacePath(a) === resolveWorkspacePath(b),
+    })
+    devicesReady = new Promise<boolean>((resolve) => {
+      wss.once('listening', () => {
+        fleet.start().then(
+          () => resolve(fleet.listening),
+          () => {
+            console.warn('[devices] Could not restore paired devices.')
+            resolve(false)
+          },
+        )
+      })
+      wss.once('error', () => resolve(false))
+    })
+  }
   const phoneAccess = new PhoneAccess({
-    available: phoneAccessAvailable(process.env),
+    available: !options.deviceWorker && phoneAccessAvailable(process.env),
     store,
     keys: {
       read: () => {
@@ -1601,6 +1704,13 @@ export function startServer(
     // client's call hangs until the socket closes.
     if (!isMethodName(method)) {
       respondError(socket, id, ErrorCode.BAD_REQUEST, `unknown method: ${method}`)
+      return
+    }
+    if (
+      method.startsWith('fleet.') &&
+      (!deviceWindow || !('protocol' in socket) || socket.protocol !== deviceWindow)
+    ) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, 'Manage devices from the Syntax desktop app.')
       return
     }
     if (phoneLinks.has(socket) && !PHONE_METHODS.has(method)) {
@@ -2360,6 +2470,15 @@ export function startServer(
           projects: new Set(store.projects().map((project) => project.path)),
         })
       }
+
+      case 'fleet.status':
+        parseParams(method, params)
+        if (!fleet) throw new Error('Unable to open fleet.sqlite. Check the app data folder.')
+        return fleet.status()
+
+      case 'fleet.act':
+        if (!fleet) throw new Error('Unable to open fleet.sqlite. Check the app data folder.')
+        return fleet.act(parseParams(method, params))
 
       case 'chatImport.scan':
         parseParams(method, params)
@@ -3329,6 +3448,7 @@ export function startServer(
 
   return {
     port,
+    devicesReady,
     /**
      * The desktop's stop key, or its main window closing: every chat's computer use stops.
      * The desktop process asks for it directly, so it works when the window's page does not.
@@ -3360,6 +3480,7 @@ export function startServer(
       // first would spend it. disposeAll below waits for the same close.
       void orchestrator.closeAllTerminals().catch(() => undefined)
       chatImport.close()
+      await fleet?.close()
       await providerHistory?.then((history) => history.close()).catch(() => undefined)
       lifecycleScheduler.dispose()
       projectFolders.stop()
