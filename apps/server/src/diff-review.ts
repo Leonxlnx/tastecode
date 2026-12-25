@@ -1445,10 +1445,12 @@ export async function restoreReversedFiles(
   }
   const paths = [...original.keys()]
   const deleting = new Set(paths.filter((rel) => final.get(rel) === null && original.get(rel)))
+  const begun = new Set<string>()
   try {
-    await writeReversed(root, paths, deleting, { original, final })
+    await writeReversed(root, paths, deleting, { original, final }, begun)
   } catch (error) {
-    throw new UndoStoppedError(await putBackOriginals(root, paths, original), error)
+    const left = await putBackOriginals(root, paths, { original, final }, begun)
+    throw new UndoStoppedError(left, error)
   }
 }
 
