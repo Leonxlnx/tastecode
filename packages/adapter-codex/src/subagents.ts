@@ -177,8 +177,10 @@ export class CodexSubagents {
       }
       case 'thread/tokenUsage/updated': {
         const parsed = ChildUsageSchema.safeParse(params)
-        if (!parsed.success) return
-        const run = this.#run(threadId)
+        // A count alone starts no agent: Codex also sends one for the chat's own thread, and for
+        // those it copied, right behind the answer to a resume or a fork.
+        const run = this.#runs.get(threadId)
+        if (!parsed.success || !run) return
         run.subagent = { ...run.subagent, tokens: parsed.data.tokenUsage.total.totalTokens }
         this.#schedule(run)
         return
