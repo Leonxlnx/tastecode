@@ -5,8 +5,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
@@ -668,13 +668,18 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     writeFileSync(file, lines('top', 'mine'))
 
     await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(/could not be put back/)
+    // The second one puts that back and then breaks in the same way itself.
+    rmSync(path.join(repo, 'sub'))
+    await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(
+      /could not be applied.*could not be put back/,
+    )
     breaks = false
     // Still in the way: refused, and the copy stays.
     await expect(groups.keep(group.id, chosen.threadId!)).rejects.toThrow(/could not be put back/)
     rmSync(path.join(repo, 'sub'))
     await groups.keep(group.id, chosen.threadId!)
     expect(readFileSync(file, 'utf8')).toBe(lines('run', 'mine'))
-    expect(existsSync(path.join(backups, group.id))).toBe(false)
+    expect(readdirSync(backups)).toEqual([])
   })
 
   it('never overwrites an edit saved while the apply ran', async () => {
@@ -701,6 +706,12 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     )
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('saved by my editor meanwhile\n')
     expect(existsSync(path.join(repo, 'new.txt'))).toBe(false)
+
+    // The other files were put back, so the next Keep leaves what the person did with them.
+    writeFileSync(path.join(repo, 'new.txt'), 'new\n')
+    await expect(groups.keep(group.id, group.runs[0]!.threadId!)).rejects.toThrow(/do not fit/)
+    expect(readFileSync(path.join(repo, 'new.txt'), 'utf8')).toBe('new\n')
+    expect(existsSync(path.join(backups, group.id))).toBe(true)
   })
 
   it('leaves the copies of a Keep that could not put a file back when Keep is pressed again', async () => {

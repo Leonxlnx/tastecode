@@ -56,7 +56,7 @@ import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
 import {
   checkoutFiles,
-  commandWrittenPaths,
+  ChatShell,
   RECOVERY_CHECKPOINT_LABEL,
   writtenPaths,
 } from './restore-scope.js'
@@ -69,7 +69,11 @@ import {
   type ProviderControlsOptions,
 } from './provider-controls.js'
 import { ModelListCache } from './model-list-cache.js'
-import { PROVIDER_CAPABILITIES, PROVIDER_NAMES } from './provider-capabilities.js'
+import {
+  PROVIDER_CAPABILITIES,
+  PROVIDER_NAMES,
+  type ProviderControlCapabilities,
+} from './provider-capabilities.js'
 import { assertProviderOffered } from './provider-edition.js'
 import {
   contextForLaunch,
@@ -832,6 +836,8 @@ export class Orchestrator {
    * that reported each: an edit that then failed or was refused leaves the list again.
    */
   #turnWrittenPaths = new Map<string, Map<string, string>>()
+  /** Where each chat's shell stands, for the relative names its commands write. */
+  #chatShells = new Map<string, ChatShell>()
   /** The files each chat's last finished turn reported changing. */
   #lastTurnWrittenPaths = new Map<string, ReadonlyMap<string, string>>()
   /** The chats whose running turn has changed a file in the checkout it works in. */
@@ -1230,14 +1236,9 @@ export class Orchestrator {
         recordOnParent: (parentThreadId, event) => {
           if (!this.#store.thread(parentThreadId)) return
           this.#record(parentThreadId, event)
-          this.#background.set(
-            parentThreadId,
-            'subagents',
-            this.#subagents
-              .working(parentThreadId)
-              .map((one) => ({ ...one, kind: 'agent' as const })),
-          )
+          this.#noteWorkingSubagents(parentThreadId)
         },
+        showsItem: (threadId, itemId) => this.#store.hasItem(threadId, itemId),
         interruptParent: (parentThreadId) =>
           this.interrupt(parentThreadId, 'a sub-agent (its parent chat)'),
       },
@@ -4440,6 +4441,8 @@ export class Orchestrator {
       this.#changingProvider.has(threadId) ||
       this.#restoringThreads.has(threadId) ||
       this.#reviewingDiffs.has(threadId) ||
+      // A turn nobody asked for would end the Undo, and with it the messages taken back.
+      this.#store.hasRestoreUndo(threadId) ||
       // The next of them takes the results along, or waits for the user after a Stop.
       this.#hasQueuedTurns(threadId) ||
       this.#accountFull(stored.provider, stored.accountId ?? DEFAULT_ACCOUNT_ID)
@@ -4540,7 +4543,7 @@ export class Orchestrator {
           : undefined
       const commits = counted?.code === 0 ? Number(counted.stdout.trim()) : undefined
       const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
-        writtenPaths(this.#store.writesAfter(id, 0)),
+        this.#writtenAfter(id, 0).filter((file) => !file.endsWith('/')),
       )
       // The project's own local files are no work of the sub-agent's.
       const local = { ...worktree, repoPath: ownerFolder }
@@ -4928,10 +4931,25 @@ export class Orchestrator {
       if (this.#threads.get(threadId) !== entry) {
         throw new Error('turn cancelled because the provider session changed')
       }
+      const assertNoOtherTurn = () => {
+        if (this.#activeTurnIds.has(threadId) && this.#activeTurnIds.get(threadId) !== turnBefore)
+          throw new BackgroundTurnStarted(
+            'The agent started another turn while preparing the prompt.',
+          )
+      }
+      assertNoOtherTurn()
       // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
-      const preparation = entry.session.prepareTurn?.(threadId, options)
-      if (preparation) {
-        await answered(preparation)
+      const prepare = async () => {
+        const preparation = entry.session.prepareTurn?.(threadId, options)
+        if (preparation) await answered(preparation)
+        return preparation !== undefined
+      }
+      // An agent refuses it while a turn runs. One of its own is waited for, as further down.
+      const prepared = await prepare().catch((error: unknown) => {
+        assertNoOtherTurn()
+        throw error
+      })
+      if (prepared) {
         if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
           throw new Error('turn cancelled during provider configuration')
         }
@@ -4983,10 +5001,7 @@ export class Orchestrator {
       this.#refuseTakenBack(submissionId)
       if (this.#staleSignIns.has(entry.session))
         throw new Error('The account changed while the message was starting. Send it again.')
-      if (this.#activeTurnIds.has(threadId) && this.#activeTurnIds.get(threadId) !== turnBefore)
-        throw new BackgroundTurnStarted(
-          'The agent started another turn while preparing the prompt.',
-        )
+      assertNoOtherTurn()
       this.#notePromptWrapping(threadId, sent !== text)
       pendingStart.dispatched = true
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
@@ -5926,12 +5941,22 @@ export class Orchestrator {
     if (
       event.type === 'item.completed' &&
       event.item.type === 'command' &&
-      event.item.status === 'completed' &&
-      (event.item.exitCode === undefined || event.item.exitCode === 0) &&
-      event.item.command
+      event.item.command &&
+      this.#store.thread(threadId)
     ) {
-      const targets = commandWrittenPaths(event.item.command)
-      if (targets.length > 0) {
+      let shell = this.#chatShells.get(threadId)
+      if (!shell) {
+        shell = this.#shellOf(threadId)
+        this.#chatShells.set(threadId, shell)
+      }
+      const succeeded =
+        event.item.status === 'completed' &&
+        (event.item.exitCode === undefined || event.item.exitCode === 0)
+      // A removed folder names no file; only a restore looks up what was in it.
+      const targets = shell
+        .ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
+        .filter((target) => !target.endsWith('/'))
+      if (targets.length > 0 && succeeded) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
         const prefix = `${event.item.id}:`
         for (const key of [...paths.keys()]) {
@@ -6433,6 +6458,15 @@ export class Orchestrator {
     return this.#writingBeside.get(threadId)
   }
 
+  /** The sub-agents that work for a chat, for its row in the list. */
+  #noteWorkingSubagents(threadId: string): void {
+    this.#background.set(
+      threadId,
+      'subagents',
+      this.#subagents.working(threadId).map((one) => ({ ...one, kind: 'agent' as const })),
+    )
+  }
+
   /** What a chat's agent goes on with as it now reports it; nothing without a session. */
   #noteBackground(threadId: string, session?: AgentSession): void {
     const agents = session?.backgroundAgents?.() ?? []
@@ -6610,7 +6644,30 @@ export class Orchestrator {
     this.#turnStartSnapshots.delete(threadId)
     this.#turnWrittenPaths.delete(threadId)
     this.#lastTurnWrittenPaths.delete(threadId)
+    this.#chatShells.delete(threadId)
     this.#endWritingBeside(threadId)
+  }
+
+  /** The files a chat's agent said it wrote after `seq`, as it named them. */
+  #writtenAfter(threadId: string, seq: number): string[] {
+    const shell = this.#shellOf(threadId)
+    for (const { id, command, cwd, status, exitCode } of this.#store.commandsUpTo(threadId, seq)) {
+      shell.ran(
+        id,
+        command,
+        cwd ?? undefined,
+        status !== 'completed' || Number(exitCode ?? 0) !== 0,
+      )
+    }
+    return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
+  }
+
+  /** The shell of a chat that has run no command yet. */
+  #shellOf(threadId: string): ChatShell {
+    const provider = this.#store.thread(threadId)?.provider
+    const capabilities: ProviderControlCapabilities | undefined =
+      provider && PROVIDER_CAPABILITIES[provider]
+    return new ChatShell(this.#repoPath(threadId), capabilities?.keepsShellFolder)
   }
 
   #addSidebarStatus(set: Set<string>, threadId: string): void {
@@ -7455,6 +7512,12 @@ export class Orchestrator {
         removedSubagents.itemIds,
         removedSubagents.turnIds,
       )
+      // They end without a word in the chat, and nothing else says that they no longer work.
+      this.#noteWorkingSubagents(threadId)
+      const keepSubagents = () => {
+        this.#store.subagents.restoreDelivered(dismissedSubagents)
+        this.#subagents.showDismissed(dismissedSubagents.map(({ itemId }) => itemId))
+      }
       const repoPath = this.#repoPath(threadId)
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,
@@ -7463,7 +7526,7 @@ export class Orchestrator {
         this.#restoredFiles(threadId, checkpoint),
         { guardUnpairedMoves: true },
       ).catch((error: unknown) => {
-        this.#store.subagents.restoreDelivered(dismissedSubagents)
+        keepSubagents()
         throw error
       })
 
@@ -7486,7 +7549,7 @@ export class Orchestrator {
         this.#releaseLater(release)
         return { undo }
       } catch (error) {
-        this.#store.subagents.restoreDelivered(dismissedSubagents)
+        keepSubagents()
         const files =
           replaced.files ?? (await filesRestored(repoPath, checkpoint.commit, replaced.commit))
         await restoreSnapshot(repoPath, replaced.commit, undefined, files)
@@ -7507,10 +7570,16 @@ export class Orchestrator {
    */
   #restoredFiles(threadId: string, checkpoint: StoredCheckpoint): string[] | undefined {
     if (checkpoint.label === RECOVERY_CHECKPOINT_LABEL) return undefined
-    const written = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
-      writtenPaths(this.#store.writesAfter(id, checkpoint.seq)),
-    )
-    return checkoutFiles(this.#repoPath(threadId), written)
+    const folder = this.#repoPath(threadId)
+    const root = canonicalCheckoutRoot(folder)
+    // A sub-agent with a checkout of its own changed the files there. The same names in this
+    // checkout are the user's.
+    const beside = this.#store.ownedThreadIds(threadId).filter((id) => {
+      const own = this.#repoPath(id)
+      return existsSync(own) && canonicalCheckoutRoot(own) === root
+    })
+    const written = [threadId, ...beside].flatMap((id) => this.#writtenAfter(id, checkpoint.seq))
+    return checkoutFiles(folder, written)
   }
 
   /**
@@ -7519,7 +7588,7 @@ export class Orchestrator {
    * ends the Undo, and the edit has no other copy.
    */
   async undoRestore(threadId: string, token: string): Promise<void> {
-    return this.#withRestoreLock(threadId, async () => {
+    await this.#withRestoreLock(threadId, async () => {
       const stored = this.#store.thread(threadId)
       const undo = this.#store.restoreUndo(threadId, token)
       if (!stored || !undo) throw new Error('restore can no longer be undone')
@@ -7557,7 +7626,11 @@ export class Orchestrator {
         await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
         throw error
       }
+      // Their rows are back as they were before the restore stopped them.
+      this.#subagents.showDismissed(undo.dismissedSubagents)
     })
+    // A result that came meanwhile started no turn, for that would have ended the Undo.
+    if (!this.#store.hasRestoreUndo(threadId)) this.#subagents.resultsReady(threadId)
   }
 
   /**
@@ -8465,8 +8538,12 @@ export class Orchestrator {
     this.#appAsks.withdrawAll(threadId)
     const owned = this.#store.ownedThreadIds(threadId)
     for (const id of [threadId, ...owned]) this.#subagents.release(id)
-    return owned.map(async (childId) => {
-      await this.#disposeThreadRuntime(childId)
+    const ended = owned.map((childId) => this.#disposeThreadRuntime(childId))
+    // One can work in the checkout of another, which is saved only once nobody writes there.
+    const allEnded = Promise.allSettled(ended)
+    return owned.map(async (childId, index) => {
+      await allEnded
+      await ended[index]
       const folder = this.#subagentCheckout(childId)?.path
       if (folder === undefined || !existsSync(folder)) return
       // A checkout that cannot be saved stays, with the work in it.

@@ -213,8 +213,12 @@ const TaskOutputSchema = z.object({
   Result: z.union([TaskResultSchema, z.array(TaskResultSchema)]),
 })
 
+/** The turn that started a sub-agent; `plan`: that turn was only to plan. */
+export type SpawningTurn = { turnId: string; plan: boolean }
+
 type SubagentRun = {
   toolCallId: string
+  spawnedIn: SpawningTurn
   childSessionId: string | undefined
   subagent: Subagent
   item: Item | undefined
@@ -258,17 +262,22 @@ function textFromContent(content: SessionUpdate['content']): string | undefined 
  */
 export class AcpSubagentTracker {
   readonly #emit: (event: DomainEvent) => void
+  readonly #ended: (childSessionId: string) => void
   readonly #byToolCallId = new Map<string, SubagentRun>()
   readonly #byChildSession = new Map<string, SubagentRun>()
   /** Child session ids observed before a parent spawn call matched them. */
   readonly #orphanChildProgress = new Map<string, { toolUses: number; lastTool?: string }>()
 
-  constructor(emit: (event: DomainEvent) => void) {
+  constructor(
+    emit: (event: DomainEvent) => void,
+    ended: (childSessionId: string) => void = () => {},
+  ) {
     this.#emit = emit
+    this.#ended = ended
   }
 
   /** Notes a parent `tool_call` / `tool_call_update` before or alongside emitting its item. */
-  noteParentUpdate(update: SessionUpdate): void {
+  noteParentUpdate(update: SessionUpdate, turn: SpawningTurn): void {
     const toolCallId = update.toolCallId
     if (!toolCallId) return
 
@@ -284,6 +293,7 @@ export class AcpSubagentTracker {
         (input?.['background'] === undefined && input?.['run_in_background'] === undefined)
       run = {
         toolCallId,
+        spawnedIn: turn,
         childSessionId: undefined,
         subagent: { id: toolCallId, state: 'running', ...(bg ? { background: true } : {}) },
         item: undefined,
@@ -434,6 +444,19 @@ export class AcpSubagentTracker {
     return sessionId !== undefined && this.#byChildSession.has(sessionId)
   }
 
+  /** The turn that started a sub-agent still running in the background. */
+  runningChild(sessionId: string | undefined): SpawningTurn | undefined {
+    const run = sessionId === undefined ? undefined : this.#byChildSession.get(sessionId)
+    return run?.subagent.state === 'running' && run.subagent.background ? run.spawnedIn : undefined
+  }
+
+  /** The turns whose sub-agents still run. */
+  turnsWithRunningChildren(): string[] {
+    return [...this.#byToolCallId.values()].flatMap((run) =>
+      run.subagent.state === 'running' ? [run.spawnedIn.turnId] : [],
+    )
+  }
+
   /** Returns currently running background subagent rows. */
   runningBackgroundAgents(): Array<{ id: string; description: string }> {
     return [...this.#byToolCallId.values()].flatMap((run) =>
@@ -446,6 +469,12 @@ export class AcpSubagentTracker {
           ]
         : [],
     )
+  }
+
+  /** The process they work in goes while the chat goes on: each row says that it ended. */
+  endAll(): void {
+    for (const run of this.#byToolCallId.values())
+      if (run.subagent.state === 'running') this.#finishRun(run, { state: 'interrupted' }, true)
   }
 
   /** Cancels pending progress timers and clears state when the session ends or is disposed. */
@@ -498,6 +527,7 @@ export class AcpSubagentTracker {
     }
     this.#cancelTimer(run)
     if (emitNow && run.item) this.#emitRun(run)
+    if (run.childSessionId) this.#ended(run.childSessionId)
   }
 
   #bindChild(run: SubagentRun, childSessionId: string): void {

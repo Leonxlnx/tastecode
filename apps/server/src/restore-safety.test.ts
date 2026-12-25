@@ -23,6 +23,7 @@ import {
 } from './checkpoint.js'
 import { reverseUnifiedDiff } from './diff-review.js'
 import {
+  ChatShell,
   checkoutFiles,
   commandWrittenPaths,
   ownOnly,
@@ -140,7 +141,7 @@ describe('Finding 1: no directory guessing or recursive prefix deletion', () => 
     expect(commandWrittenPaths('ln -s target src/')).toEqual(['src/target'])
     expect(commandWrittenPaths('chmod 755 src')).toEqual([])
     expect(commandWrittenPaths('touch src')).toEqual([])
-    expect(commandWrittenPaths('rm -rf src')).toEqual([])
+    expect(commandWrittenPaths('rm -ri src')).toEqual([])
 
     const own = ownedBy(repo, 'cp tmp.txt src/')
     expect(own).toEqual(['src/tmp.txt'])
@@ -204,7 +205,7 @@ describe('Finding 2: conditional, dry-run, no-clobber, and failed commands never
     expect(commandWrittenPaths('git rm -n user.ts')).toEqual([])
     expect(commandWrittenPaths('git rm --dry-run user.ts')).toEqual([])
     expect(commandWrittenPaths('git rm --cached user.ts')).toEqual([])
-    expect(commandWrittenPaths('git rm -r src')).toEqual([])
+    expect(commandWrittenPaths('git rm -r --cached src')).toEqual([])
     expect(commandWrittenPaths('git mv -n user.ts other.ts')).toEqual([])
     expect(commandWrittenPaths('cp -n template.ts user.ts')).toEqual([])
     expect(commandWrittenPaths('cp -r a b')).toEqual([])
@@ -260,6 +261,83 @@ describe('Finding 3: heredocs, unresolved cd/pushd/git -C, and bash [[ ... ]]', 
     await restoreSnapshot(repo, c0.commit, undefined, own)
     expect(readFileSync(path.join(repo, 'src/real.ts'), 'utf8')).toBe('USER REAL WORK\n')
     expect(readFileSync(path.join(repo, 'src/new.ts'), 'utf8')).toBe('USER NEW WORK\n')
+  })
+})
+
+describe('a command that ran in a subfolder', () => {
+  const inFolder = (event: WriteEvent, cwd: string): WriteEvent =>
+    event.type === 'diff.updated' ? event : { ...event, item: { ...event.item, cwd } }
+
+  it('names the file there, never the one of the same name in the project folder', () => {
+    const repo = makeRepo({ 'package.json': '{}\n', 'packages/web/package.json': '{}\n' })
+    const own = (...events: WriteEvent[]) =>
+      checkoutFiles(repo, writtenPaths(events, new ChatShell(repo, true)))
+    const edit = cmdEvent('c2', "sed -i 's/a/b/' package.json")
+
+    expect(own(edit)).toEqual(['package.json'])
+    // The engine says where it ran.
+    expect(own(inFolder(edit, path.join(repo, 'packages', 'web')))).toEqual([
+      'packages/web/package.json',
+    ])
+    expect(own(inFolder(edit, repo))).toEqual(['package.json'])
+    // It does not, and an earlier command went there, also one with a branch.
+    const there = ['packages/web/package.json']
+    expect(own(cmdEvent('c1', 'cd packages/web && npm test'), edit)).toEqual(there)
+    expect(own(cmdEvent('c1', 'cd "packages/web" && npm test || true'), edit)).toEqual(there)
+    expect(own(cmdEvent('c1', 'cd packages'), cmdEvent('c3', 'cd ./web'), edit)).toEqual(there)
+    expect(own(cmdEvent('c1', 'Set-Location packages/web; rm package.json'))).toEqual(there)
+    expect(own(cmdEvent('c1', 'Set-Location packages/web'), edit)).toEqual(there)
+    // Nobody can say where this one went.
+    expect(own(cmdEvent('c1', 'cd "$(mktemp -d)" && ls'), edit)).toEqual([])
+    expect(own(cmdEvent('c1', 'cd packages/gone && ls'), edit)).toEqual([])
+    // Where a command names the whole path, or goes back, it is certain again.
+    expect(
+      own(
+        cmdEvent('c1', 'cd packages/web'),
+        cmdEvent('c3', `rm '${path.join(repo, 'packages', 'web', 'package.json')}'`),
+      ),
+    ).toEqual(['packages/web/package.json'])
+    expect(
+      own(cmdEvent('c1', 'cd packages/web'), cmdEvent('c3', `cd '${repo}' && ls`), edit),
+    ).toEqual(['package.json'])
+    const home = ['package.json']
+    expect(own(cmdEvent('c1', 'cd packages/web && ls && cd ../..'), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd packages/web'), cmdEvent('c3', 'cd ../..'), edit)).toEqual(home)
+    // The engine started again, and says so or the next command does.
+    const web = cmdEvent('c1', 'cd packages/web')
+    expect(own(web, inFolder(cmdEvent('c3', 'ls'), repo), edit)).toEqual(home)
+    expect(own(web, cmdEvent('c3', 'cd packages/web && rm package.json'))).toEqual(there)
+    // It stays where it was when a command fails, in brackets, and outside the project.
+    expect(own(cmdEvent('c1', 'cd packages/web && false', 'completed', 1), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', '(cd "$(mktemp -d)" && ls)'), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd missing && ls', 'completed', 1), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd .. && ls'), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', `cd '${os.tmpdir()}' && ls`), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd && ls'), edit)).toEqual(home)
+    // Reported twice, it still ran once.
+    const moving = cmdEvent('c1', 'cd packages/web && rm package.json')
+    expect(own(moving, moving)).toEqual(['packages/web/package.json'])
+  })
+
+  it('counts for that command alone where the engine starts each in the project folder', () => {
+    const repo = makeRepo({ 'package.json': '{}\n', 'packages/web/package.json': '{}\n' })
+    const own = (...events: WriteEvent[]) =>
+      checkoutFiles(repo, writtenPaths(events, new ChatShell(repo)))
+    expect(own(cmdEvent('c1', 'cd packages/web && rm package.json'))).toEqual([
+      'packages/web/package.json',
+    ])
+    expect(
+      own(cmdEvent('c1', 'cd packages/web && npm test'), cmdEvent('c2', 'rm package.json')),
+    ).toEqual(['package.json'])
+  })
+
+  it.runIf(process.platform === 'win32')('knows a folder as Git Bash writes it', () => {
+    const repo = makeRepo({ 'a.txt': 'a\n' })
+    const bash = repo
+      .replaceAll('\\', '/')
+      .replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
+    expect(checkoutFiles(repo, commandWrittenPaths(`cd '${bash}' && rm a.txt`))).toEqual(['a.txt'])
+    expect(checkoutFiles(repo, commandWrittenPaths(`rm '${bash}/a.txt'`))).toEqual(['a.txt'])
   })
 })
 
@@ -355,6 +433,61 @@ describe('Finding 5: S001 rename guard and strict 50% / verified-folder-move rul
     expect(existsSync(path.join(repo, 'src/new/index.ts'))).toBe(false)
     // User's unrelated deletion in src/old must stay deleted.
     expect(existsSync(path.join(repo, 'src/old/index.ts'))).toBe(false)
+  })
+})
+
+describe('files that went away while the chat worked', () => {
+  it('do not stop a restore or an undo patch when no added file can be their copy', async () => {
+    const repo = makeRepo({ 'src/a.ts': 'a\n', 'src/b.ts': 'b\n', 'docs/old.md': 'old\n' })
+    const c0 = await takeSnapshot(repo)
+    for (const file of ['src/a.ts', 'src/b.ts', 'docs/old.md']) rmSync(path.join(repo, file))
+    writeFileSync(path.join(repo, 'src/new.ts'), 'new\n')
+
+    await expect(patchSince(repo, c0.commit, ['src/new.ts'])).resolves.toContain('src/new.ts')
+    await restoreSnapshot(repo, c0.commit, undefined, ['src/new.ts'], { guardUnpairedMoves: true })
+    expect(existsSync(path.join(repo, 'src/new.ts'))).toBe(false)
+    // Whoever deleted them, the chat did not say it did.
+    expect(existsSync(path.join(repo, 'src/a.ts'))).toBe(false)
+  })
+
+  it('stop it when one of them may have been moved and rewritten', async () => {
+    const repo = makeRepo({ 'src/tool.ts': 'a\n', 'src/b.ts': 'b\n' })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src'), { recursive: true })
+    mkdirSync(path.join(repo, 'lib'))
+    writeFileSync(path.join(repo, 'lib/tool.ts'), 'all new words\n')
+    await expect(
+      restoreSnapshot(repo, c0.commit, undefined, ['lib/tool.ts'], { guardUnpairedMoves: true }),
+    ).rejects.toThrow('"src/tool.ts" is missing and "lib/tool.ts" may be its only copy')
+  })
+
+  it('come back with the folder a command removed, and nothing there now is touched', async () => {
+    const repo = makeRepo({ 'src/old/a.ts': 'a\n', 'src/old/deep/b.ts': 'b\n', 'src/c.ts': 'c\n' })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src/old'), { recursive: true })
+    mkdirSync(path.join(repo, 'src/old'))
+    writeFileSync(path.join(repo, 'src/old/a.ts'), 'written by someone else\n')
+    writeFileSync(path.join(repo, 'src/old/mine.ts'), 'mine\n')
+    writeFileSync(path.join(repo, 'src/c.ts'), 'edited\n')
+
+    const own = ownedBy(repo, 'rm -rf src/old')
+    expect(own).toEqual(['src/old/'])
+    expect(await changedSinceFor(repo, c0.commit, own)).toEqual(['src/old/deep/b.ts'])
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    const read = (file: string) => readFileSync(path.join(repo, file), 'utf8')
+    expect(read('src/old/deep/b.ts')).toBe('b\n')
+    expect(read('src/old/a.ts')).toBe('written by someone else\n')
+    expect(read('src/old/mine.ts')).toBe('mine\n')
+    expect(read('src/c.ts')).toBe('edited\n')
+  })
+
+  it('are named by every way to remove a folder', () => {
+    expect(commandWrittenPaths('git rm -r src')).toEqual(['src/'])
+    expect(commandWrittenPaths('rm -rf -- src/ lib')).toEqual(['src/', 'lib/'])
+    expect(commandWrittenPaths('Remove-Item -Recurse -Force src\\old')).toEqual(['src/old/'])
+    expect(commandWrittenPaths('Remove-Item a.ts,b.ts')).toEqual(['a.ts/', 'b.ts/'])
+    expect(commandWrittenPaths('Remove-Item src -Recurse -WhatIf')).toEqual([])
+    expect(commandWrittenPaths('rm -rf "$OUT" dist/*')).toEqual([])
   })
 })
 

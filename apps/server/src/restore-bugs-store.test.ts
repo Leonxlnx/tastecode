@@ -95,6 +95,38 @@ describe('S043: stacked consecutive restores preserve every earlier undo', () =>
     expect(store.checkpoints('t1').map((c) => c.commit)).toEqual([cp1.commit, cp2.commit])
   })
 
+  it('can still be undone after a sub-agent from before it went on', () => {
+    const row = (state: 'running' | 'completed') => ({
+      type: 'item.completed' as const,
+      item: {
+        id: 'agent-1',
+        turnId: 'turn-1',
+        type: 'tool_call' as const,
+        status: 'completed' as const,
+        subagent: { id: 'a1', state },
+        createdAt: 1,
+      },
+    })
+    store.append('t1', userMsg('u1', 'turn-1', 'first'))
+    const seq = store.append('t1', row('running'))
+    store.append('t1', userMsg('u2', 'turn-2', 'second'))
+    const undo = store.saveRestoreUndo('t1', seq, 'a'.repeat(40))
+
+    store.append('t1', row('completed'))
+    store.applyRestoreUndo('t1', undo)
+    expect(
+      store
+        .history('t1')
+        .flatMap(({ event }) =>
+          event.type === 'item.completed' && event.item.role ? [event.item.text] : [],
+        ),
+    ).toEqual(['first', 'second'])
+
+    const again = store.saveRestoreUndo('t1', seq, 'a'.repeat(40))
+    store.append('t1', userMsg('u3', 'turn-3', 'third'))
+    expect(() => store.applyRestoreUndo('t1', again)).toThrow('before the session continues')
+  })
+
   it('drops the entire undo stack once the chat continues with a new turn', () => {
     const seq1 = store.append('t1', userMsg('u1', 'turn-1', 'first'))
     const seq2 = store.append('t1', userMsg('u2', 'turn-2', 'second'))

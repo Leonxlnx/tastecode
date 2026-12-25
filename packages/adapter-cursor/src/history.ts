@@ -518,7 +518,13 @@ export function cursorHistoryEvents(
 function toolItem(id: string, turnId: string, name: string, args: Row, createdAt: number): Item {
   const base = { id, turnId, status: 'completed' as const, createdAt }
   if (/shell|terminal|command/i.test(name)) {
-    return { ...base, type: 'command', command: text(args['command']) ?? name }
+    const cwd = text(args['workingDirectory'])
+    return {
+      ...base,
+      type: 'command',
+      command: text(args['command']) ?? name,
+      ...(cwd ? { cwd } : {}),
+    }
   }
   if (/write|edit|delete|move|replace/i.test(name)) {
     const file = text(args['path']) ?? text(args['file_path']) ?? text(args['filePath'])

@@ -852,10 +852,13 @@ export async function restoreSnapshot(
   if (options?.guardUnpairedMoves && ownedKeys && removing.length > 0) {
     // A heavily rewritten move can look like an unrelated deletion and addition.
     // Refuse to remove a potential sole copy. Rollback uses an already verified file set.
-    const missing = rollbackAdded.find((file) => !listed(file))
-    if (missing) {
+    const move = possibleMove(
+      rollbackAdded.filter((file) => !listed(file)),
+      removing,
+    )
+    if (move) {
       throw new Error(
-        `Restore stopped because "${missing}" is missing and "${removing[0]}" may be its only copy. Check both files before trying again.`,
+        `Restore stopped because "${move.from}" is missing and "${move.to}" may be its only copy. Check both files before trying again.`,
       )
     }
   }
@@ -930,6 +933,24 @@ async function treeFilesUnder(root: string, commit: string, dir: string): Promis
 }
 
 type Rename = { from: string; to: string }
+
+/**
+ * An added file that could be all that is left of a deleted one: moved and then rewritten until
+ * git no longer sees it. The same name elsewhere counts, and the only file gone beside the only
+ * one added, of the same kind. Any other deletion has nothing to do with the added files.
+ */
+function possibleMove(deleted: readonly string[], added: readonly string[]): Rename | undefined {
+  const named = new Map(deleted.map((file) => [fileKey(path.posix.basename(file)), file]))
+  for (const to of added) {
+    const from = named.get(fileKey(path.posix.basename(to)))
+    if (from !== undefined) return { from, to }
+  }
+  const [from, to] = [deleted[0], added[0]]
+  if (from === undefined || to === undefined || deleted.length > 1 || added.length > 1)
+    return undefined
+  const beside = fileKey(path.posix.dirname(from)) === fileKey(path.posix.dirname(to))
+  return beside && path.posix.extname(from) === path.posix.extname(to) ? { from, to } : undefined
+}
 
 /** A same-name rename can identify a folder move only if both directories have a unique peer. */
 async function movedFolders(root: string, from: string, to: string, renames: readonly Rename[]) {
@@ -1019,7 +1040,11 @@ async function renamePairsBetween(root: string, from: string, to: string, scope:
   return { renames, folders }
 }
 
-/** Exact file keys for restore, including the verified other side of a move. */
+/**
+ * Exact file keys for restore, including the verified other side of a move. A name that ends in
+ * `/` was removed with all that was in it: it stands for the files `from` has there and `to` has
+ * not, never for one that is there.
+ */
 async function restoreFileKeys(
   root: string,
   from: string,
@@ -1027,9 +1052,16 @@ async function restoreFileKeys(
   scope: string,
   files: readonly string[],
 ): Promise<ReadonlySet<string>> {
-  const cleaned = cleanFileNames(files)
+  const cleaned = cleanFileNames(files.filter((file) => !file.endsWith('/')))
   const keys = new Set(cleaned.map(fileKey))
   if (files.length === 0) return keys
+  for (const removed of cleanFileNames(files.filter((file) => file.endsWith('/')))) {
+    const before = await treeFilesUnder(root, from, removed)
+    // It was a file.
+    if (before.length === 0) keys.add(fileKey(removed))
+    const after = new Set((await treeFilesUnder(root, to, removed)).map(fileKey))
+    for (const file of before) if (!after.has(fileKey(file))) keys.add(fileKey(file))
+  }
 
   const { renames, folders } = await renamePairsBetween(root, from, to, scope)
   for (const pair of renames) {
@@ -1556,8 +1588,8 @@ export async function patchSince(
   ])
   if (statusRaw === undefined) return undefined
   const exactChanged: string[] = []
-  let addedOwned: string | undefined
-  let unpairedDeleted: string | undefined
+  const addedOwned: string[] = []
+  const unpairedDeleted: string[] = []
   const statusFields = statusRaw.split('\0')
   for (let at = 0; at + 1 < statusFields.length; at += 2) {
     const code = statusFields[at]!
@@ -1565,16 +1597,17 @@ export async function patchSince(
     if (!code || !file) continue
     if (matchesFileSet(file, expandedKeys)) {
       exactChanged.push(file)
-      if (code.startsWith('A')) addedOwned ??= file
+      if (code.startsWith('A')) addedOwned.push(file)
     } else if (code.startsWith('D')) {
-      unpairedDeleted ??= file
+      unpairedDeleted.push(file)
     }
   }
   if (exactChanged.length === 0) return ''
   // An unmatched deletion could make this new file the only surviving copy.
-  if (addedOwned && unpairedDeleted) {
+  const move = possibleMove(unpairedDeleted, addedOwned)
+  if (move) {
     throw new Error(
-      `Refusing to build an undo patch that deletes added file "${addedOwned}" while "${unpairedDeleted}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
+      `Refusing to build an undo patch that deletes added file "${move.to}" while "${move.from}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
     )
   }
   const needsPrecompose = precompose || (await precomposeUnicode(root, exactChanged))

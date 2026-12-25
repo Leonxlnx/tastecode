@@ -1,5 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -536,6 +544,30 @@ describe('ignoredCheckoutFiles (S005)', () => {
     expect(reportedCache).toContain('__pycache__/a.pyc')
   })
 
+  it('counts no folder that an install makes again, unless told of a file in it', async () => {
+    writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\ndist/\n.env\n')
+    mkdirSync(path.join(repo, 'packages', 'web'), { recursive: true })
+    writeFileSync(path.join(repo, 'packages', 'web', 'package.json'), '{}\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'ignore rules')
+    const worktree = await createWorktree(repo, 'thread-s005-rebuilt1', root)
+    const write = (...file: string[]) => {
+      mkdirSync(path.join(worktree.path, ...file.slice(0, -1)), { recursive: true })
+      writeFileSync(path.join(worktree.path, ...file), 'x\n')
+    }
+    write('node_modules', 'left-pad', 'index.js')
+    write('packages', 'web', 'node_modules', 'left-pad', 'index.js')
+    expect(await ignoredCheckoutFiles(worktree.path)).toEqual([])
+    const patched = 'node_modules/left-pad/index.js'
+    expect(await ignoredCheckoutFiles(worktree.path, { reportedPaths: [patched] })).toEqual([
+      patched,
+    ])
+    // It may have been asked to build just that.
+    write('dist', 'app.js')
+    write('.env')
+    expect(await ignoredCheckoutFiles(worktree.path)).toEqual(['.env', 'dist/'])
+  })
+
   it('returns undefined when git cannot inspect the folder so callers keep it safely', async () => {
     const plain = mkdtempSync(path.join(os.tmpdir(), 'harness-notrepo-ign-'))
     try {
@@ -543,6 +575,40 @@ describe('ignoredCheckoutFiles (S005)', () => {
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
+  })
+})
+
+describe('a checkout with a folder linked into it', () => {
+  it('is removed without the folder the link points at', async () => {
+    writeFileSync(path.join(repo, '.gitignore'), 'node_modules\ncache/\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'ignore rules')
+    const real = path.join(repo, 'node_modules', 'left-pad', 'index.js')
+    mkdirSync(path.dirname(real), { recursive: true })
+    writeFileSync(real, 'x\n')
+    const worktree = await createWorktree(repo, 'thread-linked-folder', root)
+    const link = (at: string) => symlinkSync(path.join(repo, 'node_modules'), at, 'junction')
+    link(path.join(worktree.path, 'node_modules'))
+    mkdirSync(path.join(worktree.path, 'cache', 'deep'), { recursive: true })
+    link(path.join(worktree.path, 'cache', 'deep', 'modules'))
+
+    await removeWorktree(worktree)
+    expect(existsSync(worktree.path)).toBe(false)
+    expect(readFileSync(real, 'utf8')).toBe('x\n')
+  })
+
+  it('is removed without it when the link stands for a tracked folder', async () => {
+    mkdirSync(path.join(repo, 'assets'))
+    writeFileSync(path.join(repo, 'assets', 'logo.txt'), 'logo\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'assets')
+    const worktree = await createWorktree(repo, 'thread-linked-assets', root)
+    rmSync(path.join(worktree.path, 'assets'), { recursive: true })
+    symlinkSync(path.join(repo, 'assets'), path.join(worktree.path, 'assets'), 'junction')
+
+    await removeWorktree(worktree, true)
+    expect(existsSync(worktree.path)).toBe(false)
+    expect(readFileSync(path.join(repo, 'assets', 'logo.txt'), 'utf8')).toBe('logo\n')
   })
 })
 

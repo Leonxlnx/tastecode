@@ -6574,15 +6574,20 @@ describe('several sessions at once', () => {
     expect(orchestrator.queue(id).items).toHaveLength(0)
   })
 
-  it.each([false, true])(
-    'keeps the user message when a background turn wins during preparation (queued %s)',
-    async (queued) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])(
+    'keeps the user message when a background turn wins during preparation (queued %s, refused %s)',
+    async (queued, refused) => {
       const { sessions, orchestrator, store } = harness()
       const thread = await orchestrator.startThread('codex', '/repo')
       const session = sessions[0]!
       if (queued) await orchestrator.submitTurn(thread.id, 'first')
       session.prepareTurn = vi.fn().mockImplementationOnce(() => {
         session.emit(turnStarted(thread.id, 'background'))
+        if (refused) throw new Error('The agent already has a running turn')
       })
       const result = await orchestrator.submitTurn(thread.id, 'keep this', [], {}, 'user-id')
       expect(result.queued).toBe(true)
@@ -12384,6 +12389,62 @@ describe('rolling a session back', () => {
     expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual(['file.txt'])
     await orchestrator.restoreCheckpoint(thread.id, point.id)
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    await orchestrator.disposeAll()
+  })
+
+  it('leaves a file alone when an earlier command had gone to another folder', async () => {
+    const { orchestrator, sessions } = harness()
+    const command = (id: string, line: string, turnId: string): DomainEvent => ({
+      type: 'item.completed',
+      item: { id, turnId, type: 'command', status: 'completed', command: line, createdAt: 1 },
+    })
+    // An engine that keeps one shell for all of them.
+    const thread = await orchestrator.startThread('claude-code', repo)
+    await orchestrator.sendTurn(thread.id, 'look around')
+    sessions[0]!.emit(command('c1', 'cd packages/web && ls', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    await orchestrator.sendTurn(thread.id, 'change the file')
+    sessions[0]!.emit(command('c2', 'echo x > file.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    writeFileSync(path.join(repo, 'file.txt'), 'the user changed this\n')
+
+    const point = orchestrator.checkpoints(thread.id).at(-1)!
+    expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual([])
+    await orchestrator.disposeAll()
+  })
+
+  it('leaves a file alone that only a sub-agent in its own checkout changed there', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'delegate the change')
+    const checkout = mkdtempSync(path.join(os.tmpdir(), 'harness-own-checkout-'))
+    onTestFinished(() => rmSync(checkout, { recursive: true, force: true }))
+    execFileSync('git', ['init'], { cwd: checkout, windowsHide: true })
+    store.addThread({
+      id: 'sub-agent',
+      projectPath: repo,
+      provider: 'codex',
+      title: 'Sub-agent',
+      createdAt: Date.now(),
+      ephemeral: true,
+      ownerThreadId: thread.id,
+      worktreePath: checkout,
+      worktreeBranch: 'harness/sub-agent',
+    })
+    store.append('sub-agent', fileEdit('file.txt', 'sub-turn'))
+    store.append('sub-agent', fileEdit('notes.txt', 'sub-turn'))
+    writeFileSync(path.join(repo, 'made.txt'), 'the chat made this\n')
+    sessions[0]!.emit(fileEdit('made.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    writeFileSync(path.join(repo, 'file.txt'), 'the user changed this\n')
+    writeFileSync(path.join(repo, 'notes.txt'), 'the user made this\n')
+
+    const point = orchestrator.checkpoints(thread.id)[0]!
+    expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual(['made.txt'])
+    await orchestrator.restoreCheckpoint(thread.id, point.id)
+    expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('the user changed this\n')
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('the user made this\n')
     await orchestrator.disposeAll()
   })
 

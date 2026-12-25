@@ -3,6 +3,7 @@ import os from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CustomHarness, ProviderId } from '@harness/contracts'
 import type { StartOptions } from './adapters.js'
+import { isProviderSessionMissing } from './provider-session.js'
 
 /**
  * Listing OpenCode models spawns a real `opencode serve` process for the
@@ -13,7 +14,7 @@ import type { StartOptions } from './adapters.js'
 
 const constructed: FakeOpenCodeAdapter[] = []
 let failOpenCodeThreadStart = false
-let openingFailure: 'initialize' | 'session' | undefined
+let openingFailure: 'initialize' | 'session' | 'missing' | undefined
 let release: (() => void) | undefined
 const turnAdapters: FakeTurnAdapter[] = []
 
@@ -64,6 +65,9 @@ class FakeTurnAdapter {
 
   async startThread(workspacePath: string, options: Record<string, unknown>) {
     if (openingFailure === 'session') throw new Error('session failed')
+    if (openingFailure === 'missing') {
+      throw Object.assign(new Error('no such session'), { code: 'provider_session_missing' })
+    }
     this.startOptions = options
     return {
       id: `${this.provider}-thread`,
@@ -837,6 +841,23 @@ describe('one-shot provider turn options', () => {
     await runtime.start('/repo', { agent: 'my-grok' })
 
     expect(turnAdapters[0]?.launchOptions?.spawn).toEqual(expect.any(Function))
+  })
+
+  it('says for a custom source too that its saved session is gone', async () => {
+    const runtime = providerRuntime(
+      'grok',
+      () => {},
+      (id) =>
+        id === 'my-grok'
+          ? { id, displayName: 'My Grok', provider: 'grok', command: '/opt/my-grok', args: [] }
+          : undefined,
+    )
+    openingFailure = 'missing'
+    const error: unknown = await runtime.resume!('acp-grok-native-session', '/repo', {
+      agent: 'my-grok',
+    }).catch((cause: unknown) => cause)
+    expect(isProviderSessionMissing(error)).toBe(true)
+    expect(String(error)).toContain('My Grok could not resume an ACP session: no such session')
   })
 
   it('starts Grok through ACP when the project has enabled MCP servers', async () => {
