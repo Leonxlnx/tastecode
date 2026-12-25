@@ -266,6 +266,8 @@ describe('Settings › Schedules', () => {
     expect(el.querySelector('form')).not.toBeNull()
     fake.schedules = state([])
     await draw()
+    // Its place closes first (Fold.tsx).
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
     expect(el.querySelector('form')).toBeNull()
     expect(closeInnermost()).toBe(false)
   })
