@@ -72,7 +72,9 @@ afterEach(async () => {
 })
 
 const field = () => host.querySelector<HTMLTextAreaElement>('.yl-side__field')!
-const why = () => host.querySelector('[role="status"].yl-side__failed')?.textContent ?? ''
+/** Not the words on their way out. */
+const why = () =>
+  host.querySelector(':not([inert]) > * > [role="status"].yl-side__failed')?.textContent ?? ''
 async function ask(words: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(

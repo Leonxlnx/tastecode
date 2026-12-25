@@ -135,7 +135,11 @@ const scope = async (name: string) => {
   )
   await settle()
 }
-const scopes = () => $$('[role="radio"]').map((one) => one.textContent)
+/** Those that can be chosen, not ones on their way out. */
+const scopes = () =>
+  $$('[role="radio"]')
+    .filter((one) => !one.closest('[inert]'))
+    .map((one) => one.textContent)
 /** Opens or closes a file's row; `after`: how long it stood. */
 const row = async (name: string, after = 0) => {
   clock += after
