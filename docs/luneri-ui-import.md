@@ -1471,6 +1471,8 @@ His files use them, with no other change to what they show:
   `swap-text.css`: the page and
   view tokens (`--dur-page-*`, `--dur-view-*`), `yl-arrive` for what comes in where it stands,
   `.yl-room`, soft edges where a list goes on, one pace for the large surfaces.
+- `ChatList.tsx`: the first list fades in where it stands. `pages/NewDesign.tsx` has the code of the
+  pages and tools opened most before they are opened (`pages/ahead.ts`, ours).
 - `pages/NewDesign.tsx`: pages fade over each other, and the panel slides over the chat where there is
   no room for both. `RightPanel.tsx`: tools, tool list and tab strip fade.
 - `Settings.tsx`, `Feedback.tsx`, `NewProject.tsx`, `GitHubSignIn.tsx`, `ModuleNav.tsx`,

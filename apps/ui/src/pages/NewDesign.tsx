@@ -82,6 +82,7 @@ import {
   switchProject,
   useWorkspace,
 } from '../workspace'
+import { loadAhead } from './ahead'
 import { NewChatIcon } from './NewChatIcon'
 import { ChatList } from '../ChatList'
 import { ModuleNav } from '../ModuleNav'
@@ -209,6 +210,20 @@ const TerminalPane = lazy(() =>
   import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
 
+/** What is opened most, had before it is opened (ahead.ts). Terminal is large and stays out. */
+const AHEAD = [
+  () => import('../Settings'),
+  () => import('../features/waiting/Waiting'),
+  () => import('../PullRequests'),
+  () => import('../NewProject'),
+  () => import('../Profile'),
+  () => import('../panel/Changes'),
+  () => import('../panel/Files'),
+  () => import('../panel/Browser'),
+  () => import('../panel/Info'),
+  () => import('../panel/Tasks'),
+]
+
 /** How long a page that leaves stays drawn while it fades (desktop.css, --dur-page-out). */
 const PAGE_OUT_MS = 120
 
@@ -233,6 +248,7 @@ export function NewDesign() {
   const rail = useRef<HTMLElement>(null)
   const [pages, setPages] = useState(loadPages)
   useEffect(() => savePages(pages), [pages])
+  useEffect(() => loadAhead(AHEAD), [])
   // A chat that's gone (deleted here, or in another window) takes its tabs with it. A plain
   // browser's examples aren't the store's chats, so nothing is closed for it there.
   const chats = useChats()
