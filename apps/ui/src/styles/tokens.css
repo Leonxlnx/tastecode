@@ -187,6 +187,11 @@
   --ease-popup: cubic-bezier(0.2, 0.9, 0.25, 1);
   --dur-popup-in: 160ms;
   --dur-popup-out: 110ms;
+
+  /* One page of the main card, or one tool of the right panel, giving way to another. */
+  --dur-page-in: 200ms;
+  --dur-page-out: 120ms;
+  --dur-page-gap: 40ms;
 }
 
 :root[data-font='system'] {

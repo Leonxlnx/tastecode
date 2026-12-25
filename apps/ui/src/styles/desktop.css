@@ -451,13 +451,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   pointer-events: none;
   opacity: 0;
   transform-origin: 50% 0;
-  translate: round(-50%, 1px) -6px;
-  scale: 0.8;
+  translate: round(-50%, 1px) -3px;
+  scale: 0.98;
   transition:
-    opacity 90ms ease-in 210ms,
-    translate 300ms var(--yl-unpop),
-    scale 300ms var(--yl-unpop),
-    display 300ms allow-discrete;
+    opacity var(--dur-popup-out) ease-in,
+    translate var(--dur-popup-out) ease-in,
+    scale var(--dur-popup-out) ease-in,
+    display var(--dur-popup-out) allow-discrete;
 }
 
 :is(:hover, :focus-visible, .yl-dd__gear[data-active]) > .nd-tip {
@@ -467,16 +467,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @starting-style {
   .nd-tip.nd-tip.nd-tip.nd-tip {
     opacity: 0;
-    translate: round(-50%, 1px) -6px;
-    scale: 0.8;
+    translate: round(-50%, 1px) -3px;
+    scale: 0.98;
   }
 
   .nd-tip--end.nd-tip.nd-tip.nd-tip.nd-tip {
-    translate: 0 -6px;
+    translate: 0 -3px;
   }
 
   .nd-tip--above.nd-tip.nd-tip.nd-tip.nd-tip {
-    translate: round(-50%, 1px) 6px;
+    translate: round(-50%, 1px) 3px;
   }
 }
 
@@ -501,16 +501,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: round(-50%, 1px) 0;
   scale: 1;
   transition:
-    opacity 100ms ease var(--yl-tip-delay),
-    translate 460ms var(--yl-pop) var(--yl-tip-delay),
-    scale 460ms var(--yl-pop) var(--yl-tip-delay);
+    opacity var(--dur-popup-in) ease var(--yl-tip-delay),
+    translate var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay),
+    scale var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay);
 }
 
 .nd-tip--end {
   right: anchor(right);
   left: auto;
   transform-origin: 100% 0;
-  translate: 0 -6px;
+  translate: 0 -3px;
 }
 
 :is(.nd-top__icon, .yl-status__item, .yl-tipped):is(:hover, :focus-visible) > .nd-tip--end {
@@ -531,7 +531,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   top: auto;
   bottom: calc(anchor(top) + 6px);
   transform-origin: 50% 100%;
-  translate: round(-50%, 1px) 6px;
+  translate: round(-50%, 1px) 3px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -731,9 +731,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: round(-50%, 1px) 0;
   scale: 1;
   transition:
-    opacity 100ms ease var(--yl-tip-delay),
-    translate 460ms var(--yl-pop) var(--yl-tip-delay),
-    scale 460ms var(--yl-pop) var(--yl-tip-delay);
+    opacity var(--dur-popup-in) ease var(--yl-tip-delay),
+    translate var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay),
+    scale var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay);
 }
 
 .yl-dd__heading {
@@ -933,6 +933,69 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-acc[data-open] > .yl-acc__inner {
   overflow: visible;
   transition: overflow 0s 220ms allow-discrete;
+}
+
+/* What comes and goes among other things (Fold.tsx): drawn only while it is there, so it opens from
+   nothing as it is put in. In a column with a gap it takes that gap along (--yl-room-gap). */
+.yl-room {
+  transition:
+    grid-template-rows 220ms var(--nd-glide),
+    margin-top 220ms var(--nd-glide),
+    opacity 140ms ease;
+}
+
+.yl-room:not([data-open]) {
+  margin-top: calc(-1 * var(--yl-room-gap, 0px));
+}
+
+.yl-set__detail > .yl-room {
+  --yl-room-gap: 10px;
+}
+
+.yl-set__form > .yl-room {
+  --yl-room-gap: 6px;
+}
+
+@starting-style {
+  .yl-room[data-open]:not([data-still]) {
+    grid-template-rows: 0fr;
+    margin-top: calc(-1 * var(--yl-room-gap, 0px));
+    opacity: 0;
+  }
+
+  .yl-room[data-open]:not([data-still]) > .yl-acc__inner {
+    overflow: hidden;
+  }
+}
+
+/* What was waited for (a list, a count, a page's first look) comes in where it stands. */
+.yl-arrive {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+/* Words that say something is being looked for come late: what is there at once never flashes them. */
+.yl-set__loading {
+  animation: yl-arrive var(--dur-page-in) ease 150ms backwards;
+}
+
+/* A page or tool whose code came after its place did (React.lazy) comes in, as one that was there. */
+:where(
+  .nd-main > .yl-page > :is(.yl-prs, .yl-set, .yl-prof),
+  .yl-panel__card > .yl-pane > *,
+  .yl-pane__body > *
+) {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+/* What leaves a list is drawn over it where it was (Flipping.tsx). */
+.yl-flipping {
+  position: relative;
+}
+
+@keyframes yl-arrive {
+  from {
+    opacity: 0;
+  }
 }
 
 .yl-usage {
@@ -1443,6 +1506,30 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .nd-main > .yl-page:not([data-on]) {
+  visibility: hidden;
+}
+
+/* One page gives way to another: the one that leaves fades first, the other comes in a beat behind.
+   By opacity alone: a page is measured as it comes in (the chat box's glide, the transcript's end),
+   and a moved one would be measured off its place. The page the window starts with is simply there. */
+.nd-main > .yl-page {
+  transition: opacity var(--dur-page-in) var(--ease-out) var(--dur-page-gap);
+}
+
+.nd-main > .yl-page:not([data-on]) {
+  opacity: 0;
+  transition:
+    opacity var(--dur-page-out) ease,
+    visibility 0s var(--dur-page-out);
+}
+
+@starting-style {
+  .nd-main > .yl-page[data-on]:not([data-first], [data-sent]) {
+    opacity: 0;
+  }
+}
+
+.nd-main > .yl-page[data-sent]:not([data-on]) .yl-chat {
   visibility: hidden;
 }
 
@@ -2792,7 +2879,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-pin__body {
   transform-origin: 3.2px 12.8px;
-  transition: rotate 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: rotate 320ms var(--nd-glide);
 }
 
 .yl-mp__pin:hover:not([aria-pressed='true']) .yl-pin__body,
@@ -2817,7 +2904,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-pin__head {
   fill: transparent;
   transition:
-    translate 320ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    translate 320ms var(--nd-glide),
     fill 160ms ease,
     stroke-width 180ms ease;
 }
@@ -2826,7 +2913,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   fill: none;
   stroke-dasharray: 1 1;
   transition:
-    stroke-dasharray 320ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    stroke-dasharray 320ms var(--nd-glide),
     stroke-width 180ms ease;
 }
 
@@ -3014,20 +3101,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
   opacity: 0;
-  filter: blur(4px);
   transform-origin: left center;
-  translate: -8px 0;
-  scale: 0.94;
+  translate: -6px 0;
+  scale: 0.98;
   transition:
-    opacity 120ms ease,
-    filter 120ms ease,
-    translate 160ms ease-in,
-    scale 160ms ease-in;
+    opacity var(--dur-popup-out) ease-in,
+    translate var(--dur-popup-out) ease-in,
+    scale var(--dur-popup-out) ease-in;
 }
 
 .yl-mpi[data-side='left'] .yl-mpi__in {
   transform-origin: right center;
-  translate: 8px 0;
+  translate: 6px 0;
 }
 
 /* No room beside the menu inside the chat's column (a side panel open in a narrow window): the
@@ -3038,14 +3123,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-mpi[data-shown] .yl-mpi__in {
   opacity: 1;
-  filter: blur(0);
   translate: 0 0;
   scale: 1;
   transition:
-    opacity 180ms ease-out,
-    filter 220ms ease-out,
-    translate 320ms cubic-bezier(0.2, 0.9, 0.25, 1),
-    scale 320ms cubic-bezier(0.2, 0.9, 0.25, 1);
+    opacity var(--dur-popup-in) ease-out,
+    translate 200ms var(--ease-popup),
+    scale 200ms var(--ease-popup);
 }
 
 .yl-mpi__card {
@@ -3154,7 +3237,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   scale: 1 0.75;
   transition:
     background-color 200ms ease,
-    scale 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    scale 260ms var(--nd-glide);
 }
 
 .yl-mpi__meter > span[data-on] {
@@ -3401,6 +3484,32 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--yl-fade-top),
+    #000 calc(100% - var(--yl-fade-end)),
+    transparent
+  );
+  animation:
+    yl-chats-top linear both,
+    yl-chats-end linear both;
+  animation-timeline: scroll(self), scroll(self);
+  animation-range:
+    0 24px,
+    calc(100% - 24px) 100%;
+}
+
+/* The other places that scroll inside a page, a menu or a dialog end as softly, and only on a side
+   with more to see: with nothing to scroll the timelines are idle and both fades are 0. */
+.yl-mp__view,
+.yl-ip__list,
+.yl-launch,
+.yl-start,
+.yl-view__body,
+.yl-ask__what {
+  --yl-fade-top: 0px;
+  --yl-fade-end: 0px;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -4401,6 +4510,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   user-select: none;
 }
 
+/* Another section: it comes in under a head and a list that stay where they are. */
+.yl-set__content {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
 .yl-set__head {
   display: flex;
   align-items: center;
@@ -4526,7 +4640,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-align: left;
 }
 
-.yl-set__account:last-child:not([data-open]) .yl-set__row {
+.yl-set__account:last-child:not([data-open], .yl-room *) .yl-set__row,
+.yl-set__card > .yl-room:last-child .yl-set__account:not([data-open]) .yl-set__row {
   border-bottom-left-radius: calc(var(--yl-r-panel) - 4px);
 }
 
@@ -6937,7 +7052,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: 50%;
   background: var(--nd-text);
   scale: 0;
-  transition: scale 260ms cubic-bezier(0.34, 1.5, 0.64, 1);
+  transition: scale 260ms var(--nd-glide);
 }
 
 .yl-radio[data-on] {
@@ -7613,6 +7728,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: -50% 0;
   padding: 10px 16px;
   pointer-events: none;
+  /* It is centred by its translate, so it only fades; ImageMenu.tsx takes it away after 2.5 s. */
+  animation:
+    yl-arrive var(--dur-popup-in) ease backwards,
+    yl-fade var(--dur-popup-out) ease 2380ms reverse forwards;
 }
 
 .yl-view[data-closing] {
@@ -8256,9 +8375,9 @@ button.yl-usage__use {
   translate: round(-50%, 1px) 0;
   scale: 1;
   transition:
-    opacity 100ms ease var(--yl-tip-delay),
-    translate 460ms var(--yl-pop) var(--yl-tip-delay),
-    scale 460ms var(--yl-pop) var(--yl-tip-delay);
+    opacity var(--dur-popup-in) ease var(--yl-tip-delay),
+    translate var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay),
+    scale var(--dur-popup-in) var(--ease-out) var(--yl-tip-delay);
 }
 
 .yl-heat__date {
