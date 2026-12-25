@@ -289,6 +289,7 @@ export function tightest(account: AgentAccount, now = Date.now()): AgentLimit | 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 // The app speaks English: the names of days and months do too. The clock stays the computer's.
 const day = new Intl.DateTimeFormat('en-US', { weekday: 'long' })
+const shortDay = new Intl.DateTimeFormat('en-US', { weekday: 'short' })
 const dated = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' })
 
 /** From this many days ahead a weekday alone reads as this week's, so the date is said. */
@@ -301,19 +302,20 @@ function daysAhead(date: Date, now: number) {
   return (midnight(date) - midnight(from)) / 86_400_000
 }
 
-export function when(at: number, now = Date.now()) {
+export function when(at: number, now = Date.now(), short = false) {
   const date = new Date(Math.round(at / 60_000) * 60_000)
   const days = daysAhead(date, now)
   if (days === 0) return clock.format(date)
   if (days >= WEEKDAY_DAYS) return `${dated.format(date)}, ${clock.format(date)}`
-  return `${day.format(date)} ${clock.format(date)}`
+  return `${(short ? shortDay : day).format(date)} ${clock.format(date)}`
 }
 
-export function resets(at: number | undefined, now = Date.now()) {
+/** `short`: where a line is narrow, the day is "Mon". */
+export function resets(at: number | undefined, now = Date.now(), short = false) {
   if (!at) return ''
   const mins = Math.round((at - now) / 60_000)
   if (mins < 1) return 'Resets in under a minute'
   if (mins < 60) return `Resets in ${mins} min`
   if (mins < 24 * 60) return `Resets in ${Math.floor(mins / 60)}h ${mins % 60}m`
-  return `Resets ${when(at, now)}`
+  return `Resets ${when(at, now, short)}`
 }

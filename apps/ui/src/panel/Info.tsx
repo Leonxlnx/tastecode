@@ -111,6 +111,11 @@ export function modelShown(
   return fallback ? name(fallback) : ''
 }
 
+/** The name as the agents stand now. They are an argument so that it is read again when their
+    list comes in: the compiler keeps a call's result for as long as its arguments. */
+const modelNow = (_agents: unknown, setup: { agent: string; model: string }, said?: string) =>
+  modelShown(setup, said)
+
 export function InfoPane({ open }: PaneProps) {
   const id = useCurrentChat()
   const chat = useSummary(id)
@@ -136,7 +141,7 @@ export function InfoPane({ open }: PaneProps) {
   const account = agent && accountOf(agent, info.account ?? agent.active)
   const limit = account && tightest(account)
   // A chat that names no model runs on its agent's default.
-  const model = modelShown(info.setup, info.model)
+  const model = modelNow(agents, info.setup, info.model)
   const mode = PERMISSIONS.find((one) => one.id === info.setup.mode)
   const full = info.context ? Math.round((info.context.used / info.context.max) * 100) : 0
   const busy = chat.state === 'running' || chat.state === 'waiting'
@@ -162,7 +167,7 @@ export function InfoPane({ open }: PaneProps) {
           {limit && (
             <Row name={limit.label}>
               {showLimit(limit, display).text}
-              {limit.resetsAt ? ` · ${resets(limit.resetsAt, now).replace(/^R/, 'r')}` : ''}
+              {limit.resetsAt ? ` · ${resets(limit.resetsAt, now, true).replace(/^R/, 'r')}` : ''}
             </Row>
           )}
           <Row name="Model">{model}</Row>
