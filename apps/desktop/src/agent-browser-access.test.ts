@@ -41,6 +41,7 @@ function fakeGuest(session: Session, type = 'webview') {
     capturePage: vi.fn(async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' })),
     loadURL: vi.fn(async () => undefined),
     isLoading: () => false,
+    isLoadingMainFrame: () => false,
     on: vi.fn(),
     removeListener: vi.fn(),
   }
@@ -210,6 +211,8 @@ class EventGuest extends EventEmitter {
   url = 'http://127.0.0.1:3000/app'
   title = 'App'
   loading = false
+  /** Only a frame inside the page still loads. */
+  frameLoading = false
   destroyed = false
   constructor(readonly session: Session) {
     super()
@@ -218,7 +221,8 @@ class EventGuest extends EventEmitter {
   isDestroyed = () => this.destroyed
   getURL = () => this.url
   getTitle = () => this.title
-  isLoading = () => this.loading
+  isLoading = () => this.loading || this.frameLoading
+  isLoadingMainFrame = () => this.loading
   executeJavaScript = vi.fn(async () => 'page world')
   executeJavaScriptInIsolatedWorld = vi.fn(async () => 'own world')
   capturePage = vi.fn(async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' }))
@@ -277,6 +281,13 @@ describe('cancelling agent acts before they execute on a slow-loading page (S094
     guest.emit('did-stop-loading')
     expect(await liveClick).toBe('own world')
     expect(guest.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not hold a click back for a frame in the page that keeps loading', async () => {
+    const guest = new EventGuest(agentSession)
+    guest.frameLoading = true
+    expect(await runAgentAct(guest, { kind: 'isolated', code: 'click()' })).toBe('own world')
+    expect(await runAgentAct(guest, { kind: 'script', code: '1' })).toBe('page world')
   })
 
   it('aborts settledPage immediately when its command is cancelled', async () => {
