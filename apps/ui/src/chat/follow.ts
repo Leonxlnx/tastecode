@@ -47,6 +47,17 @@ export function readFrom(el: Element): boolean {
     message sent): a glide of Find's that is still under way gives way to that (FindBar.tsx). */
 export const PUT = 'yl-put'
 
+const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
+/** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
+const UNMOVED_MS = 200
+
+/** Whether something between `el` and `box` (a long output, a code block) scrolls up first. */
+function takesUp(el: EventTarget | null, box: HTMLElement): boolean {
+  for (let at = el instanceof Element ? el : null; at && at !== box; at = at.parentElement)
+    if (at.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(at).overflowY)) return true
+  return false
+}
+
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
@@ -81,6 +92,12 @@ export function followEnd(
   // Not following since `hold`, and the frame it looks in whether the view is at the end again.
   let held = false
   let settling = 0
+  // The reader turned the wheel (or pressed a key) upwards: not following until they come back
+  // down to the end. A smooth scroll starts with a pixel or two, less than the follower's own
+  // step, and the follower's next step ended it: the first turns of the wheel did nothing.
+  let away = false
+  let seen = 0
+  let unmoved = 0
   // Until when what comes in late is placed at once (`redrawn`).
   let late = 0
   const end = () => box.scrollHeight - box.clientHeight
@@ -126,6 +143,7 @@ export function followEnd(
     if (anyway) {
       stuck = true
       held = false
+      away = false
       sent = true
       box.dispatchEvent(new Event(PUT))
     }
@@ -136,7 +154,47 @@ export function followEnd(
     last = performance.now() - 16
     frame = requestAnimationFrame(tick)
   }
+  const letGo = () => {
+    if (!stuck || box.scrollTop <= 0) return
+    seen = box.scrollTop
+    away = true
+    stuck = false
+    sent = false
+    walks.held = false
+    cancelAnimationFrame(frame)
+    frame = 0
+    clearTimeout(unmoved)
+    // Nothing scrolled after all (the key was another's): it goes on following.
+    unmoved = window.setTimeout(() => {
+      if (!away || box.scrollTop !== seen) return
+      away = false
+      stuck = true
+      toEnd()
+    }, UNMOVED_MS)
+  }
+  const onWheel = (e: WheelEvent) => {
+    if (e.deltaY < 0 && !e.ctrlKey && !e.shiftKey && !takesUp(e.target, box)) letGo()
+  }
+  const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || !UP_KEYS.has(e.key)) return
+    const { target } = e
+    if (target instanceof HTMLElement && target.closest('input, textarea, [contenteditable]'))
+      return
+    if (!takesUp(target, box)) letGo()
+  }
   const onScroll = () => {
+    if (away) {
+      const down = box.scrollTop > seen
+      seen = box.scrollTop
+      const far = end() - seen
+      // Back down at the end: it follows again.
+      if (down && far < NEAR) {
+        away = false
+        stuck = true
+        put = Math.round(seen)
+      }
+      return onFar?.(far)
+    }
     // The browser pulled the view up because the column got shorter (a line above the end went
     // away): that scroll event can arrive after the next growth was laid out, and then read as
     // the reader having scrolled away. It is the follower's own, still at the end.
@@ -219,6 +277,8 @@ export function followEnd(
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)
   box.addEventListener('scroll', onScroll, { passive: true })
+  box.addEventListener('wheel', onWheel, { passive: true })
+  box.addEventListener('keydown', onKey)
   place(end())
   return {
     toEnd,
@@ -226,6 +286,7 @@ export function followEnd(
       box.dispatchEvent(new Event(PUT))
       stuck = false
       held = true
+      away = false
       sent = false
       walks.held = false
       cancelAnimationFrame(frame)
@@ -242,6 +303,9 @@ export function followEnd(
       watch.disconnect()
       inner.removeEventListener(GREW, onGrew)
       box.removeEventListener('scroll', onScroll)
+      box.removeEventListener('wheel', onWheel)
+      box.removeEventListener('keydown', onKey)
+      clearTimeout(unmoved)
       cancelAnimationFrame(frame)
       cancelAnimationFrame(settling)
     },

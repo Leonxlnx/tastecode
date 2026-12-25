@@ -200,6 +200,62 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('lets go at the first turn of the wheel upwards, however little it moved yet', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 60
+    layout()
+    frame()
+    const at = size.top
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    // A smooth scroll's first step: a pixel, less than the follower's own.
+    size.top = at - 1
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 10; i++) frame()
+    expect(size.top).toBe(at - 1)
+    size.tall += 60
+    layout()
+    for (let i = 0; i < 10; i++) frame()
+    expect(size.top).toBe(at - 1)
+    // Scrolled back down to the end, it follows again.
+    size.top = size.tall - size.view - 10
+    box.dispatchEvent(new Event('scroll'))
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(size.tall - size.view)
+    follower.stop()
+  })
+
+  it('goes on following when a turn of the wheel upwards moved nothing', () => {
+    vi.useFakeTimers()
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    vi.advanceTimersByTime(300)
+    vi.useRealTimers()
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
+    follower.stop()
+  })
+
+  it('keeps following while the wheel turns a long output inside the chat', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const output = document.createElement('div')
+    output.style.overflowY = 'auto'
+    inner.append(output)
+    output.scrollTop = 40
+    const follower = followEnd(box, inner)
+    output.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
+    follower.stop()
+  })
+
   it('says how far the end is as an answer grows below the reader who scrolled up', () => {
     const { box, inner, size } = scroller(1000, 500)
     const far = vi.fn()
