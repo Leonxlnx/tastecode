@@ -23,7 +23,10 @@ const EFFORTS = ['low', 'medium', 'high']
 const FAST = { id: 'priority', name: 'Fast', description: '' }
 const roster = makeRoster(
   [
-    makeSource('claude-code', 'Claude Code', {}, [makeModel('opus', 'Opus', true, EFFORTS)]),
+    makeSource('claude-code', 'Claude Code', {}, [
+      makeModel('opus', 'Opus', true, EFFORTS),
+      makeModel('sonnet', 'Sonnet', false, EFFORTS),
+    ]),
     makeSource('codex', 'Codex', { steer: true }, [
       { ...makeModel('gpt-5.5', 'GPT-5.5', true, EFFORTS), serviceTiers: [FAST] },
     ]),
@@ -55,6 +58,7 @@ const engine = (
     defaults: {
       'thread.settings': () => ({ model: 'gpt-5.5', effort: 'high', approval: 'ask' }),
       'thread.changeProvider': () => ({}),
+      'thread.setSettings': ({ threadId: _chat, ...settings }: { threadId: string }) => settings,
       'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
       'thread.steerQueuedTurn': () => ({}),
     },
@@ -276,7 +280,7 @@ describe('each message goes to the agent it was written for', () => {
   it('also when it was written while the chat was still being made', async () => {
     const made = deferred()
     const h = await openChat({ 'thread.start': () => made.promise })
-    h.send('one', { chat: 'ui-new', setup: CODEX, cwd: '/w/app' })
+    h.send('one', { chat: 'ui-new', setup: CODEX, cwd: '' })
     await wait()
     h.setSetup(CLAUDE, 'ui-new')
     h.send('two', { chat: 'ui-new', setup: CLAUDE })
