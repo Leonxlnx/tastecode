@@ -1003,7 +1003,12 @@ export function NewDesign() {
       if (event.defaultPrevented) return
       // A key the person chose acts as the one its shortcut comes with (appKeys.ts).
       const e = ownPress(event)
-      if (!e) return
+      if (!e) {
+        // Nothing here, and nothing of the system's either: ⌘W closes the window on a Mac. There
+        // ⌃ and a letter stays the text's (⌃B is a step back).
+        if (!MAC || event.metaKey) event.preventDefault()
+        return
+      }
       const tool = paneForKey(e)
       if (tool) {
         e.preventDefault()

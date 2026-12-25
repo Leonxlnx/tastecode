@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { Heading } from '../../Settings'
-import { whoHas } from '../../appKeys'
+import { resetKey, whoHas } from '../../appKeys'
 import {
   chooseKeys,
   chosenFrom,
@@ -55,6 +55,8 @@ function Asking({ id, label, onDone }: { id: KeyId; label: string; onDone: () =>
   useEffect(() => {
     // Before everything else in the window: the keys pressed now are a choice, not a command.
     const onKey = (e: KeyboardEvent) => {
+      // An item of the desktop's menu, not a key (appKeys.ts).
+      if (e.detail > 0) return
       // The offer's own button is pressed with the keyboard as any other.
       if (
         document.activeElement === take.current &&
@@ -76,9 +78,12 @@ function Asking({ id, label, onDone }: { id: KeyId; label: string; onDone: () =>
       const key = chosenFrom(e)
       if (!key)
         return setTrouble({
-          text: MAC
-            ? 'Use ⌘ or ⌃ with a letter, a number or a sign.'
-            : 'Use Ctrl with a letter, a number or a sign.',
+          text:
+            e.ctrlKey && e.altKey
+              ? 'That can’t be used on this keyboard.'
+              : MAC
+                ? 'Use ⌘ or ⌃ with a letter, a number or a sign.'
+                : 'Use Ctrl with a letter, a number or a sign.',
         })
       const other = whoHas(e, id)
       if (other)
@@ -102,6 +107,15 @@ function Asking({ id, label, onDone }: { id: KeyId; label: string; onDone: () =>
       <span className="yl-keys__say" role="status">
         {trouble?.text ?? 'Backspace for none'}
       </span>
+      <button
+        ref={field}
+        className="yl-keys__field"
+        aria-label={`New keys for ${label}`}
+        onClick={onDone}
+      >
+        Press keys
+      </button>
+      {/* Drawn before the field, but the Tab key goes on to it from there. */}
       {trouble?.take && (
         <button
           ref={take}
@@ -115,14 +129,6 @@ function Asking({ id, label, onDone }: { id: KeyId; label: string; onDone: () =>
           Use it here
         </button>
       )}
-      <button
-        ref={field}
-        className="yl-keys__field"
-        aria-label={`New keys for ${label}`}
-        onClick={onDone}
-      >
-        Press keys
-      </button>
     </span>
   )
 }
@@ -157,7 +163,16 @@ export function ShortcutsPage({
         <div key={group.name}>
           <Heading title={group.name}>
             {at === 0 && Object.keys(chosen).length > 0 && (
-              <button className="yl-set__btn" onClick={() => resetKeys()}>
+              <button
+                className="yl-set__btn"
+                onClick={() => {
+                  resetKeys()
+                  // It goes with its press.
+                  page.current
+                    ?.querySelector<HTMLElement>('[data-key-id]')
+                    ?.focus({ preventScroll: true })
+                }}
+              >
                 Reset all
               </button>
             )}
@@ -186,7 +201,7 @@ export function ShortcutsPage({
                             className="yl-set__btn"
                             aria-label={`Reset ${label}`}
                             onClick={() => {
-                              resetKeys(id)
+                              resetKey(id)
                               page.current
                                 ?.querySelector<HTMLElement>(`[data-key-id="${id}"]`)
                                 ?.focus({ preventScroll: true })

@@ -42,6 +42,7 @@
 
 .yl-keys__field {
   flex: none;
+  order: 1;
   height: 22px;
   padding: 0 8px;
   border-radius: calc(5px * var(--th-round, 1));

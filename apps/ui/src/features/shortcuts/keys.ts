@@ -81,7 +81,11 @@ function tell(next: Choices) {
   for (const listener of listeners) listener()
 }
 
-function save(next: Choices) {
+/** Keeps these choices, in place of all there were; `undefined` is none. */
+export function keepKeys(change: Choices) {
+  const next = Object.fromEntries(
+    Object.entries(change).filter(([, one]) => one !== undefined),
+  ) as unknown as Choices
   try {
     if (Object.keys(next).length > 0) localStorage.setItem(STORE, JSON.stringify(next))
     else localStorage.removeItem(STORE)
@@ -101,16 +105,11 @@ export const chosenKeys = (): Choices => choices
 
 /** Gives shortcuts other keys, or none (`null`), in one step. */
 export function chooseKeys(change: Choices) {
-  save({ ...choices, ...change })
+  keepKeys({ ...choices, ...change })
 }
 
-/** The keys the app comes with again: one shortcut's, or everyone's. */
-export function resetKeys(id?: KeyId) {
-  if (id === undefined) return save({})
-  save(
-    Object.fromEntries(Object.entries(choices).filter(([one]) => one !== id)) as unknown as Choices,
-  )
-}
+/** Every shortcut has the key it comes with again. */
+export const resetKeys = () => keepKeys({})
 
 export function keyLabel(one: Chosen): string {
   if (MAC)
@@ -139,7 +138,8 @@ function labels(now: Choices): Labels {
       if (one === undefined) return own
       if (one === null) return undefined
       const mod = MAC && one.mod === 'primary' ? 'Meta' : 'Control'
-      return `${mod}+${one.alt ? 'Alt+' : ''}${one.shift ? 'Shift+' : ''}${one.name}`
+      const key = one.name.replace(' ', '')
+      return `${mod}+${one.alt ? 'Alt+' : ''}${one.shift ? 'Shift+' : ''}${key}`
     },
   })
 }
@@ -191,7 +191,10 @@ export function chosenFrom(e: Press): Chosen | undefined {
     (place && (e.altKey || (e.shiftKey && /\d/.test(place)) || !/^[\p{L}\p{N}]$/u.test(e.key))
       ? place
       : e.key.length === 1
-        ? e.key.toUpperCase()
+        ? // ß has no capital of one letter.
+          e.key.toUpperCase().length === 1
+          ? e.key.toUpperCase()
+          : e.key
         : place)
   if (!name) return undefined
   return {
@@ -212,4 +215,4 @@ export function chosenInTerminal(e: Press): boolean {
 }
 
 export const shellKey = (one: Chosen) =>
-  !MAC && !one.shift && !one.alt && /^Key[A-Z]$/.test(one.code)
+  (!MAC || one.mod === 'control') && !one.shift && !one.alt && /^Key[A-Z]$/.test(one.code)

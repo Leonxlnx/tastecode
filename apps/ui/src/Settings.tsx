@@ -1076,7 +1076,7 @@ const own = (rows: KeyRow[]): ShortcutRow[] =>
     id,
     label,
     keys,
-    note: shell && !MAC ? '(not in a Terminal)' : undefined,
+    note: shell ? '(not in a Terminal)' : undefined,
   }))
 
 function shortcutGroups(chosen: Choices): { name: string; rows: ShortcutRow[] }[] {

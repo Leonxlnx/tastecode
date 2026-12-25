@@ -1,11 +1,19 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ownPress, whoHas, windowChords, windowKeyGroups, panelKeyRows } from '../../appKeys'
+import {
+  ownPress,
+  panelKeyRows,
+  resetKey,
+  whoHas,
+  windowChords,
+  windowKeyGroups,
+} from '../../appKeys'
 import {
   chooseKeys,
   chosenFrom,
   chosenInTerminal,
+  chosenKeys,
   keyLabel,
   resetKeys,
   useKeys,
@@ -68,6 +76,27 @@ describe('a key the person chose', () => {
     expect(ownPress(press('д', 'KeyL'))).toMatchObject({ key: 'b' })
   })
 
+  it('leaves the items of the desktop’s menu as they are', () => {
+    choose('sidebar', press('l', 'KeyL'))
+    const item = press('b', 'KeyB', { detail: 1 })
+    expect(ownPress(item)).toBe(item)
+  })
+
+  it('leaves other alphabets the letter that stands on the key', () => {
+    expect(ownPress(press('л', 'KeyK'))).toMatchObject({ key: 'k', code: 'KeyK' })
+    // Latin layouts have their letters elsewhere: the letter counts, not the place.
+    const own = press('y', 'KeyZ')
+    expect(ownPress(own)).toBe(own)
+  })
+
+  it('goes from every shortcut that had it when its own takes it back', () => {
+    chooseKeys({ search: null, sidebar: chosenFrom(press('k', 'KeyK'))! })
+    chooseKeys({ nextTab: chosenFrom(press('b', 'KeyB'))!, waiting: null })
+    resetKey('search')
+    // Search has Ctrl K, so the sidebar has Ctrl B, so the next tab has Ctrl Tab again.
+    expect(chosenKeys()).toEqual({ waiting: null })
+  })
+
   it('can be the one another shortcut had, once that one has none', () => {
     chooseKeys({ search: null, sidebar: chosenFrom(press('k', 'KeyK'))! })
     expect(ownPress(press('k', 'KeyK'))).toMatchObject({ key: 'b' })
@@ -99,6 +128,9 @@ describe('a key the person chose', () => {
     choose('sidebar', plain)
     // ⌘ and a letter means nothing to a shell.
     expect(chosenInTerminal(plain)).toBe(MAC)
+    const stop = press('c', 'KeyC', { ctrlKey: true, metaKey: false })
+    choose('sidebar', stop)
+    expect(chosenInTerminal(stop)).toBe(false)
   })
 
   it('stays after a restart, and a damaged list changes nothing', async () => {
@@ -131,6 +163,7 @@ describe('what can be a shortcut', () => {
     expect(name(press('!', 'Digit1', { shiftKey: true }))).toBe('1')
     expect(name(press('L', 'KeyL', { shiftKey: true }))).toBe('L')
     expect(name(press('ö', 'Semicolon'))).toBe('Ö')
+    expect(name(press('ß', 'Minus'))).toBe('ß')
   })
 
   it('says what already has it', () => {
@@ -139,6 +172,10 @@ describe('what can be a shortcut', () => {
     const copy = whoHas(press('c', 'KeyC'), 'sidebar')
     expect(copy?.label).toBe('Copy')
     expect(copy?.id).toBeUndefined()
+    // In a Terminal, and on a keyboard with other letters.
+    expect(whoHas(press('C', 'KeyC', { shiftKey: true }), 'sidebar')?.label).toBe('Copy')
+    expect(whoHas(press('с', 'KeyC'), 'sidebar')?.label).toBe('Copy')
+    expect(whoHas(press('л', 'KeyK'), 'sidebar')?.id).toBe('search')
     // A number goes to a tab: that one can't be given up.
     expect(whoHas(press('3', 'Digit3'), 'sidebar')?.id).toBeUndefined()
     expect(whoHas(press('3', 'Digit3'), 'sidebar')?.label).toBe('Go to a tab')
@@ -214,6 +251,7 @@ describe('Settings › Keyboard shortcuts', () => {
     expect(within(key(SIDEBAR)).getByText(MAC ? '⌘K' : 'Ctrl K')).toBeTruthy()
     expect(within(key('Search')).getByText('None')).toBeTruthy()
     fireEvent.click(ui.getByRole('button', { name: 'Reset all' }))
+    expect(document.activeElement).toBe(key('Search'))
     expect(within(key('Search')).getByText(MAC ? '⌘K' : 'Ctrl K')).toBeTruthy()
     end()
   })

@@ -14,6 +14,7 @@
  */
 import {
   chosenKeys,
+  keepKeys,
   keyLabel,
   pressedChosen,
   shellKey,
@@ -44,8 +45,8 @@ export type Chord = {
 
 /** `fromPages`: the window takes these presses from a focused Browser page too. Required, so
     a new row has to choose. `id`: a person can change its key. `shell`: a Terminal sends the
-    key it comes with to its shell, which has its own use for it (Terminal.tsx leftToApp); with ⌘
-    on a Mac the app keeps it. */
+    key it has to its shell, which has its own use for it (Terminal.tsx leftToApp). With ⌘ on a
+    Mac the app keeps it. */
 export type KeyRow = {
   id?: KeyId
   label: string
@@ -75,7 +76,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
         {
           id: 'search',
           label: 'Search',
-          shell: true,
+          shell: !MAC,
           keys: mod('K'),
           chords: [primary('k')],
           fromPages: false,
@@ -111,7 +112,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
         {
           id: 'sidebar',
           label: 'Open or close the sidebar',
-          shell: true,
+          shell: !MAC,
           keys: mod('B'),
           chords: [primary('b')],
           fromPages: false,
@@ -120,7 +121,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
         {
           id: 'panel',
           label: 'Open or close the right panel',
-          shell: true,
+          shell: !MAC,
           keys: alt('B'),
           chords: [primary('b', { alt: true })],
           fromPages: false,
@@ -128,7 +129,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
         {
           id: 'wide',
           label: 'Hide the chat',
-          shell: true,
+          shell: !MAC,
           keys: alt('E'),
           chords: [primary('e', { alt: true })],
           fromPages: false,
@@ -136,7 +137,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
         {
           id: 'editor',
           label: 'Open the folder in your code editor',
-          shell: true,
+          shell: !MAC,
           keys: EDITOR_KEYS,
           chords: [primary('o')],
           fromPages: false,
@@ -158,7 +159,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
         {
           id: 'newTab',
           label: 'New tab',
-          shell: true,
+          shell: !MAC,
           keys: `${mod('T')}  or  ${mod('N')}`,
           chords: [primary('t'), primary('n')],
           fromPages: true,
@@ -166,7 +167,7 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
         {
           id: 'closeTab',
           label: 'Close tab',
-          shell: true,
+          shell: !MAC,
           keys: mod('W'),
           chords: [primary('w')],
           fromPages: true,
@@ -205,6 +206,7 @@ function ownPanelRows(): KeyRow[] {
     keys: tool.keys,
     chords: [tool.chord],
     fromPages: false,
+    shell: !MAC && !tool.chord.shift && !tool.chord.alt,
   }))
 }
 
@@ -250,16 +252,46 @@ function pressed(chord: Chord, e: Press, either = false): boolean {
   )
 }
 
-export type OwnPress = Press & Pick<KeyboardEvent, 'repeat' | 'preventDefault'>
+export type OwnPress = Press & Pick<KeyboardEvent, 'repeat' | 'detail' | 'preventDefault'>
+
+/** The `detail` of a press that stands for an item of the desktop's menu (apps/desktop
+    luneri-bridge.ts); a real one has 0. */
+const FROM_MENU = 1
+
+/** On a layout with other letters (Cyrillic, Greek) Ctrl and the K key give "л": such a press
+    means the letter that stands on the key otherwise, as in every other app. */
+function latinKey(e: Pick<Press, 'key' | 'code'>): string {
+  const letter = /^Key([A-Z])$/.exec(e.code)?.[1]
+  return letter && /^\p{L}$/u.test(e.key) && !/^\p{Script=Latin}$/u.test(e.key)
+    ? letter.toLowerCase()
+    : e.key
+}
 
 /**
  * The press the window's handler should act on. A chosen key becomes the one its shortcut comes
  * with, so the handler knows only those; the key a shortcut came with means nothing any more once
- * the person gave it another (`null`). Without a choice, the press itself.
+ * the person gave it another (`null`). Without a choice, the press itself. An item of the
+ * desktop's menu always does what it says.
  */
 export function ownPress(e: OwnPress): OwnPress | null {
   const chosen = chosenKeys()
-  if (Object.keys(chosen).length === 0) return e
+  const { code, ctrlKey, metaKey, altKey, shiftKey, repeat, detail } = e
+  const key = latinKey(e)
+  const press: OwnPress =
+    key === e.key
+      ? e
+      : {
+          key,
+          code,
+          ctrlKey,
+          metaKey,
+          altKey,
+          shiftKey,
+          repeat,
+          detail,
+          preventDefault: () => e.preventDefault(),
+        }
+  if (Object.keys(chosen).length === 0 || detail === FROM_MENU) return press
   const changed = [...ownGroups().flatMap((group) => group.rows), ...ownPanelRows()].filter(
     (row) => row.id && chosen[row.id] !== undefined,
   )
@@ -277,16 +309,46 @@ export function ownPress(e: OwnPress): OwnPress | null {
       metaKey: own.mod === 'primary' && MAC,
       shiftKey: own.shift === true,
       altKey: own.alt === true,
-      repeat: e.repeat,
+      repeat,
+      detail,
       preventDefault: () => e.preventDefault(),
     }
   }
-  return changed.some((one) => one.chords.some((chord) => pressed(chord, e, true))) ? null : e
+  return changed.some((one) => one.chords.some((chord) => pressed(chord, press, true)))
+    ? null
+    : press
 }
+
+/** Gives a shortcut the key it comes with again. One that was given that key meanwhile goes back
+    to its own too: two with the same key would leave one of them dead. */
+export function resetKey(id: KeyId) {
+  const rows = [...ownGroups().flatMap((group) => group.rows), ...ownPanelRows()]
+  const without = (id: KeyId, choices: Choices): Choices => {
+    let rest: Choices = { ...choices, [id]: undefined }
+    const own = rows.find((row) => row.id === id)?.chords ?? []
+    for (const other of Object.keys(choices) as KeyId[]) {
+      const one = rest[other]
+      if (one && own.some((chord) => pressed(chord, pressOf(one)))) rest = without(other, rest)
+    }
+    return rest
+  }
+  keepKeys(without(id, chosenKeys()))
+}
+
+/** The press that makes a chosen key. */
+const pressOf = ({ mod, code, name, shift, alt }: Chosen): Press => ({
+  key: latinKey({ key: name.toLowerCase(), code }),
+  code,
+  ctrlKey: mod === 'control' || !MAC,
+  metaKey: mod === 'primary' && MAC,
+  shiftKey: shift,
+  altKey: alt,
+})
 
 /** Keys that mean something in a text, a file or the system, whatever the person chooses. */
 const TAKEN: { label: string; chords: Chord[] }[] = [
-  { label: 'Copy', chords: [primary('c')] },
+  // With Shift: a Terminal's, where Ctrl+C stops what runs.
+  { label: 'Copy', chords: [primary('c'), primary('c', { shift: true })] },
   { label: 'Paste', chords: [primary('v'), primary('v', { shift: true })] },
   { label: 'Cut', chords: [primary('x')] },
   { label: 'Select all', chords: [primary('a')] },
@@ -316,7 +378,9 @@ const TAKEN: { label: string; chords: Chord[] }[] = [
 /** What already has this key: another shortcut (with its `id` when it can give it up). */
 export function whoHas(e: Press, except: KeyId): { id?: KeyId; label: string } | undefined {
   const rows = [...windowKeyGroups().flatMap((group) => group.rows), ...panelKeyRows()]
+  const { code, ctrlKey, metaKey, altKey, shiftKey } = e
+  const press = { key: latinKey(e), code, ctrlKey, metaKey, altKey, shiftKey }
   return [...rows.filter((row) => row.id !== except), ...TAKEN].find((row) =>
-    row.chords.some((chord) => pressed(chord, e)),
+    row.chords.some((chord) => pressed(chord, press)),
   )
 }
