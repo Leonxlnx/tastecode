@@ -1755,7 +1755,15 @@ async function reversePatch(
     await write()
   } catch (error) {
     if (error instanceof ApplyRefusedError && (await standsAsRead(root, original))) throw error
-    throw new UndoStoppedError(await putBackOriginals(root, [...original.keys()], original), error)
+    // Git may have touched any of them, and what it left is what stands there now.
+    const paths = [...original.keys()]
+    const final = new Map<string, StagedEntry>()
+    for (const rel of paths) {
+      const now = await readStagedEntry(path.join(root, ...rel.split('/')))
+      if (now !== 'unsupported') final.set(rel, now)
+    }
+    const left = await putBackOriginals(root, paths, { original, final }, new Set(paths))
+    throw new UndoStoppedError(left, error)
   }
 }
 

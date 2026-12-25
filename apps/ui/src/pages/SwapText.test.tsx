@@ -88,8 +88,6 @@ describe('with less motion', () => {
   })
 })
 
-})
-
 describe('which side a word is held on', () => {
   // happy-dom lays nothing out: `grows` says what the box does with the width it is given.
   const swap = async (grows: 'left' | 'right' | 'not' | 'late') => {

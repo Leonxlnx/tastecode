@@ -1630,7 +1630,7 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(existsSync(folder)).toBe(false)
     const [branch] = git('branch', '--list', 'harness/*').split(/\s+/).filter(Boolean)
     expect(git('show', `${branch}:b.txt`)).toBe('not committed')
-    })
+  })
 
   it('goes on only once it is saved, when it is told to while those below it still stop', async () => {
     const h = harness({ worktrees: own })
