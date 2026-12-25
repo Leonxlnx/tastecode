@@ -8,6 +8,7 @@ import {
   Painter,
   STREAM_MS,
   streamWait,
+  warmCode,
   type Painted,
 } from './highlight'
 
@@ -35,6 +36,25 @@ describe('the language a fence names', () => {
     expect(fileOf('dockerfile')).toBe('Dockerfile')
     expect(fileOf('')).toBe('code.txt')
     expect(fileOf('nonsense-lang')).toBe('code.txt')
+  })
+})
+
+describe('what the first block needs', () => {
+  it('is there before it: the font at once, the common grammars in free moments', async () => {
+    const load = vi.fn(async (_font: string) => [])
+    vi.stubGlobal('document', { fonts: { load } })
+    vi.stubGlobal('requestIdleCallback', (run: () => void) => setTimeout(run, 0))
+    try {
+      expect(grammar('JSON').support).toBeUndefined()
+      warmCode()
+      warmCode()
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(load.mock.calls[0]![0]).toContain('Geist Mono Variable')
+      await vi.waitFor(() => expect(grammar('JSON').support).toBeDefined(), 20_000)
+      expect(grammar('TypeScript').support).toBeDefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

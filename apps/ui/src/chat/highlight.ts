@@ -259,6 +259,35 @@ function loadEngine(): Promise<Engine> {
   return engine
 }
 
+/** The languages agents write most: their grammars wait for the first block, not it for them. */
+const FIRST = ['ts', 'sh', 'json']
+let warmed = false
+
+/**
+ * Gets what the first code block needs before there is one: the code's font at once (a chat
+ * that opened before it had come drew its code in another font, and every line changed its
+ * width when it did), the painter and the common grammars one at a time, in free moments.
+ */
+export function warmCode() {
+  if (warmed) return
+  warmed = true
+  if (typeof document !== 'undefined')
+    document.fonts?.load('400 12px "Geist Mono Variable"').catch(() => undefined)
+  if (typeof requestIdleCallback !== 'function') return
+  const idle = () =>
+    new Promise<void>((resolve) => requestIdleCallback(() => resolve(), { timeout: 5000 }))
+  void (async () => {
+    await idle()
+    const ready = await loadEngine()
+    for (const word of FIRST) {
+      await idle()
+      await ready.find(word)?.load()
+    }
+  })().catch(() => {
+    // Not here now: the first block loads it, as before.
+  })
+}
+
 /** The language a fence names, said for a label: "TypeScript", "Shell"; the word as written
     for one not known; "Plain text" for none (the Files editor's words). */
 export function labelOf(word: string): string {

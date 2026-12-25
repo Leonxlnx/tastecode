@@ -177,6 +177,17 @@
   color: color-mix(in oklab, var(--nd-text) 92%, var(--nd-text-2));
 }
 
+/* A block that stood there plain takes its colours softly (CodeBlock.tsx `soft`). */
+.yl-md__code[data-ink] .f-code-l > span {
+  animation: f-code-ink 200ms ease backwards;
+}
+
+@keyframes f-code-ink {
+  from {
+    color: inherit;
+  }
+}
+
 .f-code-h,
 .f-code-b {
   font-weight: 500;
@@ -428,6 +439,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .yl-md__code[data-ink] .f-code-l > span,
   .f-code-word {
     animation: none;
   }

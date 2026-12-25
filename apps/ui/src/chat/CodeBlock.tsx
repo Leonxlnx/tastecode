@@ -47,6 +47,9 @@ function Pieces({ pieces }: { pieces: readonly Piece[] }) {
   )
 }
 
+/** The longest block whose colours fade in, in lines. */
+const SOFT_LINES = 60
+
 /** A line: its pieces once coloured, its text while plain. */
 type Row = Line | string
 
@@ -132,6 +135,10 @@ export function CodeBlock({
   // One that came in while it was read keeps its header as its fence closes: taken away then
   // (a one-line block has none), everything under it jumped up.
   const [came] = useState(!closed)
+  // One shown plain first, whole, takes its colours softly when they come (code.css); not a
+  // long one, whose every word would be drawn again for each frame of it.
+  const [plain] = useState(closed && coloured === null)
+  const soft = plain && coloured !== null && coloured.lines.length <= SOFT_LINES
 
   useEffect(() => {
     const el = root.current
@@ -157,6 +164,7 @@ export function CodeBlock({
       className="yl-md__code"
       ref={root}
       data-wrap={wrap || undefined}
+      data-ink={soft || undefined}
       data-one={(!came && !text.trimEnd().includes('\n')) || undefined}
     >
       <span className="f-code-bar">
