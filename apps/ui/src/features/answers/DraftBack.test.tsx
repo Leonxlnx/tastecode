@@ -218,5 +218,11 @@ describe('a message sent before the app closed', () => {
       then()
       expect(await drawn()).toBe('first\n\n[a.txt]')
     })
+
+    it('under a message that is only a file itself', async () => {
+      keepDraft('c1', '', [{ name: 'f1', at: 0 }])
+      back('m1', '', { parts: [{ file: { name: 'b.txt', path: '/b.txt' } }] })
+      expect(await drawn()).toBe('[a.txt]\n\n[a.txt]')
+    })
   })
 })

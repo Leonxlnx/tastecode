@@ -28,8 +28,11 @@ function takeOut(chat: string, nodes: ChildNode[], words: (string | null)[]) {
   if (!box) return
   if (nodes.some((node, at) => node.parentNode !== box || node.textContent !== words[at])) return
   // With the blank line that parted it from what's before it, or above it all, from what's after.
-  const line = nodes[0]!.previousSibling ?? nodes.at(-1)!.nextSibling
-  if (line instanceof Text && line.data === '\n\n') line.remove()
+  for (const line of [nodes[0]!.previousSibling, nodes.at(-1)!.nextSibling]) {
+    if (!(line instanceof Text) || line.data !== '\n\n') continue
+    line.remove()
+    break
+  }
   for (const node of nodes) node.remove()
   if (box.isConnected) box.dispatchEvent(new Event('input', { bubbles: true }))
   // Its tab shows another chat: the box takes up what it still holds when it's drawn again.

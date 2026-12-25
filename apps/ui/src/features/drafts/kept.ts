@@ -25,8 +25,9 @@ const CLASSIC_TAKEN = 'yolren.drafts.classic'
 const CLASSIC_NEW_CHAT = 'new-chat'
 /** At most this many chats keep a draft (the oldest go first). */
 const MOST = 100
-/** A draft longer than this is kept up to it. */
-const LONGEST = 100_000
+/** A draft longer than this is kept up to it. A message that didn't go out stands above the draft
+    and counts too, so a long log that was pasted has to fit with what came after it. */
+const LONGEST = 500_000
 
 /** `going`: its chat was asked to be deleted, and the server hasn't said yet (`draftGoes`). */
 type Draft = { text: string; files?: Placed[]; at: number; going?: true }
@@ -252,6 +253,9 @@ function wordsBefore(box: HTMLElement, place: Range) {
 /** Where a draft's file goes in a box that holds its words: in one piece, as they are put back,
     or (a box that has been typed in since) at their end. */
 function placeIn(box: HTMLElement, at: number) {
+  // An empty one gets a text for it: a place in the box itself would stay in front of a message
+  // that is put above the draft while its file is on its way.
+  if (!box.firstChild) box.append('')
   const words = box.firstChild
   const place = document.createRange()
   if (words instanceof Text && words === box.lastChild)
