@@ -17,6 +17,7 @@
  * control, a screen reader hears each step's name and place.
  */
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -81,16 +82,19 @@ function Words({ text }: { text: string }) {
       one.style.setProperty('--w', String(tops.indexOf(one.offsetTop) * 3))
   }, [text])
   return text.split(' ').map((word, index, all) => (
-    <span
-      key={index}
-      ref={(el) => {
-        if (el) spans.current[index] = el
-      }}
-      className="f-onboard__word"
-    >
-      {word}
+    // The space stands between the words, not in them: at a line's end it would count as width and
+    // push the line off the middle.
+    <Fragment key={index}>
+      <span
+        ref={(el) => {
+          if (el) spans.current[index] = el
+        }}
+        className="f-onboard__word"
+      >
+        {word}
+      </span>
       {index < all.length - 1 ? ' ' : ''}
-    </span>
+    </Fragment>
   ))
 }
 

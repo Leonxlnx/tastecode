@@ -177,6 +177,9 @@ describe('the steps', () => {
     }
     draw()
     expect(title()).toBe('Every coding agent you use, in one calm place.')
+    // A space in a word's own box would push a line that ends with it off the middle.
+    for (const word of host.querySelectorAll('.f-onboard__word'))
+      expect(word.textContent).toMatch(/^\S+$/)
     expect(host.textContent).toContain('Step 1 of 4')
     press('Get started')
     expect(title()).toBe('Your agents')

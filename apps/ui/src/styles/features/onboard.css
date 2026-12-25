@@ -2707,6 +2707,11 @@ button.f-onboard__btn:hover,
   --f-onboard-halo: 0 0 4px rgb(8 8 10), 0 0 26px rgb(8 8 10);
 }
 
+/* Without a graphics card there is no wallpaper: on the plain ground the halo was a dark smudge. */
+html[data-render='soft'] .f-onboard--window {
+  --f-onboard-halo: none;
+}
+
 .f-onboard__back,
 .f-onboard__skip,
 .f-onboard__hero-acts .f-onboard__skip,
