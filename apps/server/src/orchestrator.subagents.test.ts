@@ -1605,6 +1605,27 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     await h.orchestrator.undoRestore(parent.id, undo)
   })
 
+  it('is saved on close although a sub-agent of its own takes longer to end there', async () => {
+    const h = harness({ worktrees: own })
+    const git = repository(h)
+    const { parent, child, folder } = await isolatedChild(h)
+    child.emit({
+      type: 'turn.started',
+      turn: { id: child.turnId, threadId: 'thread-2', status: 'running', createdAt: Date.now() },
+    })
+    await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it' })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    expect(h.started[2]!.workspacePath).toBe(folder)
+    const slow = h.sessions[2]!
+    slow.dispose = () => new Promise<void>((resolve) => setTimeout(resolve, 300))
+    writeFileSync(path.join(folder, 'b.txt'), 'not committed\n')
+
+    await h.orchestrator.close(parent.id)
+    expect(existsSync(folder)).toBe(false)
+    const [branch] = git('branch', '--list', 'harness/*').split(/\s+/).filter(Boolean)
+    expect(git('show', `${branch}:b.txt`)).toBe('not committed')
+  })
+
   it('leaves nothing behind when it changed nothing', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)

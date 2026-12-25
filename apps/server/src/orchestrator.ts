@@ -8476,8 +8476,12 @@ export class Orchestrator {
     this.#appAsks.withdrawAll(threadId)
     const owned = this.#store.ownedThreadIds(threadId)
     for (const id of [threadId, ...owned]) this.#subagents.release(id)
-    return owned.map(async (childId) => {
-      await this.#disposeThreadRuntime(childId)
+    const ended = owned.map((childId) => this.#disposeThreadRuntime(childId))
+    // One can work in the checkout of another, which is saved only once nobody writes there.
+    const allEnded = Promise.allSettled(ended)
+    return owned.map(async (childId, index) => {
+      await allEnded
+      await ended[index]
       const folder = this.#subagentCheckout(childId)?.path
       if (folder === undefined || !existsSync(folder)) return
       // A checkout that cannot be saved stays, with the work in it.
