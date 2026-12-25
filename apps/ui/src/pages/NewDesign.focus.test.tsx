@@ -81,6 +81,28 @@ vi.mock('../Settings', () => ({
     </button>
   ),
 }))
+// The panel and its Browser, drawn a moment after they are asked for, as the real one is.
+vi.mock('../RightPanel', async (original) => {
+  const { useEffect, useState } = await import('react')
+  const Address = () => {
+    const [drawn, setDrawn] = useState(false)
+    useEffect(() => {
+      const timer = setTimeout(() => setDrawn(true), 30)
+      return () => clearTimeout(timer)
+    }, [])
+    return drawn ? <input className="yl-address__field" /> : null
+  }
+  return {
+    ...(await original<typeof import('../RightPanel')>()),
+    RightPanel: ({ pane }: { pane: string | null }) => (
+      <div className="yl-panel">
+        <div className="yl-pane" data-on="">
+          {pane?.startsWith('browser') && <Address />}
+        </div>
+      </div>
+    ),
+  }
+})
 vi.mock('../Palette', () => ({ Palette: nothing }))
 vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
@@ -229,11 +251,11 @@ describe('the Browser opened beside a chat', () => {
     await click('row')
     expect(focused()).toBe('chat-box')
     await openBrowser()
-    await vi.waitFor(async () => {
-      await settle()
-      expect(address()).toBeTruthy()
-      expect(document.activeElement).toBe(address())
-    }, 20_000)
+    // Once for the field to be drawn, once for the focus that waits for it.
+    await settle()
+    await settle()
+    expect(address()).toBeTruthy()
+    expect(document.activeElement).toBe(address())
   })
 
   it('leaves the focus where the person went meanwhile', async () => {
@@ -242,11 +264,9 @@ describe('the Browser opened beside a chat', () => {
     await settle()
     await openBrowser()
     document.getElementById('nav-new')!.focus()
-    await vi.waitFor(async () => {
-      await settle()
-      expect(address()).toBeTruthy()
-    }, 20_000)
     await settle()
+    await settle()
+    expect(address()).toBeTruthy()
     expect(focused()).toBe('nav-new')
   })
 })
