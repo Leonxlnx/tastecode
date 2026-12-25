@@ -774,7 +774,9 @@ describe('structured diff review', () => {
       if (what === 'a file') writeFileSync(path.join(repo, 'a', 'keep.txt'), 'mine\n')
       else mkdirSync(path.join(repo, 'a', 'empty'))
 
-      await expect(reverseUnifiedDiff(repo, patch)).rejects.toThrow('unrelated files')
+      await expect(reverseUnifiedDiff(repo, patch)).rejects.toMatchObject({
+        cause: { message: 'Directory contains unrelated files and cannot be replaced: a' },
+      })
 
       expect(readFileSync(path.join(repo, 'a', 'b.txt'), 'utf8')).toBe('b\n')
       expect(readFileSync(path.join(repo, 'z.txt'), 'utf8')).toBe('after\n')
