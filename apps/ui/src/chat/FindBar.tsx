@@ -689,7 +689,7 @@ export function FindBar({
           <span
             className="yl-find__count"
             aria-live="polite"
-            data-none={(q && !ranges.length) || undefined}
+            data-none={(q && whole && !ranges.length) || undefined}
           >
             {q &&
               (ranges.length ? (
@@ -698,7 +698,8 @@ export function FindBar({
                   <span className="yl-find__of">/{ranges.length}</span>
                 </>
               ) : (
-                'None'
+                // Not while the rest of a long chat is still being drawn.
+                whole && 'None'
               ))}
           </span>
           <button
