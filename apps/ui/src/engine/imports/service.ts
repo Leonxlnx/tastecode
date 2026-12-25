@@ -89,7 +89,7 @@ export function createImportsService(deps: {
   let queued = false
   let asking = false
   let again = false
-  /** The next ask by itself, and after how long it comes. */
+  /** The ask planned next. A sooner one takes its place. */
   let waiting: { ms: number } | undefined
   /** How long the next ask after a failure waits. */
   let retry = RETRY_FAILED_MS
@@ -194,6 +194,7 @@ export function createImportsService(deps: {
     if (next.state === 'finished' && was !== 'finished') read()
   })
   connection.onResync(() => {
+    retry = RETRY_FAILED_MS
     if (watching) read()
   })
 

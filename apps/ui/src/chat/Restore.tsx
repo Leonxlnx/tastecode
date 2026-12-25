@@ -334,7 +334,9 @@ export function Restored({
 }) {
   const { restored } = useSyncExternalStore(subscribe, () => points.get(chat) ?? NONE)
   // Your messages aren't known until the chat is read (after a relaunch it starts empty).
-  const { loaded } = useChat(chat)
+  // It reads the chat its view shows: with a count of its own, a tab left behind was still told
+  // of every piece of an answer.
+  const { loaded } = useChat(chat, undefined, false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // Gone once you've sent something since, or a turn ran: it can't be offered any more.

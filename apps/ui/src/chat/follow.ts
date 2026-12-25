@@ -1,7 +1,12 @@
 import { reducedMotion } from '../pages/motion'
 import { AFTER_STALL_MS, STALL_MS, stalls } from './reveal-clock'
 
+/** Sent to the end (Latest, a message sent), it eases there. */
 const FOLLOW_MS = 70
+/** Following an answer, it speeds up and slows down as a weight on a soft spring does (critically
+    damped, never past the end): lines that arrive one after the other become one even movement.
+    Eased to each line alone, the view started at full speed and crept to a stop at every line. */
+const PULL = 1 / 45
 // After a stall (two of its own frames, or the reveal clock's, STALL_MS apart) the follower
 // jumps to the end for AFTER_STALL_MS instead of gliding (see `stalls`).
 const NEAR = 48
@@ -31,16 +36,29 @@ export const MEASURED = 'yl-measured'
 
 /** Far behind the end (a chunk of text laid out at once), the follower has blocks wait with
     their walk (glide.tsx) and takes their share of the frame itself: FAR_STEP instead of
-    STEP, from the frame after it asked, when no block walks any more. */
+    STEP, from the frame after it asked, when no block walks any more. It gets there by degrees,
+    all of it FAR_ALL px past where that starts: at once, a view a line further behind than
+    usual (a code block's first line) leapt 36 px in one frame. */
 export const walks = { held: false }
 const FAR_STEP = 36
+const FAR_FROM = 3 * STEP
+const FAR_ALL = 120
 /** What a walking block moves in a frame (glide.tsx). */
 const WALK = 16
 
 /** Each follower's answer to: is it still gliding to the end? (A finished turn's work folds up only
     once the view rests at the end, items.tsx Work: at rest the browser keeps the last words in
     place when the column gets shorter above them.) */
-const followers = new Map<HTMLElement, { glides: () => boolean; follows: () => boolean }>()
+const followers = new Map<
+  HTMLElement,
+  { glides: () => boolean; follows: () => boolean; keep: () => void }
+>()
+/**
+ * Something under the views (the chat box) was laid out smaller and is drawn at its old size again,
+ * from where it glides: the browser pulled each view up by the difference meanwhile, which read as
+ * the reader having scrolled away. Those that follow go back to where they were, in this frame.
+ */
+export const keepViews = () => followers.forEach((view) => view.keep())
 /** Some view is still gliding to its end. */
 export const gliding = () => [...followers.values()].some((view) => view.glides())
 /** Whether the reader has scrolled up from the end of the view `el` is in, to where it is in
@@ -55,6 +73,17 @@ export function readFrom(el: Element): boolean {
 /** The view was put somewhere else by the app itself (Latest, a step to one of your messages, a
     message sent): a glide of Find's that is still under way gives way to that (FindBar.tsx). */
 export const PUT = 'yl-put'
+
+const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
+/** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
+const UNMOVED_MS = 200
+
+/** Whether something between `el` and `box` (a long output, a code block) scrolls up first. */
+function takesUp(el: EventTarget | null, box: HTMLElement): boolean {
+  for (let at = el instanceof Element ? el : null; at && at !== box; at = at.parentElement)
+    if (at.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(at).overflowY)) return true
+  return false
+}
 
 export type Follower = {
   toEnd: (anyway?: boolean) => void
@@ -80,6 +109,8 @@ export function followEnd(
   let at = 0
   let last = 0
   let put = -1
+  /** How fast it moves now, px per ms. */
+  let speed = 0
   // What blocks above the end grew since the last layout (GREW), and the box's height then.
   let grew = 0
   let tall = box.clientHeight
@@ -87,9 +118,17 @@ export function followEnd(
   let sent = false
   // The column got shorter under the view: the scroll event the browser sends for it is ours.
   let clamped = false
+  /** Where it was on its way when the browser pulled it up (`keepViews`). */
+  let before = 0
   // Not following since `hold`, and the frame it looks in whether the view is at the end again.
   let held = false
   let settling = 0
+  // The reader turned the wheel (or pressed a key) upwards: not following until they come back
+  // down to the end. A smooth scroll starts with a pixel or two, less than the follower's own
+  // step, and the follower's next step ended it: the first turns of the wheel did nothing.
+  let away = false
+  let seen = 0
+  let unmoved = 0
   // Until when what comes in late is placed at once (`redrawn`).
   let late = 0
   const end = () => box.scrollHeight - box.clientHeight
@@ -100,6 +139,7 @@ export function followEnd(
   }
   const tick = (now: number) => {
     frame = 0
+    before = 0
     if (!stuck) return
     const gap = end() - at
     if (gap < 0.5) {
@@ -109,6 +149,7 @@ export function followEnd(
     }
     if (now - last > STALL_MS || now - stalls.at < AFTER_STALL_MS) {
       last = now
+      speed = 0
       walks.held = false
       place(end())
       frame = requestAnimationFrame(tick)
@@ -116,25 +157,36 @@ export function followEnd(
     }
     const passed = Math.min(64, Math.max(1, now - last))
     last = now
-    const move = gap * (1 - Math.exp(-passed / FOLLOW_MS))
-    const behind = gap > 3 * STEP
+    const decay = Math.exp(-passed * PULL)
+    const pulled = speed - gap * PULL
+    const even = Math.min(gap, gap + (pulled * passed - gap) * decay)
+    const move = sent ? gap * (1 - Math.exp(-passed / FOLLOW_MS)) : even
+    const behind = gap > FAR_FROM
     const free = behind && walks.held
     walks.held = behind
     // Behind with the walks waiting, it moves at FAR_STEP per 60th of a second whatever the
     // display's frame rate (at 120 Hz the curve alone gave 12 px a frame).
-    const fast = free ? Math.max(move, Math.min(gap, (FAR_STEP * passed) / 16)) : move
+    const far = FAR_STEP * Math.min(1, (gap - FAR_FROM) / FAR_ALL)
+    const fast = free ? Math.max(move, Math.min(gap, (far * passed) / 16)) : move
     // While blocks still walk (not held yet), they may add their WALK to this frame after it: its
     // own step leaves room for that under 40 px, and a pixel for the view snapping to the
     // screen's pixels (sent to the end, it goes an eighth of the way).
-    const glide = Math.max(free ? FAR_STEP : STEP, gap / 8)
+    // A busy computer draws a third of the frames: sent to the end, each goes as much further.
+    const glide = Math.max(
+      free ? FAR_STEP : STEP,
+      (gap / 8) * (sent ? Math.max(1, passed / 16) : 1),
+    )
     const own = free || sent ? glide : Math.min(40 - WALK - 1, glide)
-    place(at + Math.min(fast, own))
+    const step = Math.min(fast, own)
+    speed = step === even ? Math.max(0, (speed - pulled * PULL * passed) * decay) : step / passed
+    place(at + step)
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
     if (anyway) {
       stuck = true
       held = false
+      away = false
       sent = true
       box.dispatchEvent(new Event(PUT))
     }
@@ -142,10 +194,54 @@ export function followEnd(
     if (reducedMotion()) return place(end())
     if (frame) return
     at = box.scrollTop
-    last = performance.now() - 16
+    speed = 0
+    // From now, not from a frame ago: its first step was that of two frames, so it began with a
+    // small jerk.
+    last = performance.now()
     frame = requestAnimationFrame(tick)
   }
+  const letGo = () => {
+    if (!stuck || box.scrollTop <= 0) return
+    const from = box.scrollTop
+    seen = from
+    away = true
+    stuck = false
+    sent = false
+    walks.held = false
+    cancelAnimationFrame(frame)
+    frame = 0
+    clearTimeout(unmoved)
+    // Nothing scrolled after all (the key was another's): it goes on following.
+    unmoved = window.setTimeout(() => {
+      if (!away || box.scrollTop !== from) return
+      away = false
+      stuck = true
+      toEnd()
+    }, UNMOVED_MS)
+  }
+  const onWheel = (e: WheelEvent) => {
+    if (e.deltaY < 0 && !e.ctrlKey && !e.shiftKey && !takesUp(e.target, box)) letGo()
+  }
+  const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || !UP_KEYS.has(e.key)) return
+    const { target } = e
+    if (target instanceof HTMLElement && target.closest('input, textarea, [contenteditable]'))
+      return
+    if (!takesUp(target, box)) letGo()
+  }
   const onScroll = () => {
+    if (away) {
+      const down = box.scrollTop > seen
+      seen = box.scrollTop
+      const far = end() - seen
+      // Back down at the end: it follows again.
+      if (down && far < NEAR) {
+        away = false
+        stuck = true
+        put = Math.round(seen)
+      }
+      return onFar?.(far)
+    }
     // The browser pulled the view up because the column got shorter (a line above the end went
     // away): that scroll event can arrive after the next growth was laid out, and then read as
     // the reader having scrolled away. It is the follower's own, still at the end.
@@ -199,8 +295,18 @@ export function followEnd(
           settling = requestAnimationFrame(settle)
         })
     }
+    // The column got shorter below a reader who had scrolled up a little (a turn's work folded
+    // up) and the browser put them at its end: there is no way further down from there, so it
+    // follows again.
+    if (away && bottom < was && bottom - box.scrollTop < 1) {
+      away = false
+      stuck = true
+      put = Math.round(box.scrollTop)
+      onFar?.(0)
+    }
     if (stuck && put > end() + 0.5) {
       clamped = true
+      before = at
       at = put = Math.round(box.scrollTop)
     }
     const now = box.clientHeight
@@ -226,12 +332,21 @@ export function followEnd(
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
   })
-  followers.set(box, { glides: () => stuck && frame !== 0, follows: () => stuck })
+  followers.set(box, {
+    glides: () => stuck && frame !== 0,
+    follows: () => stuck,
+    keep: () => {
+      if (stuck) place(frame ? Math.min(Math.max(at, before), end()) : end())
+      before = 0
+    },
+  })
   watch.observe(inner)
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)
   inner.addEventListener(MEASURED, onMeasured)
   box.addEventListener('scroll', onScroll, { passive: true })
+  box.addEventListener('wheel', onWheel, { passive: true })
+  box.addEventListener('keydown', onKey)
   place(end())
   return {
     toEnd,
@@ -239,6 +354,7 @@ export function followEnd(
       box.dispatchEvent(new Event(PUT))
       stuck = false
       held = true
+      away = false
       sent = false
       walks.held = false
       cancelAnimationFrame(frame)
@@ -256,6 +372,9 @@ export function followEnd(
       inner.removeEventListener(GREW, onGrew)
       inner.removeEventListener(MEASURED, onMeasured)
       box.removeEventListener('scroll', onScroll)
+      box.removeEventListener('wheel', onWheel)
+      box.removeEventListener('keydown', onKey)
+      clearTimeout(unmoved)
       cancelAnimationFrame(frame)
       cancelAnimationFrame(settling)
     },

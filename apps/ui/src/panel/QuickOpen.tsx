@@ -378,7 +378,7 @@ export function QuickOpen({
                 {q ? `No files match “${query.trim()}”` : 'No files here yet'}
               </div>
             )}
-            {!files && <div className="yl-mp__empty">Reading the files…</div>}
+            {!files && <div className="yl-mp__empty yl-set__loading">Reading the files…</div>}
           </div>
         </div>
       </div>

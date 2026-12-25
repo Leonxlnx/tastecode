@@ -1123,7 +1123,9 @@ describe('an address refused on the start page', () => {
     const next = view()!
     expect(next).not.toBe(refused)
     expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
-    expect(host.textContent).not.toContain('This address can’t open here')
+    // What it said fades off the page that opens, out of reach.
+    const said = [...host.querySelectorAll('.yl-browser__over')]
+    expect(said.every((one) => one.hasAttribute('inert'))).toBe(true)
   })
 
   it('still goes back to the start page when a loaded page closes itself', async () => {

@@ -290,6 +290,19 @@ describe('cancelling agent acts before they execute on a slow-loading page (S094
     expect(await runAgentAct(guest, { kind: 'script', code: '1' })).toBe('page world')
   })
 
+  it('clicks once the page is done, though a frame in it goes on loading', async () => {
+    const guest = new EventGuest(agentSession)
+    guest.loading = true
+    guest.frameLoading = true
+    const click = runAgentAct(guest, { kind: 'isolated', code: 'click()' })
+    await Promise.resolve()
+    expect(guest.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled()
+    // No did-stop-loading: that waits for the frame.
+    guest.loading = false
+    expect(await click).toBe('own world')
+    expect(guest.listenerCount('did-stop-loading')).toBe(0)
+  }, 2_000)
+
   it('says where the page stands after a click while a frame in it keeps loading', async () => {
     const guest = new EventGuest(agentSession)
     guest.frameLoading = true

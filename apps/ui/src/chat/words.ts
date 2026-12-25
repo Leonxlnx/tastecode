@@ -4,11 +4,16 @@ import type { ChatItem } from '@yolren/contracts'
  * The word of the line over the chat box between steps (a running step names itself:
  * ChatInfo.doing): "Writing" while the agent's words arrive, else "Thinking", as Sable says
  * it. It used to cycle playful words ("Simmering", "Conjuring"), which the owner did not read
- * as a sign that work goes on. Looks at the last row only, so it costs nothing per delta.
+ * as a sign that work goes on. "Working" while a thought that can be read stands under the line
+ * (`thoughts`: they are shown) with "Thinking" on its own row: the same word stood there twice.
+ * It stays so once the thought is done, until something else comes: a short one flipped the word
+ * there and back within a blink.
+ * Looks at the last row only, so it costs nothing per delta.
  */
-export function nowWord(items: ChatItem[]): 'Writing' | 'Thinking' {
+export function nowWord(items: ChatItem[], thoughts = false): 'Writing' | 'Thinking' | 'Working' {
   const last = items[items.length - 1]
-  return last?.kind === 'text' && last.live ? 'Writing' : 'Thinking'
+  if (last?.kind === 'text' && last.live) return 'Writing'
+  return thoughts && last?.kind === 'thinking' && last.text ? 'Working' : 'Thinking'
 }
 
 /** How much has been done: "1 step", "12 steps". */

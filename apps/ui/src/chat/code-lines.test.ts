@@ -30,11 +30,12 @@ describe('code lines', () => {
     ])
   })
 
-  it('colours only complete lines and keeps the unfinished last one plain', () => {
+  it('colours the unfinished last line as far as it has come in', () => {
     const text = 'one\ntwo\nthr'
     const made = mergePaint(null, { lang: 'ts', text, pieces: paintOf(text) })!
-    expect(made.lines).toHaveLength(2)
-    expect(made.text).toBe('one\ntwo\n')
+    expect(made.lines).toHaveLength(3)
+    expect(made.lines[2]).toEqual([['thr', 'k']])
+    expect(made.text).toBe(text)
   })
 
   it('starts painting again a few lines before the end, never at the top', () => {
@@ -52,7 +53,8 @@ describe('code lines', () => {
     const from = recolourFrom(text)
     text += lines(10) + '\n'
     shown = mergePaint(shown, { lang: 'ts', text, pieces: paintOf(text, from, 'x'), from })
-    expect(shown!.lines).toHaveLength(50)
+    // The fifty, and the empty one after the last newline.
+    expect(shown!.lines).toHaveLength(51)
     for (let i = 0; i < 40 - RECOLOUR_TAIL; i++) expect(shown!.lines[i]).toBe(first[i])
     for (let i = 40 - RECOLOUR_TAIL; i < 50; i++) expect(shown!.lines[i]![0]![1]).toBe('x')
   })

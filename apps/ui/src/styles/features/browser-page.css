@@ -15,6 +15,7 @@
 }
 
 .f-bpage-zoom {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
   flex: none;
   margin-right: -5px;
   padding: 3px 5px;

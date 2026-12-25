@@ -160,6 +160,16 @@ describe('askedFor (S113 MCP arguments & redaction, S123 full command & diff kin
     )
   })
 
+  it('shows a command that the words name only by chance', () => {
+    const text = 'Let me make sure the folder is clean.'
+    const content = [{ type: 'content' as const, content: { type: 'text', text } }]
+    expect(askedFor({ rawInput: { command: 'make' }, content })).toBe(`make\n${text}`)
+    expect(askedFor({ title: 'make', content })).toBe(`make\n${text}`)
+    expect(askedFor({ kind: 'execute', title: 'make', content })).toBe(`make\n${text}`)
+    const said = [{ type: 'content' as const, content: { type: 'text', text: 'Run: make' } }]
+    expect(askedFor({ kind: 'execute', title: 'make', content: said })).toBe('Run: make')
+  })
+
   it('names the file of a delete, a move or a read whose title is only the tool', () => {
     const locations = [{ path: '/repo/src' }]
     expect(askedFor({ kind: 'delete', title: 'Delete file', locations })).toBe(

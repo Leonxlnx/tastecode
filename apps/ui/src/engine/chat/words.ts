@@ -209,6 +209,8 @@ export const MAYBE_NOT_SENT =
 /** A chat whose messages couldn't be read from the server. New. */
 /** The row that says so. */
 export const NOT_READ = 'note:load'
+/** The row that says why a new chat was not started. */
+export const FAILED_START = 'note:failed-start'
 export const notRead = (why: string) => `This chat couldn’t be read: ${why}`
 /** An answer to an ask or a question the server didn't take. New. */
 export const notAnswered = (why: string) => `That answer didn’t go through: ${why}`

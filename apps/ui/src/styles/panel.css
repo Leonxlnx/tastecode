@@ -115,9 +115,11 @@
   width: 100%;
 }
 
-.nd .nd-body,
-.nd .nd-views {
-  transition: opacity 260ms ease 240ms;
+/* Shown again (Show chat): its words come in once the panel has given it most of its width. Only
+   while the panel is still over it: a page that gives way to another has its own pace (desktop.css,
+   .yl-page), which this rule must never slow down. */
+.nd[data-wide] :is(.nd-body, .nd-views) {
+  transition: opacity 200ms ease 140ms;
 }
 
 .nd[data-chat='hidden'] :is(.nd-body, .nd-views) {
@@ -182,6 +184,18 @@
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
+}
+
+/* The strip and the tool list take each other's place as the first tool opens and the last closes. */
+.yl-ptabs,
+.yl-launch__list {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.yl-ptabs[data-gone],
+.yl-launch[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
 }
 
 .yl-ptabs {
@@ -660,6 +674,20 @@
   color: var(--nd-text-3);
   font: 400 13px / 1 var(--font-ui);
   letter-spacing: 0.06em;
+}
+
+:where(.yl-files__tree) > * {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.yl-news,
+.yl-tree__mark,
+.yl-tree__dot,
+.yl-filter__changed,
+.yl-terms,
+.yl-pane__tools > .yl-tool,
+.yl-side__send > svg {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 .yl-news {
@@ -2042,6 +2070,26 @@
   overflow: auto;
 }
 
+/* On their way off the page under them. */
+.yl-start[data-gone] {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: var(--nd-main-bg);
+}
+
+.yl-start[data-gone],
+.yl-browser__over[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
+}
+
+/* Reload and Stop take each other's place; an agent's page says so. */
+.yl-browser__head .nd-icon,
+.yl-address__session {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
 .yl-start__intro {
   display: flex;
   flex-direction: column;
@@ -2358,6 +2406,7 @@
 }
 
 .yl-side__thread {
+  position: relative;
   --yl-fade-top: 0px;
   --yl-fade-end: 0px;
   display: flex;
@@ -2403,6 +2452,16 @@
 
 .yl-side__start[data-enter] :is(.yl-side__hello, .yl-side__sub, .yl-starter) {
   animation: yl-msg-in 220ms var(--nd-glide) backwards;
+}
+
+/* Sent: it fades where it was, under the first message. */
+.yl-side__start[data-gone] {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  left: 18px;
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
 }
 
 .yl-side__start[data-enter] .yl-side__sub {
@@ -2677,7 +2736,7 @@
 }
 
 /* Over the box, for a side chat that didn't start: in line with the words in the box. */
-.yl-side__main > .yl-side__failed {
+.yl-side__main > .yl-room .yl-side__failed {
   flex: none;
   margin: 0 12px 10px 26px;
   color: var(--nd-text-2);

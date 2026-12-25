@@ -185,6 +185,57 @@ describe('Codex Stop terminates stopped-turn commands without touching earlier t
     expect(adapter.hasBackgroundWork()).toBe(false)
   })
 
+  it('ends what a turn left running when Codex refuses the Stop because the turn is over', async () => {
+    const terminated: string[] = []
+    let refuse!: () => void
+    const { adapter, rpc } = await setupAdapter((method, params) => {
+      if (method === 'turn/interrupt') {
+        return new Promise<JsonRpcValue>((_resolve, reject) => {
+          refuse = () => reject(new Error('no active turn to interrupt'))
+        })
+      }
+      if (method === 'thread/backgroundTerminals/terminate') {
+        terminated.push((params as { processId: string }).processId)
+      }
+      if (method === 'thread/backgroundTerminals/list') return { data: [], nextCursor: null }
+      return {}
+    })
+    const turn1 = await adapter.sendTurn(THREAD, 'start dev server')
+    emitStarted(rpc, turn1, commandItem('exec-dev', 'npm run dev', { processId: '101' }))
+    const stopping = adapter.interrupt(THREAD)
+    await vi.waitFor(() => expect(refuse).toBeDefined())
+    emitTurnCompleted(rpc, turn1, 'completed')
+    refuse()
+    await expect(stopping).resolves.toBeUndefined()
+    expect(terminated).toEqual(['101'])
+    expect(adapter.hasBackgroundWork()).toBe(false)
+  })
+
+  it('keeps the server of a turn that goes on after a refused Stop', async () => {
+    const terminated: string[] = []
+    const { adapter, rpc } = await setupAdapter((method, params) => {
+      if (method === 'turn/interrupt') return Promise.reject(new Error('not now'))
+      if (method === 'thread/backgroundTerminals/list') {
+        return {
+          data: [{ itemId: 'exec-dev', processId: '101', command: 'npm run dev' }],
+          nextCursor: null,
+        }
+      }
+      if (method === 'thread/backgroundTerminals/terminate') {
+        terminated.push((params as { processId: string }).processId)
+      }
+      return {}
+    })
+    const turn1 = await adapter.sendTurn(THREAD, 'start dev server')
+    emitStarted(rpc, turn1, commandItem('exec-dev', 'npm run dev', { processId: '101' }))
+    await expect(adapter.interrupt(THREAD)).rejects.toThrow('not now')
+    emitTurnCompleted(rpc, turn1, 'completed')
+    await vi.waitFor(() =>
+      expect(adapter.backgroundTasks()).toEqual([{ id: 'exec-dev', description: 'npm run dev' }]),
+    )
+    expect(terminated).toEqual([])
+  })
+
   it('surfaces a stopped-turn survivor in backgroundTasks so the user can end it individually', async () => {
     let failOnce = true
     const terminated: string[] = []

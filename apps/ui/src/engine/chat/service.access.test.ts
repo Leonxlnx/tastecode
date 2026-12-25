@@ -243,6 +243,48 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     expect(h.of('chat.draft')).toHaveLength(1 - c.sent)
   })
 
+  it('hands back every message written after a pick during loading that is refused', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.settings': () => ({ model: 'opus', effort: 'medium', approval: 'full' }),
+      'thread.setApproval': () => Promise.reject(new Error('Stop the running turn first.')),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ mode: 'ask' })
+    h.setSetup({ mode: 'ask' })
+    h.send('one')
+    h.send('two')
+    history.resolve(emptyHistory({ approval: 'full' }))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(2))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    // What is written after that goes with the access the chat still has, as the box shows.
+    h.send('three')
+    await vi.waitFor(() => expect(h.asked('thread.sendTurn')).toHaveLength(1))
+  })
+
+  it('hands back every message written after an account picked during loading that is refused', async () => {
+    const history = deferred()
+    const h = harness({
+      'thread.history': () => history.promise,
+      'thread.changeProvider': () => Promise.reject(new Error(HELD_MOVE_ERROR)),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    h.open()
+    await wait()
+    h.setSetup({ account: 'work' })
+    h.send('one')
+    h.send('two')
+    history.resolve(emptyHistory({ approval: 'ask' }))
+    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(2))
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.asked('thread.changeProvider')).toHaveLength(1)
+  })
+
   it('applies Ask picked while thread.start is in flight before sendTurn, and preserves it on failure', async () => {
     const starts = [deferred(), deferred()]
     let attempt = 0

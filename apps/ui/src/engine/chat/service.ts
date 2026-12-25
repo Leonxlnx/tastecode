@@ -114,6 +114,7 @@ import {
   NO_REASON,
   notAnswered,
   notChanged,
+  FAILED_START,
   NOT_READ,
   notRead,
   notSent,
@@ -318,6 +319,10 @@ type Open = {
   picking?: boolean
   /** Setup changes made before the server had the chat, or while its log was being read. */
   later: Partial<ChatSetup>[]
+  /** The newest access change and account move among them: a message written after them is held
+      back, as any other, when the server refuses them. */
+  laterMode?: ModeChange | undefined
+  laterAccount?: AccountMove | undefined
   /** Messages whose sending may or may not have reached the server. */
   unsure: Map<string, ChatPart[]>
   /** Those of them that were handed back to the box, by their id: the server may still have
@@ -399,6 +404,11 @@ export function createChatService(deps: {
   const relooks = new Set<string>()
   const looks = new Map<string, number>()
   const request = connection.request
+  /** What the messages written after a change of `later` wait for, by that change. */
+  const laterWaits = new WeakMap<
+    Partial<ChatSetup>,
+    { mode?: ModeChange | undefined; account?: AccountMove | undefined }
+  >()
 
   /** By the window's id, and by the server's. */
   const chats = new Map<string, Open>()
@@ -1911,6 +1921,7 @@ export function createChatService(deps: {
       ...(earlier ? { continueFrom: earlier } : {}),
     })
     chat.later.splice(0, appliedCount)
+    if (chat.later.length === 0) chat.laterMode = chat.laterAccount = undefined
     if (chat.removed) {
       // Should the server keep it, it comes back as the chat it was here, with its draft.
       local.alias(chat.ui, threadId)
@@ -2304,10 +2315,20 @@ export function createChatService(deps: {
         const aside = picked && target !== undefined && picked.agent !== target
         if (aside || (own && !picked))
           chat.move = own && own.agent !== chat.source ? { ...own } : undefined
-        const moved = moveIfAsked(chat, threadId, sendSetup, item)
-        // It has taken its own by now: the box shows the pick meanwhile, and can change it.
-        if (aside) chat.move ??= picked
-        await moved
+        // An account picked while the log was read: this message moves the chat to it, for those
+        // behind it too.
+        const accountMove = chat.account ? chat.accountMove : undefined
+        try {
+          const moved = moveIfAsked(chat, threadId, sendSetup, item)
+          // It has taken its own by now: the box shows the pick meanwhile, and can change it.
+          if (aside) chat.move ??= picked
+          await moved
+        } catch (error) {
+          if (accountMove) accountMove.failed = error
+          throw error
+        } finally {
+          if (accountMove && chat.accountMove === accountMove) chat.accountMove = undefined
+        }
         if (item.yielded) return pending.yieldActive(chat.ui, id)
         if (item.cancelled) return finishPending()
       }
@@ -2406,9 +2427,16 @@ export function createChatService(deps: {
     }
   }
 
-  function returnDraft(chat: Open, id: string, parts: ChatPart[], said: string, showNote = true) {
+  function returnDraft(
+    chat: Open,
+    id: string,
+    parts: ChatPart[],
+    said: string,
+    showNote = true,
+    note = `note:${id}`,
+  ) {
     chat.mirror.removeItem(id)
-    if (showNote) chat.mirror.note(`note:${id}`, said)
+    if (showNote) chat.mirror.note(note, said)
     flush(chat)
     emit({ type: 'chat.draft', chat: chat.ui, parts, why: said })
   }
@@ -2439,7 +2467,7 @@ export function createChatService(deps: {
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state: 'failed', updated: Date.now() }
       failedStarts.keep({ ...row, setup, why: said })
-      returnDraft(chat, id, parts, said)
+      returnDraft(chat, id, parts, said, true, FAILED_START)
       return tellList()
     }
     const kind = row?.summary.kind
@@ -2561,8 +2589,8 @@ export function createChatService(deps: {
             ...(message.setup?.plan !== undefined ? { plan: message.setup.plan } : {}),
           }
       : setup
-    const waitAccount = chat.accountMove
-    const waitMode = chat.modeChange
+    const waitAccount = chat.laterAccount ?? chat.accountMove
+    const waitMode = chat.laterMode ?? chat.modeChange
     // The server reads what the user asked for out of their messages, not out of these words
     // or out of the labels of an agent's form.
     const has = (mark: 'passedOn' | 'formReply') =>
@@ -2577,10 +2605,13 @@ export function createChatService(deps: {
           : 'local:'
     const id = `${from}${crypto.randomUUID()}`
     const target = chat
-    // Sent again in a chat whose start failed: it starts anew, and the list says so.
+    // Sent again in a chat whose start failed: it starts anew, and the list says so. So does the
+    // chat: it works from now, and that its message was not sent is no longer true.
     const start = target.thread ? undefined : fresh.get(target.ui)
     if (start && start.summary.state !== 'running') {
       start.summary = { ...start.summary, state: 'running', updated: Date.now() }
+      target.mirror.removeItem(FAILED_START)
+      target.mirror.patchInfo({ since: Date.now() })
       tellList()
     }
     const waits =
@@ -2810,6 +2841,14 @@ export function createChatService(deps: {
       // Not started yet, or its log is still being read: keep the pick until the server's
       // real setup is here so placeholder values never swallow or overwrite it.
       chat.later.push(change)
+      const { mode, account } = change
+      // The same picked again is one change: only its first is told to the server.
+      if (mode && MODES[mode] && chat.laterMode?.mode !== mode) chat.laterMode = { mode }
+      if (account && chat.laterAccount?.target !== account) chat.laterAccount = { target: account }
+      laterWaits.set(change, {
+        mode: chat.laterMode?.mode === mode ? chat.laterMode : undefined,
+        account: chat.laterAccount?.target === account ? chat.laterAccount : undefined,
+      })
       const next = foldSetupChanges(chat.mirror.info.setup, [change], sourceOf)
       chat.mirror.patchInfo({ setup: next })
       schedule(chat)
@@ -2821,6 +2860,8 @@ export function createChatService(deps: {
   }
 
   function applyDeferredSetup(chat: Open, fromLoad = false) {
+    chat.laterMode = undefined
+    chat.laterAccount = undefined
     for (const change of chat.later.splice(0)) applySetup(chat, change, fromLoad)
   }
 
@@ -2912,9 +2953,10 @@ export function createChatService(deps: {
         // A send is already waiting in chat.chain behind chat.reading: let deliver()'s own
         // moveIfAsked() perform the account move before thread.sendTurn.
         chat.account = change.account
+        chat.accountMove = laterWaits.get(change)?.account ?? { target: change.account }
       } else {
         chat.account = change.account
-        const accountMove: AccountMove = { target: change.account }
+        const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
         chat.accountMove = accountMove
         chat.chain = chat.chain.then(() =>
           moveIfAsked(chat, threadId, next)
@@ -2935,7 +2977,7 @@ export function createChatService(deps: {
       const approval = MODES[mode]
       const reqId = ++chat.approvalSeq
       chat.approvalPending++
-      const modeChange: ModeChange = { mode }
+      const modeChange = laterWaits.get(change)?.mode ?? { mode }
       chat.modeChange = modeChange
       chat.approvalChain = chat.approvalChain.then(() =>
         request('thread.setApproval', { threadId, approval })
@@ -3438,7 +3480,7 @@ export function createChatService(deps: {
     const cwd = summary.cwd || summary.work || ''
     const chat = make(summary.id, undefined, cwd, setup)
     chat.mirror.patchInfo({ since: summary.created, ...(account ? { account } : {}) })
-    chat.mirror.note('note:failed-start', why)
+    chat.mirror.note(FAILED_START, why)
     fresh.set(summary.id, { summary, where: cwd ? where : undefined, from, account })
   }
 

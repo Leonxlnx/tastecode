@@ -3,8 +3,11 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { gitRepositoryTemplate, removeTestFolder } from './git-fixture.test-support.js'
 
-/** Files in the folder `in` whose next writes fail, as while another program has them open. */
-const locked = vi.hoisted(() => ({ files: [] as string[], in: '', times: 0 }))
+/**
+ * Files in the folder `in` whose next writes fail, as while another program has them open;
+ * `saves` is the file it saves in that moment.
+ */
+const locked = vi.hoisted(() => ({ files: [] as string[], in: '', times: 0, saves: '' }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   const writeFile = (async (...args: Parameters<typeof actual.writeFile>) => {
@@ -16,6 +19,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       locked.files.some((one) => file.endsWith(one))
     ) {
       locked.times -= 1
+      if (locked.saves) await actual.writeFile(locked.saves, 'saved meanwhile\n')
       throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
     }
     return actual.writeFile(...args)
@@ -36,7 +40,7 @@ beforeEach(() => {
   repo = template.create()
 })
 afterEach(() => {
-  Object.assign(locked, { files: [], in: '', times: 0 })
+  Object.assign(locked, { files: [], in: '', times: 0, saves: '' })
   removeTestFolder(repo)
 })
 
@@ -70,6 +74,18 @@ describe('an Undo that cannot write one of its files', () => {
     expect(read('old.txt')).toBe('moved\n')
     expect(read('other.txt')).toBe('before\n')
     expect(existsSync(path.join(repo, 'new'))).toBe(false)
+  })
+
+  it.each([
+    ['it stopped at', 'other.txt', 'could not put these files back: other.txt.'],
+    ['it had not come to yet', 'old.txt', 'nothing was changed'],
+  ])('keeps what another program saved in a file %s', async (_which, stopsAt, says) => {
+    const saves = path.join(repo, 'other.txt')
+    Object.assign(locked, { files: [stopsAt], in: path.basename(repo), times: 1, saves })
+    await expect(reverseUnifiedDiff(repo, PATCH)).rejects.toThrow(says)
+    expect(read('other.txt')).toBe('saved meanwhile\n')
+    expect(read('new', 'name.txt')).toBe('edited\n')
+    expect(existsSync(path.join(repo, 'old.txt'))).toBe(false)
   })
 
   it('names a file it could not put back either', async () => {
