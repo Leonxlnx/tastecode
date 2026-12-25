@@ -1886,19 +1886,32 @@ async function reverseSectionsAtomically(
     }
   }
 
+  const begun = new Set<string>()
   try {
-    await writeReversed(root, touchedPaths, deleting, { original, final })
+    await writeReversed(root, touchedPaths, deleting, { original, final }, begun)
   } catch (error) {
     // Part of it is on disk by now, and what was deleted is only in memory.
-    throw new UndoStoppedError(await putBackOriginals(root, touchedPaths, original), error)
+    const left = await putBackOriginals(root, touchedPaths, { original, final }, begun)
+    throw new UndoStoppedError(left, error)
   }
 }
 
-/** Puts files back as they were read before the first write. Returns those it could not. */
+/** Whether the Undo left this there, also when its write stopped part-way. */
+function leftByUndo(now: StagedEntry | 'unsupported', next: StagedEntry): boolean {
+  if (now === null) return true
+  if (now === 'unsupported' || now.kind !== 'file' || next?.kind !== 'file') return false
+  return next.bytes.subarray(0, now.bytes.length).equals(now.bytes)
+}
+
+/**
+ * Puts files back as they were read before the first write. Returns those it could not. What
+ * another program saved meanwhile is in no other place, so it stays as it is.
+ */
 async function putBackOriginals(
   root: string,
   touchedPaths: readonly string[],
-  original: ReadonlyMap<string, StagedEntry>,
+  { original, final }: PreparedReverse,
+  begun: ReadonlySet<string>,
 ): Promise<string[]> {
   const left: string[] = []
   const was = (rel: string) => original.get(rel) ?? null
@@ -1912,10 +1925,15 @@ async function putBackOriginals(
     const abs = path.join(root, ...rel.split('/'))
     const before = was(rel)
     try {
-      const now = await readStagedEntry(abs).catch(() => null)
+      // A folder goes with the last file deleted from it, not by its own name.
+      if (!begun.has(rel) && before?.kind !== 'dir') continue
+      const now = await readStagedEntry(abs)
       if (now !== 'unsupported' && sameStagedEntry(now, before)) continue
-      if (now !== null && now !== 'unsupported' && now.kind === 'file' && before?.kind !== 'file')
-        await rm(abs, { force: true })
+      if (!leftByUndo(now, final.get(rel) ?? null)) {
+        left.push(rel)
+        continue
+      }
+      if (now !== null && before?.kind !== 'file') await rm(abs, { force: true })
       if (before === null) await pruneEmptyDirs(root, abs)
       else if (before.kind === 'dir') await mkdir(abs, { recursive: true })
       else {
@@ -1935,10 +1953,13 @@ async function writeReversed(
   touchedPaths: readonly string[],
   deleting: ReadonlySet<string>,
   { original, final }: PreparedReverse,
+  /** Filled with each path before it is touched. */
+  begun: Set<string>,
 ): Promise<void> {
   // Phase 1: remove deleted files and prune empty parent directories inside root.
   for (const rel of deleting) {
     const abs = path.join(root, ...rel.split('/'))
+    begun.add(rel)
     await rm(abs, { force: true })
     await pruneEmptyDirs(root, abs)
   }
@@ -1949,6 +1970,7 @@ async function writeReversed(
     const prev = original.get(rel) ?? null
     if (sameStagedEntry(prev, next)) continue
     const abs = path.join(root, ...rel.split('/'))
+    begun.add(rel)
     await mkdir(path.dirname(abs), { recursive: true })
     await writeFile(abs, next.bytes)
     if (process.platform !== 'win32') {
