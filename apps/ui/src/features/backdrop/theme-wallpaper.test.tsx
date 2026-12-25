@@ -150,27 +150,27 @@ describe('the background under a theme', () => {
   })
 
   it('is each theme’s own choice: one theme’s wallpaper leaves the other’s as it was', async () => {
-    await press('pattern')
+    await press('Pattern')
     await act(async () => void (await chooseTheme('mist')))
-    expect(chosen()).toBe('theme')
-    await press('off')
+    expect(chosen()).toBe('Theme')
+    await press('Off')
     expect(drawn()).toBeUndefined()
-    await press('theme')
+    await press('Theme')
     expect(drawn()).toBe('theme')
     // Off was taken back under Mist; under Rain it was never chosen.
     await act(async () => void (await chooseTheme('rain')))
-    expect(chosen()).not.toBe('theme')
-    expect(chosen()).not.toBe('gradient')
-    await press('theme')
+    expect(chosen()).not.toBe('Theme')
+    expect(chosen()).not.toBe('Dunes')
+    await press('Theme')
   })
 
   it('comes with the theme though the background was off under one without a wallpaper', async () => {
     await act(async () => void (await chooseTheme('syntax')))
-    await press('off')
+    await press('Off')
     expect(drawn()).toBeUndefined()
     await act(async () => void (await chooseTheme('rain')))
     expect(drawn()).toBe('theme')
-    expect(chosen()).toBe('theme')
+    expect(chosen()).toBe('Theme')
   })
 
   it('has the numbers its program lets people move', async () => {
