@@ -98,7 +98,10 @@ it('finishes at the next start, under the server’s id, and does not try a refu
 
 /** The app goes, with or without a word (`close`), and starts again: its main window. */
 async function restarted() {
+  const now = Date.now()
+  // Which sets the clock back to where it began.
   vi.clearAllTimers()
+  vi.setSystemTime(now)
   heard.clear()
   deleteChat.mockClear()
   const main = await opened()
