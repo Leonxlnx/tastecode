@@ -266,8 +266,11 @@ describe('Settings › Schedules', () => {
     expect(el.querySelector('form')).not.toBeNull()
     fake.schedules = state([])
     await draw()
-    expect(el.querySelector('form')).toBeNull()
+    // It folds away as it does when it is closed, out of reach meanwhile.
+    expect(el.querySelector('form')!.closest('[inert]')).not.toBeNull()
     expect(closeInnermost()).toBe(false)
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    expect(el.querySelector('form')).toBeNull()
   })
 
   it('shows one project’s schedules alone when its menu opened Schedules', async () => {
