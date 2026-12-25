@@ -496,7 +496,9 @@ function Providers({ stats }: { stats: ProfileStats | null }) {
                     <span className="yl-prof__acct-words">
                       <span className="yl-prof__acct-top">
                         <span className="yl-set__name">{nameOf(agent, account)}</span>
-                        {account.plan && <span className="yl-set__plan">{planName(account.plan)}</span>}
+                        {account.plan && (
+                          <span className="yl-set__plan">{planName(account.plan)}</span>
+                        )}
                       </span>
                       <span className="yl-prof__acct-sub">
                         {used

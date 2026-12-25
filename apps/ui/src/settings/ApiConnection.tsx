@@ -223,13 +223,13 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
     <>
       <Heading title="API connections" />
       <p className="yl-set__hint">
-        Models from a service billed by use, reached with a key of yours. The key stays on this
-        computer and isn’t shown again.
+        Use a service’s models with your own key and pay for what you use. The key stays on this
+        computer.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {connections.length === 0 ? (
-            <p className="yl-set__loading">No API connections yet.</p>
+            <p className="yl-set__loading">No API key yet.</p>
           ) : (
             connections.map((connection) => (
               <ConnectionRow key={connection.id} connection={connection} />

@@ -110,8 +110,7 @@ export function Models() {
     <>
       <Heading title="Model picker" />
       <p className="yl-set__hint">
-        The models each agent offers. One switched off stays out of the model picker; a chat already
-        on it keeps it.
+        Switch off the ones you don’t use. A chat that already uses one keeps it.
       </p>
       {!canSetUp() ? null : !known ? (
         <Looking />

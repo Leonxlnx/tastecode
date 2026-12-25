@@ -75,7 +75,7 @@ describe('Settings › Browser', () => {
   it('says why an extension was not added', async () => {
     act(() => root.render(<BrowserSettings />))
     await settle()
-    act(() => button('Add unpacked extension').click())
+    act(() => button('Add from a folder…').click())
     await settle()
     expect(host.textContent).toContain('This folder has no readable manifest.json.')
   })

@@ -93,7 +93,7 @@ describe('Settings › About › diagnostics', () => {
     for (const sheet of host.querySelectorAll('.yl-set__sheet'))
       expect(sheet.querySelectorAll('.yl-set__card')).toHaveLength(1)
     expect(host.querySelector('.label')!.textContent).toBe(
-      'Keep a diagnostics log on this computer',
+      'Keep an error log',
     )
     expect(host.querySelector('.detail')!.textContent).toBe(
       'Writes crashes, hangs and errors of the app’s window to a file that stays on this computer',
@@ -121,7 +121,7 @@ describe('Settings › About › diagnostics', () => {
   it('opens the log’s folder through the shell', async () => {
     act(() => root.render(<About />))
     await settle()
-    act(() => button('Open diagnostics folder')!.click())
+    act(() => button('Open its folder')!.click())
     await settle()
     expect(shell!.openDiagnostics).toHaveBeenCalledOnce()
   })
@@ -131,7 +131,7 @@ describe('Settings › About › diagnostics', () => {
     act(() => root.render(<About />))
     await settle()
     expect(toggle()).toBeNull()
-    expect(button('Open diagnostics folder')).toBeUndefined()
+    expect(button('Open its folder')).toBeUndefined()
     expect(host.textContent).toContain('Browser')
   })
 })

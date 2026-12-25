@@ -81,7 +81,7 @@ describe('Settings search index', () => {
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
     expect(where('dark')).toContain('appearance:Theme')
     expect(where('wallpaper')).toContain('appearance:Background')
-    expect(where('mcp')).toContain('connections:Every agent’s servers')
+    expect(where('mcp')).toContain('connections:connections')
     expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
     expect(where('reply')).toContain('agents:Reply before working')

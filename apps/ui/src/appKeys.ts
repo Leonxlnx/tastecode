@@ -6,6 +6,10 @@
  * desktop shell takes those presses out of the page (`windowChords`). Every other key, Ctrl+K,
  * Ctrl+B or Ctrl+J among them, stays with the page, which may use it itself (an editor's bold, a
  * site's command palette).
+ *
+ * A focused Terminal gives Ctrl+K, Ctrl+B, Ctrl+T, Ctrl+N and Ctrl+W to its shell, which has its
+ * own use for them (Terminal.tsx leftToApp); the page says so once. With ⌘ on a Mac the app keeps
+ * them.
  */
 import { WAITING_KEYS } from './features/waiting/keys'
 import { WAITING_WORDS } from './features/waiting/items'
@@ -32,10 +36,6 @@ export type KeyRow = { label: string; keys: string; chords: Chord[]; fromPages: 
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
 const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
-/** A Terminal sends these Ctrl keys to its shell, which has its own use for them (Terminal.tsx
-    leftToApp); with ⌘ on a Mac the app keeps them. */
-const notInTerminal = (label: string) => (MAC ? label : `${label} (not in a Terminal)`)
-
 const primary = (key: string, more: Omit<Chord, 'mod' | 'key'> = {}): Chord => ({
   mod: 'primary',
   key,
@@ -51,7 +51,7 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
       name: 'Everywhere',
       rows: [
         {
-          label: notInTerminal('Search'),
+          label: 'Search',
           keys: mod('K'),
           chords: [primary('k')],
           fromPages: false,
@@ -70,20 +70,20 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
           fromPages: false,
         },
         {
-          label: notInTerminal('Open or close the sidebar'),
+          label: 'Open or close the sidebar',
           keys: mod('B'),
           chords: [primary('b')],
           fromPages: false,
         },
         // By the key, not its code: AltGr arrives as Ctrl+Alt on Windows, and AltGr+E types €.
         {
-          label: notInTerminal('Open or close the right panel'),
+          label: 'Open or close the right panel',
           keys: alt('B'),
           chords: [primary('b', { alt: true })],
           fromPages: false,
         },
         {
-          label: notInTerminal('Hide the chat'),
+          label: 'Hide the chat',
           keys: alt('E'),
           chords: [primary('e', { alt: true })],
           fromPages: false,
@@ -103,13 +103,13 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
       name: 'Tabs',
       rows: [
         {
-          label: notInTerminal('New tab'),
+          label: 'New tab',
           keys: `${mod('T')}  or  ${mod('N')}`,
           chords: [primary('t'), primary('n')],
           fromPages: true,
         },
         {
-          label: notInTerminal('Close tab'),
+          label: 'Close tab',
           keys: mod('W'),
           chords: [primary('w')],
           fromPages: true,

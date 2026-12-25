@@ -90,8 +90,7 @@ function Found({ found }: { found: FoundAccount[] }) {
     <>
       <Heading title="Found on this computer" />
       <p className="yl-set__hint">
-        Sign-ins kept in folders of their own, by you or another tool. Add one to use it here as a
-        separate account.
+        More sign-ins we found. Add one to use it as a separate account.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -116,7 +115,7 @@ function Replies({ on }: { on: boolean }) {
         <div className="yl-set__card">
           <Toggle
             label="Reply before working"
-            detail="A sentence or two on what the agent understood and will do, then it works"
+            detail="The agent first says in a sentence or two what it will do"
             on={on}
             onChange={setReplyFirst}
           />
@@ -139,21 +138,20 @@ function Helpers({
     <>
       <Heading title="Sub-agents" />
       <p className="yl-set__hint">
-        An agent can hand part of a task to a sub-agent. With this on, it may pick another agent you
-        use when that one’s model fits the task better.
+        An agent can hand part of its work to a sub-agent.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Toggle
-            label="Sub-agents on other agents"
-            detail="Off: they run on the chat’s agent unless you name another"
+            label="Use your other agents"
+            detail="When one of them fits the work better. You can always ask for one by name"
             on={on}
             onChange={allowHelpers}
           />
           {accounts !== undefined && (
             <Toggle
-              label="Sub-agents on other accounts"
-              detail="Moves them to an account with room; check that the agent’s terms allow it. Off: they run on the chat’s account"
+              label="Use your other accounts"
+              detail="When one of them has more room. Check that the agent’s terms allow it"
               on={accounts}
               onChange={allowHelperAccounts}
             />
@@ -161,7 +159,7 @@ function Helpers({
           {goOn !== undefined && (
             <Toggle
               label="Go on after a restart"
-              detail="Sub-agents that were working when the app closed continue when it opens again"
+              detail="Unfinished work continues when you open the app again"
               on={goOn}
               onChange={letHelpersGoOn}
             />
