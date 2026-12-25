@@ -1031,6 +1031,58 @@ describe('full T3 Code import', () => {
     ).toHaveLength(1)
   })
 
+  it('keeps a provider chat with a picture, a prompt of its own or a turn not read yet', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [{ id: 'chat', folder: site, native: 'same' }])
+    const said = Date.parse('2026-10-02T10:00:00.000Z')
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    const add = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)')
+    for (const id of ['picture', 'other', 'grown'])
+      add.run(
+        `provider-${id}`,
+        JSON.stringify({ appThreadId: 'chat', nativeThreadRef: { nativeId: id } }),
+      )
+    db.close()
+    const picture = path.join(root, 'shot.png')
+    writeFileSync(picture, 'picture')
+    store.addProject(site)
+    let grown = false
+    const sessions = ['same', 'picture', 'other', 'grown'].map((id) => session(id, site))
+    const { service: scanner, run } = await service({
+      t3,
+      source: codexSource(sessions, {
+        read: async ({ id }) =>
+          transcript(id).flatMap((event): DomainEvent[] => {
+            if (event.type !== 'item.completed') return [event]
+            const item = { ...event.item, createdAt: said }
+            if (item.role !== 'user') return [{ ...event, item }]
+            // The copy's one prompt, with the context its app put around it.
+            const text = id === 'other' ? 'Say in a terminal' : 'Context\nFix the header'
+            const prompt = { ...item, text, createdAt: said + 30_000 }
+            if (id === 'picture') return [{ ...event, item: { ...prompt, attachments: [picture] } }]
+            if (id !== 'grown' || !grown) return [{ ...event, item: prompt }]
+            const more = { ...item, id: 'more', text: 'And on', createdAt: said - 3_600_000 }
+            return [
+              { ...event, item: prompt },
+              { ...event, item: more },
+            ]
+          }),
+      }),
+    })
+    // Read before the person went on with it in a terminal.
+    await history.load('external:codex:grown')
+    grown = true
+    sessions[3]!.revision = '2'
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, duplicates: 1, failed: 0 })
+    expect(
+      sessions
+        .map(({ id }) => id)
+        .filter((id) => store.thread(`external:codex:${id}`) !== undefined),
+    ).toEqual(['picture', 'other', 'grown'])
+  })
+
   it('adds what a chat went on with in T3 Code since it was imported', async () => {
     const t3 = path.join(root, 't3')
     const dir = t3Database(t3, [{ id: 'chat', folder: folder('site') }])
@@ -1153,6 +1205,14 @@ describe('full T3 Code import', () => {
       { text: 'With paper', attachments: [path.join(kept, 'paper.pdf')] },
       { text: 'With locked\n[Attachment unavailable: locked.pdf]', attachments: undefined },
     ])
+
+    // The next import brings the file that was only locked.
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 1, failed: 0 })
+    expect(items()[1]).toMatchObject({
+      text: 'With locked',
+      attachments: [path.join(kept, 'locked.pdf')],
+    })
 
     // T3 Code cleared its files, and the chat went on there: the copy here still has its own.
     rmSync(path.join(dir, 'attachments', 'paper.pdf'))

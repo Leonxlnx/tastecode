@@ -4,7 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { ProviderIdSchema, type DomainEvent, type Item, type ProviderId } from '@harness/contracts'
-import type { ChatImportReader, SavedChat, SavedProject } from './chat-import.js'
+import {
+  UNAVAILABLE_ATTACHMENT,
+  type ChatImportReader,
+  type SavedChat,
+  type SavedProject,
+} from './chat-import.js'
 import { DatabaseSync } from './sqlite.js'
 import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
 
@@ -753,7 +758,7 @@ function attachments(source: Row, files: Attachments, missing: string[]): string
 }
 
 function unavailableLine(label: string): string {
-  return `[Attachment unavailable: ${label}]`
+  return `${UNAVAILABLE_ATTACHMENT} ${label}]`
 }
 
 /** Returns the files that could not be copied (locked, or only in the cloud), with their names. */

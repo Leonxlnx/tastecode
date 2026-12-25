@@ -153,6 +153,12 @@ export class ProviderHistory {
     return this.#elsewhere.has(threadId) && !this.hooks.isBusy(threadId)
   }
 
+  /** Whether all that the last listing found in the chat's session was read, and none runs now. */
+  isReadInFull(threadId: string): boolean {
+    const entry = this.#byThread.get(threadId)
+    return entry !== undefined && !this.#needsRead(entry) && !this.#elsewhere.has(threadId)
+  }
+
   /**
    * The turn of a chat that runs outside TasteCode. Its saved transcript has no end
    * for it yet, so the reader ended it as interrupted; clients leave that end out.

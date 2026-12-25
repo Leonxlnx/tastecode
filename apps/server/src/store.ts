@@ -290,7 +290,7 @@ export type StoredUsageEvent = {
 }
 
 /** A prompt read from a saved session: when it was written, and its words. */
-export type SavedPrompt = { at: number; text: string }
+export type SavedPrompt = { at: number; text: string; files: number }
 
 export type StoredQueuedTurn = {
   id: string
@@ -2292,10 +2292,15 @@ export class Store {
 
   /** The prompts read into the chat from its source, in the order they were read. */
   importedPrompts(id: string): SavedPrompt[] {
-    return sqliteRows<{ at: SqliteInteger | null; text: string | null }>(
+    return sqliteRows<{
+      at: SqliteInteger | null
+      text: string | null
+      files: SqliteInteger | null
+    }>(
       this.#db.prepare(
         `SELECT json_extract(e.payload, '$.item.createdAt') AS at,
-                json_extract(e.payload, '$.item.text') AS text
+                json_extract(e.payload, '$.item.text') AS text,
+                json_array_length(e.payload, '$.item.attachments') AS files
          FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
          WHERE p.thread_id = ? AND p.active = 1
            AND json_extract(e.payload, '$.item.type') = 'message'
@@ -2303,7 +2308,11 @@ export class Store {
          ORDER BY p.event_seq`,
       ),
       id,
-    ).map(({ at, text }) => ({ at: Number(at ?? 0), text: text ?? '' }))
+    ).map(({ at, text, files }) => ({
+      at: Number(at ?? 0),
+      text: text ?? '',
+      files: Number(files ?? 0),
+    }))
   }
 
   /** An intentional restore to an empty transcript is still a completed import. */
