@@ -16,6 +16,20 @@ import { createT3CodeReader } from './chat-import-t3.js'
 import { ProjectFolders, ProviderHistory, savedFolder } from './provider-history.js'
 import { Store } from './store.js'
 
+/** The file whose copy fails, as one another program has locked does. */
+const copying = vi.hoisted(() => ({ fails: undefined as string | undefined }))
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    copyFile: async (from: string, to: string, mode?: number) => {
+      if (to === copying.fails)
+        throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
+      return actual.copyFile(from, to, mode)
+    },
+  }
+})
+
 let root: string
 let store: Store
 let history: ProviderHistory
@@ -1105,6 +1119,58 @@ describe('full T3 Code import', () => {
     expect(store.thread(importedThreadId('t3-code', 'chat'))?.closedAt).toBeUndefined()
     await scanner.scan()
     await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 1 })
+  })
+
+  it('keeps a chat whose file cannot be copied, and a file T3 Code no longer has', async () => {
+    const t3 = path.join(root, 't3')
+    const attached = (id: string) => ({
+      type: 'user_message',
+      payload: {
+        text: `With ${id}`,
+        attachments: [{ id, name: `${id}.pdf`, mimeType: 'application/pdf' }],
+      },
+    })
+    const dir = t3Database(t3, [
+      { id: 'chat', folder: folder('site'), items: [attached('paper'), attached('locked')] },
+    ])
+    for (const id of ['paper', 'locked'])
+      writeFileSync(path.join(dir, 'attachments', `${id}.pdf`), id)
+    const kept = path.join(root, 'kept-pictures', 't3-code')
+    copying.fails = path.join(kept, 'locked.pdf')
+    const { service: scanner, run } = await service({ t3 })
+    const id = importedThreadId('t3-code', 'chat')
+    const items = () =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
+    try {
+      await scanner.scan()
+      await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, failed: 0 })
+    } finally {
+      copying.fails = undefined
+    }
+    expect(items().map(({ text, attachments }) => ({ text, attachments }))).toEqual([
+      { text: 'With paper', attachments: [path.join(kept, 'paper.pdf')] },
+      { text: 'With locked\n[Attachment unavailable: locked.pdf]', attachments: undefined },
+    ])
+
+    // T3 Code cleared its files, and the chat went on there: the copy here still has its own.
+    rmSync(path.join(dir, 'attachments', 'paper.pdf'))
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    db.prepare(
+      "INSERT INTO orchestration_v2_projection_turn_items VALUES ('chat-2', 'chat', NULL, 2, 'user_message', 'completed', ?, ?)",
+    ).run('2026-10-05T10:00:00.000Z', JSON.stringify({ text: 'And on' }))
+    db.exec(
+      "UPDATE orchestration_v2_projection_threads SET updated_at = '2026-10-05T10:00:00.000Z'",
+    )
+    db.close()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 1, failed: 0 })
+    expect(items()[0]).toMatchObject({
+      text: 'With paper',
+      attachments: [path.join(kept, 'paper.pdf')],
+    })
+    expect(items().at(-1)?.text).toBe('And on')
   })
 
   it('can import only an empty project', async () => {

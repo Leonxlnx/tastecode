@@ -45,8 +45,12 @@ type Turn = {
   status: 'failed' | 'interrupted' | 'completed'
   completedAt?: number
 }
-/** Where files are kept, and those a read found that still need copying there. */
-type Attachments = { saved: string; from: string; copies: Map<string, string> }
+/** Where files are kept, and those a read found that still need copying there, by their name there. */
+type Attachments = {
+  saved: string
+  from: string
+  copies: Map<string, { file: string; label: string }>
+}
 
 export function createT3CodeReader(options: {
   /** Attachments are copied here, so a chat keeps them if T3 Code is removed later. */
@@ -103,7 +107,7 @@ export function createT3CodeReader(options: {
       } finally {
         db.close()
       }
-      await copyAttachments(files)
+      withoutLost(turns, await copyAttachments(files))
       return transcriptEvents(chat, turns)
     },
   }
@@ -725,12 +729,16 @@ function attachments(source: Row, files: Attachments, missing: string[]): string
     const mimeType = text(attachment?.['mimeType'])?.split(';')[0]?.toLowerCase()
     const extension = mimeType ? ATTACHMENT_EXTENSIONS.get(mimeType) : undefined
     if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) return []
+    const label = text(attachment?.['name']) ?? id
     const unavailable = () => {
-      missing.push(`[Attachment unavailable: ${text(attachment?.['name']) ?? id}]`)
+      missing.push(unavailableLine(label))
       return []
     }
     if (!extension) return unavailable()
     const name = `${id}${extension}`
+    const kept = path.join(files.saved, name)
+    // Copied by an earlier import: that copy stays, also once T3 Code no longer has the file.
+    if (lstatSync(kept, { throwIfNoEntry: false })?.isFile()) return [kept]
     const file = path.join(files.from, name)
     try {
       const stats = lstatSync(file)
@@ -738,22 +746,47 @@ function attachments(source: Row, files: Attachments, missing: string[]): string
     } catch {
       return unavailable()
     }
-    files.copies.set(name, file)
-    return [path.join(files.saved, name)]
+    files.copies.set(name, { file, label })
+    return [kept]
   })
 }
 
-async function copyAttachments({ saved, copies }: Attachments): Promise<void> {
-  if (!copies.size) return
+function unavailableLine(label: string): string {
+  return `[Attachment unavailable: ${label}]`
+}
+
+/** Returns the files that could not be copied (locked, or only in the cloud), with their names. */
+async function copyAttachments({ saved, copies }: Attachments): Promise<Map<string, string>> {
+  const lost = new Map<string, string>()
+  if (!copies.size) return lost
   await mkdir(saved, { recursive: true })
-  for (const [name, file] of copies) {
+  for (const [name, { file, label }] of copies) {
+    const kept = path.join(saved, name)
     // Never overwrite a previously copied file when a second chat references it.
-    await copyFile(file, path.join(saved, name), constants.COPYFILE_EXCL).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error
-      },
-    )
+    await copyFile(file, kept, constants.COPYFILE_EXCL).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') lost.set(kept, label)
+    })
   }
+  return lost
+}
+
+/** One file that cannot be read must not keep its whole chat out. */
+function withoutLost(turns: Turn[], lost: ReadonlyMap<string, string>): void {
+  if (!lost.size) return
+  for (const turn of turns)
+    turn.items = turn.items.map((item) => {
+      const gone = item.attachments?.filter((file) => lost.has(file))
+      if (!gone?.length) return item
+      const { attachments, ...rest } = item
+      const left = attachments!.filter((file) => !lost.has(file))
+      return {
+        ...rest,
+        text: [item.text, ...gone.map((file) => unavailableLine(lost.get(file)!))]
+          .filter(Boolean)
+          .join('\n'),
+        ...(left.length ? { attachments: left } : {}),
+      }
+    })
 }
 
 function readLegacy(db: DatabaseSync, threadId: string, files: Attachments): Turn[] {

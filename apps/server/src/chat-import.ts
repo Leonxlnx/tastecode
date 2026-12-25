@@ -517,8 +517,8 @@ export class ChatImportService {
             store.settleThread(thread, 'manual', saved.archivedAt ?? saved.updatedAt)
           }
           if (existing) {
-            job.matched = (job.matched ?? 0) + 1
             if (saved) await this.#update(existing, saved, listed.reader)
+            job.matched = (job.matched ?? 0) + 1
             // A provider can discover a chat before T3 is imported. Upgrade
             // its automatic title only if it still has the provider's name.
             if (
