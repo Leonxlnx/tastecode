@@ -77,7 +77,6 @@ import {
 import {
   askCommands,
   lastSaid,
-  folderOf,
   renameChat,
   sendMessage,
   setChatSetup,
@@ -182,6 +181,7 @@ import {
 import {
   allProjects,
   openFolder,
+  placeName,
   projectOf,
   refreshProject,
   setBranch,
@@ -477,7 +477,7 @@ export function Composer({
   // No folder: a chat with no project (the host gives it a folder of its own), so there's
   // no branch to show either.
   const none = chat ? chat.cwd === '' : here === NO_FOLDER
-  const place = chat ? folderOf(chat.cwd) : here.name
+  const place = chat ? placeName(chat.cwd) : here.name
   const glyph = chat ? projects.find((one) => one.id === chat.cwd)?.icon : here.icon
   const hue = chat ? projects.find((one) => one.id === chat.cwd)?.color : here.color
   // A new chat's folder shows a branch only once git has said it's a repository (a folder with

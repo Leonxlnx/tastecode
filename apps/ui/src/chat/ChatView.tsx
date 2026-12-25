@@ -81,7 +81,6 @@ import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
 import {
   chatNow,
-  folderOf,
   doneFind,
   forkChat,
   isBlank,
@@ -136,6 +135,7 @@ import { VisualAnswer, type VisualReply } from './visualKit'
 import { atWork, awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
 import { REVEAL } from '../system'
+import { usePlaceName } from '../workspace'
 
 /**
  * How far the chat box's notes (.yl-chat__note: why it can't send, a message taken back, a
@@ -768,6 +768,7 @@ export function ChatView({
 }) {
   const known = useChatsKnown()
   const summary = useSummary(id)
+  const where = usePlaceName(summary?.cwd ?? '')
   const data = useChat(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
@@ -1423,17 +1424,17 @@ export function ChatView({
           ) : host.available ? (
             <button
               className="yl-thread__chip yl-hov"
-              aria-label={`Folder: ${folderOf(summary.cwd)}`}
+              aria-label={`Folder: ${where}`}
               onClick={() => revealEntry(summary.cwd)}
             >
               <FolderIcon size={14} />
-              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
+              <span className="yl-thread__name">{where}</span>
               <Tip label={REVEAL} />
             </button>
           ) : (
             <span className="yl-thread__chip">
               <FolderIcon size={14} />
-              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
+              <span className="yl-thread__name">{where}</span>
             </span>
           )}
           {summary.branch && (

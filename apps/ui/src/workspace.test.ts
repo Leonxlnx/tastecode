@@ -116,6 +116,10 @@ describe('the project menu', () => {
     expect(store.projectOf(seen.now!)).toMatchObject({ id: SITE, name: 'Garden', main: 'main' })
     tell([place(SITE, 'Orchard')])
     expect(store.projectOf(seen.now!).name).toBe('Orchard')
+    // So do a chat's head, the chat box, the palette and the panel for a chat in it.
+    expect(store.placeName(SITE)).toBe('Orchard')
+    expect(store.placeName(APP)).toBe('app')
+    expect(store.placeName('')).toBe('No folder')
   })
 
   it("reads a server project's branches when it's chosen, and keeps it off this machine", async () => {
