@@ -7,7 +7,7 @@ vi.mock('../../chat/refill', () => ({
   addWords: (_field: HTMLElement, text: string) => added.push(text),
 }))
 const { Quote } = await import('./Quote')
-const { quoteOf } = await import('./quote')
+const { quoteOf } = await import('./words')
 
 afterEach(() => {
   cleanup()

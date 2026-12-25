@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { addWords } from '../../chat/refill'
-import { quoteOf, selectedIn } from './quote'
+import { quoteOf, selectedIn } from './words'
 import '../../styles/features/quote.css'
 
 type Shown = { text: string; x: number; y: number }
