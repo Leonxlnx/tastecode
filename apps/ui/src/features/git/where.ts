@@ -27,6 +27,18 @@ export async function switchBranch(
   return { ok, ...(now ? { branch: now } : {}), ...(error ? { error } : {}) }
 }
 
+/** Starts a branch in a folder, from where it is and with what is uncommitted, and is on it. */
+export async function startBranch(
+  cwd: string,
+  branch: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await request(
+    (id) => ({ type: 'repo.branch', id, path: cwd, branch }),
+    'repo.branched',
+  )
+  return error ? { ok: false, error } : { ok: true }
+}
+
 /** Whether a chat has a private checkout, and whether it holds work nobody committed. */
 export async function checkoutOf(chat: string) {
   const { isolated, uncommitted, unchecked, error } = await request(
