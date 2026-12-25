@@ -150,7 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [ui, rest]
+        part: [ui, server, rest]
     name: tests ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 35
@@ -168,7 +168,13 @@ jobs:
       - run: pnpm --filter "./packages/**" build
       - if: matrix.part == 'ui'
         run: pnpm --filter "@harness/ui" test
+        env:
+          VITEST_MAX_WORKERS: 3
+      - if: matrix.part == 'server'
+        run: pnpm --filter "@harness/server" test
+        env:
+          VITEST_MAX_WORKERS: 3
       - if: matrix.part == 'rest'
-        run: pnpm -r --no-bail --workspace-concurrency=2 --filter "!@harness/ui" test
+        run: pnpm -r --no-bail --workspace-concurrency=2 --filter "!@harness/ui" --filter "!@harness/server" test
         env:
           VITEST_MAX_WORKERS: 2
