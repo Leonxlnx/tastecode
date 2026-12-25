@@ -31,16 +31,22 @@ function newerFirst(a: number[], b: number[]): number {
   return 0
 }
 
+/** The model by its id, else the same one under another id: never another version of it. */
+function sameModel<T extends Listed>(models: readonly T[], id: string): T | undefined {
+  const wanted = wordsOf(id)
+  return (
+    models.find((model) => model.id === id) ??
+    models.find((model) => sameWords(wordsOf(model.id), wanted)) ??
+    models.find((model) => sameWords(wordsOf(model.name), wanted))
+  )
+}
+
 /** The model by its id, else the same one under another id, else, once the agent no longer
     offers it, the newest of its line (GPT-5.6-Sol: GPT-6.2-Sol). */
 export function listedAs<T extends Listed>(models: readonly T[], id: string): T | undefined {
-  const exact = models.find((model) => model.id === id)
-  if (exact) return exact
-  const wanted = wordsOf(id)
-  const same =
-    models.find((model) => sameWords(wordsOf(model.id), wanted)) ??
-    models.find((model) => sameWords(wordsOf(model.name), wanted))
+  const same = sameModel(models, id)
   if (same) return same
+  const wanted = wordsOf(id)
   const line = lineOf(wanted)
   const version = versionOf(wanted)
   if (!version.length) return undefined
@@ -54,4 +60,13 @@ export function listedAs<T extends Listed>(models: readonly T[], id: string): T 
         : []
     })
     .sort((a, b) => newerFirst(a.version, b.version))[0]?.model
+}
+
+/** What the models of a history are called: as the agent lists them, a model it no longer lists
+    by its id, and two that would go by one name by their ids. */
+export function usedNames(models: readonly Listed[], used: readonly { name: string }[]): string[] {
+  const names = used.map((one) => sameModel(models, one.name)?.name ?? one.name)
+  return names.map((name, at) =>
+    names.indexOf(name) === names.lastIndexOf(name) ? name : used[at]!.name,
+  )
 }

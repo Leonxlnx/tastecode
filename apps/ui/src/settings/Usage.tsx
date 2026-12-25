@@ -25,6 +25,7 @@ import openaiLogo from '../assets/providers/openai.png'
 import opencodeLogo from '../assets/providers/opencode.png'
 import { ChoiceMenu } from '../ChoiceMenu'
 import { RefreshIcon, RunningIcon } from '../icons'
+import { usedNames } from '../listed-as'
 import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Tip } from '../Tip'
@@ -278,7 +279,7 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
               ))}
             </div>
           )}
-          <Models agent={agent.name} models={agent.models} />
+          <Models agent={agent} models={agent.models} />
         </div>
       </div>
     </div>
@@ -286,22 +287,25 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
 }
 
 /** The period's models: name, tokens and value at API prices, the first few, then the rest. */
-function Models({ agent, models }: { agent: string; models: UsageModel[] }) {
+function Models({ agent, models }: { agent: UsageAgent; models: UsageModel[] }) {
   const [all, setAll] = useState(false)
+  // The histories know a model by its id: here it goes by the name the model menu gives it.
+  const listed = useAgents().agents.find((one) => one.id === agent.id)?.models ?? []
+  const names = usedNames(listed, models)
   if (models.length === 0) return null
   const shown = all ? models : models.slice(0, MODELS_SHOWN)
   const rest = models.length - MODELS_SHOWN
   return (
-    <div className="f-usage-table" role="table" aria-label={`${agent} models`}>
+    <div className="f-usage-table" role="table" aria-label={`${agent.name} models`}>
       <div className="f-usage-table__row f-usage-table__head" role="row">
         <span role="columnheader">Models</span>
         <span role="columnheader">Tokens</span>
         <span role="columnheader">At API prices</span>
       </div>
-      {shown.map((model) => (
+      {shown.map((model, at) => (
         <div key={model.name} className="f-usage-table__row" role="row">
-          <span role="cell" className="f-usage-table__name">
-            {model.name}
+          <span role="cell" className="f-usage-table__name" title={model.name}>
+            {names[at]}
           </span>
           <span role="cell">{formatTokens(model.tokens)}</span>
           <span role="cell" data-quiet={model.pricing === 'unpriced' || undefined}>
