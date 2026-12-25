@@ -61,6 +61,9 @@ vi.mock('../../workspace', () => ({
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
 vi.mock('../../ProviderLogo', () => ({ ProviderLogo: () => null }))
+/** What is picked in the chats step, as it comes up. */
+const PICKED = { label: 'Bring in 1 chat', disabled: false }
+let picked = PICKED
 vi.mock('../imports/ImportPicker', async () => {
   const { useEffect } = await import('react')
   type Actions = { label: string; disabled: boolean; bring: () => void; done: boolean }
@@ -72,7 +75,7 @@ vi.mock('../imports/ImportPicker', async () => {
       fake.picker.push(props)
       const bring = () => fake.started.push(['picked'])
       useEffect(() => {
-        props.onActions?.({ label: 'Bring in 1 chat', disabled: false, bring, done: false })
+        props.onActions?.({ ...picked, bring, done: false })
       }, [])
       return (
         <div className="picker">
@@ -198,6 +201,22 @@ describe('the steps', () => {
     expect(title()).toBe('Pick a first project')
     expect(host.textContent).toContain('Step 3 of 3')
     expect(host.querySelectorAll('.f-onboard__dot')).toHaveLength(3)
+  })
+
+  it('keeps the place of the way on while nothing is chosen, so Not now stays where it is', () => {
+    picked = { label: 'Bring in', disabled: true }
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
+    draw()
+    press('Get started')
+    press('Continue')
+    picked = PICKED
+    expect(host.querySelector('.f-onboard__end .f-onboard__go')).toBeNull()
+    expect(host.querySelectorAll('.f-onboard__end .f-onboard__go-slot')).toHaveLength(1)
   })
 
   it('every step has one main action in the same place, and a way past it where it is not the same', () => {

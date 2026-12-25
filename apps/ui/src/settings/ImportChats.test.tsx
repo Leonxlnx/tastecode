@@ -97,7 +97,9 @@ const draw = async () => {
   await act(async () => root.render(<ImportChats />))
 }
 const button = (label: string) =>
-  [...el.querySelectorAll('button')].find((one) => one.textContent?.startsWith(label))!
+  [...el.querySelectorAll('button')].find(
+    (one) => one.textContent?.startsWith(label) && !one.closest('[inert]'),
+  )!
 const text = () => el.textContent ?? ''
 /** The agents' switches: name, on, count. */
 const agents = () =>
@@ -315,7 +317,8 @@ describe('Settings › Import chats', () => {
     expect(row('Fix the login page').textContent).toContain('Scratch space')
     expect(row('Fix the login page').textContent).not.toContain('scratch-2026')
     await click(button('Pick single chats'))
-    expect(el.querySelector('.yl-ip__list')).toBeNull()
+    // Its room closes: what is in it is out of reach.
+    expect(el.querySelector('.yl-ip__list')!.closest('[inert]')).not.toBeNull()
   })
 
   it('widens the window when a search matches only older chats, and forgets it when closed', async () => {

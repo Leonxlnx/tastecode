@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { ChoiceMenu } from '../../ChoiceMenu'
+import { Fold } from '../../Fold'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { Heading } from '../../Settings'
 import { chooseTheme, useCurrentTheme, useShownLook, useThemes } from './index'
@@ -56,11 +57,13 @@ export function ThemePicker() {
               }}
             />
           </div>
-          {error && (
-            <p role="alert" className="yl-set__hint">
-              {error}
-            </p>
-          )}
+          <Fold>
+            {error && (
+              <p role="alert" className="yl-set__hint">
+                {error}
+              </p>
+            )}
+          </Fold>
         </div>
       </div>
     </>

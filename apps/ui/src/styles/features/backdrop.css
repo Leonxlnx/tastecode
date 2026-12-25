@@ -328,6 +328,10 @@
   gap: 4px;
 }
 
+.yl-bg__card > .yl-room {
+  --yl-room-gap: 4px;
+}
+
 /* Choose and Remove at the end of the picture's row. */
 .yl-bg__actions {
   display: flex;

@@ -34,6 +34,9 @@ function Update({ offer }: { offer: NonNullable<ReturnType<typeof useUpdateOffer
       ? 'Downloading update'
       : offer.text
 
+  // Its icon and words come in as the state turns, not with each percent.
+  const turn = `${state}${busy ? ' busy' : ''}${waiting ? ' waits' : ''}`
+
   return (
     <>
       <Fold>
@@ -56,7 +59,7 @@ function Update({ offer }: { offer: NonNullable<ReturnType<typeof useUpdateOffer
         onClick={(e) => void offer.press(e.detail === 0)}
       >
         <span className="nd-nav__content">
-          <span className="yl-foot__icon" aria-hidden>
+          <span key={`icon ${turn}`} className="yl-foot__icon yl-arrive" aria-hidden>
             {busy && !waiting ? (
               <RunningIcon kind="chase" />
             ) : retry ? (
@@ -67,10 +70,12 @@ function Update({ offer }: { offer: NonNullable<ReturnType<typeof useUpdateOffer
               <UpdateIcon />
             )}
           </span>
-          <span className="nd-nav__label yl-foot__text">{text}</span>
+          <span key={turn} className="nd-nav__label yl-foot__text yl-arrive">
+            {text}
+          </span>
         </span>
         {aside && (
-          <span className="yl-foot__version" aria-hidden>
+          <span key={`aside ${turn}`} className="yl-foot__version yl-arrive" aria-hidden>
             {aside}
           </span>
         )}

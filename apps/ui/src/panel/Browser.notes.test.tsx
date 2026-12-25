@@ -227,6 +227,9 @@ describe('notes on the page', () => {
     )
     expect(layer()).toBeNull()
     expect(box.handed).toEqual([])
+    // The bar folds away with its words in it, not empty.
+    expect(host.querySelector('[data-notes]')!.hasAttribute('inert')).toBe(true)
+    expect(bar()).toBe('Click an element to add a note')
     await act(async () => button('Notes on the page')!.click())
     await note('Keep me')
     await act(async () =>

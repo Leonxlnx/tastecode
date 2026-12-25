@@ -4,6 +4,7 @@
  * mode, which settles them; `sidebar.settings`). Radio rows, as Notifications above it are.
  * Hidden where there's no server to keep it.
  */
+import { Fold } from '../../Fold'
 import { Heading } from '../../Settings'
 import { setArchiveAfter, useArchiveAfter } from './store'
 
@@ -16,7 +17,11 @@ const CHOICES: { days: number | null; label: string; detail: string }[] = [
 
 export function ArchiveSetting() {
   const days = useArchiveAfter()
-  if (days === undefined) return null
+  // Known a moment after the page is up: what stands under it makes room.
+  return <Fold>{days !== undefined && <Archive days={days} />}</Fold>
+}
+
+function Archive({ days }: { days: number | null }) {
   // A number of days set elsewhere (the classic client's scale) is shown as it is.
   const choices = CHOICES.some((one) => one.days === days)
     ? CHOICES

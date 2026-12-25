@@ -11,6 +11,11 @@
   margin: 0 8px;
 }
 
+/* The line's own margins count in the height it glides to (Gliding.tsx). */
+.f-sidebar-foot__line {
+  display: flow-root;
+}
+
 .f-sidebar-line {
   display: flex;
   align-items: flex-start;

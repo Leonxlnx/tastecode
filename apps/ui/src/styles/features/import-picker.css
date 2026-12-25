@@ -480,15 +480,15 @@
   margin-top: 4px;
   padding-top: 8px;
   border-top: 0.5px solid var(--yl-seam);
-  transform-origin: top center;
-  animation: yl-ip-grow var(--dur-slow) var(--ease-out) both;
 }
 
-@keyframes yl-ip-grow {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scaleY(0.96);
-  }
+.yl-ip[data-surface='bare'] .yl-ip__detail {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+/* The card takes the place of the looking line. */
+.yl-ip__card {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 .yl-ip__find {

@@ -73,7 +73,7 @@ export function ImportOffer() {
     answered.add(tell)
     return () => void answered.delete(tell)
   }, [])
-  if (decided !== 'due' || kept() === 'done') return null
+  if (decided !== 'due') return null
   if (onboard !== null && onboard !== 'done' && onboard !== 'skip') return null
   return <Card onAnswer={() => setDecided('done')} />
 }
