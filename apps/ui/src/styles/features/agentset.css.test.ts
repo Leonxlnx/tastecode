@@ -11,6 +11,12 @@ const css = readFileSync(
   'utf8',
 )
 
+it('gives the spinner of a button at work room of its own before the words', () => {
+  const rule = css.match(/\.yl-set__btn:has\(> \.yl-run\)\s*\{([^}]*)\}/)
+  expect(rule?.[1]).toMatch(/display:\s*inline-flex/)
+  expect(rule?.[1]).toMatch(/gap:\s*6px/)
+})
+
 describe('the first run sheet on a small window', () => {
   it('lets New chat scroll while it is up, so Done and the chat box can be reached', () => {
     const rule = css.match(/\.nd-body:has\(>\s*\.f-agentset-welcome\)\s*\{([^}]*)\}/)

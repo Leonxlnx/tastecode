@@ -782,7 +782,7 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
               ),
             ],
             diff: SIDEBAR_SPACING_DIFF,
-            usage: usage(71_400, 272_000, 'gpt-5.6-sol'),
+            usage: usage(214_000, 272_000, 'gpt-5.6-sol'),
           },
         ],
       },

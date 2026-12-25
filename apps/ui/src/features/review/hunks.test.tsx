@@ -57,7 +57,7 @@ const chat = { state: 'idle' }
 /** How often the window read the folder's list and a file's diff from the host. */
 const hostReads = { changes: 0, patch: 0 }
 vi.mock('../../host', () => ({
-  host: { engine: true, available: true },
+  host: { engine: true, available: true, on: () => () => {}, send: () => {} },
   readChanges: async () => {
     hostReads.changes++
     return changesNow()

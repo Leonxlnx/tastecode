@@ -721,13 +721,22 @@ export function useAgentBrowser(pane: {
     }
     ownerChat.current = current.chat
   }, [current])
-  useEffect(
-    () => () => {
-      if (runningId.current) cancelCommand(runningId.current)
+  const up = useRef(false)
+  useEffect(() => {
+    up.current = true
+    return () => {
+      up.current = false
       release()
-    },
-    [],
-  )
+      // Not when React only runs the effects a second time (StrictMode, in development).
+      queueMicrotask(() => {
+        const id = runningId.current
+        if (up.current || !id) return
+        // The agent waits for an answer, and nobody else gives one once this Browser is gone.
+        answerAgent({ id, ok: false, error: 'The Browser tab was closed.' })
+        cancelCommand(id)
+      })
+    }
+  }, [])
 
   // The command, run once by the Browser that's up.
   useEffect(() => {

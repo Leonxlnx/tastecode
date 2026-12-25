@@ -71,6 +71,7 @@ const READS = new Set<ClientMessage['type']>([
   'fs.list',
   'fs.files',
   'scripts.list',
+  'editors.list',
   'fs.read',
   'git.status',
   'git.diff',
@@ -131,6 +132,10 @@ function failureOf(message: ClientMessage): HostMessage | undefined {
       const none = { repo: false, root: path, branch: null, files: [] }
       return { type: 'git.changes', id, ...none, git: 'failed', error: STOPPED }
     }
+    case 'editors.list':
+      return { type: 'editors.listed', id: message.id, editors: [] }
+    case 'editor.open':
+      return { type: 'editor.opened', id: message.id, problem: 'failed' }
     case 'git.diff':
       return { type: 'git.patch', id: message.id, patch: null }
     case 'mcp.list':

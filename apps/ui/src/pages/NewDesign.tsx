@@ -21,7 +21,14 @@ import { sayNotice } from '../features/sidebar/store'
 import { useFolderDrop } from '../features/sidebar/folderDrop'
 import { Welcome } from '../Welcome'
 import { useOnboardAsked } from '../features/onboard/state'
-import { afterSettings, mayMoveFocus, shownAddress, shownChatBox, shownField } from './focusReturn'
+import {
+  afterSettings,
+  emptyPanelAddress,
+  mayMoveFocus,
+  shownAddress,
+  shownChatBox,
+  shownField,
+} from './focusReturn'
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
@@ -57,7 +64,8 @@ import {
   YouIcon,
 } from '../icons'
 import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
-import { windowChords } from '../appKeys'
+import { ownPress, windowChords } from '../appKeys'
+import { useKeys } from '../features/shortcuts/keys'
 import { windowKeysFromPages } from '../features/browser/shell'
 import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
@@ -123,6 +131,8 @@ import {
 import { askToClose, paneKey } from '../panel/leave'
 import { useFolder } from '../panel/parts'
 import { askRun, useScripts } from '../panel/scripts'
+import { EDITOR_KEYS, openInEditor, useEditors } from '../features/editors/editors'
+import { EditorIcon } from '../features/editors/EditorIcon'
 import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
@@ -226,6 +236,7 @@ export function NewDesign() {
   // A chat that's gone (deleted here, or in another window) takes its tabs with it. A plain
   // browser's examples aren't the store's chats, so nothing is closed for it there.
   const chats = useChats()
+  const keys = useKeys()
   const chatsKnown = useChatsKnown()
   if (host.available && chatsKnown) {
     const left = withoutChats(pages, (id) => !chats.some((one) => one.id === id))
@@ -532,6 +543,7 @@ export function NewDesign() {
   // The project's own scripts, among the palette's actions.
   const { path: folderPath } = useFolder()
   const scripts = useScripts(folderPath, search === 'open')
+  const [editor] = useEditors(search === 'open')
   const searchTimer = useRef(0)
   const workspace = useWorkspace()
   const newProject = useNewProject()
@@ -591,6 +603,16 @@ export function NewDesign() {
     })
   }
   const focusAddress = () => focusShown(shownAddress)
+  // The panel's Browser opened by the person, with no page yet: its address takes the typing, as
+  // a Terminal's prompt does, unless the focus went somewhere else meanwhile.
+  const focusPanelAddress = () => {
+    const from = document.activeElement
+    const still = () => {
+      const now = document.activeElement
+      return !now || now === from || now === document.body
+    }
+    focusShown(emptyPanelAddress, still, 60)
+  }
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -755,6 +777,13 @@ export function NewDesign() {
     else setPanelOpen(true, { tabs, pane })
   }
 
+  /** A tool opened by the person (its key, the panel's list, the palette), not by a link or an
+      agent that needs it. */
+  const pickTool = (tool: PaneId, another = false) => {
+    openTool(tool, another)
+    if (tool === 'browser') focusPanelAddress()
+  }
+
   const closeTool = (tab: TabId) => {
     const { on } = pages
     const close = () =>
@@ -771,7 +800,7 @@ export function NewDesign() {
 
   const toolKey = (tool: PaneId) => {
     if (panel.open && panel.pane && toolOfTab(panel.pane) === tool) setPanelOpen(false)
-    else openTool(tool)
+    else pickTool(tool)
   }
 
   /**
@@ -845,7 +874,7 @@ export function NewDesign() {
       {
         id: 'new-tab',
         label: 'New tab',
-        keys: `${NEW_TAB_KEYS}  or  ${NEW_CHAT_KEYS}`,
+        keys: keys('newTab', `${NEW_TAB_KEYS}  or  ${NEW_CHAT_KEYS}`),
         icon: <NewTabIcon />,
         run: () => newTab(),
       },
@@ -864,7 +893,7 @@ export function NewDesign() {
       pages.tabs.length > 1 && {
         id: 'close-tab',
         label: 'Close tab',
-        keys: MAC ? '⌘W' : 'Ctrl W',
+        keys: keys('closeTab', MAC ? '⌘W' : 'Ctrl W'),
         icon: <CloseIcon />,
         run: closeShown,
       },
@@ -897,7 +926,7 @@ export function NewDesign() {
       {
         id: 'waiting',
         label: WAITING_WORDS.title,
-        keys: WAITING_KEYS,
+        keys: keys('waiting', WAITING_KEYS),
         icon: <WaitingIcon />,
         run: () => inTab('waiting'),
       },
@@ -907,10 +936,19 @@ export function NewDesign() {
         icon: <FolderOpenIcon />,
         run: () => void openFolder().then((opened) => opened && fresh()),
       },
+      editor !== undefined &&
+        folderPath !== null && {
+          id: 'editor',
+          label: `Open in ${editor.name}`,
+          detail: folderOf(folderPath),
+          keys: keys('editor', EDITOR_KEYS),
+          icon: <EditorIcon />,
+          run: () => void openInEditor({ root: folderPath }),
+        },
       {
         id: 'settings',
         label: 'Settings',
-        keys: MAC ? '⌘,' : 'Ctrl ,',
+        keys: keys('settings', MAC ? '⌘,' : 'Ctrl ,'),
         icon: <SettingsIcon />,
         run: openSettings,
       },
@@ -924,30 +962,30 @@ export function NewDesign() {
       {
         id: 'sidebar',
         label: railOpen ? 'Close sidebar' : 'Open sidebar',
-        keys: SIDEBAR_KEYS,
+        keys: keys('sidebar', SIDEBAR_KEYS),
         icon: <CloseSidebarIcon />,
         run: () => setRail(!railOpen),
       },
       {
         id: 'panel',
         label: panel.open ? 'Close right panel' : 'Open right panel',
-        keys: RIGHT_PANEL_KEYS,
+        keys: keys('panel', RIGHT_PANEL_KEYS),
         icon: <RightPanelIcon />,
         run: toggleRightPanel,
       },
       panel.open && {
         id: 'wide',
         label: panel.wide ? 'Show chat' : 'Hide chat',
-        keys: WIDE_KEYS,
+        keys: keys('wide', WIDE_KEYS),
         icon: <HideChatIcon />,
         run: () => setWide(!panel.wide),
       },
       ...panelTools().map((tool) => ({
         id: `tool:${tool.id}`,
         label: tool.label,
-        keys: tool.keys,
+        keys: keys(`tool:${tool.id}`, tool.keys),
         icon: <tool.icon />,
-        run: () => openTool(tool.id),
+        run: () => pickTool(tool.id),
       })),
       ...scripts.map((script) => ({
         id: `run:${script.run}`,
@@ -1020,11 +1058,19 @@ export function NewDesign() {
   }, [pages.on])
 
   // The keys below also work while a Browser page has the focus.
-  useEffect(() => windowKeysFromPages(windowChords()), [])
+  useEffect(() => windowKeysFromPages(windowChords(keys.choices)), [keys])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      // A key the person chose acts as the one its shortcut comes with (appKeys.ts).
+      const e = ownPress(event)
+      if (!e) {
+        // Nothing here, and nothing of the system's either: ⌘W closes the window on a Mac. There
+        // ⌃ and a letter stays the text's (⌃B is a step back).
+        if (!MAC || event.metaKey) event.preventDefault()
+        return
+      }
       const tool = paneForKey(e)
       if (tool) {
         e.preventDefault()
@@ -1109,6 +1155,10 @@ export function NewDesign() {
       } else if (key === 'k') {
         e.preventDefault()
         openSearch()
+      } else if (key === 'o' && host.available) {
+        // The folder in view in the person's code editor; held down, it opens once.
+        e.preventDefault()
+        if (!e.repeat && folderPath) void openInEditor({ root: folderPath })
       } else if (key === '.' && chat) {
         const here = chats.find((one) => one.id === chat)
         if (here?.state === 'running' || here?.state === 'waiting') {
@@ -1282,11 +1332,11 @@ export function NewDesign() {
               <button
                 className="nd-top__icon"
                 aria-label="Search"
-                aria-keyshortcuts={MAC ? 'Meta+K' : 'Control+K'}
+                aria-keyshortcuts={keys.aria('search', MAC ? 'Meta+K' : 'Control+K')}
                 onClick={openSearch}
               >
                 <ScanSearchIcon />
-                <Tip label="Search" keys={SEARCH_KEYS} />
+                <Tip label="Search" keys={keys('search', SEARCH_KEYS)} />
               </button>
               <span className="nd-top__slot" aria-hidden />
             </div>
@@ -1510,6 +1560,7 @@ export function NewDesign() {
         pane={panel.pane}
         onPane={showPane}
         onOpen={openTool}
+        onPick={pickTool}
         onClose={closeTool}
         onMove={(tab, to) =>
           setPages((was) => {
@@ -1536,22 +1587,26 @@ export function NewDesign() {
           inert={!panel.open}
           aria-label={panel.wide ? 'Show chat' : 'Hide chat'}
           aria-pressed={panel.wide}
-          aria-keyshortcuts={MAC ? 'Alt+Meta+E' : 'Control+Alt+E'}
+          aria-keyshortcuts={keys.aria('wide', MAC ? 'Alt+Meta+E' : 'Control+Alt+E')}
           onClick={() => setWide(!panel.wide)}
         >
           <HideChatIcon />
-          <Tip label={panel.wide ? 'Show chat' : 'Hide chat'} keys={WIDE_KEYS} end />
+          <Tip label={panel.wide ? 'Show chat' : 'Hide chat'} keys={keys('wide', WIDE_KEYS)} end />
         </button>
       )}
       <button
         className="nd-top__icon yl-right-toggle"
         aria-label="Right panel"
         aria-pressed={panel.open}
-        aria-keyshortcuts={MAC ? 'Alt+Meta+B' : 'Control+Alt+B'}
+        aria-keyshortcuts={keys.aria('panel', MAC ? 'Alt+Meta+B' : 'Control+Alt+B')}
         onClick={toggleRightPanel}
       >
         <RightPanelIcon />
-        <Tip label={panel.open ? 'Close panel' : 'Open panel'} keys={RIGHT_PANEL_KEYS} end />
+        <Tip
+          label={panel.open ? 'Close panel' : 'Open panel'}
+          keys={keys('panel', RIGHT_PANEL_KEYS)}
+          end
+        />
       </button>
       <WindowControls />
       {peek && (
@@ -1562,7 +1617,7 @@ export function NewDesign() {
       <button
         className="nd-top__icon nd-toggle"
         aria-label={railOpen ? 'Close sidebar' : peek ? 'Keep sidebar open' : 'Open sidebar'}
-        aria-keyshortcuts="Meta+B Control+B"
+        aria-keyshortcuts={keys.aria('sidebar', 'Meta+B Control+B')}
         onClick={() => setRail(!railOpen)}
         onPointerEnter={() => {
           if (peek && !pinning.current) enterPeek()
@@ -1574,7 +1629,7 @@ export function NewDesign() {
         <CloseSidebarIcon />
         <Tip
           label={railOpen ? 'Close sidebar' : peek ? 'Keep open' : 'Open sidebar'}
-          keys={SIDEBAR_KEYS}
+          keys={keys('sidebar', SIDEBAR_KEYS)}
         />
       </button>
       {!railOpen && (

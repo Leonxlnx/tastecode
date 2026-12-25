@@ -446,8 +446,9 @@ export async function projectsHome(): Promise<string> {
   return path
 }
 
-/** A project made (`path`, with `note` when there's something to know about it) or why not. */
-export type Made = { path?: string; error?: string; note?: string }
+/** A project made (`path`, with `note` when there's something to know about it) or why not.
+    `noPlace`: the folder it was to go in isn't there. */
+export type Made = { path?: string; error?: string; note?: string; noPlace?: boolean }
 
 /** Tells the host to call off the project asked for as `id` once `signal` aborts. */
 const cancelWith = (id: string, signal: AbortSignal | undefined) =>
@@ -464,11 +465,11 @@ export async function createProject(
     await wait(500)
     return { error: 'Projects are made in the desktop app.' }
   }
-  const { path, error, note } = await request((id) => {
+  const { path, error, note, noPlace } = await request((id) => {
     cancelWith(id, signal)
     return { type: 'project.create', id, parent, name, git }
   }, 'project.made')
-  if (error) return { error }
+  if (error) return noPlace ? { error, noPlace } : { error }
   if (!path) return { error: 'It couldn’t be made.' }
   return note ? { path, note } : { path }
 }
@@ -484,11 +485,12 @@ export async function cloneProject(
     await wait(900)
     return { error: 'Repositories are cloned in the desktop app.' }
   }
-  const { path, error } = await request((id) => {
+  const { path, error, noPlace } = await request((id) => {
     cancelWith(id, signal)
     return name
       ? { type: 'project.clone', id, parent, url, name }
       : { type: 'project.clone', id, parent, url }
   }, 'project.made')
-  return error ? { error } : path ? { path } : { error: 'The clone didn’t work.' }
+  if (error) return noPlace ? { error, noPlace } : { error }
+  return path ? { path } : { error: 'The clone didn’t work.' }
 }

@@ -36,6 +36,8 @@ const desktop = vi.hoisted(() => ({
 }))
 vi.mock('../host', () => ({
   host: desktop,
+  // The code editors on this computer: none.
+  request: async () => ({ editors: [] }),
   listFolder: async (dir: string) => ({
     ...(shut.has(dir) ? { error: 'EACCES' } : {}),
     entries: [...disk.keys()]
