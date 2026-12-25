@@ -1477,6 +1477,15 @@ fixed colour of his gets the same treatment.
 - `Terminal.tsx`: `leftToApp` also leaves a chosen key to the app, unless it is a plain Ctrl and a
   letter.
 
+### `apps/ui/src` a new project and a new branch in fewer steps (2026-12-25)
+
+- `NewProject.tsx`: what is put in to clone may be `owner/name`, a page of the repository or a whole
+  `git clone` line (`features/projects/address.ts`, ours); something else says why it is none. The
+  folder the last project went to is offered for the next.
+- `Composer.tsx`: the Branch menu of a new chat makes a branch with TasteCode's server too
+  (`startBranch`, `features/git/where.ts`), not where a private checkout starts.
+- `ChoiceMenu.tsx`: in a menu that can make something new, Enter takes the best match first.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

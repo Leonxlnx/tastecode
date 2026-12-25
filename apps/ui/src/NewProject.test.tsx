@@ -34,7 +34,8 @@ vi.mock('./connect', () => ({
   projectsHome: vi.fn(async () => 'E:/code'),
 }))
 vi.mock('./workspace', () => ({ addFolder }))
-vi.mock('./host', () => ({ pickFolder: vi.fn() }))
+const pickFolder = vi.hoisted(() => vi.fn<() => Promise<string | null>>(async () => null))
+vi.mock('./host', () => ({ pickFolder }))
 vi.mock('./projectDialog', () => ({ closeNewProject }))
 // happy-dom has no popovers, and no workers for the busy spinner.
 vi.mock('./Tip', () => ({ Tip: () => null }))
@@ -64,6 +65,7 @@ describe('New project', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     page.remove()
+    localStorage.clear()
   })
 
   const create = async () => {
@@ -184,6 +186,43 @@ describe('New project', () => {
     await press({ key: 'Enter' })
     await settle()
     expect(addFolder).toHaveBeenCalledOnce()
+  })
+
+  it('clones what a person has at hand, and says so when it is no repository', async () => {
+    cloneProject.mockResolvedValue({ error: 'Not now.' })
+    await act(async () => root.render(<NewProject start="clone" onDone={vi.fn()} />))
+    await settle()
+    const field = page.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!
+    const go = () => act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
+    await typeInto(field, 'shop')
+    await go()
+    expect(cloneProject).not.toHaveBeenCalled()
+    expect(page.querySelector('.yl-np__error')!.textContent).toMatch(/^That isn’t a repository/)
+    await typeInto(field, 'owner/shop')
+    expect(page.querySelector('.yl-np__error')!.textContent).toBe('')
+    expect(page.querySelector('.yl-np__path')!.textContent).toMatch(/shop/)
+    await go()
+    expect(cloneProject.mock.calls[0]!.slice(0, 2)).toEqual([
+      'E:/code',
+      'https://github.com/owner/shop',
+    ])
+  })
+
+  it('puts the next project where the last one went', async () => {
+    made.value = { path: 'D:/work/shop' }
+    pickFolder.mockResolvedValue('D:/work')
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
+    await settle()
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__where--btn')!.click())
+    await typeInto(page.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, 'shop')
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
+    await settle()
+    expect(createProject.mock.calls[0]![0]).toBe('D:/work')
+    await act(async () => root.unmount())
+    root = createRoot(page)
+    createProject.mockClear()
+    await create()
+    expect(createProject.mock.calls[0]![0]).toBe('D:/work')
   })
 
   it('closes at once when there is nothing to say', async () => {

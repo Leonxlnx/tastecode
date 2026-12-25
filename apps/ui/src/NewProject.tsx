@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { createPortal } from 'react-dom'
 import { ChoiceMenu } from './ChoiceMenu'
 import { cloneProject, createProject, projectsHome } from './connect'
+import { keepHome, lastHome, repoAddress, repoName } from './features/projects/address'
 import { pickFolder } from './host'
 import { BranchIcon, RunningIcon } from './icons'
 import { closeNewProject, type ProjectKind } from './projectDialog'
@@ -56,16 +57,6 @@ const KINDS: {
 
 const EXIT_MS = 100
 
-const cloneName = (url: string) =>
-  url
-    .trim()
-    .replace(/\/+$/, '')
-    .split(/[/:]/)
-    .pop()
-    ?.replace(/\.git$/, '') ?? ''
-
-const isAddress = (url: string) => /^(https:\/\/|git@|ssh:\/\/)\S+$/.test(url.trim())
-
 export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () => void }) {
   const [kind, setKind] = useState(start)
   const [closing, setClosing] = useState(false)
@@ -77,7 +68,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [git, setGit] = useState(true)
-  const [parent, setParent] = useState('')
+  const [parent, setParent] = useState(lastHome)
   const [folder, setFolder] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -133,14 +124,15 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   }
 
   const the = KINDS.find((one) => one.id === kind)!
-  const suggested = kind === 'clone' ? cloneName(url) : ''
+  const address = kind === 'clone' ? repoAddress(url) : null
+  const suggested = address ? repoName(address) : ''
   const finalName = name.trim() || suggested
   const ready =
     !busy &&
     (kind === 'folder'
       ? !!folder
       : kind === 'clone'
-        ? isAddress(url) && !!parent
+        ? !!address && !!parent
         : !!finalName && !!parent)
 
   const pickParent = async () => {
@@ -157,6 +149,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   const submit = async () => {
     if (note) return close()
+    if (!busy && kind === 'clone' && url.trim() && !address)
+      return setError('That isn’t a repository. Paste its address, or owner/name for GitHub.')
     if (!ready) return
     setBusy(true)
     setError('')
@@ -164,7 +158,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
       kind === 'folder'
         ? { path: folder }
         : kind === 'clone'
-          ? await cloneProject(parent, url.trim(), name.trim() || undefined, calledOff.signal)
+          ? await cloneProject(parent, address!, name.trim() || undefined, calledOff.signal)
           : await createProject(parent, finalName, git, calledOff.signal)
     if (!made.path) {
       // Cancelled meanwhile: the folder is gone again and the sheet is closed.
@@ -173,6 +167,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
       setError(made.error ?? 'That didn’t work.')
       return
     }
+    if (kind !== 'folder') keepHome(parent)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
     await addFolder(made.path, icon, color)
     if (calledOff.signal.aborted) return
@@ -228,7 +223,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                   ref={urlField}
                   className="yl-mp__input"
                   value={url}
-                  placeholder="https://github.com/owner/name"
+                  placeholder="Address, or owner/name"
                   aria-label="Repository address"
                   spellCheck={false}
                   autoComplete="off"
