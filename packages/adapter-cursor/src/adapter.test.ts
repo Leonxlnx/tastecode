@@ -901,14 +901,19 @@ describe('Cursor adapter', () => {
     adapter.on('log', (line) => logs.push(line))
     const thread = await adapter.startThread('C:\\repo')
     const turnId = await adapter.sendTurn(thread.id, 'go')
-    const frame = (subtype: string, completedAtMs: string, result?: object) =>
+    const frame = (
+      subtype: string,
+      completedAtMs: string,
+      result?: object,
+      workingDirectory = '',
+    ) =>
       JSON.stringify({
         type: 'tool_call',
         subtype,
         call_id: 'toolu_01',
         tool_call: {
           shellToolCall: {
-            args: { command: 'node --version', workingDirectory: '', timeout: 0 },
+            args: { command: 'node --version', workingDirectory, timeout: 0 },
             ...(result ? { result } : {}),
           },
           hookAdditionalContexts: [],
@@ -938,6 +943,16 @@ describe('Cursor adapter', () => {
       type: 'item.completed',
       item: expect.objectContaining({ id: `${turnId}-toolu_01`, status: 'completed' }),
     })
+    const commands = () =>
+      events.flatMap((event) =>
+        event.type === 'item.completed' && event.item.type === 'command' ? [event.item] : [],
+      )
+    expect(commands()[0]).not.toHaveProperty('cwd')
+    child.stdout.write(
+      `${frame('started', '0', undefined, 'C:\\repo\\web')}\n${frame('completed', '1', { success: { exitCode: 0 } }, 'C:\\repo\\web')}\n`,
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(commands()[1]).toMatchObject({ cwd: 'C:\\repo\\web' })
     adapter.dispose()
   })
 
