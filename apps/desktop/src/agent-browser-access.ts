@@ -501,7 +501,7 @@ export const SETTLE_START_MS = 400
 /** How long a navigation a click started may take to commit; after it, the address is unknown. */
 export const SETTLE_MAX_MS = 10_000
 
-type Settling = Pick<Guest, 'getURL' | 'getTitle' | 'isLoading' | 'on' | 'removeListener'>
+type Settling = Pick<Guest, 'getURL' | 'getTitle' | 'isLoadingMainFrame' | 'on' | 'removeListener'>
 
 /**
  * The page after a click. A link's click starts its navigation after the click's script has
