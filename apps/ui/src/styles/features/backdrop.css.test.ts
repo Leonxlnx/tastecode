@@ -13,6 +13,19 @@ const css = readFileSync(
 const rule = (selector: string, within = css) =>
   within.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
 
+describe('the background behind a chat', () => {
+  it('has no band of the plain page over it at the top edge, where the words fade by themselves', () => {
+    expect(rule('\\.yl-backdrop-chat ~ \\.yl-thread \\.yl-edge::after')).toMatch(/display:\s*none/)
+    const chat = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '../chat.css'),
+      'utf8',
+    )
+    expect(rule('\\n\\.yl-thread__scroll', chat)).toMatch(
+      /mask-image:\s*linear-gradient\(\s*to bottom,\s*transparent 0,/,
+    )
+  })
+})
+
 describe('Settings › Appearance rows on a narrow card', () => {
   const narrow = css.match(/@container \(width < (\d+)px\)\s*\{([\s\S]*?)\n\}/)
 
