@@ -81,6 +81,28 @@ vi.mock('../Settings', () => ({
     </button>
   ),
 }))
+// The panel and its Browser, drawn a moment after they are asked for, as the real one is.
+vi.mock('../RightPanel', async (original) => {
+  const { useEffect, useState } = await import('react')
+  const Address = () => {
+    const [drawn, setDrawn] = useState(false)
+    useEffect(() => {
+      const timer = setTimeout(() => setDrawn(true), 30)
+      return () => clearTimeout(timer)
+    }, [])
+    return drawn ? <input className="yl-address__field" /> : null
+  }
+  return {
+    ...(await original<typeof import('../RightPanel')>()),
+    RightPanel: ({ pane }: { pane: string | null }) => (
+      <div className="yl-panel">
+        <div className="yl-pane" data-on="">
+          {pane?.startsWith('browser') && <Address />}
+        </div>
+      </div>
+    ),
+  }
+})
 vi.mock('../Palette', () => ({ Palette: nothing }))
 vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
@@ -202,6 +224,59 @@ describe('a chat opened from the sidebar', () => {
     await click('row')
     expect(document.querySelector('.yl-page[data-on] #chat-box')).toBeTruthy()
     expect(focused()).toBe('chat-box')
+  })
+})
+
+describe('the Browser opened beside a chat', () => {
+  // happy-dom runs frames without a pause: sixty of them are over before anything is drawn.
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
+      setTimeout(() => run(performance.now()), 5),
+    )
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const openBrowser = () =>
+    act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'B',
+          code: 'KeyB',
+          shiftKey: true,
+          ctrlKey: !MAC,
+          metaKey: MAC,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+  const address = () => document.querySelector('.yl-panel .yl-address__field')
+
+  it('takes an address at once, also from the message box', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    await click('row')
+    expect(focused()).toBe('chat-box')
+    await openBrowser()
+    // Once for the field to be drawn, once for the focus that waits for it.
+    await settle()
+    await settle()
+    expect(address()).toBeTruthy()
+    expect(document.activeElement).toBe(address())
+  })
+
+  it('leaves the focus where the person went meanwhile', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    await openBrowser()
+    document.getElementById('nav-new')!.focus()
+    await settle()
+    await settle()
+    expect(address()).toBeTruthy()
+    expect(focused()).toBe('nav-new')
   })
 })
 

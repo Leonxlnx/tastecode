@@ -290,6 +290,8 @@ export class ChatMirror {
   /** The row of a turn that ended on a stop just now: the server's restart notice, if it
       comes next, marks it cut off. */
   private endedOnStop: string | undefined
+  /** The turn a read log ended on the chat's error, until its own end says when that was. */
+  private untimed: { rowId: string; from: number } | undefined
   /** Whether the newest turn heard of only planned; none heard yet: undefined. */
   private lastTurnPlan: boolean | undefined
   /** The window turned plan mode on or off since the last turn it saw start: a later read of
@@ -913,6 +915,7 @@ export class ChatMirror {
     // Said already (a chat's error ended it): the end itself adds nothing.
     if (this.at.has(rowId)) {
       if (this.turn?.id === id) this.turn = undefined
+      this.lengthOf(rowId, completedAt)
       return
     }
     const turn = this.turnFor(id)
@@ -968,6 +971,8 @@ export class ChatMirror {
       }),
     )
     this.turn = undefined
+    this.untimed =
+      this.quiet && completedAt === undefined && from !== undefined ? { rowId, from } : undefined
     this.tell({
       ...this.atRest(),
       since: 0,
@@ -975,6 +980,19 @@ export class ChatMirror {
       worked: this.info.worked + ms,
       files: mergeFiles(this.info.files, files),
     })
+  }
+
+  /** Read back from its log, a turn that ended on the chat's error learns how long it ran only
+      from the end that follows: live, the clock said it. */
+  private lengthOf(rowId: string, completedAt: number | undefined): void {
+    const ended = this.untimed
+    if (ended?.rowId !== rowId || completedAt === undefined) return
+    this.untimed = undefined
+    const row = this.rowAt(rowId)
+    if (row?.kind !== 'turn') return
+    const ms = Math.max(0, completedAt - ended.from)
+    this.put({ ...row, ms })
+    this.tell({ worked: this.info.worked + ms - row.ms })
   }
 
   /**

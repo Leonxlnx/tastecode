@@ -44,6 +44,7 @@ import {
 } from './github'
 import type { HostQuestion } from '../luneri-host-supervisor'
 import { projectScripts } from './scripts'
+import { listEditors, openInEditor } from './editors'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
@@ -189,6 +190,18 @@ function serve(port: MessagePortMain): void {
         const { id, path } = message
         void projectScripts(path).then((scripts) =>
           send({ type: 'scripts.listed', id, path, scripts }),
+        )
+        break
+      }
+      case 'editors.list': {
+        const { id } = message
+        void listEditors().then((editors) => send({ type: 'editors.listed', id, editors }))
+        break
+      }
+      case 'editor.open': {
+        const { id, editor, type: _type, ...place } = message
+        void openInEditor(editor, place).then((problem) =>
+          send({ type: 'editor.opened', id, ...(problem ? { problem } : {}) }),
         )
         break
       }

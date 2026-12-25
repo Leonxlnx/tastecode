@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react'
 import { plainOutput } from './engine/chat/ansi'
 import { host, windowsPty } from './host'
 import { PRODUCT_NAME } from './product'
+import { chosenInTerminal } from './features/shortcuts/keys'
 import { terminalPaint } from './features/themes/store'
 import { copiesByKey, terminalMenu } from './terminalCopy'
 import { onLook, shownLook, type Look } from './theme'
@@ -88,11 +89,13 @@ export function followLook(term: XTerm, refit: () => void) {
  * and a keyboard user could not leave it. No shell reads Ctrl+Tab or Ctrl+Shift+Tab, so they
  * switch tabs here too, as do Ctrl+1 to Ctrl+9 (xterm sent Ctrl+3 to Ctrl+7 to the shell as
  * old control codes that have keys of their own, Esc among them). Keys a shell does use (Ctrl+K,
- * Ctrl+B, Ctrl+T, Ctrl+W) stay with the shell.
+ * Ctrl+B, Ctrl+T, Ctrl+W) stay with the shell. A key the person chose themselves for a shortcut
+ * is the app's, unless it is a plain Ctrl and a letter.
  */
 export function leftToApp(
   e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
 ) {
+  if (chosenInTerminal(e)) return true
   if (!e.ctrlKey || e.metaKey || e.altKey) return false
   if (e.key === 'Tab') return true
   return !e.shiftKey && /^Digit[1-9]$/.test(e.code)

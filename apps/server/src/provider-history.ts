@@ -1325,6 +1325,13 @@ function* importSteps(
       event.type === 'turn.started' ? [[event.turn.id, event.turn.createdAt] as const] : [],
     ),
   )
+  const localTurnEnds = new Map(
+    local.flatMap((event) =>
+      event.type === 'turn.completed' && event.completedAt !== undefined
+        ? [[event.turnId, event.completedAt] as const]
+        : [],
+    ),
+  )
   const localTurns = new Set(localTurnStarts.keys())
   const users = local.flatMap((event) =>
     (event.type === 'item.completed' || event.type === 'item.started') && event.item.role === 'user'
@@ -1413,7 +1420,14 @@ function* importSteps(
           )
           // Match prompts, not turns: a steer stays in the local turn it steered, while a
           // provider such as Claude saves it as a turn of its own.
-          return distance < 60_000 ? [{ local: item.id, native: native.turnId, distance }] : []
+          // An agent slow to start, or busy with a step as it is steered, saves the prompt long
+          // after it was sent. While our turn runs, the same words are still that prompt.
+          const ownRun =
+            native.createdAt >= item.createdAt &&
+            native.createdAt <= (localTurnEnds.get(item.turnId) ?? 0)
+          return distance < 60_000 || ownRun
+            ? [{ local: item.id, native: native.turnId, distance }]
+            : []
         }),
       )
       .sort((a, b) => a.distance - b.distance)
