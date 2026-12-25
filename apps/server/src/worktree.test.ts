@@ -538,7 +538,9 @@ describe('ignoredCheckoutFiles (S005)', () => {
 
   it('counts no folder that an install or a build makes again, unless told of a file in it', async () => {
     writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\ndist/\n.env\n')
-    git(repo, 'add', '.gitignore')
+    mkdirSync(path.join(repo, 'packages', 'web'), { recursive: true })
+    writeFileSync(path.join(repo, 'packages', 'web', 'package.json'), '{}\n')
+    git(repo, 'add', '.')
     git(repo, 'commit', '-q', '-m', 'ignore rules')
     const worktree = await createWorktree(repo, 'thread-s005-rebuilt1', root)
     const write = (...file: string[]) => {
