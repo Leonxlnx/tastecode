@@ -126,6 +126,69 @@ describe('a question that could not be sent', () => {
   })
 })
 
+/** A side chat in the host's list. */
+const listed = (id: string, title: string, state = 'idle') => ({
+  id,
+  title,
+  state,
+  kind: 'side',
+  cwd: 'E:/work/app',
+  updated: Date.now(),
+})
+const tool = (label: string) => host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+
+describe('what a side chat answers at once', () => {
+  beforeEach(() => {
+    sent.length = 0
+  })
+
+  it('says why nothing is sent with no agent to send it to, and keeps the words', async () => {
+    await tell(roster(false, false))
+    await act(async () => root.render(<SideChatPane active close={() => {}} />))
+    await ask('what does this do?')
+    expect(sent.some((one) => one.type === 'chat.send')).toBe(false)
+    expect(field().value).toBe('what does this do?')
+    expect(why()).toBe('No agent is set up yet. Add one in Settings › Agents.')
+  })
+
+  it('can be stopped with words in the box', async () => {
+    await tell(roster(true, true))
+    await act(async () => root.render(<SideChatPane active close={() => {}} />))
+    await ask('first')
+    await ask('and then?')
+    expect(field().value).toBe('and then?')
+    expect(tool('Stop')).not.toBeNull()
+    expect(tool('Send')).toBeNull()
+  })
+
+  it('brings a deleted one back with Undo, and deletes it once the time is up', async () => {
+    vi.useFakeTimers()
+    try {
+      await tell(roster(true, true))
+      await tell({ type: 'chat.list', chats: [listed('s1', 'One'), listed('s2', 'Two')] })
+      await act(async () => root.render(<SideChatPane active close={() => {}} />))
+      const rows = () =>
+        [...host.querySelectorAll('.yl-hist__title')].map((row) => row.textContent).sort()
+      const undo = () => host.querySelector<HTMLElement>('.yl-side__gone button')
+      const deleted = () => sent.filter((one) => one.type === 'chat.delete').map((one) => one.chat)
+      expect(rows()).toEqual(['One', 'Two'])
+      await act(async () => tool('Delete “One”')!.click())
+      expect(rows()).toEqual(['Two'])
+      await act(async () => undo()!.click())
+      expect(rows()).toEqual(['One', 'Two'])
+      await act(async () => vi.advanceTimersByTime(20_000))
+      expect(deleted()).toEqual([])
+      await act(async () => tool('Delete “One”')!.click())
+      await act(async () => vi.advanceTimersByTime(20_000))
+      expect(deleted()).toEqual(['s1'])
+      expect(undo()).toBeNull()
+      expect(rows()).toEqual(['Two'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 const shownModel = () => host.querySelector('.yl-side__model')?.textContent
 
 describe('the side chat’s model', () => {
