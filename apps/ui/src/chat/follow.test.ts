@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { followEnd, GREW, walks } from './follow'
+import { followEnd, GREW, MEASURED, walks } from './follow'
 import { stalls } from './reveal-clock'
 
 /** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
@@ -212,6 +212,30 @@ describe('followEnd', () => {
     layout()
     for (let i = 0; i < 60; i++) frame()
     expect(size.top).toBe(530)
+    follower.stop()
+  })
+
+  it('stays at the end when a card is measured at its shorter height before it walks there', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    // An answered question: 170 px shorter while it is measured, so the browser pulls the view
+    // up, then as tall as before for the first frame of its walk.
+    const card = document.createElement('div')
+    inner.append(card)
+    size.top = 330
+    card.dispatchEvent(new Event(MEASURED, { bubbles: true }))
+    expect(size.top).toBe(500)
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    size.tall += 100
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(600)
+    // The reader who scrolled up stays where they are.
+    size.top = 200
+    box.dispatchEvent(new Event('scroll'))
+    card.dispatchEvent(new Event(MEASURED, { bubbles: true }))
+    expect(size.top).toBe(200)
     follower.stop()
   })
 

@@ -44,12 +44,14 @@ export function optionFor(
 
 /**
  * Infer the effective tool kind when an agent (such as Kimi 1.5 on WriteFile)
- * omits `kind` while sending diff content.
+ * omits `kind` while sending diff content. A call that names a command runs it, whatever
+ * diff comes with it: taken for an edit, Auto would allow it without a question.
  */
 export function effectiveToolKind(
-  call: Pick<ToolCallFields, 'kind' | 'content'>,
+  call: Pick<ToolCallFields, 'kind' | 'content' | 'rawInput'>,
 ): ToolKind | undefined {
   if (call.kind) return call.kind
+  if (commandOf(call.rawInput)) return undefined
   if (call.content?.some((entry) => entry.type === 'diff')) return 'edit'
   return undefined
 }
@@ -62,8 +64,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+/** Words of a command line, however the agent sends them: text, a list, a number among them. */
+function wordsOf(value: unknown): string {
+  return (Array.isArray(value) ? value : [value])
+    .filter((one) => ['string', 'number', 'boolean'].includes(typeof one))
+    .join(' ')
+    .trim()
+}
+
+/** The command a call's input names, with its arguments where they come apart from it. */
+export function commandOf(rawInput: unknown): string | undefined {
+  if (!isRecord(rawInput)) return undefined
+  const input =
+    !wordsOf(rawInput['command']) && isRecord(rawInput['tool_input'])
+      ? rawInput['tool_input']
+      : rawInput
+  const command = wordsOf(input['command'])
+  if (!command) return undefined
+  return [command, Array.isArray(input['args']) ? wordsOf(input['args']) : '']
+    .filter(Boolean)
+    .join(' ')
 }
 
 type MaskedValue =
@@ -119,40 +139,68 @@ function permissionContentText(content: ToolCallFields['content']): string {
     .join('\n')
 }
 
+/** Whether a text says all that a title does. A title cut in its middle ("npm run bui...h --all")
+    counts by its two ends, when they are long enough to tell. */
+function saysTitle(text: string, title: string): boolean {
+  if (text.includes(title)) return true
+  const ends = title
+    .replace(/^\w+:\s+/, '')
+    .split(/\.{3}|…/)
+    .map((end) => end.trim())
+  return ends.length > 1 && ends.every((end) => end.length >= 12 && text.includes(end))
+}
+
+/** The files a text does not name, also where it names them inside JSON. */
+const unnamed = (paths: readonly string[], text: string) =>
+  paths.filter((path) => !text.includes(path) && !text.includes(JSON.stringify(path).slice(1, -1)))
+
 /**
  * What a permission request asks for, never empty. An edit is asked by the files it names:
  * its title is often only the tool's name ("write"). Commands prefer the full `rawInput.command`
  * or permission text content over a potentially truncated title. Non-file, non-execute tools
  * (such as MCP calls) append compact JSON arguments with sensitive fields masked so the user
- * never approves a call blind.
+ * never approves a call blind. The agent's own words about a call stand under it, never in its
+ * place: they may leave out what it is given. So do the files it names besides.
  */
 export function askedFor(call: ToolCallFields): string {
   const kind = effectiveToolKind(call)
   const title = call.title?.trim()
-  const files = [...new Set(pathsOfToolCall(call))].join(', ')
+  const paths = [...new Set(pathsOfToolCall(call))]
+  const files = paths.join(', ')
   const fileWork = kind === 'edit' || kind === 'delete' || kind === 'move'
   if (kind === 'edit' && files) return files
 
-  const input = isRecord(call.rawInput) ? call.rawInput : undefined
-  const command =
-    nonEmptyString(input?.['command']) ??
-    (isRecord(input?.['tool_input']) ? nonEmptyString(input['tool_input']['command']) : undefined)
+  const command = commandOf(call.rawInput)
   const contentText = permissionContentText(call.content)
   const argsJson = compactArgs(call.rawInput)
 
   if (!fileWork) {
     if (kind === 'execute') {
-      if (command) return command
+      const changed = (call.content ?? []).flatMap((entry) =>
+        entry.type === 'diff' && entry.path ? [entry.path] : [],
+      )
+      if (command) return [command, ...unnamed(changed, command)].join('\n')
+      if (title && !saysTitle(contentText, title))
+        return [title, contentText].filter(Boolean).join('\n')
       if (contentText) return contentText
-      if (title) return title
     } else {
-      if (contentText) return contentText
-      if (!kind && command) return command
-      if (title) return argsJson && !title.includes(argsJson) ? `${title} ${argsJson}` : title
+      const lines = (asked: string) => {
+        const said = [contentText.includes(asked) ? '' : asked, contentText]
+          .filter(Boolean)
+          .join('\n')
+        return [said, ...unnamed(paths, said)].join('\n')
+      }
+      if (!kind && command) return lines(command)
+      const named = title || (contentText ? '' : undefined)
+      if (named !== undefined)
+        return lines(argsJson && !named.includes(argsJson) ? `${named} ${argsJson}`.trim() : named)
     }
   }
 
-  if (title) return title
+  if (title) {
+    const left = unnamed(paths, title)
+    return left.length > 0 ? `${title}: ${left.join(', ')}` : title
+  }
   if (command) return command
   if (files) return files
   return [kind ?? 'tool', ...(argsJson ? [argsJson] : [])].join(' ')

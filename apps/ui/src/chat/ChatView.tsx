@@ -29,7 +29,7 @@ import type { ChatFile, ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/c
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
 import { GoalCard, keepGoal, useGoal } from '../OverCards'
-import { host, revealEntry } from '../host'
+import { host } from '../host'
 import {
   BranchIcon,
   CollapseIcon,
@@ -55,6 +55,7 @@ import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
+import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
 import { warmCode } from './highlight'
 import { useLast } from './last'
@@ -81,6 +82,10 @@ import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
+import { ContextChip } from '../features/context/ContextChip'
+import { FolderChip } from '../features/editors/FolderChip'
+import { Quote } from '../features/quote/Quote'
+import { useKeys } from '../features/shortcuts/keys'
 import {
   chatNow,
   folderOf,
@@ -94,7 +99,6 @@ import {
   stopChat,
   takeSent,
   took,
-  useChat,
   useChatsKnown,
   useFindAsk,
   useSummary,
@@ -137,7 +141,6 @@ import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
 import { atWork, awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
-import { REVEAL } from '../system'
 
 /**
  * How far the chat box's notes (.yl-chat__note: why it can't send, a message taken back, a
@@ -309,10 +312,10 @@ const sameSteps = (a: readonly ChatItem[], b: readonly ChatItem[]) =>
     called out only once it has printed nothing for as long as well. */
 function Stuck({ pulse, steps, limit }: { pulse: string; steps: ChatItem[]; limit: number }) {
   const [heard, setHeard] = useState(() => ({ pulse, steps, at: Date.now() }))
+  const changed = heard.pulse !== pulse || !sameSteps(heard.steps, steps)
   useEffect(() => {
-    if (heard.pulse !== pulse || !sameSteps(heard.steps, steps))
-      setHeard({ pulse, steps, at: Date.now() })
-  }, [heard, pulse, steps])
+    if (changed) setHeard({ pulse, steps, at: Date.now() })
+  }, [changed, pulse, steps])
   const overdue = limit > 0
   const since = Math.max(heard.at, limit - STUCK_MS)
   const [now, setNow] = useState(() => Date.now())
@@ -329,7 +332,8 @@ function Stuck({ pulse, steps, limit }: { pulse: string; steps: ChatItem[]; limi
     return () => clearTimeout(timer)
   }, [late, since])
   const quiet = now - since
-  if (!late) return null
+  // `changed`: it has just been heard from (a tab that comes back in front, say).
+  if (!late || changed) return null
   return (
     <span
       className="yl-now__stuck"
@@ -686,6 +690,7 @@ const ChatRow = memo(function ChatRow({
           onAgain={() => again(item.id)}
           more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item.id)}
+          undone={points.undone === item.id}
           checks={flow.checks(item, (text) => say(text, true))}
           folded={folded}
         />
@@ -715,6 +720,7 @@ const HeadChanges = memo(
     items: ChatItem[]
     onChanges: () => void
   }) {
+    const keys = useKeys()
     const paths = new Set<string>()
     let [added, removed] = [0, 0]
     for (const item of items) {
@@ -736,7 +742,7 @@ const HeadChanges = memo(
         <ChangesIcon size={14} />
         <span className="yl-thread__name">{files}</span>
         <Counts file={{ added, removed }} />
-        <Tip label="Changes" keys={CHANGES_KEYS} />
+        <Tip label="Changes" keys={keys('tool:changes', CHANGES_KEYS)} />
       </button>
     )
   },
@@ -768,10 +774,14 @@ export function ChatView({
   onFork: (fork: string) => void
 }) {
   const known = useChatsKnown()
+  const keys = useKeys()
   const summary = useSummary(id)
-  const data = useChat(id)
-  const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
+  // In a tab out of sight the answer is not drawn as it streams (heldChat.ts), and the working
+  // line has no moving mark and no clock.
+  const follows = active !== false || !working
+  const data = useHeldChat(id, active !== false, working)
+  const info = data.info
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
   const [sawWorking, setSawWorking] = useState<string | null>(null)
   if (working && sawWorking !== id) setSawWorking(id)
@@ -987,8 +997,8 @@ export function ChatView({
     resting: rested,
   })
   useLayoutEffect(() => {
-    if (!rested) follower.current?.redrawn()
-  }, [rested])
+    if (!rested && follows) follower.current?.redrawn()
+  }, [rested, follows])
   useLayoutEffect(() => {
     narrowRef.current = span.narrow
   })
@@ -1304,12 +1314,12 @@ export function ChatView({
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
         <span className="yl-now__mark">
-          {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+          {waiting ? <WaitingIcon /> : active !== false && <RunningIcon {...look} />}
         </span>
         <span className="yl-now__doing">
           {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
-        {info?.since ? <Clock since={info.since} /> : null}
+        {info?.since && active !== false ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
         {working && !waiting && (!busy || overdue > 0) && (
           <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
@@ -1434,15 +1444,7 @@ export function ChatView({
               <span className="yl-thread__name">No folder</span>
             </span>
           ) : host.available ? (
-            <button
-              className="yl-thread__chip yl-hov"
-              aria-label={`Folder: ${folderOf(summary.cwd)}`}
-              onClick={() => revealEntry(summary.cwd)}
-            >
-              <FolderIcon size={14} />
-              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
-              <Tip label={REVEAL} />
-            </button>
+            <FolderChip name={folderOf(summary.cwd)} folder={chatFolder(summary) ?? summary.cwd} />
           ) : (
             <span className="yl-thread__chip">
               <FolderIcon size={14} />
@@ -1457,7 +1459,7 @@ export function ChatView({
             >
               <BranchIcon size={14} />
               <span className="yl-thread__name">{summary.branch}</span>
-              <Tip label="Changes" keys={CHANGES_KEYS} />
+              <Tip label="Changes" keys={keys('tool:changes', CHANGES_KEYS)} />
             </button>
           )}
           <HeadChanges
@@ -1468,6 +1470,7 @@ export function ChatView({
             items={data.items}
             onChanges={onChanges}
           />
+          <ContextChip context={info?.context} onInfo={onInfo} />
           {/* Which agent works right now, last so nothing moves; gone when the turn ends
               (WorkingMark.tsx). */}
           {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
@@ -1512,7 +1515,7 @@ export function ChatView({
             }}
           />
         )}
-        <HeadTool label="Chat info" keys={INFO_KEYS} onClick={onInfo}>
+        <HeadTool label="Chat info" keys={keys('tool:info', INFO_KEYS)} onClick={onInfo}>
           <InfoIcon />
         </HeadTool>
       </header>
@@ -1553,6 +1556,7 @@ export function ChatView({
           </Folds>
         </div>
       </div>
+      <Quote />
       {!rested && (
         <ChatRail
           marks={marks}

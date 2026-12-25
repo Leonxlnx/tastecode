@@ -840,6 +840,8 @@ describe('everything that can be done on a pull request’s page', () => {
     github.refusing = false
     await click(button('Comment'))
     expect(pr.comments).toEqual(['Half a thought'])
+    // The words fade as their room closes.
+    await settle(300)
     expect(words()).not.toContain('network is unreachable')
   })
 
