@@ -374,6 +374,45 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
     expect(h.of('chat.draft')).toEqual([])
   })
 
+  const endedByStop = { ...turnCompleted('t1', 'interrupted'), stoppedByUser: true as const }
+
+  it('also when Stop is pressed on the phone or in another window', async () => {
+    const h = await openChat(running)
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    h.pushEvent(endedByStop, 4)
+    await wait(4000)
+    expect(went(h)).toEqual([])
+    expect(h.of('chat.queue').at(-1)).toMatchObject({ held: true, items: [expect.any(String)] })
+    h.send('and you too', { setup: CLAUDE })
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'for Claude', 'and you too'])
+  })
+
+  it('but goes when you sent again before the stopped turn had ended', async () => {
+    const h = await openChat(running)
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    stop(h)
+    h.send('and you too', { setup: CLAUDE })
+    await wait()
+    h.pushEvent(endedByStop, 4)
+    await wait(4000)
+    expect(went(h)).toEqual(['claude-code', 'for Claude', 'and you too'])
+  })
+
+  it('but goes when its own Send now ended the turn', async () => {
+    const h = await openChat(running)
+    h.send('for Claude', { setup: CLAUDE })
+    await wait()
+    const [item] = h.of('chat.queue').at(-1)!.items
+    h.service.handle({ type: 'chat.queued', chat: 'th-1', item: item! })
+    await wait()
+    h.pushEvent(endedByStop, 4)
+    await wait(4000)
+    expect(went(h)).toEqual(['claude-code', 'for Claude'])
+  })
+
   it('but goes after the turn when the Stop was refused', async () => {
     const h = await openChat({
       ...running,
