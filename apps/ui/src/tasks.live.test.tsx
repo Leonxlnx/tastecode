@@ -20,6 +20,12 @@ vi.mock('./host', () => ({
   },
 }))
 
+const tabs: unknown[] = []
+vi.mock('./tabAsk', () => ({ askTab: (tab: unknown) => void tabs.push(tab) }))
+vi.mock('./chat/store', () => ({
+  useSummary: (id: string | null) => (id === 'th1' ? { id, title: 'Small game' } : null),
+}))
+
 const { keyOf, oneLine, shownLine, SHOWN_MAX, stopTask, useTasks } = await import('./tasks')
 const { TasksPane } = await import('./panel/Tasks')
 
@@ -64,6 +70,26 @@ describe('the Background tasks tool in the app', () => {
     tell({ type: 'tasks.list', tasks: [] })
     expect(box.textContent).toContain('Stopped')
     expect(box.querySelector('.yl-task__stop')).toBeNull()
+  })
+
+  it('leads from a task to its chat, while that is still in the list', () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const gone = { ...row, threadId: 'gone', id: 'b5', description: 'left behind' }
+    tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b4', description: 'pnpm dev' }, gone] })
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    act(() => root!.render(<TasksPane active={false} />))
+    const main = (command: string) =>
+      [...box.querySelectorAll<HTMLButtonElement>('.yl-task__main')].find((one) =>
+        one.textContent!.includes(command),
+      )!
+    act(() => main('pnpm dev').click())
+    expect(tabs).toEqual([{ page: 'chat:th1' }])
+    // It reports no output: nothing says that the row opens.
+    expect(main('pnpm dev').hasAttribute('aria-expanded')).toBe(false)
+    expect(main('left behind').disabled).toBe(true)
+    tell({ type: 'tasks.list', tasks: [] })
   })
 
   it('says that it is stopping one, and why a Stop did nothing', () => {

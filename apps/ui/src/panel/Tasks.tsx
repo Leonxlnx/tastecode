@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useSummary } from '../chat/store'
 import { runningLook } from '../chats'
 import { play, snapshot, type Snapshot } from '../flip'
 import { FailedIcon, RunningIcon, StopIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { askTab } from '../tabAsk'
 import { Empty, PaneHead } from './parts'
 import { clearFinished, runningCount, shownLine, stopTask, useTasks, type Task } from '../tasks'
 
@@ -114,6 +116,10 @@ function TaskRow({
 }) {
   const out = useRef<HTMLDivElement>(null)
   const lines = task.output.slice(-40)
+  // The server reports no output: such a row leads to the chat the task belongs to.
+  const prints = lines.length > 0
+  const listed = useSummary(task.live?.threadId ?? null) !== null
+  const chat = listed ? task.live?.threadId : undefined
   // A bounded line; the hint carries all of it.
   const command = shownLine(task.command)
 
@@ -128,7 +134,7 @@ function TaskRow({
         ? 'Stopping…'
         : span(now - task.started)
       : task.status === 'failed'
-        ? `Exit ${task.code} · ${ago(now - (task.ended ?? now))}`
+        ? `Failed · ${ago(now - (task.ended ?? now))}`
         : task.status === 'stopped'
           ? `Stopped · ${ago(now - (task.ended ?? now))}`
           : `Took ${span((task.ended ?? now) - task.started)} · ${ago(now - (task.ended ?? now))}`
@@ -136,10 +142,15 @@ function TaskRow({
   return (
     <div className="yl-task" data-flip={task.id} data-status={task.status}>
       <div className="yl-task__row">
-        <button className="yl-task__main" aria-expanded={open} onClick={onToggle}>
+        <button
+          className="yl-task__main"
+          aria-expanded={prints ? open : undefined}
+          disabled={!prints && !chat}
+          onClick={() => (prints ? onToggle() : askTab({ page: `chat:${chat}` }))}
+        >
           <span className="yl-row__icon yl-task__mark">
             <Mark task={task} />
-            <ChevronIcon size={14} className="yl-row__chevron" />
+            {prints && <ChevronIcon size={14} className="yl-row__chevron" />}
           </span>
           <span className="yl-task__text">
             <span className="yl-task__command" title={task.command}>
@@ -167,7 +178,7 @@ function TaskRow({
           </button>
         )}
       </div>
-      <div className="yl-acc" data-open={open || undefined}>
+      <div className="yl-acc" data-open={(open && prints) || undefined}>
         <div className="yl-acc__inner">
           <div className="yl-task__out" ref={out}>
             {lines.map((line, i) => (

@@ -1021,13 +1021,14 @@
   scale: 0.7;
 }
 
-:is(.yl-tree__row:hover, .yl-task__main:hover)
+/* A row that opens nothing keeps its mark. */
+:is(.yl-tree__row:hover, .yl-task__main[aria-expanded]:enabled:hover)
   :is(.yl-tree__folder, .yl-task__mark > :first-child) {
   opacity: 0;
   scale: 0.7;
 }
 
-:is(.yl-tree__row:hover, .yl-task__main:hover) .yl-row__chevron {
+:is(.yl-tree__row:hover, .yl-task__main[aria-expanded]:enabled:hover) .yl-row__chevron {
   opacity: 1;
   scale: 1;
 }
@@ -1714,7 +1715,8 @@
   display: flex;
   flex: none;
   gap: 2px;
-  padding: 0 10px 6px 12px;
+  /* A tab's name, the head's words and the terminal's text start on one line. */
+  padding: 0 10px 6px 8px;
   overflow-x: auto;
 }
 
@@ -1785,7 +1787,7 @@
 
 .yl-term {
   position: absolute;
-  inset: 0 6px 8px 16px;
+  inset: 0 6px 8px 18px;
 }
 
 .yl-term:not([data-current]) {
@@ -2192,6 +2194,25 @@
   margin: 10px 8px;
   color: var(--nd-text-3);
   font: 400 13px / 18px var(--font-ui);
+}
+
+.yl-side__gone {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 4px 20px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.yl-side__gone > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .yl-side__group {
@@ -2838,7 +2859,7 @@
   margin: 0 5px;
 }
 
-.yl-prun .yl-task__main:disabled {
+.yl-task__main:disabled {
   cursor: default;
 }
 
