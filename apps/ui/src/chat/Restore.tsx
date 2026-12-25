@@ -10,7 +10,8 @@
  * - Restored, a line at the chat's end says to where, with Undo (files and chat back as they
  *   were), until you send something else; also after a relaunch.
  * - The newest turn's files card gets Undo on its tray: its changes taken out of the files,
- *   one press, as the classic client's edits card.
+ *   one press, as the classic client's edits card. Done, Put back stands there until the next
+ *   turn, as after an undo in Changes.
  *
  * Nothing of it is offered while the agent works. The classic client does the same with its
  * Restore dialog (apps/web ui/RollbackDialog.tsx) and its edits card's Undo. Styles:
@@ -37,6 +38,8 @@ export type Points = {
   /** The turn's end whose changes can be undone; whose were. */
   undo?: string
   undone?: string
+  /** Those changes can be put back. */
+  putBack?: boolean
   /** The row under which Restore asks, and for which point. */
   asking?: { row: string; point: ChatCheckpoint; what: 'message' | 'turn' }
   /** The last restore, which Undo takes back (`user`: your last message then, as it was
@@ -111,7 +114,13 @@ host.on((message) => {
     byItem.set(point.item, point)
     if (point.turn) byTurn.set(point.turn, point)
   }
-  change(message.chat, { byItem, byTurn, undo: message.undo, undone: message.undone })
+  change(message.chat, {
+    byItem,
+    byTurn,
+    undo: message.undo,
+    undone: message.undone,
+    putBack: message.putBack === true,
+  })
 })
 
 const subscribe = (listener: () => void) => {
@@ -382,30 +391,63 @@ export function Restored({
 
 /**
  * Undo on the newest turn's files card: takes that turn's changes out of the files, at one
- * press. Done, it says so in its place. Not while the agent works.
+ * press. Done, it says so in its place, with Put back (the words of Changes) while that can be
+ * done (`putBack`). Not while the agent works.
  */
-export function UndoChanges({ chat, turn, done }: { chat: string; turn: string; done: boolean }) {
+export function UndoChanges({
+  chat,
+  turn,
+  done,
+  putBack,
+}: {
+  chat: string
+  turn: string
+  done: boolean
+  putBack: boolean
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  if (done) return <span className="f-chatflow-undone">Changes undone</span>
-  const undo = async () => {
+  const button = useRef<HTMLButtonElement>(null)
+  // Undo and Put back take each other's place: the keys stay on it, though it was off meanwhile.
+  const pressed = useRef(false)
+  useEffect(() => {
+    if (busy || !pressed.current) return
+    pressed.current = false
+    if (document.activeElement === document.body) button.current?.focus({ preventScroll: true })
+  }, [busy])
+  const go = async () => {
+    pressed.current = document.activeElement === button.current
     setBusy(true)
     setError('')
     const answer = await request(
-      (id) => ({ type: 'chat.undoTurn', id, chat, turn }),
+      (id) => ({ type: done ? 'chat.putBackTurn' : 'chat.undoTurn', id, chat, turn }),
       'chat.restored',
     )
     setBusy(false)
-    if (!answer.ok) setError(answer.error ?? '')
+    if (!answer.ok) setError(`${done ? '' : 'It couldn’t be undone: '}${answer.error ?? ''}`)
   }
   return (
     <>
-      <button className="yl-set__btn" disabled={busy} onClick={() => void undo()}>
-        <Verb word="Undo" busy={busy} />
-      </button>
+      {done && (
+        <span className="f-chatflow-undone" role="status">
+          Changes undone
+        </span>
+      )}
+      {(!done || putBack) && (
+        <button
+          ref={button}
+          className="yl-set__btn"
+          disabled={busy}
+          // Held, Enter would press the one that comes after it as well.
+          onKeyDown={(e) => e.repeat && e.key === 'Enter' && e.preventDefault()}
+          onClick={() => void go()}
+        >
+          <Verb word={done ? 'Put back' : 'Undo'} busy={busy} />
+        </button>
+      )}
       {error && (
         <span className="f-chatflow-undo-error f-chatflow-error" role="alert">
-          It couldn’t be undone: {error}
+          {error}
         </span>
       )}
     </>

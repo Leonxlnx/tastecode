@@ -1150,6 +1150,15 @@ describe('protocol envelopes', () => {
     ).toEqual({ threadId: 'thread-1', undo: 'u-1' })
     expect(() => methods['thread.undoReview'].params.parse({ threadId: 't', undo: '' })).toThrow()
     expect(methods['thread.undoReview'].result.parse({ diff })).toEqual({ diff })
+    // The Undo of a turn's changes: an older server answers nothing to put it back with.
+    expect(methods['thread.undoTurnChanges'].result.parse({})).toEqual({})
+    expect(methods['thread.undoTurnChanges'].result.parse({ undo: 'u-2' })).toEqual({ undo: 'u-2' })
+    expect(
+      methods['thread.putBackTurnChanges'].params.parse({ threadId: 't', undo: 'u-2' }),
+    ).toEqual({ threadId: 't', undo: 'u-2' })
+    expect(() =>
+      methods['thread.putBackTurnChanges'].params.parse({ threadId: 't', undo: '' }),
+    ).toThrow()
     expect(() =>
       DiffFileSchema.parse({
         path: 'asset.bin',
