@@ -328,7 +328,7 @@ export function SideChatPane({
         !roster.complete
           ? AGENTS_LOADING
           : usable(roster.agents, true).length === 0
-            ? NO_AGENT
+            ? `${NO_AGENT} Add one in Settings › Agents.`
             : `${entry.name || 'This model'} can’t run now. Pick another model to send.`,
       )
       return
