@@ -290,6 +290,9 @@ describe('a command that ran in a subfolder', () => {
     // Nobody can say where this one went.
     expect(own(cmdEvent('c1', 'cd "$(mktemp -d)" && ls'), edit)).toEqual([])
     expect(own(cmdEvent('c1', 'cd packages/gone && ls'), edit)).toEqual([])
+    const further = cmdEvent('c3', 'cd packages/web && rm package.json')
+    expect(own(cmdEvent('c1', 'cd "$APP_DIR" && ls'), further, edit)).toEqual([])
+    expect(own(cmdEvent('c1', 'cd packages/gone && ls'), cmdEvent('c3', 'cd ..'), edit)).toEqual([])
     // Where a command names the whole path, or goes back, it is certain again.
     expect(
       own(

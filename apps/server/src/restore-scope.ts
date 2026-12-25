@@ -78,13 +78,15 @@ export class ChatShell {
 
   /**
    * A command that enters a folder which is not there from `from` but is from the chat's folder
-   * tells that the shell is back in that one, as after a restart nobody told of.
+   * tells that the shell is back in that one, as after a restart nobody told of. From a place
+   * nobody knows the name can be anywhere, and one that goes up says nothing.
    */
   #beginsAtHome(command: string, from: ShellFolder): boolean {
     const lead = LEADING_CD.exec(command)
     const named = lead && (lead[1] ?? lead[2] ?? lead[3])
     const folder = this.#folder
-    if (!named || folder === undefined || isAbsoluteShellPath(named)) return false
+    if (!named || folder === undefined || from === undefined) return false
+    if (isAbsoluteShellPath(named) || named.startsWith('..')) return false
     const there = (at: ShellFolder) => {
       const entered = enteredFolder(at, named)
       return entered !== undefined && existsSync(path.resolve(folder, entered))
