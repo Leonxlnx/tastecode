@@ -585,12 +585,12 @@ export function ChangesPane({ active, open }: PaneProps) {
           upToDate={upToDate}
           onChanged={() => setSpins((n) => n + 1)}
           onRun={
-            open &&
-            at &&
-            ((run) => {
-              askRun(at, { name: 'git', run })
-              open('terminal')
-            })
+            at && open
+              ? (run) => {
+                  askRun(at, { name: 'git', run })
+                  open('terminal')
+                }
+              : undefined
           }
         />
       )}
