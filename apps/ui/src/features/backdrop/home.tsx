@@ -28,6 +28,22 @@ export function HomeBackdrop({ miniature = false }: { miniature?: boolean }) {
   )
 }
 
+/** The still picture a background of the app's own is first seen as; null for one without. */
+const stillOf = ({ cfg, look }: Shown): string | null =>
+  cfg.source === 'scene'
+    ? SCENES[cfg.scene].still[look]
+    : cfg.source === 'gradient'
+      ? GRADIENT_PICTURES[cfg.look]
+      : null
+
+/** The still picture New chat opens with, for what wants to arrive together with it. */
+export function useHomePicture(): string | null {
+  const cfg = useBackdrop()
+  const look = useShownLook()
+  const { used } = useThemeWallpaper()
+  return used ? null : stillOf({ cfg, look })
+}
+
 /**
  * The backdrop as set in Settings › Appearance: one of the app's pictures, the gradient, the
  * animation, the user's picture, or nothing at all while it is off; from one to the other in a soft
@@ -38,14 +54,8 @@ function OwnBackdrop({ miniature }: { miniature: boolean }) {
   const cfg = useBackdrop()
   const look = useShownLook()
   const pictureUrl = usePictureUrl()
-  const picture = ({ cfg, look }: Shown) =>
-    cfg.source === 'scene'
-      ? SCENES[cfg.scene].still[look]
-      : cfg.source === 'gradient'
-        ? GRADIENT_PICTURES[cfg.look]
-        : cfg.source === 'picture'
-          ? pictureUrl
-          : null
+  const picture = (shown: Shown) =>
+    shown.cfg.source === 'picture' ? pictureUrl : stillOf(shown)
   return (
     <Crossfade cfg={cfg} look={look} picture={picture}>
       {(shown) => <OneBackdrop {...shown} pictureUrl={pictureUrl} miniature={miniature} />}

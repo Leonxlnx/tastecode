@@ -8,6 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+/** The picture behind the page: decoded at once, unless a case holds it back. */
+const behind = vi.hoisted(() => ({ decoded: Promise.resolve() }))
+vi.mock('../backdrop/home', () => ({ useHomePicture: () => 'still.webp' }))
+vi.mock('../backdrop/scenes', () => ({ decoded: () => behind.decoded }))
+
 let root: Root
 let host: HTMLElement
 
@@ -31,6 +36,33 @@ async function mount(HomeLine: () => React.JSX.Element) {
   return host.querySelector('h1')
 }
 
+/** The letters' file: there from the start, or when `arrive` says so, or never. */
+function letters(there: boolean) {
+  let arrive!: (faces: string[]) => void
+  const coming = new Promise<string[]>((done) => (arrive = done))
+  const fonts = { check: () => there, load: vi.fn(() => coming) }
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
+  return {
+    fonts,
+    arrive: () =>
+      act(async () => {
+        there = true
+        arrive(['a face'])
+        await coming
+      }),
+  }
+}
+const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+const how = () => {
+  const { wait, arrive, plain } = host.querySelector('h1')!.dataset
+  return { wait: wait === 'true', arrive: arrive === 'true', plain: plain === 'true' }
+}
+const again = async (HomeLine: () => React.JSX.Element) => {
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await mount(HomeLine)
+}
+
 beforeEach(() => {
   prefersReducedMotion(false)
   host = document.createElement('div')
@@ -42,6 +74,9 @@ afterEach(async () => {
   await act(async () => root.unmount())
   document.body.innerHTML = ''
   vi.unstubAllGlobals()
+  vi.useRealTimers()
+  behind.decoded = Promise.resolve()
+  Reflect.deleteProperty(document, 'fonts')
 })
 
 describe('the line above the chat box on New chat', () => {
@@ -64,6 +99,93 @@ describe('the line above the chat box on New chat', () => {
     prefersReducedMotion(true)
     const { HomeLine } = await fresh()
     expect((await mount(HomeLine))?.hasAttribute('data-arrive')).toBe(false)
+  })
+})
+
+describe('the first time, with its letters', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+
+  it('there: arrives at once, together with the picture', async () => {
+    letters(true)
+    let picture!: () => void
+    behind.decoded = new Promise<void>((done) => (picture = done))
+    const { HomeLine } = await fresh()
+    await mount(HomeLine)
+    expect(how()).toEqual({ wait: true, arrive: false, plain: false })
+    await act(async () => picture())
+    expect(how()).toEqual({ wait: false, arrive: true, plain: false })
+    // The limit has nothing left to say.
+    await pass(1000)
+    expect(how()).toEqual({ wait: false, arrive: true, plain: false })
+  })
+
+  it('there soon: waits for them, unseen, and then arrives in them', async () => {
+    const file = letters(false)
+    const { HomeLine, HOME_LINE } = await fresh()
+    await mount(HomeLine)
+    expect(file.fonts.load).toHaveBeenCalledWith(
+      expect.stringMatching(/^500 expanded \d+px "Mona Sans Variable"$/),
+      HOME_LINE,
+    )
+    await pass(200)
+    expect(how()).toEqual({ wait: true, arrive: false, plain: false })
+    await file.arrive()
+    expect(how()).toEqual({ wait: false, arrive: true, plain: false })
+  })
+
+  it('late: arrives without them after the limit, and does not change when they come', async () => {
+    const file = letters(false)
+    const { HomeLine } = await fresh()
+    await mount(HomeLine)
+    await pass(399)
+    expect(how().wait).toBe(true)
+    await pass(1)
+    expect(how()).toEqual({ wait: false, arrive: true, plain: true })
+    await file.arrive()
+    expect(how()).toEqual({ wait: false, arrive: true, plain: true })
+    // The next time the page opens they are there from the start.
+    await again(HomeLine)
+    expect(how()).toEqual({ wait: false, arrive: false, plain: false })
+  })
+
+  it('never: arrives without them, and is simply there without them after that', async () => {
+    const { fonts } = letters(false)
+    fonts.load.mockRejectedValue(new Error('no such file'))
+    const { HomeLine } = await fresh()
+    await mount(HomeLine)
+    expect(how()).toEqual({ wait: false, arrive: true, plain: true })
+    await again(HomeLine)
+    expect(how()).toEqual({ wait: false, arrive: false, plain: true })
+  })
+
+  it('and without animations: simply there, and once they are there where they are not yet', async () => {
+    prefersReducedMotion(true)
+    letters(true)
+    behind.decoded = new Promise(() => {})
+    const now = await fresh()
+    await mount(now.HomeLine)
+    expect(how()).toEqual({ wait: false, arrive: false, plain: false })
+
+    const file = letters(false)
+    behind.decoded = Promise.resolve()
+    const { HomeLine } = await fresh()
+    await again(HomeLine)
+    expect(how().wait).toBe(true)
+    await file.arrive()
+    expect(how()).toEqual({ wait: false, arrive: false, plain: false })
+  })
+
+  it('leaves nothing of the arrival behind once the last word has come', async () => {
+    letters(true)
+    const { HomeLine } = await fresh()
+    await mount(HomeLine)
+    const end = (word: Element) =>
+      act(async () => void word.dispatchEvent(new Event('animationend', { bubbles: true })))
+    const words = [...host.querySelectorAll('.f-home-line__word')]
+    await end(words[0]!)
+    expect(how().arrive).toBe(true)
+    await end(words.at(-1)!)
+    expect(how()).toEqual({ wait: false, arrive: false, plain: false })
   })
 })
 
@@ -134,7 +256,17 @@ describe('where the line stands', () => {
     const [, each, step] = plain.match(/f-home-line-in (\d+)ms .*?var\(--at\) \* (\d+)ms/) ?? []
     expect(Number(each) + 3 * Number(step)).toBeLessThan(900)
     expect(plain).toMatch(
-      /@media \(prefers-reduced-motion: reduce\) \{ \.f-home-line__text\[data-arrive\] > \.f-home-line__word \{ animation: none/,
+      /@media \(prefers-reduced-motion: reduce\) \{ \.f-home-line__text\[data-arrive\] > \.f-home-line__word, [^{}]*\{ animation: none/,
     )
+  })
+
+  it('has the picture behind it wait for it and arrive as long as it does, and no longer held then', () => {
+    const picture = ':is(.yl-backdrop__pic, .yl-backdrop__gl)'
+    const from = (state: string) =>
+      `.nd-body:has(> .f-home-line > .f-home-line__text[data-${state}]) > .yl-backdrop-layer ${picture}`
+    expect(plain).toContain(
+      `.f-home-line__text[data-wait], ${from('wait')} { opacity: 0; transition: none; }`,
+    )
+    expect(plain).toContain(`${from('arrive')} { animation: f-home-picture-in 640ms`)
   })
 })
