@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { SCENES } from './scenes'
 
@@ -9,4 +11,12 @@ describe('the part of a picture a window shows', () => {
     for (let shape = 0.6; shape < 3; shape += 0.01)
       expect(Math.abs(down(shape + 0.01) - down(shape))).toBeLessThan(0.01)
   })
+})
+
+// The gradient and the pattern, in both looks, once all had the same small picture in Settings.
+it('has a small picture of its own for every background and look', () => {
+  const folder = fileURLToPath(new URL('../../assets/backdrop/', import.meta.url))
+  const small = readdirSync(folder).filter((name) => name.endsWith('-small.webp'))
+  expect(small).toHaveLength(12)
+  expect(new Set(small.map((name) => readFileSync(folder + name, 'base64'))).size).toBe(12)
 })

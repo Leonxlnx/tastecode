@@ -5,8 +5,9 @@
    the pair move up. While the first-run sheet is up the page keeps its own layout and the line is
    not shown. */
 
-/* The latin letters only, with the width axis. `block`: the file ships with the app and is asked
-   for as the window starts (HomeLine.tsx), so the line is never seen in another font. */
+/* The latin letters only, with the width axis. The file ships with the app and is asked for with the
+   page itself (vite.config.ts, `startFont`); `block`: where the line waits for it (HomeLine.tsx), it is
+   never seen in another font first. */
 @font-face {
   font-family: 'Mona Sans Variable';
   font-style: normal;
@@ -98,7 +99,10 @@
    so the letters stand in the middle, and the word's box reaches past them: the fill is cut to it. */
 .f-home-line__word[data-last] {
   margin-right: -0.015em;
+  margin-bottom: -0.16em;
   padding-right: 0.06em;
+  /* The interface's font reaches further down than its line. */
+  padding-bottom: 0.16em;
   background: linear-gradient(
     100deg in oklab,
     var(--f-home-ink) 6%,
@@ -154,9 +158,39 @@
   }
 }
 
-/* It arrives once in a window: word after word, each a little from below, still within 850 ms. */
+/* Its letters were not there in time: the interface's font, and it stays that until the page is
+   opened again. */
+.f-home-line__text[data-plain] {
+  font-family: var(--font-ui);
+}
+
+/* The first time in a window the line waits for its letters and for the picture behind it (at most
+   400 ms, HomeLine.tsx), and the picture waits for the line. Only the picture's own quiet tone is there
+   from the start. */
+.f-home-line__text[data-wait],
+.nd-body:has(> .f-home-line > .f-home-line__text[data-wait])
+  > .yl-backdrop-layer
+  :is(.yl-backdrop__pic, .yl-backdrop__gl) {
+  opacity: 0;
+  transition: none;
+}
+
+/* Then both arrive in one movement: word after word, each a little from below, still within 850 ms,
+   and the picture under them. */
 .f-home-line__text[data-arrive] > .f-home-line__word {
   animation: f-home-line-in 640ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--at) * 70ms) backwards;
+}
+
+.nd-body:has(> .f-home-line > .f-home-line__text[data-arrive])
+  > .yl-backdrop-layer
+  :is(.yl-backdrop__pic, .yl-backdrop__gl) {
+  animation: f-home-picture-in 760ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+
+@keyframes f-home-picture-in {
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes f-home-line-in {
@@ -167,7 +201,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .f-home-line__text[data-arrive] > .f-home-line__word {
+  .f-home-line__text[data-arrive] > .f-home-line__word,
+  .nd-body:has(> .f-home-line > .f-home-line__text[data-arrive])
+    > .yl-backdrop-layer
+    :is(.yl-backdrop__pic, .yl-backdrop__gl) {
     animation: none;
   }
 }
