@@ -224,6 +224,27 @@ describe('each message goes to the agent it was written for', () => {
     ).toEqual([c.with, c.with, c.with])
   })
 
+  it('with the access picked while Stop holds it', async () => {
+    const h = await openChat({
+      'thread.history': () => ({ ...runningHistory(), approval: 'full' }),
+      'thread.settings': () => ({ model: 'gpt-5.5', effort: 'high', approval: 'full' }),
+      'thread.setApproval': () => ({}),
+      'thread.interrupt': () => ({}),
+    })
+    h.send('one', { setup: { ...CLAUDE, mode: 'full' } })
+    await wait()
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    h.pushEvent(turnCompleted(), 4)
+    await wait()
+    expect(went(h)).toEqual([])
+    h.setSetup({ mode: 'ask' })
+    await wait()
+    h.send('two', { setup: CLAUDE })
+    await wait()
+    expect(went(h)).toEqual(['claude-code', 'one', 'two'])
+    expect(h.asked('thread.changeProvider')).toMatchObject([{ approval: 'ask' }])
+  })
+
   it('and the agent the chat is on, picked again while one waits, stays picked', async () => {
     const h = await openChat({ ...running, 'thread.setApproval': () => ({}) })
     h.send('one', { setup: CLAUDE })
