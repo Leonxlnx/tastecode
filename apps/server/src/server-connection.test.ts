@@ -1691,9 +1691,18 @@ describe('server shutdown', () => {
       client.send(JSON.stringify({ id: 'send', method: 'thread.sendTurn', params }))
       await vi.waitFor(() => expect(submit).toHaveBeenCalled())
       const gone = once(client, 'close')
-      await running!.close()
+      const closed = running!.close()
       running = undefined
       await gone
+      // The hidden window dials again at once, while phone access still closes. Let in, it
+      // would keep the server from ending.
+      const again = new WebSocket(`ws://127.0.0.1:${port}`)
+      const answer = await new Promise((resolve) => {
+        again.once('open', () => resolve('let in'))
+        again.once('error', () => resolve('refused'))
+      })
+      expect(answer).toBe('refused')
+      await closed
       expect(heard.filter(({ id }) => id === 'send')).toEqual([])
     } finally {
       for (const spy of spies) spy.mockRestore()
