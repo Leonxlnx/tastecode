@@ -24,7 +24,7 @@ const createProject = vi.hoisted(() =>
       name: string,
       git: boolean,
       signal?: AbortSignal,
-    ) => Promise<{ path?: string; error?: string; note?: string }>
+    ) => Promise<{ path?: string; error?: string; note?: string; noPlace?: boolean }>
   >(),
 )
 
@@ -54,6 +54,11 @@ describe('New project', () => {
   let root: Root
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    // happy-dom draws no animations.
+    Element.prototype.animate ??= (() => ({
+      cancel() {},
+      finished: Promise.resolve(),
+    })) as unknown as typeof Element.prototype.animate
     page = document.createElement('div')
     page.className = 'nd'
     document.body.append(page)
@@ -224,6 +229,20 @@ describe('New project', () => {
     createProject.mockClear()
     await create()
     expect(createProject.mock.calls[0]![0]).toBe('D:/work')
+  })
+
+  it('goes on in the usual place when the last one is gone', async () => {
+    localStorage.setItem('yolren.projects.home', 'F:/stick')
+    createProject.mockImplementation(async (parent) =>
+      parent === 'E:/code' ? { path: 'E:/code/shop' } : { error: 'No folder.', noPlace: true },
+    )
+    const { go } = await create()
+    expect(page.querySelector('.yl-np__error')!.textContent).toMatch(/stick is gone/)
+    expect(page.querySelector('.yl-np__path')!.textContent).toMatch(/code/)
+    await act(async () => go.click())
+    await settle()
+    expect(addFolder).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('yolren.projects.home')).toBe('E:/code')
   })
 
   const menuItem = (words: string) =>

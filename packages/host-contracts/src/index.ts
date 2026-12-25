@@ -415,6 +415,8 @@ export type HostMessage =
       error?: string
       /** Made, with something to know about it (no git to set up a repository with). */
       note?: string
+      /** Not made: the folder it was to go in isn't there (any more). */
+      noPlace?: boolean
     }
   | ImageHostMessage
   | PhoneHostMessage

@@ -8,7 +8,9 @@ import type { ProjectKind } from '../../projectDialog'
 
 /** Hosts whose repositories are always `host/owner/name`: what follows is a page of it. */
 const TWO_PARTS = /^(?:www\.)?(github\.com|bitbucket\.org)$/i
-const ADDRESS = /^(?:https:\/\/|git@|ssh:\/\/)\S+$/
+const ADDRESS = /^(?:https:\/\/|git@|ssh:\/\/)\S+$/i
+/** "github.com/owner/name", as a browser shows it. */
+const HOST = /^(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\//i
 
 const PART = /^[\w.-]+$/
 const named = (owner: string | undefined, name: string | undefined) =>
@@ -16,17 +18,19 @@ const named = (owner: string | undefined, name: string | undefined) =>
 
 /** The address, or null while this is none yet. */
 export function repoAddress(typed: string): string | null {
-  const text = typed
+  const line = /^(?:\$\s+)?(git\s+clone|gh\s+repo\s+clone)\s+(.*)$/is.exec(typed.trim())
+  const words = (line?.[2] ?? typed)
     .trim()
-    .replace(/^(?:git\s+clone|gh\s+repo\s+clone)\s+(?:--?[\w-]+(?:=\S+)?\s+)*/i, '')
-    .split(/\s+/)[0]!
-    .replace(/^(["'])(.*)\1$/, '$2')
+    .split(/\s+/)
+    .map((word) => word.replace(/^(["'])(.*)\1$/, '$2'))
+  // Among several words only a whole address is one for sure: in "-b release/1.0 https://…" the
+  // first with a slash is a branch. `gh repo clone` has the repository first.
+  const text =
+    words.find((word) => ADDRESS.test(word) || HOST.test(word)) ??
+    (words.length === 1 || /^gh/i.test(line?.[1] ?? '') ? words[0]! : '')
   if (!text) return null
 
-  // "github.com/owner/name", as a browser shows it.
-  const full = /^(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\//i.test(text)
-    ? `https://${text}`
-    : text
+  const full = HOST.test(text) ? `https://${text}` : text
   if (/^https:\/\//i.test(full)) {
     let url: URL
     try {
@@ -35,7 +39,8 @@ export function repoAddress(typed: string): string | null {
       return null
     }
     const host = TWO_PARTS.exec(url.hostname)?.[1]
-    if (!host || url.username) return full
+    // GitLab's own pages of a repository come after "/-/", wherever it is hosted.
+    if (!host || url.username) return full.replace(/\/-\/.*$/, '')
     const [owner, name] = url.pathname.split('/').filter(Boolean)
     return named(owner, name) ? `https://${host.toLowerCase()}/${owner}/${name}` : null
   }

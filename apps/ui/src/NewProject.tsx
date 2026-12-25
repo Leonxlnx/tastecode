@@ -168,7 +168,13 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (!made.path) {
       // Cancelled meanwhile: the folder is gone again and the sheet is closed.
       if (calledOff.signal.aborted) return
+      // Where the last project went is no longer there (a drive that was unplugged).
+      const usual = 'noPlace' in made && made.noPlace ? await projectsHome() : parent
       setBusy(false)
+      if (usual !== parent) {
+        setParent(usual)
+        return setError(`${shortPath(parent)} is gone. The project goes to the folder above now.`)
+      }
       setError(made.error ?? 'That didn’t work.')
       return
     }
