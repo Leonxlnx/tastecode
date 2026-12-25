@@ -78,13 +78,15 @@ export class ChatShell {
 
   /**
    * A command that enters a folder which is not there from `from` but is from the chat's folder
-   * tells that the shell is back in that one, as after a restart nobody told of.
+   * tells that the shell is back in that one, as after a restart nobody told of. From a place
+   * nobody knows the name can be anywhere, and one that goes up says nothing.
    */
   #beginsAtHome(command: string, from: ShellFolder): boolean {
     const lead = LEADING_CD.exec(command)
     const named = lead && (lead[1] ?? lead[2] ?? lead[3])
     const folder = this.#folder
-    if (!named || folder === undefined || isAbsoluteShellPath(named)) return false
+    if (!named || folder === undefined || from === undefined) return false
+    if (isAbsoluteShellPath(named) || named.startsWith('..')) return false
     const there = (at: ShellFolder) => {
       const entered = enteredFolder(at, named)
       return entered !== undefined && existsSync(path.resolve(folder, entered))
@@ -192,7 +194,8 @@ export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShel
     }
     if (item.type !== 'file_change') continue
     const paths = [
-      ...(item.path ? [item.path] : []),
+      // Only a command that removes a folder names it with a `/` at the end.
+      ...(item.path ? [item.path.replace(/\/+$/, '')] : []),
       // Codex reports several files in one change: the first as its path, all in its text.
       ...(item.text?.startsWith('diff --git ') ? pathsInPatch(item.text) : []),
     ]
@@ -661,7 +664,10 @@ function transferTargets(cmd: keyof typeof TRANSFER_GUARDS, args: readonly strin
   const targets = directory
     ? sources.map((src) => path.posix.join(dest, path.posix.basename(src)))
     : [dest]
-  return cmd === 'mv' ? [...sources, ...targets] : targets
+  // `mv old/ new` moves the folder; a `/` at the end would say that it was removed.
+  return cmd === 'mv'
+    ? [...sources.map((source) => source.replace(/\/+$/, '')), ...targets]
+    : targets
 }
 
 function sedInPlaceTargets(args: readonly string[]): string[] {

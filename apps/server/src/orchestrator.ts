@@ -5932,7 +5932,8 @@ export class Orchestrator {
     ) {
       const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
       if (event.item.status === 'failed') paths.delete(event.item.id)
-      else paths.set(event.item.id, event.item.path)
+      // Only a folder that was removed has a `/` at its end here.
+      else paths.set(event.item.id, event.item.path.replace(/\/+$/, ''))
       this.#turnWrittenPaths.set(threadId, paths)
       // A change that only began may still wait for a yes, or get a no.
       if (event.type === 'item.completed' && event.item.status === 'completed')
@@ -5952,10 +5953,7 @@ export class Orchestrator {
       const succeeded =
         event.item.status === 'completed' &&
         (event.item.exitCode === undefined || event.item.exitCode === 0)
-      // A removed folder names no file; only a restore looks up what was in it.
-      const targets = shell
-        .ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
-        .filter((target) => !target.endsWith('/'))
+      const targets = shell.ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
       if (targets.length > 0 && succeeded) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
         const prefix = `${event.item.id}:`
@@ -5963,7 +5961,9 @@ export class Orchestrator {
           if (key.startsWith(prefix)) paths.delete(key)
         }
         targets.forEach((target, index) => paths.set(`${prefix}${index}`, target))
-        for (const target of targets) this.#noteChangedCheckout(threadId, target)
+        // Clearing a build folder is no sign that a chat edits files beside another one.
+        for (const target of targets)
+          if (!target.endsWith('/')) this.#noteChangedCheckout(threadId, target)
         this.#turnWrittenPaths.set(threadId, paths)
       }
     }
@@ -7411,7 +7411,9 @@ export class Orchestrator {
     if (!this.#checkoutWasOwn(threadId, folder, written)) return
     const files = [...written].flatMap((file) => {
       const relative = path.relative(folder, path.resolve(folder, file))
-      return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? [relative] : []
+      if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return []
+      // A removed folder: without it Undo would take back the rest of the turn only.
+      return [file.endsWith('/') ? `${relative}/` : relative]
     })
     if (files.length === 0 || files.length > MAX_CHECKPOINT_TURN_DIFF_FILES) return
     track(this.#recordTurnDiffFromCheckpoint(threadId, turnId, start, files))

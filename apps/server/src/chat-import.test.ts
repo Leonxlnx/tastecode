@@ -775,7 +775,7 @@ describe('T3 Code chats', () => {
     `)
     older.close()
     await scanner.scan()
-    await run(['t3-code:old'])
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 1 })
     expect(types()).toEqual(['message', 'reasoning', 'message'])
     expect(store.thread(id)?.lastActiveAt).toBe(active)
   })

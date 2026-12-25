@@ -290,6 +290,9 @@ describe('a command that ran in a subfolder', () => {
     // Nobody can say where this one went.
     expect(own(cmdEvent('c1', 'cd "$(mktemp -d)" && ls'), edit)).toEqual([])
     expect(own(cmdEvent('c1', 'cd packages/gone && ls'), edit)).toEqual([])
+    const further = cmdEvent('c3', 'cd packages/web && rm package.json')
+    expect(own(cmdEvent('c1', 'cd "$APP_DIR" && ls'), further, edit)).toEqual([])
+    expect(own(cmdEvent('c1', 'cd packages/gone && ls'), cmdEvent('c3', 'cd ..'), edit)).toEqual([])
     // Where a command names the whole path, or goes back, it is certain again.
     expect(
       own(
@@ -461,24 +464,85 @@ describe('files that went away while the chat worked', () => {
     ).rejects.toThrow('"src/tool.ts" is missing and "lib/tool.ts" may be its only copy')
   })
 
-  it('come back with the folder a command removed, and nothing there now is touched', async () => {
+  it('do not stop it for a name that many folders have', async () => {
+    const repo = makeRepo({ 'src/a/index.ts': 'a\n', 'src/b/index.ts': 'b\n' })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src/a'), { recursive: true })
+    mkdirSync(path.join(repo, 'src/new'))
+    writeFileSync(path.join(repo, 'src/new/index.ts'), 'all new words\n')
+
+    const own = ['src/new/index.ts']
+    await expect(patchSince(repo, c0.commit, own)).resolves.toContain('src/new/index.ts')
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    expect(existsSync(path.join(repo, 'src/new/index.ts'))).toBe(false)
+  })
+
+  it('come back with the folder a command removed', async () => {
     const repo = makeRepo({ 'src/old/a.ts': 'a\n', 'src/old/deep/b.ts': 'b\n', 'src/c.ts': 'c\n' })
     const c0 = await takeSnapshot(repo)
     rmSync(path.join(repo, 'src/old'), { recursive: true })
-    mkdirSync(path.join(repo, 'src/old'))
-    writeFileSync(path.join(repo, 'src/old/a.ts'), 'written by someone else\n')
-    writeFileSync(path.join(repo, 'src/old/mine.ts'), 'mine\n')
     writeFileSync(path.join(repo, 'src/c.ts'), 'edited\n')
 
     const own = ownedBy(repo, 'rm -rf src/old')
     expect(own).toEqual(['src/old/'])
-    expect(await changedSinceFor(repo, c0.commit, own)).toEqual(['src/old/deep/b.ts'])
+    expect((await changedSinceFor(repo, c0.commit, own)).sort()).toEqual([
+      'src/old/a.ts',
+      'src/old/deep/b.ts',
+    ])
     await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
     const read = (file: string) => readFileSync(path.join(repo, file), 'utf8')
+    expect(read('src/old/a.ts')).toBe('a\n')
     expect(read('src/old/deep/b.ts')).toBe('b\n')
-    expect(read('src/old/a.ts')).toBe('written by someone else\n')
-    expect(read('src/old/mine.ts')).toBe('mine\n')
     expect(read('src/c.ts')).toBe('edited\n')
+  })
+
+  it('stay away when the removed folder was made again, replaced or moved before', async () => {
+    const files = { 'src/old/a.ts': 'first file\n', 'src/old/deep/b.ts': 'second file\n' }
+    const write = (repo: string, file: string, text: string) => {
+      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
+      writeFileSync(path.join(repo, file), text)
+    }
+    const later: ((repo: string) => void)[] = [
+      (repo) => write(repo, 'src/old/a.ts', 'written by someone else\n'),
+      (repo) => write(repo, 'src/old', 'a file now\n'),
+      (repo) => write(repo, 'src/new/a.ts', files['src/old/a.ts']),
+    ]
+    for (const change of later) {
+      const repo = makeRepo(files)
+      const c0 = await takeSnapshot(repo)
+      rmSync(path.join(repo, 'src/old'), { recursive: true })
+      change(repo)
+      const now = await takeSnapshot(repo)
+      const own = ownedBy(repo, 'rm -rf src/old')
+      expect(await changedSinceFor(repo, c0.commit, own)).toEqual([])
+      await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+      expect((await takeSnapshot(repo)).commit).toBe(now.commit)
+    }
+  })
+
+  it('are a move when its command names the folder with a slash at the end', async () => {
+    const repo = makeRepo({ 'src/old/a.ts': 'first file\n', 'src/old/deep/b.ts': 'second file\n' })
+    const c0 = await takeSnapshot(repo)
+    renameSync(path.join(repo, 'src/old'), path.join(repo, 'src/new'))
+
+    for (const command of ['mv src/old/ src/new', 'git mv src/old/ src/new'])
+      expect(ownedBy(repo, command)).toEqual(['src/old', 'src/new'])
+    const own = ownedBy(repo, 'mv src/old/ src/new')
+    expect(await patchSince(repo, c0.commit, own)).toContain('rename from src/old/deep/b.ts')
+    await restoreSnapshot(repo, c0.commit, undefined, own, { guardUnpairedMoves: true })
+    expect(readFileSync(path.join(repo, 'src/old/deep/b.ts'), 'utf8')).toBe('second file\n')
+    expect(existsSync(path.join(repo, 'src/new/deep/b.ts'))).toBe(false)
+  })
+
+  it('are in the undo patch of a turn that removed their folder and wrote another file', async () => {
+    const repo = makeRepo({ 'src/old/a.ts': 'a\n', 'src/old/deep/b.ts': 'b\n' })
+    const c0 = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'src/old'), { recursive: true })
+    writeFileSync(path.join(repo, 'src/new.ts'), 'all new words\n')
+
+    const patch = await patchSince(repo, c0.commit, ['src/new.ts', 'src/old/'])
+    for (const file of ['src/new.ts', 'src/old/a.ts', 'src/old/deep/b.ts'])
+      expect(patch).toContain(`diff --git a/${file} b/${file}`)
   })
 
   it('are named by every way to remove a folder', () => {
