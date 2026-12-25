@@ -64,6 +64,14 @@ it('keeps a new prompt, and its words while the server refuses it', () => {
   expect(host.querySelector('.yl-set__name')?.textContent).toBe('Review')
 })
 
+it('closes the form of a prompt that is removed meanwhile', () => {
+  show({ list: [REVIEW] })
+  act(() => button('Edit').click())
+  expect(host.querySelector('form')).not.toBeNull()
+  show({ list: [] })
+  expect(host.querySelector('form')).toBeNull()
+})
+
 it('removes one only after asking, and shows nothing where none can be kept', () => {
   show({ list: [REVIEW] })
   act(() => button('Remove').click())

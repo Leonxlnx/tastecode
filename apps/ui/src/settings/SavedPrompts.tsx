@@ -17,7 +17,9 @@ const TEXT_MAX = 20_000
 
 export function SavedPrompts() {
   const prompts = usePrompts()
-  const [editing, setEditing] = useState<SavedPrompt | null>(null)
+  const [chosen, setEditing] = useState<SavedPrompt | null>(null)
+  // One that is removed meanwhile takes its form with it.
+  const editing = prompts.list.some((one) => one.id === chosen?.id) ? chosen : null
   const [adding, setAdding] = useState(false)
   const close = useCallback(() => {
     setAdding(false)

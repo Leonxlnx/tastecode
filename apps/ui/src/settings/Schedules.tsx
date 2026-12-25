@@ -85,7 +85,9 @@ export function Schedules() {
   const schedules = useSchedules()
   const only = useSchedulesProject()
   const { opened } = useWorkspace()
-  const [editing, setEditing] = useState<ScheduledChat | null>(null)
+  const [chosen, setEditing] = useState<ScheduledChat | null>(null)
+  // One that is removed meanwhile takes its form with it: there is nothing left to save.
+  const editing = schedules.list.some((one) => one.id === chosen?.id) ? chosen : null
   const [adding, setAdding] = useState(false)
   const closeForm = useCallback(() => {
     setAdding(false)
