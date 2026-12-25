@@ -1149,10 +1149,12 @@ export function createChatService(deps: {
           const { owned, missing } = reconcileThreadEntries(still, events, queue.items)
           for (const entry of owned) forgetRestored(entry)
           // The server lists a message only once its agent has it: while a turn is being
-          // started, one it was asked to take may be the one that starts it.
+          // started, one it was asked to take may be the one that starts it. Its agent comes back
+          // first after a start of the app: no turn runs then, and the list says that it starts.
+          const comes = history.running || projects.session(threadId)?.session.status === 'starting'
           for (const entry of missing) {
             const count = (looks.get(entry.id) ?? 0) + 1
-            if (!entry.asked || !history.running || count > RESTORE_LOOKS) {
+            if (!entry.asked || !comes || count > RESTORE_LOOKS) {
               restoreDraft(entry, threadId)
               continue
             }

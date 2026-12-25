@@ -40,10 +40,15 @@ const GROK: ChatSetup = { agent: 'grok', model: 'grok-5', effort: 'medium', mode
 const wait = (ms = FLUSH_MS) => vi.advanceTimersByTimeAsync(ms)
 const outboxOf = (kept: Kept) => JSON.parse(kept.getItem(OUTBOX_KEY) ?? '[]') as unknown[]
 
-const engine = (answers: Answers = {}, kept = memoryKept(), restores?: boolean) =>
+const engine = (
+  answers: Answers = {},
+  kept = memoryKept(),
+  restores?: boolean,
+  projects = PROJECTS,
+) =>
   createChatHarness({
     roster,
-    projects: PROJECTS,
+    projects,
     kept,
     defaultSetup: CODEX,
     ...(restores === undefined ? {} : { restores }),
@@ -268,6 +273,19 @@ describe('what was not sent yet', () => {
     await wait(15_000)
     expect(second.of('chat.draft')).toEqual([])
     expect(outboxOf(first.kept)).toEqual([])
+  })
+
+  it('is not handed back after a reload while its agent comes back first', async () => {
+    const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
+    first.send('on its way')
+    await wait()
+    const session = makeSession({ id: 'th-1', model: 'gpt-5.5', status: 'starting' })
+    const second = engine({}, first.kept, undefined, [makeProject([session])])
+    await wait()
+    second.watch()
+    await wait(15_000)
+    expect(second.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toHaveLength(1)
   })
 
   it('is handed back in the end when it never arrived, though another turn runs on', async () => {
