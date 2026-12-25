@@ -940,7 +940,7 @@ export function NewDesign() {
         folderPath !== null && {
           id: 'editor',
           label: `Open in ${editor.name}`,
-          detail: folderOf(folderPath),
+          detail: placeName(folderPath),
           keys: keys('editor', EDITOR_KEYS),
           icon: <EditorIcon />,
           run: () => void openInEditor({ root: folderPath }),
