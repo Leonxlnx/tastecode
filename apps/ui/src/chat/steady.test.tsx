@@ -131,6 +131,10 @@ describe('the last line of what has arrived', () => {
     ['```ts\nconst a\n``', '```ts\nconst a'],
     ['Text\n| a | b', 'Text'],
     ['| a | b |\n|--', ''],
+    // A table's row waits until it is whole.
+    ['| a | b |\n|--|--|\n| 1 | tw', '| a | b |\n|--|--|'],
+    ['| a | b |\n|--|--|\n| 1 |', '| a | b |\n|--|--|'],
+    ['| a | b |\n|--|--|\n| 1 | two |', '| a | b |\n|--|--|\n| 1 | two |'],
   ]
   for (const [arrived, shown] of cases)
     it(`${JSON.stringify(arrived)} shows as ${JSON.stringify(shown)}`, () =>

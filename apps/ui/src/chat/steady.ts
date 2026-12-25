@@ -7,7 +7,8 @@
  * the reader's eyes moved. So the last line is read ahead: bold, italics, struck words and code
  * that have begun are closed where they stand, a link shows its words while its address comes,
  * and marks that say nothing yet (a lone bullet, the first ticks of a fence, a table's head)
- * wait for what follows them. What it guessed wrong (a star that stays a star) shows as written
+ * wait for what follows them. A table's row comes in whole: cell by cell, each piece of it made
+ * its column wider and moved the columns beside it. What it guessed wrong (a star that stays a star) shows as written
  * when the line ends.
  *
  * Only the last line is looked at closely, so the work per arriving piece doesn't grow with the
@@ -36,6 +37,8 @@ const EM_MAX = 120
 const CODE_MAX = 300
 /** A line of pipes longer than this is no table's head. */
 const HEAD_MAX = 600
+/** A row longer than this shows as it comes. */
+const ROW_MAX = 400
 
 /** The chunk's end that may show now; the chunk itself when there is nothing to do. */
 export function steadyEnd(chunk: string): string {
@@ -58,6 +61,7 @@ export function steadyEnd(chunk: string): string {
     return without(at)
   const head = tableBegun(lines, last ? at : at - 1)
   if (head >= 0) return without(head)
+  if (last && rowBegun(lines, at)) return without(at)
   const lead = LEAD.exec(last)![0].length
   const words = steadyWords(last.slice(lead))
   if (words === null) return chunk
@@ -73,16 +77,30 @@ function tableBegun(lines: readonly string[], last: number): number {
   if (!piped(last - 1)) return lines[last]!.length > HEAD_MAX ? -1 : last
   if (piped(last - 2)) return -1
   // Two lines of pipes: the second is the divider, whole when it has the head's cells.
-  const cells = (line: string) =>
-    line
-      .trim()
-      .replace(/^\||\|$/g, '')
-      .split(/(?<!\\)\|/)
   const divider = lines[last]!
   if (!/^[\s|:-]*$/.test(divider)) return -1
-  const marks = cells(divider)
+  const marks = cellsOf(divider)
   const whole = marks.every((mark) => /^\s*:?-+:?\s*$/.test(mark))
-  return whole && marks.length >= cells(lines[last - 1]!).length ? -1 : last - 1
+  return whole && marks.length >= cellsOf(lines[last - 1]!).length ? -1 : last - 1
+}
+
+const cellsOf = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split(/(?<!\\)\|/)
+const PIPED = /^\s{0,3}\|/
+
+/** Whether the last line is a row of a table that hasn't all of its cells yet. */
+function rowBegun(lines: readonly string[], at: number): boolean {
+  const row = lines[at]!
+  if (!PIPED.test(row) || row.length > ROW_MAX) return false
+  let first = at
+  while (first > 0 && PIPED.test(lines[first - 1]!)) first--
+  // The head, its divider, then rows.
+  if (at - first < 2 || !/^[\s|:-]*$/.test(lines[first + 1]!)) return false
+  const whole = /(?<!\\)\|\s*$/.test(row.trimEnd()) && row.trim().length > 1
+  return !whole || cellsOf(row).length < cellsOf(lines[first]!).length
 }
 
 /** A line's words with what has begun in them closed or held back; null when nothing has. */
