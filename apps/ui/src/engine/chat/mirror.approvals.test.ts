@@ -163,6 +163,18 @@ describe('a step told before its ask, which says less', () => {
     expect(chat.history().items[0]).not.toHaveProperty('full')
   })
 
+  it('names a file outside the folder once', () => {
+    const outside = '/home/k/settings.json'
+    const text = '--- a/home/k/settings.json\n+++ b/home/k/settings.json\n@@ -1 +1 @@\n-a\n+b\n'
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-1', { path: outside, text })),
+      approvalRequested({ id: 'fc-1', kind: 'file_change', path: outside, createdAt: 1002 }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ state: 'asking', detail: outside })
+    expect(chat.history().items[0]).not.toHaveProperty('full')
+  })
+
   it.each([
     ['a.ts', undefined],
     ['/w/app/a.ts', undefined],

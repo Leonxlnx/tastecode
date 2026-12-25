@@ -876,7 +876,11 @@ export class ChatMirror {
       headerPaths(step.text).forEach(add)
       parseDiff(step.text, false).forEach((file) => add(file.path))
     }
-    if (paths.size === 0 && step.path) add(step.path)
+    // Of one file the step's own path: a diff's header can lack the "/" one outside starts with.
+    if (paths.size < 2 && step.path) {
+      paths.clear()
+      add(step.path)
+    }
     const asked = request.path?.trim() ?? ''
     // An ask can name several files at once ("a.ts, b.ts"), or say what is done to one.
     const list = asked.split(', ')
