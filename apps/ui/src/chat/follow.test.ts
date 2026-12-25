@@ -39,6 +39,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -111,6 +112,9 @@ describe('followEnd', () => {
   })
 
   it('moves on evenly while lines arrive one after the other', () => {
+    // The follower reads the same clock as these frames: started anew by the real one, its first
+    // step after a rest would be several frames long.
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)
     const steps: number[] = []
