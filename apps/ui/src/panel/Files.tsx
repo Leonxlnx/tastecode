@@ -681,6 +681,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
       setOpenDirs((all) => all.filter((one) => !inside(one, path)))
       setSelected(null)
     })
+    say(`“${baseOf(path)}” is in the ${TRASH}.`)
   }
 
   const isDirPath = (path: string) =>
@@ -1498,6 +1499,25 @@ function Viewer({
   /** This file another way (features/links/open.ts); the desktop decides what may open. */
   const openElsewhere = (target: OpenTarget) => void openFile({ root, path: relative }, target)
 
+  /** Where a file without text can be looked at: here in the Browser (a PDF), in its own app, or
+      at least in its folder. */
+  const elsewhere = () => {
+    const file = { path: relative }
+    if (opensInBrowser(file))
+      return {
+        label: 'Open in Browser',
+        icon: <BrowserIcon />,
+        onClick: () => openElsewhere('browser'),
+      }
+    if (opensWithApp(file))
+      return {
+        label: 'Open with default app',
+        icon: <ExternalIcon />,
+        onClick: () => openElsewhere('system'),
+      }
+    return { label: REVEAL, icon: <FolderOpenIcon />, onClick: () => openElsewhere('reveal') }
+  }
+
   const head = useRef<HTMLDivElement>(null)
   const leave = (next: () => void = onBack) => {
     then.current = next
@@ -1716,18 +1736,12 @@ function Viewer({
           </div>
         ) : (
           <Empty
-            title={view.kind === 'binary' ? 'A binary file' : "Can't read this file"}
-            detail={
-              view.kind === 'binary' ? 'There are no lines to show.' : UNREAD[view.why ?? 'gone']
+            title={
+              view.kind === 'binary' ? "This file can't be shown here" : "Can't read this file"
             }
+            detail={view.kind === 'binary' ? undefined : UNREAD[view.why ?? 'gone']}
             {...(view.kind === 'binary'
-              ? {
-                  action: {
-                    label: REVEAL,
-                    icon: <FolderOpenIcon />,
-                    onClick: () => openElsewhere('reveal'),
-                  },
-                }
+              ? { action: elsewhere() }
               : view.why
                 ? { action: { label: 'Try again', icon: <RefreshIcon />, onClick: onRetry } }
                 : {})}

@@ -46,6 +46,7 @@ vi.mock('../host', () => ({
     return now ? { path, size: now.text?.length ?? 0, ...now } : { path, kind: 'missing', size: 0 }
   },
   createEntry: async () => ({ ok: false, error: 'name' }),
+  trashEntry: async (path: string) => disk.delete(path),
   writeFile: async (...asked: Written) => {
     written.push(asked)
     return answers.write ? answers.write(...asked) : writeNow(...asked)
@@ -195,6 +196,35 @@ describe('a file that isn’t UTF-8', () => {
     expect(place.querySelector('.yl-status')?.textContent).not.toContain('Windows-1252')
     expect(edited()).toBe(false)
   })
+})
+
+describe('a file without text', () => {
+  const shell = globalThis as { harness?: unknown }
+  afterEach(() => void delete shell.harness)
+
+  it('opens where it can be looked at: a PDF in the Browser, or else in its own app', async () => {
+    disk.set(`${A}/plan.pdf`, { kind: 'binary' })
+    shell.harness = { pageForProjectFile: async () => undefined }
+    await draw()
+    await press(row(`${A}/plan.pdf`))
+    const offered = () => place.querySelector('.yl-empty .yl-button')?.textContent
+    expect(offered()).toBe('Open in Browser')
+    delete shell.harness
+    await restart()
+    await press(row(`${A}/plan.pdf`))
+    expect(offered()).toBe('Open with default app')
+  })
+})
+
+it('says where a deleted file is', async () => {
+  put(`${A}/old.ini`, 'x')
+  await draw()
+  await act(async () =>
+    row(`${A}/old.ini`)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })),
+  )
+  await settle()
+  expect(row(`${A}/old.ini`)).toBeNull()
+  expect(place.querySelector('.yl-files__notice')?.textContent).toMatch(/^“old\.ini” is in the /)
 })
 
 describe('a file another program holds', () => {
@@ -503,7 +533,7 @@ describe('an open file that is written elsewhere', () => {
 
   it.each<[string, Partial<OnDisk>, string]>([
     ['past the limit', { truncated: true }, 'Too long to edit here'],
-    ['into no text', { kind: 'binary' }, 'A binary file'],
+    ['into no text', { kind: 'binary' }, "This file can't be shown here"],
   ])('is no longer edited once it grew %s', async (_how, more, says) => {
     await draw()
     await openFile(file)
