@@ -47,12 +47,12 @@ export function ContextChip({
   return (
     <button
       className="yl-thread__chip yl-hov"
-      aria-label={`Context: ${full}% full`}
+      aria-label={`This chat’s memory: ${full}% full`}
       onClick={onInfo}
     >
       <Ring full={full} />
       <span className="yl-thread__name">{full}% full</span>
-      <Tip label={`Context, ${count(context.used)} of ${count(context.max)} tokens`} />
+      <Tip label={`This chat’s memory: ${count(context.used)} of ${count(context.max)} tokens`} />
     </button>
   )
 }

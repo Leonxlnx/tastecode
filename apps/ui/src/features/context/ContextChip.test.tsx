@@ -21,7 +21,7 @@ describe('how full a chat’s context is', () => {
   it('opens Chat info, where the numbers are', () => {
     const onInfo = vi.fn()
     render(<ContextChip context={{ used: 164_000, max: 200_000 }} onInfo={onInfo} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Context: 82% full' }))
+    fireEvent.click(screen.getByRole('button', { name: /82% full$/ }))
     expect(onInfo).toHaveBeenCalledOnce()
   })
 })
