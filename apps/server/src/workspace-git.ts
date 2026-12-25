@@ -18,6 +18,8 @@ export const COMMIT_TIMEOUT_MS = 10 * 60_000
 const PUSH_QUIET_MS = 10 * 60_000
 const PUSH_TIMEOUT_MS = 60 * 60_000
 const OUTPUT_LIMIT = 4 * 1024 * 1024
+/** For a list of files, as long as the one behind Changes may be. */
+const LIST_LIMIT = 256 * 1024 * 1024
 const ERROR_LINES = 20
 const ERROR_LENGTH = 2000
 /** Files named in one message. */
@@ -36,6 +38,8 @@ export type GitCommand = (
     quietMs?: number
     signal?: AbortSignal | undefined
     env?: Record<string, string | undefined>
+    /** More output than this ends it, in bytes. */
+    maxBuffer?: number
     /** The user asked for this command, so the repository's hooks and settings apply. */
     userAction?: boolean
   },
@@ -48,7 +52,7 @@ export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
     const { stdout, stderr } = await runGit(args, {
       cwd,
       timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
-      maxBuffer: OUTPUT_LIMIT,
+      maxBuffer: options.maxBuffer ?? OUTPUT_LIMIT,
       stopAtExit: true,
       ...(options.quietMs === undefined ? {} : { quietMs: options.quietMs }),
       ...(signal ? { signal } : {}),
@@ -158,19 +162,16 @@ export async function commitFiles(
   git: GitCommand = runGitCommand,
   signal?: AbortSignal,
 ): Promise<{ commit: string; branch?: string }> {
-  const untracked = await git(cwd, [
-    'ls-files',
-    '--others',
-    '--exclude-standard',
-    '--full-name',
-    '-z',
-    '--',
-    ':/',
-  ])
+  const until = Date.now() + COMMIT_TIMEOUT_MS
+  const untracked = await git(
+    cwd,
+    ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/'],
+    { timeoutMs: COMMIT_TIMEOUT_MS, maxBuffer: LIST_LIMIT, signal },
+  )
+  if (untracked.code === -1) throw new Error(untracked.stderr)
   if (untracked.code !== 0) throw notACheckout(cwd, untracked)
   await refuseConflicts(cwd, git)
 
-  const until = Date.now() + COMMIT_TIMEOUT_MS
   const write = () => ({ timeoutMs: Math.max(1, until - Date.now()), userAction: true, signal })
 
   // Git takes a changed or deleted file by its name alone; a new one it has to know first.

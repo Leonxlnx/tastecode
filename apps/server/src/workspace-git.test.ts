@@ -6,6 +6,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DubiousOwnership } from './git-ownership.js'
 import {
+  COMMIT_TIMEOUT_MS,
   commitCheckout,
   commitFiles,
   createCheckoutBranch,
@@ -344,6 +345,22 @@ describe('committing chosen files of a checkout', () => {
       'A merge is committed whole. Choose every file, then commit again.',
     )
     expect(await failure(await folder(), ['x'])).toBe('This folder is not a git checkout.')
+  })
+
+  it('gives a long list of new files the time and room of the commit', async () => {
+    const { work } = await checkout()
+    const asked: Parameters<GitCommand>[2][] = []
+    const slow: GitCommand = (cwd, args, options) => {
+      if (!args.includes('--others')) return runGitCommand(cwd, args, options)
+      asked.push(options)
+      return Promise.resolve({ code: -1, stdout: '', stderr: 'Git did not finish in time.' })
+    }
+
+    await expect(commitFiles(work, { message: 'x', files: ['tracked.txt'] }, slow)).rejects.toThrow(
+      'Git did not finish in time.',
+    )
+    expect(asked[0]?.timeoutMs).toBe(COMMIT_TIMEOUT_MS)
+    expect(asked[0]?.maxBuffer).toBeGreaterThan(100_000_000)
   })
 }, 120_000)
 
