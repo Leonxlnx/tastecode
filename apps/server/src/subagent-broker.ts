@@ -316,6 +316,8 @@ const BACKGROUND_WORK_GRACE_MS = 5_000
  * such as a dev server does not hold its sub-agent run open indefinitely.
  */
 const BACKGROUND_WORK_MAX_MS = 10 * 60_000
+/** How long the save of a stopped run waits for the sub-agents of its own to stop. */
+const OWN_STOP_MS = 45_000
 const TOOL_ITEM_TYPES = new Set<Item['type']>(['tool_call', 'command', 'file_change'])
 
 /** What a wait reports per sub-agent, as the calling agent reads it. */
@@ -2254,7 +2256,11 @@ export class SubagentBroker implements AgentToolsBroker {
     const { threadId, parentThreadId } = live.run
     // Nobody is left to read what its own sub-agents find.
     const own = threadId === undefined ? undefined : this.stopFor(threadId)?.catch(() => undefined)
-    if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live, own)
+    // Longer than the app gives an agent to end a stopped turn: one that never answers must not
+    // keep this run from going on.
+    const ended =
+      own && Promise.race([own, new Promise<void>((done) => setTimeout(done, OWN_STOP_MS).unref())])
+    if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live, ended)
     this.#pump()
     // A check of a turn is the user's; a run dismissed by Restore is gone: neither wakes the chat.
     if (!live.run.check && !live.silent) this.#resultsReady(parentThreadId)

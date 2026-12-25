@@ -4524,8 +4524,11 @@ export class Orchestrator {
     if (!existsSync(folder)) return { branch: own, text: `Its commits are on the branch ${own}.` }
     const stored = this.#store.thread(threadId)!
     const owner = this.#store.thread(stored.ownerThreadId!)
-    // Its agent works in there: that process ends first.
+    // Its agent works in there: that process ends first, and so do the turns of those below it. One
+    // may have taken its Stop already and still end what it does.
     await this.#disposeThreadRuntime(threadId)
+    const below = this.#store.ownedThreadIds(threadId)
+    await Promise.all(below.map((id) => this.#settlingStops.get(id)?.ended.done))
     return this.#checkoutAccess.exclusive(folder, async () => {
       const saved = await saveWork(runGitCommand, folder, `Save the work of ${stored.title}`, own)
       const head = await runGitCommand(folder, ['symbolic-ref', '--short', '-q', 'HEAD'])
@@ -7191,7 +7194,7 @@ export class Orchestrator {
           if (goesAgain && !this.isTurnRunning(threadId)) {
             drainNext = true
             // The one the user picked stays first.
-            again = next.id
+            if (!this.#takenBack.has(next.id)) again = next.id
           }
         }
       }

@@ -2205,6 +2205,37 @@ describe('a sub-agent in a checkout of its own', () => {
     expect(f.lastRow().subagent).toMatchObject({ state: 'interrupted', branch: 'harness/abc' })
   })
 
+  it('is saved in the end when one of its own never stops', async () => {
+    const f = fixture()
+    const saved = vi.fn()
+    f.host.settleCheckout = async (threadId, after) => {
+      await after
+      saved(threadId)
+      return { branch: 'harness/abc', text: 'On harness/abc.' }
+    }
+    const { stopChild } = f.host
+    f.host.stopChild = (threadId) =>
+      threadId === 'child-2' ? new Promise(() => {}) : stopChild(threadId)
+    await f.broker.start(caller, { provider: 'codex', task: 'Try it', checkout: 'own' })
+    await settle()
+    await f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' })
+    await settle()
+    const later: (() => void)[] = []
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms !== undefined && ms >= 30_000) later.push(run)
+      return { unref: () => undefined }
+    }) as never)
+    await f.broker.stop(caller, { agent_id: 'a1' }).finally(() => timer.mockRestore())
+    await settle()
+    expect(saved).not.toHaveBeenCalled()
+    for (const run of later) run()
+    await settle()
+    expect(saved).toHaveBeenCalledExactlyOnceWith('child-1')
+  })
+
   it('is saved only once the sub-agents of its own have stopped', async () => {
     const f = fixture()
     const saved = vi.fn()
