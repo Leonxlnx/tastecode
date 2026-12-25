@@ -8,6 +8,8 @@ import { Settings } from '../../Settings'
 import { setLimitDisplay, showLimit } from './limitDisplay'
 
 vi.mock('../../Tip', () => ({ Tip: () => null }))
+// happy-dom animates nothing.
+Element.prototype.animate ??= () => ({ finished: Promise.resolve() }) as unknown as Animation
 
 const weekly: AgentLimit = { id: 'week', kind: 'week', label: 'Weekly', percent: 84 }
 const agent: Agent = {
