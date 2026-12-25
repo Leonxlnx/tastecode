@@ -2326,6 +2326,7 @@
 
 .yl-hist__text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 1px;
   min-width: 0;

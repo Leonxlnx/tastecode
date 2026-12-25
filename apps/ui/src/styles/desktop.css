@@ -7584,8 +7584,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   );
 }
 
+/* With nothing to scroll the timeline never runs: the shade then stays away. */
 @supports (animation-timeline: scroll()) {
   .yl-edge::after {
+    opacity: 0;
     animation: yl-edge-fade linear both;
     animation-timeline: scroll();
     animation-range: 0 40px;
@@ -7595,6 +7597,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-edge-fade {
   from {
     opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
