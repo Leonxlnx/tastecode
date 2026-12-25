@@ -416,6 +416,8 @@ const RETIRED_PROCESS_STOP_MS = 30_000
 /** Failed reads wait 5, 10 and 20 minutes, then every 30 minutes. */
 const LIMIT_RETRY_MIN_MS = 5 * 60_000
 const LIMIT_RETRY_MAX_MS = 30 * 60_000
+/** How long an agent's refusal overrides a CLI that calls itself signed in. */
+const SIGN_IN_REFUSED_MS = 5 * 60_000
 
 function limitRetryDelay(failures: number): number {
   return Math.min(LIMIT_RETRY_MIN_MS * 2 ** (failures - 1), LIMIT_RETRY_MAX_MS)
@@ -704,7 +706,8 @@ export class ProviderControls {
   /** Keyed by provider and agent; an auth change deletes the provider's entries. */
   readonly #accounts = new Map<string, AccountEntry>()
   /** Accounts whose runtime refused a turn for expired/revoked credentials, latched until sign-in or a completed turn. */
-  readonly #signInRefused = new Set<string>()
+  /** When an agent last refused a run as signed out, by account. */
+  readonly #signInRefused = new Map<string, number>()
   /** Accounts read in this launch, whose next read never answers from the last launch. */
   readonly #accountsAsked = new Set<string>()
   readonly #projectInventories = new Map<ProviderId, ProjectInventoryCache>()
@@ -1658,7 +1661,7 @@ export class ProviderControls {
           )
             this.#signInRefused.delete(key)
           const account =
-            raw.signedIn && this.#signInRefused.has(key) ? { ...raw, signedIn: false } : raw
+            raw.signedIn && this.#isSignInRefused(key) ? { ...raw, signedIn: false } : raw
           if (owned()) {
             entry.value = account
             entry.at = Date.now()
@@ -1746,6 +1749,19 @@ export class ProviderControls {
   }
 
   /**
+   * Whether a refusal still counts for more than what the CLI says of its own sign-in. Only for
+   * a while: someone who signs in again in the provider's own terminal, with the same account,
+   * changes nothing else that a read could show. A sign-in that is still bad is refused again.
+   */
+  #isSignInRefused(key: string): boolean {
+    const at = this.#signInRefused.get(key)
+    if (at === undefined) return false
+    if (Math.abs(Date.now() - at) < SIGN_IN_REFUSED_MS) return true
+    this.#signInRefused.delete(key)
+    return false
+  }
+
+  /**
    * The agent refused a run because the account is signed out. The held sign-in is read once
    * more, past the cache (a read already on its way answers instead); when it now says signed
    * out where it said signed in, clients hear that as a sign-in change and read the account.
@@ -1753,8 +1769,8 @@ export class ProviderControls {
   async recheckAccount(provider: ProviderId, agent?: string): Promise<void> {
     if (this.#closed) return
     const key = accountKey(provider, agent)
-    const wasRefused = this.#signInRefused.has(key)
-    this.#signInRefused.add(key)
+    const wasRefused = this.#isSignInRefused(key)
+    this.#signInRefused.set(key, Date.now())
     const entry = this.#accounts.get(key)
     const before = entry?.value?.signedIn
     if (entry?.reading) {
@@ -1791,7 +1807,7 @@ export class ProviderControls {
     for (const key of this.#accounts.keys()) {
       if (key === prefix || key.startsWith(`${prefix}\u0000`)) this.#accounts.delete(key)
     }
-    for (const key of this.#signInRefused) {
+    for (const key of this.#signInRefused.keys()) {
       if (key === prefix || key.startsWith(`${prefix}\u0000`)) this.#signInRefused.delete(key)
     }
   }

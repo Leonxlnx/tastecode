@@ -1157,6 +1157,28 @@ describe('cached account reads', () => {
     await expect(control.account()).resolves.toEqual(replacement)
   })
 
+  it('believes the CLI again a while after a refusal: the same account can sign in elsewhere', async () => {
+    const account = vi.fn().mockResolvedValue(signedIn)
+    const { registry } = setup({
+      accountCacheMs: 60_000,
+      services: { 'claude-code': { account } },
+    })
+    const control = registry.forProvider('claude-code')
+    await expect(control.account()).resolves.toEqual(signedIn)
+    const now = vi.spyOn(Date, 'now')
+    try {
+      const refused = 1_800_000_000_000
+      now.mockReturnValue(refused)
+      await registry.recheckAccount('claude-code')
+      now.mockReturnValue(refused + 60_000)
+      await expect(control.account()).resolves.toMatchObject({ signedIn: false })
+      now.mockReturnValue(refused + 6 * 60_000)
+      await expect(control.account()).resolves.toEqual(signedIn)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it('reads a held sign-in again once when the agent refused a run as signed out', async () => {
     const account = vi.fn().mockResolvedValueOnce(signedIn).mockResolvedValue({ signedIn: false })
     const { registry, hooks } = setup({
