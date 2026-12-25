@@ -4554,11 +4554,15 @@ export class Orchestrator {
     await this.#disposeThreadRuntime(threadId)
     const below = this.#store.ownedThreadIds(threadId)
     await Promise.all(below.map((id) => this.#settlingStops.get(id)?.ended.done))
+    // Theirs are cleaned of the local files they got from here, so this one goes after them.
+    await Promise.all(below.map((id) => this.#settlingCheckouts.get(id)?.catch(() => undefined)))
     return this.#checkoutAccess.exclusive(folder, async () => {
       const saved = await saveWork(runGitCommand, folder, `Save the work of ${stored.title}`, own)
       const head = await runGitCommand(folder, ['symbolic-ref', '--short', '-q', 'HEAD'])
       const branch = saved?.branch ?? (head.stdout.trim() || own)
-      const ownerFolder = owner?.worktreePath ?? repoPath
+      // The checkout of the one that started it can be gone before it.
+      const ownerFolder =
+        owner?.worktreePath && existsSync(owner.worktreePath) ? owner.worktreePath : repoPath
       const base = await runGitCommand(ownerFolder, ['rev-parse', '--verify', 'HEAD'])
       const counted =
         base.code === 0
@@ -4590,7 +4594,7 @@ export class Orchestrator {
         const lead =
           commits !== undefined && commits > 0
             ? `Its work is on the branch ${branch} (${commits} ${commits === 1 ? 'commit' : 'commits'} your checkout does not have). Its`
-            : branch !== own
+            : branch !== own || saved || commits === undefined
               ? `Its work is on the branch ${branch}. Its`
               : 'It left no tracked changes, but its'
         return {

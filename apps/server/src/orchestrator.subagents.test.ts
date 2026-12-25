@@ -1632,6 +1632,53 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(git('show', `${branch}:b.txt`)).toBe('not committed')
   })
 
+  describe('with one below it in a checkout of its own', () => {
+    /** Both work, each with a file git does not have yet and a copy of the project's settings. */
+    async function nested(h: ReturnType<typeof harness>) {
+      const git = repository(h)
+      writeFileSync(path.join(h.directory, '.git', 'info', 'exclude'), '.env\n')
+      writeFileSync(path.join(h.directory, '.env'), 'KEY=1\n')
+      const { parent, child, folder } = await isolatedChild(h)
+      const starts = (session: FakeSession, threadId: string) =>
+        session.emit({
+          type: 'turn.started',
+          turn: { id: session.turnId, threadId, status: 'running', createdAt: Date.now() },
+        })
+      starts(child, 'thread-2')
+      await callTool(h.started[1]!.options, 'start_agent', { task: 'Part of it', checkout: 'own' })
+      await until(() => h.sessions[2]?.sent.length === 1)
+      const below = h.sessions[2]!
+      starts(below, 'thread-3')
+      below.interrupt = async () =>
+        below.emit({ type: 'turn.completed', turnId: below.turnId, status: 'interrupted' })
+      const belowFolder = h.started[2]!.workspacePath
+      expect(belowFolder).not.toBe(folder)
+      expect(readFileSync(path.join(belowFolder, '.env'), 'utf8')).toBe('KEY=1\n')
+      writeFileSync(path.join(folder, 'b.txt'), 'above\n')
+      writeFileSync(path.join(belowFolder, 'c.txt'), 'below\n')
+      const saved = () =>
+        git('log', '--branches=harness/*', '--name-only', '--format=').split(/\s+/).filter(Boolean)
+      return { parent, child, folder, belowFolder, saved }
+    }
+
+    it('leaves neither folder behind when the chat is closed', async () => {
+      const h = harness({ worktrees: own })
+      const { parent, folder, belowFolder, saved } = await nested(h)
+      await h.orchestrator.close(parent.id)
+      expect([existsSync(folder), existsSync(belowFolder)]).toEqual([false, false])
+      expect(saved()).toEqual(expect.arrayContaining(['b.txt', 'c.txt']))
+    })
+
+    it('leaves neither folder behind when its own went first because it failed', async () => {
+      const h = harness({ worktrees: own })
+      const { child, folder, belowFolder, saved } = await nested(h)
+      child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'failed' })
+      await until(() => !existsSync(folder))
+      await until(() => !existsSync(belowFolder))
+      expect(saved()).toEqual(expect.arrayContaining(['b.txt', 'c.txt']))
+    })
+  })
+
   it('goes on only once it is saved, when it is told to while those below it still stop', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)
