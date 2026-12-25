@@ -4,12 +4,7 @@ import { describe, expect, it } from 'vitest'
 // protocol, so what these tests feed the engine is what the server could send.
 import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
-import {
-  createImportsService,
-  RESCAN_MS,
-  RETRY_FAILED_MAX_MS,
-  RETRY_FAILED_MS,
-} from './service'
+import { createImportsService, RESCAN_MS, RETRY_FAILED_MAX_MS, RETRY_FAILED_MS } from './service'
 
 const chat = (id: string, folder: string, extra: Record<string, unknown> = {}) => ({
   id: `claude-code:${id}`,
