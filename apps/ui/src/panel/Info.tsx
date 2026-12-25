@@ -6,6 +6,7 @@ import { pickerModel } from '../chat/outgoing'
 import { withTier } from '../chat/setupTier'
 import '../chat/tierResolver'
 import { sameSource } from '../engine/core/sources'
+import { inFolder, openFileLink } from '../features/links/open'
 import { showLimit, useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
@@ -243,8 +244,10 @@ export function InfoPane({ open }: PaneProps) {
               : `${info.files.length} ${info.files.length === 1 ? 'file' : 'files'} changed`}
             {info.files.length > 0 && (
               <span className="yl-th__counts" style={{ marginLeft: 8 }}>
-                {added > 0 && <span className="yl-plus">+{added}</span>}
-                {removed > 0 && <span className="yl-minus">−{removed}</span>}
+                {added > 0 && <span className="yl-plus">+{added.toLocaleString('en-US')}</span>}
+                {removed > 0 && (
+                  <span className="yl-minus">−{removed.toLocaleString('en-US')}</span>
+                )}
               </span>
             )}
           </h3>
@@ -254,18 +257,31 @@ export function InfoPane({ open }: PaneProps) {
             </p>
           ) : (
             <>
-              {info.files.map((file) => (
-                <div key={file.path} className="yl-info__file" title={file.path}>
-                  <span className="yl-files__name">{baseName(file.path)}</span>
-                  <span className="yl-files__dir">{dirName(file.path)}</span>
-                  {file.created && <span className="yl-files__new">New</span>}
-                  <span className="yl-thread__gap" />
-                  <span className="yl-th__counts">
-                    {file.added > 0 && <span className="yl-plus">+{file.added}</span>}
-                    {file.removed > 0 && <span className="yl-minus">−{file.removed}</span>}
-                  </span>
-                </div>
-              ))}
+              {info.files.map((file) => {
+                const named = inFolder(chat.checkout || chat.cwd, file.path)
+                return (
+                  <button
+                    key={file.path}
+                    className="yl-info__file yl-hov"
+                    title={file.path}
+                    disabled={!named}
+                    onClick={(e) => named && openFileLink(named, e)}
+                  >
+                    <span className="yl-files__name">{baseName(file.path)}</span>
+                    <span className="yl-files__dir">{dirName(named?.path ?? file.path)}</span>
+                    {file.created && <span className="yl-files__new">New</span>}
+                    <span className="yl-thread__gap" />
+                    <span className="yl-th__counts">
+                      {file.added > 0 && (
+                        <span className="yl-plus">+{file.added.toLocaleString('en-US')}</span>
+                      )}
+                      {file.removed > 0 && (
+                        <span className="yl-minus">−{file.removed.toLocaleString('en-US')}</span>
+                      )}
+                    </span>
+                  </button>
+                )
+              })}
               <div className="yl-info__actions">
                 <button className="yl-button" onClick={() => open?.('changes')}>
                   Review changes
