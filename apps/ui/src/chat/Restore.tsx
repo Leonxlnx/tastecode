@@ -23,7 +23,6 @@ import { host, request } from '../host'
 import { HistoryIcon, RunningIcon } from '../icons'
 import { baseName, dirName } from '../paths'
 import { Act } from './items'
-import { useChat } from './store'
 import '../styles/features/chatflow.css'
 
 // Holds what the host said outside React: a hot update would start it over empty.
@@ -334,18 +333,17 @@ export function RestoreCard({
  */
 export function Restored({
   chat,
+  loaded,
   working,
   lastUser,
 }: {
   chat: string
+  /** Your messages aren't known until the chat is read (after a relaunch it starts empty). */
+  loaded: boolean
   working: boolean
   lastUser: string | undefined
 }) {
   const { restored } = useSyncExternalStore(subscribe, () => points.get(chat) ?? NONE)
-  // Your messages aren't known until the chat is read (after a relaunch it starts empty).
-  // It reads the chat its view shows: with a count of its own, a tab left behind was still told
-  // of every piece of an answer.
-  const { loaded } = useChat(chat, undefined, false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // Gone once you've sent something since, or a turn ran: it can't be offered any more.

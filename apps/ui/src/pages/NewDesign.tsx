@@ -1477,6 +1477,7 @@ export function NewDesign() {
                   id={id}
                   resting={rests(recent, tab.id)}
                   active={on}
+                  fading={!on && (gone || lately.some((one) => one.item === tab.id))}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}
                   onNew={() => {
