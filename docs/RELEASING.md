@@ -543,6 +543,14 @@ that fails here must stop the release, not be worked around.
    node tools/scripts/verify-release-assets.js --containers release/mac-arm64-out macos
    ```
 
+   electron-builder signs the DMG (`dmg.sign`) and notarizes the app inside it, but not the
+   DMG itself. Notarize and staple the DMG (here and after step 5):
+
+   ```sh
+   xcrun notarytool submit release/mac-arm64-out/TasteCode-*-mac-arm64.dmg --keychain-profile "$APPLE_KEYCHAIN_PROFILE" --wait
+   xcrun stapler staple release/mac-arm64-out/TasteCode-*-mac-arm64.dmg
+   ```
+
 4. Reinstall with the Intel native packages. `pnpm install --cpu=x64` installs the optional
    native modules (such as `@napi-rs/keyring-darwin-x64`) for x64 instead of the host CPU;
    without it the Intel app has no keyring binding. node-pty needs nothing: an arm64
