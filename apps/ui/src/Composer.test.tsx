@@ -228,6 +228,18 @@ const messages = () => sent.filter((one) => one.type === 'chat.send')
 const said = () =>
   messages().map((one) => one.parts.map((part) => ('text' in part ? part.text : '[]')).join(''))
 
+// First in the file: once the agents have been told, this window knows them for good.
+describe('before the agents are known', () => {
+  it('names no model and asks for none, then shows the one a new chat starts on', async () => {
+    const name = () => shell.querySelector('.yl-chat__part--model .nd-swap__word')?.textContent
+    await act(async () => root.render(<Composer chat={null} info={null} />))
+    expect(name()).toBe('')
+    await tell({ type: 'agents.state', complete: true, agents: [agent] })
+    expect(shell.querySelector('.yl-chat__part--model')?.textContent).toContain('Opus')
+    expect(shell.textContent).not.toContain('Choose model')
+  })
+})
+
 describe('a command picked from the menu', () => {
   it('runs with Enter, though only its first letters were typed', async () => {
     const ran: string[] = []

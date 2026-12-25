@@ -1802,8 +1802,9 @@ export function Composer({
                 setPicker((open) => (open ? null : { fromKeys }))
               }}
             >
-              {/* A chat brought in may not say which model it had. */}
-              <SwapText text={inUse.name || (chatRead ? 'Choose model' : '')} />
+              {/* A chat brought in may not say which model it had. A new one has none until the
+                  agents are known: nothing to choose yet. */}
+              <SwapText text={inUse.name || (chatRead && roster.complete ? 'Choose model' : '')} />
               <ChevronIcon size={14} />
             </button>
             {/* Only for a model with levels to choose between (its own, keyed so another
