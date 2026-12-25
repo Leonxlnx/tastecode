@@ -387,16 +387,24 @@ export async function pushCheckout(
     ['push', '--progress', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
     { timeoutMs: PUSH_TIMEOUT_MS, quietMs: PUSH_QUIET_MS, userAction: true, signal },
   )
-  if (pushed.code !== 0) throw pushFailure(pushed, remote)
+  if (pushed.code !== 0) throw pushFailure(pushed, remote, branch)
   return { branch, remote }
 }
 
-function pushFailure(pushed: GitCommandResult, remote: string): Error {
-  return /\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)
-    ? new Error(
-        `${remote} has commits this branch does not have. Pull them first, then push again.`,
-      )
-    : gitError(pushed, 'Git could not push the branch.')
+/** A name that means the same in every shell, so a command can hold it as it is. */
+const PLAIN_NAME = /^\w[\w./-]*$/
+
+/** `branch`: the remote's branch, when its commits can be pulled by name. */
+function pushFailure(pushed: GitCommandResult, remote: string, branch?: string): Error {
+  if (!/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr))
+    return gitError(pushed, 'Git could not push the branch.')
+  const reason = `${remote} has commits this branch does not have. Pull them first, then push again.`
+  // Merging, whatever git is set to: nothing already committed here is rewritten.
+  return new Error(
+    branch && PLAIN_NAME.test(remote) && PLAIN_NAME.test(branch)
+      ? `${reason}\ngit pull --no-rebase --no-edit ${remote} ${branch}`
+      : reason,
+  )
 }
 
 /**

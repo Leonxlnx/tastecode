@@ -449,9 +449,17 @@ describe('pushing a checkout', () => {
     git(work, 'commit', '-q', '--allow-empty', '-m', 'mine')
 
     await expect(pushCheckout(work)).rejects.toThrow(
-      'origin has commits this branch does not have. Pull them first, then push again.',
+      /^origin has commits this branch does not have\. Pull them first, then push again\.\ngit pull --no-rebase --no-edit origin main$/,
     )
     expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(theirs)
+
+    // The command it names does it. A name a shell would read is never put into one.
+    git(work, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main')
+    await expect(pushCheckout(work)).resolves.toEqual({ branch: 'main', remote: 'origin' })
+    git(work, 'switch', '-q', '-c', 'a;b')
+    await pushCheckout(work)
+    git(work, 'commit', '-q', '--allow-empty', '--amend', '-m', 'other')
+    await expect(pushCheckout(work)).rejects.toThrow(/then push again\.$/)
   })
 
   it('refuses a detached HEAD, an unborn branch and a checkout without a remote', async () => {
