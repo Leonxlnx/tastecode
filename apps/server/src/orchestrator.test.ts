@@ -12307,6 +12307,41 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it('leaves a file alone that only a sub-agent in its own checkout changed there', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'delegate the change')
+    const checkout = mkdtempSync(path.join(os.tmpdir(), 'harness-own-checkout-'))
+    onTestFinished(() => rmSync(checkout, { recursive: true, force: true }))
+    execFileSync('git', ['init'], { cwd: checkout, windowsHide: true })
+    store.addThread({
+      id: 'sub-agent',
+      projectPath: repo,
+      provider: 'codex',
+      title: 'Sub-agent',
+      createdAt: Date.now(),
+      ephemeral: true,
+      ownerThreadId: thread.id,
+      worktreePath: checkout,
+      worktreeBranch: 'harness/sub-agent',
+    })
+    store.append('sub-agent', fileEdit('file.txt', 'sub-turn'))
+    store.append('sub-agent', fileEdit('notes.txt', 'sub-turn'))
+    writeFileSync(path.join(repo, 'made.txt'), 'the chat made this\n')
+    sessions[0]!.emit(fileEdit('made.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    writeFileSync(path.join(repo, 'file.txt'), 'the user changed this\n')
+    writeFileSync(path.join(repo, 'notes.txt'), 'the user made this\n')
+
+    const point = orchestrator.checkpoints(thread.id)[0]!
+    expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual(['made.txt'])
+    await orchestrator.restoreCheckpoint(thread.id, point.id)
+    expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('the user changed this\n')
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('the user made this\n')
+    await orchestrator.disposeAll()
+  })
+
   it('rejects inspection of a missing checkpoint', async () => {
     const { orchestrator } = harness()
     const thread = await orchestrator.startThread('codex', repo)

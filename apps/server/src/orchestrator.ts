@@ -7481,10 +7481,18 @@ export class Orchestrator {
    */
   #restoredFiles(threadId: string, checkpoint: StoredCheckpoint): string[] | undefined {
     if (checkpoint.label === RECOVERY_CHECKPOINT_LABEL) return undefined
-    const written = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
+    const folder = this.#repoPath(threadId)
+    const root = canonicalCheckoutRoot(folder)
+    // A sub-agent with a checkout of its own changed the files there. The same names in this
+    // checkout are the user's.
+    const beside = this.#store.ownedThreadIds(threadId).filter((id) => {
+      const own = this.#repoPath(id)
+      return existsSync(own) && canonicalCheckoutRoot(own) === root
+    })
+    const written = [threadId, ...beside].flatMap((id) =>
       writtenPaths(this.#store.writesAfter(id, checkpoint.seq)),
     )
-    return checkoutFiles(this.#repoPath(threadId), written)
+    return checkoutFiles(folder, written)
   }
 
   /**
