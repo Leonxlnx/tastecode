@@ -668,7 +668,7 @@ function ScheduleForm({
           <ChevronIcon size={12} />
         </button>
       </SettingRow>
-      <SettingRow label="Access">
+      <SettingRow label="Mode">
         <Segments
           value={mode}
           options={ACCESS}
@@ -677,7 +677,7 @@ function ScheduleForm({
             if (next !== mode) setConfirmFull(false)
             setMode(next)
           }}
-          label="Access"
+          label="Mode"
         />
       </SettingRow>
       <ModelPicker

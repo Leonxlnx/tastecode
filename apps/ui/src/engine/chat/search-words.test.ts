@@ -19,18 +19,18 @@ group('search words', () => {
       tool: 'search',
       title: 'Search',
       detail:
-        'folders named "lexnlin-voice" outside the chat\'s folder, in C:\\Users\\User\\.claude\\skills',
+        'folders named "lexnlin-voice" outside the chat’s folder, in C:\\Users\\User\\.claude\\skills',
     })
   })
 
   it.each([
-    ['**/SKILL.md', '', 'files named "SKILL.md" in the chat\'s folder'],
+    ['**/SKILL.md', '', 'files named "SKILL.md" in the chat’s folder'],
     ['*.ts', 'E:\\work\\app\\src', '.ts files in src'],
-    ['**/*.{ts,tsx}', 'e:/work/app', ".ts and .tsx files in the chat's folder"],
+    ['**/*.{ts,tsx}', 'e:/work/app', '.ts and .tsx files in the chat’s folder'],
     ['src/**/*.css', '', '.css files in src'],
-    ['src/**/*.css', 'C:\\other', ".css files outside the chat's folder, in C:\\other\\src"],
-    ['**/node_modules/**/*', '', 'folders named "node_modules" in the chat\'s folder'],
-    ['**/a*/b?.md', '', 'files matching "**/a*/b?.md" in the chat\'s folder'],
+    ['src/**/*.css', 'C:\\other', '.css files outside the chat’s folder, in C:\\other\\src'],
+    ['**/node_modules/**/*', '', 'folders named "node_modules" in the chat’s folder'],
+    ['**/a*/b?.md', '', 'files matching "**/a*/b?.md" in the chat’s folder'],
   ])('reads the file search %s in %s', (pattern, path, words) => {
     expect(globWords(pattern, path, CWD)).toBe(words)
   })
@@ -42,7 +42,7 @@ group('search words', () => {
       detail: '"useState" in .tsx files in src',
     })
     expect(grepWords('TODO', '/home/me', CWD, { type: 'rust' })).toBe(
-      '"TODO" in rust files outside the chat\'s folder, in /home/me',
+      '"TODO" in rust files outside the chat’s folder, in /home/me',
     )
   })
 
@@ -54,10 +54,10 @@ group('search words', () => {
 
   it('reads a relative path from the chat and a parent path as outside it', () => {
     expect(folderWords('./lib', CWD)).toBe('in lib')
-    expect(folderWords('..\\other', CWD)).toBe("outside the chat's folder, in ..\\other")
+    expect(folderWords('..\\other', CWD)).toBe('outside the chat’s folder, in ..\\other')
     // A sibling whose name starts like the chat's folder is not inside it.
     expect(folderWords('E:\\work\\app-two', CWD)).toBe(
-      "outside the chat's folder, in E:\\work\\app-two",
+      'outside the chat’s folder, in E:\\work\\app-two',
     )
   })
 })

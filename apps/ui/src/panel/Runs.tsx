@@ -120,7 +120,7 @@ export function RunsPane({ active }: PaneProps) {
       <Fold>{working > 0 && <PaneHead title="Parallel runs" detail={`${working} working`} />}</Fold>
       <div className="yl-pane__body">
         {!enabled ? (
-          <Empty title="Parallel runs are off" detail="This app's server has them turned off." />
+          <Empty title="Parallel runs are off" detail="This app’s server has them turned off." />
         ) : unread ? null : groups.length === 0 ? (
           <Empty
             title="No parallel runs here"

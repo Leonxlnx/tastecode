@@ -149,22 +149,22 @@ export function loadFailure(
   // -200 to -299: the site's certificate.
   if (code <= -200 && code > -300)
     return {
-      title: "This site's certificate isn't trusted",
-      detail: `${where} · the connection isn't private, so the page wasn't opened`,
+      title: 'This site’s certificate isn’t trusted',
+      detail: `${where} · the connection isn’t private, so the page wasn’t opened`,
     }
   // Blocked by the Browser's own rules (only https, and http on this computer) or not a web address.
   if (code === -20 || code === -10 || code === -300 || code === -301)
     return {
-      title: "This address can't open here",
+      title: 'This address can’t open here',
       detail: `${where} · the Browser opens https pages, and http pages on this computer`,
     }
   if (code === -106) return { title: 'No internet connection', detail: where }
   if (code === -105 || code === -137)
-    return { title: "Can't find this site", detail: `${where} · check the address` }
+    return { title: 'Can’t find this site', detail: `${where} · check the address` }
   if (code === -102)
-    return { title: "Can't reach this page", detail: `${where} · nothing answered` }
+    return { title: 'Can’t reach this page', detail: `${where} · nothing answered` }
   return {
-    title: "Can't reach this page",
+    title: 'Can’t reach this page',
     detail: `${where} · ${reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`,
   }
 }
@@ -182,7 +182,7 @@ const sameUrl = (one: string, other: string) => {
 
 /** What the address field says of a page in the agent's session, before its address. */
 const AGENT_WORD = 'Agent'
-const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
+const AGENT_TIP = 'This page runs in the agent’s own browser session, without your sign-ins.'
 
 /**
  * A web page's address as the field shows it at rest, in two parts: the host, which is never cut
@@ -1099,7 +1099,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
               : refusedLink === null
                 ? null
                 : {
-                    words: "This link can't open here",
+                    words: 'This link can’t open here',
                     about: refusedLink,
                     act: outside(refusedLink, () => setRefusedLink(null)),
                   }

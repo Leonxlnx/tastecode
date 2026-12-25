@@ -167,7 +167,7 @@ export function InfoPane({ open }: PaneProps) {
           )}
           <Row name="Model">{model}</Row>
           <Row name="Effort">{EFFORTS[info.setup.effort] ?? effortName(info.setup.effort)}</Row>
-          <Row name="Permissions">{mode?.label ?? info.setup.mode}</Row>
+          <Row name="Mode">{mode?.label ?? info.setup.mode}</Row>
         </section>
 
         <section className="yl-info__group" aria-label="Where it runs">

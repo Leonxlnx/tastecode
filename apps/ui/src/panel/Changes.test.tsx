@@ -103,7 +103,7 @@ describe('Changes in a folder git cannot read', () => {
   it('says git is not installed, with the line that installs it, and offers no repository', async () => {
     answers.changes = { ...NO_REPO, git: 'missing' }
     await draw()
-    expect(text()).toContain("Git isn't installed.")
+    expect(text()).toContain('Git isn’t installed.')
     const line = place.querySelector('code')?.textContent
     expect(line).toBe(
       navigator.userAgent.includes('Mac') ? 'xcode-select --install' : 'winget install Git.Git',
@@ -145,7 +145,7 @@ describe('Changes while git gives no answer', () => {
   it('never says that everything is committed, or that there is no repository', async () => {
     answers.changes = SILENT
     await draw()
-    expect(text()).toContain("Git couldn't read the changes")
+    expect(text()).toContain('Git couldn’t read the changes')
     expect(text()).not.toContain('No changes')
     expect(text()).not.toContain('Not a git repository')
     answers.changes = { ...SILENT, error: 'detected dubious ownership' }
@@ -153,7 +153,7 @@ describe('Changes while git gives no answer', () => {
     expect(text()).toContain('detected dubious ownership')
     answers.changes = STARTED
     await look()
-    expect(text()).not.toContain("Git couldn't read the changes")
+    expect(text()).not.toContain('Git couldn’t read the changes')
     expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
   })
 
@@ -163,7 +163,7 @@ describe('Changes while git gives no answer', () => {
     answers.changes = SILENT
     await look()
     expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
-    expect(text()).toContain("Git couldn't read the changes")
+    expect(text()).toContain('Git couldn’t read the changes')
   })
 
   it('never has two looks at a folder under way at once', async () => {
@@ -202,7 +202,7 @@ describe('A diff without lines', () => {
     ['renamed', 'Renamed from old.md. No lines changed.'],
     ['empty', 'An empty file'],
     ['mode', 'Only its permissions changed.'],
-    ['unread', "Couldn't read this file's changes."],
+    ['unread', 'Couldn’t read this file’s changes.'],
   ] as const)('says so for %s, and does not look as if it still loads', async (nothing, words) => {
     const change = { file: 'new.md', from: 'old.md', status: 'renamed', added: 0, removed: 0 }
     answers.changes = { ...STARTED, files: [change as Changes['files'][number]] }

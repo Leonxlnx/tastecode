@@ -35,7 +35,7 @@ import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 const POLL_MS = 4000
 /** The longest pause between two looks at a folder that git needs long for. */
 const SLOW_POLL_MS = 60_000
-const UNREAD = "Git couldn't read the changes"
+const UNREAD = 'Git couldn’t read the changes'
 const FOLD_MS = 240
 /** How long a file's lines may take before the wait for them shows. */
 const WAIT_MS = 150
@@ -435,7 +435,7 @@ export function ChangesPane({ active }: PaneProps) {
           <Skeleton />
         ) : data.git === 'missing' ? (
           <Empty
-            title="Git isn't installed."
+            title="Git isn’t installed."
             detail={
               <>
                 Install it in a terminal, then check again:{' '}
@@ -712,7 +712,7 @@ const NO_LINES: Record<NonNullable<Patch['nothing']>, string> = {
   empty: 'An empty file: no lines to show.',
   mode: 'Only its permissions changed.',
   same: 'No lines changed.',
-  unread: "Couldn't read this file's changes.",
+  unread: 'Couldn’t read this file’s changes.',
 }
 
 const isRead = (patch: Patch | undefined, since: string | null | undefined) =>

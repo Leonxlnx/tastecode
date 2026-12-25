@@ -179,7 +179,7 @@ export function useFolder(of?: string | null): {
         : summary.cwd
           ? shortPath(summary.cwd)
           : path
-            ? "This chat's own folder"
+            ? 'This chat’s own folder'
             : '',
       none: !path,
       chat: true,
