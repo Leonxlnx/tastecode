@@ -184,6 +184,10 @@ describe('DemoTransport', () => {
       expect(history.events.at(-1)?.event.type).toBe('turn.completed')
     }
     await call(transport.request('usage.history', { range: '30d' }))
+    const { chats } = await call(transport.request('chatImport.scan', {}))
+    expect(chats.length).toBeGreaterThan(0)
+    const { schedules } = await call(transport.request('schedules.list', {}))
+    expect(schedules.length).toBeGreaterThan(0)
     await call(transport.request('backgroundModel.settings', {}))
     await call(transport.request('accounts.list', {}))
     // A method the sandbox does not model answers when its reply is empty.
