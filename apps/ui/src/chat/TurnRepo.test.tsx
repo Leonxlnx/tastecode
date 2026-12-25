@@ -53,7 +53,7 @@ afterEach(() => {
 
 const buttons = () => [...host.querySelectorAll('button')].map((b) => b.textContent)
 
-function render() {
+function render(undone = false) {
   act(() =>
     root.render(
       <FilesRoot value="/work/chat">
@@ -64,6 +64,7 @@ function render() {
           item={DONE}
           patches={new Map()}
           last
+          undone={undone}
           busy={false}
           pr={undefined}
           said=""
@@ -91,5 +92,13 @@ describe('the card of changed files', () => {
     render()
     expect(buttons()).toContain('Commit')
     expect(buttons()).toContain('Create PR')
+  })
+
+  it('offers neither once its changes were undone', () => {
+    git.repo = true
+    render(true)
+    expect(buttons()).toContain('Review changes')
+    expect(buttons()).not.toContain('Commit')
+    expect(buttons()).not.toContain('Create PR')
   })
 })

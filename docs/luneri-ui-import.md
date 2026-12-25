@@ -1446,8 +1446,8 @@ fixed colour of his gets the same treatment.
   `chat/Queued.tsx`, `chat/composerNote.ts` and `chat/refill.ts` show unsent messages and retries.
 - `chat/ChatView.tsx`, `chat/FindBar.tsx`, `chat/KeepPlace.tsx`, `chat/rows.ts` and `chat/window.ts`
   keep text matches and the reader's place when only part of the chat is on screen.
-  `chat/items.tsx` keeps approvals tied to their requests, and an approval card says a long reason
-  once. `chat/Restore.tsx` keeps earlier Undo steps.
+  `chat/items.tsx` keeps approvals tied to their requests, an approval card says a long reason
+  once, and a turn whose changes were undone offers no Commit (`undone`, from `ChatView.tsx`). `chat/Restore.tsx` keeps earlier Undo steps.
 - `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late
