@@ -97,7 +97,7 @@ import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { SettingsSearch } from './settings/SettingsSearch'
 import { Looking } from './settings/Looking'
-import { accountCanReadLimits, isElapsed } from './engine/agents/limits'
+import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
 import { possessive } from './possessive'
 import {
@@ -813,20 +813,21 @@ function Agents() {
   const now = useNow()
   // Request non-forced visible limit reads once per signed-in account as this view opens:
   // the server reuses fresh cached values within its interval and fills in missing or stale
-  // windows (e.g. a weekly limit when only a live 5-hour event arrived).
+  // windows (e.g. a weekly limit when only a live 5-hour event arrived). And once more after each
+  // reset: what was read before it says nothing any more.
   const askedLimits = useRef(new Set<string>())
   useEffect(() => {
     if (!complete) return
     for (const agent of agents) {
       for (const account of agent.accounts) {
         if (!accountCanReadLimits(agent, account)) continue
-        const key = `${agent.id}\u0000${account.id}`
+        const key = [agent.id, account.id, lastReset(account, now)].join('\u0000')
         if (askedLimits.current.has(key)) continue
         askedLimits.current.add(key)
         readLimits(agent.id, account.id)
       }
     }
-  }, [complete, agents])
+  }, [complete, agents, now])
   return (
     <>
       <Heading title="Agents">
