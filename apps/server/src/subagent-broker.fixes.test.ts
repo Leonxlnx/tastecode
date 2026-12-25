@@ -400,6 +400,22 @@ describe('S044: Restore dismisses only removed turns sub-agents silently', () =>
     expect(f.woken).toEqual([{ threadId: 'parent' }])
   })
 
+  it('shows them as ended in the chat when the Restore failed after all', async () => {
+    const f = createFixture()
+    await f.broker.start(caller, { provider: 'claude-code', task: 'Work' })
+    await settle()
+    const prior = await f.broker.dismissForRestore('parent', new Set(), new Set(['turn-1']))
+    f.recorded.length = 0
+
+    f.broker.showDismissed(prior.map(({ itemId }) => itemId))
+    expect(f.recorded).toMatchObject([
+      {
+        parentThreadId: 'parent',
+        event: { type: 'item.completed', item: { subagent: { state: 'interrupted' } } },
+      },
+    ])
+  })
+
   it('settles pending start approvals silently without writing approval.resolved to parent', async () => {
     const f = createFixture()
     f.state.parent = { ...f.state.parent, turnId: 'turn-2', approval: 'ask' }

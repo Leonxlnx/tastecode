@@ -1231,13 +1231,7 @@ export class Orchestrator {
         recordOnParent: (parentThreadId, event) => {
           if (!this.#store.thread(parentThreadId)) return
           this.#record(parentThreadId, event)
-          this.#background.set(
-            parentThreadId,
-            'subagents',
-            this.#subagents
-              .working(parentThreadId)
-              .map((one) => ({ ...one, kind: 'agent' as const })),
-          )
+          this.#noteWorkingSubagents(parentThreadId)
         },
         interruptParent: (parentThreadId) =>
           this.interrupt(parentThreadId, 'a sub-agent (its parent chat)'),
@@ -6425,6 +6419,15 @@ export class Orchestrator {
     return this.#writingBeside.get(threadId)
   }
 
+  /** The sub-agents that work for a chat, for its row in the list. */
+  #noteWorkingSubagents(threadId: string): void {
+    this.#background.set(
+      threadId,
+      'subagents',
+      this.#subagents.working(threadId).map((one) => ({ ...one, kind: 'agent' as const })),
+    )
+  }
+
   /** What a chat's agent goes on with as it now reports it; nothing without a session. */
   #noteBackground(threadId: string, session?: AgentSession): void {
     const agents = session?.backgroundAgents?.() ?? []
@@ -7449,6 +7452,12 @@ export class Orchestrator {
         removedSubagents.itemIds,
         removedSubagents.turnIds,
       )
+      // They end without a word in the chat, and nothing else says that they no longer work.
+      this.#noteWorkingSubagents(threadId)
+      const keepSubagents = () => {
+        this.#store.subagents.restoreDelivered(dismissedSubagents)
+        this.#subagents.showDismissed(dismissedSubagents.map(({ itemId }) => itemId))
+      }
       const repoPath = this.#repoPath(threadId)
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,
@@ -7457,7 +7466,7 @@ export class Orchestrator {
         this.#restoredFiles(threadId, checkpoint),
         { guardUnpairedMoves: true },
       ).catch((error: unknown) => {
-        this.#store.subagents.restoreDelivered(dismissedSubagents)
+        keepSubagents()
         throw error
       })
 
@@ -7480,7 +7489,7 @@ export class Orchestrator {
         this.#releaseLater(release)
         return { undo }
       } catch (error) {
-        this.#store.subagents.restoreDelivered(dismissedSubagents)
+        keepSubagents()
         const files =
           replaced.files ?? (await filesRestored(repoPath, checkpoint.commit, replaced.commit))
         await restoreSnapshot(repoPath, replaced.commit, undefined, files)

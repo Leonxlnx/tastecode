@@ -1293,6 +1293,18 @@ export class SubagentBroker implements AgentToolsBroker {
     })
   }
 
+  /** Shows runs a Restore ended as ended after all: the Restore failed, so their rows stay. */
+  showDismissed(itemIds: readonly string[]): void {
+    for (const itemId of itemIds) {
+      const run = this.#runs.get(itemId)
+      if (!run || !FINISHED_SUBAGENT_STATES.has(run.state)) continue
+      this.#host.recordOnParent(run.parentThreadId, {
+        type: 'item.completed',
+        item: subagentRunItem(run),
+      })
+    }
+  }
+
   /** Whether a sub-agent's own sub-agents still work, or left a result it has not read. */
   #owed(threadId: string): boolean {
     return (

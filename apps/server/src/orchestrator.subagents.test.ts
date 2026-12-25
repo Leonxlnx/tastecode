@@ -1564,6 +1564,29 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(git('show', `${report!.branch}:c.txt`)).toBe('late')
   })
 
+  it('counts as working no longer once a Restore took its message back', async () => {
+    const h = harness({ worktrees: own })
+    repository(h)
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    await h.orchestrator.listModels('claude-code')
+    const session = h.sessions[0]!
+    await h.orchestrator.sendTurn(parent.id, 'Delegate it')
+    session.emit({
+      type: 'turn.started',
+      turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    await callTool(h.started[0]!.options, 'start_agent', { task: 'Try it', checkout: 'own' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(true)
+
+    const [point] = h.orchestrator.checkpoints(parent.id)
+    await h.orchestrator.restoreCheckpoint(parent.id, point!.id)
+    expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(false)
+  })
+
   it('leaves nothing behind when it changed nothing', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)
