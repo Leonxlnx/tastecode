@@ -106,6 +106,7 @@ import {
   unreadNote,
 } from './chat/composerNote'
 import { whileWorkingWords } from './chat/whileWorking'
+import { backToBox } from './chat/backToBox'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, startBranch, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -1870,7 +1871,10 @@ export function Composer({
             className="yl-chat__send"
             data-stop=""
             aria-label="Stop"
-            onClick={() => stopChat(chat.id)}
+            onClick={(e) => {
+              stopChat(chat.id)
+              backToBox(e.currentTarget)
+            }}
           >
             <StopIcon />
           </button>

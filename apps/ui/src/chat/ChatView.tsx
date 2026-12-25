@@ -51,6 +51,7 @@ import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { WorkingChip } from '../WorkingMark'
+import { backToBox } from './backToBox'
 import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
@@ -216,7 +217,13 @@ function Clock({ since }: { since: number }) {
     while the chat was open: about 1.7 MB per answer). */
 function StopTurn({ chat }: { chat: string }) {
   return (
-    <button className="yl-now__stop yl-hov" onClick={() => stopChat(chat)}>
+    <button
+      className="yl-now__stop yl-hov"
+      onClick={(e) => {
+        stopChat(chat)
+        backToBox(e.currentTarget)
+      }}
+    >
       <kbd>esc</kbd> to stop
     </button>
   )
@@ -1645,7 +1652,10 @@ export function ChatView({
                           {item !== queueShown[0] && (
                             <button
                               className="yl-queue__one yl-hov"
-                              onClick={() => sendQueuedNow(id, item.id)}
+                              onClick={(e) => {
+                                sendQueuedNow(id, item.id)
+                                backToBox(e.currentTarget)
+                              }}
                             >
                               Send now
                             </button>
@@ -1661,7 +1671,10 @@ export function ChatView({
                 <span className="yl-queue__note">{queueNote}</span>
                 <button
                   className="yl-np__btn yl-queue__now"
-                  onClick={() => queued[0] && sendQueuedNow(id, queued[0].id)}
+                  onClick={(e) => {
+                    if (queued[0]) sendQueuedNow(id, queued[0].id)
+                    backToBox(e.currentTarget)
+                  }}
                 >
                   {queueShown.length > 1 ? 'Send next now' : 'Send now'}
                 </button>
