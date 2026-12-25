@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
 const deleteChat = vi.hoisted(() => vi.fn())
@@ -176,4 +176,47 @@ it('deletes at the next start what was asked for as the app closed, with no answ
   await restarted()
   rows(chat.id)
   expect(deleteChat.mock.calls).toEqual([[chat.id]])
+})
+
+describe('a deletion that got no answer', () => {
+  const lost = () => tell({ type: 'chat.deleted', chat: chat.id, gone: false, lost: true })
+  const line = (state: string) => tell({ type: 'engine.state', state })
+
+  async function unanswered() {
+    const main = await restarted()
+    rows(chat.id)
+    main.deleteLater(chat)
+    vi.advanceTimersByTime(main.UNDO_MS)
+    expect(deleteChat).toHaveBeenCalledTimes(1)
+    line('reconnecting')
+    rows(chat.id)
+    lost()
+    expect(noted(chat.id)).toBe(true)
+  }
+
+  it('is asked for again once the chats are listed after it, then only now and again', async () => {
+    await unanswered()
+    // From before the line went: it says nothing about what happened since.
+    rows(chat.id)
+    line('open')
+    expect(deleteChat).toHaveBeenCalledTimes(1)
+    rows(chat.id)
+    expect(deleteChat).toHaveBeenCalledTimes(2)
+    lost()
+    rows(chat.id)
+    expect(deleteChat).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(60_000)
+    expect(deleteChat).toHaveBeenCalledTimes(3)
+    tell({ type: 'chat.deleted', chat: chat.id, gone: false })
+    expect(noted(chat.id)).toBe(false)
+  })
+
+  it('is given up for a chat that was used since', async () => {
+    await unanswered()
+    vi.advanceTimersByTime(20_000)
+    line('open')
+    rows(chat.id, { updated: Date.now() })
+    expect(deleteChat).toHaveBeenCalledTimes(1)
+    expect(noted(chat.id)).toBe(false)
+  })
 })

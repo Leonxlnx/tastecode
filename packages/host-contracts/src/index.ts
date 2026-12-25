@@ -376,8 +376,9 @@ export type HostMessage =
   | ChatDraftMessage
   | ChatDraftSentMessage
   /** What came of a `chat.delete`: the chat is gone for good, or it was kept and is in the list
-      again (`engine.notice` says why). */
-  | { type: 'chat.deleted'; chat: string; gone: boolean }
+      again (`engine.notice` says why). `lost`: nobody refused, the server's answer didn't come,
+      so the chat may be gone all the same. */
+  | { type: 'chat.deleted'; chat: string; gone: boolean; lost?: true }
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
   | { type: 'skills.list'; cwd: string; skills: Skill[] }

@@ -22,8 +22,9 @@ const APART_MS = 1_000
 /** Where the engine keeps which chat of a window is which of the server's (engine/chat/local.ts). */
 const ALIASES = 'tastecode.ui.chatAliases'
 
-/** The chats as the server listed them last. */
+/** The chats as the server listed them last; none while the line to it is down. */
 let listed: ReadonlyMap<string, ChatSummary> = new Map()
+let online = true
 
 const working = (chat: ChatSummary | undefined) =>
   chat?.state === 'running' || chat?.state === 'waiting'
@@ -100,6 +101,8 @@ window.addEventListener('pagehide', () => {
 
 /** The chats asked for under the server's id, and the id they were written down with. */
 const asked = new Map<string, string>()
+/** Those whose deletion was asked for and got no answer. */
+const unanswered = new Set<string>()
 
 function ask(chat: string, id: string) {
   asked.set(chat, id)
@@ -108,18 +111,32 @@ function ask(chat: string, id: string) {
 
 /** The main window's part (`finishDeletions`): what is written down, and looked at again. */
 const left = new Set<string>()
+let finishing = false
 let waiting: ReturnType<typeof setTimeout> | undefined
 
 host.on((message) => {
-  if (message.type === 'chat.list') {
-    listed = new Map(message.chats.map((chat) => [chat.id, chat]))
+  if (message.type === 'engine.state') {
+    online = message.state === 'open'
+    // What happens in the chats is not heard now: they are listed again after it.
+    if (!online) listed = new Map()
+  } else if (message.type === 'chat.list') {
+    if (online) listed = new Map(message.chats.map((chat) => [chat.id, chat]))
     // It rested and is at work again before the time for Undo is up: it is back at once.
     if (going && !noted.stopped && used(listed.get(going.id), noted)) deleteNow()
     if (left.size) settle()
   } else if (message.type === 'chat.deleted') {
+    const id = asked.get(message.chat) ?? message.chat
+    const ours = asked.delete(message.chat)
     // Gone, or refused: then it is back in the list with the reason, and isn't tried again.
-    clearNote(asked.get(message.chat) ?? message.chat)
-    asked.delete(message.chat)
+    if (!message.lost) return clearNote(id)
+    // No answer came. It is settled as the chats are listed again, from the second time on
+    // no sooner than a while after.
+    const note = ours ? noteOf(id) : null
+    if (!note) return
+    if (unanswered.has(id)) writeNote(id, { ...note, until: Date.now() })
+    else overdue(id)
+    unanswered.add(id)
+    if (finishing) left.add(id)
   }
 })
 
@@ -161,6 +178,7 @@ function settle() {
 
 /** The main window's part: deletes what a window that closed had still to delete. */
 export function finishDeletions() {
+  finishing = true
   const note = (key: string | null) => {
     const id = chatOf(key)
     if (id !== undefined) left.add(id)
