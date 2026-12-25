@@ -205,7 +205,8 @@ describe('New project', () => {
     expect(cloneProject).not.toHaveBeenCalled()
     expect(page.querySelector('.yl-np__error')!.textContent).toMatch(/^That isn’t a repository/)
     await typeInto(field, 'owner/shop')
-    expect(page.querySelector('.yl-np__error')!.textContent).toBe('')
+    // The words stay while their room closes.
+    expect(page.querySelector('.yl-np__error')!.closest('[inert]')).not.toBeNull()
     expect(page.querySelector('.yl-np__path')!.textContent).toMatch(/shop/)
     await go()
     expect(cloneProject.mock.calls[0]!.slice(0, 2)).toEqual([
