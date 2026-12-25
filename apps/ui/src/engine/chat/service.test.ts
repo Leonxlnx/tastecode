@@ -1581,6 +1581,24 @@ describe('chat.send', () => {
     ])
   })
 
+  it('says in plain words that a Stop came while the agent was starting', async () => {
+    const { service, of } = engine({
+      'thread.sendTurn': () => {
+        throw new Error('turn cancelled while resuming')
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'hello' }], setup })
+    await wait(FLUSH_MS)
+    const why = 'That message wasn’t sent: the chat was stopped while its agent was starting.'
+    expect(of('chat.history').at(-1)?.items).toEqual([
+      expect.objectContaining({ kind: 'notice', text: why }),
+    ])
+    expect(of('chat.draft')).toEqual([expect.objectContaining({ why })])
+  })
+
   it('saves an image on the server and attaches it by its path', async () => {
     const { service, asked } = engine({
       'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
