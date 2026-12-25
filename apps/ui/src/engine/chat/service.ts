@@ -51,6 +51,7 @@ import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import {
+  holdsBack,
   foldSetupChanges,
   isQueuedMoveError,
   isTurnBusyMoveError,
@@ -59,6 +60,7 @@ import {
   sourceHasModel,
   sourceSupportsMode,
   type AccountMove,
+  type ModeChange,
   type PendingMove,
 } from './access'
 import { createChecks } from './checks'
@@ -281,6 +283,8 @@ type Open = {
   /** Monotonic id and count for in-flight `thread.setApproval` requests. */
   approvalSeq: number
   approvalPending: number
+  /** The newest permission change in flight. */
+  modeChange: ModeChange | undefined
   /** Serialized permission changes, independent of `chain` so they are never blocked behind a move. */
   approvalChain: Promise<void>
   /** Another source picked for it: it moves there with the next message. */
@@ -336,8 +340,12 @@ type PendingSendData = {
   steer: boolean
   ahead: boolean
   waitAccount?: AccountMove | undefined
+  waitMode?: ModeChange | undefined
   pendingMove?: PendingMove | undefined
 }
+
+/** How long a message left over for a chat that isn't listed is kept in case the chat comes back. */
+export const HIDDEN_KEPT_MS = 90 * 24 * 60 * 60 * 1_000
 
 export function createChatService(deps: {
   connection: Connection
@@ -345,6 +353,9 @@ export function createChatService(deps: {
   roster: RosterStore
   emit: Emit
   kept: Kept
+  /** False in a window beside the main one (the popped-out side chat): both share the outbox,
+      so what it finds there may be the main window's message on its way, not a leftover. */
+  recovers?: boolean
   /** Which chats are put away (places.ts). */
   places?: Pick<PlacesService, 'archived' | 'subscribe'>
   /** A turn of an open chat failed: its source and account, for the agents to read the sign-in
@@ -372,7 +383,9 @@ export function createChatService(deps: {
   const outbox = keptOutbox(deps.kept)
   const pending = createPendingQueue<PendingSendData>()
   /** Leftover outbox entries from a previous window run, reconciled once the list is known. */
-  const restoring = new Map<string, OutboxEntry>(outbox.all().map((entry) => [entry.id, entry]))
+  const restoring = new Map<string, OutboxEntry>(
+    deps.recovers === false ? [] : outbox.all().map((entry) => [entry.id, entry]),
+  )
   /** Threads currently reconciling leftover outbox entries against server history and queue. */
   const reconciling = new Set<string>()
   const request = connection.request
@@ -802,6 +815,7 @@ export function createChatService(deps: {
       targetMode: undefined,
       approvalSeq: 0,
       approvalPending: 0,
+      modeChange: undefined,
       approvalChain: Promise.resolve(),
       move: undefined,
       movingMove: undefined,
@@ -1134,7 +1148,12 @@ export function createChatService(deps: {
       threadOf,
       hasSession: (threadId) => projects.session(threadId) !== undefined,
     })
-    for (const entry of plan.orphans) forgetRestored(entry)
+    for (const entry of plan.orphans) {
+      // A chat that isn't listed may only be hidden (its project was taken out of the sidebar):
+      // its message is looked at again when the chat is back.
+      const hidden = (entry.thread ?? threadOf(entry.chat)) !== undefined
+      if (!hidden || Date.now() - entry.at > HIDDEN_KEPT_MS) forgetRestored(entry)
+    }
     for (const { entries, start } of plan.unstarted)
       for (const entry of entries) restoreDraft(entry, undefined, start.summary.kind)
     if (connection.state !== 'open') return
@@ -1375,6 +1394,10 @@ export function createChatService(deps: {
     chat.stale = false
     chat.queueWhileRead = undefined
     chat.settingsWhileRead = undefined
+    const settingsRead = request('thread.settings', { threadId }).then(
+      heardSetting,
+      () => undefined,
+    )
     try {
       const [history, askedSettings, asked] = await Promise.all([
         request('thread.history', {
@@ -1382,7 +1405,7 @@ export function createChatService(deps: {
           ...unseen(chat),
           page: { turnLimit: NEWEST_TURNS },
         }),
-        request('thread.settings', { threadId }).then(heardSetting, () => undefined),
+        settingsRead,
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
       const queue = newestQueue(chat, asked)
@@ -1435,6 +1458,20 @@ export function createChatService(deps: {
       chat.unread = why(error)
       chat.mirror.note(NOT_READ, notRead(chat.unread))
       sendHistory(chat)
+      // Its access is not what an unread chat starts out showing: say what the server has.
+      void settingsRead.then((read) => {
+        if (chat.loading || chats.get(chat.ui) !== chat) return
+        if (read && !chat.settings.approval) {
+          chat.settings = read.settings
+          if (read.settings.approval) chat.confirmedMode = modeOf(read.settings.approval)
+          const setup = setupOf(chat, projects.session(threadId))
+          chat.mirror.patchInfo({ setup: foldSetupChanges(setup, chat.later, sourceOf) })
+          schedule(chat)
+        }
+        // What was picked while it was read is told to the server now, as after a read that
+        // went well: a turn that runs would go on with the access from before.
+        applyDeferredSetup(chat, true)
+      })
     }
   }
 
@@ -2128,7 +2165,7 @@ export function createChatService(deps: {
 
   async function deliver(chat: Open, item: PendingItem<PendingSendData>) {
     const { id } = item
-    const { parts, setup, number, steer, ahead, waitAccount } = item.data
+    const { parts, setup, number, steer, ahead, waitAccount, waitMode } = item.data
     let started: string | undefined = chat.thread
     let owed = true
     // Whether the server was asked to take it: before that (its pictures, a move) a lost
@@ -2163,12 +2200,16 @@ export function createChatService(deps: {
         if (chat.removed) return
         return returnDraft(chat, id, parts, notSent(why(waitAccount.failed)), false)
       }
-      // Pending setup choices made while the chat's log loaded apply before any send.
-      if (chat.loading && chat.reading && chat.later.length > 0) {
-        await chat.reading.catch(() => undefined)
+      // Pending setup choices made while the chat's log loaded apply before any send, also when
+      // it could not be read.
+      if (chat.later.length > 0) {
+        if (chat.loading && chat.reading) await chat.reading.catch(() => undefined)
         if (!chat.loading) applyDeferredSetup(chat)
       }
+      const modeChange = chat.modeChange ?? waitMode
       await chat.approvalChain
+      const has = chat.settings.approval ? chat.confirmedMode : undefined
+      if (modeChange && holdsBack(modeChange, has)) throw modeChange.failed
       if (item.cancelled) return finishPending()
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
@@ -2421,6 +2462,7 @@ export function createChatService(deps: {
           }
       : setup
     const waitAccount = chat.accountMove
+    const waitMode = chat.modeChange
     // The server reads what the user asked for out of their messages, not out of these words
     // or out of the labels of an agent's form.
     const has = (mark: 'passedOn' | 'formReply') =>
@@ -2470,6 +2512,7 @@ export function createChatService(deps: {
         steer: message.steer === true,
         ahead: message.ahead === true,
         waitAccount,
+        waitMode,
         pendingMove,
       },
     })
@@ -2641,6 +2684,8 @@ export function createChatService(deps: {
       schedule(chat)
       return
     }
+    // What was picked before goes first, or it would win over this.
+    applyDeferredSetup(chat)
     applySetup(chat, change)
   }
 
@@ -2704,11 +2749,14 @@ export function createChatService(deps: {
       }
     }
 
+    // What the server has is not known yet (its log could not be read): a pick is told to it
+    // even where it is what the box already showed.
+    const modeUnknown = chat.settings.approval === undefined && chat.targetMode === undefined
     const sendApproval =
       !autoModeFromMove &&
       mode !== undefined &&
       Boolean(MODES[mode]) &&
-      mode !== currentMode &&
+      (mode !== currentMode || (modeUnknown && !hasAgent)) &&
       sourceSupportsMode(sourceOf(chat.source), mode)
     if (sendApproval) chat.targetMode = mode
     const next = setupOf(chat, entry, change)
@@ -2754,6 +2802,8 @@ export function createChatService(deps: {
       const approval = MODES[mode]
       const reqId = ++chat.approvalSeq
       chat.approvalPending++
+      const modeChange: ModeChange = { mode }
+      chat.modeChange = modeChange
       chat.approvalChain = chat.approvalChain.then(() =>
         request('thread.setApproval', { threadId, approval })
           .then(() => {
@@ -2762,6 +2812,7 @@ export function createChatService(deps: {
             if (chat.approvalSeq === reqId) chat.targetMode = undefined
           })
           .catch((error) => {
+            modeChange.failed = error
             if (chat.approvalSeq === reqId) chat.targetMode = undefined
             if (editingMove && editingMove.mode === mode) {
               editingMove.mode = previousMode
@@ -2771,6 +2822,7 @@ export function createChatService(deps: {
           })
           .finally(() => {
             chat.approvalPending--
+            if (chat.modeChange === modeChange) chat.modeChange = undefined
           }),
       )
     }

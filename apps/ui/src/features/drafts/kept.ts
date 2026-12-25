@@ -14,7 +14,7 @@
  */
 import { useEffect, useLayoutEffect, type RefObject } from 'react'
 import { chipFor, partsOf, type Attachment, type Part } from '../../message'
-import { keptName, shelve, tidy, unshelve, type Placed } from './attached'
+import { keptName, shelve, shelvePath, tidy, unshelve, type Placed } from './attached'
 import { perChat } from './per-chat'
 
 const KEY = 'yolren.drafts'
@@ -64,11 +64,17 @@ export function takeClassicDrafts() {
     for (const [key, draft] of Object.entries(raw as Record<string, unknown>)) {
       // A chat that was being started when the classic client closed has no id to come back to.
       if (key.startsWith('pending:')) continue
-      const text = (draft as { text?: unknown } | null)?.text
-      if (typeof text !== 'string' || !text.trim()) continue
+      const { text, attachments } = (draft ?? {}) as { text?: unknown; attachments?: unknown }
+      const words = typeof text === 'string' && text.trim() ? text.slice(0, LONGEST) : ''
+      // It kept a file as its path.
+      const paths = (Array.isArray(attachments) ? attachments : []).filter(
+        (path): path is string => typeof path === 'string' && path !== '',
+      )
+      if (!words && paths.length === 0) continue
       const chat = key === CLASSIC_NEW_CHAT ? '' : key
       if (kept[chat]) continue
-      kept[chat] = { text: text.slice(0, LONGEST), at: 0 }
+      const files = paths.map((path) => ({ name: shelvePath(path), at: words.length }))
+      kept[chat] = { text: words, ...(files.length > 0 ? { files } : {}), at: 0 }
       changed = true
     }
     if (changed) write(kept)

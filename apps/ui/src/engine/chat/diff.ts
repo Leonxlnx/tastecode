@@ -51,6 +51,20 @@ function pathOf(line: string): string | null {
   return /^[ab]\//.test(path) ? path.slice(2) : path
 }
 
+/** Every name in the headers of a diff's files, both sides: a moved file has two, and one that
+    moves or is empty has no hunk to be known by. */
+export function headerPaths(diff: string): string[] {
+  const paths: string[] = []
+  let inHeader = false
+  for (const line of diff.split(/\r?\n/)) {
+    if (line.startsWith('diff ')) inHeader = true
+    else if (line.startsWith('@@')) inHeader = false
+    const path = inHeader && /^(?:---|\+\+\+) /.test(line) ? pathOf(line) : null
+    if (path) paths.push(path)
+  }
+  return paths
+}
+
 /**
  * Every file of a diff with its hunks. `keep` false leaves the hunks' lines out (only the
  * counts are wanted: a turn's summary). A file whose lines the server left out has its counts and
