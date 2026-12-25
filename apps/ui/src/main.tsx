@@ -15,6 +15,7 @@ import { startRenderMark } from './engine/core/render'
 import { startAppAnswers } from './features/appctl/answer'
 import { startThemes } from './features/themes/store'
 import { startCloseSide } from './features/tabs/closeSide'
+import { finishDeletions } from './features/sidechat/later'
 import { Recover } from './Recover'
 import { startTheme } from './theme'
 import { warmShaders } from './warm'
@@ -32,6 +33,8 @@ startRenderMark()
 if (!location.hash.startsWith('#side-chat')) startResumes()
 // The agent tools app_read and app_change are answered by the main window only (features/appctl).
 if (!location.hash.startsWith('#side-chat')) startAppAnswers()
+// A side chat deleted just before its window closed is deleted by the main window (sidechat/later.ts).
+if (!location.hash.startsWith('#side-chat')) finishDeletions()
 window.yolren?.onFullScreen?.((full) => {
   if (full) document.documentElement.dataset['fullscreen'] = ''
   else delete document.documentElement.dataset['fullscreen']
