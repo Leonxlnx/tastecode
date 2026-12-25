@@ -206,6 +206,8 @@ export function summaryOf(
     kind: ChatKind | undefined
     /** Put away: listed under Archived (places.ts says which are). */
     archived: boolean
+    /** Put away until then (places.ts). */
+    snoozed?: number
     /** How its last turn ended (endings.ts). */
     ended?: ChatEnding
     /** What waits for you in it (waiting.ts). */
@@ -252,6 +254,7 @@ export function summaryOf(
     pinned: session.pinned === true,
     ...(session.pinOrder ? { pinOrder: session.pinOrder } : {}),
     archived: more.archived,
+    ...(more.snoozed === undefined ? {} : { snoozed: more.snoozed }),
     ...(more.waiting ? { waiting: more.waiting } : {}),
     ...(session.lastSaid ? { said: session.lastSaid } : {}),
   }

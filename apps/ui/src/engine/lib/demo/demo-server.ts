@@ -505,6 +505,7 @@ export class DemoServer {
     const turnId = `turn-${randomId()}`
     thread.lastActiveAt = now
     thread.unread = false
+    if (thread.lifecycle.state !== 'active') this.#setLifecycle(thread.id, ACTIVE)
     this.#record(thread, {
       type: 'turn.started',
       turn: { id: turnId, threadId: thread.id, status: 'running', createdAt: now },
@@ -784,8 +785,27 @@ export class DemoServer {
   #setLifecycle(threadId: string, lifecycle: ThreadLifecycle): ResultOf<'thread.settle'> {
     const thread = this.#thread(threadId)
     thread.lifecycle = lifecycle
-    this.#push('thread.lifecycle', { threadId, lifecycle })
+    const { unread, lastActiveAt } = thread
+    this.#push('thread.lifecycle', { threadId, lifecycle, unread, lastActiveAt })
     return { lifecycle }
+  }
+
+  /** Back from its shelf: just used, or (`undo`) as if it had never gone. */
+  #unshelve(threadId: string, undo = false): ResultOf<'thread.settle'> {
+    if (!undo) this.#thread(threadId).lastActiveAt = this.#now()
+    return this.#setLifecycle(threadId, ACTIVE)
+  }
+
+  #snooze(threadId: string, wakeAt: number): ResultOf<'thread.settle'> {
+    const now = this.#now()
+    const lifecycle = { state: 'snoozed' as const, snoozedAt: now, wakeAt }
+    this.#later(wakeAt - now, () => {
+      const thread = this.#threads.get(threadId)
+      if (thread?.lifecycle !== lifecycle) return
+      thread.unread = true
+      this.#unshelve(threadId)
+    })
+    return this.#setLifecycle(threadId, lifecycle)
   }
 
   #search(params: ParamsOf<'search.sessions'>): ResultOf<'search.sessions'> {
@@ -1421,10 +1441,9 @@ export class DemoServer {
       },
       'thread.settle': ({ threadId }) =>
         this.#setLifecycle(threadId, { state: 'settled', settledAt: now(), reason: 'manual' }),
-      'thread.unsettle': ({ threadId }) => this.#setLifecycle(threadId, ACTIVE),
-      'thread.snooze': ({ threadId, wakeAt }) =>
-        this.#setLifecycle(threadId, { state: 'snoozed', snoozedAt: now(), wakeAt }),
-      'thread.unsnooze': ({ threadId }) => this.#setLifecycle(threadId, ACTIVE),
+      'thread.unsettle': ({ threadId, undo }) => this.#unshelve(threadId, undo),
+      'thread.snooze': ({ threadId, wakeAt }) => this.#snooze(threadId, wakeAt),
+      'thread.unsnooze': ({ threadId, undo }) => this.#unshelve(threadId, undo),
       'thread.setKeepActive': ({ threadId, keepActive }) =>
         this.#setLifecycle(threadId, { state: 'active', keepActive }),
       'thread.until': ({ threadId }) => ({ until: this.#until.get(threadId) ?? null }),

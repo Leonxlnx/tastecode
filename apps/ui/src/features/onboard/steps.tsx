@@ -554,17 +554,17 @@ function useChatsView(moves: StepMoves): StepView {
         onFinished={() => answerImportOffer()}
       />
     ),
-    // While chats come in, the picker's own line says how far; the foot waits without a button.
+    // While chats come in, the picker's own line says how far. The server goes on with them, and
+    // Settings › Import chats shows it: nobody has to wait here for hundreds of chats.
     primary: done
       ? { label: 'Continue', run: leave }
       : running
-        ? { label: 'Importing', run: () => {}, working: true }
+        ? { label: 'Continue', run: leave, quiet: true }
         : actions
           ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
           : undefined,
     ...(done || running ? {} : { skip }),
     reserve: true,
-    busy: running,
   }
 }
 

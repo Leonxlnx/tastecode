@@ -515,6 +515,19 @@ const describeFolder = (target: RunGroupFolder): string =>
     ? `${target.folder} on branch ${target.branch}`
     : `${target.folder} (not on a branch)`
 
+/**
+ * Tries again to put back what a Keep left behind. Copies of files somebody changed since stay
+ * where they are, as the message then said; a file that still cannot be written stops this Keep.
+ */
+function putBackEarlier(copies: string): void {
+  const result = restoreBackup(copies)
+  if (result.left.length > 0)
+    throw new Error(
+      `An earlier Keep is not undone yet. ${restoreTrouble(result, copies)} Close the programs that use these files, then keep again.`,
+    )
+  if (result.changed.length === 0) rmSync(copies, { recursive: true, force: true })
+}
+
 export class RunGroups {
   readonly #table: RunGroupTable
   readonly #reads: RunGroupReads
@@ -852,7 +865,14 @@ export class RunGroups {
       )
     }
 
-    const backup = path.join(this.#backups, groupId)
+    // What an earlier Keep could not put back exists only in its copies. They are put back before
+    // this one starts, and it never writes over a folder that still holds some.
+    const earlier: string[] = []
+    let backup = path.join(this.#backups, groupId)
+    while (hasBackup(backup)) {
+      earlier.unshift(backup)
+      backup = path.join(this.#backups, `${groupId}-${earlier.length + 1}`)
+    }
     rmSync(backup, { recursive: true, force: true })
     let keepingStarted = false
     let restoreFailed = false
@@ -860,6 +880,7 @@ export class RunGroups {
       // Checked while target is idle and before any other run is stopped, so a busy
       // folder, conflict, submodule change or unfinished merge leaves other runs working.
       const prepared = await this.#reads.whileIdle(target.folder, async () => {
+        for (const copies of earlier) putBackEarlier(copies)
         const tip = await this.#keptTip(stored, run)
         const submodules = await changedSubmodules(this.#git, tip.repo, run.baseCommit!, tip.commit)
         if (submodules.length > 0) throw submoduleRefusal(submodules)

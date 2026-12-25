@@ -31,7 +31,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     };
   }
   if (method === 'turn/start') result = { turn: { id: 'next-turn' } };
-  process.stdout.write(JSON.stringify({ id, result }) + '\n');
+  // Codex sends the restored token count right behind the answer, often in one read.
+  const usage = { totalTokens: 9, inputTokens: 5, cachedInputTokens: 0, outputTokens: 4, reasoningOutputTokens: 0 };
+  const count = method === 'thread/resume' ? JSON.stringify({ method: 'thread/tokenUsage/updated', params: {
+    threadId: params.threadId, turnId: 'before', tokenUsage: { total: usage, last: usage, modelContextWindow: 1000 },
+  } }) + '\n' : '';
+  process.stdout.write(JSON.stringify({ id, result }) + '\n' + count);
 });
 `
 
@@ -42,6 +47,20 @@ function longHistoryAdapter(): CodexAdapter {
 }
 
 describe('Codex long-history resume', () => {
+  it('takes the restored token count of the chat for no sub-agent at work', async () => {
+    const adapter = longHistoryAdapter()
+    try {
+      await adapter.start()
+      const thread = await adapter.resumeThread('long-thread', process.cwd())
+      // The count is read by the time a later request is answered.
+      await adapter.resumeThread(thread.id, process.cwd())
+      expect(adapter.backgroundAgents()).toEqual([])
+      expect(adapter.hasBackgroundWork()).toBe(false)
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('resumes and continues a chat whose full history exceeds the frame limit', async () => {
     const adapter = longHistoryAdapter()
     try {

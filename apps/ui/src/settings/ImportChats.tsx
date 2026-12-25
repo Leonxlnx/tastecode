@@ -8,6 +8,7 @@
  * The first-start offer (features/imports/ImportOffer.tsx) opens this page.
  */
 import { Heading } from '../Settings'
+import { answerImportOffer } from '../features/imports/ImportOffer'
 import { ImportPicker } from '../features/imports/ImportPicker'
 import { offerOf, useImports } from '../features/imports/imports'
 
@@ -61,7 +62,7 @@ export function ImportChats() {
   return (
     <>
       <Heading title="Import chats" />
-      <ImportPicker />
+      <ImportPicker onFinished={answerImportOffer} />
       {carries && <p className="yl-set__hint yl-set__hint--after">{carries}</p>}
       {offer.archived > 0 && (
         <p className="yl-set__hint yl-set__hint--after">

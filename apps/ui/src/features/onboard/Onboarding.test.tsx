@@ -357,7 +357,7 @@ describe('the earlier chats step', () => {
     expect(title()).toBe('Pick a first project')
   })
 
-  it("keeps the bar while chats come in: what is under way in the main action's place, no button", () => {
+  it('lets the person go on while chats come in: the server brings in the rest behind it', () => {
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -367,10 +367,11 @@ describe('the earlier chats step', () => {
     }
     state.goToStep('chats')
     draw()
-    const working = host.querySelector('.f-onboard__foot [role="status"]')
-    expect(working?.textContent).toContain('Importing')
-    expect(working?.tagName).not.toBe('BUTTON')
     expect(button('Not now')).toBeUndefined()
+    press('Continue')
+    expect(title()).toBe('Pick a first project')
+    // Answered: the sidebar's card does not ask again for what is already coming in.
+    expect(fake.answered).toBe(1)
   })
 
   it('keeps the step and its picker mounted when the chats are in: nothing enters again', () => {

@@ -166,6 +166,7 @@ import {
   reverseUnifiedDiff,
   StaleDiffSnapshotError,
   type RejectedFiles,
+  UndoStoppedError,
 } from './diff-review.js'
 import { markSeen, readSeen, seenPatch } from './seen-changes.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -6251,6 +6252,10 @@ export class Orchestrator {
           )
         } catch (error) {
           if (error instanceof LostLettersError) throw error
+          if (error instanceof UndoStoppedError) {
+            this.#onLog(`Undo of an edit block stopped: ${errorMessage(error.cause)}`)
+            throw error
+          }
           const reason =
             error instanceof Error && error.cause instanceof Error ? error.cause : error
           this.#onLog(`Undo of an edit block did not apply: ${errorMessage(reason)}`)
@@ -6462,6 +6467,11 @@ export class Orchestrator {
     )
   }
 
+  /** Whether a prompt for the chat was accepted and has not started or queued yet. */
+  isSubmissionIncoming(threadId: string): boolean {
+    return this.#incomingSubmissions.has(threadId)
+  }
+
   /** Changes only when an in-memory value used by `projects.list` can change. */
   sidebarStatusRevision(): number {
     return this.#sidebarStatusRevision
@@ -6625,21 +6635,29 @@ export class Orchestrator {
     return this.#notifyLifecycle(threadId, this.#store.settleThread(threadId, 'manual'))
   }
 
-  unsettleThread(threadId: string): ThreadLifecycle {
+  /** `undo`: the archiving is taken back, and the chat keeps the place it had in the list. */
+  unsettleThread(threadId: string, undo = false): ThreadLifecycle {
     this.#assertLifecycleState(threadId, 'settled')
-    return this.#notifyLifecycle(threadId, this.#store.touchThread(threadId))
+    return this.#notifyLifecycle(threadId, this.#unshelve(threadId, undo))
+  }
+
+  #unshelve(threadId: string, undo: boolean): ThreadLifecycle {
+    return undo ? this.#store.activateThread(threadId) : this.#store.touchThread(threadId)
   }
 
   snoozeThread(threadId: string, wakeAt: number): ThreadLifecycle {
     if (wakeAt <= Date.now()) throw new Error('wake time must be in the future')
-    this.#assertLifecycleState(threadId, 'active')
+    // One the server settled by itself is still in the classic list, as for `settleThread`.
+    const thread = this.#store.thread(threadId)
+    const quiet = thread?.lifecycle.state === 'settled' && thread.lifecycle.reason !== 'manual'
+    if (!quiet || thread.closedAt !== undefined) this.#assertLifecycleState(threadId, 'active')
     this.#assertCanHide(threadId)
     return this.#notifyLifecycle(threadId, this.#store.snoozeThread(threadId, wakeAt))
   }
 
-  unsnoozeThread(threadId: string): ThreadLifecycle {
+  unsnoozeThread(threadId: string, undo = false): ThreadLifecycle {
     this.#assertLifecycleState(threadId, 'snoozed')
-    return this.#notifyLifecycle(threadId, this.#store.touchThread(threadId))
+    return this.#notifyLifecycle(threadId, this.#unshelve(threadId, undo))
   }
 
   setThreadKeepActive(threadId: string, keepActive: boolean): ThreadLifecycle {
