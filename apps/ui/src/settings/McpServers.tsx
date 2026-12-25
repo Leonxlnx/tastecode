@@ -611,7 +611,12 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
           </Fold>
           <FoldEach key={state.agent} items={servers ?? NONE} keyOf={(server) => server.id}>
             {(server) => (
-              <ServerRow server={server} state={current ?? state} agentName={agentName} onDone={setMade} />
+              <ServerRow
+                server={server}
+                state={current ?? state}
+                agentName={agentName}
+                onDone={setMade}
+              />
             )}
           </FoldEach>
         </div>

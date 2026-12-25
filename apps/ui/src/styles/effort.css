@@ -206,14 +206,12 @@
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition:
-    opacity 130ms ease;
+  transition: opacity 130ms ease;
 }
 
 .nd-effort__slider[data-tab] .nd-effort__label {
   opacity: 1;
-  transition:
-    opacity 140ms ease 30ms;
+  transition: opacity 140ms ease 30ms;
 }
 
 .nd-effort__label b {
