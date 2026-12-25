@@ -76,7 +76,9 @@ export function createQueue<C extends Queued>(deps: {
   /** Those being taken back in this window. */
   const taking = new Set<string>()
   function say(chat: C, said: Told) {
-    const held = holds?.(chat) || said.back || said.held
+    // Of those it lists the server says it: it may send them while others are held here.
+    const ownWord = said.items.length > 0 && said.held !== undefined
+    const held = (!ownWord && holds?.(chat)) || said.back || said.held
     const extra = localItems?.(chat).filter((id) => !said.items.includes(id)) ?? []
     const items = extra.length > 0 ? [...said.items, ...extra] : said.items
     emittedLocal.delete(chat.ui)
@@ -118,6 +120,8 @@ export function createQueue<C extends Queued>(deps: {
     const said = told.get(chat.ui)
     return said !== undefined && said.items.length > 0 && (said.held === true || said.back)
   }
+  /** The one that goes next of those the server lists. */
+  const first = (chat: C) => told.get(chat.ui)?.items[0]
   const lists = (chat: C, item: string) => told.get(chat.ui)?.items.includes(item) === true
   const away = (chat: C): string[] => [...(told.get(chat.ui)?.away ?? [])]
 
@@ -227,6 +231,7 @@ export function createQueue<C extends Queued>(deps: {
     stopRefused,
     goes,
     rests,
+    first,
     lists,
     away,
     began,
