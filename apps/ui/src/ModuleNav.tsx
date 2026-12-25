@@ -13,6 +13,7 @@ import { SwapText } from './pages/SwapText'
 import { useChats } from './chat/store'
 import { WaitingIcon } from './icons'
 import { usePullRequestNeeds } from './features/commit/needs'
+import { useFleet } from './features/fleet/store'
 import { WAITING_WORDS, waitingCount } from './features/waiting/items'
 
 type Module = { id: string; label: string; Icon: ComponentType<{ size?: number }> }
@@ -82,7 +83,7 @@ export function ModuleNav({
   const [order, setOrder] = useState(loadOrder)
   // How much of a row's page needs you, said on the row.
   const needs: Record<string, number> = {
-    waiting: waitingCount(useChats()),
+    waiting: waitingCount(useChats(), useFleet()),
     'pull-requests': usePullRequestNeeds(),
   }
   const [drag, setDrag] = useState<Drag | null>(null)

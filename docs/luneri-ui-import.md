@@ -68,6 +68,14 @@ Each entry names the step of the base work that made the edit:
 - **base**: fixes made while integrating the steps.
 - **perf**: speed with long chats; nothing drawn differently.
 
+### Paired computers and workflows (2026-12-24)
+
+`Settings.tsx` and `settings/SettingsSearch.tsx` add Devices. `Composer.tsx` offers Checks
+when a local or linked action is available. `chat/ChatView.tsx` shows the result above the
+composer. `ModuleNav.tsx` and `features/waiting` include approval requests. The engine entry
+and `packages/host-contracts` carry device updates and requests. Device-specific views live
+in `features/fleet` and `settings/Devices*.tsx`.
+
 ### `apps/ui/src`: chats read from other apps (2026-12-22)
 
 An imported chat reads like one made here: your message, one line for the work, the answer.

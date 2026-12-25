@@ -38,6 +38,7 @@ import type { ChangesClientMessage, ChangesExtras, PatchExtras } from './changes
 import type { PromptsClientMessage, PromptsHostMessage } from './prompts-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
+import type { FleetAction, FleetAnswer, FleetState } from '@harness/contracts'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
 import type { BackgroundClientMessage, BackgroundHostMessage } from './background-extra'
 import type { TasksClientMessage, TasksHostMessage } from './tasks-extra'
@@ -283,6 +284,8 @@ export type ClientMessage =
   | ChangesClientMessage
   | ProfileClientMessage
   | ImportsClientMessage
+  | { type: 'fleet.watch' }
+  | { type: 'fleet.act'; id: string; action: FleetAction }
   | BackgroundClientMessage
   | TasksClientMessage
   | ParallelClientMessage
@@ -447,6 +450,8 @@ export type HostMessage =
   | ThemesHostMessage
   | ProfileHostMessage
   | ImportsHostMessage
+  | { type: 'fleet.state'; state: FleetState }
+  | { type: 'fleet.answer'; id: string; answer?: FleetAnswer; error?: string }
   | BackgroundHostMessage
   | TasksHostMessage
   | ParallelHostMessage

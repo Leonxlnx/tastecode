@@ -234,6 +234,7 @@ const READS = new Set([
   'check-ignore',
   'check-ref-format',
   'diff',
+  'diff-tree',
   'for-each-ref',
   'log',
   'ls-files',

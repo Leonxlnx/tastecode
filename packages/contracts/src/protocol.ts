@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AppCommandSchema, AppResultSchema } from './app-control.js'
+import { FleetActionSchema, FleetAnswerSchema, FleetStateSchema } from './fleet.js'
 import { ChatImportJobSchema, ChatImportScanSchema } from './chat-import.js'
 import { ComputerUseStatusSchema } from './computer.js'
 import {
@@ -1412,6 +1413,8 @@ const leftOutHunks = z
   .max(10_000)
 
 export const methods = {
+  'fleet.status': { params: z.strictObject({}), result: FleetStateSchema },
+  'fleet.act': { params: FleetActionSchema, result: FleetAnswerSchema },
   'client.capabilities': {
     params: z.object({
       previewCapture: z.boolean(),
@@ -3595,6 +3598,8 @@ export const channels = {
   'providerHistory.changed': z.object({ threadIds: z.array(z.string()) }),
   /** An import moved on, or finished. */
   'chatImport.progress': ChatImportJobSchema,
+  // Only a proven desktop can request the actual state.
+  'fleet.changed': z.object({}),
   /** Events from an ephemeral Side chat stay out of the main conversation stream. */
   'sideChat.event': z.object({
     threadId: z.string(),
