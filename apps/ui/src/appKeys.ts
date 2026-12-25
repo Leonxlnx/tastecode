@@ -357,6 +357,7 @@ const TAKEN: { label: string; chords: Chord[] }[] = [
   { label: 'Find', chords: [primary('f')] },
   { label: 'Save', chords: [primary('s')] },
   { label: 'Go to file', chords: [primary('p')] },
+  { label: 'Address field in the Browser', chords: [primary('l')] },
   { label: 'Go to a message', chords: [{ mod: 'control', key: 'g' }] },
   { label: 'Stop the agent', chords: [primary('.')] },
   {
