@@ -38,6 +38,17 @@ const change = async (patch: Partial<BackdropConfig>) => {
   const { setBackdrop } = await import('./config')
   await act(async () => setBackdrop(patch))
 }
+/** Waits in short acts: what a timer sets reaches the page only when the act around it ends. */
+const until = (seen: () => void) =>
+  vi.waitFor(
+    async () => {
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 20))
+      })
+      seen()
+    },
+    { timeout: 5000 },
+  )
 const layers = () =>
   [...page.querySelectorAll<HTMLElement>('.yl-backdrop-layer')].map(
     (el) => el.dataset['scene'] ?? el.dataset['kind'],
@@ -59,12 +70,12 @@ describe('the New chat backdrop', () => {
     await show()
     await change({ scene: 'dunes' })
     await act(async () => setThemeChoice('dark'))
-    await act(async () => void (await vi.waitFor(() => expect(layers()).toEqual(['dunes']))))
+    await until(() => expect(layers()).toEqual(['dunes']))
     expect([...page.querySelectorAll('img')].map((el) => el.getAttribute('src'))).toEqual([
       expect.stringContaining('dunes-dark'),
     ])
     await act(async () => setThemeChoice('light'))
-    await act(async () => void (await vi.waitFor(() => expect(layers()).toEqual(['dunes']))))
+    await until(() => expect(layers()).toEqual(['dunes']))
     expect(page.querySelector('img')?.getAttribute('src')).toContain('dunes-light')
   })
 
@@ -75,16 +86,16 @@ describe('the New chat backdrop', () => {
     expect(page.querySelector<HTMLElement>('[data-scene="clouds"]')?.dataset['leaving']).toBe(
       'under',
     )
-    await act(async () => void (await vi.waitFor(() => expect(layers()).toEqual(['horizon']))))
+    await until(() => expect(layers()).toEqual(['horizon']))
     // Tried one after the other: what was seen stays until the last one lies over it.
     await change({ scene: 'syntax' })
     await change({ scene: 'dunes' })
     expect(layers()).toEqual(['horizon', 'syntax', 'dunes'])
-    await act(async () => void (await vi.waitFor(() => expect(layers()).toEqual(['dunes']))))
+    await until(() => expect(layers()).toEqual(['dunes']))
     // Nothing: the last one fades out by itself.
     await change({ source: 'off' })
     expect(page.querySelector<HTMLElement>('.yl-backdrop-layer')?.dataset['leaving']).toBe('out')
-    await act(async () => void (await vi.waitFor(() => expect(page.innerHTML).toBe(''))))
+    await until(() => expect(page.innerHTML).toBe(''))
   })
 
   it('changes nothing about the picture when only a switch moves', async () => {
@@ -115,7 +126,10 @@ describe('the New chat backdrop', () => {
     act(() => root.unmount())
     root = createRoot(page)
     vi.resetModules()
-    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient', look: 'deeper' }))
+    localStorage.setItem(
+      'yolren.backdrop',
+      JSON.stringify({ version: 2, source: 'gradient', look: 'deeper' }),
+    )
     await show()
     expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('logo')
   })
