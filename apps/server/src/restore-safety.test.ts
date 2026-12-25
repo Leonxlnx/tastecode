@@ -23,6 +23,7 @@ import {
 } from './checkpoint.js'
 import { reverseUnifiedDiff } from './diff-review.js'
 import {
+  ChatShell,
   checkoutFiles,
   commandWrittenPaths,
   ownOnly,
@@ -260,6 +261,42 @@ describe('Finding 3: heredocs, unresolved cd/pushd/git -C, and bash [[ ... ]]', 
     await restoreSnapshot(repo, c0.commit, undefined, own)
     expect(readFileSync(path.join(repo, 'src/real.ts'), 'utf8')).toBe('USER REAL WORK\n')
     expect(readFileSync(path.join(repo, 'src/new.ts'), 'utf8')).toBe('USER NEW WORK\n')
+  })
+})
+
+describe('a command that ran in a subfolder', () => {
+  const inFolder = (event: WriteEvent, cwd: string): WriteEvent =>
+    event.type === 'diff.updated' ? event : { ...event, item: { ...event.item, cwd } }
+
+  it('names the file there, never the one of the same name in the project folder', () => {
+    const repo = makeRepo({ 'package.json': '{}\n', 'packages/web/package.json': '{}\n' })
+    const own = (...events: WriteEvent[]) =>
+      checkoutFiles(repo, writtenPaths(events, new ChatShell(repo)))
+    const edit = cmdEvent('c2', "sed -i 's/a/b/' package.json")
+
+    expect(own(edit)).toEqual(['package.json'])
+    // The engine says where it ran.
+    expect(own(inFolder(edit, path.join(repo, 'packages', 'web')))).toEqual([
+      'packages/web/package.json',
+    ])
+    expect(own(inFolder(edit, repo))).toEqual(['package.json'])
+    // It does not, and an earlier command left the folder, a failed one too.
+    expect(own(cmdEvent('c1', 'cd packages/web && npm test'), edit)).toEqual([])
+    expect(own(cmdEvent('c1', 'cd packages/web; false', 'completed', 1), edit)).toEqual([])
+    expect(own(cmdEvent('c1', '(cd "$(mktemp -d)" && ls)'), edit)).toEqual([])
+    // Where a command names the whole path, or goes back, it is certain again.
+    expect(
+      own(
+        cmdEvent('c1', 'cd packages/web'),
+        cmdEvent('c3', `rm '${path.join(repo, 'packages', 'web', 'package.json')}'`),
+      ),
+    ).toEqual(['packages/web/package.json'])
+    expect(
+      own(cmdEvent('c1', 'cd packages/web'), cmdEvent('c3', `cd '${repo}' && ls`), edit),
+    ).toEqual(['package.json'])
+    // Reported twice, it still ran once.
+    const moving = cmdEvent('c1', 'cd packages/web && rm package.json')
+    expect(own(moving, moving)).toEqual(['packages/web/package.json'])
   })
 })
 

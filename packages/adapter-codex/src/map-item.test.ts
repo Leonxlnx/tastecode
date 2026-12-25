@@ -588,6 +588,19 @@ describe('Codex activity items', () => {
     ).toMatchObject({ status: 'completed', exitCode: 0 })
   })
 
+  it('says which folder a command ran in', () => {
+    const item = CodexThreadItemSchema.parse({
+      type: 'commandExecution',
+      id: 'command-3',
+      command: 'rm package.json',
+      cwd: '/work/app/packages/web',
+      aggregatedOutput: null,
+      exitCode: 0,
+      durationMs: 1,
+    })
+    expect(mapThreadItem(item, context)).toMatchObject({ cwd: '/work/app/packages/web' })
+  })
+
   it('preserves valid empty and zero command results', () => {
     const item = CodexThreadItemSchema.parse({
       type: 'commandExecution',

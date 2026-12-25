@@ -12307,6 +12307,26 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it('leaves a file alone when an earlier command had gone to another folder', async () => {
+    const { orchestrator, sessions } = harness()
+    const command = (id: string, line: string, turnId: string): DomainEvent => ({
+      type: 'item.completed',
+      item: { id, turnId, type: 'command', status: 'completed', command: line, createdAt: 1 },
+    })
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'look around')
+    sessions[0]!.emit(command('c1', 'cd packages/web && ls', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    await orchestrator.sendTurn(thread.id, 'change the file')
+    sessions[0]!.emit(command('c2', 'echo x > file.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    writeFileSync(path.join(repo, 'file.txt'), 'the user changed this\n')
+
+    const point = orchestrator.checkpoints(thread.id).at(-1)!
+    expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual([])
+    await orchestrator.disposeAll()
+  })
+
   it('leaves a file alone that only a sub-agent in its own checkout changed there', async () => {
     const { orchestrator, sessions, store } = harness()
     const thread = await orchestrator.startThread('codex', repo)

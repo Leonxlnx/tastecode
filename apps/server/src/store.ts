@@ -7408,6 +7408,31 @@ export class Store {
     }
   }
 
+  /** The shell commands a chat's agent ran up to `seq`, oldest first: they can have moved it. */
+  commandsUpTo(
+    threadId: string,
+    seq: number,
+  ): Array<{ id: string; command: string; cwd: string | null }> {
+    if (this.#deleting(threadId)) return []
+    return sqliteRows<{ id: string; command: string; cwd: string | null }>(
+      this.#db.prepare(
+        `SELECT json_extract(e.payload, '$.item.id') AS id,
+           json_extract(e.payload, '$.item.command') AS command,
+           json_extract(e.payload, '$.item.cwd') AS cwd
+         FROM events e
+         LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+         WHERE e.thread_id = ? AND e.seq <= ? AND (p.active IS NULL OR p.active = 1)
+           AND json_valid(e.payload)
+           AND json_extract(e.payload, '$.type') = 'item.completed'
+           AND json_extract(e.payload, '$.item.type') = 'command'
+           AND json_extract(e.payload, '$.item.command') IS NOT NULL
+         ORDER BY e.seq`,
+      ),
+      threadId,
+      seq,
+    )
+  }
+
   /**
    * What a chat's agent said it wrote after `afterSeq`: its file changes, shell
    * commands and turn diffs, oldest first. Read for a restore, not as a chat streams.

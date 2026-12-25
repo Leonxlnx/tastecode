@@ -27,14 +27,61 @@ export type WriteEvent = Extract<
 >
 
 /**
+ * Where a shell stands: '' for its chat's folder, an absolute path, or undefined when nobody can
+ * say. A name relative to a folder that is not certain is no proof of which file was written.
+ */
+type ShellFolder = string | undefined
+
+const CHANGES_FOLDER = /(?:^|[\s;&|({])(?:cd|chdir|pushd|popd|set-location)(?=[\s;&|)]|$)/i
+
+/**
+ * Follows the shell of one chat from command to command. Some engines keep one shell for all of
+ * a chat's commands, so a `cd` counts for the next ones too; others start each in the chat's
+ * folder; few say which folder a command ran in. After a `cd` to anywhere but that folder,
+ * relative names are therefore left out until a command says where it runs.
+ */
+export class ChatShell {
+  readonly #folder: string | undefined
+  #stands: ShellFolder = ''
+  #last: { id: string; from: ShellFolder } | undefined
+
+  constructor(folder?: string) {
+    this.#folder = folder
+  }
+
+  /** The files a finished command names as written. Told of failed ones too: they can `cd`. */
+  ran(id: string, command: string, cwd?: string): string[] {
+    if (cwd !== undefined) return commandWrites(command, this.#isFolder(cwd) ? '' : cwd).files
+    // A command reported twice ran once.
+    const from = this.#last?.id === id ? this.#last.from : this.#stands
+    this.#last = { id, from }
+    const { files, after } = commandWrites(command, from)
+    if (CHANGES_FOLDER.test(command)) {
+      this.#stands = after !== undefined && this.#isFolder(after) ? '' : undefined
+    }
+    return files
+  }
+
+  #isFolder(value: string): boolean {
+    if (value === '') return true
+    if (this.#folder === undefined) return false
+    const compared = (one: string) => fileKey(path.resolve(one)).replace(/[\\/]+$/, '')
+    // Git Bash writes `C:/work` as `/c/work`.
+    const local =
+      process.platform === 'win32' ? value.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : value
+    return isAbsoluteShellPath(local) && compared(local) === compared(this.#folder)
+  }
+}
+
+/**
  * The paths a chat's agent wrote, as it named them (absolute, or relative to
  * its folder or its checkout), oldest event first.
  *
  * A file change that failed (refused, or the edit did not apply) wrote
  * nothing. A turn whose changes were undone since (its diff now empty) wrote
- * nothing either.
+ * nothing either. `shell`: the chat's, when it ran commands before these events.
  */
-export function writtenPaths(events: readonly WriteEvent[]): string[] {
+export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShell()): string[] {
   const items = new Map<
     string,
     { turnId: string; failed: boolean; paths: string[]; command?: string }
@@ -53,10 +100,12 @@ export function writtenPaths(events: readonly WriteEvent[]): string[] {
         event.type === 'item.completed' &&
         item.status === 'completed' &&
         (item.exitCode === undefined || item.exitCode === 0)
+      const written =
+        event.type === 'item.completed' && command ? shell.ran(item.id, command, item.cwd) : []
       items.set(item.id, {
         turnId: item.turnId,
         failed: !succeeded,
-        paths: succeeded && command ? commandWrittenPaths(command) : [],
+        paths: succeeded ? written : [],
         ...(command ? { command } : {}),
       })
       continue
@@ -122,15 +171,25 @@ const CONTROL_FLOW_OR_GUARD = new Set([
  * or `pushd`/`popd`. Never guesses directories or extracts read-only inputs.
  */
 export function commandWrittenPaths(command: string, depth = 0): string[] {
-  if (!command.trim() || depth > 3) return []
+  return commandWrites(command, '', depth).files
+}
+
+/** The same for a shell that stands in `from`, and where the command leaves it. */
+function commandWrites(
+  command: string,
+  from: ShellFolder,
+  depth = 0,
+): { files: string[]; after: ShellFolder } {
+  const unread = { files: [], after: undefined }
+  if (!command.trim() || depth > 3) return unread
   const tokens = tokenizeShell(command)
-  if (tokens === null) return []
+  if (tokens === null) return unread
   const segments = splitSafeSegments(tokens)
-  if (segments === null) return []
+  if (segments === null) return unread
 
   const out = new Set<string>()
   // An unknown directory only becomes known again after an absolute cd.
-  let cwd: string | undefined = ''
+  let cwd = from
   const record = (raw: string) => {
     const file = resolveShellPath(cwd, raw)
     if (file) out.add(file)
@@ -144,7 +203,7 @@ export function commandWrittenPaths(command: string, depth = 0): string[] {
       continue
     }
     const [head, ...args] = words
-    if (head !== undefined && CONTROL_FLOW_OR_GUARD.has(head)) return []
+    if (head !== undefined && CONTROL_FLOW_OR_GUARD.has(head)) return unread
     for (const target of parsed.redirects) record(target)
     if (head === undefined) continue
 
@@ -158,7 +217,7 @@ export function commandWrittenPaths(command: string, depth = 0): string[] {
       for (const target of commandTargets(cmd, args, depth)) record(target)
     }
   }
-  return [...out]
+  return { files: [...out], after: cwd }
 }
 
 function commandTargets(cmd: string, args: readonly string[], depth: number): string[] {
@@ -191,7 +250,10 @@ function resolveShellPath(cwd: string | undefined, raw: string | undefined): str
   const clean = cleanShellPath(raw)
   if (!clean || isAbsoluteShellPath(clean)) return clean
   if (cwd === undefined) return undefined
-  const resolved = path.posix.join(cwd, clean)
+  const resolved = path.posix.join(
+    isAbsoluteShellPath(cwd) ? cwd.replaceAll('\\', '/') : cwd,
+    clean,
+  )
   if (resolved === '..' || resolved.startsWith('../')) return undefined
   return resolved === '.' ? '' : resolved
 }

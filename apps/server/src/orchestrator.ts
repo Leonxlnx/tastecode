@@ -56,7 +56,7 @@ import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
 import {
   checkoutFiles,
-  commandWrittenPaths,
+  ChatShell,
   RECOVERY_CHECKPOINT_LABEL,
   writtenPaths,
 } from './restore-scope.js'
@@ -831,6 +831,8 @@ export class Orchestrator {
    * that reported each: an edit that then failed or was refused leaves the list again.
    */
   #turnWrittenPaths = new Map<string, Map<string, string>>()
+  /** Where each chat's shell stands, for the relative names its commands write. */
+  #chatShells = new Map<string, ChatShell>()
   /** The files each chat's last finished turn reported changing. */
   #lastTurnWrittenPaths = new Map<string, ReadonlyMap<string, string>>()
   /** The chats whose running turn has changed a file in the checkout it works in. */
@@ -4531,7 +4533,7 @@ export class Orchestrator {
           : undefined
       const commits = counted?.code === 0 ? Number(counted.stdout.trim()) : undefined
       const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
-        writtenPaths(this.#store.writesAfter(id, 0)),
+        this.#writtenAfter(id, 0),
       )
       const ignored = await ignoredCheckoutFiles(folder, {
         reportedPaths,
@@ -5908,12 +5910,20 @@ export class Orchestrator {
     if (
       event.type === 'item.completed' &&
       event.item.type === 'command' &&
-      event.item.status === 'completed' &&
-      (event.item.exitCode === undefined || event.item.exitCode === 0) &&
-      event.item.command
+      event.item.command &&
+      this.#store.thread(threadId)
     ) {
-      const targets = commandWrittenPaths(event.item.command)
-      if (targets.length > 0) {
+      let shell = this.#chatShells.get(threadId)
+      if (!shell) {
+        shell = new ChatShell(this.#repoPath(threadId))
+        this.#chatShells.set(threadId, shell)
+      }
+      const targets = shell.ran(event.item.id, event.item.command, event.item.cwd)
+      if (
+        targets.length > 0 &&
+        event.item.status === 'completed' &&
+        (event.item.exitCode === undefined || event.item.exitCode === 0)
+      ) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
         const prefix = `${event.item.id}:`
         for (const key of [...paths.keys()]) {
@@ -6592,7 +6602,17 @@ export class Orchestrator {
     this.#turnStartSnapshots.delete(threadId)
     this.#turnWrittenPaths.delete(threadId)
     this.#lastTurnWrittenPaths.delete(threadId)
+    this.#chatShells.delete(threadId)
     this.#endWritingBeside(threadId)
+  }
+
+  /** The files a chat's agent said it wrote after `seq`, as it named them. */
+  #writtenAfter(threadId: string, seq: number): string[] {
+    const shell = new ChatShell(this.#repoPath(threadId))
+    for (const { id, command, cwd } of this.#store.commandsUpTo(threadId, seq)) {
+      shell.ran(id, command, cwd ?? undefined)
+    }
+    return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
   }
 
   #addSidebarStatus(set: Set<string>, threadId: string): void {
@@ -7489,9 +7509,7 @@ export class Orchestrator {
       const own = this.#repoPath(id)
       return existsSync(own) && canonicalCheckoutRoot(own) === root
     })
-    const written = [threadId, ...beside].flatMap((id) =>
-      writtenPaths(this.#store.writesAfter(id, checkpoint.seq)),
-    )
+    const written = [threadId, ...beside].flatMap((id) => this.#writtenAfter(id, checkpoint.seq))
     return checkoutFiles(folder, written)
   }
 
