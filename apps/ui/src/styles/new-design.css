@@ -608,7 +608,7 @@
 }
 
 .nd-main {
-  transition: margin-left 360ms cubic-bezier(0.35, 0, 0.65, 1);
+  transition: margin-left 300ms cubic-bezier(0.35, 0, 0.65, 1);
 }
 
 .nd[data-rail='closed'] .nd-main {

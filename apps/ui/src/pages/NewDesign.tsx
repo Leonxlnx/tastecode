@@ -151,12 +151,13 @@ import { typesCharacter } from '../engine/lib/shortcut-keys'
 import { faceOf, shownName, useMe } from '../me'
 
 const easeDrawer = bezier(0.35, 0, 0.65, 1)
-const DRAWER_MS = 360
+/** Large surfaces take 240 to 320 ms. The card's margin goes with the drawer (new-design.css). */
+const DRAWER_MS = 300
 const easePanelIn = bezier(0.22, 1, 0.36, 1)
 const easePanelOut = bezier(0.5, 0, 0.75, 0.6)
-const PANEL_IN_MS = 480
-const PANEL_OUT_MS = 300
-const WIDE_MS = 520
+const PANEL_IN_MS = 320
+const PANEL_OUT_MS = 240
+const WIDE_MS = 320
 /** The least a chat can be used at beside the right panel at its narrowest; under it the panel
     covers the chat. */
 const LEAST_CHAT_WIDTH = 300

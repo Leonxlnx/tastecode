@@ -5804,8 +5804,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 100%;
   height: 100%;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 260ms ease;
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-out) ease;
 }
 
 .yl-prs[data-detail] .yl-prs__side {
@@ -6100,7 +6100,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-top: 2px;
   padding: 0 10px 0 35px;
   overflow: hidden;
-  animation: yl-np-row 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: yl-np-row 220ms var(--nd-glide) backwards;
 }
 
 .yl-pr__ghost > span,
@@ -6178,9 +6178,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: 48px 0;
   visibility: hidden;
   transition:
-    translate 300ms cubic-bezier(0.4, 0, 0.6, 1),
-    opacity 200ms ease,
-    visibility 0s 300ms;
+    translate var(--dur-view-out) cubic-bezier(0.4, 0, 0.6, 1),
+    opacity 160ms ease,
+    visibility 0s var(--dur-view-out);
 }
 
 .yl-prs[data-detail] .yl-prs__pane {
@@ -6188,8 +6188,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: 0 0;
   visibility: inherit;
   transition:
-    translate 420ms var(--nd-glide),
-    opacity 260ms ease 40ms,
+    translate var(--dur-view-in) var(--nd-glide),
+    opacity var(--dur-view-out) ease 40ms,
     visibility 0s;
 }
 
@@ -6213,7 +6213,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: var(--yl-menu-tray);
-  animation: yl-np-row 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: yl-np-row 220ms var(--nd-glide) backwards;
 }
 
 .yl-prs__askcard {
@@ -6853,7 +6853,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prd__ghost > span {
-  animation: yl-np-row 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: yl-np-row 220ms var(--nd-glide) backwards;
 }
 
 .yl-prd__more-in {
@@ -7963,8 +7963,8 @@ button.yl-usage__use {
     0 0 0 0.5px rgb(var(--yl-fg) / 8%),
     0 1px 2px rgb(0 0 0 / 8%);
   transition:
-    translate 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+    translate 260ms var(--nd-glide),
+    width 260ms var(--nd-glide);
 }
 
 .yl-seg__pill[data-instant] {
@@ -8320,7 +8320,7 @@ button.yl-usage__use {
   gap: 1px;
   min-width: 0;
   padding: 10px 10px 11px;
-  animation: yl-vis-rise 360ms var(--nd-glide) backwards;
+  animation: yl-vis-rise 220ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * 30ms);
 }
 
@@ -8518,7 +8518,7 @@ button.yl-usage__use {
 }
 
 .yl-prof__fact-in {
-  animation: yl-vis-rise 360ms var(--nd-glide) 420ms backwards;
+  animation: yl-vis-rise 220ms var(--nd-glide) 160ms backwards;
 }
 
 .yl-heat__cell[data-future] {

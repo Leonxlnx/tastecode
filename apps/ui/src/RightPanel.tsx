@@ -389,12 +389,12 @@ export function useChosen(owner: string, up: TabId | null, chat?: string | null)
   return chosen
 }
 
-const ENTER_AT = 110
-const ENTER_STEP = 28
-const ENTER_MS = 420
+const ENTER_AT = 60
+const ENTER_STEP = 18
+const ENTER_MS = 240
 const ENTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const LEAVE_MS = 140
-const SHUT_MS = 300
+const SHUT_MS = 240
 /** How long a closed tab's tool stays drawn while it fades (--dur-page-out). */
 const GONE_MS = 120
 /** `shown`: open, or still sliding shut (the tools stay drawn until it's gone). */
@@ -491,7 +491,7 @@ export function RightPanel({
           rise(
             el,
             ENTER_AT + Math.max(0, rows.indexOf(el)) * ENTER_STEP,
-            rows.includes(el) ? 8 : 12,
+            rows.includes(el) ? 6 : 8,
           ),
         ),
         ...[...tabsIn, ...plusIn].flatMap((els, i) =>
