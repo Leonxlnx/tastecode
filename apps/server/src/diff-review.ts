@@ -1613,6 +1613,7 @@ async function reversePatch(
         throw applyFailure(fromRoot)
     }
   }
+  if (!cached) await refuseFilledFolders(root, extra.length > 0 ? scope : '', sections)
   if (keepEndings && (await apply(extra, 'false')).code === 0) return
   const result = await apply(extra)
   if (result.code !== 0) throw applyFailure(result)
@@ -1752,8 +1753,10 @@ function isParentPath(parent: string, child: string): boolean {
 }
 
 /**
- * True when a multi-section patch touches the same path (or parent/child path) across more than
- * one section, except for a lone Git symlink typechange pair (delete + create of mode 120000).
+ * True when a multi-section patch touches the same path across more than one section, except for
+ * a lone Git symlink typechange pair (delete + create of mode 120000). A file in place of a folder
+ * (or the other way round) is not such a patch: Git reverses it whole, while section by section
+ * the folder's files have nowhere to go as long as the file is there.
  */
 function needsSequentialReverse(sections: readonly ParsedPatchSection[]): boolean {
   if (sections.length < 2) return false
@@ -1765,11 +1768,7 @@ function needsSequentialReverse(sections: readonly ParsedPatchSection[]): boolea
       else touches.set(file, [section])
     }
   }
-  for (const [file, hits] of touches) {
-    // Look up each parent instead of comparing every pair of paths in a large patch.
-    for (let at = file.indexOf('/'); at >= 0; at = file.indexOf('/', at + 1)) {
-      if (touches.has(file.slice(0, at))) return true
-    }
+  for (const hits of touches.values()) {
     if (hits.length === 1) continue
     const [first, second] = hits
     if (hits.length === 2 && first?.deleted && second?.created && (first.symlink || second.symlink))
@@ -1811,18 +1810,44 @@ async function directoryOnlyContainsPaths(
   root: string,
   dirRel: string,
   allowed: ReadonlySet<string>,
+  top = true,
 ): Promise<boolean> {
   const dirAbs = path.join(root, ...dirRel.split('/'))
   const entries = await readdir(dirAbs, { withFileTypes: true })
+  // An empty folder in it goes with no file, so the one around it stays.
+  if (!top && entries.length === 0) return false
   for (const entry of entries) {
     const childRel = `${dirRel}/${entry.name}`
     if (entry.isDirectory()) {
-      if (!(await directoryOnlyContainsPaths(root, childRel, allowed))) return false
+      if (!(await directoryOnlyContainsPaths(root, childRel, allowed, false))) return false
     } else if (!allowed.has(childRel)) {
       return false
     }
   }
   return true
+}
+
+/**
+ * Refuses a patch that would bring a file back where a folder now holds something else too. Git
+ * finds out only after it has removed every file of the patch, and stops there: those after it
+ * would be gone.
+ */
+async function refuseFilledFolders(
+  root: string,
+  prefix: string,
+  sections: readonly ParsedPatchSection[],
+): Promise<void> {
+  const inCheckout = (file: string) => (prefix ? `${prefix}/${file}` : file)
+  const going = new Set(
+    sections.flatMap(({ from, to }) => (to && to !== from ? [inCheckout(to)] : [])),
+  )
+  for (const { from, to } of sections) {
+    if (!from || from === to || !isSafeRelativePath(from)) continue
+    const rel = inCheckout(from)
+    const entry = await lstat(path.join(root, ...rel.split('/'))).catch(() => undefined)
+    if (entry?.isDirectory() && !(await directoryOnlyContainsPaths(root, rel, going)))
+      refuse(`Directory contains unrelated files and cannot be replaced: ${rel}`)
+  }
 }
 
 async function pruneEmptyDirs(root: string, fileAbs: string): Promise<void> {
@@ -1996,7 +2021,7 @@ async function prepareReverse(
   sections: readonly ParsedPatchSection[],
   keepEndings: boolean,
 ): Promise<PreparedReverse> {
-  const patches: string[] = []
+  const patches: { raw: string; restores: string | undefined }[] = []
   const touched = new Set<string>()
   for (const section of sections) {
     if (section.symlink)
@@ -2011,7 +2036,13 @@ async function prepareReverse(
         refuse('Refusing patch section that crosses project folder boundary.')
     }
     for (const file of paths) touched.add(file)
-    patches.push(section.raw)
+    patches.push({
+      raw: section.raw,
+      restores:
+        section.from && section.from !== section.to
+          ? path.join(...(prefix ? [prefix] : []), ...section.from.split('/'))
+          : undefined,
+    })
   }
   if (!patches.length) refuse('Patch does not touch any file in this project.')
 
@@ -2039,10 +2070,20 @@ async function prepareReverse(
     const ceiling = await realpath(path.dirname(stage)).catch(() => path.dirname(stage))
     const extra = prefix ? [`--directory=${prefix}`] : []
     let autocrlf: string | undefined
-    for (const patch of patches.reverse()) {
-      const input = encodePatch(patch)
+    // Git says a file came back that it could not create under another file: looked at, or the
+    // checkout would lose the one and never get the other.
+    const cameBack = async (restores: string | undefined) => {
+      if (restores === undefined) return
+      const entry = await lstat(path.join(stage, restores)).catch(() => undefined)
+      if (!entry) refuse(`The patch did not bring back ${restores}.`)
+    }
+    for (const { raw, restores } of patches.reverse()) {
+      const input = encodePatch(raw)
       let result = await runReverse(stage, input, extra, 'false', ceiling)
-      if (result.code === 0) continue
+      if (result.code === 0) {
+        await cameBack(restores)
+        continue
+      }
       // Only read the checkout's setting if a patch actually needs the fallback.
       if (!keepEndings)
         autocrlf ??= await runGit(['config', '--get', 'core.autocrlf'], { cwd: root }).then(
@@ -2052,6 +2093,7 @@ async function prepareReverse(
       if (keepEndings || (autocrlf && autocrlf !== 'false'))
         result = await runReverse(stage, input, extra, autocrlf, ceiling)
       if (result.code !== 0) throw applyFailure(result)
+      await cameBack(restores)
     }
 
     for (const rel of files) {

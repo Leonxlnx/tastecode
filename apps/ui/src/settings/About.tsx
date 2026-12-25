@@ -47,7 +47,7 @@ function sourceVerdict(check: SourceCheck | undefined): string | undefined {
   if (check.upToDate === false && check.remote)
     return `Newer: ${short(check.remote.sha)} · pull and restart`
   // Without the local commit, a newer one on GitHub is only a guess.
-  return check.remote ? `This commit unknown · latest ${short(check.remote.sha)}` : 'No answer'
+  return check.remote ? `Latest is ${short(check.remote.sha)}` : 'No answer'
 }
 
 /**
@@ -83,8 +83,8 @@ function Diagnostics() {
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Toggle
-            label="Keep a diagnostics log on this computer"
-            detail="Writes crashes, hangs and errors of the app’s window to a file that stays on this computer"
+            label="Keep an error log"
+            detail="Crashes and errors, in a file that stays on this computer"
             on={on}
             onChange={change}
           />
@@ -96,7 +96,7 @@ function Diagnostics() {
           <span className="yl-set__icon">
             <ExternalIcon />
           </span>
-          Open diagnostics folder
+          Open its folder
         </button>
       </div>
     </>
@@ -188,7 +188,7 @@ export function About() {
             : lookingNow
               ? 'Checking…'
               : update?.status === 'error'
-                ? 'Retry'
+                ? 'Try again'
                 : 'Check for updates'
   const busy = lookingNow || downloading || preparing || stopping || restarting
   const unfolded = asking || waiting
