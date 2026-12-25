@@ -168,8 +168,10 @@ export function About() {
   const version = !update
     ? ''
     : inDesktop()
-      ? `Desktop · ${update.currentVersion || 'pre-release'}`
-      : 'Browser'
+      ? update.currentVersion
+        ? `Version ${update.currentVersion}`
+        : 'Pre-release'
+      : 'In the browser'
   const commit = source?.localCommit ? ` · ${short(source.localCommit)}` : ''
 
   // The row's own button: the one thing to do now (the question has its own, below).
@@ -360,11 +362,11 @@ function Licences() {
           <span className="yl-set__icon">
             <FileIcon />
           </span>
-          <span className="yl-set__name">Open-source licences</span>
+          <span className="yl-set__name">Open-source licenses</span>
         </div>
         <button
           className="yl-set__btn"
-          aria-label="Open the folder of the open-source licences"
+          aria-label="Open the folder of the open-source licenses"
           onClick={() => void shell.openLicences?.().catch(() => {})}
         >
           Open folder

@@ -140,7 +140,7 @@ describe('Settings › About › open-source licences', () => {
     await settle()
     const headings = [...host.querySelectorAll('h2')].map((one) => one.textContent)
     expect(headings.at(-1)).toBe('Source')
-    expect(host.textContent).toContain('Open-source licences')
+    expect(host.textContent).toContain('Open-source licenses')
     act(() => button('Open folder')!.click())
     await settle()
     expect(shell!.openLicences).toHaveBeenCalledOnce()
@@ -159,7 +159,7 @@ describe('Settings › About › open-source licences', () => {
     act(() => root.render(<About />))
     await settle()
     expect(button('Open folder')).toBeUndefined()
-    expect(host.textContent).not.toContain('Open-source licences')
+    expect(host.textContent).not.toContain('Open-source licenses')
   })
 })
 

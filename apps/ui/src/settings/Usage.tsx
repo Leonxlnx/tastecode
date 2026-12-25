@@ -14,7 +14,7 @@
  * styles/features/usage.css.
  */
 import { useEffect, useRef, useState } from 'react'
-import type { UsageAgent, UsageHistory, UsageModel } from '@yolren/contracts'
+import type { Agent, UsageAgent, UsageHistory, UsageModel } from '@yolren/contracts'
 import { nameOf, useAgents, useNow } from '../agents'
 import { sameSource } from '../engine/core/sources'
 import antigravityLogo from '../assets/providers/antigravity-mono.png'
@@ -151,9 +151,7 @@ export function Usage() {
             <b>{formatValue(history.value)}</b> at API prices
           </span>
           <span>
-            <b>{formatInteger(history.sessions)}</b>{' '}
-            {history.sessions === 1 ? 'session' : 'sessions'} on {formatInteger(history.activeDays)}{' '}
-            of {plural(history.days, 'day', 'days')}
+            <b>{formatInteger(history.sessions)}</b> {history.sessions === 1 ? 'chat' : 'chats'}
           </span>
         </p>
       )}
@@ -200,7 +198,7 @@ export function Usage() {
                 Counting your usage{progressOf(indexing)}…
               </p>
             ) : (
-              <p className="yl-set__loading">No sessions {periodOf(history.period).within}.</p>
+              <p className="yl-set__loading">No chats {periodOf(history.period).within}.</p>
             )}
           </div>
         </div>
@@ -254,7 +252,7 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
           <span className="yl-set__icon">{logo && <ProviderLogo src={logo} />}</span>
           <span className="yl-set__agent-name">{agent.name}</span>
           <span className="yl-set__version">
-            {plural(agent.sessions, 'session', 'sessions')} · {formatTokens(agent.tokens)} tokens ·{' '}
+            {plural(agent.sessions, 'chat', 'chats')} · {formatTokens(agent.tokens)} tokens ·{' '}
             {formatValue(agent.value)}
           </span>
         </div>
@@ -278,7 +276,7 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
               ))}
             </div>
           )}
-          <Models agent={agent.name} models={agent.models} />
+          <Models agent={agent.name} models={agent.models} named={known?.models ?? []} />
         </div>
       </div>
     </div>
@@ -286,7 +284,16 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
 }
 
 /** The period's models: name, tokens and value at API prices, the first few, then the rest. */
-function Models({ agent, models }: { agent: string; models: UsageModel[] }) {
+function Models({
+  agent,
+  models,
+  named,
+}: {
+  agent: string
+  models: UsageModel[]
+  /** The agent's own list: a model is called here what the picker calls it. */
+  named: NonNullable<Agent['models']>
+}) {
   const [all, setAll] = useState(false)
   if (models.length === 0) return null
   const shown = all ? models : models.slice(0, MODELS_SHOWN)
@@ -301,7 +308,7 @@ function Models({ agent, models }: { agent: string; models: UsageModel[] }) {
       {shown.map((model) => (
         <div key={model.name} className="f-usage-table__row" role="row">
           <span role="cell" className="f-usage-table__name">
-            {model.name}
+            {named.find((one) => one.id === model.name)?.name ?? model.name}
           </span>
           <span role="cell">{formatTokens(model.tokens)}</span>
           <span role="cell" data-quiet={model.pricing === 'unpriced' || undefined}>
@@ -357,7 +364,7 @@ function Notes({
     <div className="f-usage-notes">
       {history.tokens > 0 && (
         <p className="yl-set__hint">
-          Reusing what an agent had already read saved {formatValue(history.cacheSavings)}.
+          Without caching it would have been {formatValue(history.cacheSavings)} more.
         </p>
       )}
       {meaning.length > 0 && <p className="yl-set__hint">{meaning.join(' ')}</p>}

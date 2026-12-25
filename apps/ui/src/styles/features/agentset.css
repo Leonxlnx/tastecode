@@ -6,7 +6,6 @@
 /* A heading's second tool sits with the first at the end (the heading spreads its children). */
 .f-agentset-tool {
   margin-left: auto;
-  margin-right: 6px;
 }
 
 /* An install or update in an agent's sheet: a row like an account's, in the icon column

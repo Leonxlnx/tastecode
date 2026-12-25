@@ -34,6 +34,7 @@ export function Segments<T extends string>({
       className="yl-seg yl-seg--small"
       // More than fit beside a label in a narrow row: they may wrap there (desktop.css).
       data-many={options.length > 4 || undefined}
+      data-four={options.length === 4 || undefined}
       ref={row}
       role="radiogroup"
       aria-label={label}

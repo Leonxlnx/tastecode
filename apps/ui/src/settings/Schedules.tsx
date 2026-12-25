@@ -683,14 +683,16 @@ function ScheduleForm({
         }}
         onClose={() => setPicking(false)}
       />
-      {mode === 'full' && (
-        <Toggle
-          label="Let it work without asking"
-          detail="It changes files and runs commands by itself, also while you are away"
-          on={confirmFull}
-          onChange={setConfirmFull}
-        />
-      )}
+      <Fold>
+        {mode === 'full' && (
+          <Toggle
+            label="Let it work without asking"
+            detail="It changes files and runs commands by itself, also while you are away"
+            on={confirmFull}
+            onChange={setConfirmFull}
+          />
+        )}
+      </Fold>
       <Fold>
         {failed && phase === 'idle' && (
           <p className="yl-set__note yl-set__note--error" role="alert">
