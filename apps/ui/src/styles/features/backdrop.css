@@ -191,7 +191,7 @@
 /* The tint the last word of the page's sentence runs into (home.css): the chosen picture's own light by
    night, its own shade by day. A layer on its way out has no say. */
 .nd-body:has(> .yl-backdrop-layer[data-scene='clouds']:not([data-leaving])) {
-  --home-tint: #ffc3b0;
+  --home-tint: #ffc9ae;
 }
 
 .nd-body:has(> .yl-backdrop-layer[data-scene='dunes']:not([data-leaving])) {
@@ -209,7 +209,7 @@
 
 :root:not([data-theme='dark'])
   .nd-body:has(> .yl-backdrop-layer[data-scene='clouds']:not([data-leaving])) {
-  --home-tint: #6a4b9c;
+  --home-tint: #3d5596;
 }
 
 :root:not([data-theme='dark'])
