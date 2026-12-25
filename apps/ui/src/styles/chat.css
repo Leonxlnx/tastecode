@@ -265,14 +265,15 @@ html[data-render='soft'] .yl-thread__scroll {
    the box (doing now, the goal, the tasks, carry the chat on, the queue) stood in the same
    place and were drawn on top of it. --yl-note-room is how far the note reaches up (ChatView's
    useNoteRoom): the dock makes that room over the box, so the box keeps its place and every
-   row stands above the note. It comes at once, so no row is ever drawn over a note that has
-   just come; when the note goes, the rows come down as they do after /status. */
+   row stands above the note. The room opens first and the note fades in once it is there
+   (features/composer.css), so no row is read through a note that has just come and the chat
+   above does not jump; when the note goes, the rows come down as they do after /status. */
 .yl-thread__dock > .yl-chat[data-docked] {
   margin-top: var(--yl-note-room, 0px);
 }
 
 .yl-thread__dock > .yl-chat[data-docked]:has(.yl-chat__note) {
-  transition: none;
+  transition-duration: 200ms;
 }
 
 /* /status's band takes the 36 px over the box: the note stands above it, not on it. */
@@ -2030,6 +2031,14 @@ html[data-render='soft'] .yl-thread__scroll {
   white-space: pre-line;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* What the agent itself said, under the plain words for it. */
+.yl-turn__own {
+  display: block;
+  color: var(--nd-text-3);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 /* A failed turn: a quiet notice of its own (after Sable's), the warm mark carrying the colour,
