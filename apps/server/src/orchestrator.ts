@@ -4427,6 +4427,8 @@ export class Orchestrator {
       this.#changingProvider.has(threadId) ||
       this.#restoringThreads.has(threadId) ||
       this.#reviewingDiffs.has(threadId) ||
+      // A turn nobody asked for would end the Undo, and with it the messages taken back.
+      this.#store.hasRestoreUndo(threadId) ||
       // The next of them takes the results along, or waits for the user after a Stop.
       this.#hasQueuedTurns(threadId) ||
       this.#accountFull(stored.provider, stored.accountId ?? DEFAULT_ACCOUNT_ID)

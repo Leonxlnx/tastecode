@@ -7478,9 +7478,17 @@ export class Store {
       threadId,
     )
     if (!row || row.token !== token) throw new Error('restore can no longer be undone')
-    if (this.lastSeq(threadId) > Number(row.checkpoint_seq)) {
-      throw new Error('restore can only be undone before the session continues')
-    }
+    // The row of a sub-agent from before the restore moves on by itself; the chat has not.
+    const continued = this.#db
+      .prepare(
+        `SELECT 1 FROM events WHERE thread_id = ? AND seq > ?
+           AND NOT (json_valid(payload)
+             AND COALESCE(json_extract(payload, '$.type'), '') IN ('item.started', 'item.completed')
+             AND json_extract(payload, '$.item.subagent') IS NOT NULL)
+         LIMIT 1`,
+      )
+      .get(threadId, Number(row.checkpoint_seq))
+    if (continued) throw new Error('restore can only be undone before the session continues')
 
     const events = StoredEventRowsSchema.parse(JSON.parse(row.events_json))
     const checkpoints = StoredCheckpointRowsSchema.parse(JSON.parse(row.checkpoints_json))

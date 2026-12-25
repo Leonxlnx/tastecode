@@ -1587,6 +1587,24 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     expect(h.orchestrator.hasBackgroundAgents(parent.id)).toBe(false)
   })
 
+  it('starts no turn with its result while a Restore can still be undone', async () => {
+    const h = harness({ worktrees: own })
+    repository(h)
+    const { parent, child } = await isolatedChild(h)
+    const session = h.sessions[0]!
+    session.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    await h.orchestrator.sendTurn(parent.id, 'And then this.')
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    const point = h.orchestrator.checkpoints(parent.id).at(-1)!
+    const { undo } = await h.orchestrator.restoreCheckpoint(parent.id, point.id)
+
+    child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
+    await until(() => h.store.subagents.ofParent(parent.id)[0]!.state === 'completed')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(session.sent).toHaveLength(1)
+    await h.orchestrator.undoRestore(parent.id, undo)
+  })
+
   it('leaves nothing behind when it changed nothing', async () => {
     const h = harness({ worktrees: own })
     const git = repository(h)
