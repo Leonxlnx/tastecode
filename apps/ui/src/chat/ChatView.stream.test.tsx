@@ -133,6 +133,9 @@ describe('an answer that streams in a tab out of sight', () => {
     await draw(true)
     await piece(' it')
     await draw(false)
+    // The mark and the clock stay while the page fades out, and go with it.
+    expect(page.querySelector('.yl-now .yl-run')).not.toBeNull()
+    await act(() => new Promise((done) => setTimeout(done, 260)))
     drawn.length = 0
   })
 

@@ -782,6 +782,8 @@ export function ChatView({
   // In a tab out of sight the answer is not drawn as it streams (heldChat.ts), and the working
   // line has no moving mark and no clock.
   const follows = active !== false || !working
+  // Both stay until its page has faded (desktop.css, 120 ms): they vanished in the frame that began.
+  const seen = useLast(active !== false || null) !== null
   const data = useHeldChat(id, active !== false, working)
   const info = data.info
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
@@ -1316,12 +1318,12 @@ export function ChatView({
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
         <span className="yl-now__mark">
-          {waiting ? <WaitingIcon /> : active !== false && <RunningIcon {...look} />}
+          {waiting ? <WaitingIcon /> : seen && <RunningIcon {...look} />}
         </span>
         <span className="yl-now__doing">
           {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
-        {info?.since && active !== false ? <Clock since={info.since} /> : null}
+        {info?.since && seen ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
         {working && !waiting && (!busy || overdue > 0) && (
           <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
