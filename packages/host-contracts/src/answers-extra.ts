@@ -26,6 +26,8 @@ export type ChatDraftMessage = {
   why: string
   gone?: boolean
   kind?: ChatKind
+  /** Sent before what its box holds now was written (the app closed since): it goes above that. */
+  earlier?: true
   /** The message's own id, where it may still turn up in the chat: `chat.draftSent` says so. */
   item?: string
 }

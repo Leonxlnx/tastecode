@@ -47,14 +47,50 @@ export function withoutLast(text: string, words: string) {
   return text.endsWith(`\n\n${words}`) ? text.slice(0, -words.length - 2) : text
 }
 
+/** `text` without `words` at its start, where they were put above it; as it is if they aren't. */
+function withoutFirst(text: string, words: string) {
+  if (!words) return text
+  if (text === words) return ''
+  return text.startsWith(`${words}\n\n`) ? text.slice(words.length + 2) : text
+}
+
+/** The words of those that go above what's typed, and of those that go after it. */
+const around = (messages: ChatDraftMessage[]) => ({
+  above: wordsOfAll(messages.filter((message) => message.earlier)),
+  below: wordsOfAll(messages.filter((message) => !message.earlier)),
+})
+
+const withThese = (typed: string, messages: ChatDraftMessage[]) => {
+  const { above, below } = around(messages)
+  return [above, typed, below].filter(Boolean).join('\n\n')
+}
+
+/** What's typed in `text`, without the words of `messages` around it; as it is if they aren't. */
+function withoutThese(text: string, messages: ChatDraftMessage[]) {
+  const { above, below } = around(messages)
+  const rest = withoutFirst(text, above)
+  const typed = withoutLast(rest, below)
+  return (above && rest === text) || (below && typed === rest) ? text : typed
+}
+
+/** A box's kept draft with `message` in it: after what's there, or above it but under those that
+    were put there before it. */
+function keptWith(kept: string, message: ChatDraftMessage, before: ChatDraftMessage[]) {
+  const words = wordsIn(message.parts)
+  if (!message.earlier) return after(kept, words)
+  const { above } = around(before)
+  const typed = withoutFirst(kept, above)
+  return [typed === kept ? '' : above, words, typed].filter(Boolean).join('\n\n')
+}
+
 function wait(key: string, message: Waiting) {
-  waiting.set(key, [...(waiting.get(key) ?? []), message])
-  // A chat's own: its words are kept in the box's draft at once, after what's kept there, so a
+  const before = waiting.get(key) ?? []
+  waiting.set(key, [...before, message])
+  // A chat's own: its words are kept in the box's draft at once, with what's kept there, so a
   // restart before the box takes them (a new chat whose start failed outlives the window)
   // finds them in its box.
   if (!message.gone && key !== NEW_CHAT) {
-    const words = wordsIn(message.parts)
-    if (words.trim()) keepDraft(key, after(keptDraft(key), words))
+    if (wordsIn(message.parts).trim()) keepDraft(key, keptWith(keptDraft(key), message, before))
   }
   for (const listener of listeners) listener()
 }
@@ -118,7 +154,7 @@ export function takeBack(chat: string | null): ChatDraftMessage | undefined {
 export function withoutKept(box: HTMLElement, messages: ChatDraftMessage[]) {
   if (box.querySelector('.yl-inline')) return
   const text = box.textContent ?? ''
-  const typed = withoutLast(text, wordsOfAll(messages))
+  const typed = withoutThese(text, messages)
   if (typed !== text) box.replaceChildren(...(typed ? [typed] : []))
 }
 
@@ -138,9 +174,8 @@ export function takenAfterAll(chat: string, item: string) {
   if (back) {
     // Kept in the box's draft too, with those that came after it.
     const left = all.filter((message) => message !== back)
-    const typed = withoutLast(keptDraft(chat), wordsOfAll(all))
-    if (typed !== keptDraft(chat))
-      keepDraft(chat, left.length > 0 ? after(typed, wordsOfAll(left)) : typed)
+    const typed = withoutThese(keptDraft(chat), all)
+    if (typed !== keptDraft(chat)) keepDraft(chat, withThese(typed, left))
     if (left.length > 0) waiting.set(chat, left)
     else waiting.delete(chat)
     return

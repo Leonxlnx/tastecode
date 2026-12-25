@@ -112,7 +112,11 @@ describe('S024: offline sends persist and reconcile safely on restart', () => {
 
     expect(second.asked('thread.sendTurn')).toEqual([])
     expect(second.of('chat.draft')).toEqual([
-      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'dont lose me while offline' }] }),
+      expect.objectContaining({
+        chat: 'th-1',
+        parts: [{ text: 'dont lose me while offline' }],
+        earlier: true,
+      }),
     ])
     expect(outboxOf(first.kept)).toEqual([])
   })

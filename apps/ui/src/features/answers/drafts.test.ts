@@ -116,6 +116,35 @@ describe('a refused message handed back', () => {
     vi.stubGlobal('window', {})
   })
 
+  it('keeps those sent before the app closed above the draft, in the order they were sent', async () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    })
+    const { keptDraft, keepDraft } = await import('../drafts/kept')
+    keepDraft('e1', 'typed')
+    const back = (item: string, text: string, earlier = true) =>
+      handedBack({
+        type: 'chat.draft',
+        chat: 'e1',
+        parts: [{ text }],
+        why: 'Closed.',
+        item,
+        ...(earlier ? { earlier } : {}),
+      })
+    back('m1', 'first')
+    back('m2', 'second')
+    back('m3', 'refused', false)
+    expect(keptDraft('e1')).toBe('first\n\nsecond\n\ntyped\n\nrefused')
+    takenAfterAll('e1', 'm1')
+    expect(keptDraft('e1')).toBe('second\n\ntyped\n\nrefused')
+    takeBack('e1')
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', {})
+  })
+
   it('ignores one with nothing in it', () => {
     handedBack({ type: 'chat.draft', chat: 'c3', parts: [], why: 'x' })
     expect(takeBack('c3')).toBeUndefined()

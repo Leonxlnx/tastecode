@@ -1,7 +1,8 @@
 /**
  * A message the host didn't take, back in the box it was written in (Composer.tsx mounts
  * this once): its words and attachments as they were sent, after anything typed since with a
- * blank line between, as TasteCode's classic client hands a refused prompt back. A chat's own
+ * blank line between, as TasteCode's classic client hands a refused prompt back. One sent before
+ * the app closed goes above what is there: that was written after it. A chat's own
  * box takes its chat's, also while its tab is out of sight; New chat's box takes a chat that
  * wasn't started, the one in view (the tab you sent from turns back to New chat).
  *
@@ -26,31 +27,51 @@ function takeOut(chat: string, nodes: ChildNode[], words: (string | null)[]) {
   const box = nodes[0]?.parentElement
   if (!box) return
   if (nodes.some((node, at) => node.parentNode !== box || node.textContent !== words[at])) return
-  const before = nodes[0]!.previousSibling
-  if (before instanceof Text && before.data === '\n\n') before.remove()
+  // With the blank line that parted it from what's before it, or above it all, from what's after.
+  const line = nodes[0]!.previousSibling ?? nodes.at(-1)!.nextSibling
+  if (line instanceof Text && line.data === '\n\n') line.remove()
   for (const node of nodes) node.remove()
   if (box.isConnected) box.dispatchEvent(new Event('input', { bubbles: true }))
   // Its tab shows another chat: the box takes up what it still holds when it's drawn again.
   else keepBox(chat, box)
 }
 
-/** Puts a message's parts back at the end of the field, and tells the box it changed. */
+/** The end of what was put above a box's own text: the next one goes under it. */
+const lastAbove = new WeakMap<HTMLElement, ChildNode>()
+
+/** Puts a message's parts back at the end of the field, or above what's in it, and tells the box
+    it changed. */
 function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
-  if (field.textContent !== '' || field.querySelector('.yl-inline')) field.append('\n\n')
-  const first = field.childNodes.length
+  const filled = field.textContent !== '' || field.querySelector('.yl-inline') !== null
+  const last = lastAbove.get(field)
+  const under = last?.parentNode === field ? last : null
+  const first = draft.earlier && !under
+  // Everything goes in before this.
+  const mark = document.createTextNode('')
+  field.insertBefore(mark, draft.earlier ? (under ? under.nextSibling : field.firstChild) : null)
+  if (filled && !first) mark.before('\n\n')
+  const before = mark.previousSibling
   for (const part of draft.parts) {
     if ('text' in part) {
-      field.append(part.text)
+      mark.before(part.text)
       continue
     }
-    attach([fileOf(part)], endOf(field))
+    const at = document.createRange()
+    at.setStartBefore(mark)
+    at.collapse(true)
+    attach([fileOf(part)], at)
     // The box puts a space after a chip to type on from; the message's own text carries the
     // spaces it had, so that one goes again (or every chip would push its words a space on).
-    const gap = field.lastChild
+    const gap = mark.previousSibling
     if (gap instanceof Text && gap.data === ' ') gap.remove()
   }
+  const all = [...field.childNodes]
+  const nodes = all.slice(before ? all.indexOf(before) + 1 : 0, all.indexOf(mark))
+  if (filled && first) mark.before('\n\n')
+  mark.remove()
+  const end = nodes.at(-1)
+  if (draft.earlier && end) lastAbove.set(field, end)
   if (draft.item) {
-    const nodes = [...field.childNodes].slice(first)
     const words = nodes.map((node) => node.textContent)
     whenTaken(draft.item, () => takeOut(draft.chat, nodes, words))
   }

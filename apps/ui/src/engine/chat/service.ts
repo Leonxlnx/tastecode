@@ -1183,6 +1183,7 @@ export function createChatService(deps: {
       chat,
       parts,
       why: thread && entry.move ? NOT_SENT_BEFORE_CLOSE_MOVE : NOT_SENT_BEFORE_CLOSE,
+      earlier: true,
       ...(asked ? { item: id } : {}),
       ...(kind ? { gone: true, kind } : {}),
     })
