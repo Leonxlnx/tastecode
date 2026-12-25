@@ -1664,7 +1664,9 @@ function Viewer({
                   data-hidden={dirty || undefined}
                 >
                   {size && `${size.w} × ${size.h} · `}
-                  {text ? `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ` : ''}
+                  {text
+                    ? `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'} · `
+                    : ''}
                   {bytes(view.size)}
                 </span>
               )

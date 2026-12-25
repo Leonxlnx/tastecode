@@ -62,7 +62,9 @@ const change = (file: string, added = 1) => ({
   added,
   removed: 0,
 })
-const changes = (files = [change('a.ts'), change('b.ts'), change('c.ts')]): Changes => ({
+const changes = (
+  files: Changes['files'] = [change('a.ts'), change('b.ts'), change('c.ts')],
+): Changes => ({
   repo: true,
   root: 'E:/work/app',
   branch: 'feature',
@@ -157,7 +159,7 @@ describe('the commit box at the foot of Changes', () => {
     engine.answers['repo.commit'] = () => ({ commit: HASH, branch: 'feature' })
     engine.answers['repo.draft'] = () => ({ message: 'fix: two' })
     const moved = { ...change('new.ts'), status: 'renamed' as const, from: 'old.ts' }
-    const files = [change('a.ts'), change('b.ts'), moved]
+    const files: Changes['files'] = [change('a.ts'), change('b.ts'), moved]
     await draw(changes(files))
     await settle()
     await act(async () => choose('E:/work/app', ['b.ts'], false))

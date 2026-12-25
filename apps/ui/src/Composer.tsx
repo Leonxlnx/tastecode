@@ -2023,7 +2023,7 @@ export function Composer({
         choices={WORKSPACES.filter((one) => one.id === 'local' || isolates).map((one) => ({
           id: one.id,
           label: one.label,
-          detail: one.detail,
+          detail: isolates ? one.detail : 'A separate copy needs a folder with git',
           icon: <one.icon />,
         }))}
         value={runsIn}

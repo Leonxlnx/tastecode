@@ -122,8 +122,13 @@ export const WORKSPACES: {
   detail: string
   icon: ComponentType<{ size?: number }>
 }[] = [
-  { id: 'local', label: 'Local', detail: 'In your own checkout', icon: LaptopIcon },
-  { id: 'worktree', label: 'Worktree', detail: 'Isolated, on its own branch', icon: WorktreeIcon },
+  { id: 'local', label: 'Local', detail: 'In the folder itself', icon: LaptopIcon },
+  {
+    id: 'worktree',
+    label: 'Worktree',
+    detail: 'In its own copy, on its own branch',
+    icon: WorktreeIcon,
+  },
 ]
 
 export const branchName = (text: string) => text.trim().replace(/\s+/g, '-')

@@ -70,6 +70,8 @@ const MAC = window.yolren
 /** Commit, or open the pull request, from the keyboard. */
 const SUBMIT_KEYS = MAC ? '⌘↩' : 'Ctrl Enter'
 
+const grouped = (count: number) => count.toLocaleString('en-US')
+
 /** The words of the foot, in one place. */
 export const COMMIT_WORDS = {
   message: 'Commit message',
@@ -80,8 +82,8 @@ export const COMMIT_WORDS = {
     inPart && files > 0
       ? 'Commit selected'
       : files === of
-        ? `Commit ${files} ${files === 1 ? 'file' : 'files'}`
-        : `Commit ${files} of ${of}`,
+        ? `Commit ${grouped(files)} ${files === 1 ? 'file' : 'files'}`
+        : `Commit ${grouped(files)} of ${grouped(of)}`,
   committed: (commit: string, branch?: string) =>
     `Committed ${commit.slice(0, 7)}${branch ? ` to ${branch}` : ''}`,
   push: 'Push',

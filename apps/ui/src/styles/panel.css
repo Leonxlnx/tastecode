@@ -1983,6 +1983,11 @@
   animation: yl-fade 240ms ease backwards;
 }
 
+/* A page's own white would show through at the rounded corners. */
+.yl-browser:has(> .yl-browser__over) > .yl-browser__view {
+  opacity: 0;
+}
+
 .yl-browser__over {
   position: absolute;
   z-index: 1;

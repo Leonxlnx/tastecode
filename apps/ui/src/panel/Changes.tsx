@@ -341,6 +341,8 @@ export function ChangesPane({ active, open }: PaneProps) {
       )
   }, [picking, reviewed])
 
+  const at = folder.path
+
   return (
     <>
       <PaneHead
@@ -351,9 +353,9 @@ export function ChangesPane({ active, open }: PaneProps) {
             UNREAD
           ) : (
             <>
-              {files.length} {files.length === 1 ? 'file' : 'files'}
-              <span className="yl-plus">+{added.toLocaleString()}</span>
-              <span className="yl-minus">−{removed.toLocaleString()}</span>
+              {files.length.toLocaleString('en-US')} {files.length === 1 ? 'file' : 'files'}
+              <span className="yl-plus">+{added.toLocaleString('en-US')}</span>
+              <span className="yl-minus">−{removed.toLocaleString('en-US')}</span>
             </>
           ))
         }
@@ -584,8 +586,9 @@ export function ChangesPane({ active, open }: PaneProps) {
           onChanged={() => setSpins((n) => n + 1)}
           onRun={
             open &&
+            at &&
             ((run) => {
-              askRun(folder.path, { name: 'git', run })
+              askRun(at, { name: 'git', run })
               open('terminal')
             })
           }
@@ -953,7 +956,7 @@ function DiffLines({
       {marks?.rest}
       {!all && lines.length > FIRST_LINES && (
         <button className="yl-more" onClick={onAll}>
-          Show all {lines.length.toLocaleString()} lines
+          Show all {lines.length.toLocaleString('en-US')} lines
         </button>
       )}
       {truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
