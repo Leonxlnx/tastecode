@@ -1921,9 +1921,11 @@
                   one of them from its row; a Stop covers the messages sent before it was pressed,
                   and one written after it runs; a message being handed over when a Stop ends the
                   agent goes back to the queue; after a restart Continue goes before the messages
-                  that wait, and changing the access mode leaves them waiting; messages go in the
-                  order Enter was pressed. A refused prompt waits for retry or removal. A restart
-                  returns unsent messages to their original chats for review</span
+                  that wait, and changing the access mode leaves them waiting; each waiting message
+                  keeps the agent, model and account it was written for, and a Stop also holds one
+                  that waits to go to another agent; messages go in the order Enter was pressed. A
+                  refused prompt waits for retry or removal. A restart returns unsent messages to
+                  their original chats for review</span
                 ></span
               ></label
             >
@@ -2575,11 +2577,12 @@
                   each an ordinary chat named "Run 1: …" in its own checkout on its own branch, from
                   the branch of the chat it was asked in; the start is answered at once and the runs
                   begin behind it; Parallel runs in the right panel shows each run's state, why it
-                  failed and what it changed, opens it, stops all, and keeps one after asking: its
-                  changes go to the folder of the chat the prompt came from, all or nothing, and not
-                  while a chat works there; every run's checkout is then removed and its branch
-                  stays, with uncommitted work saved on it; a group survives a restart, and a Keep
-                  the app closed during is undone; on unless TASTECODE_PARALLEL_RUNS=0</span
+                  failed and what it changed, opens it, stops all, and keeps one after asking right
+                  under it (an empty list puts /parallel 3 in the chat box): its changes go to the
+                  folder of the chat the prompt came from, all or nothing, and not while a chat
+                  works there; every run's checkout is then removed and its branch stays, with
+                  uncommitted work saved on it; a group survives a restart, and a Keep the app
+                  closed during is undone; on unless TASTECODE_PARALLEL_RUNS=0</span
                 ></span
               ></label
             >
@@ -2935,26 +2938,27 @@
                 >
                 <span class="d"
                   >Commit: an editable message, Draft from the background model, Copy and
-                  Ctrl/Cmd+Enter; it commits what Review shows, untracked files included, and waits
-                  while the chat's turn runs (workspace.commit: checkout lock, project-folder scope,
-                  message on stdin). Push or Publish the branch with its ahead count, never forced
-                  (workspace.push: same-named branch, sets the upstream). Create pull request: title
-                  and body from the last commit, a Draft toggle, into the default branch
-                  (pullRequests.create through gh, base always set, body on stdin), then a PR chip
-                  in the Review toolbar (pullRequests.forCheckout, keeping the branch, upstream and
-                  ahead count when GitHub cannot be asked or the remote is another host). An error
-                  under the box shows each of its lines, a git command as one to copy; a commit git
-                  refuses for want of a name and e-mail says "Git doesn’t know your name and e-mail
-                  yet. Set them once in a terminal, then commit again:" with the two git config
-                  commands (QA round 10, bug 7); A merge whose conflicts were resolved in the files
-                  can be committed. A commit has ten minutes, a push up to an hour as long as git
-                  keeps saying something; after five seconds either can be stopped
-                  (workspace.stopWrites). An error shows the end of a hook's output. The message and
-                  the forms are kept per folder, and how a push or commit ended stays until somebody
-                  has seen it. A branch that follows another branch offers Publish under its own
-                  name. With origin set to a fork, the form names the original repository and opens
-                  the pull request there, and nowhere it did not name; the push of a checked out
-                  fork goes back to that fork</span
+                  Ctrl/Cmd+Enter; it commits what Changes shows, untracked files included, except
+                  what was left out (see New on 25 December 2026), and waits while the chat's turn
+                  runs (workspace.commit: checkout lock, project-folder scope, message on stdin).
+                  Push or Publish the branch with its ahead count, never forced (workspace.push:
+                  same-named branch, sets the upstream). Create pull request: title and body from
+                  the last commit, a Draft toggle, into the default branch (pullRequests.create
+                  through gh, base always set, body on stdin), then a PR chip in the Review toolbar
+                  (pullRequests.forCheckout, keeping the branch, upstream and ahead count when
+                  GitHub cannot be asked or the remote is another host). An error under the box
+                  shows each of its lines, a git command as one to copy; a commit git refuses for
+                  want of a name and e-mail says "Git doesn’t know your name and e-mail yet. Set
+                  them once in a terminal, then commit again:" with the two git config commands (QA
+                  round 10, bug 7); A merge whose conflicts were resolved in the files can be
+                  committed. A commit has ten minutes, a push up to an hour as long as git keeps
+                  saying something; after five seconds either can be stopped (workspace.stopWrites).
+                  An error shows the end of a hook's output. The message and the forms are kept per
+                  folder, and how a push or commit ended stays until somebody has seen it. A branch
+                  that follows another branch offers Publish under its own name. With origin set to
+                  a fork, the form names the original repository and opens the pull request there,
+                  and nowhere it did not name; the push of a checked out fork goes back to that
+                  fork</span
                 ></span
               ></label
             >
@@ -3155,10 +3159,11 @@
                   this chat’s files changed since."). Undo steps through consecutive restores in
                   reverse order until the chat continues. Undo of a restore refuses when the
                   restored files were edited since, and names them. A folder the agent removed comes
-                  back with a restore, and a restore goes on when files that have nothing to do with
-                  it are gone. Turns a restore took out do not come back from the provider's saved
-                  session. A changed checkout is saved with 8 git starts instead of 12 before the
-                  agent gets the message, and saved states nobody needs any more are removed</span
+                  back with a restore, whole or not at all, and the edits card lists its files; a
+                  restore goes on when files that have nothing to do with it are gone. Turns a
+                  restore took out do not come back from the provider's saved session. A changed
+                  checkout is saved with 8 git starts instead of 12 before the agent gets the
+                  message, and saved states nobody needs any more are removed</span
                 ></span
               ></label
             >
@@ -5004,7 +5009,8 @@
                 <span class="d"
                   >Appearance has Light or dark (as the system, Light, Dark) and lists built-in and
                   local themes for the active look. The default is Syntax. Local theme files can be
-                  changed in a text editor.</span
+                  changed in a text editor; one that is broken says there what is wrong with
+                  it.</span
                 ></span
               ></label
             >
@@ -5060,7 +5066,7 @@
                 >Gradient background behind New chat and the first start
                 <span
                   class="ui ui-yes"
-                  title="features/backdrop (in dev with #3329). The default until the app’s own pictures (Dunes first) took its place on 25 December; a background that was chosen before stays."
+                  title="features/backdrop (in dev with #3329). The default until the app’s own pictures (Clouds first) took its place on 25 December; a background that was chosen before stays."
                   >new UI</span
                 >
                 <span class="d"
@@ -6120,15 +6126,15 @@
                 >Critique a page with the taste skill
                 <span class="ui ui-yes" title="Leon's item 5, 18 Dec.">new UI</span>
                 <span class="d"
-                  >Critique, a tool in the Browser's toolbar (the panel's and a Browser tab's) while
-                  a page is up: it puts a picture of the visible page at its current width (taken by
-                  the app, at most 1600 px wide; not the full height) and a request into the same
-                  chat box as the notes on the page: "Critique this page with the
+                  >Critique, in the More menu of the Browser's bar (the panel's and a Browser tab's)
+                  while a page is up: it puts a picture of the visible page at its current width
+                  (taken by the app, at most 1600 px wide; not the full height) and a request into
+                  the same chat box as the notes on the page: "Critique this page with the
                   design-taste-frontend skill. The picture shows (address) at (width) px wide. Say
                   what looks off, then fix it in the code." Nothing is sent by itself. For a chat
-                  whose agent takes no pictures the tool is labelled, and the bar says, Critique
-                  needs an agent that takes pictures, and nothing is taken. A picture that can't be
-                  taken says so.</span
+                  whose agent takes no pictures the menu and the bar say that Critique needs an
+                  agent that takes pictures, and nothing is taken. A picture that can't be taken
+                  says so.</span
                 ></span
               ></label
             >
@@ -6593,22 +6599,22 @@
                   that don't fit fold into an N more button (#2780); a tab can also be a Browser or
                   a Terminal (#2978 #2988 #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat
                   tab at once, a Browser or Terminal tab opens from the palette (New Browser tab,
-                  New Terminal tab), the Browser pane's Open in a tab moves its page up, and a
-                  link's menu has Open in Tab; a Browser tab is named by its page, a Terminal tab
-                  keeps its shell while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9
-                  switch tabs from inside a Terminal too; its shell keeps Ctrl+K, B, N, T and W, and
-                  Settings › Keyboard shortcuts says "not in a Terminal" beside those; from inside a
-                  Browser page the tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9,
-                  Ctrl+T, Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read
-                  from the same list (<code>appKeys.ts</code>, its rows marked
-                  <code>fromPages</code>), while the page keeps every other key, Ctrl+K, Ctrl+B and
-                  Ctrl+J among them), and both come back after a restart in their order, a Browser
-                  tab on its address (one whose page flooded its console and was slowed down or
-                  ended shows that address over its start page and loads it only on Enter or Reload,
-                  and says why it waits); a chat tab further back than the one just left gives its
-                  rows back after a second and draws only what is on the screen when it comes back,
-                  at the same place; the window's top row is 44 px high (was 40), the tabs and the
-                  sidebar's and window's buttons 8 px under its upper edge
+                  New Terminal tab), the Browser pane's Open in a tab, in its More menu, moves its
+                  page up, and a link's menu has Open in Tab; a Browser tab is named by its page, a
+                  Terminal tab keeps its shell while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and
+                  Ctrl+1-9 switch tabs from inside a Terminal too; its shell keeps Ctrl+K, B, N, T
+                  and W, and Settings › Keyboard shortcuts says "not in a Terminal" beside those;
+                  from inside a Browser page the tab keys of that list work (Ctrl+Tab,
+                  Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T, Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps
+                  them from its pages, read from the same list (<code>appKeys.ts</code>, its rows
+                  marked <code>fromPages</code>), while the page keeps every other key, Ctrl+K,
+                  Ctrl+B and Ctrl+J among them), and both come back after a restart in their order,
+                  a Browser tab on its address (one whose page flooded its console and was slowed
+                  down or ended shows that address over its start page and loads it only on Enter or
+                  Reload, and says why it waits); a chat tab further back than the one just left
+                  gives its rows back after a second and draws only what is on the screen when it
+                  comes back, at the same place; the window's top row is 44 px high (was 40), the
+                  tabs and the sidebar's and window's buttons 8 px under its upper edge
                   (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>, <code>tabs.ts</code>,
                   <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>); each New chat tab keeps
                   its own unsent text, also over a restart; the tab of a chat read from another app
@@ -6693,9 +6699,10 @@
                 >Side chat that pops out into its own small window
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >pinnable above other apps, with a searchable history; with no model picked it
-                  runs on the agents' default of the moment, the same in the panel and the window
-                  (<code>panel/SideChat.tsx</code>, <code>SideChatWindow.tsx</code>)</span
+                  >pinnable above other apps, with a searchable history; a deleted one can be
+                  brought back with Undo for ten seconds; Stop stays while you type; with no model
+                  picked it runs on the agents' default of the moment, the same in the panel and the
+                  window (<code>panel/SideChat.tsx</code>, <code>SideChatWindow.tsx</code>)</span
                 ></span
               ></label
             >
@@ -6884,7 +6891,7 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Four backgrounds that come with the app: Dunes, Horizon, Clouds and Syntax
+                >Four backgrounds that come with the app: Clouds, Dunes, Horizon and Syntax
                 <span class="ui ui-yes" title="features/backdrop/scenes.ts, scenes/, live.ts"
                   >new UI</span
                 >
@@ -6893,7 +6900,7 @@
                   of itself (these four, Gradient, Pattern, Picture, Off, and Theme where the theme
                   brings a wallpaper); one press changes the page at once in a soft fade. Each of
                   the four has a dark and a light version and moves slowly; Motion off, reduced
-                  motion or a window nobody is at leaves a still picture. Dunes is the default for
+                  motion or a window nobody is at leaves a still picture. Clouds is the default for
                   whoever never chose one; a background that was chosen stays</span
                 ></span
               ></label
@@ -7039,6 +7046,52 @@
                   checkout, and what a .worktreeinclude file in the project names (at most 2,000
                   files or 256 MB); only files git ignores in both places, never over one that is
                   there and never through a link</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Choose files and blocks for a commit
+                <span
+                  class="ui ui-yes"
+                  title="features/commit/Pick.tsx, apps/server/src/commit-parts.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Changes has a tick before each file and in the head of each block of an open
+                  file; everything goes into the commit until it is left out, and what is left out
+                  stays out over a chat switch and a restart. The files on disk are not touched, and
+                  what else was staged stays staged. A merge is always committed whole. Ship takes
+                  the same choice</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Undo the last commit, and a drafted message
+                <span class="ui ui-yes" title="panel/Commit.tsx, repo.undo">new UI</span>
+                <span class="d"
+                  >Undo under Changes takes the commit just made back: its changes are there again
+                  and its message is in the box. Not once it is pushed, once another commit is on
+                  top, or for a merge. Undo after Draft brings the typed words back. A push that got
+                  no answer, has no access or meets a protected branch says so in plain words, with
+                  what to do next</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A Terminal that ended starts again
+                <span class="ui ui-yes" title="Terminal.tsx">new UI</span>
+                <span class="d"
+                  >Enter starts it again in its place. A shell nobody typed in ends by itself when
+                  its folder was left behind; the last two folders keep theirs</span
                 ></span
               ></label
             >
