@@ -755,7 +755,7 @@ const HeadChanges = memo(
 export function ChatView({
   id,
   active,
-  leaving,
+  fading,
   onInfo,
   onChanges,
   onNew,
@@ -768,7 +768,7 @@ export function ChatView({
   /** Whether its tab is the one that's up: its chat box then takes the keyboard. */
   active?: boolean
   /** Its tab was left a moment ago and the page still fades: its marks go on until it is out. */
-  leaving?: boolean
+  fading?: boolean
   onInfo: () => void
   onChanges: () => void
   onNew: () => void
@@ -781,7 +781,7 @@ export function ChatView({
   // In a tab out of sight the answer is not drawn as it streams (heldChat.ts), and the working
   // line has no moving mark and no clock.
   const follows = active !== false || !working
-  const moves = active !== false || leaving === true
+  const moves = active !== false || fading === true
   const data = useHeldChat(id, active !== false, working)
   const info = data.info
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).

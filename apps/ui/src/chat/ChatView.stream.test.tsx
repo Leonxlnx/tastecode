@@ -84,13 +84,13 @@ afterEach(async () => {
 })
 
 const nothing = () => {}
-const draw = (active: boolean, leaving = false) =>
+const draw = (active: boolean, fading = false) =>
   act(() =>
     root!.render(
       <ChatView
         id="c1"
         active={active}
-        leaving={leaving}
+        fading={fading}
         onInfo={nothing}
         onChanges={nothing}
         onNew={nothing}
