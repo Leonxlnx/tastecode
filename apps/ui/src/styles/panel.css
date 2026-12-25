@@ -115,9 +115,11 @@
   width: 100%;
 }
 
-.nd .nd-body,
-.nd .nd-views {
-  transition: opacity 260ms ease 240ms;
+/* Shown again (Show chat): its words come in once the panel has given it most of its width. Only
+   while the panel is still over it: a page that gives way to another has its own pace (desktop.css,
+   .yl-page), which this rule must never slow down. */
+.nd[data-wide] :is(.nd-body, .nd-views) {
+  transition: opacity 200ms ease 140ms;
 }
 
 .nd[data-chat='hidden'] :is(.nd-body, .nd-views) {

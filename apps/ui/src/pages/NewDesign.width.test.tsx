@@ -228,6 +228,15 @@ describe('a window with no room for a chat beside the panel', () => {
   })
 })
 
+it('lets a page come in at its own pace: no other sheet slows every page down', () => {
+  const styles = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles')
+  const sheets = ['panel.css', 'new-design.css', 'chat.css']
+  for (const sheet of sheets) {
+    const css = readFileSync(path.join(styles, sheet), 'utf8')
+    expect(css, sheet).not.toMatch(/\n(\.nd )?\.nd-body[^{]*\{[^}]*transition/)
+  }
+})
+
 describe('the width a hidden chat page is laid out at (desktop.css)', () => {
   const css = readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles', 'desktop.css'),
