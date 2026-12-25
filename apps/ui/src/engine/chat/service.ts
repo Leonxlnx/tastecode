@@ -85,7 +85,7 @@ import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
 import { createReview } from './review'
-import type { PlacesService } from './places'
+import { snoozedUntil, type PlacesService } from './places'
 import { commandHoldsUntil } from '../shell/background'
 import {
   answered,
@@ -141,6 +141,7 @@ export const NOT_PINNED = 'Couldn’t pin that chat.'
 export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
 export const NOT_ARCHIVED = 'Couldn’t archive that chat.'
 export const NOT_UNARCHIVED = 'Couldn’t bring that chat back.'
+export const NOT_SNOOZED = 'Couldn’t snooze that chat.'
 export const DISK_FULL = 'Your disk is full. Chats can’t be saved until there is space again.'
 export const NOT_DELETED = 'Couldn’t delete that chat.'
 export const NOT_DELETED_WORK =
@@ -525,6 +526,7 @@ export function createChatService(deps: {
         if (until !== undefined) ages = Math.min(ages ?? until, until)
         const ended = kind ? undefined : endings.of(session.id)
         const liveUpdated = activityAt.get(session.id)
+        const snoozed = snoozedUntil(session)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
@@ -532,6 +534,7 @@ export function createChatService(deps: {
             unread: local.unread(session.id),
             kind,
             archived: places.archived(session),
+            ...(snoozed === undefined ? {} : { snoozed }),
             ...(ended ? { ended } : {}),
             ...(waits ? { waiting: waits } : {}),
             ...(session.writingBeside ? { beside: session.writingBeside.map(local.uiId) } : {}),
@@ -2981,22 +2984,52 @@ export function createChatService(deps: {
   }
 
   /** Puts a chat away (the server settles it), or brings it back. */
-  function archive(ui: string, archived: boolean) {
+  function archive(ui: string, archived: boolean, undo: boolean) {
     const threadId = threadOf(ui)
     const entry = threadId ? projects.session(threadId) : undefined
     if (!threadId || !entry) return
     if (places.archived(entry.session) === archived) return
-    const turn = (shelving.get(threadId) ?? 0) + 1
-    shelving.set(threadId, turn)
-    // Shown at once; the server's own lifecycle takes its place when it answers.
-    projects.patch(threadId, {
-      lifecycle: archived
+    shelve(
+      threadId,
+      archived
         ? { state: 'settled', settledAt: Date.now(), reason: 'manual' }
         : { state: 'active', keepActive: false },
-    })
-    const asked: Promise<ResultOf<'thread.settle'>> = archived
-      ? request('thread.settle', { threadId })
-      : request('thread.unsettle', { threadId })
+      archived
+        ? request('thread.settle', { threadId })
+        : request('thread.unsettle', { threadId, ...(undo ? { undo } : {}) }),
+      archived ? NOT_ARCHIVED : NOT_UNARCHIVED,
+    )
+  }
+
+  /** Puts a chat away until a time, when the server brings it back; null: brings it back now. */
+  function snooze(ui: string, until: number | null, undo: boolean) {
+    const threadId = threadOf(ui)
+    const entry = threadId ? projects.session(threadId) : undefined
+    if (!threadId || !entry) return
+    if ((snoozedUntil(entry.session) ?? null) === until) return
+    shelve(
+      threadId,
+      until === null
+        ? { state: 'active', keepActive: false }
+        : { state: 'snoozed', snoozedAt: Date.now(), wakeAt: until },
+      until === null
+        ? request('thread.unsnooze', { threadId, ...(undo ? { undo } : {}) })
+        : request('thread.snooze', { threadId, wakeAt: until }),
+      until === null ? NOT_UNARCHIVED : NOT_SNOOZED,
+    )
+  }
+
+  /** Shows a chat's new lifecycle at once; the server's own takes its place when it answers,
+      and one it refused goes back, saying `refused`. */
+  function shelve(
+    threadId: string,
+    lifecycle: ResultOf<'thread.settle'>['lifecycle'],
+    asked: Promise<ResultOf<'thread.settle'>>,
+    refused: string,
+  ) {
+    const turn = (shelving.get(threadId) ?? 0) + 1
+    shelving.set(threadId, turn)
+    projects.patch(threadId, { lifecycle })
     asked
       .then(({ lifecycle }) => {
         if (shelving.get(threadId) === turn) projects.patch(threadId, { lifecycle })
@@ -3004,7 +3037,7 @@ export function createChatService(deps: {
       .catch(() => {
         if (shelving.get(threadId) !== turn) return
         projects.unpatch(threadId, 'lifecycle')
-        emit({ type: 'engine.notice', text: archived ? NOT_ARCHIVED : NOT_UNARCHIVED })
+        emit({ type: 'engine.notice', text: refused })
         void projects.refresh()
       })
       .finally(() => {
@@ -3177,7 +3210,12 @@ export function createChatService(deps: {
       case 'chat.pin':
         return pin(message.chat, message.pinned === true)
       case 'chat.archive':
-        return archive(message.chat, message.archived === true)
+        return archive(message.chat, message.archived === true, message.undo === true)
+      case 'chat.snooze': {
+        const { until } = message
+        if (until !== null && !Number.isSafeInteger(until)) return
+        return snooze(message.chat, until, message.undo === true)
+      }
       case 'chat.commands': {
         const ask: CommandsAsk = message
         return void commands({
