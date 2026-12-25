@@ -133,7 +133,7 @@ export class DemoSchedules {
           outcome: 'started',
           dueAt: at - 17 * HOUR,
           at: at - 17 * HOUR,
-          threadId: first!.sessions[0]!.id,
+          threadId: first!.chats[0]!.id,
         },
       },
       {
