@@ -5994,7 +5994,12 @@ export class Orchestrator {
       const succeeded =
         event.item.status === 'completed' &&
         (event.item.exitCode === undefined || event.item.exitCode === 0)
-      const targets = shell.ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
+      const targets = shell.ran(
+        event.item.id,
+        event.item.command,
+        event.item.cwd,
+        !succeeded || event.item.background,
+      )
       if (targets.length > 0 && succeeded) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
         const prefix = `${event.item.id}:`

@@ -36,6 +36,7 @@ import type {
   ApprovalMode,
   Capabilities,
   DomainEvent,
+  Item,
   McpServer,
   McpServerConfig,
   Model,
@@ -2559,6 +2560,19 @@ const fileEdit = (path: string, turnId: string): DomainEvent => ({
     status: 'completed',
     path,
     createdAt: 0,
+  },
+})
+
+const ranCommand = (id: string, command: string, more: Partial<Item> = {}): DomainEvent => ({
+  type: 'item.completed',
+  item: {
+    id,
+    turnId: 's1-turn',
+    type: 'command',
+    status: 'completed',
+    command,
+    createdAt: 0,
+    ...more,
   },
 })
 
@@ -12576,6 +12590,31 @@ describe('rolling a session back', () => {
       { timeout: 15_000 },
     )
     expect(store.turnDiff(thread.id, 's1-turn')).toContain('+new words')
+    await orchestrator.disposeAll()
+  })
+
+  it('names on the card, and undoes, the file written beside a command in the background', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const other = path.join(repo, 'packages', 'web', 'file.txt')
+    mkdirSync(path.dirname(other), { recursive: true })
+    writeFileSync(other, 'original\n')
+    const thread = await orchestrator.startThread('claude-code', repo)
+    await orchestrator.sendTurn(thread.id, 'start the app and change the file')
+    sessions[0]!.emit(ranCommand('c1', 'cd packages/web && pnpm dev', { background: true }))
+    writeFileSync(path.join(repo, 'file.txt'), 'the chat changed this\n')
+    writeFileSync(other, 'the user changed this\n')
+    sessions[0]!.emit(ranCommand('c2', 'echo "the chat changed this" > file.txt'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+    await vi.waitFor(() => expect(store.turnDiff(thread.id, 's1-turn')).toBeTruthy(), {
+      timeout: 15_000,
+    })
+    const diff = store.turnDiff(thread.id, 's1-turn')!
+    expect(diff).toContain('+the chat changed this')
+    expect(diff).not.toContain('packages/web')
+    await orchestrator.undoTurnChanges(thread.id, 's1-turn', diff)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    expect(readFileSync(other, 'utf8')).toBe('the user changed this\n')
     await orchestrator.disposeAll()
   })
 
