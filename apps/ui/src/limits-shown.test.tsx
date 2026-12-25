@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // status over a chat said "Limits not read yet" for as long as they were open.
 const readLimits = vi.hoisted(() => vi.fn<(agent: string, account: string) => void>())
 let agents: Agent[] = []
+let now = 1_000
 vi.mock('./agents', async (actual) => ({
   ...(await actual<typeof import('./agents')>()),
   useAgents: () => ({ known: true, complete: true, agents }),
-  useNow: () => 1_000,
+  useNow: () => now,
   readLimits,
 }))
 
@@ -44,6 +45,7 @@ beforeEach(() => {
   HTMLElement.prototype.showPopover ??= () => {}
   HTMLElement.prototype.hidePopover ??= () => {}
   readLimits.mockClear()
+  now = 1_000
   page = document.createElement('div')
   page.className = 'nd'
   document.body.append(page)
@@ -77,6 +79,22 @@ describe('limits not read yet', () => {
     expect(readLimits).not.toHaveBeenCalled()
   })
 
+  it('are read again once a window has started over, which says no old share', () => {
+    const full = [{ ...limits[0]!, percent: 100, resetsAt: 2_000 }]
+    agents = [agent([account('default', { limits: full })])]
+    status()
+    expect(page.textContent).toContain('100%')
+    readLimits.mockClear()
+    now = 2_500
+    status()
+    status()
+    expect(readLimits.mock.calls).toEqual([['codex', 'default']])
+    expect(page.textContent).not.toContain('100%')
+    expect(page.textContent).toContain('Unknown')
+    expect(page.querySelector('[data-high]')).toBeNull()
+    expect(page.innerHTML).not.toContain('Resets in')
+  })
+
   it('are read for the account whose row is opened in the profile menu', () => {
     agents = [agent([account('default', { limits }), account('second')])]
     const anchor = createRef<HTMLButtonElement>()
@@ -106,5 +124,14 @@ describe('limits not read yet', () => {
     // Closing it asks for nothing.
     act(() => row('second').click())
     expect(readLimits).toHaveBeenCalledTimes(2)
+
+    // A window that starts over under an open row is read again, once.
+    const passing = { limits: [{ ...limits[0]!, resetsAt: 2_000 }] }
+    agents = [agent([account('default', passing), account('second', passing)])]
+    act(() => root.render(menu(true)))
+    now = 2_500
+    act(() => root.render(menu(true)))
+    act(() => root.render(menu(true)))
+    expect(readLimits.mock.calls.slice(2)).toEqual([['codex', 'default']])
   })
 })

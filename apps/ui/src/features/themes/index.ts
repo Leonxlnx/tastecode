@@ -7,7 +7,6 @@ import type { Theme, ThemeProblem } from '@harness/contracts'
 import { builtInThemes } from '@harness/themes'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { onLook, shownLook, type Look } from '../../theme'
-import { useBackdrop } from '../backdrop/config'
 import { onThemes, slidersOf, themesView, watchThemes } from './store'
 
 export {
@@ -57,14 +56,13 @@ export function useThemeProblems(look?: Look): readonly ThemeProblem[] {
 }
 
 /** The current theme's wallpaper, and whether the person keeps a background of their own over it
-    (`own`, which holds under a theme without a wallpaper too). */
+    (`own`, said for each theme: Off chosen under one theme takes no other its wallpaper). */
 export function useThemeWallpaper(look?: Look) {
   const { ownBackground } = useView()
   const now = useShownLook()
   const theme = useCurrentTheme(look)
   const wallpaper = theme.sides[look ?? now]?.wallpaper
-  const { source } = useBackdrop()
-  const own = ownBackground[look ?? now] || source === 'off'
+  const own = ownBackground[look ?? now]
   return { theme, wallpaper, own, used: wallpaper !== undefined && !own }
 }
 

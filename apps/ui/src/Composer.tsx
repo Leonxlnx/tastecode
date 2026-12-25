@@ -1327,7 +1327,7 @@ export function Composer({
   }) => {
     // Another model keeps the effort's intent on its own scale (models.ts: carryEffort).
     const next = change.model ? modelById(change.model) : undefined
-    const carried = next ? carryEffort(level, inUse, next) : undefined
+    const carried = next ? carryEffort(level, inUse, next, chat?.id) : undefined
     if (carried !== undefined) setEffort(carried)
     // Only merge explicitly changed defaults into saved choices (S015): never let an open
     // chat's mode or an agent's fallback mode widen defaults for new chats.
@@ -1365,8 +1365,11 @@ export function Composer({
             ...(runsIt.agent !== currentAgent
               ? {
                   agent: runsIt.agent,
-                  // In a mode the agent it moves to can run.
-                  mode: runnableMode(runsIt.agent, change.mode ?? mode.id),
+                  // In a mode the agent it moves to can run. Before the chat is read the box
+                  // still has New chat's mode: the engine takes the chat's own then.
+                  ...(chatRead || change.mode || pickedBeforeRead.current.mode
+                    ? { mode: runnableMode(runsIt.agent, change.mode ?? mode.id) }
+                    : {}),
                 }
               : {}),
           }
@@ -1379,7 +1382,7 @@ export function Composer({
     setEffort(picked)
     choose({ effort: picked })
   }
-  const scale = useEffortScale(inUse, level, pickEffort)
+  const scale = useEffortScale(inUse, level, pickEffort, chat?.id)
 
   const openTray = (which: TrayMenu) => (e: MouseEvent<HTMLButtonElement>) => {
     const fromKeys = e.detail === 0

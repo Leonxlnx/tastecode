@@ -124,6 +124,12 @@ export function createQueue<C extends Queued>(deps: {
     return were
   }
 
+  /** These are on their way no longer, though no turn started for them. */
+  function settled(chat: C, items: readonly string[]) {
+    const said = told.get(chat.ui)
+    for (const id of items) said?.away.delete(id)
+  }
+
   /** No turn runs or starts, the server says: nothing is on its way, and what still waits does so
       until you send again. */
   function nothingStarts(chat: C) {
@@ -215,6 +221,7 @@ export function createQueue<C extends Queued>(deps: {
     lists,
     away,
     began,
+    settled,
     nothingStarts,
     canSteer: (chat: C) => told.get(chat.ui)?.steer === true,
   }

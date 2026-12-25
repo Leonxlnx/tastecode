@@ -8743,6 +8743,18 @@ export class Orchestrator {
     return (await this.unsavedWork(threadId)) !== 'clean'
   }
 
+  /** Git forgot this chat's checkout, but its folder could not go: what is left of it. */
+  async checkoutLeftBehind(threadId: string): Promise<boolean> {
+    const stored = this.#store.thread(threadId)
+    const removing = this.#store.worktreeRemoval(threadId)
+    if (!stored || removing === undefined) return false
+    return isLeftover({
+      path: removing,
+      branch: stored.worktreeBranch ?? '',
+      repoPath: resolveWorkspacePath(stored.projectPath),
+    })
+  }
+
   /** The same, with `unknown` told apart: git could not say, as on a timeout. */
   async unsavedWork(threadId: string): Promise<CheckoutState> {
     const stored = this.#store.thread(threadId)
