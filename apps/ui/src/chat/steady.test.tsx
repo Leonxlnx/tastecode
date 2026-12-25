@@ -131,6 +131,10 @@ describe('the last line of what has arrived', () => {
     ['```ts\nconst a\n``', '```ts\nconst a'],
     ['Text\n| a | b', 'Text'],
     ['| a | b |\n|--', ''],
+    // A table's row waits until it is whole.
+    ['| a | b |\n|--|--|\n| 1 | tw', '| a | b |\n|--|--|'],
+    ['| a | b |\n|--|--|\n| 1 |', '| a | b |\n|--|--|'],
+    ['| a | b |\n|--|--|\n| 1 | two |', '| a | b |\n|--|--|\n| 1 | two |'],
   ]
   for (const [arrived, shown] of cases)
     it(`${JSON.stringify(arrived)} shows as ${JSON.stringify(shown)}`, () =>
@@ -147,7 +151,7 @@ describe('the last line of what has arrived', () => {
       'Take $\\left[a, b\\right)$ for',
       'Here $f(*args)$ then',
       'Here \\(f(*args)\\) then',
-      '| a | b |\n|---|---|\n| 1',
+      '| a | b |\n|---|---|\n| 1 | 2 |',
       '```ts\nconst a = "**b',
       '```ts\nconst a = 1\n```',
       `The \` key ${'and more words '.repeat(30)}`,

@@ -223,3 +223,46 @@ describe('DemoTransport', () => {
     await expect(transport.request('providers.list', {})).rejects.toThrow('closed')
   })
 })
+
+describe('the scenes', () => {
+  const play = async (text: string) => {
+    const threadId = await newChat()
+    await call(transport.request('thread.sendTurn', { threadId, text }))
+    return threadId
+  }
+
+  it('waits for the answer to its ask, then goes on', async () => {
+    const threadId = await play('approve: go')
+    await vi.advanceTimersByTimeAsync(5_000)
+    const asked = events.find((entry) => entry.event.type === 'approval.requested')?.event
+    expect(asked).toBeDefined()
+    expect(completedTurn(threadId)).toEqual([])
+    const approvalId = asked!.type === 'approval.requested' ? asked!.request.id : ''
+    await call(
+      transport.request('thread.respondToApproval', {
+        threadId,
+        approvalId,
+        decision: 'approve',
+      }),
+    )
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(completedTurn(threadId).map((turn) => turn.status)).toEqual(['completed'])
+  })
+
+  it('ends a failing turn as failed', async () => {
+    const threadId = await play('fail: go')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(completedTurn(threadId).map((turn) => turn.status)).toEqual(['failed'])
+  })
+
+  it('hands over all of a text that comes in bursts', async () => {
+    const threadId = await play('bursts: go')
+    await vi.advanceTimersByTimeAsync(120_000)
+    const said = events
+      .filter((entry) => entry.threadId === threadId && entry.event.type === 'item.delta')
+      .map((entry) => (entry.event.type === 'item.delta' ? entry.event.textDelta : ''))
+      .join('')
+    expect(said).toContain('I will start with the storage layer and its tests.')
+    expect(completedTurn(threadId)).toHaveLength(1)
+  })
+})

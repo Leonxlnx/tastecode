@@ -29,6 +29,7 @@ import { PencilIcon, SendIcon } from '../icons'
 import { inView } from '../message'
 import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
+import { backToBox } from './backToBox'
 import { Act } from './items'
 import { pictureOf } from './Lightbox'
 import { CONTINUE } from './resume'
@@ -257,6 +258,10 @@ export function QueueRowActs({ chat, item }: { chat: string; item: Said }) {
     const box = root.current?.closest('.yl-thread')?.querySelector<HTMLElement>('.yl-chat__field')
     void run(() => editQueued(chat, item, box ?? null))
   }
+  const remove = () => {
+    void run(() => unqueue(chat, item.id))
+    backToBox(root.current)
+  }
   return (
     <span ref={root} className="yl-queue__acts" inert={busy}>
       {editable(item) && (
@@ -264,7 +269,7 @@ export function QueueRowActs({ chat, item }: { chat: string; item: Said }) {
           <PencilIcon size={14} />
         </Act>
       )}
-      <Act label="Remove" hints onClick={() => void run(() => unqueue(chat, item.id))}>
+      <Act label="Remove" hints onClick={remove}>
         <CloseIcon size={14} />
       </Act>
     </span>

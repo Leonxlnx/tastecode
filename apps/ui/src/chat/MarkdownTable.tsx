@@ -1,6 +1,7 @@
 /** A table in an answer, scrolling sideways inside itself when it's wider, with Copy at its
     corner under the pointer. Styles: chat.css. */
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { glideColumns } from './columns'
 import { CopyPill } from './CopyPill'
 import { tabbed, type Align } from './table'
 
@@ -16,9 +17,12 @@ export function MarkdownTable({
   align: readonly Align[]
   draw: (text: string) => ReactNode
 }) {
+  const box = useRef<HTMLDivElement>(null)
+  const columns = head.length
+  useLayoutEffect(() => (box.current ? glideColumns(box.current) : undefined), [columns])
   return (
     <div className="yl-md__sheet">
-      <div className="yl-md__table">
+      <div className="yl-md__table" ref={box}>
         <table>
           <thead>
             <tr>
