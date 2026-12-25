@@ -160,12 +160,13 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-y: auto;
   overflow-anchor: none;
   /* TasteCode's: the transcript fades out under the chat's head and above the prompt bar, so a
-     line is never cut hard at either edge. */
+     line is never cut hard at either edge. As high as the column's own room under its last row
+     (.yl-thread__col): at the end of a chat nothing of the newest line or card is faded. */
   mask-image: linear-gradient(
     to bottom,
     transparent 0,
     #000 18px,
-    #000 calc(100% - 56px),
+    #000 calc(100% - 28px),
     transparent 100%
   );
 }
