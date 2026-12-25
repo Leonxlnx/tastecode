@@ -1087,6 +1087,26 @@ describe('full T3 Code import', () => {
     await expect(run('t3-code')).resolves.toMatchObject({ matched: 2, deleted: 1 })
   })
 
+  it('copies a chat whose session is archived at its provider, which is in no list here', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [{ id: 'chat', folder: site, native: 'native' }])
+    store.addProject(site)
+    const { service: scanner, run } = await service({
+      t3,
+      sessions: [{ ...session('native', site), archived: true }],
+    })
+    expect(store.thread('external:codex:native')?.closedAt).toBeDefined()
+    const { chats } = await scanner.scan()
+    expect(chats).toEqual([
+      expect.objectContaining({ id: 't3-code:chat', imported: false, continuation: 'copy' }),
+    ])
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, matched: 0, failed: 0 })
+    expect(store.thread(importedThreadId('t3-code', 'chat'))?.closedAt).toBeUndefined()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 1 })
+  })
+
   it('can import only an empty project', async () => {
     const site = folder('site')
     const t3 = path.join(root, 't3')

@@ -439,12 +439,20 @@ export class ChatImportService {
     const { store } = this.deps
     const copy = importedThreadId(source, saved.id)
     if (store.hasImportedChat(copy)) return copy
-    if (known && store.thread(known)) return known
+    // A session archived at its provider is a closed chat here, in no list, and cannot be gone on
+    // with. A chat its app still shows is not here with that: it comes in as a copy.
+    const hidden = (id: string) =>
+      !saved.archived &&
+      store.thread(id)?.closedAt !== undefined &&
+      id.startsWith('external:') &&
+      !store.hasLocalHistory(id)
+    if (known && store.thread(known)) return hidden(known) ? undefined : known
     if (!saved.nativeSession || saved.mergedSessions?.length) return undefined
     const external = store.thread(`external:${saved.provider}:${saved.nativeSession}`)
     return external &&
       samePath(external.projectPath, saved.workspacePath) &&
-      store.hasImportedChat(external.id)
+      store.hasImportedChat(external.id) &&
+      !hidden(external.id)
       ? external.id
       : undefined
   }
