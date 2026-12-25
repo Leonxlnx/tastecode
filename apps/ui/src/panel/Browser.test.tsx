@@ -1028,7 +1028,7 @@ describe('what the Browser says over a page that failed to load', () => {
   it('says it plainly when nothing answered, the site is unknown or there is no connection', () => {
     expect(loadFailure(-102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:4969/x')).toEqual({
       title: "Can't reach this page",
-      detail: '127.0.0.1:4969/x · nothing answered',
+      detail: 'Nothing answered at 127.0.0.1:4969/x',
     })
     expect(loadFailure(-105, 'ERR_NAME_NOT_RESOLVED', 'https://nope.invalid/').title).toBe(
       "Can't find this site",

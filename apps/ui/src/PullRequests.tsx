@@ -1179,7 +1179,7 @@ export function PullRequests({
       : state === 'signed-out'
         ? {
             title: 'Sign in to GitHub',
-            detail: `${PRODUCT_NAME} reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.`,
+            detail: `See, review and merge your pull requests here. Your sign-in stays with GitHub’s own tool; ${PRODUCT_NAME} never sees it.`,
           }
         : state === 'failed'
           ? {

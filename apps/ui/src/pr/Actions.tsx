@@ -46,7 +46,6 @@ type Line = {
 
 function lineOf(state: PrState, method: PrMergeMethod, repo: string): Line {
   const into = `Merge into ${state.base}`
-  const how = METHOD_WORDS[method].label
   if (state.state === 'closed')
     return {
       title: 'Closed',
@@ -106,7 +105,7 @@ function lineOf(state: PrState, method: PrMergeMethod, repo: string): Line {
     }
   return {
     title: into,
-    about: state.deletesBranch ? `${how} · its branch is deleted after` : how,
+    about: state.deletesBranch ? 'Its branch is deleted afterwards' : METHOD_WORDS[method].detail,
     methods: true,
     act: { kind: 'merge' },
   }

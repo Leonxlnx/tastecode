@@ -168,7 +168,7 @@ export function loadFailure(
   if (code === -105 || code === -137)
     return { title: "Can't find this site", detail: `${where} · check the address` }
   if (code === -102)
-    return { title: "Can't reach this page", detail: `${where} · nothing answered` }
+    return { title: "Can't reach this page", detail: `Nothing answered at ${where}` }
   return {
     title: "Can't reach this page",
     detail: `${where} · ${reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`,
