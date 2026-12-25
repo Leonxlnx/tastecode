@@ -43,6 +43,7 @@ import {
 } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { BrowserTabState } from '../pageKinds'
+import { useLinger } from '../linger'
 import { reducedMotion } from '../pages/motion'
 import type { PaneProps } from '../RightPanel'
 import { askTab, canAskTab } from '../tabAsk'
@@ -974,6 +975,10 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     else if (frame.current) frame.current.src = url
   }
 
+  // What lies over the page, or stands for it, fades off it instead of being cut.
+  const over = useLinger(failed ? [failed] : NONE, overKey, OVER_OUT_MS)[0]
+  const starting = useLinger(first ? NONE : START, String, OVER_OUT_MS)[0]
+
   return (
     <>
       <header className="yl-pane__head yl-browser__head">
@@ -1148,15 +1153,20 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             onExit={endNotes}
           />
         )}
-        {failed && (
-          <div className="yl-browser__over">
+        {over && (
+          <div
+            key={over.key}
+            className="yl-browser__over"
+            data-gone={over.gone || undefined}
+            inert={over.gone}
+          >
             <Empty
-              {...loadFailure(failed.code, failed.reason, failed.url)}
+              {...loadFailure(over.item.code, over.item.reason, over.item.url)}
               action={
-                (failed.code === -20 && outside(failed.url)) || {
+                (over.item.code === -20 && outside(over.item.url)) || {
                   label: 'Try again',
                   icon: <RefreshIcon />,
-                  onClick: () => go(failed.url, session),
+                  onClick: () => go(over.item.url, session),
                 }
               }
             />
@@ -1171,7 +1181,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             />
           </div>
         )}
-        {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
+        {starting && <StartPage ports={ports} onOpen={go} waiting={waiting} gone={starting.gone} />}
       </div>
       {real && <Downloads />}
       {real && <FullScreenNote view={view} />}
@@ -1197,17 +1207,25 @@ function ServerIcon({ port }: { port: number }) {
 export const WAITING_DETAIL =
   'This page froze the window last time, so it waits. Press Enter in the address or Reload to load it.'
 
+const NONE: readonly never[] = []
+const START: readonly string[] = ['start']
+const overKey = (one: { url: string; code: number }) => `${one.code} ${one.url}`
+const OVER_OUT_MS = 120
+
 function StartPage({
   ports,
   onOpen,
   waiting,
+  gone,
 }: {
   ports: { port: number; command: string }[] | null
   onOpen: (url: string) => void
   waiting: boolean
+  /** On its way out, over the page that opens. */
+  gone: boolean
 }) {
   return (
-    <div className="yl-start">
+    <div className="yl-start" data-gone={gone || undefined} inert={gone}>
       <div className="yl-start__intro">
         <p className="yl-empty__title">Open a page</p>
         <p className="yl-empty__detail">

@@ -2066,6 +2066,26 @@
   overflow: auto;
 }
 
+/* On their way off the page under them. */
+.yl-start[data-gone] {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: var(--nd-main-bg);
+}
+
+.yl-start[data-gone],
+.yl-browser__over[data-gone] {
+  opacity: 0;
+  transition: opacity var(--dur-page-out) ease;
+}
+
+/* Reload and Stop take each other's place; an agent's page says so. */
+.yl-browser__head .nd-icon,
+.yl-address__session {
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
 .yl-start__intro {
   display: flex;
   flex-direction: column;

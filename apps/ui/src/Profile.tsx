@@ -358,7 +358,10 @@ function Stat({
         <SwapText text={value} />
       </span>
       <span className="yl-prof__label">{label}</span>
-      {detail && <span className="yl-prof__detail">{detail}</span>}
+      {/* Its line is kept while it is counted: the cards under it stay where they are. */}
+      {detail !== undefined && (
+        <span className="yl-prof__detail yl-arrive">{detail || '\u00a0'}</span>
+      )}
     </div>
   )
 }
@@ -370,19 +373,19 @@ function Totals({ stats }: { stats: ProfileStats | null }) {
     {
       label: 'Turns',
       value: stats ? NUMBER.format(stats.turns) : dash,
-      detail: stats ? plural(stats.messages, 'message') + ' from you' : undefined,
+      detail: stats ? plural(stats.messages, 'message') + ' from you' : '',
     },
     {
       label: 'Tokens',
       value: stats ? COMPACT.format(stats.tokens.in + stats.tokens.out) : dash,
       detail: stats
         ? `${COMPACT.format(stats.tokens.in)} in · ${COMPACT.format(stats.tokens.out)} out`
-        : undefined,
+        : '',
     },
     {
       label: 'Since',
       value: stats?.first ? MONTH.format(stats.first) : dash,
-      detail: stats?.first ? String(new Date(stats.first).getFullYear()) : undefined,
+      detail: stats?.first ? String(new Date(stats.first).getFullYear()) : '',
     },
   ]
   return (
