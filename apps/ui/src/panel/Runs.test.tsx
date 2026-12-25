@@ -103,7 +103,11 @@ const buttons = (name: string) =>
   )
 
 /** The yes to the question Keep asks under its run. */
-const confirm = () => host.querySelector<HTMLButtonElement>('.yl-prun__ask [data-ink]')!
+/** The question's yes; one that is folding away no longer counts. */
+const confirm = () =>
+  [...host.querySelectorAll<HTMLButtonElement>('.yl-prun__ask [data-ink]')].find(
+    (button) => !button.closest('[inert]'),
+  )!
 
 /** The notes on screen, without one whose room is closing (Fold.tsx). */
 const said = () =>
@@ -174,7 +178,7 @@ describe('the Runs pane', () => {
     expect(listed.kept).toEqual([])
     // Cancel takes the question back.
     await act(async () => buttons('Cancel')[0]!.click())
-    expect(confirm()).toBeNull()
+    expect(confirm()).toBeUndefined()
     await act(async () => buttons('Keep')[1]!.click())
     expect(confirm().textContent).toBe('Keep run 2')
     await act(async () => confirm().click())

@@ -1859,10 +1859,18 @@
   color: var(--nd-text-3);
   position: relative;
   overflow: hidden;
+  container: yl-address / inline-size;
 }
 
 .yl-address svg {
   flex: none;
+}
+
+/* A narrow panel's room is the address's. */
+@container yl-address (max-width: 150px) {
+  .yl-address > svg {
+    display: none;
+  }
 }
 
 .yl-address__field {
@@ -2897,6 +2905,11 @@
   margin-left: 0;
 }
 
+/* The state stays whole; a long reason or branch gives way. */
+.yl-prun .yl-task__from[data-long='false'] {
+  flex: none;
+}
+
 .yl-prun .yl-task__when::before {
   content: '·';
   margin: 0 5px;
@@ -2908,6 +2921,7 @@
 
 /* Where a run's work is after Keep (its branch), or why its checkout stayed. */
 .yl-prun__where {
+  flex: 0 1 auto;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -4295,6 +4309,10 @@
 }
 
 .yl-view__failed {
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: 1.4;
+  text-overflow: ellipsis;
   color: var(--yl-del);
 }
 

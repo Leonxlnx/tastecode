@@ -275,7 +275,9 @@ function RunRow({
   const listed = useSummary(run.chat ?? null) !== null
   const what = useModelName(run.model) ?? run.provider
   // A kept run's changes are in the chat's folder now; its removed checkout has none to count.
-  const changes = kept ? undefined : changeWords(run)
+  // One that failed before it changed anything leaves its line to the reason.
+  const nothing = run.error && !run.result?.fileCount && !run.result?.commits
+  const changes = kept || nothing ? undefined : changeWords(run)
   const status = kept ? 'done' : run.state === 'done' ? 'done' : run.state
   const files = run.result?.files ?? []
   // Once its checkout is gone, its work lives on its branch: say which, so it can be found.
@@ -304,7 +306,7 @@ function RunRow({
               <span className="yl-prun__what"> · {what}</span>
             </span>
             <span className="yl-task__meta">
-              <span className="yl-task__from" title={run.error}>
+              <span className="yl-task__from" title={run.error} data-long={!!run.error}>
                 {kept ? 'Kept' : STATE_WORDS[run.state]}
                 {run.error ? ` · ${run.error}` : ''}
               </span>
