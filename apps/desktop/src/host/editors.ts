@@ -8,7 +8,6 @@
  * on the PATH, so the bundle's own command is used.
  */
 import { spawn } from 'node:child_process'
-import { statSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -119,20 +118,8 @@ export const EDITORS: Editor[] = [
 /** A found editor: the program to start and what goes before the place. */
 export type Found = { file: string; lead: string[] }
 
-const isFile = (file: string) => {
-  try {
-    return statSync(file).isFile()
-  } catch {
-    return false
-  }
-}
-const isFolder = (folder: string) => {
-  try {
-    return statSync(folder).isDirectory()
-  } catch {
-    return false
-  }
-}
+const isFile = async (file: string) => !!(await stat(file).catch(() => null))?.isFile()
+const isFolder = async (folder: string) => !!(await stat(folder).catch(() => null))?.isDirectory()
 
 /** The files `pattern` names below `base`; one `*` in it, at the end of a folder's name, takes
     any version, the newest first. */
@@ -155,6 +142,28 @@ export type Places = {
   bases: string[]
   /** The folders of the PATH, a new terminal's included. */
   folders: () => Promise<string[]>
+}
+
+/** What lies in the folders of the PATH, by name. */
+type Shelf = { folder: string; names: ReadonlySet<string> }[]
+
+/** Each folder is read once, whatever is looked for in it: asking for every name an editor's
+    command could have there took thousands of looks at the disk. */
+const SLOW_MS = 3_000
+const read = (folder: string) =>
+  Promise.race([
+    readdir(folder).catch(() => [] as string[]),
+    // A network folder that is not there now can take very long to say so.
+    new Promise<string[]>((done) => setTimeout(() => done([]), SLOW_MS).unref()),
+  ])
+async function shelfOf({ platform, folders }: Places): Promise<Shelf> {
+  const named = (name: string) => (platform === 'win32' ? name.toLowerCase() : name)
+  return Promise.all(
+    (await folders()).map(async (folder) => ({
+      folder,
+      names: new Set((await read(folder)).map(named)),
+    })),
+  )
 }
 
 function placesHere(): Places {
@@ -181,55 +190,68 @@ function placesHere(): Places {
 export async function findEditor(
   editor: Editor,
   places: Places = placesHere(),
+  shelf: () => Promise<Shelf> = () => shelfOf(places),
 ): Promise<Found | null> {
   const { platform, bases } = places
   if (platform === 'darwin' && editor.mac) {
     const { app, command } = editor.mac
     for (const base of bases) {
       const bundle = path.join(base, `${app}.app`)
-      if (!isFolder(bundle)) continue
+      if (!(await isFolder(bundle))) continue
       const own = command && path.join(bundle, command)
-      if (own && isFile(own)) return { file: own, lead: [] }
+      if (own && (await isFile(own))) return { file: own, lead: [] }
       return { file: systemProgram('open'), lead: ['-a', bundle] }
     }
   }
   if (platform === 'win32') {
     for (const base of bases)
       for (const pattern of editor.windows ?? [])
-        for (const file of await matches(base, pattern)) if (isFile(file)) return { file, lead: [] }
+        for (const file of await matches(base, pattern))
+          if (await isFile(file)) return { file, lead: [] }
     // Installed somewhere else, with its command's folder on the PATH: its program is beside
     // that folder, or a few above it (Cursor's is in resources/app/bin).
     const exes = (editor.windows ?? []).map((pattern) => pattern.split('/').at(-1)!)
-    for (const folder of editor.commands.length > 0 ? await places.folders() : []) {
+    for (const { folder, names } of editor.commands.length > 0 ? await shelf() : []) {
       const named = editor.commands.some((name) =>
-        ['.cmd', '.exe', '.bat'].some((end) => isFile(path.join(folder, name + end))),
+        ['.cmd', '.exe', '.bat'].some((end) => names.has(name + end)),
       )
       if (!named) continue
       for (const up of ['.', '..', '../..', '../../..'])
         for (const exe of exes) {
           const file = path.join(folder, up, exe)
-          if (isFile(file)) return { file, lead: [] }
+          if (await isFile(file)) return { file, lead: [] }
         }
     }
     return null
   }
   if (editor.commands.length === 0) return null
-  const folders = await places.folders()
+  const all = await shelf()
   for (const command of editor.commands)
-    for (const folder of folders) {
+    for (const { folder, names } of all) {
       const file = path.join(folder, command)
-      if (isFile(file)) return { file, lead: [] }
+      if (names.has(command) && (await isFile(file))) return { file, lead: [] }
     }
   return null
 }
 
-/** The editors installed here, in the table's order. */
-export async function listEditors(places: Places = placesHere()): Promise<EditorInfo[]> {
-  // Asked once for all of them: on macOS and Linux it can start a shell.
-  let asked: Promise<string[]> | undefined
-  const once: Places = { ...places, folders: () => (asked ??= places.folders()) }
-  const found = await Promise.all(EDITORS.map((editor) => findEditor(editor, once)))
+/** The editors installed on a computer, in the table's order. */
+export async function findEditors(places: Places): Promise<EditorInfo[]> {
+  // Read once for all of them: on macOS and Linux asking for the PATH can start a shell.
+  let shared: Promise<Shelf> | undefined
+  const shelf = () => (shared ??= shelfOf(places))
+  const found = await Promise.all(EDITORS.map((editor) => findEditor(editor, places, shelf)))
   return EDITORS.flatMap(({ id, name }, at) => (found[at] ? [{ id, name }] : []))
+}
+
+/** An editor installed meanwhile is there this soon. Asked again at every chat and menu. */
+const KEEP_MS = 60_000
+let kept: { at: number; list: Promise<EditorInfo[]> } | undefined
+
+/** The editors installed here. */
+export function listEditors(now = Date.now()): Promise<EditorInfo[]> {
+  if (!kept || now - kept.at >= KEEP_MS || now < kept.at)
+    kept = { at: now, list: findEditors(placesHere()) }
+  return kept.list
 }
 
 /** What the editor is started with to show the place. */
@@ -248,23 +270,28 @@ export function editorArguments(editor: Editor, found: Found, place: EditorPlace
 
 /** What an editor must not inherit: with these an Electron one starts as plain Node, or takes
     itself for a part of this app. */
-function editorEnvironment(): NodeJS.ProcessEnv {
+async function editorEnvironment(): Promise<NodeJS.ProcessEnv> {
   const own = Object.entries(process.env).filter(
     ([key]) => !/^(?:ELECTRON_|VSCODE_|NODE_OPTIONS$|NODE_ENV$|HARNESS_|TASTECODE_)/i.test(key),
   )
-  return Object.fromEntries(own)
+  const env = Object.fromEntries(own)
+  // An app opened from the Dock has a bare PATH, and an editor started by its own command keeps
+  // what it is given: its tasks and extensions would find no node.
+  if (process.platform !== 'win32') env['PATH'] = (await toolFolders()).join(path.delimiter)
+  return env
 }
 
 export type Start = (file: string, args: string[]) => Promise<boolean>
 
-const startEditor: Start = (file, args) =>
-  new Promise((done) => {
+const startEditor: Start = async (file, args) => {
+  const env = await editorEnvironment()
+  return new Promise((done) => {
     // It outlives the app and shows its own window: nothing of it is hidden or piped.
     const child = spawn(file, args, {
       cwd: homedir(),
       detached: true,
       stdio: 'ignore',
-      env: editorEnvironment(),
+      env,
     })
     child.once('error', () => done(false))
     child.once('spawn', () => {
@@ -272,6 +299,7 @@ const startEditor: Start = (file, args) =>
       done(true)
     })
   })
+}
 
 const whole = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
@@ -279,6 +307,13 @@ const whole = (value: unknown): value is number =>
 const isInside = (file: string, root: string) => {
   const way = path.relative(root, file)
   return way !== '' && !path.isAbsolute(way) && way.split(path.sep)[0] !== '..'
+}
+
+/** Whether a project is a whole disk, or the folder of all a person has: programs are in those too. */
+const isEverything = (root: string) => {
+  const at = path.resolve(root)
+  const home = homedir()
+  return at === path.parse(at).root || path.relative(at, home) === '' || isInside(home, at)
 }
 
 /** Opens a place in an editor; what went wrong, or null. */
@@ -298,7 +333,7 @@ export async function openInEditor(
   }
   const found = await findEditor(editor, places)
   // Never a program out of the project itself, which may hold anything.
-  if (!found || isInside(found.file, root)) return 'missing'
+  if (!found || (isInside(found.file, root) && !isEverything(root))) return 'missing'
   const args = editorArguments(editor, found, {
     root,
     ...(file === undefined ? {} : { file }),

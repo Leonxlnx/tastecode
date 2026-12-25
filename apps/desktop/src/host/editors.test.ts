@@ -1,12 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   EDITORS,
   editorArguments,
   findEditor,
-  listEditors,
+  findEditors,
   openInEditor,
   type Places,
   type Start,
@@ -38,7 +38,7 @@ describe('finding the editors', () => {
     put('programs', 'Zed', 'Zed.exe')
     put('programs', 'Microsoft VS Code', 'Code.exe')
     put('programs', 'cursor', 'Cursor.exe')
-    expect(await listEditors(places('win32'))).toEqual([
+    expect(await findEditors(places('win32'))).toEqual([
       { id: 'cursor', name: 'Cursor' },
       { id: 'vscode', name: 'VS Code' },
       { id: 'zed', name: 'Zed' },
@@ -80,12 +80,12 @@ describe('finding the editors', () => {
   it('finds a command on the PATH on Linux, and says so when there is none', async () => {
     const zed = put('bin', 'zed')
     expect((await findEditor(editor('zed'), places('linux', ['bin'])))?.file).toBe(zed)
-    expect(await listEditors(places('linux', ['nothing']))).toEqual([])
+    expect(await findEditors(places('linux', ['nothing']))).toEqual([])
   })
 
   it('asks for the folders of the PATH once for all of them', async () => {
     const folders = vi.fn(async () => [])
-    await listEditors({ ...places('linux'), folders })
+    await findEditors({ ...places('linux'), folders })
     expect(folders).toHaveBeenCalledTimes(1)
   })
 })
@@ -160,6 +160,14 @@ describe('opening a place', () => {
     put('programs', 'Microsoft VS Code', 'Code.exe')
     expect(await open('vscode', { root: base })).toBe('missing')
     expect(start).not.toHaveBeenCalled()
+  })
+
+  it('opens a project that is the home folder or a disk, which holds the programs too', async () => {
+    const exe = put('programs', 'Microsoft VS Code', 'Code.exe')
+    for (const root of [homedir(), path.parse(base).root]) {
+      expect(await open('vscode', { root })).toBeNull()
+      expect(start).toHaveBeenLastCalledWith(exe, [root])
+    }
   })
 
   it('says what went wrong: no such editor, not installed, not started', async () => {
