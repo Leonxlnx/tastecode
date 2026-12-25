@@ -68,7 +68,7 @@ export function targetMoved(group: ParallelGroup): boolean {
 /** What the person is asked before a run is kept: where its changes go and what happens to the others. */
 export function keepQuestion(group: ParallelGroup): string {
   const others =
-    'The other runs stop and stay on their own branches. Files Git ignores in the runs are not kept.'
+    'The other runs stop, and their work stays on its own branches. Files Git ignores aren’t kept.'
   const target = group.target
   if (!target) return others
   if (targetMoved(group) && group.startTarget)
@@ -159,7 +159,6 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
     })
   }
   const keep = (run: ParallelRun) => {
-    if (asking !== run.number) return setAsking(run.number)
     setAsking(null)
     setProblem(null)
     setPending('keep')
@@ -194,11 +193,6 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
           Keeping…
         </p>
       )}
-      {!kept && asking !== null && (
-        <p className="yl-runs__said" role="status" title={group.target?.folder}>
-          {keepQuestion(group)}
-        </p>
-      )}
       {group.keepNote && !kept && (
         <p className="yl-runs__said" role="status">
           {group.keepNote}
@@ -225,6 +219,8 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
             }
             keepable={canKeep(group, run) && !pending}
             asking={asking === run.number}
+            question={{ words: keepQuestion(group), folder: group.target?.folder }}
+            onAsk={(on) => setAsking(on ? run.number : null)}
             onKeep={() => keep(run)}
           />
         ))}
@@ -249,6 +245,8 @@ function RunRow({
   onToggle,
   keepable,
   asking,
+  question,
+  onAsk,
   onKeep,
 }: {
   run: ParallelRun
@@ -256,7 +254,10 @@ function RunRow({
   open: boolean
   onToggle: () => void
   keepable: boolean
+  /** Keep was pressed: what comes of it stands under the run until it is said yes or no to. */
   asking: boolean
+  question: { words: string; folder: string | undefined }
+  onAsk: (on: boolean) => void
   onKeep: () => void
 }) {
   const name = `Run ${run.number}`
@@ -319,18 +320,45 @@ function RunRow({
               Open
             </button>
           )}
-          {keepable && (
+          {keepable && !asking && (
             <button
               className="yl-textbtn"
-              data-asking={asking || undefined}
-              aria-label={asking ? `Keep ${name} and remove the others` : `Keep ${name}`}
-              onClick={onKeep}
+              aria-label={`Keep ${name}`}
+              onClick={() => onAsk(true)}
             >
-              {asking ? 'Keep this one?' : 'Keep'}
+              Keep
             </button>
           )}
         </span>
       </div>
+      {keepable && asking && (
+        <div
+          className="yl-prun__ask"
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return
+            // The question goes, not the chat's turn (ChatView stops a turn on Escape).
+            e.preventDefault()
+            e.stopPropagation()
+            onAsk(false)
+          }}
+        >
+          <p className="yl-prun__question" role="status" title={question.folder}>
+            {question.words}
+          </p>
+          <span className="yl-side__gap" />
+          <button className="yl-set__btn" autoFocus onClick={() => onAsk(false)}>
+            Cancel
+          </button>
+          <button
+            className="yl-set__btn"
+            data-ink=""
+            aria-label={`Keep ${name} and stop the others`}
+            onClick={onKeep}
+          >
+            Keep {name.toLowerCase()}
+          </button>
+        </div>
+      )}
       <div className="yl-acc" data-open={(open && files.length > 0) || undefined}>
         <div className="yl-acc__inner">
           <div className="yl-task__out">

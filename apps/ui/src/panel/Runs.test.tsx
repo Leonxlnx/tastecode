@@ -102,6 +102,9 @@ const buttons = (name: string) =>
     (button) => button.textContent === name,
   )
 
+/** The yes to the question Keep asks under its run. */
+const confirm = () => host.querySelector<HTMLButtonElement>('.yl-prun__ask [data-ink]')!
+
 describe('the Runs pane', () => {
   it('says what each run changed and when one can be kept', () => {
     expect(changeWords(run(1))).toBe('1 file')
@@ -163,7 +166,12 @@ describe('the Runs pane', () => {
     expect(buttons('Keep')).toHaveLength(3)
     await act(async () => buttons('Keep')[1]!.click())
     expect(listed.kept).toEqual([])
-    await act(async () => buttons('Keep this one?')[0]!.click())
+    // Cancel takes the question back.
+    await act(async () => buttons('Cancel')[0]!.click())
+    expect(confirm()).toBeNull()
+    await act(async () => buttons('Keep')[1]!.click())
+    expect(confirm().textContent).toBe('Keep run 2')
+    await act(async () => confirm().click())
     expect(listed.kept).toEqual([['g1', 'th-2']])
   })
 
@@ -172,7 +180,7 @@ describe('the Runs pane', () => {
     listed.groups = [group([run(1), run(2)])]
     await act(async () => root.render(<RunsPane active />))
     await act(async () => buttons('Keep')[0]!.click())
-    await act(async () => buttons('Keep this one?')[0]!.click())
+    await act(async () => confirm().click())
     const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
     expect(said()).toEqual(['Keeping…'])
     // The connection went while the server went on: the groups read since say it was kept.
@@ -197,7 +205,7 @@ describe('the Runs pane', () => {
     const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
     const keepFails = async (error: string) => {
       await act(async () => buttons('Keep')[0]!.click())
-      await act(async () => buttons('Keep this one?')[0]!.click())
+      await act(async () => confirm().click())
       await act(async () => listed.keepEnds!(error))
     }
     // The note of an earlier Keep says nothing of why this one was refused.
@@ -231,9 +239,9 @@ describe('the Runs pane', () => {
     await act(async () => root.render(<RunsPane active />))
     await act(async () => buttons('Keep')[0]!.click())
     expect(host.querySelector('[role="status"]')?.textContent).toBe(
-      'Its changes go to shop on main. The other runs stop and stay on their own branches. Files Git ignores in the runs are not kept.',
+      'Its changes go to shop on main. The other runs stop, and their work stays on its own branches. Files Git ignores aren’t kept.',
     )
-    await act(async () => buttons('Keep this one?')[0]!.click())
+    await act(async () => confirm().click())
     // The folder and branch it named go along, so a change meanwhile is refused.
     expect(listed.kept).toEqual([['g1', 'th-1', target]])
   })
@@ -244,7 +252,7 @@ describe('the Runs pane', () => {
       startTarget: { folder: 'E:/shop', branch: 'main' },
     })
     expect(keepQuestion(moved)).toBe(
-      'Its changes go to shop on feature, not shop on main as when the runs started. The other runs stop and stay on their own branches. Files Git ignores in the runs are not kept.',
+      'Its changes go to shop on feature, not shop on main as when the runs started. The other runs stop, and their work stays on its own branches. Files Git ignores aren’t kept.',
     )
   })
 

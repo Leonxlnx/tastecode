@@ -2787,6 +2787,23 @@
   color: var(--yl-error);
 }
 
+/* What Keep will do, under the run it was pressed on, with its yes and no. */
+.yl-prun__ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 4px;
+  padding: 2px 8px 10px 35px;
+}
+
+.yl-prun__question {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
 .yl-prun__name {
   overflow: hidden;
   color: var(--nd-text);
