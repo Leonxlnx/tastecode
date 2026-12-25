@@ -8,6 +8,7 @@ const patchOptions = [
   '--dst-prefix=b/',
   '--find-renames',
   '--unified=3',
+  '--inter-hunk-context=0',
 ]
 
 export function readFilePatch(
