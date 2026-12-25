@@ -27,6 +27,7 @@ vi.mock('../../Tip', () => ({ Tip: () => null }))
 vi.mock('../../chat/store', async (original) => ({
   ...(await original<typeof import('../../chat/store')>()),
   lastSaid: () => 'fix the header',
+  allSaid: () => ['fix the header', 'and the footer', 'start here'],
 }))
 
 const { Composer } = await import('../../Composer')
@@ -114,6 +115,19 @@ describe('Arrow Up and Escape in an empty chat box', () => {
     expect(field().textContent).toBe('')
     // Spent on the box: the chat's own Escape (stop the turn) leaves it alone.
     expect(escape.defaultPrevented).toBe(true)
+  })
+
+  it('goes further back with each Arrow Up, and forward again to an empty box', async () => {
+    await draw()
+    field().focus()
+    for (const said of ['fix the header', 'and the footer', 'start here', 'start here']) {
+      await press('ArrowUp')
+      expect(field().textContent).toBe(said)
+    }
+    for (const said of ['and the footer', 'fix the header', '']) {
+      await press('ArrowDown')
+      expect(field().textContent).toBe(said)
+    }
   })
 
   it('leaves words that were changed after Arrow Up, and their Escape, alone', async () => {

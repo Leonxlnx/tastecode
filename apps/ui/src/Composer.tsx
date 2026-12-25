@@ -50,6 +50,7 @@ import {
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
+import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertInField, isInserting } from './features/composer/insert'
 import { useServerStartFailure } from './features/sidebar/server-start'
@@ -75,6 +76,7 @@ import {
   UnreadFiles,
 } from './chat/outgoing'
 import {
+  allSaid,
   askCommands,
   lastSaid,
   folderOf,
@@ -535,8 +537,9 @@ export function Composer({
     moved?: boolean
   } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
-  // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
-  const recalled = useRef<string | null>(null)
+  // The prompt Arrow Up put back and how many before the last it is: while it is unchanged,
+  // Arrow Up goes further back, Arrow Down forward again and Escape takes it out.
+  const recalled = useRef<{ text: string | null; back: number } | null>(null)
   // The command the menu put into a sentence: Enter runs that one from there. A name you
   // wrote out yourself is a word of the sentence.
   const put = useRef<string | null>(null)
@@ -622,6 +625,7 @@ export function Composer({
     say: (late) =>
       setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
   })
+  useFieldGlide(field)
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
     field,
@@ -1663,7 +1667,7 @@ export function Composer({
               if (e.key === 'Escape' && recalled.current !== null) {
                 const box = e.currentTarget
                 const same =
-                  box.textContent === recalled.current && !box.querySelector('.yl-inline')
+                  box.textContent === recalled.current.text && !box.querySelector('.yl-inline')
                 recalled.current = null
                 if (same) {
                   // Taken out again: the Escape is spent here, so it stops no turn.
@@ -1695,14 +1699,36 @@ export function Composer({
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
               }
-              if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+              const steps = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
+              if (steps && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
                 const box = e.currentTarget
-                const last =
-                  !box.textContent && !box.querySelector('.yl-inline') && lastSaid(chat?.id ?? null)
-                if (last) {
+                const chips = box.querySelector('.yl-inline') !== null
+                const was = recalled.current
+                const at = selectionIn(box)
+                // Put back and not touched since, the caret still behind it.
+                const same =
+                  was !== null &&
+                  !chips &&
+                  box.textContent === was.text &&
+                  (!at || textAround(at).after === '')
+                const back = same ? was.back + steps : 0
+                const words =
+                  back < 0
+                    ? ''
+                    : back === 0
+                      ? lastSaid(chat?.id ?? null)
+                      : allSaid(chat?.id ?? null)[back]
+                if (same && back < 0) {
                   e.preventDefault()
-                  insertInField(box, last, 'replace')
-                  recalled.current = box.textContent
+                  recalled.current = null
+                  box.replaceChildren()
+                  sync()
+                  return
+                }
+                if (words && (same || (steps > 0 && !box.textContent && !chips))) {
+                  e.preventDefault()
+                  insertInField(box, words, 'replace')
+                  recalled.current = { text: box.textContent, back }
                   return
                 }
               }
