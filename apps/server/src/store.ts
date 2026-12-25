@@ -1039,6 +1039,13 @@ type RestoreUndoRow = {
   restored_before: SqliteInteger | null
   subagent_delivered_json: string | null
 }
+type RanCommandRow = {
+  id: string
+  command: string
+  cwd: string | null
+  status: string | null
+  exitCode: SqliteInteger | null
+}
 type SnapshotCommitRow = {
   snapshot_commit: string
   files_json: string | null
@@ -7441,16 +7448,15 @@ export class Store {
   }
 
   /** The shell commands a chat's agent ran up to `seq`, oldest first: they can have moved it. */
-  commandsUpTo(
-    threadId: string,
-    seq: number,
-  ): Array<{ id: string; command: string; cwd: string | null }> {
+  commandsUpTo(threadId: string, seq: number): RanCommandRow[] {
     if (this.#deleting(threadId)) return []
-    return sqliteRows<{ id: string; command: string; cwd: string | null }>(
+    return sqliteRows<RanCommandRow>(
       this.#db.prepare(
         `SELECT json_extract(e.payload, '$.item.id') AS id,
            json_extract(e.payload, '$.item.command') AS command,
-           json_extract(e.payload, '$.item.cwd') AS cwd
+           json_extract(e.payload, '$.item.cwd') AS cwd,
+           json_extract(e.payload, '$.item.status') AS status,
+           json_extract(e.payload, '$.item.exitCode') AS exitCode
          FROM events e
          LEFT JOIN provider_history_events p ON p.event_seq = e.seq
          WHERE e.thread_id = ? AND e.seq <= ? AND (p.active IS NULL OR p.active = 1)

@@ -69,7 +69,11 @@ import {
   type ProviderControlsOptions,
 } from './provider-controls.js'
 import { ModelListCache } from './model-list-cache.js'
-import { PROVIDER_CAPABILITIES, PROVIDER_NAMES } from './provider-capabilities.js'
+import {
+  PROVIDER_CAPABILITIES,
+  PROVIDER_NAMES,
+  type ProviderControlCapabilities,
+} from './provider-capabilities.js'
 import { assertProviderOffered } from './provider-edition.js'
 import {
   contextForLaunch,
@@ -5924,15 +5928,14 @@ export class Orchestrator {
     ) {
       let shell = this.#chatShells.get(threadId)
       if (!shell) {
-        shell = new ChatShell(this.#repoPath(threadId))
+        shell = this.#shellOf(threadId)
         this.#chatShells.set(threadId, shell)
       }
-      const targets = shell.ran(event.item.id, event.item.command, event.item.cwd)
-      if (
-        targets.length > 0 &&
+      const succeeded =
         event.item.status === 'completed' &&
         (event.item.exitCode === undefined || event.item.exitCode === 0)
-      ) {
+      const targets = shell.ran(event.item.id, event.item.command, event.item.cwd, !succeeded)
+      if (targets.length > 0 && succeeded) {
         const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
         const prefix = `${event.item.id}:`
         for (const key of [...paths.keys()]) {
@@ -6626,11 +6629,24 @@ export class Orchestrator {
 
   /** The files a chat's agent said it wrote after `seq`, as it named them. */
   #writtenAfter(threadId: string, seq: number): string[] {
-    const shell = new ChatShell(this.#repoPath(threadId))
-    for (const { id, command, cwd } of this.#store.commandsUpTo(threadId, seq)) {
-      shell.ran(id, command, cwd ?? undefined)
+    const shell = this.#shellOf(threadId)
+    for (const { id, command, cwd, status, exitCode } of this.#store.commandsUpTo(threadId, seq)) {
+      shell.ran(
+        id,
+        command,
+        cwd ?? undefined,
+        status !== 'completed' || Number(exitCode ?? 0) !== 0,
+      )
     }
     return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
+  }
+
+  /** The shell of a chat that has run no command yet. */
+  #shellOf(threadId: string): ChatShell {
+    const provider = this.#store.thread(threadId)?.provider
+    const capabilities: ProviderControlCapabilities | undefined =
+      provider && PROVIDER_CAPABILITIES[provider]
+    return new ChatShell(this.#repoPath(threadId), capabilities?.keepsShellFolder)
   }
 
   #addSidebarStatus(set: Set<string>, threadId: string): void {

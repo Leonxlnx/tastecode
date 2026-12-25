@@ -78,6 +78,12 @@ export type ProviderControlCapabilities = Readonly<{
    * checkpoint, at the cost of one more snapshot when the turn ends.
    */
   turnDiffs?: boolean
+  /**
+   * The agent runs a session's commands in one shell, so a `cd` counts for the next command too;
+   * one that leaves the project ends at its end (server-internal). The others start each command
+   * in the chat's folder.
+   */
+  keepsShellFolder?: boolean
 }>
 
 const unsupported: ProviderControlCapabilities = {
@@ -173,6 +179,7 @@ export const PROVIDER_CAPABILITIES = {
     limitReadTimeoutLimit: 2,
     // Each read starts a whole CLI; rate_limit_event keeps the session window current.
     limitReadsWhenShown: true,
+    keepsShellFolder: true,
   },
   codex: {
     resume: true,
@@ -216,6 +223,7 @@ export const PROVIDER_CAPABILITIES = {
     // A read is one HTTPS request, no process; Cursor's figures change with
     // each turn but nothing reports them live, so they are this old at most.
     limitReadIntervalMs: PROCESS_LIMIT_READ_INTERVAL_MS,
+    keepsShellFolder: true,
   },
   grok: {
     ...unsupported,

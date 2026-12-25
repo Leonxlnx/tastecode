@@ -1,5 +1,6 @@
 import type { DomainEvent } from '@harness/contracts'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileKey, matchesFileSet } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
@@ -34,43 +35,92 @@ type ShellFolder = string | undefined
 
 const CHANGES_FOLDER = /(?:^|[\s;&|({])(?:cd|chdir|pushd|popd|set-location)(?=[\s;&|)]|$)/i
 
+/** A command that begins with a `cd` to a literal folder, and goes on after it or ends there. */
+const LEADING_CD =
+  /^\s*(?:cd|chdir|set-location)[ \t]+(?:"([^"$`\\]*)"|'([^']*)'|([^\s;&|<>()$`"'\\]+))[ \t]*(?:&&|;|\r?\n|$)/i
+
 /**
  * Follows the shell of one chat from command to command. Some engines keep one shell for all of
- * a chat's commands, so a `cd` counts for the next ones too; others start each in the chat's
- * folder; few say which folder a command ran in. After a `cd` to anywhere but that folder,
- * relative names are therefore left out until a command says where it runs.
+ * a chat's commands (`keeps`), so a `cd` counts for the next ones too; the others start each in
+ * the chat's folder; few say which folder a command ran in. When nobody can say where the shell
+ * stands, relative names are left out until a command says so again.
  */
 export class ChatShell {
   readonly #folder: string | undefined
+  readonly #keeps: boolean
   #stands: ShellFolder = ''
   #last: { id: string; from: ShellFolder } | undefined
 
-  constructor(folder?: string) {
+  constructor(folder?: string, keeps = false) {
     this.#folder = folder
+    this.#keeps = keeps
   }
 
   /** The files a finished command names as written. Told of failed ones too: they can `cd`. */
-  ran(id: string, command: string, cwd?: string): string[] {
-    if (cwd !== undefined) return commandWrites(command, this.#isFolder(cwd) ? '' : cwd).files
+  ran(id: string, command: string, cwd?: string, failed = false): string[] {
+    let from: ShellFolder = ''
+    if (cwd !== undefined) from = this.#named(cwd)
     // A command reported twice ran once.
-    const from = this.#last?.id === id ? this.#last.from : this.#stands
-    this.#last = { id, from }
-    const { files, after } = commandWrites(command, from)
-    if (CHANGES_FOLDER.test(command)) {
-      this.#stands = after !== undefined && this.#isFolder(after) ? '' : undefined
+    else if (this.#keeps) from = this.#last?.id === id ? this.#last.from : this.#stands
+    const { files, after, read } = commandWrites(command, from)
+    if (this.#keeps) {
+      this.#last = { id, from }
+      this.#stands = this.#leftIn(command, from, read && !failed ? { folder: after } : undefined)
     }
     return files
   }
 
-  #isFolder(value: string): boolean {
-    if (value === '') return true
-    if (this.#folder === undefined) return false
-    const compared = (one: string) => fileKey(path.resolve(one)).replace(/[\\/]+$/, '')
-    // Git Bash writes `C:/work` as `/c/work`.
-    const local =
-      process.platform === 'win32' ? value.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : value
-    return isAbsoluteShellPath(local) && compared(local) === compared(this.#folder)
+  /** Where a command leaves the shell; `ended`: where it does by its words, when all of it ran. */
+  #leftIn(command: string, from: ShellFolder, ended?: { folder: ShellFolder }): ShellFolder {
+    const outer = withoutSubshells(command)
+    if (!CHANGES_FOLDER.test(outer)) return from
+    let target = ended?.folder
+    if (!ended) {
+      // Only what a command begins with is certain to have run.
+      const lead = LEADING_CD.exec(outer)
+      if (!lead || CHANGES_FOLDER.test(outer.slice(lead[0].length))) return undefined
+      target = enteredFolder(from, lead[1] ?? lead[2] ?? lead[3])
+    }
+    if (target === undefined) return undefined
+    const folder = this.#named(target)
+    // The engine brings a shell that left the project back to it.
+    if (isAbsoluteShellPath(folder) || folder === '..' || folder.startsWith('../')) return ''
+    if (this.#folder !== undefined && !existsSync(path.join(this.#folder, folder)))
+      return ended ? undefined : from
+    return folder
   }
+
+  /** A folder as seen from the chat's: '' for that one, relative inside it, else as it is. */
+  #named(value: string): string {
+    if (value === '' || this.#folder === undefined) return value
+    let real = this.#folder
+    try {
+      real = realpathSync(real)
+    } catch {
+      // Not there: compared as it is written.
+    }
+    for (const base of [this.#folder, real]) {
+      const inside = path.relative(base, path.resolve(base, nativePath(value)))
+      if (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside))
+        return inside.split(path.sep).join('/')
+    }
+    return value
+  }
+}
+
+/** A `cd` between round brackets ends with them. */
+function withoutSubshells(command: string): string {
+  let outer = command
+  for (let before = ''; before !== outer;) {
+    before = outer
+    outer = before.replace(/\$?\([^()]*\)/g, ' ')
+  }
+  return outer
+}
+
+/** Git Bash writes `C:/work` as `/c/work`. */
+function nativePath(value: string): string {
+  return process.platform === 'win32' ? value.replace(/^\/([a-z])(?:\/|$)/i, '$1:/') : value
 }
 
 /**
@@ -101,7 +151,9 @@ export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShel
         item.status === 'completed' &&
         (item.exitCode === undefined || item.exitCode === 0)
       const written =
-        event.type === 'item.completed' && command ? shell.ran(item.id, command, item.cwd) : []
+        event.type === 'item.completed' && command
+          ? shell.ran(item.id, command, item.cwd, !succeeded)
+          : []
       items.set(item.id, {
         turnId: item.turnId,
         failed: !succeeded,
@@ -174,13 +226,12 @@ export function commandWrittenPaths(command: string, depth = 0): string[] {
   return commandWrites(command, '', depth).files
 }
 
-/** The same for a shell that stands in `from`, and where the command leaves it. */
-function commandWrites(
-  command: string,
-  from: ShellFolder,
-  depth = 0,
-): { files: string[]; after: ShellFolder } {
-  const unread = { files: [], after: undefined }
+/** What a command wrote and where it leaves its shell; `read` is false when it is not understood. */
+type CommandWrites = { files: string[]; after: ShellFolder; read: boolean }
+
+/** The same for a shell that stands in `from`. */
+function commandWrites(command: string, from: ShellFolder, depth = 0): CommandWrites {
+  const unread: CommandWrites = { files: [], after: undefined, read: false }
   if (!command.trim() || depth > 3) return unread
   const tokens = tokenizeShell(command)
   if (tokens === null) return unread
@@ -210,14 +261,26 @@ function commandWrites(
     const cmd = path.posix.basename(head.replaceAll('\\', '/'))
     if (cmd === 'pushd' || cmd === 'popd') {
       cwd = undefined
-    } else if (cmd === 'cd') {
+    } else if (/^(?:cd|chdir|set-location)$/i.test(cmd)) {
       const { files: targets } = pathArgs(args)
-      cwd = targets.length === 1 ? resolveShellPath(cwd, targets[0]) : undefined
+      cwd = args.includes('-') || targets.length > 1 ? undefined : enteredFolder(cwd, targets[0])
     } else {
       for (const target of commandTargets(cmd, args, depth)) record(target)
     }
   }
-  return { files: [...out], after: cwd }
+  return { files: [...out], after: cwd, read: true }
+}
+
+/** Where a shell that stands in `cwd` is after `cd raw`; `cd` alone goes to the home folder. */
+function enteredFolder(cwd: ShellFolder, raw: string | undefined): ShellFolder {
+  const home = raw === undefined || raw === '~' || raw.startsWith('~/')
+  const named = home ? path.posix.join(os.homedir(), (raw ?? '').slice(2)) : raw.trim()
+  if (named === '' || /[$`*?[\]]/.test(named)) return undefined
+  if (isAbsoluteShellPath(named)) return nativePath(named)
+  if (cwd === undefined) return undefined
+  const from = isAbsoluteShellPath(cwd) ? cwd.replaceAll('\\', '/') : cwd
+  const entered = path.posix.join(from, named).replace(/(?<=[^/:])\/+$/, '')
+  return entered === '.' ? '' : entered
 }
 
 function commandTargets(cmd: string, args: readonly string[], depth: number): string[] {
@@ -248,7 +311,8 @@ function commandTargets(cmd: string, args: readonly string[], depth: number): st
 
 function resolveShellPath(cwd: string | undefined, raw: string | undefined): string | undefined {
   const clean = cleanShellPath(raw)
-  if (!clean || isAbsoluteShellPath(clean)) return clean
+  if (!clean) return undefined
+  if (isAbsoluteShellPath(clean)) return nativePath(clean)
   if (cwd === undefined) return undefined
   const resolved = path.posix.join(
     isAbsoluteShellPath(cwd) ? cwd.replaceAll('\\', '/') : cwd,

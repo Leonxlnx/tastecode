@@ -271,7 +271,7 @@ describe('a command that ran in a subfolder', () => {
   it('names the file there, never the one of the same name in the project folder', () => {
     const repo = makeRepo({ 'package.json': '{}\n', 'packages/web/package.json': '{}\n' })
     const own = (...events: WriteEvent[]) =>
-      checkoutFiles(repo, writtenPaths(events, new ChatShell(repo)))
+      checkoutFiles(repo, writtenPaths(events, new ChatShell(repo, true)))
     const edit = cmdEvent('c2', "sed -i 's/a/b/' package.json")
 
     expect(own(edit)).toEqual(['package.json'])
@@ -280,10 +280,17 @@ describe('a command that ran in a subfolder', () => {
       'packages/web/package.json',
     ])
     expect(own(inFolder(edit, repo))).toEqual(['package.json'])
-    // It does not, and an earlier command left the folder, a failed one too.
-    expect(own(cmdEvent('c1', 'cd packages/web && npm test'), edit)).toEqual([])
-    expect(own(cmdEvent('c1', 'cd packages/web; false', 'completed', 1), edit)).toEqual([])
-    expect(own(cmdEvent('c1', '(cd "$(mktemp -d)" && ls)'), edit)).toEqual([])
+    // It does not, and an earlier command went there, a failed one or a branch too.
+    const there = ['packages/web/package.json']
+    expect(own(cmdEvent('c1', 'cd packages/web && npm test'), edit)).toEqual(there)
+    expect(own(cmdEvent('c1', 'cd packages/web; false', 'completed', 1), edit)).toEqual(there)
+    expect(own(cmdEvent('c1', 'cd "packages/web" && npm test || true'), edit)).toEqual(there)
+    expect(own(cmdEvent('c1', 'cd packages'), cmdEvent('c3', 'cd ./web'), edit)).toEqual(there)
+    expect(own(cmdEvent('c1', 'Set-Location packages/web; rm package.json'))).toEqual(there)
+    expect(own(cmdEvent('c1', 'Set-Location packages/web'), edit)).toEqual(there)
+    // Nobody can say where this one went.
+    expect(own(cmdEvent('c1', 'cd "$(mktemp -d)" && ls'), edit)).toEqual([])
+    expect(own(cmdEvent('c1', 'npm test && cd packages/web', 'completed', 1), edit)).toEqual([])
     // Where a command names the whole path, or goes back, it is certain again.
     expect(
       own(
@@ -294,9 +301,39 @@ describe('a command that ran in a subfolder', () => {
     expect(
       own(cmdEvent('c1', 'cd packages/web'), cmdEvent('c3', `cd '${repo}' && ls`), edit),
     ).toEqual(['package.json'])
+    const home = ['package.json']
+    expect(own(cmdEvent('c1', 'cd packages/web && ls && cd ../..'), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd packages/web'), cmdEvent('c3', 'cd ../..'), edit)).toEqual(home)
+    // In brackets it goes nowhere, a missing folder is not entered, and none stays outside.
+    expect(own(cmdEvent('c1', '(cd "$(mktemp -d)" && ls)'), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd missing && ls', 'completed', 1), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd .. && ls'), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', `cd '${os.tmpdir()}' && ls`), edit)).toEqual(home)
+    expect(own(cmdEvent('c1', 'cd && ls'), edit)).toEqual(home)
     // Reported twice, it still ran once.
     const moving = cmdEvent('c1', 'cd packages/web && rm package.json')
     expect(own(moving, moving)).toEqual(['packages/web/package.json'])
+  })
+
+  it('counts for that command alone where the engine starts each in the project folder', () => {
+    const repo = makeRepo({ 'package.json': '{}\n', 'packages/web/package.json': '{}\n' })
+    const own = (...events: WriteEvent[]) =>
+      checkoutFiles(repo, writtenPaths(events, new ChatShell(repo)))
+    expect(own(cmdEvent('c1', 'cd packages/web && rm package.json'))).toEqual([
+      'packages/web/package.json',
+    ])
+    expect(
+      own(cmdEvent('c1', 'cd packages/web && npm test'), cmdEvent('c2', 'rm package.json')),
+    ).toEqual(['package.json'])
+  })
+
+  it.runIf(process.platform === 'win32')('knows a folder as Git Bash writes it', () => {
+    const repo = makeRepo({ 'a.txt': 'a\n' })
+    const bash = repo
+      .replaceAll('\\', '/')
+      .replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
+    expect(checkoutFiles(repo, commandWrittenPaths(`cd '${bash}' && rm a.txt`))).toEqual(['a.txt'])
+    expect(checkoutFiles(repo, commandWrittenPaths(`rm '${bash}/a.txt'`))).toEqual(['a.txt'])
   })
 })
 
