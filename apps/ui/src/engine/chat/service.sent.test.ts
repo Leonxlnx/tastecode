@@ -249,16 +249,22 @@ describe('a message that waits to move the chat stays when Stop is pressed', () 
   })
 
   it('and lets one the server holds go first when you send that', async () => {
-    const h = await stopped(oneWaits)
+    let answer = () => {}
+    const h = await stopped({
+      ...oneWaits,
+      // The server ends its hold and tells the list without it before it answers.
+      'thread.steerQueuedTurn': () => (answer(), {}),
+    })
+    answer = () => h.transport.emit('thread.queue', nothingWaits)
     h.transport.emit('thread.queue', {
-      ...nothingWaits,
-      items: oneWaits['thread.queue']().items,
+      ...oneWaits['thread.queue'](),
+      threadId: 'th-1',
       held: true,
     })
     h.service.handle({ type: 'chat.queued', chat: 'th-1', item: 'q1' })
     await wait()
     expect(h.asked('thread.steerQueuedTurn')).toHaveLength(1)
-    h.transport.emit('thread.queue', nothingWaits)
+    expect(went(h)).toEqual([])
     h.pushEvent(turnStarted('t2'), 5)
     await wait(4000)
     expect(went(h)).toEqual([])
