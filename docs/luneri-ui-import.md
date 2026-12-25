@@ -1454,6 +1454,12 @@ fixed colour of his gets the same treatment.
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
 
+### `apps/ui/src`: work nobody sees (2026-12-25)
+
+- `chat/ChatView.tsx`, `chat/store.ts` (`useChat` takes what to read and whether it is in front):
+  a chat in a tab out of sight keeps what it drew while its agent works (`chat/heldChat.ts`, ours)
+  and has no moving mark and no clock. It draws everything at once when you come back.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
