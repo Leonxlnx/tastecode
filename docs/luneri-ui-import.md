@@ -1477,6 +1477,13 @@ fixed colour of his gets the same treatment.
 - `agents.ts`, `PullRequests.tsx`, `RightPanel.tsx`, `panel/CodeEditor.tsx`: numbers, days and
   months are written in English like the rest; the clock stays the computer's.
 - `places.ts`, `Composer.tsx`: where a chat runs is said without "checkout".
+- `panel/SideChat.tsx`: a deleted side chat can be brought back for ten seconds
+  (`features/sidechat/later.ts`, ours); Stop stays while something is typed.
+- `panel/Info.tsx`, `styles/chat.css`: a changed file opens from its row.
+- `panel/Runs.tsx`: Keep asks under its run, and an empty list offers to start some.
+- `tasks.ts`, `panel/Tasks.tsx`: nothing is said to be running or not before the list came.
+- `Segments.tsx`: counts are written as in the rest.
+- `styles/desktop.css`: a header's shade stays away where nothing scrolls.
 
 ### `apps/ui/src` editor, context and quotes (2026-12-25)
 
