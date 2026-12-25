@@ -16,7 +16,7 @@ beforeEach(() => {
 describe('the backdrop config', () => {
   it('is a picture of the app’s by default, with Quiet’s animation parts, for someone who never set it', async () => {
     const { backdrop, presetOf, DEFAULT_BACKDROP } = await load()
-    expect(DEFAULT_BACKDROP).toMatchObject({ source: 'scene', scene: 'dunes', look: 'logo' })
+    expect(DEFAULT_BACKDROP).toMatchObject({ source: 'scene', scene: 'clouds', look: 'logo' })
     expect(presetOf({ ...DEFAULT_BACKDROP, source: 'pattern' })?.id).toBe('quiet')
     expect(backdrop()).toEqual(DEFAULT_BACKDROP)
   })
@@ -81,10 +81,10 @@ describe('the backdrop config', () => {
 
   it('keeps a chosen picture, and shows the default for one that does not exist', async () => {
     const first = await load()
-    first.setBackdrop({ source: 'scene', scene: 'clouds' })
-    expect((await load()).backdrop()).toMatchObject({ source: 'scene', scene: 'clouds' })
-    localStorage.setItem(KEY, JSON.stringify({ version: 2, source: 'scene', scene: 'ocean' }))
+    first.setBackdrop({ source: 'scene', scene: 'dunes' })
     expect((await load()).backdrop()).toMatchObject({ source: 'scene', scene: 'dunes' })
+    localStorage.setItem(KEY, JSON.stringify({ version: 2, source: 'scene', scene: 'ocean' }))
+    expect((await load()).backdrop()).toMatchObject({ source: 'scene', scene: 'clouds' })
   })
 
   it('reads damaged and foreign values without breaking', async () => {

@@ -16,7 +16,7 @@ import type { DitherPalette } from './field'
  */
 export type BackdropSource = 'scene' | 'gradient' | 'pattern' | 'picture' | 'off'
 /** The pictures that come with the app, in the order Settings shows them. */
-export const SCENE_IDS = ['dunes', 'horizon', 'clouds', 'syntax'] as const
+export const SCENE_IDS = ['clouds', 'dunes', 'horizon', 'syntax'] as const
 export type SceneId = (typeof SCENE_IDS)[number]
 /** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
 export type GradientLook = 'logo' | 'right' | 'horizon'
@@ -75,7 +75,7 @@ export interface BackdropConfig {
 /** Sable's default look, the ground every preset is made from. */
 const BASE: BackdropConfig = {
   source: 'pattern',
-  scene: 'dunes',
+  scene: 'clouds',
   look: 'logo',
   effect: 'none',
   effectAmount: 60,
@@ -163,7 +163,7 @@ export const DEFAULT_BACKDROP: BackdropConfig = {
   ...BACKDROP_PRESETS[0]!.config,
   focus: { ...BACKDROP_PRESETS[0]!.config.focus },
   source: 'scene',
-  scene: 'dunes',
+  scene: 'clouds',
 }
 
 /** The default until the app brought pictures (version 1 of what is kept). */
