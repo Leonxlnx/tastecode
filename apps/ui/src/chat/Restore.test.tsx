@@ -30,7 +30,7 @@ vi.mock('../host', () => ({
     return { type: reply, id: 'x', ok: true }
   },
 }))
-vi.mock('./store', () => ({ useChat: () => ({ items: [], info: null, loaded: chat.loaded }) }))
+vi.mock('./store', () => ({ useChat: () => ({ items: [], info: null }) }))
 vi.mock('./items', () => ({ Act: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 
@@ -84,7 +84,7 @@ describe('the line after a restore', () => {
                 chat="c1"
                 asking={{ row: point.item, point, what: 'message' }}
               />
-              <ui.Restored chat="c1" working={false} lastUser={undefined} />
+              <ui.Restored chat="c1" loaded={chat.loaded} working={false} lastUser={undefined} />
             </>,
           ),
         )
@@ -95,7 +95,11 @@ describe('the line after a restore', () => {
       act(() => root.unmount())
       root = createRoot(box)
       const next = await launch()
-      act(() => root.render(<next.Restored chat="c1" working={false} lastUser={undefined} />))
+      act(() =>
+        root.render(
+          <next.Restored chat="c1" loaded={chat.loaded} working={false} lastUser={undefined} />,
+        ),
+      )
       for (const [label, undo] of [
         ['Earlier', 'tok-2'],
         [POINT.label, 'tok-1'],
@@ -121,7 +125,7 @@ describe('the line after a restore', () => {
               chat="c1"
               asking={{ row: 'local:a', point: POINT, what: 'message' }}
             />
-            <first.Restored chat="c1" working={false} lastUser={undefined} />
+            <first.Restored chat="c1" loaded={chat.loaded} working={false} lastUser={undefined} />
           </>,
         ),
       )
@@ -136,11 +140,19 @@ describe('the line after a restore', () => {
       root = createRoot(box)
       chat.loaded = false
       const second = await launch()
-      act(() => root.render(<second.Restored chat="c1" working={false} lastUser={undefined} />))
+      act(() =>
+        root.render(
+          <second.Restored chat="c1" loaded={chat.loaded} working={false} lastUser={undefined} />,
+        ),
+      )
       await settle()
       expect(line()).toBeNull()
       chat.loaded = true
-      act(() => root.render(<second.Restored chat="c1" working={false} lastUser={undefined} />))
+      act(() =>
+        root.render(
+          <second.Restored chat="c1" loaded={chat.loaded} working={false} lastUser={undefined} />,
+        ),
+      )
       await settle()
       expect(line()?.textContent).toContain('Restored to before “Create hello.txt”')
 
@@ -153,7 +165,11 @@ describe('the line after a restore', () => {
       act(() => root.unmount())
       root = createRoot(box)
       const third = await launch()
-      act(() => root.render(<third.Restored chat="c1" working={false} lastUser={undefined} />))
+      act(() =>
+        root.render(
+          <third.Restored chat="c1" loaded={chat.loaded} working={false} lastUser={undefined} />,
+        ),
+      )
       await settle()
       expect(line()).toBeNull()
     },
@@ -171,7 +187,7 @@ describe('the line after a restore', () => {
               chat="c1"
               asking={{ row: 'local:b', point: POINT, what: 'message' }}
             />
-            <first.Restored chat="c1" working={false} lastUser="local:a" />
+            <first.Restored chat="c1" loaded={chat.loaded} working={false} lastUser="local:a" />
           </>,
         ),
       )
@@ -183,7 +199,11 @@ describe('the line after a restore', () => {
       act(() => root.unmount())
       root = createRoot(box)
       const second = await launch()
-      act(() => root.render(<second.Restored chat="c1" working={false} lastUser="local:c" />))
+      act(() =>
+        root.render(
+          <second.Restored chat="c1" loaded={chat.loaded} working={false} lastUser="local:c" />,
+        ),
+      )
       await settle()
       expect(line()).toBeNull()
     },
