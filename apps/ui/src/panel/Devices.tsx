@@ -145,6 +145,7 @@ function Body({
       <Flipping
         className="f-browser-devices__rows"
         of={[opened, ...sorted.map((device) => device.id)].join(' ')}
+        onSettle={onSettle}
       >
         {sorted.map((device) => (
           <DeviceRow key={device.id} device={device} first={device.id === opened} />
