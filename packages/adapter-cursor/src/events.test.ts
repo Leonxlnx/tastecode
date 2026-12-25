@@ -37,6 +37,15 @@ describe('the end of a Cursor tool call', () => {
       text: '12 passed\nslow\n',
       exitCode: 0,
     })
+    expect(ended).not.toHaveProperty('background')
+  })
+
+  it('says of a command that it went on in the background', () => {
+    const { ended } = call('shellToolCall', test, {
+      success: { command: 'npm test', exitCode: 0, stdout: 'started' },
+      isBackground: true,
+    })
+    expect(ended).toMatchObject({ status: 'completed', background: true })
   })
 
   it('shows a command that failed as failed, with its output', () => {
