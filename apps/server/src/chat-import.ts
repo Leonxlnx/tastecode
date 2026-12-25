@@ -363,6 +363,9 @@ export class ChatImportService {
     const at = store.thread(threadId)?.lastActiveAt
     if (at === undefined || this.deps.isBusy?.(threadId) || store.hasLocalHistory(threadId)) return
     const copy = reader && threadId === importedThreadId(reader.id, saved.id)
+    // Its app went back to an older state, as from a backup: the copy keeps what came after.
+    const newest = Math.max(saved.updatedAt, saved.lastMessageAt ?? 0)
+    if (copy && (store.importedUntil(threadId) ?? 0) > newest + SAME_MESSAGE_MS) return
     if (
       copy &&
       (at !== saved.updatedAt ||

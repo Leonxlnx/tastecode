@@ -745,7 +745,7 @@ describe('T3 Code chats', () => {
     )
     message.run('m1', 'old', 't1', 'user', 'Hello', '2026-07-01T10:00:00.000Z', null)
     message.run('m2', 'old', 't1', 'reasoning', 'Thinking', '2026-07-01T10:00:01.000Z', null)
-    message.run('m3', 'old', 't1', 'assistant', 'Hi', '2026-07-01T10:00:02.000Z', null)
+    message.run('m3', 'old', 't1', 'assistant', 'Hi', '2026-07-02T10:00:00.000Z', null)
     db.exec(
       "ALTER TABLE projection_threads ADD pinned_at TEXT; ALTER TABLE projection_threads ADD pin_order_key TEXT; UPDATE projection_threads SET pinned_at='2026-07-01',pin_order_key='aZ'",
     )
@@ -759,10 +759,25 @@ describe('T3 Code chats', () => {
     ])
     await run(['t3-code:old'])
     expect(store.sidebarThreads()[0]).toMatchObject({ pinned: true, pinOrder: 'aZ' })
-    const types = store
-      .history(importedThreadId('t3-code', 'old'))
-      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.type] : []))
-    expect(types).toEqual(['message', 'reasoning', 'message'])
+    const id = importedThreadId('t3-code', 'old')
+    const types = () =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.type] : []))
+    expect(types()).toEqual(['message', 'reasoning', 'message'])
+
+    // An older state of the same chat takes nothing out of the copy.
+    const active = store.thread(id)?.lastActiveAt
+    const older = new DatabaseSync(path.join(userData, 'state.sqlite'))
+    older.exec(`
+      DELETE FROM projection_thread_messages WHERE message_id = 'm3';
+      UPDATE projection_threads SET updated_at = '2026-07-01T10:00:01.000Z';
+    `)
+    older.close()
+    await scanner.scan()
+    await run(['t3-code:old'])
+    expect(types()).toEqual(['message', 'reasoning', 'message'])
+    expect(store.thread(id)?.lastActiveAt).toBe(active)
   })
 })
 

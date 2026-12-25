@@ -21,6 +21,8 @@ import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
  */
 const V2_FILE = 'statev2.sqlite'
 const LEGACY_FILE = 'state.sqlite'
+/** What SQLite says of a file without the tables (1), a damaged one (11) and no database (26). */
+const UNREADABLE_DATABASE = new Set([1, 11, 26])
 /** What a tool step keeps. A preview tool saved whole screenshots as text. */
 const TOOL_TEXT_CHARACTERS = 64_000
 /** How much of that is its end, where a failed build says why. */
@@ -82,8 +84,11 @@ export function createT3CodeReader(options: {
       } finally {
         db.close()
       }
-    } catch {
-      return false
+    } catch (error) {
+      // One in use or out of reach for a moment is no reason to list what is older.
+      const code = Number((error as { errcode?: unknown }).errcode)
+      if (UNREADABLE_DATABASE.has(code & 0xff)) return false
+      throw error
     }
   }
   const find = () => {
