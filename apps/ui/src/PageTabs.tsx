@@ -9,7 +9,7 @@ import { SwapText } from './pages/SwapText'
 import { MoreTabs } from './MoreTabs'
 import { isTab, type PanelState } from './RightPanel'
 import { shellBridge } from './shell'
-import { moved, useTabDrag, useTabStrip } from './tabs'
+import { LABEL_MAX, moved, useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
 
 /** A tab's right panel: open or shut, its tools' tabs and the one up, the chat hidden. (Its
@@ -409,7 +409,7 @@ export function PageTabs({
                   {icon}
                 </span>
                 <span className="yl-ptab__label">
-                  <SwapText text={label} />
+                  <SwapText text={label} room={LABEL_MAX} />
                 </span>
                 <Tip label={label} keys={keysFor(ids.indexOf(id))} />
               </button>

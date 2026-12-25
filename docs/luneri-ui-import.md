@@ -1517,6 +1517,9 @@ fixed colour of his gets the same treatment.
   and has no moving mark and no clock. It draws everything at once when you come back.
 - `running.ts`, `running.worker.ts`, `.yl-working` in `styles/desktop.css`: while the window isn't the
   one in use, the working marks draw about 20 times a second and the logos breathe in steps.
+- `pages/SwapText.tsx`, `.nd-swap__ch[data-unseen]` in `styles/desktop.css`: spaces, and with `room` the
+  letters past the end of their place, don't move in a swap. `PageTabs.tsx` gives the 200 px of a tab's name.
+- `flip.ts`: a still picture is made only of a row that left, not of every row beforehand.
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
