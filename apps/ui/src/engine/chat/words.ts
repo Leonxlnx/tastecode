@@ -15,7 +15,7 @@ export const TOOL = {
   run: 'Run',
   edit: 'Edit',
   write: 'Write',
-  agent: 'Agent',
+  agent: 'Helper',
   read: 'Read',
   search: 'Search',
   fetch: 'Fetch',
