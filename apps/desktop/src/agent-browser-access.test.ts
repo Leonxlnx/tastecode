@@ -211,6 +211,8 @@ class EventGuest extends EventEmitter {
   url = 'http://127.0.0.1:3000/app'
   title = 'App'
   loading = false
+  /** Only a frame inside the page still loads. */
+  frameLoading = false
   destroyed = false
   constructor(readonly session: Session) {
     super()
@@ -219,8 +221,6 @@ class EventGuest extends EventEmitter {
   isDestroyed = () => this.destroyed
   getURL = () => this.url
   getTitle = () => this.title
-  /** A frame in the page still loads; the page itself is there. */
-  frameLoading = false
   isLoading = () => this.loading || this.frameLoading
   isLoadingMainFrame = () => this.loading
   executeJavaScript = vi.fn(async () => 'page world')
@@ -283,12 +283,18 @@ describe('cancelling agent acts before they execute on a slow-loading page (S094
     expect(guest.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(1)
   })
 
-  it('acts on a page that is there while a frame in it never finishes loading', async () => {
+  it('does not hold a click back for a frame in the page that keeps loading', async () => {
     const guest = new EventGuest(agentSession)
     guest.frameLoading = true
     expect(await runAgentAct(guest, { kind: 'isolated', code: 'click()' })).toBe('own world')
     expect(await runAgentAct(guest, { kind: 'script', code: '1' })).toBe('page world')
   })
+
+  it('says where the page stands after a click while a frame in it keeps loading', async () => {
+    const guest = new EventGuest(agentSession)
+    guest.frameLoading = true
+    expect(await settledPage(guest, 5, 5_000)).toEqual({ url: guest.url, title: guest.title })
+  }, 2_000)
 
   it('aborts settledPage immediately when its command is cancelled', async () => {
     const guest = new EventGuest(agentSession)

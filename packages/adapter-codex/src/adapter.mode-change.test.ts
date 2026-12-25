@@ -57,6 +57,35 @@ const settled = async (answer: Promise<JsonRpcValue>) => {
   return done
 }
 
+describe('Codex: what an edit asks for', () => {
+  it('names every file of the patch, the deleted and the moved ones too', async () => {
+    const { rpc, events } = await runningTurn('ask')
+    rpc.emitNotification('item/started', {
+      threadId: THREAD,
+      turnId: TURN,
+      startedAtMs: 1,
+      item: {
+        type: 'fileChange',
+        id: 'patch-1',
+        status: 'inProgress',
+        changes: [
+          { path: 'a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n--- old\n+++ new\n' },
+          { path: 'gone.ts', kind: { type: 'delete' }, diff: 'one\n' },
+          { path: 'from.ts', kind: { type: 'update', move_path: 'to.ts' }, diff: '' },
+        ],
+      },
+    })
+    void rpc.emitServerRequest('item/fileChange/requestApproval', {
+      threadId: THREAD,
+      turnId: TURN,
+      itemId: 'patch-1',
+    })
+    expect(events.find((event) => event.type === 'approval.requested')).toMatchObject({
+      request: { kind: 'file_change', path: 'a.ts', reason: 'a.ts\ngone.ts\nfrom.ts\nto.ts' },
+    })
+  })
+})
+
 describe('Codex: a mode change while the turn runs', () => {
   it('allows what waits when Full access is chosen, and says the mode answered it', async () => {
     const { adapter, rpc, events } = await runningTurn('ask')

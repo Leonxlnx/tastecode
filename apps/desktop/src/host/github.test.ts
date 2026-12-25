@@ -172,6 +172,11 @@ describe('the list of pull requests', () => {
     expect(await listPullRequests([])).toMatchObject({ state: 'ok', prs: [{ number: 1 }] })
   })
 
+  it('never gives the account for the reason when gh was cut off', async () => {
+    tools.runTool.mockResolvedValue({ code: 1, stdout: 'you\n', stderr: '' })
+    expect(await listPullRequests([])).toEqual({ state: 'failed', prs: [], error: '' })
+  })
+
   it('says why when GitHub refused all of it', async () => {
     tools.runTool.mockImplementation(async (_tool, args) =>
       args[1] === 'user'

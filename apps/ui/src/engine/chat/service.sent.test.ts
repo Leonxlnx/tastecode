@@ -44,7 +44,7 @@ const outboxOf = (kept: Kept) => JSON.parse(kept.getItem(OUTBOX_KEY) ?? '[]') as
 const engine = (
   answers: Answers = {},
   kept = memoryKept(),
-  restores?: boolean,
+  recovers?: boolean,
   projects = PROJECTS,
 ) =>
   createChatHarness({
@@ -52,7 +52,7 @@ const engine = (
     projects,
     kept,
     defaultSetup: CODEX,
-    ...(restores === undefined ? {} : { restores }),
+    ...(recovers === undefined ? {} : { recovers }),
     defaults: {
       'thread.settings': () => ({ model: 'gpt-5.5', effort: 'high', approval: 'ask' }),
       'thread.changeProvider': () => ({}),

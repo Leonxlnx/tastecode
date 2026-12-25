@@ -870,20 +870,19 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     expect(answers().some((a) => a.id === 'c-94-click')).toBe(false)
   })
 
-  it('answers for the agent when its tab is closed during a command', async () => {
+  it('tells the agent at once when its Browser tab is closed while a command runs', async () => {
     await act(async () => root.render(<Pane active />))
     await act(async () =>
       tell({
         type: 'browser.command',
-        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-closed-open'),
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-closed'),
       }),
     )
     await flush()
-    await act(async () => root.render(null))
-    expect(answers()).toEqual([
-      { id: 'c-closed-open', ok: false, error: 'The browser tab was closed.' },
-    ])
-    expect(shell.cancelAgentBrowser).toHaveBeenCalledWith('c-closed-open')
+    await act(async () => root.render(<p />))
+    await flush()
+    expect(answers()).toEqual([{ id: 'c-closed', ok: false, error: 'The Browser tab was closed.' }])
+    expect(shell.cancelAgentBrowser).toHaveBeenCalledWith('c-closed')
   })
 
   it('keeps console entries across the 4 s bar linger and clears on view or chat change (S095)', async () => {

@@ -87,7 +87,9 @@ export function Schedules() {
   const schedules = useSchedules()
   const only = useSchedulesProject()
   const { opened } = useWorkspace()
-  const [editing, setEditing] = useState<ScheduledChat | null>(null)
+  const [chosen, setEditing] = useState<ScheduledChat | null>(null)
+  // One that is removed meanwhile takes its form with it: there is nothing left to save.
+  const editing = schedules.list.some((one) => one.id === chosen?.id) ? chosen : null
   /** Counts the openings of the form: one that is still closing is not the next one. */
   const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
@@ -601,7 +603,7 @@ function ScheduleForm({
           ))}
         </select>
       </label>
-      <div className="yl-set__form-row">
+      <div className="yl-set__form-row f-sched-wrap">
         <Segments value={kind} options={KINDS} onChange={setKind} label="When" />
       </div>
       {kind === 'weekdays' && (

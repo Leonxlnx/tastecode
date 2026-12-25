@@ -224,7 +224,8 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
   if (who.code !== 0 || !login) {
     const said = `${who.stderr}${who.stdout}`
     if (SIGNED_OUT.test(said)) return { state: 'signed-out', prs: [] }
-    return { state: 'failed', prs: [], error: lastLine(said) }
+    // Cut off while it waited, gh may have printed the account already: that is no reason.
+    return { state: 'failed', prs: [], error: lastLine(who.stderr) }
   }
   /** The repository each one's branch is in: the pull request's own, or a fork. */
   const heads = new Map<string, string>()

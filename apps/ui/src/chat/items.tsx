@@ -69,7 +69,7 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
-import { gliding, readFrom } from './follow'
+import { gliding, MEASURED, readFrom } from './follow'
 import {
   answerAsk,
   arrivesQuietly,
@@ -406,8 +406,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // (what an ask wants to be allowed) comes under it.
   const whole = item.tool === 'run' ? (item.full ?? full) : full
   const more = item.tool === 'run' ? undefined : item.full
-  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well.
-  const cut = short !== whole || short !== shortDetail(item.tool, full, pathy ? full : undefined)
+  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well. A
+  // reason that is asked about takes the lines it needs, so it is not said again below; a file is.
+  const cut =
+    short !== whole ||
+    ((!asking || pathy) && short !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
@@ -1452,6 +1455,7 @@ export function Question({
         ],
         { duration: 300, easing: GLIDE },
       )
+      el.dispatchEvent(new Event(MEASURED, { bubbles: true }))
     }
     if (closing.current?.playState !== 'running') height.current = el.getBoundingClientRect().height
   })
@@ -1617,6 +1621,7 @@ export function Turn({
   onAgain,
   more,
   undo,
+  undone,
   checks,
   folded,
 }: {
@@ -1637,6 +1642,8 @@ export function Turn({
   more?: (hints: boolean) => ReactNode
   /** Undo for its files, in their card's head (TasteCode's: chat/Restore.tsx). */
   undo?: ReactNode
+  /** Its changes were taken out of the files again: there is nothing of it to commit. */
+  undone?: boolean
   /** What other agents found in its changes, under its line (TasteCode's: chat/Check.tsx). */
   checks?: ReactNode
   /** The chat's agent and the account it runs on, for a turn stopped at a limit. */
@@ -1673,7 +1680,7 @@ export function Turn({
   // last turn's card; a folder without one has nothing to commit to).
   const folder = useContext(ChatFolder)
   const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
-  const git = repo?.repo === true
+  const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
   const allId = `files:${item.id}`
   const [allFiles, setAllFiles] = useOpen(allId)
