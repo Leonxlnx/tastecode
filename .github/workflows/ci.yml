@@ -1,116 +1,62 @@
 name: CI
+run-name: ui ${{ inputs.ref }} ${{ inputs.kind }} ${{ inputs.token }}
 
+# Trial branch: builds only the interface of a given branch and keeps it as an artifact.
 on:
   workflow_dispatch:
     inputs:
-      test_build:
-        description: Also build the unsigned test apps for Windows and Mac (docs/RELEASING.md, Test builds)
+      ref:
+        description: Branch or commit to build
+        required: true
+        type: string
+      kind:
+        description: demo (stand-in data) or app (the real transport)
+        required: true
+        default: demo
+        type: choice
+        options: [demo, app]
+      token:
+        description: Finds this run again
         required: false
-        default: false
-        type: boolean
+        default: ''
+        type: string
 
-# Hosted CI is manual to preserve the account's included Actions minutes. Local
-# verification is the default; start this workflow only when Leon asks for it.
+permissions:
+  contents: read
+
 concurrency:
-  # A run that builds the test apps and an ordinary one on the same branch leave each other alone.
-  group: ci-${{ github.ref }}${{ inputs.test_build && '-test-build' || '' }}
+  group: ui-build-${{ inputs.ref }}-${{ inputs.kind }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    # When manually requested, check both platforms in one run.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-
-    runs-on: ${{ matrix.os }}
-
+  ui:
+    name: ui ${{ inputs.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Format
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm -r typecheck
-
-      # Hosted runners have four cores. Four packages at once, each with a
-      # worker per core, overloaded windows-latest until tests with real file
-      # I/O missed their time limits, a different one on every attempt.
-      - name: Test
-        run: pnpm -r --no-bail --workspace-concurrency=2 test
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter "@harness/ui^..." build
+      - name: Build the demo interface
+        if: inputs.kind == 'demo'
+        run: pnpm --filter @harness/ui exec vite build --outDir "$GITHUB_WORKSPACE/out" --emptyOutDir
         env:
-          VITEST_MAX_WORKERS: 2
-
-      # Builds the renderer and every package. Not the installer — signing and
-      # packaging belong to the release workflow, not to every pull request.
-      - name: Build
-        run: pnpm -r build
-
-  # The team's test apps of this commit, beside the checks and only on request. Nothing is
-  # published and no secret is read: the files are this run's artifacts for 14 days.
-  test-build:
-    if: inputs.test_build
-    permissions:
-      contents: read
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-            label: windows-x64
-          - os: macos-26
-            label: mac-arm64
-          # Intel Macs: an x64 runner, so the app is started on its own architecture.
-          - os: macos-26-intel
-            label: mac-x64
-    name: test build (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+          VITE_ENGINE_TRANSPORT: demo
+      - name: Build the interface of the app
+        if: inputs.kind == 'app'
+        run: pnpm --filter @harness/ui exec vite build --outDir "$GITHUB_WORKSPACE/out" --emptyOutDir
+      - run: git rev-parse HEAD > "$GITHUB_WORKSPACE/out/COMMIT.txt"
+      - uses: actions/upload-artifact@v4
         with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
-        with:
-          run_install: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: 24
-      - run: pnpm install --frozen-lockfile
-      - run: node --test tools/scripts/test-build.test.js
-      - run: pnpm licenses:verify
-      - run: pnpm --filter @harness/default-skills sync
-      - run: pnpm build
-      - name: Build preload
-        run: pnpm --filter @harness/desktop exec node scripts/build-preload.js
-      - name: Package the test app
-        run: node tools/scripts/test-build.js package release/test-build
-      - name: Install it, check it and start it once
-        run: node tools/scripts/test-build.js check release/test-build
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: Syntax-test-${{ github.run_number }}-${{ matrix.label }}
-          path: release/test-build/files
+          name: ui-${{ inputs.kind }}
+          path: out
+          retention-days: 2
           if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
-      - name: Keep the picture and log of the start
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: start-${{ github.run_number }}-${{ matrix.label }}
-          path: release/test-build/proof
-          if-no-files-found: ignore
-          retention-days: 14
