@@ -175,6 +175,30 @@ describe('the imports half of the engine', () => {
     expect(t.timers).toEqual([])
   })
 
+  it('does not sit out a long wait after failures once the server lists again', async () => {
+    let state = 'failed'
+    const t = setup(() => ({
+      sources: [{ id: 'claude-code', name: 'Claude Code', provider: 'claude-code', state }],
+      chats: [],
+      folders: [],
+    }))
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.timers.shift()!.run()
+    await settle()
+    const long = t.timers.shift()!
+    expect(long.ms).toBe(RETRY_FAILED_MS * 2)
+    state = 'scanning'
+    t.imports.handle({ type: 'imports.scan' })
+    await settle()
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RESCAN_MS])
+    // The long one, still running, asks nothing any more.
+    const asked = t.methods().length
+    long.run()
+    await settle()
+    expect(t.methods()).toHaveLength(asked)
+  })
+
   it('says a list that could not be read is no search any more, and asks again by itself', async () => {
     let broken = true
     const t = setup(() => {

@@ -20,6 +20,8 @@ type Session = {
   pty: string
   /** The script it runs in place of a shell, which it is named after. */
   script?: ProjectScript
+  /** It came with the pane, nobody asked for it. */
+  byItself?: true
   exited?: number
   /** A shell that ended before it came up is started once more by itself, not for ever. */
   retried?: true
@@ -32,6 +34,15 @@ const folderKey = (path: string | null) => (path === null ? '\0' : path)
 
 let made = 0
 const nextMade = () => ++made
+
+/** How many other folders keep a shell nobody used, so going back and forth starts none anew. */
+const SPARE_SHELLS = 2
+
+/** A key that is for the shell: not one held with others, nor Ctrl+Tab or Ctrl+1 to 9, with which
+    one goes on to another tab (leftToApp in ../Terminal). */
+const forShell = ({ key, code, ctrlKey }: KeyboardEvent) =>
+  !['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'].includes(key) &&
+  !(ctrlKey && /^(?:Tab|Digit[1-9])$/.test(code))
 
 /** From how many scripts on the menu has a search. */
 const SEARCH_AFTER = 9
@@ -65,6 +76,10 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
   const tabs = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
+  /** The terminals somebody typed, pasted or pressed in. */
+  const used = useRef(new Set<string>())
+  /** The folders whose terminals were in view, the last one last. */
+  const visited = useRef<string[]>([])
 
   useEffect(() => {
     if (!active || !waiting || !chosen || focusCanceled) return
@@ -92,7 +107,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
     setGoneTo({ id, chat, key })
   }
 
-  const start = (script?: ProjectScript) => {
+  const start = (script?: ProjectScript, byItself = false) => {
     glide()
     const session: Session = {
       id: `term-${nextMade()}`,
@@ -101,6 +116,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
       place: folder.path ? folder.display : '~',
       pty: crypto.randomUUID(),
       ...(script ? { script } : {}),
+      ...(byItself ? { byItself } : {}),
     }
     setSessions((all) => [...all, session])
     pick(session.id)
@@ -157,8 +173,28 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
     const script = takeAsked(folder.path)
     if (!hasStarted) setStartedFolders((was) => (was.has(key) ? was : new Set(was).add(key)))
     if (script) run(script)
-    else if (!hasStarted && visible.length === 0) start()
+    else if (!hasStarted && visible.length === 0) start(undefined, true)
   })
+
+  // Every folder gone through would keep a shell for good: the ones nobody used end, all but
+  // the last few, and come anew when their folder does.
+  useEffect(() => {
+    if (!active || waiting || visited.current.at(-1) === key) return
+    visited.current = [...visited.current.filter((one) => one !== key), key]
+    const near = new Set(visited.current.slice(-1 - SPARE_SHELLS))
+    const idle = sessions.filter(
+      (one) =>
+        one.byItself &&
+        !used.current.has(one.id) &&
+        !near.has(folderKey(one.cwd)) &&
+        sessions.every((other) => other === one || other.cwd !== one.cwd),
+    )
+    if (idle.length === 0) return
+    const ends = new Set(idle.map((one) => one.id))
+    const left = new Set(idle.map((one) => folderKey(one.cwd)))
+    setSessions((all) => all.filter((one) => !ends.has(one.id)))
+    setStartedFolders((was) => new Set([...was].filter((one) => !left.has(one))))
+  }, [active, waiting, key, sessions])
 
   useLayoutEffect(() => {
     if (flipFrom.current && tabs.current) play(tabs.current, flipFrom.current)
@@ -275,6 +311,12 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
             className="yl-term"
             data-current={session.id === current || undefined}
             inert={session.id !== current}
+            onKeyDownCapture={(e) => {
+              if (forShell(e.nativeEvent)) used.current.add(session.id)
+            }}
+            onInputCapture={() => used.current.add(session.id)}
+            onPointerDownCapture={() => used.current.add(session.id)}
+            onPasteCapture={() => used.current.add(session.id)}
           >
             <Terminal
               key={session.pty}

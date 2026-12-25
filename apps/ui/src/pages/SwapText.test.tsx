@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { styleFiles } from '../features/themes/css-tokens.test-support'
 import { EffortPicker } from './EffortPicker'
 import { SwapText } from './SwapText'
 
@@ -82,5 +83,40 @@ describe('with less motion', () => {
     await act(async () => root.render(<SwapText text="Opus" />))
     expect(page.querySelectorAll('.nd-swap__word')).toHaveLength(1)
     expect(shown()).toEqual(['Opus'])
+  })
+})
+
+// Every letter on the move is a layer the browser draws anew in every frame.
+describe('letters that show nothing', () => {
+  const moving = (word: string) =>
+    [...page.querySelectorAll(`${word} .nd-swap__ch:not([data-unseen])`)]
+      .map((letter) => letter.textContent)
+      .join('')
+
+  it('keep still: a space, and what lies past the end of the place', async () => {
+    const had = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft')!
+    Object.defineProperty(HTMLElement.prototype, 'offsetLeft', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return 10 * [...(this.parentElement?.children ?? [])].indexOf(this)
+      },
+    })
+    try {
+      await act(async () => root.render(<SwapText text="an old long name" room={80} />))
+      await act(async () => root.render(<SwapText text="the new long name" room={80} />))
+      expect(moving('[data-out]')).toBe('anoldl')
+      expect(moving('.nd-swap__word:not([data-out])')).toBe('thenew')
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetLeft', had)
+    }
+    expect(styleFiles().find((sheet) => sheet.name === 'desktop.css')!.css).toMatch(
+      /\.nd-swap__ch\[data-unseen\] \{\s*animation: none !important;/,
+    )
+  })
+
+  it('move where the whole word shows, the spaces aside', async () => {
+    await act(async () => root.render(<SwapText text="Low" />))
+    await act(async () => root.render(<SwapText text="Extra high" />))
+    expect(moving('.nd-swap__word:not([data-out])')).toBe('Extrahigh')
   })
 })

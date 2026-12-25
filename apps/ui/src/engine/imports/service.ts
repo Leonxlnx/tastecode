@@ -170,6 +170,7 @@ export function createImportsService(deps: {
       return
     }
     const next = { ms: listing ? RESCAN_MS : retry }
+    // A long wait after failures gives way to a shorter one: the server may be back.
     if (waiting && waiting.ms <= next.ms) return
     if (!listing) retry = Math.min(retry * 2, RETRY_FAILED_MAX_MS)
     waiting = next

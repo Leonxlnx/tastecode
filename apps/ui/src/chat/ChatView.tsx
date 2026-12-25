@@ -733,7 +733,7 @@ const HeadChanges = memo(
     const paths = new Set<string>()
     let [added, removed] = [0, 0]
     for (const item of items) {
-      if (item.kind !== 'turn') continue
+      if (item.kind !== 'turn' || item.undone) continue
       for (const file of item.files) {
         paths.add(file.path)
         added += file.added

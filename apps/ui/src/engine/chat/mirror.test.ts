@@ -586,6 +586,7 @@ describe('tools', () => {
     ])
     expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
       files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+      undone: true,
     })
   })
 

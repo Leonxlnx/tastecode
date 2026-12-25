@@ -2253,6 +2253,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation-name: yl-swap-drop, yl-swap-haze;
 }
 
+.nd-swap__ch[data-unseen] {
+  animation: none !important;
+}
+
 @keyframes yl-swap-rise {
   from {
     opacity: 0;
