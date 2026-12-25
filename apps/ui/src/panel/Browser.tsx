@@ -43,6 +43,7 @@ import {
 } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { BrowserTabState } from '../pageKinds'
+import { reducedMotion } from '../pages/motion'
 import type { PaneProps } from '../RightPanel'
 import { askTab, canAskTab } from '../tabAsk'
 import { AgentBar } from './AgentBar'
@@ -862,11 +863,13 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     if (line !== 'done' || !el) return
     const from = getComputedStyle(el).translate
     const finish = el.animate(
-      [
-        { translate: from, opacity: 1 },
-        { translate: '0 0', opacity: 1, offset: 0.55 },
-        { translate: '0 0', opacity: 0 },
-      ],
+      reducedMotion()
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [
+            { translate: from, opacity: 1 },
+            { translate: '0 0', opacity: 1, offset: 0.55 },
+            { translate: '0 0', opacity: 0 },
+          ],
       { duration: DONE_MS, easing: 'ease', fill: 'forwards' },
     )
     const timer = window.setTimeout(() => setLine(null), DONE_MS)
@@ -1125,10 +1128,13 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
             <iframe
               ref={frame}
               className="yl-browser__view"
-              data-painted={!loading || undefined}
+              data-painted={painted === page?.mount || undefined}
               src={first}
               title="Browser"
-              onLoad={() => setLoading(false)}
+              onLoad={() => {
+                setLoading(false)
+                if (page) setPainted(page.mount)
+              }}
             />
           ))}
         {notesOn && notable && notesView && (
