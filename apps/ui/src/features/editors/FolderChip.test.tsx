@@ -45,7 +45,12 @@ afterEach(cleanup)
 
 const show = async () => {
   const { FolderChip } = await import('./FolderChip')
-  render(<FolderChip name="shop" folder="/work/shop" />)
+  // A menu opens in the window's own root.
+  render(
+    <div className="nd">
+      <FolderChip name="shop" folder="/work/shop" />
+    </div>,
+  )
   await act(async () => {})
 }
 const press = async (name: RegExp) => {

@@ -18,6 +18,8 @@ vi.mock('../host', () => ({
     send: (message: ClientMessage) => void host.sent.push(message),
     on: () => () => {},
   },
+  // The code editors on this computer: none.
+  request: async () => ({ editors: [] }),
   listAllFiles: async (path: string) => {
     host.lists.push(path)
     return { files: host.files }

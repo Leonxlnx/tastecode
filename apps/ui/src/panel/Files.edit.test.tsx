@@ -34,6 +34,8 @@ const desktop = vi.hoisted(() => ({
 }))
 vi.mock('../host', () => ({
   host: desktop,
+  // The code editors on this computer: none.
+  request: async () => ({ editors: [] }),
   listFolder: async (dir: string) => ({
     entries: [...disk.keys()]
       .filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/'))
