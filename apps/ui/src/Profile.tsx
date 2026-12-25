@@ -8,11 +8,12 @@ import {
   type KeyboardEvent,
 } from 'react'
 import type { Agent, GitHubStatus, ProfileDay, ProfileStats } from '@yolren/contracts'
-import { logoFor, nameOf, tightest, useAgents } from './agents'
+import { logoFor, nameOf, planName, tightest, useAgents } from './agents'
 import { Avatar } from './Avatar'
 import { githubStatus, listPullRequests, useGitHubAccount, type PullRequests } from './connect'
 import { CameraIcon, GitHubIcon, PhotoIcon, TrashIcon } from './icons'
 import { keptStats, NAME_MAX, readStats, saveMe, useMe, faceOf } from './me'
+import { WORDS } from './locale'
 import { reducedMotion } from './pages/motion'
 import { PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
@@ -30,18 +31,18 @@ const WEEKS = 53
 const HIGH = 80
 const REREAD_MS = 1200
 
-const NUMBER = new Intl.NumberFormat()
-const COMPACT = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
-const DAY_LONG = new Intl.DateTimeFormat(undefined, {
+const NUMBER = new Intl.NumberFormat(WORDS)
+const COMPACT = new Intl.NumberFormat(WORDS, { notation: 'compact', maximumFractionDigits: 1 })
+const DAY_LONG = new Intl.DateTimeFormat(WORDS, {
   weekday: 'short',
   month: 'short',
   day: 'numeric',
   year: 'numeric',
 })
-const DAY_SHORT = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
-const MONTH = new Intl.DateTimeFormat(undefined, { month: 'short' })
-const MONTH_YEAR = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
-const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const DAY_SHORT = new Intl.DateTimeFormat(WORDS, { month: 'short', day: 'numeric' })
+const MONTH = new Intl.DateTimeFormat(WORDS, { month: 'short' })
+const MONTH_YEAR = new Intl.DateTimeFormat(WORDS, { month: 'long', year: 'numeric' })
+const WEEKDAY = new Intl.DateTimeFormat(WORDS, { weekday: 'short' })
 
 type WeekInfo = { firstDay: number }
 
@@ -495,7 +496,7 @@ function Providers({ stats }: { stats: ProfileStats | null }) {
                     <span className="yl-prof__acct-words">
                       <span className="yl-prof__acct-top">
                         <span className="yl-set__name">{nameOf(agent, account)}</span>
-                        {account.plan && <span className="yl-set__tag">{account.plan}</span>}
+                        {account.plan && <span className="yl-set__plan">{planName(account.plan)}</span>}
                       </span>
                       <span className="yl-prof__acct-sub">
                         {used

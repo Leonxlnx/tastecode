@@ -11,6 +11,7 @@ import { notifyLevel, showNotification } from './chat/store'
 import { isElapsed } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { host } from './host'
+import { CLOCK, WORDS } from './locale'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -227,7 +228,7 @@ export const accountOf = (agent: Agent, id = agent.active) =>
 
 /** What an account is called without a name or an address: its plan, its agent, or new. */
 function plainName(agent: Agent, account: AgentAccount) {
-  if (account.signedIn) return account.plan ?? agent.name
+  if (account.signedIn) return planName(account.plan) || agent.name
   return account.builtIn ? agent.name : 'New account'
 }
 
@@ -286,14 +287,9 @@ export function tightest(account: AgentAccount, now = Date.now()): AgentLimit | 
   )
 }
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-const day = new Intl.DateTimeFormat(undefined, { weekday: 'long' })
-const dated = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  month: 'short',
-  hour: 'numeric',
-  minute: '2-digit',
-})
+const clock = new Intl.DateTimeFormat(WORDS, CLOCK)
+const day = new Intl.DateTimeFormat(WORDS, { weekday: 'long' })
+const dated = new Intl.DateTimeFormat(WORDS, { day: 'numeric', month: 'short', ...CLOCK })
 
 /** From this many days ahead a weekday alone reads as this week's, so the date is said. */
 const WEEKDAY_DAYS = 6
@@ -321,3 +317,8 @@ export function resets(at: number | undefined, now = Date.now()) {
   if (mins < 24 * 60) return `Resets in ${Math.floor(mins / 60)}h ${mins % 60}m`
   return `Resets ${when(at, now)}`
 }
+
+/** A plan as its agent's own site writes it: a tool that says `max` or `free_workspace` means
+    Max and Free workspace; a name with capitals of its own (SuperGrok) stays as it is. */
+export const planName = (plan: string | undefined) =>
+  !plan || /[A-Z]/.test(plan) ? (plan ?? '') : (plan[0]!.toUpperCase() + plan.slice(1)).replaceAll('_', ' ')

@@ -33,6 +33,7 @@ import { createPortal } from 'react-dom'
 import {
   chooseAccount,
   logoFor,
+  planName,
   readLimits,
   shortNameOf,
   tightest,
@@ -374,7 +375,7 @@ export function ProfileMenu({
                     usage.filter((one) => one.agent === agent).length > 1 && (
                       <span className="yl-dd__inuse" aria-label="In use" />
                     )}
-                  {account.plan && <span className="yl-dd__plan">{account.plan}</span>}
+                  {account.plan && <span className="yl-dd__plan">{planName(account.plan)}</span>}
                 </span>
                 {peak && (
                   <span
