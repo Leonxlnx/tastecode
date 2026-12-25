@@ -177,6 +177,12 @@
   transition: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .yl-backdrop--scene .yl-backdrop__pic {
+    transition: none;
+  }
+}
+
 .yl-backdrop--scene .yl-backdrop__gl {
   image-rendering: auto;
   transition-duration: 900ms;
@@ -524,15 +530,15 @@
 .yl-bg__preview--live {
   container: yl-bg-page / inline-size;
   height: auto;
-  aspect-ratio: 1660 / 1000;
+  aspect-ratio: 2 / 1;
 }
 
 .yl-bg__page {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2.2cqw;
-  width: 43.5cqw;
+  gap: 2.6cqw;
+  width: 51.5cqw;
   color: #f4f3ee;
   pointer-events: none;
 }
@@ -542,19 +548,36 @@
 }
 
 .yl-bg__page > span {
-  font: 500 3.5cqw / 1.1 var(--font-ui);
+  font:
+    500 4.15cqw / 1.1 'Mona Sans Variable',
+    var(--font-ui);
+  font-stretch: 125%;
   letter-spacing: -0.045em;
   white-space: nowrap;
 }
 
 .yl-bg__page > i {
+  position: relative;
   display: block;
   width: 100%;
-  height: 9.3cqw;
-  border-radius: 1.1cqw;
+  height: 10.9cqw;
+  border-radius: 1.7cqw;
   corner-shape: squircle;
   background: color-mix(in srgb, var(--nd-main-bg) 88%, transparent);
   box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 12%);
+}
+
+/* Its send button. */
+.yl-bg__page > i::after {
+  content: '';
+  position: absolute;
+  right: 0.6cqw;
+  bottom: 1.3cqw;
+  width: 2.4cqw;
+  height: 2.4cqw;
+  border-radius: 0.7cqw;
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 14%);
 }
 
 /* A pattern's single parts, folded away under its presets. */
@@ -682,12 +705,13 @@
 }
 
 /* Every background as a small picture of itself (Choices), one to choose. Chosen looks the same on the
-   whole page: the accent, 2px, 3px away from the picture. */
+   whole page: the accent, 2px, 3px away from the picture. Four in a row, and fewer where a name would
+   no longer fit under its picture. */
 .yl-bg__looks {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px 16px;
-  padding: 10px 14px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(max(88px, (100% - 48px) / 4), 1fr));
+  gap: 16px;
+  padding: 18px 14px 14px;
 }
 
 .yl-bg__look {

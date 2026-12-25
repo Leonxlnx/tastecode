@@ -132,6 +132,8 @@ describe('Settings › Appearance', () => {
         expect.stringContaining(`${name}-dark-small`),
       ),
     )
+    // Off is said by a mark, not by an empty frame.
+    expect(tiles()[7]!.querySelector('svg')).not.toBeNull()
     await act(async () => setThemeChoice('light'))
     expect(shown()[1]).toContain('horizon-light-small')
     await choose('Horizon')
@@ -140,6 +142,9 @@ describe('Settings › Appearance', () => {
       act(async () => {
         document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
       })
+    // Nothing is laid out here: four in a row, as on a page with room.
+    for (const [at, tile] of tiles().entries())
+      Object.defineProperty(tile, 'offsetTop', { value: Math.floor(at / 4) * 120 })
     tiles()[1]!.focus()
     await arrow('ArrowRight')
     expect(config.backdrop().scene).toBe('clouds')

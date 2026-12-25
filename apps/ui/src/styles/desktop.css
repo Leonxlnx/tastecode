@@ -4528,6 +4528,7 @@ html[data-away] .yl-working {
 }
 
 .nd-body[data-page='settings'] {
+  container: settings / inline-size;
   display: block;
   padding: 0;
   overflow-y: auto;
@@ -5089,6 +5090,29 @@ html[data-away] .yl-working {
     .yl-set__option
     > .yl-seg[data-many]
     > .yl-seg__tab[aria-checked='true'] {
+    background: rgb(var(--yl-fg) / 12%);
+    box-shadow: none;
+  }
+}
+
+/* On a very narrow page a few choices wrap as well, at their own size. */
+@container (width < 380px) {
+  .yl-set__option > .yl-seg {
+    flex-wrap: wrap;
+  }
+
+  .yl-set__option > .yl-seg > .yl-seg__pill {
+    display: none;
+  }
+
+  .yl-set__option > .yl-seg > .yl-seg__tab[aria-checked='true'] {
+    background: var(--yl-paper);
+    box-shadow:
+      0 0 0 0.5px rgb(var(--yl-fg) / 8%),
+      0 1px 2px rgb(0 0 0 / 8%);
+  }
+
+  :root[data-theme='dark'] .yl-set__option > .yl-seg > .yl-seg__tab[aria-checked='true'] {
     background: rgb(var(--yl-fg) / 12%);
     box-shadow: none;
   }
@@ -7096,7 +7120,7 @@ html[data-away] .yl-working {
 }
 
 /* The search starts where the page under it does: past the section list. */
-@media (width >= 860px) {
+@container settings (width >= 620px) {
   .yl-set__title {
     flex: none;
     width: 186px;
@@ -7458,7 +7482,8 @@ html[data-away] .yl-working {
   font: 400 12px / 1 var(--font-ui);
 }
 
-@media (width < 860px) {
+/* The page's own width, not the window's: an open side panel makes it as narrow. */
+@container settings (width < 620px) {
   .yl-set__layout {
     grid-template-columns: minmax(0, 1fr);
   }

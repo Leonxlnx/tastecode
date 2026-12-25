@@ -54,8 +54,7 @@ function OwnBackdrop({ miniature }: { miniature: boolean }) {
   const cfg = useBackdrop()
   const look = useShownLook()
   const pictureUrl = usePictureUrl()
-  const picture = (shown: Shown) =>
-    shown.cfg.source === 'picture' ? pictureUrl : stillOf(shown)
+  const picture = (shown: Shown) => (shown.cfg.source === 'picture' ? pictureUrl : stillOf(shown))
   return (
     <Crossfade cfg={cfg} look={look} picture={picture}>
       {(shown) => <OneBackdrop {...shown} pictureUrl={pictureUrl} miniature={miniature} />}
