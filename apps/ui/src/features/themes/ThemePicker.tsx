@@ -3,6 +3,21 @@ import { ChoiceMenu } from '../../ChoiceMenu'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { Heading } from '../../Settings'
 import { chooseTheme, useCurrentTheme, useShownLook, useThemes } from './index'
+import { problemSentence } from './problems'
+
+/** What is wrong with a theme's own file: the chosen one's, else one the menu cannot offer. */
+function useBrokenTheme(): string | undefined {
+  const current = useCurrentTheme(useShownLook())
+  const { themes } = useThemes()
+  const unread = themes.filter((theme) => !theme.sides.dark && !theme.sides.light)
+  for (const theme of [current, ...unread]) {
+    // Of a wallpaper's file the background's own part says it (Appearance.tsx).
+    const own = theme.problems.filter((one) => one.file === 'theme.json')
+    const said = problemSentence(theme, own)
+    if (said) return said.text
+  }
+  return undefined
+}
 
 /** Change only the active light or dark theme. The other choice stays in place. */
 export function ThemePicker() {
@@ -12,6 +27,7 @@ export function ThemePicker() {
   const look = useShownLook()
   const current = useCurrentTheme(look)
   const { themes } = useThemes()
+  const broken = useBrokenTheme()
   const choices = themes
     .filter((theme) => theme.sides[look])
     .map(({ id, name }) => ({ id, label: name }))
@@ -19,6 +35,7 @@ export function ThemePicker() {
   return (
     <>
       <Heading title="Theme" />
+      {broken && <p className="yl-set__hint">{broken}</p>}
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
           <div className="yl-bg__row">
