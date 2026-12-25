@@ -127,7 +127,7 @@ describe('a question that could not be sent', () => {
     vi.stubGlobal('ResizeObserver', Watch)
     try {
       await ask('what does this do?')
-      const items = [{ id: 'q', kind: 'user', text: 'what does this do?' }]
+      const items = [{ id: 'q', kind: 'user', parts: [{ text: 'what does this do?' }] }]
       const info = { setup: {}, tasks: [] }
       await tell({ type: 'chat.history', chat: asked(), items, info })
       expect(host.querySelector('.yl-side__rows')).not.toBeNull()

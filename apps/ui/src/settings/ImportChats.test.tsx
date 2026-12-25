@@ -386,7 +386,7 @@ describe('Settings › Import chats', () => {
     expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
     expect(bringWords()).toBe('Bring in 3 chats')
     await act(async () => setImports(SCANNED))
-    expect(text()).not.toContain('Couldn’t read')
+    expect(el.querySelector('.yl-ip__unread')!.closest('[inert]')).not.toBeNull()
     expect(bringWords()).toBe('Bring in 4 chats')
   })
 
