@@ -147,6 +147,40 @@ describe('the files an edit asks about', () => {
   })
 })
 
+describe('a step told before its ask, which says less', () => {
+  it('shows the command that is asked for, not the title of the step', () => {
+    const asked = 'npm install left-pad\n/repo/a.ts'
+    const chat = applyAll([turnStarted(), cmdStart('c1', 'npm'), cmdAsk('c1', asked)])
+    expect(chat.history().items).toHaveLength(1)
+    expect(chat.history().items[0]).toMatchObject({
+      id: 'c1',
+      state: 'asking',
+      detail: 'npm install left-pad …',
+      full: asked,
+    })
+    chat.settleApproval('c1', true)
+    expect(chat.history().items[0]).toMatchObject({ state: 'running', detail: 'npm' })
+    expect(chat.history().items[0]).not.toHaveProperty('full')
+  })
+
+  it.each([
+    ['a.ts', undefined],
+    ['/w/app/a.ts', undefined],
+    ['/etc', 'a.ts\n/etc'],
+    ['Delete file: a.ts', 'a.ts\nDelete file: a.ts'],
+    ['a.ts, /etc/hosts', 'a.ts\n/etc/hosts'],
+  ])('names what an edit asks for besides its file: %s', (path, full) => {
+    const chat = applyAll([
+      turnStarted(),
+      itemStarted(fileChange('fc-1')),
+      approvalRequested({ id: 'fc-1', kind: 'file_change', path, createdAt: 1002 }),
+    ])
+    const [row] = chat.history().items
+    expect(row).toMatchObject({ id: 'fc-1', state: 'asking', detail: 'a.ts' })
+    expect(row && 'full' in row ? row.full : undefined).toBe(full)
+  })
+})
+
 describe('S053: a second Codex approval reusing the same id shows again', () => {
   it('reopens the approval on the live command row after an earlier Allow + resolve', () => {
     const chat = applyAll([

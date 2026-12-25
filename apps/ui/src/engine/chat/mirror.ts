@@ -841,35 +841,50 @@ export class ChatMirror {
   /** What an ask about a tool call wants to be allowed, as far as its row doesn't say it: the
       call's input, from the ask or, where that came without it or cut, from the call's own
       step. With neither whole, the ask's text as it came, and that there is more. For a
-      multi-file edit, lists every affected file so the approval card names them all. */
-  private wants(request: ApprovalRequest, row: ToolRow): { full?: string } {
-    if (request.kind === 'file_change') {
-      const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
-      if (step?.type === 'file_change' && step.text) {
-        const seen = new Set<string>()
-        const paths: string[] = []
-        const named = parseDiff(step.text, false).map((file) => file.path)
-        for (const one of [...headerPaths(step.text), ...named]) {
-          const path = shown(one, this.cwd)
-          const key = path.replace(/\\/g, '/').toLowerCase()
-          if (!path || seen.has(key)) continue
-          seen.add(key)
-          paths.push(path)
-        }
-        if (paths.length > 1) return { full: paths.join('\n') }
-      }
-      return {}
+      multi-file edit, lists every affected file so the approval card names them all. A step
+      told before its ask may say less than that (only its tool's name, or no folder that is to
+      be allowed): then the ask's own command or place. */
+  private wants(request: ApprovalRequest, row: ToolRow): { detail?: string; full?: string } {
+    const own = this.devs.get(this.steps.get(row.id) ?? '')?.item
+    if (request.kind === 'command' && own?.type === 'command') {
+      const command = request.command?.trim()
+      if (!command || command === own.command?.trim()) return {}
+      return { ...commandWords(command), full: command }
     }
+    if (request.kind === 'file_change') return this.wantsFiles(request, own)
     const call = askedCall(request)
     if (!call) return {}
-    const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
-    const own = step?.type === 'tool_call' ? parseToolCall(step.text).args : undefined
-    const args = call.args ?? (Array.isArray(own) ? undefined : own)
+    const input = own?.type === 'tool_call' ? parseToolCall(own.text).args : undefined
+    const args = call.args ?? (Array.isArray(input) ? undefined : input)
     if (args) return askedWith(args, row.detail, this.cwd)
     const full = [call.rest, call.cut ? INPUT_CUT : '', request.command?.trim() ?? '']
       .filter(Boolean)
       .join('\n')
     return full ? { full } : {}
+  }
+
+  /** Every file of an edit's step, and what its ask names besides them. */
+  private wantsFiles(request: ApprovalRequest, step: Item | undefined): { full?: string } {
+    if (step?.type !== 'file_change') return {}
+    const paths = new Map<string, string>()
+    const keyOf = (path: string) => shown(path, this.cwd).replace(/\\/g, '/').toLowerCase()
+    const add = (path: string) => {
+      const key = keyOf(path)
+      if (key && !paths.has(key)) paths.set(key, shown(path, this.cwd))
+    }
+    if (step.text) {
+      headerPaths(step.text).forEach(add)
+      parseDiff(step.text, false).forEach((file) => add(file.path))
+    }
+    if (paths.size === 0 && step.path) add(step.path)
+    const asked = request.path?.trim() ?? ''
+    // An ask can name several files at once ("a.ts, b.ts"), or say what is done to one.
+    const list = asked.split(', ')
+    const held = (one: string) => paths.has(keyOf(one))
+    const more =
+      !asked || held(asked) ? [] : list.some(held) ? list.filter((one) => !held(one)) : [asked]
+    const all = [...paths.values(), ...more.map((one) => shown(one, this.cwd))].filter(Boolean)
+    return all.length > 1 ? { full: all.join('\n') } : {}
   }
 
   /** Tools and thinks whose text streamed since they were last told: told again, once each.
