@@ -62,7 +62,8 @@ engine?.on(tell)
 /**
  * The host can start over (it crashed and was started again) and hand the page a new port.
  * What it knew is gone with it, so: the terminals that were open are told they've ended, and
- * what was being read when it went (never a write) is asked again, so nothing waits for good.
+ * what was being read when it went (never a write) is asked again, so nothing waits for good. A
+ * write it went down with may or may not have happened: it is told that it failed.
  * A read it went down with twice may be what ends it: that one is not asked again. When the
  * host stays down (the preload's message comes without a port), what can be told so is.
  */
@@ -84,7 +85,15 @@ const READS = new Set<ClientMessage['type']>([
   'github.status',
   'project.where',
 ])
-/** Reads still unanswered, by their id, or by their type (and folder) for those with none, and
+/** Writes to files, each answered by `fs.done`. */
+const WRITES = new Set<ClientMessage['type']>([
+  'fs.write',
+  'fs.create',
+  'fs.rename',
+  'fs.copy',
+  'git.init',
+])
+/** Reads and writes still unanswered, by their id, or by their type (and folder) for those with none, and
     how many hosts have ended over each. */
 const reading = new Map<string, { message: ClientMessage; ended: number }>()
 const terminals = new Set<string>()
@@ -107,11 +116,13 @@ function post(to: MessagePort, message: ClientMessage) {
   else if (message.type === 'sim.watch') watching = message.udid ? message : null
   else if (message.type === 'profile.watch') watchingProfile = true
   else if (message.type === 'background.watch') watchingBackground = true
-  else if (READS.has(message.type)) reading.set(keyOf(message), { message, ended: 0 })
+  else if (READS.has(message.type) || WRITES.has(message.type))
+    reading.set(keyOf(message), { message, ended: 0 })
   to.postMessage(message)
 }
 
 const STOPPED = 'Files and Git stopped working. Restart the app to try again.'
+const STARTED_OVER = 'Files and Git started over. Try again.'
 
 /** The answer that says a message failed, for those whose answer can. */
 function failureOf(message: ClientMessage): HostMessage | undefined {
@@ -139,6 +150,12 @@ function failureOf(message: ClientMessage): HostMessage | undefined {
       return { type: 'prs.list', id: message.id, state: 'failed', prs: [], error: STOPPED }
     case 'prs.detail':
       return { type: 'prs.detail', id: message.id, error: STOPPED }
+    case 'fs.write':
+    case 'fs.create':
+    case 'fs.rename':
+    case 'fs.copy':
+    case 'git.init':
+      return { type: 'fs.done', id: message.id, ok: false, error: down ? STOPPED : STARTED_OVER }
     default:
       return undefined
   }
@@ -198,7 +215,7 @@ if (window.yolren) {
       const unanswered = [...reading]
       for (const [key, read] of unanswered) {
         read.ended += 1
-        if (read.ended < 2) {
+        if (read.ended < 2 && !WRITES.has(read.message.type)) {
           port.postMessage(read.message)
           continue
         }
