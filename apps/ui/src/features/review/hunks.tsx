@@ -16,6 +16,7 @@
  */
 import type { ClientMessage, ReviewDecision, ReviewFile, ReviewHunk } from '@yolren/contracts'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Gliding } from '../../Gliding'
 import { host, request } from '../../host'
 import '../../styles/features/hunks.css'
 
@@ -396,29 +397,32 @@ export function HunkNotes({
   onPutBack: (note: HunkNote) => void
   onDismiss: (note: HunkNote) => void
 }) {
-  if (notes.length === 0) return null
   return (
-    <div className="f-hunk-notes" role="status">
-      {notes.map((note) => (
-        <div key={note.id} className="f-hunk-note" data-tone={note.tone}>
-          <span className="f-hunk-note__text">{note.text}</span>
-          {note.undo !== undefined && (
-            <button
-              type="button"
-              className="yl-set__btn"
-              disabled={busy || running}
-              title={running ? HUNK_WORDS.waits : undefined}
-              onClick={() => onPutBack(note)}
-            >
-              {HUNK_WORDS.putBack}
-            </button>
-          )}
-          <button type="button" className="yl-set__btn" onClick={() => onDismiss(note)}>
-            {HUNK_WORDS.dismiss}
-          </button>
+    <Gliding className="f-hunk-notes-room" of={notes.map((note) => note.id).join(' ')}>
+      {notes.length > 0 && (
+        <div className="f-hunk-notes" role="status">
+          {notes.map((note) => (
+            <div key={note.id} className="f-hunk-note" data-tone={note.tone}>
+              <span className="f-hunk-note__text">{note.text}</span>
+              {note.undo !== undefined && (
+                <button
+                  type="button"
+                  className="yl-set__btn"
+                  disabled={busy || running}
+                  title={running ? HUNK_WORDS.waits : undefined}
+                  onClick={() => onPutBack(note)}
+                >
+                  {HUNK_WORDS.putBack}
+                </button>
+              )}
+              <button type="button" className="yl-set__btn" onClick={() => onDismiss(note)}>
+                {HUNK_WORDS.dismiss}
+              </button>
+            </div>
+          ))}
         </div>
-      ))}
-    </div>
+      )}
+    </Gliding>
   )
 }
 

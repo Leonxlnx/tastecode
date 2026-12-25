@@ -17,6 +17,7 @@
  * leaves the row out. Styles: styles/features/phone.css.
  */
 import { Fold } from '../Fold'
+import { Gliding } from '../Gliding'
 import { useEffect, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
@@ -128,7 +129,10 @@ function Access({ phone }: { phone: PhoneState }) {
       <p className="yl-set__hint">
         Follow and answer your chats from your iPhone. The agents keep working on this computer.
       </p>
-      <div className="yl-set__sheet">
+      <Gliding
+        className="yl-set__sheet"
+        of={`${phone.enabled} ${phone.addresses.length} ${issue ?? ''}`}
+      >
         <div className="yl-set__card">
           <Toggle
             label="Phone access"
@@ -158,7 +162,7 @@ function Access({ phone }: { phone: PhoneState }) {
             </p>
           )}
         </div>
-      </div>
+      </Gliding>
     </>
   )
 }
@@ -183,7 +187,10 @@ function Phones({ phone }: { phone: PhoneState }) {
       <p className="yl-set__hint">
         Press Pair a phone, then scan the code with {PRODUCT_NAME} on your iPhone.
       </p>
-      <div className="yl-set__sheet">
+      <Gliding
+        className="yl-set__sheet"
+        of={[phone.devices.map((one) => one.id), phone.pairing ? 'code' : 'add', failed].join(' ')}
+      >
         <div className="yl-set__card">
           {phone.devices.length === 0 ? (
             <p className="yl-set__loading">No phone yet.</p>
@@ -227,7 +234,7 @@ function Phones({ phone }: { phone: PhoneState }) {
             {failed}
           </p>
         )}
-      </div>
+      </Gliding>
     </>
   )
 }

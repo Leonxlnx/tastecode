@@ -69,6 +69,16 @@ function along(points: readonly (readonly [number, number])[], x: number): numbe
 }
 
 export const SCENES: Record<SceneId, Scene> = {
+  clouds: {
+    id: 'clouds',
+    name: 'Clouds',
+    still: { dark: cloudsDark, light: cloudsLight },
+    small: { dark: cloudsDarkSmall, light: cloudsLightSmall },
+    ground: { dark: '#182b54', light: '#b5cde9' },
+    // Narrow windows look a little to the left: the far clouds stay, the light stands at the edge.
+    focus: (shape) => [0.42 + 0.19 * Math.min(1, Math.max(0, (shape - 1.1) / 0.3)), 0.5],
+    live: (look) => import('./scenes/clouds').then(({ clouds }) => clouds(look)),
+  },
   dunes: {
     id: 'dunes',
     name: 'Dunes',
@@ -88,16 +98,6 @@ export const SCENES: Record<SceneId, Scene> = {
     // Narrow windows look a little toward the sun.
     focus: (shape) => [shape >= 1.2 ? 0.6 : 0.7, 1],
     live: (look) => import('./scenes/horizon').then(({ horizon }) => horizon(look)),
-  },
-  clouds: {
-    id: 'clouds',
-    name: 'Clouds',
-    still: { dark: cloudsDark, light: cloudsLight },
-    small: { dark: cloudsDarkSmall, light: cloudsLightSmall },
-    ground: { dark: '#141d49', light: '#c3cfea' },
-    // Narrow windows look a little to the left, so that the great cloud does not stand in the middle.
-    focus: (shape) => [0.42 + 0.19 * Math.min(1, Math.max(0, (shape - 1.1) / 0.3)), 0.5],
-    live: (look) => import('./scenes/clouds').then(({ clouds }) => clouds(look)),
   },
   syntax: {
     id: 'syntax',

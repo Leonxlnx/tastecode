@@ -106,6 +106,10 @@ type Dependencies = {
 /** How often a running import reports. Each report repaints a progress bar. */
 const REPORT_EVERY_MS = 120
 
+/** What a message says in place of a file that could not be copied, before its name. */
+export const UNAVAILABLE_ATTACHMENT = '[Attachment unavailable:'
+/** Prompts this close together are one, whatever words each app saved for it. */
+const SENT_AS_ONE_MS = 5_000
 /** How far apart two apps may date the same message. */
 const SAME_MESSAGE_MS = 60_000
 
@@ -350,6 +354,11 @@ export class ChatImportService {
    * own turns and date, as one the provider dated keeps that date.
    */
   async #update(threadId: string, saved: SavedChat, reader?: ChatImportReader): Promise<void> {
+    // A file that was locked or not on this computer can be there now.
+    const lacksFile = () =>
+      this.deps.store
+        .importedPrompts(threadId)
+        .some(({ text }) => text.includes(UNAVAILABLE_ATTACHMENT))
     const { store } = this.deps
     const at = store.thread(threadId)?.lastActiveAt
     if (at === undefined || this.deps.isBusy?.(threadId) || store.hasLocalHistory(threadId)) return
@@ -357,12 +366,22 @@ export class ChatImportService {
     if (
       copy &&
       (at !== saved.updatedAt ||
-        (store.importedUntil(threadId) ?? 0) < (saved.lastMessageAt ?? saved.updatedAt))
+        (store.importedUntil(threadId) ?? 0) < (saved.lastMessageAt ?? saved.updatedAt) ||
+        lacksFile())
     ) {
       const entries = await this.#entries(reader, saved, threadId)
       const proceed = () => !this.#closed && !this.deps.isBusy?.(threadId)
       // An app that lost a chat's messages must not empty the copy.
       if (!entries.length || !proceed()) return
+      // Its app went back to an older state, as from a backup: the copy keeps what came after.
+      const newest = entries.reduce(
+        (last, { event }) =>
+          event.type === 'item.completed' && event.item.type === 'message'
+            ? Math.max(last, event.item.createdAt)
+            : last,
+        0,
+      )
+      if ((store.importedUntil(threadId) ?? 0) > newest + SAME_MESSAGE_MS) return
       const merged = await store.mergeProviderHistoryInSlices(threadId, saved.revision, entries, {
         proceed,
       })
@@ -385,7 +404,9 @@ export class ChatImportService {
     history: ProviderHistory,
   ): Promise<number> {
     const { store, remove } = this.deps
-    if (!remove) return 0
+    if (!remove || !copies.size) return 0
+    // A turn that ended elsewhere since the last listing is in no list and no chat yet.
+    await history.refresh()
     let removed = 0
     for (const [copy, saved] of copies) {
       if (this.#closed || this.#stopping) break
@@ -419,7 +440,7 @@ export class ChatImportService {
           last === undefined &&
           history.savedSessions(provider)?.every(({ session }) => session.id !== sessionId)
         if (!lost) {
-          if (!loaded || last === undefined || last > until) continue
+          if (!loaded || !history.isReadInFull(id) || last === undefined || last > until) continue
           prompts ??= store.importedPrompts(copy)
           if (!holdsPrompts(prompts, store.importedPrompts(id))) continue
         }
@@ -737,16 +758,20 @@ function holdsPrompts(copy: readonly SavedPrompt[], session: readonly SavedPromp
     same: (left: SavedPrompt, right: SavedPrompt) => boolean,
   ) =>
     prompts.filter((prompt) => {
-      const at = free.findIndex((one) => same(one, prompt))
+      // A picture the copy lost is still in the session.
+      const at = free.findIndex((one) => one.files >= prompt.files && same(one, prompt))
       if (at !== -1) free.splice(at, 1)
       return at === -1
     })
   const near = (left: SavedPrompt, right: SavedPrompt) =>
     Math.abs(left.at - right.at) <= SAME_MESSAGE_MS
   const words = (left: SavedPrompt, right: SavedPrompt) => left.text.trim() === right.text.trim()
+  const within = (left: SavedPrompt, right: SavedPrompt) =>
+    left.text.includes(right.text.trim()) || right.text.includes(left.text.trim())
   let rest = without(session, (left, right) => near(left, right) && words(left, right))
-  // The other app puts context around what it sends, so the time alone has to do as well.
-  rest = without(rest, near)
+  // The other app puts context around what it sends, and can word a short request anew.
+  rest = without(rest, (left, right) => near(left, right) && within(left, right))
+  rest = without(rest, (left, right) => Math.abs(left.at - right.at) <= SENT_AS_ONE_MS)
   // It can also hold a prompt back for longer, such as while it sets up a checkout.
   rest = without(
     rest,

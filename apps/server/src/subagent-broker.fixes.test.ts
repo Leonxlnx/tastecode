@@ -400,6 +400,43 @@ describe('S044: Restore dismisses only removed turns sub-agents silently', () =>
     expect(f.woken).toEqual([{ threadId: 'parent' }])
   })
 
+  it('shows them as ended in the chat when the Restore failed after all', async () => {
+    const f = createFixture()
+    await f.broker.start(caller, { provider: 'claude-code', task: 'Work' })
+    await settle()
+    const prior = await f.broker.dismissForRestore('parent', new Set(), new Set(['turn-1']))
+    f.recorded.length = 0
+
+    f.broker.showDismissed(prior.map(({ itemId }) => itemId))
+    expect(f.recorded).toMatchObject([
+      {
+        parentThreadId: 'parent',
+        event: { type: 'item.completed', item: { subagent: { state: 'interrupted' } } },
+      },
+    ])
+  })
+
+  it('names a checkout saved late once, and only while the chat still shows the row', async () => {
+    const f = createFixture()
+    let shown = true
+    f.host.showsItem = () => shown
+    await f.broker.start(caller, { provider: 'claude-code', task: 'Work', checkout: 'own' })
+    await settle()
+    await f.broker.stopFor('parent')
+    await settle()
+    const settled = async (text: string) => {
+      f.recorded.length = 0
+      f.host.settleCheckout = async () => ({ branch: 'harness/late', text })
+      await f.broker.settleLeftCheckout('child-1')
+      return f.recorded.length
+    }
+    expect(await settled('On harness/late.')).toBe(1)
+    expect(await settled('On harness/late.')).toBe(0)
+    // A Restore took the row out.
+    shown = false
+    expect(await settled('On harness/late (1 commit).')).toBe(0)
+  })
+
   it('settles pending start approvals silently without writing approval.resolved to parent', async () => {
     const f = createFixture()
     f.state.parent = { ...f.state.parent, turnId: 'turn-2', approval: 'ask' }

@@ -842,12 +842,16 @@ function isClaudeCodeModeSession(error: unknown): boolean {
 /**
  * A Claude CLI that does not know a flag fails at once with a usage error: commander
  * prints "error: unknown option '--x'". No real CLI may run where this was written,
- * so any such refusal of a toolless start counts, not one exact text.
+ * so any such refusal of a toolless start counts, not one exact text. The process writes it to
+ * stderr, which this adapter reads itself: the error then has it as `startExitDetail`.
  */
+const REFUSED_OPTION =
+  /unknown option|unrecognized option|unknown argument|invalid option|too many arguments/i
+
 function isRefusedOption(error: unknown): boolean {
-  return /unknown option|unrecognized option|unknown argument|invalid option|too many arguments/i.test(
-    error instanceof Error ? error.message : String(error),
-  )
+  if (REFUSED_OPTION.test(error instanceof Error ? error.message : String(error))) return true
+  const detail = (error as { startExitDetail?: unknown } | null)?.startExitDetail
+  return typeof detail === 'string' && REFUSED_OPTION.test(detail)
 }
 
 /**
@@ -967,6 +971,8 @@ type PendingApproval = {
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
   request: ApprovalRequest
+  /** The project file it edits, which "for this session" covers from then on. */
+  editedFile: string | undefined
   /** The sub-agent that asks (`CanUseTool` `agentID`); absent for the main agent. */
   agentId: string | undefined
 }
@@ -1008,6 +1014,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #mcpNames = new Map<string, string>()
   readonly #stopTimeoutMs: number
   #workspacePath = ''
+  /** The first command of this process: its shell starts in the project, wherever the last one stood. */
+  #firstCommand: string | undefined
   #threadId = ''
   #options: ClaudeStartOptions = {}
   #reportedModel: string | undefined
@@ -1092,6 +1100,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #contextTokens = 0
   #disposed = false
   readonly #pendingApprovals = new Map<string, PendingApproval>()
+  /** Files the user allowed edits of for the session. Each card named exactly one. */
+  readonly #sessionFiles = new Set<string>()
   readonly #pendingUserInputs = new Map<string, PendingUserInput>()
   #streamMessageId: string | undefined
   readonly #streamBlocks = new Map<number, StreamBlock>()
@@ -1618,6 +1628,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       this.#assertThread(this.#threadId)
       this.#options = { ...this.#options, approval }
+      this.#sessionFiles.clear()
       this.#allowWhatNoLongerAsks(approval)
     })
   }
@@ -1671,6 +1682,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const pending = this.#pendingApprovals.get(approvalId)
     if (!pending) return
     if (decision === 'approve' || decision === 'approve-session') {
+      if (decision === 'approve-session' && pending.editedFile !== undefined)
+        this.#sessionFiles.add(pending.editedFile)
       const updatedPermissions =
         decision === 'approve-session'
           ? sessionPermissionUpdates(pending.toolName, pending.suggestions)
@@ -2109,6 +2122,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#pendingTaskTools.clear()
     this.#disposed = false
     this.#sessionGeneration += 1
+    this.#sessionFiles.clear()
     this.#threadId = threadId
     this.#lastTurnId = undefined
     this.#sessionId = sessionId
@@ -2173,6 +2187,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   }
 
   async #startQuery(resume?: string, options = this.#options): Promise<void> {
+    this.#firstCommand = undefined
     const mcp = prepareClaudeMcpServers(options.mcpServers ?? [], options.mcpCredentials ?? {})
     this.#mcpNames = new Map(
       (options.mcpServers ?? []).map((server) => [
@@ -2278,7 +2293,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       const message = redactor.redact(error instanceof Error ? error.message : String(error))
       // The process may still be handing over what it wrote; a moment at most.
       if (CLAUDE_PROCESS_EXIT.test(message)) await stderr.settled(STDERR_SETTLE_MS)
-      throw claudeStartError(message, error, true, stderr.lastLine())
+      throw claudeStartError(message, error, true, stderr.reason())
     } finally {
       try {
         await bootstrapReady?.then(
@@ -3231,7 +3246,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #emitItem(type: 'item.started' | 'item.completed', item: Item): void {
     if (isModelOnlyCall(item)) return
     const shown = asPlanFile(item, path.join(this.#configDir, 'plans'))
-    this.emit('event', { type, item: this.#subagents.withSnapshot(shown) })
+    if (shown.type === 'command') this.#firstCommand ??= shown.id
+    const placed = shown.id === this.#firstCommand ? { ...shown, cwd: this.#workspacePath } : shown
+    this.emit('event', { type, item: this.#subagents.withSnapshot(placed) })
   }
 
   #emitDomainEvents(events: DomainEvent[]): void {
@@ -3258,6 +3275,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     // A plan turn asks whatever the access level; it applies again once a turn leaves plan mode.
     if (!this.#planMode && !asksIn(this.#options.approval)) {
+      return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
+    }
+    const editedFile = editedProjectFile(toolName, parsedInput, options)
+    if (!this.#planMode && editedFile !== undefined && this.#sessionFiles.has(editedFile)) {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
     // No turn needs to run: a background agent asks after the turn that started it ended.
@@ -3287,6 +3308,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         suggestions: options.suggestions ?? [],
         toolUseId: options.toolUseID,
         request,
+        editedFile,
         agentId: options.agentID,
       })
       options.signal.addEventListener('abort', onAbort, { once: true })
@@ -3498,6 +3520,26 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 function withoutDiff(item: Item): Item {
   const { text: _text, linesAdded: _added, linesRemoved: _removed, ...rest } = item
   return rest
+}
+
+/**
+ * The file an edit changes, when "for this session" may cover it: Claude offers to accept edits
+ * without asking only for an ordinary file of the project, and the card names this one alone.
+ */
+function editedProjectFile(
+  toolName: string,
+  input: ToolInput,
+  { blockedPath, suggestions = [] }: Parameters<CanUseTool>[2],
+): string | undefined {
+  const file = input['file_path']
+  if (toolName !== 'Edit' && toolName !== 'Write') return undefined
+  if (typeof file !== 'string' || !path.isAbsolute(file)) return undefined
+  if (blockedPath !== undefined && blockedPath !== file) return undefined
+  if (suggestions.some((update) => update.type === 'addDirectories')) return undefined
+  if (!suggestions.some((update) => update.type === 'setMode' && update.mode === 'acceptEdits'))
+    return undefined
+  const resolved = path.resolve(file)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
 function approvalRequest(
@@ -3796,8 +3838,10 @@ class StderrTail {
     })
   }
 
-  lastLine(): string | undefined {
-    return lastLine(this.#text)
+  /** Why the process ended: the line that refuses a flag (a hint can follow it), else the last. */
+  reason(): string | undefined {
+    const refused = this.#text.split(/\r?\n/).find((line) => REFUSED_OPTION.test(line))
+    return refused?.trim() ?? lastLine(this.#text)
   }
 }
 
@@ -3818,7 +3862,7 @@ function claudeStartError(
   message: string,
   cause: unknown,
   starting = false,
-  /** The last line the process wrote to stderr as the adapter read it, when the message has none. */
+  /** What the process wrote to stderr as the adapter read it, when the message has none. */
   written?: string,
 ): Error {
   const error = new Error(message)

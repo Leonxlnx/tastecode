@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { readdir, rm } from 'node:fs/promises'
+import { readdir, readlink, rm, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { existsOnThisComputer } from '@harness/proc/network-links'
@@ -185,7 +185,9 @@ export type CarriedChanges = { carried: true } | { carried: false; reason: strin
  * Copy the uncommitted changes of one checkout into a private checkout that
  * was just created: tracked edits whether staged or not, deleted files, and
  * untracked files outside the ignore rules, binary ones included. Undefined
- * when there is nothing to carry, which includes a checkout that is gone.
+ * when there is nothing to carry, which includes a checkout that is gone and
+ * one of another repository: a chat can be carried on in another project, where
+ * a patch of this one means nothing or, worse, fits.
  *
  * `from` is only read, so its changes also stay where they are. They go over
  * as one patch that git applies whole or not at all, so a refusal leaves `to`
@@ -197,6 +199,8 @@ export async function carryUncommittedChanges(
   maxPatchBytes = MAX_CARRIED_PATCH_BYTES,
 ): Promise<CarriedChanges | undefined> {
   if (!existsSync(from)) return undefined
+  const [its, own] = await Promise.all([commonFolder(from), commonFolder(to.path)])
+  if (its !== undefined && own !== undefined && its !== own) return undefined
   try {
     // A checkpoint snapshot records exactly this, on a temporary index: the
     // working tree with its untracked files, as a commit whose parent is HEAD.
@@ -229,6 +233,12 @@ export async function carryUncommittedChanges(
   } catch (error) {
     return { carried: false, reason: carryFailure(error, maxPatchBytes) }
   }
+}
+
+/** The git folder all checkouts of a repository share; undefined where git names none. */
+async function commonFolder(checkout: string): Promise<string | undefined> {
+  const folder = await git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  return folder ? comparable(folder) : undefined
 }
 
 /**
@@ -273,6 +283,7 @@ export async function removeWorktree(
   const owner = await resolveOwningRepo(worktree)
   const repoCwd = owner.repo
   const known = owner.registered
+  await dropLinksOutside(worktree.path)
   // Unforced, git runs a status of its own in the checkout, under the settings that hold there.
   const removed = await gitOrThrow(
     repoCwd,
@@ -306,6 +317,39 @@ export async function removeWorktree(
   // The branch outlives the worktree on purpose. It holds the commits the
   // agent made, and deleting it would throw away the work along with the
   // scaffolding.
+}
+
+/**
+ * Takes the links to anything outside a checkout out of it before git deletes it. On Windows git
+ * goes through a junction and empties the folder behind it, such as the project's own
+ * `node_modules` that an agent linked instead of installing. Links that git tracks stay: it
+ * takes them for links, and would take the checkout for changed without them.
+ */
+async function dropLinksOutside(checkout: string): Promise<void> {
+  if (process.platform !== 'win32' || !existsSync(checkout)) return
+  const listed = await git(checkout, ['ls-files', '--stage', '-z'], STATUS_TIMEOUT_MS)
+  const tracked = new Set(
+    (listed ?? '').split('\0').flatMap((entry) => {
+      const file = entry.startsWith('120000 ') ? entry.slice(entry.indexOf('\t') + 1) : ''
+      return file ? [path.join(checkout, file).toLowerCase()] : []
+    }),
+  )
+  const inside = `${path.resolve(checkout).toLowerCase()}${path.sep}`
+  // Everywhere: git lists neither what a submodule holds nor a link in place of a tracked folder.
+  const pending = [checkout]
+  for (let folder = pending.pop(); folder !== undefined; folder = pending.pop()) {
+    for (const child of await readdir(folder, { withFileTypes: true })) {
+      const full = path.join(folder, child.name)
+      if (child.isDirectory()) pending.push(full)
+      else if (child.isSymbolicLink() && !tracked.has(full.toLowerCase()))
+        await dropLink(full, inside)
+    }
+  }
+}
+
+async function dropLink(link: string, inside: string): Promise<void> {
+  const target = path.resolve(path.dirname(link), await readlink(link))
+  if (!`${target.toLowerCase()}${path.sep}`.startsWith(inside)) await unlink(link)
 }
 
 /** Whether the folder is still there and git certainly no longer knows it as a worktree. */
@@ -620,7 +664,10 @@ async function isDetachedHead(checkoutPath: string): Promise<boolean | undefined
   }
 }
 
-/** Pure tool/OS caches that should not by themselves keep an unreported sub-agent checkout. */
+/**
+ * Pure tool/OS caches that should not by themselves keep an unreported sub-agent checkout. Each
+ * kept checkout stays for good, with all that an install put into it.
+ */
 const EPHEMERAL_IGNORED_SEGMENTS = new Set([
   '.ds_store',
   'thumbs.db',
@@ -632,6 +679,20 @@ const EPHEMERAL_IGNORED_SEGMENTS = new Set([
   '.cache',
 ])
 
+/**
+ * Whole ignored folders that an install makes again. What a build made (`dist`, `coverage`) can
+ * be the very thing the sub-agent was asked for.
+ */
+const REBUILT_FOLDERS = new Set([
+  'node_modules',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.gradle',
+  '.venv',
+  'venv',
+])
+
 function isEphemeralIgnoredEntry(relativePosixPath: string): boolean {
   const trimmed = relativePosixPath.replace(/\/+$/, '')
   if (!trimmed) return true
@@ -640,6 +701,7 @@ function isEphemeralIgnoredEntry(relativePosixPath: string): boolean {
     return true
   }
   const base = segments.at(-1)!.toLowerCase()
+  if (relativePosixPath.endsWith('/') && REBUILT_FOLDERS.has(base)) return true
   return base.endsWith('.pyc') || base.endsWith('.pyo') || base.endsWith('.tsbuildinfo')
 }
 

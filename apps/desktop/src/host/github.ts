@@ -27,6 +27,11 @@ const lastLine = (said: string) =>
     ?.replace(/^(?:error|gh):\s*/i, '')
     .slice(0, 200) ?? ''
 
+/** Why a call of gh got nothing. Cut off, or never started, it gives no reason: what it had
+    printed by then (a warning, the account) is none. */
+const whyNot = (done: { code: number | null; stderr: string }) =>
+  (done.code === null ? '' : lastLine(done.stderr)) || 'GitHub didn’t answer.'
+
 const AVATARS = 'https://avatars.githubusercontent.com/'
 const avatarOf = (value: unknown) => {
   const url = str(value)
@@ -224,8 +229,7 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
   if (who.code !== 0 || !login) {
     const said = `${who.stderr}${who.stdout}`
     if (SIGNED_OUT.test(said)) return { state: 'signed-out', prs: [] }
-    // Cut off while it waited, gh may have printed the account already: that is no reason.
-    return { state: 'failed', prs: [], error: lastLine(who.stderr) }
+    return { state: 'failed', prs: [], error: whyNot(who) }
   }
   /** The repository each one's branch is in: the pull request's own, or a fork. */
   const heads = new Map<string, string>()
@@ -236,7 +240,7 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
       { timeout: 25_000 },
     )
     const answer = dataOf(done)?.['search']
-    if (!answer) throw new Error(lastLine(done.stderr) || 'gh failed')
+    if (!answer) throw new Error(whyNot(done))
     return list(answer).flatMap((node) => {
       const pr = prOf(node)
       if (!pr) return []
@@ -433,10 +437,7 @@ export async function pullRequestDetail(
   const url = str(node['url'])
   if (!url.startsWith('https://'))
     return {
-      error:
-        done.code === 0
-          ? 'GitHub didn’t find it.'
-          : lastLine(done.stderr) || 'GitHub didn’t answer.',
+      error: done.code === 0 ? 'GitHub didn’t find it.' : whyNot(done),
     }
 
   const byReviewer = new Map<string, PullRequestDetail['reviews'][number]>()
@@ -552,9 +553,14 @@ export async function githubStatus(): Promise<GitHubStatus> {
       const login = who.stdout.trim()
       if (who.code === 0 && login) accounts = [{ login, active: true, ok: true }]
       else if (!SIGNED_OUT.test(`${who.stderr}${who.stdout}`))
-        return { ...base, state: 'failed', accounts: [], error: lastLine(who.stderr) }
+        return { ...base, state: 'failed', accounts: [], error: whyNot(who) }
     } else if (!SIGNED_OUT.test(why) && auth.code !== 0) {
-      return { ...base, state: 'failed', accounts: [], error: lastLine(why) }
+      return {
+        ...base,
+        state: 'failed',
+        accounts: [],
+        error: whyNot({ code: auth.code, stderr: why }),
+      }
     }
   }
 

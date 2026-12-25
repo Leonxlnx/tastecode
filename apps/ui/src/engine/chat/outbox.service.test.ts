@@ -436,18 +436,13 @@ describe('Integrated cross-stream invariants (S033+S024, S031, S073/74/75+S030)'
     expect(second.asked('thread.start')).toEqual([
       expect.objectContaining({ workspacePath: 'E:/data/chats/solo-1', continueFrom: 'th-solo' }),
     ])
-    const notes = second
-      .of('chat.events')
-      .flatMap((e) => e.events)
-      .filter((ev) => 'item' in ev && ev.item.kind === 'notice')
-    expect(
-      notes.some(
-        (ev) =>
-          'item' in ev &&
-          ev.item.kind === 'notice' &&
-          ev.item.text.includes('E:/data/chats/solo-1'),
-      ),
-    ).toBe(true)
+    // The line that it did not start is taken away, so the window gets the chat whole.
+    expect(second.of('chat.history').at(-1)?.items).toContainEqual(
+      expect.objectContaining({
+        kind: 'notice',
+        text: expect.stringContaining('E:/data/chats/solo-1'),
+      }),
+    )
   })
 
   it('paginates search across cursors, bumps sidebar activity time, and preserves command aliases (S073/74/75+S030)', async () => {

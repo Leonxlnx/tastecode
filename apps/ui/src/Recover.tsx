@@ -40,6 +40,33 @@ export class Recover extends Component<{ children: ReactNode }, { failed: boolea
   }
 }
 
+/** One part of the window, a tool of the right panel: an error in it stays in it, and the chat,
+    the sidebar and the chat box go on. Try again draws it anew. */
+export class RecoverPart extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo) {
+    reportCrash(error, info.componentStack)
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="yl-empty" role="alert">
+        <p className="yl-empty__title">Something went wrong here</p>
+        <p className="yl-empty__detail">Everything else goes on.</p>
+        <button className="yl-button" onClick={() => this.setState({ failed: false })}>
+          Try again
+        </button>
+      </div>
+    )
+  }
+}
+
 /** One line and Reload, on the dashboard card with the sidebar shut. */
 export function RecoverView() {
   return (

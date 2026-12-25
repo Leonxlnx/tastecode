@@ -107,7 +107,7 @@ const NOTICE_MS = 3200
 export const copyPath = (path: string, say: (text: string) => void): Promise<void> =>
   copyText(path).then(
     () => say('Path copied.'),
-    () => say("Couldn't copy the path."),
+    () => say('Couldn’t copy the path.'),
   )
 const DRAG_TYPE = 'application/x-yolren-path'
 const FRESH_MS = 1400
@@ -189,7 +189,7 @@ const inside = isInside
 const UNREAD = {
   gone: 'It may have moved.',
   locked: 'Another program has it open.',
-  denied: "You don't have permission to open it.",
+  denied: 'You don’t have permission to open it.',
   failed: 'The disk gave an error.',
 } as const
 
@@ -595,7 +595,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const create = async (dir: string, name: string, folderNew: boolean) => {
     const path = join(dir, name)
     const done = await createEntry(path, folderNew, root ?? '')
-    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't make it."
+    if (!done.ok) return nameProblem(name, done.error) ?? 'Couldn’t make it.'
     const top = join(dir, splitPath(name)[0]!)
     await settle(
       [dir],
@@ -629,7 +629,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     if (hasSep(name)) return 'A name can’t have a / in it.'
     const to = join(parentOf(path), name)
     const done = await renameEntry(path, to, root ?? '')
-    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't rename it."
+    if (!done.ok) return nameProblem(name, done.error) ?? 'Couldn’t rename it.'
     await settle(
       [parentOf(path)],
       () => {
@@ -651,8 +651,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     if (!done.ok) {
       say(
         done.error === 'exists'
-          ? `There's already a “${baseOf(from)}” in ${into === root ? 'the top folder' : baseOf(into)}.`
-          : "Couldn't move it.",
+          ? `There’s already a “${baseOf(from)}” in ${into === root ? 'the top folder' : baseOf(into)}.`
+          : 'Couldn’t move it.',
       )
       return
     }
@@ -676,7 +676,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     for (let n = 1; !name || taken.has(name); n++)
       name = `${base.slice(0, dot)} copy${n > 1 ? ` ${n}` : ''}${base.slice(dot)}`
     const done = await copyEntry(path, join(at, name), root ?? '')
-    if (!done.ok) return say("Couldn't duplicate it.")
+    if (!done.ok) return say('Couldn’t duplicate it.')
     await settle([at], () => {
       setSelected(join(at, name))
       setFresh(join(at, name))
@@ -684,7 +684,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   }
 
   const trash = async (path: string) => {
-    if (!(await trashEntry(path))) return say(`Couldn't move it to the ${TRASH}.`)
+    if (!(await trashEntry(path))) return say(`Couldn’t move it to the ${TRASH}.`)
     if (file && inside(file.path, path)) {
       viewer.current?.drop()
       back()
@@ -764,7 +764,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     void openFile(named, target).then((opened) => {
       // The desktop opens only what people open to look at; the rest it shows in its folder.
       if (opened === 'shown') say('Shown in its folder: this kind of file does not open from here.')
-      else if (opened) say("Couldn't open it.")
+      else if (opened) say('Couldn’t open it.')
     })
   }
 
@@ -894,7 +894,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const level = (dir: string, depth: number) => {
     const listing = tree[dir]
     if (!listing) return null
-    if (listing.error) return <p className="yl-tree__note">Can't read this folder.</p>
+    if (listing.error) return <p className="yl-tree__note">Can’t read this folder.</p>
     const field = newField(dir, depth)
     if (!listing.entries.length) {
       if (field) return field
@@ -1632,7 +1632,7 @@ function Viewer({
           </span>
         ) : state === 'letters' ? (
           <span className="yl-view__question" role="alert">
-            Some letters don't fit
+            Some letters don’t fit
             <button className="yl-view__action" data-ink onClick={() => void save(false, true)}>
               Save as UTF-8
             </button>
@@ -1640,7 +1640,7 @@ function Viewer({
         ) : (
           <>
             {state === 'failed' ? (
-              <span className="yl-view__size yl-view__failed">Couldn't save</span>
+              <span className="yl-view__size yl-view__failed">Couldn’t save</span>
             ) : (
               view &&
               view.kind !== 'missing' && (
@@ -1736,7 +1736,7 @@ function Viewer({
           </div>
         ) : (
           <Empty
-            title={view.kind === 'binary' ? 'A binary file' : "Can't read this file"}
+            title={view.kind === 'binary' ? 'A binary file' : 'Can’t read this file'}
             detail={
               view.kind === 'binary' ? 'There are no lines to show.' : UNREAD[view.why ?? 'gone']
             }

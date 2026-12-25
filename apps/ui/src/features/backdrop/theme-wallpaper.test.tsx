@@ -126,9 +126,9 @@ describe('the background under a theme', () => {
   it('is the person’s own while the theme brings none, with nothing new to choose', () => {
     expect(drawn()).toBe('own')
     expect(options()).toEqual([
+      'Clouds',
       'Dunes',
       'Horizon',
-      'Clouds',
       'Syntax',
       'Gradient',
       'Pattern',
@@ -142,9 +142,9 @@ describe('the background under a theme', () => {
     expect(drawn()).toBe('theme')
     expect(chosen()).toBe('Theme')
     expect(options()[0]).toBe('Theme')
-    await press('Dunes')
+    await press('Clouds')
     expect(drawn()).toBe('own')
-    expect(chosen()).toBe('Dunes')
+    expect(chosen()).toBe('Clouds')
     await press('Theme')
     expect(drawn()).toBe('theme')
   })
@@ -160,7 +160,7 @@ describe('the background under a theme', () => {
     // Off was taken back under Mist; under Rain it was never chosen.
     await act(async () => void (await chooseTheme('rain')))
     expect(chosen()).not.toBe('Theme')
-    expect(chosen()).not.toBe('Dunes')
+    expect(chosen()).not.toBe('Clouds')
     await press('Theme')
   })
 

@@ -6574,15 +6574,20 @@ describe('several sessions at once', () => {
     expect(orchestrator.queue(id).items).toHaveLength(0)
   })
 
-  it.each([false, true])(
-    'keeps the user message when a background turn wins during preparation (queued %s)',
-    async (queued) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])(
+    'keeps the user message when a background turn wins during preparation (queued %s, refused %s)',
+    async (queued, refused) => {
       const { sessions, orchestrator, store } = harness()
       const thread = await orchestrator.startThread('codex', '/repo')
       const session = sessions[0]!
       if (queued) await orchestrator.submitTurn(thread.id, 'first')
       session.prepareTurn = vi.fn().mockImplementationOnce(() => {
         session.emit(turnStarted(thread.id, 'background'))
+        if (refused) throw new Error('The agent already has a running turn')
       })
       const result = await orchestrator.submitTurn(thread.id, 'keep this', [], {}, 'user-id')
       expect(result.queued).toBe(true)
@@ -11955,6 +11960,94 @@ describe('rolling a session back', () => {
     expect(store.turnDiff(thread.id, 'turn-1')).toBe('')
   })
 
+  describe('putting back what the Undo of a turn took out', () => {
+    const at = (name: string) => path.join(repo, name)
+    /** A turn that changed file.txt, made src/added.txt and deleted gone.txt; then its Undo. */
+    const undone = async () => {
+      writeFileSync(at('gone.txt'), 'was here\r\nand here')
+      execFileSync('git', ['add', '.'], { cwd: repo, windowsHide: true })
+      execFileSync('git', ['commit', '-m', 'one more'], { cwd: repo, windowsHide: true })
+      const { orchestrator, sessions, store } = harness()
+      const thread = await orchestrator.startThread('claude-code', repo)
+      sessions[0]!.turnIds.push('turn-1', 'turn-2')
+      await orchestrator.sendTurn(thread.id, 'change three files')
+      sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+      writeFileSync(at('file.txt'), 'agent change\n')
+      mkdirSync(at('src'))
+      writeFileSync(at('src/added.txt'), 'new file\n')
+      rmSync(at('gone.txt'))
+      for (const name of ['file.txt', 'src/added.txt', 'gone.txt'])
+        sessions[0]!.emit(fileEdit(at(name), 'turn-1'))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+      await vi.waitFor(() => expect(store.turnDiff(thread.id, 'turn-1')).toBeTruthy(), {
+        timeout: 15_000,
+      })
+      const diff = store.turnDiff(thread.id, 'turn-1')!
+      const undo = await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
+      expect(readFileSync(at('file.txt'), 'utf8')).toBe('original\n')
+      expect(existsSync(at('src/added.txt'))).toBe(false)
+      expect(existsSync(at('gone.txt'))).toBe(true)
+      return { orchestrator, sessions, store, thread, diff, undo: undo! }
+    }
+
+    it('brings back every file as the turn left it, once, and lets it be undone again', async () => {
+      const { orchestrator, store, thread, diff, undo } = await undone()
+      // Work done since, in another file, is not looked at.
+      writeFileSync(at('unrelated.txt'), 'user work\n')
+      await orchestrator.putBackTurnChanges(thread.id, undo)
+      expect(readFileSync(at('file.txt'), 'utf8')).toBe('agent change\n')
+      expect(readFileSync(at('src/added.txt'), 'utf8')).toBe('new file\n')
+      expect(existsSync(at('gone.txt'))).toBe(false)
+      expect(readFileSync(at('unrelated.txt'), 'utf8')).toBe('user work\n')
+      expect(store.turnDiff(thread.id, 'turn-1')).toBe(diff)
+      await expect(orchestrator.putBackTurnChanges(thread.id, undo)).rejects.toThrow(
+        'can’t be put back any more',
+      )
+      expect(await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)).toBeTruthy()
+      expect(readFileSync(at('file.txt'), 'utf8')).toBe('original\n')
+      await orchestrator.disposeAll()
+    })
+
+    it('writes nothing when one of the files changed since', async () => {
+      const { orchestrator, store, thread, undo } = await undone()
+      writeFileSync(at('file.txt'), 'my own words\n')
+      await expect(orchestrator.putBackTurnChanges(thread.id, undo)).rejects.toThrow(
+        'These files changed since the undo, so nothing was put back.',
+      )
+      expect(readFileSync(at('file.txt'), 'utf8')).toBe('my own words\n')
+      expect(existsSync(at('src/added.txt'))).toBe(false)
+      expect(existsSync(at('gone.txt'))).toBe(true)
+      expect(store.turnDiff(thread.id, 'turn-1')).toBe('')
+      // A file made since where the turn had one is not overwritten either.
+      writeFileSync(at('file.txt'), 'original\n')
+      mkdirSync(at('src'), { recursive: true })
+      writeFileSync(at('src/added.txt'), 'mine\n')
+      await expect(orchestrator.putBackTurnChanges(thread.id, undo)).rejects.toThrow(
+        'nothing was put back',
+      )
+      expect(readFileSync(at('src/added.txt'), 'utf8')).toBe('mine\n')
+      expect(readFileSync(at('file.txt'), 'utf8')).toBe('original\n')
+      // With the files as the Undo left them again, it still can.
+      rmSync(at('src/added.txt'))
+      await orchestrator.putBackTurnChanges(thread.id, undo)
+      expect(readFileSync(at('file.txt'), 'utf8')).toBe('agent change\n')
+      await orchestrator.disposeAll()
+    })
+
+    it('ends with the next turn', async () => {
+      const { orchestrator, sessions, thread, undo } = await undone()
+      await orchestrator.sendTurn(thread.id, 'go on')
+      sessions[0]!.emit(turnStarted(thread.id, 'turn-2'))
+      await expect(orchestrator.putBackTurnChanges(thread.id, undo)).rejects.toThrow()
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-2', status: 'completed' })
+      await expect(orchestrator.putBackTurnChanges(thread.id, undo)).rejects.toThrow(
+        'can’t be put back any more',
+      )
+      expect(readFileSync(at('file.txt'), 'utf8')).toBe('original\n')
+      await orchestrator.disposeAll()
+    })
+  })
+
   it('refuses to undo a turn whose patch was cut, and still restores the file left out', async () => {
     const original = 'line\n'.repeat(900_000)
     writeFileSync(path.join(repo, 'huge.txt'), original)
@@ -12384,6 +12477,92 @@ describe('rolling a session back', () => {
     expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual(['file.txt'])
     await orchestrator.restoreCheckpoint(thread.id, point.id)
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    await orchestrator.disposeAll()
+  })
+
+  it('shows the files of a folder the turn removed on its card', async () => {
+    const { orchestrator, sessions, store } = harness()
+    mkdirSync(path.join(repo, 'old'))
+    writeFileSync(path.join(repo, 'old', 'a.txt'), 'in the old folder\n')
+    const thread = await orchestrator.startThread('claude-code', repo)
+    await orchestrator.sendTurn(thread.id, 'replace the old folder')
+    rmSync(path.join(repo, 'old'), { recursive: true })
+    writeFileSync(path.join(repo, 'made.txt'), 'new words\n')
+    sessions[0]!.emit({
+      type: 'item.completed',
+      item: {
+        id: 'c1',
+        turnId: 's1-turn',
+        type: 'command',
+        status: 'completed',
+        command: 'rm -rf old',
+        createdAt: 1,
+      },
+    })
+    sessions[0]!.emit(fileEdit('made.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+    await vi.waitFor(
+      () => expect(store.turnDiff(thread.id, 's1-turn')).toContain('-in the old folder'),
+      { timeout: 15_000 },
+    )
+    expect(store.turnDiff(thread.id, 's1-turn')).toContain('+new words')
+    await orchestrator.disposeAll()
+  })
+
+  it('leaves a file alone when an earlier command had gone to another folder', async () => {
+    const { orchestrator, sessions } = harness()
+    const command = (id: string, line: string, turnId: string): DomainEvent => ({
+      type: 'item.completed',
+      item: { id, turnId, type: 'command', status: 'completed', command: line, createdAt: 1 },
+    })
+    // An engine that keeps one shell for all of them.
+    const thread = await orchestrator.startThread('claude-code', repo)
+    await orchestrator.sendTurn(thread.id, 'look around')
+    sessions[0]!.emit(command('c1', 'cd packages/web && ls', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    await orchestrator.sendTurn(thread.id, 'change the file')
+    sessions[0]!.emit(command('c2', 'echo x > file.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    writeFileSync(path.join(repo, 'file.txt'), 'the user changed this\n')
+
+    const point = orchestrator.checkpoints(thread.id).at(-1)!
+    expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual([])
+    await orchestrator.disposeAll()
+  })
+
+  it('leaves a file alone that only a sub-agent in its own checkout changed there', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'delegate the change')
+    const checkout = mkdtempSync(path.join(os.tmpdir(), 'harness-own-checkout-'))
+    onTestFinished(() => rmSync(checkout, { recursive: true, force: true }))
+    execFileSync('git', ['init'], { cwd: checkout, windowsHide: true })
+    store.addThread({
+      id: 'sub-agent',
+      projectPath: repo,
+      provider: 'codex',
+      title: 'Sub-agent',
+      createdAt: Date.now(),
+      ephemeral: true,
+      ownerThreadId: thread.id,
+      worktreePath: checkout,
+      worktreeBranch: 'harness/sub-agent',
+    })
+    store.append('sub-agent', fileEdit('file.txt', 'sub-turn'))
+    store.append('sub-agent', fileEdit('notes.txt', 'sub-turn'))
+    writeFileSync(path.join(repo, 'made.txt'), 'the chat made this\n')
+    sessions[0]!.emit(fileEdit('made.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    writeFileSync(path.join(repo, 'file.txt'), 'the user changed this\n')
+    writeFileSync(path.join(repo, 'notes.txt'), 'the user made this\n')
+
+    const point = orchestrator.checkpoints(thread.id)[0]!
+    expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual(['made.txt'])
+    await orchestrator.restoreCheckpoint(thread.id, point.id)
+    expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('the user changed this\n')
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('the user made this\n')
     await orchestrator.disposeAll()
   })
 

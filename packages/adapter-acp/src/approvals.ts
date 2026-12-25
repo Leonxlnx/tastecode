@@ -139,10 +139,18 @@ function permissionContentText(content: ToolCallFields['content']): string {
     .join('\n')
 }
 
+/** Whether words say what is asked for. One word of it, such as "make", can stand in a sentence
+    by chance: it counts in backticks or as the end of a line's own ("Run: make"). */
+function names(words: string, asked: string): boolean {
+  if (!words.includes(asked)) return false
+  if (/\s/.test(asked) || words.includes(`\`${asked}\``)) return true
+  return words.split('\n').some((line) => line.replace(/^.*:\s+/, '').trim() === asked)
+}
+
 /** Whether a text says all that a title does. A title cut in its middle ("npm run bui...h --all")
     counts by its two ends, when they are long enough to tell. */
 function saysTitle(text: string, title: string): boolean {
-  if (text.includes(title)) return true
+  if (names(text, title)) return true
   const ends = title
     .replace(/^\w+:\s+/, '')
     .split(/\.{3}|…/)
@@ -184,13 +192,11 @@ export function askedFor(call: ToolCallFields): string {
         return [title, contentText].filter(Boolean).join('\n')
       if (contentText) return contentText
     } else {
-      const lines = (asked: string) => {
-        const said = [contentText.includes(asked) ? '' : asked, contentText]
-          .filter(Boolean)
-          .join('\n')
-        return [said, ...unnamed(paths, said)].join('\n')
+      const lines = (asked: string, said = names(contentText, asked)) => {
+        const text = [said ? '' : asked, contentText].filter(Boolean).join('\n')
+        return [text, ...unnamed(paths, text)].join('\n')
       }
-      if (!kind && command) return lines(command)
+      if (!kind && command) return lines(command, contentText === command)
       const named = title || (contentText ? '' : undefined)
       if (named !== undefined)
         return lines(argsJson && !named.includes(argsJson) ? `${named} ${argsJson}`.trim() : named)

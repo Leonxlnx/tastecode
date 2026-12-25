@@ -1334,8 +1334,124 @@ export async function reverseUnifiedDiff(
   repoPath: string,
   patch: string,
   before?: string,
+): Promise<ReversedFile[] | undefined> {
+  let watched: WatchedFiles | undefined
+  await reversePatch(repoPath, patch, {
+    before: { commit: before },
+    beforeWrite: async (...named) => {
+      watched = await watchFiles(...named)
+    },
+  })
+  return watched && whatChanged(watched)
+}
+
+/** A file an Undo of a turn's patch wrote: as it was before and as the Undo left it. */
+export type ReversedFile = {
+  /** From the repository's top. */
+  path: string
+  before: StagedFile | null
+  after: StagedFile | null
+}
+type WatchedFiles = { root: string; files: { path: string; before: StagedFile | null }[] }
+
+/**
+ * The files a patch names, as they stand before it is reversed. Undefined where putting them
+ * back exactly can't be promised: then the Undo has no way back, and says so by offering none.
+ */
+async function watchFiles(
+  root: string,
+  scope: string,
+  sections: readonly ParsedPatchSection[],
+): Promise<WatchedFiles | undefined> {
+  const named = sections.map(sectionPaths)
+  if (named.length === 0 || named.some((paths) => paths.length === 0)) return undefined
+  // Paths from the project folder or from the repository's top (see reversePatch): both are
+  // looked at, and only the files that really changed are kept.
+  const paths = [
+    ...new Set(named.flat().flatMap((one) => (scope === '' ? [one] : [one, `${scope}/${one}`]))),
+  ]
+  if (!paths.every(isSafeRelativePath)) return undefined
+  // A rename that only changes the case names one file twice where the disk ignores case.
+  if (new Set(paths.map((one) => one.normalize('NFC').toLowerCase())).size < paths.length)
+    return undefined
+  const files: WatchedFiles['files'] = []
+  let size = 0
+  for (const one of paths) {
+    const before = await readPlainFile(root, one)
+    if (before === undefined) return undefined
+    size += before?.bytes.length ?? 0
+    if (size > UNDO_BYTES) return undefined
+    files.push({ path: one, before })
+  }
+  return { root, files }
+}
+
+/** A file of the checkout, null when there is none; undefined for a link, a folder or no answer. */
+async function readPlainFile(root: string, rel: string): Promise<StagedFile | null | undefined> {
+  const file = path.join(root, ...rel.split('/'))
+  try {
+    if ((await throughLink(root, file)) || !(await staysInside(root, file))) return undefined
+    const entry = await readStagedEntry(file)
+    return entry === null || (entry !== 'unsupported' && entry.kind === 'file') ? entry : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** What an Undo changed of the files watched, or undefined when it can't be put back. */
+async function whatChanged({ root, files }: WatchedFiles): Promise<ReversedFile[] | undefined> {
+  const changed: ReversedFile[] = []
+  let size = 0
+  for (const { path: rel, before } of files) {
+    const after = await readPlainFile(root, rel)
+    if (after === undefined) return undefined
+    size += (before?.bytes.length ?? 0) + (after?.bytes.length ?? 0)
+    if (size > UNDO_BYTES) return undefined
+    if (!sameStagedEntry(before, after)) changed.push({ path: rel, before, after })
+  }
+  return changed.length > 0 ? changed : undefined
+}
+
+/** Files an Undo wrote changed since, so it can't be put back: nothing was written. */
+export class StaleUndoError extends Error {
+  constructor() {
+    super('These files changed since the undo, so nothing was put back.')
+    this.name = 'StaleUndoError'
+  }
+}
+
+/**
+ * Puts back what the Undo of a turn's patch took out, as long as the lines it wrote still stand
+ * as it left them (other lines may have changed, see putBackBytes); otherwise writes nothing.
+ */
+export async function restoreReversedFiles(
+  repoPath: string,
+  reversed: readonly ReversedFile[],
 ): Promise<void> {
-  return reversePatch(repoPath, patch, { before: { commit: before } })
+  const root = canonicalCheckoutRoot(repoPath)
+  const original = new Map<string, StagedEntry>()
+  const final = new Map<string, StagedEntry>()
+  for (const { path: rel, before, after } of reversed) {
+    const now = await readPlainFile(root, rel)
+    if (now === undefined) throw new StaleUndoError()
+    const bytes = putBackBytes(
+      { path: rel, before: before?.bytes ?? null, after: after?.bytes ?? null },
+      now?.bytes ?? null,
+    )
+    if (bytes === undefined) throw new StaleUndoError()
+    const mode = (before?.mode === after?.mode ? now?.mode : before?.mode) ?? 0o644
+    original.set(rel, now)
+    final.set(rel, bytes === null ? null : { kind: 'file', bytes, mode })
+  }
+  const paths = [...original.keys()]
+  const deleting = new Set(paths.filter((rel) => final.get(rel) === null && original.get(rel)))
+  const begun = new Set<string>()
+  try {
+    await writeReversed(root, paths, deleting, { original, final }, begun)
+  } catch (error) {
+    const left = await putBackOriginals(root, paths, { original, final }, begun)
+    throw new UndoStoppedError(left, error)
+  }
 }
 
 /** `patch` with the files' own bytes in the lines that lost some (see decodePatch). */
@@ -1487,11 +1603,18 @@ async function reversePatch(
     keepEndings = false,
     cached = false,
     before,
+    beforeWrite,
   }: {
     keepEndings?: boolean
     cached?: boolean
     /** The patch is text from the chat's log, not Git's own bytes (see withOwnLetters). */
     before?: { commit: string | undefined }
+    /** Called with the files the patch names before any of them is written. */
+    beforeWrite?: (
+      root: string,
+      scope: string,
+      sections: readonly ParsedPatchSection[],
+    ) => Promise<void>
   },
 ): Promise<void> {
   const roots = new Set([gitPath(path.resolve(repoPath)), gitPath(await realpath(repoPath))])
@@ -1580,6 +1703,7 @@ async function reversePatch(
   // forward order, exiting 0 while corrupting files. Preflight and reverse overlapping sections
   // newest-first in an isolated staging folder before writing anything to the checkout.
   const sections = splitPatchSections(resolvedPatch)
+  await beforeWrite?.(root, scope, sections)
   if (needsSequentialReverse(sections)) {
     if (cached)
       refuse('Refusing to reverse a patch with multiple overlapping sections in the index.')
@@ -1784,7 +1908,8 @@ function isSafeRelativePath(value: string): boolean {
   return parts.every((part) => part !== '' && part !== '.' && part !== '..' && part !== '.git')
 }
 
-type StagedEntry = { kind: 'file'; bytes: Buffer; mode: number } | { kind: 'dir' } | null
+type StagedFile = { kind: 'file'; bytes: Buffer; mode: number }
+type StagedEntry = StagedFile | { kind: 'dir' } | null
 
 async function readStagedEntry(absPath: string): Promise<StagedEntry | 'unsupported'> {
   try {
@@ -1911,19 +2036,32 @@ async function reverseSectionsAtomically(
     }
   }
 
+  const begun = new Set<string>()
   try {
-    await writeReversed(root, touchedPaths, deleting, { original, final })
+    await writeReversed(root, touchedPaths, deleting, { original, final }, begun)
   } catch (error) {
     // Part of it is on disk by now, and what was deleted is only in memory.
-    throw new UndoStoppedError(await putBackOriginals(root, touchedPaths, original), error)
+    const left = await putBackOriginals(root, touchedPaths, { original, final }, begun)
+    throw new UndoStoppedError(left, error)
   }
 }
 
-/** Puts files back as they were read before the first write. Returns those it could not. */
+/** Whether the Undo left this there, also when its write stopped part-way. */
+function leftByUndo(now: StagedEntry | 'unsupported', next: StagedEntry): boolean {
+  if (now === null) return true
+  if (now === 'unsupported' || now.kind !== 'file' || next?.kind !== 'file') return false
+  return next.bytes.subarray(0, now.bytes.length).equals(now.bytes)
+}
+
+/**
+ * Puts files back as they were read before the first write. Returns those it could not. What
+ * another program saved meanwhile is in no other place, so it stays as it is.
+ */
 async function putBackOriginals(
   root: string,
   touchedPaths: readonly string[],
-  original: ReadonlyMap<string, StagedEntry>,
+  { original, final }: PreparedReverse,
+  begun: ReadonlySet<string>,
 ): Promise<string[]> {
   const left: string[] = []
   const was = (rel: string) => original.get(rel) ?? null
@@ -1937,10 +2075,15 @@ async function putBackOriginals(
     const abs = path.join(root, ...rel.split('/'))
     const before = was(rel)
     try {
-      const now = await readStagedEntry(abs).catch(() => null)
+      // A folder goes with the last file deleted from it, not by its own name.
+      if (!begun.has(rel) && before?.kind !== 'dir') continue
+      const now = await readStagedEntry(abs)
       if (now !== 'unsupported' && sameStagedEntry(now, before)) continue
-      if (now !== null && now !== 'unsupported' && now.kind === 'file' && before?.kind !== 'file')
-        await rm(abs, { force: true })
+      if (!leftByUndo(now, final.get(rel) ?? null)) {
+        left.push(rel)
+        continue
+      }
+      if (now !== null && before?.kind !== 'file') await rm(abs, { force: true })
       if (before === null) await pruneEmptyDirs(root, abs)
       else if (before.kind === 'dir') await mkdir(abs, { recursive: true })
       else {
@@ -1960,10 +2103,13 @@ async function writeReversed(
   touchedPaths: readonly string[],
   deleting: ReadonlySet<string>,
   { original, final }: PreparedReverse,
+  /** Filled with each path before it is touched. */
+  begun: Set<string>,
 ): Promise<void> {
   // Phase 1: remove deleted files and prune empty parent directories inside root.
   for (const rel of deleting) {
     const abs = path.join(root, ...rel.split('/'))
+    begun.add(rel)
     await rm(abs, { force: true })
     await pruneEmptyDirs(root, abs)
   }
@@ -1974,6 +2120,7 @@ async function writeReversed(
     const prev = original.get(rel) ?? null
     if (sameStagedEntry(prev, next)) continue
     const abs = path.join(root, ...rel.split('/'))
+    begun.add(rel)
     await mkdir(path.dirname(abs), { recursive: true })
     await writeFile(abs, next.bytes)
     if (process.platform !== 'win32') {

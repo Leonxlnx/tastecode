@@ -51,12 +51,15 @@ import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { WorkingChip } from '../WorkingMark'
+import { backToBox } from './backToBox'
 import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
 import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
+import { warmCode } from './highlight'
+import { useLast } from './last'
 import { followEnd, PUT, type Follower } from './follow'
 import { Counts } from './Counts'
 import {
@@ -82,11 +85,11 @@ import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
 import { ContextChip } from '../features/context/ContextChip'
 import { FolderChip } from '../features/editors/FolderChip'
+import { FoldEach } from '../Fold'
 import { Quote } from '../features/quote/Quote'
 import { useKeys } from '../features/shortcuts/keys'
 import {
   chatNow,
-  folderOf,
   doneFind,
   forkChat,
   isBlank,
@@ -139,6 +142,7 @@ import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
 import { atWork, awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
+import { usePlaceName } from '../workspace'
 
 /**
  * How far the chat box's notes (.yl-chat__note: why it can't send, a message taken back, a
@@ -213,7 +217,13 @@ function Clock({ since }: { since: number }) {
     while the chat was open: about 1.7 MB per answer). */
 function StopTurn({ chat }: { chat: string }) {
   return (
-    <button className="yl-now__stop yl-hov" onClick={() => stopChat(chat)}>
+    <button
+      className="yl-now__stop yl-hov"
+      onClick={(e) => {
+        stopChat(chat)
+        backToBox(e.currentTarget)
+      }}
+    >
       <kbd>esc</kbd> to stop
     </button>
   )
@@ -443,6 +453,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
   )
 }
 
+const queueKey = (item: ChatItem) => item.id
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
 
 /** About how many steps' height a row inside a finished turn's work takes. */
@@ -722,7 +733,7 @@ const HeadChanges = memo(
     const paths = new Set<string>()
     let [added, removed] = [0, 0]
     for (const item of items) {
-      if (item.kind !== 'turn') continue
+      if (item.kind !== 'turn' || item.undone) continue
       for (const file of item.files) {
         paths.add(file.path)
         added += file.added
@@ -774,10 +785,13 @@ export function ChatView({
   const known = useChatsKnown()
   const keys = useKeys()
   const summary = useSummary(id)
+  const where = usePlaceName(summary?.cwd ?? '')
   const working = summary?.state === 'running' || summary?.state === 'waiting'
   // In a tab out of sight the answer is not drawn as it streams (heldChat.ts), and the working
   // line has no moving mark and no clock.
   const follows = active !== false || !working
+  // Both stay until its page has faded (desktop.css, 120 ms): they vanished in the frame that began.
+  const seen = useLast(active !== false || null) !== null
   const data = useHeldChat(id, active !== false, working)
   const info = data.info
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
@@ -837,6 +851,18 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [working, lineFor])
   const goal = useGoal(id)
+  // The cards over the box, as they were last while they fold away (last.ts).
+  const goalShown = useLast(goal)
+  const untilShown = useLast(info?.until)
+  const queueShown = useLast(queued)
+  const queueNote = useLast(
+    queued.length === 0
+      ? null
+      : !held
+        ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
+        : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`,
+  )
+  useEffect(warmCode, [])
   const tasks = info?.tasks ?? []
   const tasksKey = JSON.stringify(tasks)
   const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
@@ -863,7 +889,7 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [lingering])
   const plan = (working && fresh) || lingering
-  const word = nowWord(data.items)
+  const word = nowWord(data.items, thoughts)
 
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [length, setLength] = useState(data.items.length)
@@ -1300,12 +1326,12 @@ export function ChatView({
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
         <span className="yl-now__mark">
-          {waiting ? <WaitingIcon /> : active !== false && <RunningIcon {...look} />}
+          {waiting ? <WaitingIcon /> : seen && <RunningIcon {...look} />}
         </span>
         <span className="yl-now__doing">
           {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
-        {info?.since && active !== false ? <Clock since={info.since} /> : null}
+        {info?.since && seen ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
         {working && !waiting && (!busy || overdue > 0) && (
           <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
@@ -1430,11 +1456,11 @@ export function ChatView({
               <span className="yl-thread__name">No folder</span>
             </span>
           ) : host.available ? (
-            <FolderChip name={folderOf(summary.cwd)} folder={chatFolder(summary) ?? summary.cwd} />
+            <FolderChip name={where} folder={chatFolder(summary) ?? summary.cwd} />
           ) : (
             <span className="yl-thread__chip">
               <FolderIcon size={14} />
-              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
+              <span className="yl-thread__name">{where}</span>
             </span>
           )}
           {summary.branch && (
@@ -1567,7 +1593,7 @@ export function ChatView({
         <BesideRow chat={summary} onOpen={onFork} />
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">
-            {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
+            {goalShown && <GoalCard goal={goalShown} onClear={() => keepGoal(id, null)} />}
           </div>
         </div>
         <div
@@ -1576,7 +1602,7 @@ export function ChatView({
           inert={!info?.until}
         >
           <div className="yl-acc__inner">
-            {info?.until && <UntilCard until={info.until} onStop={() => stopUntil(id)} />}
+            {untilShown && <UntilCard until={untilShown} onStop={() => stopUntil(id)} />}
           </div>
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>
@@ -1593,59 +1619,65 @@ export function ChatView({
           <div className="yl-acc__inner">
             <div className="yl-queue">
               <div className="yl-queue__card">
-                {queued.map((item, index) =>
-                  item.kind === 'user' ? (
-                    <div key={item.id} className="yl-queue__row">
-                      <span className="yl-queue__mark">
-                        <HistoryIcon size={14} />
-                      </span>
-                      <span className="yl-queue__words">
-                        {(() => {
-                          return item.parts.map((part, i) =>
-                            'text' in part ? (
-                              <span key={i}>{part.text}</span>
-                            ) : 'image' in part ? (
-                              <span
-                                key={i}
-                                className="yl-msg__chip"
-                                title={part.image}
-                                data-peek={part.thumb}
-                              >
-                                {part.thumb && <img src={part.thumb} alt="" />}
-                                Image {imageNumber(item.parts, i)}
-                              </span>
-                            ) : (
-                              <span key={i} className="yl-msg__chip" title={part.file}>
-                                <span className="yl-msg__name">{part.file}</span>
-                              </span>
-                            ),
-                          )
-                        })()}
-                      </span>
-                      {index > 0 && (
-                        <button
-                          className="yl-queue__one yl-hov"
-                          onClick={() => sendQueuedNow(id, item.id)}
-                        >
-                          Send now
-                        </button>
-                      )}
-                      <QueueRowActs chat={id} item={item} />
-                    </div>
-                  ) : null,
+                {queueShown.length > 0 && (
+                  <FoldEach items={queueShown} keyOf={queueKey}>
+                    {(item) =>
+                      item.kind === 'user' && (
+                        <div className="yl-queue__row">
+                          <span className="yl-queue__mark">
+                            <HistoryIcon size={14} />
+                          </span>
+                          <span className="yl-queue__words">
+                            {(() => {
+                              return item.parts.map((part, i) =>
+                                'text' in part ? (
+                                  <span key={i}>{part.text}</span>
+                                ) : 'image' in part ? (
+                                  <span
+                                    key={i}
+                                    className="yl-msg__chip"
+                                    title={part.image}
+                                    data-peek={part.thumb}
+                                  >
+                                    {part.thumb && <img src={part.thumb} alt="" />}
+                                    Image {imageNumber(item.parts, i)}
+                                  </span>
+                                ) : (
+                                  <span key={i} className="yl-msg__chip" title={part.file}>
+                                    <span className="yl-msg__name">{part.file}</span>
+                                  </span>
+                                ),
+                              )
+                            })()}
+                          </span>
+                          {item !== queueShown[0] && (
+                            <button
+                              className="yl-queue__one yl-hov"
+                              onClick={(e) => {
+                                sendQueuedNow(id, item.id)
+                                backToBox(e.currentTarget)
+                              }}
+                            >
+                              Send now
+                            </button>
+                          )}
+                          <QueueRowActs chat={id} item={item} />
+                        </div>
+                      )
+                    }
+                  </FoldEach>
                 )}
               </div>
               <div className="yl-queue__tray">
-                <span className="yl-queue__note">
-                  {!held
-                    ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
-                    : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`}
-                </span>
+                <span className="yl-queue__note">{queueNote}</span>
                 <button
                   className="yl-np__btn yl-queue__now"
-                  onClick={() => queued[0] && sendQueuedNow(id, queued[0].id)}
+                  onClick={(e) => {
+                    if (queued[0]) sendQueuedNow(id, queued[0].id)
+                    backToBox(e.currentTarget)
+                  }}
                 >
-                  {queued.length > 1 ? 'Send next now' : 'Send now'}
+                  {queueShown.length > 1 ? 'Send next now' : 'Send now'}
                 </button>
               </div>
             </div>

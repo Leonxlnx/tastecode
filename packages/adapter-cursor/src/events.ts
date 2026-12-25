@@ -179,7 +179,14 @@ function toolItem(
 ): Item {
   const base = { id, turnId, status: 'started' as const, createdAt: Date.now() }
   if (/shell|terminal|command/i.test(name)) {
-    return { ...base, type: 'command', command: string(args['command']) || name }
+    // Empty for the folder the shell stands in.
+    const cwd = string(args['workingDirectory'])
+    return {
+      ...base,
+      type: 'command',
+      command: string(args['command']) || name,
+      ...(cwd ? { cwd } : {}),
+    }
   }
   if (/write|edit|delete|move/i.test(name)) {
     return {

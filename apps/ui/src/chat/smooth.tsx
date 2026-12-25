@@ -22,7 +22,7 @@
  * opened), text that doesn't carry on from what's there, a hidden window, reduced motion and a
  * browser without the Highlight API show text as it lands, with nothing watched or counted.
  */
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ChatItem } from '@yolren/contracts'
 import { Markdown } from './Markdown'
 import { revealClock, textLength, type RevealCursor } from './reveal-clock'
@@ -118,6 +118,10 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
   const reveal = useRef<Reveal | null>(null)
   const live = Boolean(item.live)
   const text = item.text
+  // Once an answer came in while it was read, its lines stay broken where they were
+  // (features/stream.css), also as it ends.
+  const [came, setCame] = useState(live)
+  if (live && !came) setCame(true)
 
   // After every render: a live row gets a cursor; what's new reaches it through the observer.
   useLayoutEffect(() => {
@@ -186,7 +190,13 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
   )
 
   return (
-    <div className="yl-say" ref={root} data-item={item.id} data-live={live || undefined}>
+    <div
+      className="yl-say"
+      ref={root}
+      data-item={item.id}
+      data-live={live || undefined}
+      data-came={came || undefined}
+    >
       <Markdown text={text} chat={chat} live={live} />
     </div>
   )

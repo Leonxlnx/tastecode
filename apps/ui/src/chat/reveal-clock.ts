@@ -113,8 +113,10 @@ export const REVEAL_PENDING_ATTRIBUTE = 'data-reveal-pending'
 /** Text inside these is chrome, not reply text: the reveal steps over it. A formula's MathML
     is for screen readers and never painted. A drawn diagram's labels are part of its picture:
     counted as arriving text, the thousands of them sent the reveal racing past the text under
-    the diagram, ahead of the chat that follows it. */
-const LABEL_SELECTOR = '.f-code-bar, .katex-mathml, .f-mermaid__view'
+    the diagram, ahead of the chat that follows it. A table's Copy stands after its last row: the
+    reveal waited behind it, so every row that came after was before it, showed at once, and was
+    missing from the count (shown words were hidden again once the place was looked for anew). */
+const LABEL_SELECTOR = '.f-code-bar, .katex-mathml, .f-mermaid__view, .yl-md__sheet-end'
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
 

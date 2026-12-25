@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Recover } from './Recover'
+import { Recover, RecoverPart } from './Recover'
 
 function Broken(): never {
   throw new Error('drawn wrong')
@@ -43,6 +43,30 @@ describe('Recover', () => {
     await act(async () => button?.click())
     expect(reload).toHaveBeenCalledOnce()
 
+    await act(async () => root.unmount())
+  })
+
+  it('keeps an error in one part to that part, and draws it anew when asked', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const part = { broken: true }
+    const Part = () => (part.broken ? <Broken /> : <p>its changes</p>)
+    const page = document.createElement('div')
+    const root = createRoot(page)
+    await act(async () =>
+      root.render(
+        <Recover>
+          <p>the chat</p>
+          <RecoverPart>
+            <Part />
+          </RecoverPart>
+        </Recover>,
+      ),
+    )
+    expect(page.textContent).toContain('the chat')
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('Something went wrong here')
+    part.broken = false
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-button')!.click())
+    expect(page.textContent).toBe('the chatits changes')
     await act(async () => root.unmount())
   })
 

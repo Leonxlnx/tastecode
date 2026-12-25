@@ -20,10 +20,10 @@ const PASTED_COMPACT_MAX = 16_000
 
 /** Notice shown when a message did not reach the server before the window closed. */
 export const NOT_SENT_BEFORE_CLOSE =
-  "That message wasn't sent before the app closed. Send it again when you're ready."
+  'That message wasn’t sent before the app closed. Send it again when you’re ready.'
 /** Notice shown when a message waiting to move agents did not go out before the window closed. */
 export const NOT_SENT_BEFORE_CLOSE_MOVE =
-  "That message wasn't sent before the app closed (it was waiting to switch agents). Send it again when you're ready."
+  'That message wasn’t sent before the app closed (it was waiting to switch agents). Send it again when you’re ready.'
 
 /** Start options for a new chat that has not been created on the server yet. */
 export type OutboxStart = SavedStart
@@ -531,6 +531,13 @@ export function createPendingQueue<M = unknown>() {
       return listOf(chat)
         .filter((one) => one.queued && unsent(one))
         .map((one) => one.id)
+    },
+
+    /** Counts every unsent item as waiting from now. Gives those that did not before. */
+    queueAll(chat: string): string[] {
+      const fresh = listOf(chat).filter((one) => unsent(one) && !one.queued)
+      for (const one of fresh) one.queued = true
+      return ids(fresh)
     },
 
     allIds: (chat: string) => ids(listOf(chat)),

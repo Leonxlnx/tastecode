@@ -9,7 +9,8 @@
 }
 
 /* In the form a row's words start where the fields' own do. */
-.yl-set__form > :is(.yl-set__option, .yl-set__toggle) {
+.yl-set__form > :is(.yl-set__option, .yl-set__toggle),
+.yl-set__form > .yl-room > .yl-acc__inner > .yl-set__toggle {
   min-height: 36px;
   padding: 4px 4px 4px 10px;
 }

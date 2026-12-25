@@ -11,6 +11,7 @@ import {
   type Ref,
 } from 'react'
 import type { Chord } from './appKeys'
+import { RecoverPart } from './Recover'
 import { ChoiceMenu } from './ChoiceMenu'
 import { usePanelAsks } from './features/links/open'
 import { useKeys, type Press } from './features/shortcuts/keys'
@@ -398,6 +399,7 @@ const LEAVE_MS = 140
 const SHUT_MS = 240
 /** How long a closed tab's tool stays drawn while it fades (--dur-page-out). */
 const GONE_MS = 120
+const NONE: string[] = []
 /** `shown`: open, or still sliding shut (the tools stay drawn until it's gone). */
 export function RightPanel({
   ref,
@@ -457,6 +459,9 @@ export function RightPanel({
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
 
   const panes = useLinger(kept, String, GONE_MS)
+  const strip = useLinger(tabs.length > 0 ? ['strip'] : NONE, String, GONE_MS)[0]
+  // Only what was seen leaves: a chat whose panel was shut has none to show here.
+  const launcher = useLinger(shown && tabs.length === 0 ? ['launcher'] : NONE, String, GONE_MS)[0]
 
   const chosen = useChosen(owner, open ? pane : null, chat)
 
@@ -563,8 +568,8 @@ export function RightPanel({
         data-shown={shown || undefined}
       >
         <div className="yl-panel__slide">
-          {tabs.length > 0 && (
-            <div className="yl-ptabs">
+          {strip && (
+            <div className="yl-ptabs" data-gone={strip.gone || undefined} inert={strip.gone}>
               <div
                 ref={list}
                 className="yl-ptabs__list"
@@ -667,7 +672,7 @@ export function RightPanel({
             </div>
           )}
           <div ref={card} className="yl-panel__card">
-            {tabs.length === 0 && <Launcher news={news} onOpen={onPick} />}
+            {launcher && <Launcher news={news} onOpen={onPick} gone={launcher.gone} />}
             {panes.map(({ key, gone }) => {
               const [who, tab] = key.split(' ') as [string, TabId]
               const Pane = toolOf(toolOfTab(tab)).pane
@@ -684,18 +689,20 @@ export function RightPanel({
                   data-gone={gone || undefined}
                   inert={!on}
                 >
-                  <Suspense fallback={null}>
-                    <Pane
-                      active={open && on}
-                      chosen={chosen}
-                      {...(mine && chat !== undefined ? { chat } : {})}
-                      close={() => onClose(tab)}
-                      open={(tool) => {
-                        if (isTool(tool)) onOpen(tool)
-                      }}
-                      place={key}
-                    />
-                  </Suspense>
+                  <RecoverPart>
+                    <Suspense fallback={null}>
+                      <Pane
+                        active={open && on}
+                        chosen={chosen}
+                        {...(mine && chat !== undefined ? { chat } : {})}
+                        close={() => onClose(tab)}
+                        open={(tool) => {
+                          if (isTool(tool)) onOpen(tool)
+                        }}
+                        place={key}
+                      />
+                    </Suspense>
+                  </RecoverPart>
                 </section>
               )
             })}
@@ -732,7 +739,16 @@ export function RightPanel({
   )
 }
 
-function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void }) {
+function Launcher({
+  news,
+  onOpen,
+  gone,
+}: {
+  news: News
+  onOpen: (pane: PaneId) => void
+  /** A tool is up: it fades under it. */
+  gone: boolean
+}) {
   const keys = useKeys()
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
@@ -745,7 +761,7 @@ function Launcher({ news, onOpen }: { news: News; onOpen: (pane: PaneId) => void
     ]?.focus()
   }
   return (
-    <div className="yl-launch">
+    <div className="yl-launch" data-gone={gone || undefined} inert={gone}>
       <div className="yl-launch__list" aria-label="Open a tool" role="group" onKeyDown={onKey}>
         {TOOLS.map((tool) => {
           const Icon = tool.icon

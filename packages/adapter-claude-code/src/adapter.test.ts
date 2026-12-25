@@ -1230,6 +1230,54 @@ describe('Claude Agent SDK session', () => {
     await updated.dispose()
   })
 
+  it('starts with every tool too when only stderr says that the CLI refused the flag', async () => {
+    const fake = harness()
+    const { PassThrough } = await import('node:stream')
+    const { EventEmitter } = await import('node:events')
+    const spawn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: undefined,
+        killed: false,
+        exitCode: 1,
+        signalCode: null,
+        kill: () => true,
+      })
+      setTimeout(() => {
+        child.stderr.write("error: unknown option '--tools='\n(Did you mean --tool?)\n")
+        child.stderr.end()
+      }, 0)
+      return child
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeCodeAdapter>[0]>['spawn']
+    >
+    const adapter = new ClaudeCodeAdapter({
+      spawn,
+      cliIdentity: () => 'C:\\older\\claude.exe\u0000100\u00001',
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        if (input.options?.tools === undefined) return query
+        input.options.spawnClaudeCodeProcess?.({
+          command: 'claude',
+          args: [],
+          env: {},
+          signal: new AbortController().signal,
+        } as never)
+        // The app's own reader has stderr, so the message holds the code alone.
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(
+          new Error('Claude Code process exited with code 1'),
+        )
+        return query
+      },
+    })
+    await adapter.startThread('/repo', { ephemeral: true, toolless: true })
+    expect(fake.inputs).toHaveLength(2)
+    expect(fake.inputs[1]!.options.tools).toBeUndefined()
+    await adapter.dispose()
+  })
+
   it('does not retry a toolless start that failed for another reason', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({
@@ -2821,6 +2869,25 @@ describe('Claude Agent SDK session', () => {
       status: 'interrupted',
     })
     expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+    adapter.dispose()
+  })
+
+  it('says where the first command of a process starts, for its shell does not outlive it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const items: Item[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'item.started' || event.type === 'item.completed') items.push(event.item)
+    })
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Look around')
+    fake.queries[0]!.emitMessage(bashCalls('message-bash', ['cd web', 'ls']))
+    await tick()
+    const named = (command: string) => items.filter((item) => item.command === command)
+    expect(named('cd web').length).toBeGreaterThan(0)
+    expect(named('cd web').every((item) => item.cwd === '/repo')).toBe(true)
+    expect(named('ls').length).toBeGreaterThan(0)
+    expect(named('ls').some((item) => 'cwd' in item)).toBe(false)
     adapter.dispose()
   })
 

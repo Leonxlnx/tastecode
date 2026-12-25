@@ -25,6 +25,6 @@ describe('Files › Copy path', () => {
     clipboard.ok = false
     const say = vi.fn()
     await copyPath('src/main.ts', say)
-    expect(say).toHaveBeenCalledWith("Couldn't copy the path.")
+    expect(say).toHaveBeenCalledWith('Couldn’t copy the path.')
   })
 })

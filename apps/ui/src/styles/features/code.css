@@ -177,6 +177,17 @@
   color: color-mix(in oklab, var(--nd-text) 92%, var(--nd-text-2));
 }
 
+/* A block that stood there plain takes its colours softly (CodeBlock.tsx `soft`). */
+.yl-md__code[data-ink] .f-code-l > span {
+  animation: f-code-ink 200ms ease backwards;
+}
+
+@keyframes f-code-ink {
+  from {
+    color: inherit;
+  }
+}
+
 .f-code-h,
 .f-code-b {
   font-weight: 500;
@@ -375,6 +386,20 @@
   max-height: 320px;
 }
 
+.yl-glide > div > .f-code-shots {
+  margin: 0;
+}
+
+.f-code-shot[data-came] img {
+  animation: f-code-shot-in 220ms ease backwards;
+}
+
+@keyframes f-code-shot-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .f-code-shot:focus-visible {
   outline: 1.5px solid var(--nd-text);
   outline-offset: 1px;
@@ -428,6 +453,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .yl-md__code[data-ink] .f-code-l > span,
+  .f-code-shot[data-came] img,
   .f-code-word {
     animation: none;
   }

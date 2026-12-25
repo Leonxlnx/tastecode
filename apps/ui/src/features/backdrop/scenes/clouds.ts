@@ -30,46 +30,48 @@ interface Sky {
 const SKIES: Record<Look, Sky> = {
   dark: {
     sunward: [
-      [0, '#ffbaa2'],
-      [0.03, '#f4938f'],
-      [0.08, '#bd5f94'],
-      [0.155, '#5d4996'],
-      [0.28, '#232e70'],
-      [0.52, '#0d1740'],
-      [0.8, '#050a1c'],
+      [0, '#ffd9c4'],
+      [0.018, '#ffbe9c'],
+      [0.05, '#bd7567'],
+      [0.1, '#885861'],
+      [0.17, '#494867'],
+      [0.3, '#182a52'],
+      [0.52, '#071129'],
+      [0.8, '#020409'],
     ],
     away: [
-      [0, '#8c74a6'],
-      [0.04, '#6a62a0'],
-      [0.12, '#38468a'],
-      [0.27, '#182760'],
-      [0.52, '#0a1436'],
-      [0.8, '#040817'],
+      [0, '#94747e'],
+      [0.035, '#626782'],
+      [0.1, '#364770'],
+      [0.22, '#152950'],
+      [0.45, '#07112a'],
+      [0.8, '#020408'],
     ],
     horizon: 0.79,
-    sun: 0.7669,
+    sun: 0.7217,
     glow: [1, 0.5, 0.52],
     bloom: 0.2,
   },
   light: {
     sunward: [
-      [0, '#fff0e2'],
-      [0.05, '#fbe3dc'],
-      [0.13, '#e9dbe8'],
-      [0.28, '#cfd6f0'],
-      [0.52, '#b9c8ee'],
-      [0.8, '#a6baea'],
+      [0, '#fff0e6'],
+      [0.045, '#ffe0d2'],
+      [0.11, '#f3d8d6'],
+      [0.2, '#d8d9e8'],
+      [0.32, '#bcd1ee'],
+      [0.55, '#9dbfec'],
+      [0.8, '#86aee6'],
     ],
     away: [
-      [0, '#f1e4ea'],
-      [0.06, '#e3def0'],
-      [0.16, '#d2d8f1'],
-      [0.34, '#c0ceef'],
-      [0.55, '#b1c3ec'],
-      [0.8, '#a0b6e8'],
+      [0, '#eceef4'],
+      [0.06, '#dce5f3'],
+      [0.16, '#c3d6f0'],
+      [0.34, '#a9c7ed'],
+      [0.55, '#96b8e9'],
+      [0.8, '#83aae4'],
     ],
     horizon: 0.79,
-    sun: 0.7669,
+    sun: 0.7217,
     glow: [1, 0.86, 0.8],
     bloom: 0.2,
   },
@@ -117,9 +119,9 @@ float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h
 // a margin of 1.6 % all around, so nothing runs out when the layers move
 vec2 cover(vec2 p){float a=size.x/size.y;vec2 s=a>ratio?vec2(1.,ratio/a):vec2(a/ratio,1.);return .016+.968*(focus*(1.-s)+p/size*s);}
 vec3 enc(vec3 c){return mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c));}
-vec3 air(vec2 u){float e=max(0.,horizon-u.y),d=u.x-sun;float x=(e/.8*255.+.5)/256.;vec3 c=mix(texture(ramps,vec2(x,.75)).rgb,texture(ramps,vec2(x,.25)).rgb,exp(-d*d*4.5));
+vec3 air(vec2 u){float e=max(0.,horizon-u.y),d=u.x-sun;float x=(e/.8*255.+.5)/256.;vec3 c=mix(texture(ramps,vec2(x,.75)).rgb,texture(ramps,vec2(x,.25)).rgb,exp(-d*d*mix(7.,4.5,day)));
   if(day>.5)return enc(mix(c,.7+.3*(1.-exp((.7-c)/.3)),step(.7,c)));
-  c*=.95;float l=dot(c,vec3(.2126,.7152,.0722)),k=l/(1.+l*.7),q=smoothstep(.3,1.6,l)*.6;return enc(min(vec3(1.),mix(c*k/max(l,1e-5),k*vec3(1.12,.98,.9),q)));}
+  c*=1.5;float l=dot(c,vec3(.2126,.7152,.0722)),k=l/(1.+l*.7),q=smoothstep(.3,1.6,l)*.6;return enc(min(vec3(1.),mix(c*k/max(l,1e-5),k*vec3(1.12,.98,.9),q)));}
 float wind(vec2 u,float t){return n(u*vec2(2.1,1.5)+vec2(-t*.022,t*.006))*.65+n(u*vec2(4.7,3.4)+vec2(-t*.034,-t*.01)+9.)*.35;}
 vec2 bend(vec2 u,float t){return vec2(n(u*vec2(5.,11.)+t*.021),n(u*vec2(4.,9.)-t*.017+7.));}
 void main(){

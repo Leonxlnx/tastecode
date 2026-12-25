@@ -796,7 +796,15 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
             path: { id: sessionId },
             body: {
               command: command.name,
-              arguments: command.arguments,
+              // It takes no files either, so the words name them.
+              arguments: [
+                command.arguments,
+                attachments.length > 0
+                  ? `Attached files:\n${attachments.map((file) => `- ${file}`).join('\n')}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join('\n\n'),
               ...(selection.model ? { model: selection.model } : {}),
             },
             throwOnError: true,

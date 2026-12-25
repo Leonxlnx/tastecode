@@ -941,12 +941,17 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           return
         } catch (error) {
           if (
-            attempt !== 0 ||
             generation !== this.#startupGeneration ||
             !(error instanceof Error) ||
             error.message !== 'Codex request timed out: initialize'
           )
             throw error
+          // The chat shows this as the reason its message was not sent.
+          if (attempt !== 0)
+            throw new Error(
+              'Codex did not start in time. It may be updating, or the computer is busy. Try again.',
+              { cause: error },
+            )
           this.emit('log', 'Codex initialization timed out; restarting the local process once.')
         }
       }
@@ -2027,7 +2032,13 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#interruptingTurns.add(turnId)
     this.#interruptedTurns.add(turnId)
     try {
-      await rpc.request('turn/interrupt', { threadId, turnId })
+      await rpc.request('turn/interrupt', { threadId, turnId }).catch((error: unknown) => {
+        // Refused because the turn had just ended: what it left running is still ended below.
+        if (this.#rpc !== rpc || this.#activeTurns.get(threadId) !== turnId) return
+        // The turn goes on, and its own end must not take its commands along.
+        this.#interruptedTurns.delete(turnId)
+        throw error
+      })
       if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
       await this.#terminateTurnCommands(rpc, threadId, turnId)
     } finally {

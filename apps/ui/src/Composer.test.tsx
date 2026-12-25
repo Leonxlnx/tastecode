@@ -28,8 +28,13 @@ vi.mock('./host', async (original) => ({
       return () => heard.delete(listener)
     },
   },
-  listAllFiles: async () => ({ files: ['README.md', 'src/app.ts'], truncated: false }),
+  listAllFiles: async (path: string) => {
+    if (path === 'E:/slow') await slow.read
+    return { files: ['README.md', 'src/app.ts'], truncated: false }
+  },
 }))
+/** The folder whose files take a while to list. */
+const slow = vi.hoisted(() => ({ read: Promise.resolve() }))
 /** Whether the server has groups of runs, and how a start of one goes. */
 const runs = vi.hoisted(() => ({ on: false, starts: true }))
 vi.mock('./features/parallel/parallel', async (original) => ({
@@ -64,6 +69,8 @@ const { handedBack, takeBack } = await import('./features/answers/drafts')
 const { boxes, keptDraft } = await import('./features/drafts/kept')
 const { deleteChat } = await import('./chat/store')
 const { FILES_WAIT_MS } = await import('./features/composer/held')
+const { carryOn, startFresh } = await import('./features/carry/carry')
+const { SLOW_FILES_MS } = await import('./features/composer/slowFiles')
 
 const agent = {
   id: 'claude',
@@ -227,6 +234,18 @@ const messages = () => sent.filter((one) => one.type === 'chat.send')
 /** The words of each message sent, in the order they went. */
 const said = () =>
   messages().map((one) => one.parts.map((part) => ('text' in part ? part.text : '[]')).join(''))
+
+// First in the file: once the agents have been told, this window knows them for good.
+describe('before the agents are known', () => {
+  it('names no model and asks for none, then shows the one a new chat starts on', async () => {
+    const name = () => shell.querySelector('.yl-chat__part--model .nd-swap__word')?.textContent
+    await act(async () => root.render(<Composer chat={null} info={null} />))
+    expect(name()).toBe('')
+    await tell({ type: 'agents.state', complete: true, agents: [agent] })
+    expect(shell.querySelector('.yl-chat__part--model')?.textContent).toContain('Opus')
+    expect(shell.textContent).not.toContain('Choose model')
+  })
+})
 
 describe('a command picked from the menu', () => {
   it('runs with Enter, though only its first letters were typed', async () => {
@@ -488,6 +507,21 @@ describe('a model or a level that isn’t there', () => {
 })
 
 describe('the menus and the caret', () => {
+  it('say that the files are being read while the first list of a folder takes a while', async () => {
+    let listed = () => {}
+    slow.read = new Promise<void>((resolve) => (listed = resolve))
+    const menu = () => document.querySelector('.yl-mention:not([data-closing])')
+    await draw({ cwd: 'E:/slow' })
+    await type('fix @app')
+    expect(menu()).toBeNull()
+    await wait(SLOW_FILES_MS + 50)
+    expect(menu()?.textContent).toContain('Reading the files…')
+    listed()
+    await wait()
+    expect(menu()?.textContent).toContain('app.ts')
+    expect(menu()?.textContent).not.toContain('Reading')
+  })
+
   it('let go of the @ when the caret goes back into the sentence', async () => {
     await draw()
     await type('fix the bug in @app')
@@ -1062,5 +1096,48 @@ describe('a picture for an agent that takes none', () => {
     await draw()
     await paste([png()])
     expect(note()).toBe('')
+  })
+})
+
+describe('New chat carrying an earlier chat on', () => {
+  const EARLIER = { ...chatOf({ title: 'Hero copy' }), id: 'earlier' }
+  const from = () => messages().map((one) => ('from' in one ? one.from : undefined))
+
+  it('says which one, gives it with the first message, and starts the next one fresh', async () => {
+    await draw(null)
+    await tell({ type: 'chat.list', chats: [EARLIER] })
+    await act(async () => carryOn('earlier'))
+    expect(note()).toBe('Carries on from “Hero copy”Start fresh')
+    await type('Do the same here')
+    await press('Enter')
+    expect(said()).toEqual(['Do the same here'])
+    expect(from()).toEqual(['earlier'])
+    expect(note()).toBe('')
+    await type('Something else')
+    await press('Enter')
+    expect(from()).toEqual(['earlier', undefined])
+  })
+
+  it('starts fresh when asked to, with the box ready to type in', async () => {
+    await draw(null)
+    await tell({ type: 'chat.list', chats: [EARLIER] })
+    await act(async () => carryOn('earlier'))
+    await act(async () => shell.querySelector<HTMLElement>('.yl-chat__note button')!.click())
+    expect(note()).toBe('')
+    expect(document.activeElement).toBe(field)
+    await type('Hello')
+    await press('Enter')
+    expect(from()).toEqual([undefined])
+  })
+
+  it('is nothing to the box of a chat that is open', async () => {
+    await tell({ type: 'chat.list', chats: [EARLIER] })
+    await act(async () => carryOn('earlier'))
+    await draw()
+    expect(note()).toBe('')
+    await type('Go on')
+    await press('Enter')
+    expect(from()).toEqual([undefined])
+    await act(async () => startFresh())
   })
 })

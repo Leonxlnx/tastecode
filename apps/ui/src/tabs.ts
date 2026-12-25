@@ -17,7 +17,8 @@ const TAB_MIN = 34
 const TAB_FOOT = 8
 const ROW_GAP = 4
 const UP_BASE = 43
-const LABEL_MAX = 200
+/** The most a tab shows of its name (`.yl-ptab__label` in panel.css). */
+export const LABEL_MAX = 200
 const MORE_W = 40
 
 const snap = (px: number) => Math.round(px * devicePixelRatio) / devicePixelRatio
@@ -206,7 +207,11 @@ export function useTabStrip<T extends string>(
 
     const place = (instant: boolean) => {
       const tab = box.querySelector<HTMLElement>('.yl-ptab[data-on]')
-      if (!tab) return
+      // The last one closed, and the strip is on its way out: the card's corner is its own again.
+      if (!tab) {
+        put(cornerEl, () => cornerEl.style.removeProperty('--yl-on-x'), true)
+        return
+      }
       const from = box.getBoundingClientRect()
       const r = tab.getBoundingClientRect()
       const gliding = tab.getAnimations().some((one) => one.id === 'yl-tab-move')

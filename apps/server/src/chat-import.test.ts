@@ -707,7 +707,11 @@ describe('T3 Code chats', () => {
     expect(statSync(path.join(userData, 'statev2.sqlite')).mtimeMs).toBe(stamp)
   })
 
-  it('reads the older database of a T3 Code that never migrated', async () => {
+  it.each([
+    ['there is no newer one', undefined],
+    ['the newer one is damaged', 'not a database'],
+    ['the newer one holds no chats', ''],
+  ])('reads the older database of T3 Code when %s', async (_when, newer) => {
     const site = folder('site')
     const userData = path.join(root, 't3', 'userdata')
     mkdirSync(userData, { recursive: true })
@@ -741,11 +745,12 @@ describe('T3 Code chats', () => {
     )
     message.run('m1', 'old', 't1', 'user', 'Hello', '2026-07-01T10:00:00.000Z', null)
     message.run('m2', 'old', 't1', 'reasoning', 'Thinking', '2026-07-01T10:00:01.000Z', null)
-    message.run('m3', 'old', 't1', 'assistant', 'Hi', '2026-07-01T10:00:02.000Z', null)
+    message.run('m3', 'old', 't1', 'assistant', 'Hi', '2026-07-02T10:00:00.000Z', null)
     db.exec(
       "ALTER TABLE projection_threads ADD pinned_at TEXT; ALTER TABLE projection_threads ADD pin_order_key TEXT; UPDATE projection_threads SET pinned_at='2026-07-01',pin_order_key='aZ'",
     )
     db.close()
+    if (newer !== undefined) writeFileSync(path.join(userData, 'statev2.sqlite'), newer)
 
     const { service: scanner, run } = await service({ t3: path.join(root, 't3') })
     const { chats } = await scanner.scan()
@@ -754,10 +759,25 @@ describe('T3 Code chats', () => {
     ])
     await run(['t3-code:old'])
     expect(store.sidebarThreads()[0]).toMatchObject({ pinned: true, pinOrder: 'aZ' })
-    const types = store
-      .history(importedThreadId('t3-code', 'old'))
-      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.type] : []))
-    expect(types).toEqual(['message', 'reasoning', 'message'])
+    const id = importedThreadId('t3-code', 'old')
+    const types = () =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.type] : []))
+    expect(types()).toEqual(['message', 'reasoning', 'message'])
+
+    // An older state of the same chat takes nothing out of the copy.
+    const active = store.thread(id)?.lastActiveAt
+    const older = new DatabaseSync(path.join(userData, 'state.sqlite'))
+    older.exec(`
+      DELETE FROM projection_thread_messages WHERE message_id = 'm3';
+      UPDATE projection_threads SET updated_at = '2026-07-01T10:00:01.000Z';
+    `)
+    older.close()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 1 })
+    expect(types()).toEqual(['message', 'reasoning', 'message'])
+    expect(store.thread(id)?.lastActiveAt).toBe(active)
   })
 })
 
@@ -1031,6 +1051,58 @@ describe('full T3 Code import', () => {
     ).toHaveLength(1)
   })
 
+  it('keeps a provider chat with a picture, a prompt of its own or a turn not read yet', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [{ id: 'chat', folder: site, native: 'same' }])
+    const said = Date.parse('2026-10-02T10:00:00.000Z')
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    const add = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)')
+    for (const id of ['picture', 'other', 'grown'])
+      add.run(
+        `provider-${id}`,
+        JSON.stringify({ appThreadId: 'chat', nativeThreadRef: { nativeId: id } }),
+      )
+    db.close()
+    const picture = path.join(root, 'shot.png')
+    writeFileSync(picture, 'picture')
+    store.addProject(site)
+    let grown = false
+    const sessions = ['same', 'picture', 'other', 'grown'].map((id) => session(id, site))
+    const { service: scanner, run } = await service({
+      t3,
+      source: codexSource(sessions, {
+        read: async ({ id }) =>
+          transcript(id).flatMap((event): DomainEvent[] => {
+            if (event.type !== 'item.completed') return [event]
+            const item = { ...event.item, createdAt: said }
+            if (item.role !== 'user') return [{ ...event, item }]
+            // The copy's one prompt, with the context its app put around it.
+            const text = id === 'other' ? 'Say in a terminal' : 'Context\nFix the header'
+            const prompt = { ...item, text, createdAt: said + 30_000 }
+            if (id === 'picture') return [{ ...event, item: { ...prompt, attachments: [picture] } }]
+            if (id !== 'grown' || !grown) return [{ ...event, item: prompt }]
+            const more = { ...item, id: 'more', text: 'And on', createdAt: said - 3_600_000 }
+            return [
+              { ...event, item: prompt },
+              { ...event, item: more },
+            ]
+          }),
+      }),
+    })
+    // Read before the person went on with it in a terminal.
+    await history.load('external:codex:grown')
+    grown = true
+    sessions[3]!.revision = '2'
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, duplicates: 1, failed: 0 })
+    expect(
+      sessions
+        .map(({ id }) => id)
+        .filter((id) => store.thread(`external:codex:${id}`) !== undefined),
+    ).toEqual(['picture', 'other', 'grown'])
+  })
+
   it('adds what a chat went on with in T3 Code since it was imported', async () => {
     const t3 = path.join(root, 't3')
     const dir = t3Database(t3, [{ id: 'chat', folder: folder('site') }])
@@ -1154,6 +1226,14 @@ describe('full T3 Code import', () => {
       { text: 'With locked\n[Attachment unavailable: locked.pdf]', attachments: undefined },
     ])
 
+    // The next import brings the file that was only locked.
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 1, failed: 0 })
+    expect(items()[1]).toMatchObject({
+      text: 'With locked',
+      attachments: [path.join(kept, 'locked.pdf')],
+    })
+
     // T3 Code cleared its files, and the chat went on there: the copy here still has its own.
     rmSync(path.join(dir, 'attachments', 'paper.pdf'))
     const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
@@ -1181,7 +1261,10 @@ describe('full T3 Code import', () => {
         folder: folder('site'),
         items: [
           { type: 'user_message', payload: { text: 'Build it' } },
-          { type: 'command_execution', payload: { input: 'build', output: 'x'.repeat(200_000) } },
+          {
+            type: 'command_execution',
+            payload: { input: 'build', output: `${'x'.repeat(200_000)} failed` },
+          },
         ],
       },
     ])
@@ -1195,6 +1278,7 @@ describe('full T3 Code import', () => {
     expect(command?.command).toBe('build')
     expect(command?.text?.length).toBeLessThan(65_000)
     expect(command?.text).toContain('shortened on import')
+    expect(command?.text).toMatch(/x failed$/)
   })
 
   it('can import only an empty project', async () => {

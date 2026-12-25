@@ -586,7 +586,22 @@ describe('tools', () => {
     ])
     expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
       files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+      undone: true,
     })
+  })
+
+  it('counts the change of an ended turn again once it is put back', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: diff }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: '' },
+      { type: 'diff.updated', turnId: 't1', diff },
+    ])
+    const turn = chat.history().items.find((one) => one.kind === 'turn')
+    expect(turn).toMatchObject({ files: [{ path: 'src/a.ts', added: 1, removed: 1 }] })
+    expect(turn).not.toHaveProperty('undone')
   })
 
   it('reads a tool call by its name and arguments', () => {
@@ -604,7 +619,7 @@ describe('tools', () => {
       tool: 'search',
       name: 'Grep',
       title: 'Search',
-      detail: '"TODO" in the chat\'s folder',
+      detail: '"TODO" in the chat’s folder',
       state: 'done',
       output: 'src/a.ts:3: TODO',
     })
@@ -963,7 +978,7 @@ describe('asks', () => {
       const chat = run([started(), cut])
       const row = chat.history().items[0] as { full?: string }
       expect(row).toMatchObject({ id: 'ask:p3', state: 'asking' })
-      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn't shown$/)
+      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn’t shown$/)
       // The braces of an example before the input are not the input.
       const example = `mcp__shell__run\nRuns a command, as in\n{"command":"ls"}\n${JSON.stringify(input)}`
       const described = run([
@@ -974,7 +989,7 @@ describe('asks', () => {
         },
       ])
       expect(described.history().items[0]).toMatchObject({
-        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn't shown`,
+        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn’t shown`,
       })
       chat.apply(begin({ id: 'x1', type: 'tool_call', text }), 9)
       expect(chat.history().items).toEqual([

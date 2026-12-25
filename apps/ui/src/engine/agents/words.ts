@@ -78,8 +78,8 @@ export const noPictures = (agent: string) =>
   `${agent} takes no pictures here. It gets only their names.`
 
 /** Why the chat box can't send when no agent can take a chat at all (none installed, or none
-    signed in) and none is named for the model. New (QA round 10, bug 2). */
-export const NO_AGENT = 'No agent is set up yet. Add one in Settings › Agents.'
+    signed in) and none is named for the model; a button beside it opens Settings › Agents. New (QA round 10, bug 2). */
+export const NO_AGENT = 'No agent is set up yet.'
 
 /** Why a chat can't run when this build doesn't offer its agent (an OpenCode chat from an
     older profile in the release edition): the server's words for it (provider-edition.ts),

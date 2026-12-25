@@ -28,7 +28,11 @@ import {
 import { PRODUCT_NAME } from '@harness/contracts'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
-import { mapProviderSession, StartupCleanupError } from './provider-session.js'
+import {
+  isProviderSessionMissing,
+  mapProviderSession,
+  StartupCleanupError,
+} from './provider-session.js'
 
 const loadAcpAdapter = retryableLazy(() => import('@harness/adapter-acp'))
 const loadAntigravityAdapter = retryableLazy(() => import('@harness/adapter-antigravity'))
@@ -575,7 +579,11 @@ async function customHarnessOperation<T>(
     return await customHarnessDeadline(harness, phase, operation)
   } catch (cause) {
     const error = actionableLaunchError(harness, cause)
-    throw new Error(`${harness.displayName} could not ${phase}: ${error.message}`)
+    const told = new Error(`${harness.displayName} could not ${phase}: ${error.message}`, { cause })
+    // The chat starts a new session where its saved one is gone, whoever runs the agent.
+    throw isProviderSessionMissing(cause)
+      ? Object.assign(told, { code: 'provider_session_missing' })
+      : told
   }
 }
 

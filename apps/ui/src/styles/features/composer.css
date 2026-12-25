@@ -148,6 +148,11 @@ html:not([data-render='soft'])
   height: 14px;
 }
 
+/* The box's note fades in once the room for it over the box is there (chat.css). */
+.yl-chat__note {
+  animation: f-composer-in 160ms ease 80ms backwards;
+}
+
 /* What went wrong with a recording: the box's note, as error text. */
 .f-composer-note {
   color: var(--yl-error);

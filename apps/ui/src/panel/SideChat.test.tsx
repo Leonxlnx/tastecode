@@ -72,7 +72,9 @@ afterEach(async () => {
 })
 
 const field = () => host.querySelector<HTMLTextAreaElement>('.yl-side__field')!
-const why = () => host.querySelector('[role="status"].yl-side__failed')?.textContent ?? ''
+/** Not the words on their way out. */
+const why = () =>
+  host.querySelector(':not([inert]) > * > [role="status"].yl-side__failed')?.textContent ?? ''
 async function ask(words: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -107,6 +109,32 @@ describe('a question that could not be sent', () => {
     expect(why()).toBe('Not sent.')
     await ask('and this?')
     expect(why()).toBe('')
+  })
+
+  it('follows its rows from the first question on, not the greeting that is leaving', async () => {
+    const watched = new Set<Element>()
+    class Watch {
+      private own = new Set<Element>()
+      observe(el: Element) {
+        this.own.add(el)
+        watched.add(el)
+      }
+      unobserve() {}
+      disconnect() {
+        for (const el of this.own) watched.delete(el)
+      }
+    }
+    vi.stubGlobal('ResizeObserver', Watch)
+    try {
+      await ask('what does this do?')
+      const items = [{ id: 'q', kind: 'user', parts: [{ text: 'what does this do?' }] }]
+      const info = { setup: {}, tasks: [] }
+      await tell({ type: 'chat.history', chat: asked(), items, info })
+      expect(host.querySelector('.yl-side__rows')).not.toBeNull()
+      expect(watched).toContain(host.querySelector('.yl-side__rows'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('goes after what was typed since, and out again when it was taken after all', async () => {
@@ -184,7 +212,7 @@ it('says that a side chat is being read, why it could not be, and that it is emp
     failed: 'The saved session file is damaged.',
   })
   // Once, with a way to try again.
-  expect(said()).toBe('This chat couldn’t be readThe saved session file is damaged.Retry')
+  expect(said()).toBe('This chat couldn’t be readThe saved session file is damaged.Try again')
   await tell({ type: 'chat.history', chat: 's1', items: [], info: { setup: {}, tasks: [] } })
   expect(said()).toBe('No messages in this chat')
 })

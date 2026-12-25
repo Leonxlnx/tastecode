@@ -61,6 +61,9 @@ vi.mock('../../workspace', () => ({
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
 vi.mock('../../ProviderLogo', () => ({ ProviderLogo: () => null }))
+/** What is picked in the chats step, as it comes up. */
+const PICKED = { label: 'Import 1 chat', disabled: false }
+let picked = PICKED
 vi.mock('../imports/ImportPicker', async () => {
   const { useEffect } = await import('react')
   type Actions = { label: string; disabled: boolean; bring: () => void; done: boolean }
@@ -72,7 +75,7 @@ vi.mock('../imports/ImportPicker', async () => {
       fake.picker.push(props)
       const bring = () => fake.started.push(['picked'])
       useEffect(() => {
-        props.onActions?.({ label: 'Import 1 chat', disabled: false, bring, done: false })
+        props.onActions?.({ ...picked, bring, done: false })
       }, [])
       return (
         <div className="picker">
@@ -102,7 +105,7 @@ vi.mock('../../icons', async (real) => ({
 const { Onboarding } = await import('./Onboarding')
 const { PRODUCT_NAME } = await import('../../product')
 const state = await import('./state')
-const { rowState } = await import('./steps')
+const { inPlace, rowState } = await import('./steps')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -198,6 +201,22 @@ describe('the steps', () => {
     expect(title()).toBe('Pick a first project')
     expect(host.textContent).toContain('Step 3 of 3')
     expect(host.querySelectorAll('.f-onboard__dot')).toHaveLength(3)
+  })
+
+  it('keeps the place of the way on while nothing is chosen, so Not now stays where it is', () => {
+    picked = { label: 'Import', disabled: true }
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
+    draw()
+    press('Get started')
+    press('Continue')
+    picked = PICKED
+    expect(host.querySelector('.f-onboard__end .f-onboard__go')).toBeNull()
+    expect(host.querySelectorAll('.f-onboard__end .f-onboard__go-slot')).toHaveLength(1)
   })
 
   it('every step has one main action in the same place, and a way past it where it is not the same', () => {
@@ -550,6 +569,23 @@ describe('an agent row: few words, one action', () => {
     )
     expect(row.act?.label).toBe('Get it')
     expect(JSON.stringify(row)).not.toContain('npm')
+  })
+})
+
+describe('the recent folders of the project step', () => {
+  const folder = (path: string) => ({ path })
+  it('stay where they are while more chats come in', () => {
+    const first = inPlace([], [folder('/a'), folder('/b')])
+    expect(first.map((one) => one.path)).toEqual(['/a', '/b'])
+    // A newer chat of another folder came in: it goes under the two, not over them.
+    const later = inPlace(
+      first.map((one) => one.path),
+      [folder('/new'), folder('/b'), folder('/a'), folder('/c'), folder('/d')],
+    )
+    expect(later.map((one) => one.path)).toEqual(['/a', '/b', '/new', '/c'])
+  })
+  it('leave out one that is gone', () => {
+    expect(inPlace(['/a', '/b'], [folder('/b')])).toEqual([folder('/b')])
   })
 })
 

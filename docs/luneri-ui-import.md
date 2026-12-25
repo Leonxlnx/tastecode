@@ -1448,6 +1448,11 @@ fixed colour of his gets the same treatment.
   keep text matches and the reader's place when only part of the chat is on screen.
   `chat/items.tsx` keeps approvals tied to their requests, an approval card says a long reason
   once, and a turn whose changes were undone offers no Commit (`undone`, from `ChatView.tsx`). `chat/Restore.tsx` keeps earlier Undo steps.
+- `styles/desktop.css`: `.yl-edge::after` rests clear and its fade ends at full. Why: a box too short
+  to scroll has no scroll timeline, so the fade lay over the first message of a short side chat.
+- `chat/ChatView.tsx`, `Composer.tsx`, `pages/NewDesign.tsx`, `panel/SideChat.tsx`, `panel/parts.tsx` and
+  `PullRequests.tsx` name a folder with `placeName` (`workspace.ts`). Why: a renamed or imported project
+  had its name in the sidebar and the folder's in the head of its chats.
 - `pages/NewDesign.tsx` keeps embedded pages mounted in the same order. `Terminal.tsx`,
   `RightPanel.tsx` and `panel/Terminal.tsx` keep focus and folders tied to the selected chat.
   `panel/Browser.tsx` and `panel/AgentBrowser.ts` retain notes and console output and cancel late
@@ -1468,6 +1473,13 @@ fixed colour of his gets the same treatment.
 - `panel/Files.tsx`: a row's menu and an open file have "Open in" with the editor used last.
 - `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) and a palette item open the folder in view in that editor.
 - `host.ts`: `editors.list` and `editor.open` are answered with a failure when the host is gone.
+
+### `apps/ui/src` what waits and what is left behind (2026-12-25)
+
+- `panel/Terminal.tsx`: a shell nobody used ends once two other folders were gone to since.
+- `MentionMenu.tsx`, `Composer.tsx`, `panel/QuickOpen.tsx` (`useFilesReading`): the @ list says that
+  the files are being read when their first list takes a while (`features/composer/slowFiles.ts`, ours).
+- `chat/items.tsx` (`PromptWords`): words under a picture or file start at the edge.
 
 ### `apps/ui/src` keyboard shortcuts a person can change (2026-12-25)
 
@@ -1517,6 +1529,30 @@ fixed colour of his gets the same treatment.
   and has no moving mark and no clock. It draws everything at once when you come back.
 - `running.ts`, `running.worker.ts`, `.yl-working` in `styles/desktop.css`: while the window isn't the
   one in use, the working marks draw about 20 times a second and the logos breathe in steps.
+- `pages/SwapText.tsx`, `.nd-swap__ch[data-unseen]` in `styles/desktop.css`: spaces, and with `room` the
+  letters past the end of their place, don't move in a swap. `PageTabs.tsx` gives the 200 px of a tab's name.
+- `flip.ts`: a still picture is made only of a row that left, not of every row beforehand.
+
+### `apps/ui/src`: nothing appears, goes or jumps at once (motion, 2026-12-25)
+
+Ours: `linger.ts` (what has gone stays drawn, unreachable, until it has faded), `Fold.tsx` (one
+thing, or each row of a list, in a room that opens and closes), `Flipping.tsx` (rows that change
+from outside glide), `Gliding.tsx` (a box whose parts change glides to its new height),
+`settings/Acts.tsx` (an action's question in the place of its button).
+
+His files use them, with no other change to what they show:
+
+- `styles/desktop.css`, `new-design.css`, `panel.css`, `chat.css`, `tokens.css`, `effort.css` and
+  `swap-text.css`: the page and
+  view tokens (`--dur-page-*`, `--dur-view-*`), `yl-arrive` for what comes in where it stands,
+  `.yl-room`, soft edges where a list goes on, one pace for the large surfaces.
+- `pages/NewDesign.tsx`: pages fade over each other, and the panel slides over the chat where there is
+  no room for both. `RightPanel.tsx`: tools, tool list and tab strip fade.
+- `Settings.tsx`, `Feedback.tsx`, `NewProject.tsx`, `GitHubSignIn.tsx`, `ModuleNav.tsx`,
+  `PullRequests.tsx`, `Avatar.tsx`, `ModelPicker.tsx`, `flip.ts`, `panel/Browser.tsx`, `Files.tsx`,
+  `Info.tsx`, `SideChat.tsx`, `Tasks.tsx`, `Changes.tsx`, `Runs.tsx`, `QuickOpen.tsx`, `Profile.tsx`,
+  `PictureCrop.tsx`, `ImagePeek.tsx` and `tabs.ts`: exits, rooms and arrivals. A fold keeps its last
+  words while it closes.
 
 ### `apps/ui/src`: snooze a chat, and Undo after putting one away (2026-12-25)
 
@@ -1530,6 +1566,35 @@ fixed colour of his gets the same treatment.
 - `chats.ts`: `snoozed` on a chat, `isPutAway`, and the snoozed ones from `organize`.
 - `desktopMenu.ts`: `archivable` is false for a snoozed chat.
 - `appKeys.ts`: Undo Archive or Snooze, Ctrl/⌘ Z outside a text field while the notice stays.
+
+### `apps/ui/src`: a chat carried on in another project (2026-12-25)
+
+- `ChatList.tsx`: Continue in project… in a chat's menu, with the other projects in a picker of their
+  own (`features/carry/CarryMenu.tsx`, ours). It opens New chat there.
+- `Composer.tsx`: the message over the box, last in line, may be the chat a new one carries on
+  (`features/carry/CarryNote.tsx`, ours, through `features/composer`), and the first message names it.
+  Why: people start a chat in the wrong project, or want the same done in the next one.
+
+### `apps/ui/src`: fewer dead ends (2026-12-25)
+
+- `Composer.tsx`: the note over the box has the button that helps: set up an agent, open a folder in
+  place of one that is gone, ask git again. Where it runs says why Worktree is not offered.
+- `NewProject.tsx`: a click beside the sheet no longer calls off a clone, Tab stays inside, and the
+  keyboard goes back where it was; the new project's chat box takes it once the sheet has closed.
+- `ChatList.tsx`: the arrow keys, Home and End walk the rows of every list, not only All chats. The
+  times to snooze until stand at the ends of their rows (`ChoiceMenu.tsx`: an option may have an
+  `end`).
+- `RightPanel.tsx`: each tool is drawn in a `RecoverPart` (`Recover.tsx`, ours), so an error in one
+  no longer takes the window.
+- `pages/NewDesign.tsx`: Ctrl+O (Cmd+O) with no folder in view asks for one. `appKeys.ts`: New tab's
+  row says that it is a new chat.
+
+### `apps/ui/src`: small gaps on the first day (2026-12-25)
+
+- `ChoiceMenu.tsx`: the press that opened a question under a row does not answer it while it is
+  held, and Tab reaches Cancel and the confirming button instead of closing the menu.
+- `chat/items.tsx` and `panel/Info.tsx`: Commit and Create PR say on hover that they ask the agent
+  (`features/commit/hints.ts`), and Chat info leaves both out for a folder that is no repository.
 
 ### `apps/ui/src` faults found before the first release (2026-12-25)
 

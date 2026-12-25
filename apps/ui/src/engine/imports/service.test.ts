@@ -148,6 +148,57 @@ describe('the imports half of the engine', () => {
     expect(new Set(t.methods())).toEqual(new Set(['chatImport.scan']))
   })
 
+  it('asks again soon for a source that lists now, also while a slow retry is planned', async () => {
+    let state = 'failed'
+    const t = setup(() => ({
+      sources: [{ id: 'codex', name: 'Codex', provider: 'codex', state }],
+      chats: [],
+      folders: [],
+    }))
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    const slow = t.timers.shift()!
+    expect(slow.ms).toBe(RETRY_FAILED_MS)
+    state = 'scanning'
+    t.imports.handle({ type: 'imports.scan' })
+    await settle()
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RESCAN_MS])
+    // The slow one has nothing left to do.
+    const asked = t.methods().length
+    slow.run()
+    await settle()
+    expect(t.methods()).toHaveLength(asked)
+    state = 'ready'
+    t.timers.shift()!.run()
+    await settle()
+    expect(t.last().scanning).toBe(false)
+    expect(t.timers).toEqual([])
+  })
+
+  it('does not sit out a long wait after failures once the server lists again', async () => {
+    let state = 'failed'
+    const t = setup(() => ({
+      sources: [{ id: 'claude-code', name: 'Claude Code', provider: 'claude-code', state }],
+      chats: [],
+      folders: [],
+    }))
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.timers.shift()!.run()
+    await settle()
+    const long = t.timers.shift()!
+    expect(long.ms).toBe(RETRY_FAILED_MS * 2)
+    state = 'scanning'
+    t.imports.handle({ type: 'imports.scan' })
+    await settle()
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RESCAN_MS])
+    // The long one, still running, asks nothing any more.
+    const asked = t.methods().length
+    long.run()
+    await settle()
+    expect(t.methods()).toHaveLength(asked)
+  })
+
   it('says a list that could not be read is no search any more, and asks again by itself', async () => {
     let broken = true
     const t = setup(() => {
