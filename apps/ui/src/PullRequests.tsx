@@ -424,8 +424,8 @@ function FileRows({ detail, url }: { detail: PullRequestDetail; url: string }) {
             )}
             <span className="yl-prd__itemquiet">{slash > 0 ? file.path.slice(0, slash) : ''}</span>
             <span className="yl-prd__size">
-              <span>+{file.added}</span>
-              <span>−{file.removed}</span>
+              <span>+{file.added.toLocaleString('en-US')}</span>
+              <span>−{file.removed.toLocaleString('en-US')}</span>
             </span>
             <span className="yl-prd__blocks" aria-hidden>
               {[0, 1, 2, 3, 4].map((at) => (
@@ -762,8 +762,8 @@ function Detail({
           </div>
           <div className="yl-prd__facts">
             <span className="yl-prd__size">
-              <span>+{pr.added}</span>
-              <span>−{pr.removed}</span>
+              <span>+{pr.added.toLocaleString('en-US')}</span>
+              <span>−{pr.removed.toLocaleString('en-US')}</span>
             </span>
             {detail ? (
               <>
@@ -815,7 +815,7 @@ function Detail({
             >
               {busy ? <RunningIcon kind="chase" /> : <BranchIcon size={14} />}
               Check out
-              <Tip label={`gh pr checkout in ${folderName(pr.folder)}`} />
+              <Tip label={`Switch ${folderName(pr.folder)} to this branch`} />
             </button>
           )}
           <span className="yl-prd__where">
