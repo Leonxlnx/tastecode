@@ -57,6 +57,11 @@ export function answerImportOffer() {
   keep('done')
   for (const tell of answered) tell()
 }
+// Or in another window: the first start's steps may have one of their own.
+if (typeof addEventListener === 'function')
+  addEventListener('storage', (e) => {
+    if (e.key === OFFER_KEY && e.newValue === 'done') for (const tell of answered) tell()
+  })
 
 export function ImportOffer() {
   const [decided, setDecided] = useState<Kept>(() => (host.engine ? kept() : 'skip'))

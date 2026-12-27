@@ -40,12 +40,12 @@ vi.mock('../agentset/store', () => ({ canSetUp: () => fake.engine }))
 vi.mock('../onboard/Onboarding', async () => {
   const { finishOnboard } = await import('../onboard/state')
   return {
-    Onboarding: ({ onDone }: { onDone?: () => void }) => (
+    Onboarding: ({ onGone }: { onGone: () => void }) => (
       <button
         className="welcome-done"
         onClick={() => {
           finishOnboard()
-          onDone?.()
+          onGone()
         }}
       >
         Done

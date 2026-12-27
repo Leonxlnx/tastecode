@@ -4,12 +4,13 @@ import {
   finishOnboard,
   goToStep,
   judge,
-  nextOf,
   ONBOARD_KEY,
   onboardKept,
   resetOnboardForTests,
   settle,
   showOnboardAgain,
+  stepFrom,
+  STEPS,
   usedBefore,
 } from './state'
 
@@ -75,11 +76,32 @@ describe('where it stands and that it never comes again', () => {
     expect(onboardKept()).toBe('done')
   })
 
-  it('goes through the four steps in order and ends after the last', () => {
-    expect(nextOf('welcome')).toBe('agents')
-    expect(nextOf('agents')).toBe('chats')
-    expect(nextOf('chats')).toBe('project')
-    expect(nextOf('project')).toBeNull()
+  it('goes through the steps there are, either way, and ends after the last', () => {
+    expect(stepFrom('welcome', 1)).toBe('agents')
+    expect(stepFrom('chats', 1)).toBeNull()
+    expect(stepFrom('welcome', -1)).toBeNull()
+    const none = STEPS.filter((step) => step !== 'chats')
+    expect(stepFrom('notify', 1, none)).toBeNull()
+    expect(stepFrom('notify', -1, none)).toBe('look')
+  })
+
+  it('goes on here when the steps’ own window goes on or finishes', () => {
+    settle(0, 0)
+    localStorage.setItem(ONBOARD_KEY, 'look')
+    dispatchEvent(new StorageEvent('storage', { key: ONBOARD_KEY, newValue: 'look' }))
+    expect(onboardKept()).toBe('look')
+    localStorage.setItem(ONBOARD_KEY, 'done')
+    dispatchEvent(new StorageEvent('storage', { key: ONBOARD_KEY, newValue: 'done' }))
+    expect(onboardKept()).toBe('done')
+  })
+
+  it('goes on after a step that is no longer asked, and is through where that was the last', () => {
+    localStorage.setItem(ONBOARD_KEY, 'mode')
+    resetOnboardForTests()
+    expect(onboardKept()).toBe('notify')
+    localStorage.setItem(ONBOARD_KEY, 'project')
+    resetOnboardForTests()
+    expect(onboardKept()).toBe('done')
   })
 
   it('comes again from the first step when asked from Settings', () => {

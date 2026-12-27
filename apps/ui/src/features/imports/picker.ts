@@ -172,7 +172,10 @@ export type Row =
     }
   | { kind: 'chat'; key: string; chat: ImportChat; chosen: boolean }
 
-export const ROW_HEIGHT: Record<Row['kind'], number> = { agent: 40, project: 44, chat: 32 }
+type Heights = Record<Row['kind'], number>
+export const ROW_HEIGHT: Heights = { agent: 40, project: 44, chat: 32 }
+/** Every row one line, as in the first start's box. */
+export const LINE_HEIGHT: Heights = { agent: 32, project: 32, chat: 32 }
 
 export type Listing = {
   rows: Row[]
@@ -317,23 +320,31 @@ export function idsOf(projects: readonly PickProject[], since: number): string[]
 }
 
 /** Offsets of each row's top, and the whole height, for the virtual list. */
-export function offsetsOf(rows: readonly Row[]): { tops: number[]; height: number } {
+export function offsetsOf(
+  rows: readonly Row[],
+  heights = ROW_HEIGHT,
+): { tops: number[]; height: number } {
   const tops: number[] = Array.from({ length: rows.length })
   let y = 0
   for (let i = 0; i < rows.length; i++) {
     tops[i] = y
-    y += ROW_HEIGHT[rows[i]!.kind]
+    y += heights[rows[i]!.kind]
   }
   return { tops, height: y }
 }
 
 /** The first row whose bottom is below `y`. */
-export function firstBelow(tops: readonly number[], rows: readonly Row[], y: number): number {
+export function firstBelow(
+  tops: readonly number[],
+  rows: readonly Row[],
+  y: number,
+  heights = ROW_HEIGHT,
+): number {
   let lo = 0
   let hi = tops.length - 1
   while (lo < hi) {
     const mid = (lo + hi) >> 1
-    if (tops[mid]! + ROW_HEIGHT[rows[mid]!.kind] <= y) lo = mid + 1
+    if (tops[mid]! + heights[rows[mid]!.kind] <= y) lo = mid + 1
     else hi = mid
   }
   return Math.max(0, lo)
@@ -346,7 +357,7 @@ const SCRATCH_PLACE = /[\\/](scratch-workspaces|\.tastecode[\\/]threads)[\\/]/i
 /**
  * How a folder reads in the list: a person's name for it and where it is, short. A scratch
  * folder an app named by itself ("scratch-2026-10-12-f927b5") is headed by its newest chat's
- * title instead, and is placed as "Scratch space", not by its machine path.
+ * title instead, and is placed where its chat will stand: under No folder.
  */
 export function placeOf(project: Pick<PickProject, 'folder' | 'chats'>): {
   name: string
@@ -356,10 +367,14 @@ export function placeOf(project: Pick<PickProject, 'folder' | 'chats'>): {
   const { folder } = project
   if (SCRATCH_NAME.test(folder.name) || SCRATCH_PLACE.test(folder.path)) {
     const title = project.chats[0]?.title.trim()
-    return { name: title || 'Untitled chat', place: 'Scratch space', scratch: true }
+    return { name: title || 'Untitled chat', place: 'No folder', scratch: true }
   }
   return { name: folder.name, place: shortPath(folder.label), scratch: false }
 }
+
+export const grouped = (count: number) => count.toLocaleString('en-US')
+export const plural = (count: number, one: string, many = `${one}s`) =>
+  `${grouped(count)} ${count === 1 ? one : many}`
 
 /** "~\Code\shop\api" stays; a deep path keeps its first part and its last two. */
 export function shortPath(label: string): string {
