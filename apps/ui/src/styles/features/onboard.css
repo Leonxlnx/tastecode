@@ -485,8 +485,9 @@
 .f-onboard__skip {
   position: absolute;
   z-index: 1;
-  top: 10px;
-  right: 12px;
+  /* In line with the window buttons and clear of them: Windows and Linux draw them in this corner. */
+  top: calc((var(--nd-head-h) - 28px) / 2);
+  right: calc(var(--yl-controls-w) + 12px);
   height: 28px;
   padding: 0 10px;
   color: var(--nd-text-2);
@@ -503,6 +504,8 @@
 }
 
 .f-onboard[data-own] .f-onboard__skip {
+  top: 10px;
+  right: 12px;
   color: var(--nd-text);
 }
 
