@@ -135,6 +135,60 @@ it('shows no list of tools as a chat with a tool open comes up after one without
   expect(host.querySelector('.yl-launch')).toBeNull()
 })
 
+describe('the panel with a page in it', () => {
+  const up = (pane: string, tabs = ['files', 'browser']) => ({
+    open: true,
+    tabs,
+    pane,
+    wide: false,
+  })
+  const widthNow = () =>
+    host.querySelector<HTMLElement>('.nd')!.style.getPropertyValue('--yl-panel-w')
+
+  it('is wider by itself, and as it was with another tool', async () => {
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({
+        tabs: [
+          { page: 'chat:a', panel: up('files') },
+          { page: 'chat:b', panel: up('browser') },
+        ],
+        on: 0,
+      }),
+    )
+    await act(async () => root.render(<NewDesign />))
+    expect(widthNow()).toBe(`${PANEL_WIDTH.start}px`)
+    await toTab(2)
+    expect(widthNow()).toBe(`${PANEL_WIDTH.browser}px`)
+    await toTab(1)
+    expect(widthNow()).toBe(`${PANEL_WIDTH.start}px`)
+    // Nobody chose these, so neither is kept as a choice.
+    const kept = JSON.parse(localStorage.getItem('yolren.panel') ?? '{}') as { browser?: number }
+    expect(kept.browser).toBeUndefined()
+  })
+
+  it('is as wide as it was dragged to, each kind for itself', async () => {
+    localStorage.setItem(
+      'yolren.panel',
+      JSON.stringify({ open: false, tabs: [], pane: null, wide: false, width: 380, browser: 700 }),
+    )
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({
+        tabs: [
+          { page: 'chat:a', panel: up('files') },
+          { page: 'chat:b', panel: up('browser') },
+        ],
+        on: 0,
+      }),
+    )
+    await act(async () => root.render(<NewDesign />))
+    expect(widthNow()).toBe('380px')
+    await toTab(2)
+    expect(widthNow()).toBe('700px')
+  })
+})
+
 describe('a window with no room for a chat beside the panel', () => {
   const was = window.innerWidth
   const size = (width: number) =>

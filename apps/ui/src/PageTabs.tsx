@@ -14,7 +14,7 @@ import { Tip } from './Tip'
 
 /** A tab's right panel: open or shut, its tools' tabs and the one up, the chat hidden. (Its
     width is the same for every tab: RightPanel.tsx keeps it.) */
-export type TabPanel = Omit<PanelState, 'width'>
+export type TabPanel = Omit<PanelState, 'width' | 'browser'>
 export const SHUT: TabPanel = { open: false, tabs: [], pane: null, wide: false }
 
 /** A tab: its own id (kept while it's open, whatever page it turns to), the page on it

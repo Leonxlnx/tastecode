@@ -63,7 +63,7 @@ afterEach(async () => {
 const START: Pages = {
   tabs: [
     { id: 'a', page: 'new-chat' },
-    { id: 'b', page: 'settings' },
+    { id: 'b', page: 'profile' },
     { id: 'c', page: 'pull-requests' },
   ],
   on: 'a',
@@ -144,7 +144,7 @@ describe('closing a top tab', () => {
 
   it('is not there for the last one', async () => {
     await act(async () =>
-      root.render(<Strip start={{ tabs: [{ id: 'b', page: 'settings' }], on: 'b' }} />),
+      root.render(<Strip start={{ tabs: [{ id: 'b', page: 'profile' }], on: 'b' }} />),
     )
     expect(host.querySelector('.yl-ptab__close')).toBeNull()
     await middleClick('b')

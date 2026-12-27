@@ -106,10 +106,11 @@ describe('the update', () => {
 })
 
 describe('New chat heading', () => {
-  it('shows the original question above a single composer', async () => {
+  it('stands above a single composer, with the page’s name for who cannot see it', async () => {
     await act(async () => root.render(<NewDesign />))
     const page = host.querySelector('.f-home-line')!.parentElement!
-    expect(page.querySelector('h1')?.textContent).toBe('What are we building?')
+    expect(page.querySelector('h1')?.textContent).toBe('New chat')
+    expect(page.querySelectorAll('.f-home-line .f-face')).toHaveLength(1)
     expect(page.querySelector('.f-home')).toBeNull()
     expect(page.matches('.nd-body')).toBe(true)
     expect(page.querySelectorAll(':scope > .yl-chat')).toHaveLength(1)
@@ -141,32 +142,47 @@ describe('the window’s close key', () => {
   })
 })
 
-describe('the Settings tab', () => {
-  it('keeps the selected section when switching tabs and only handles Escape while active', async () => {
+describe('the Settings pop-up', () => {
+  it('closes with the close key while only one tab is open', async () => {
+    await act(async () => root.render(<NewDesign />))
+    await press(',')
+    await within(host).findByRole('dialog', { name: 'Settings' })
+    expect(host.querySelectorAll('.yl-mtabs [role="tab"]').length).toBe(1)
+    await press('w')
+    expect(host.querySelector('.f-set')!.hasAttribute('data-closing')).toBe(true)
+    expect(host.querySelectorAll('.yl-mtabs [role="tab"]').length).toBe(1)
+  })
+
+  it('keeps its page and its place when it is closed, and the tabs under it stay', async () => {
     await act(async () => root.render(<NewDesign />))
     const ui = within(host)
+    await press('t')
+    const count = ui.getAllByRole('tab').length
     await press(',')
-    fireEvent.click(await ui.findByRole('button', { name: 'Appearance' }))
-    const newChat = ui.getByRole('tab', { selected: false })
-    const settings = ui.getByRole('tab', { selected: true })
-    const body = ui.getByRole('region', { name: 'Settings' }).closest('.nd-body')!
+    const sheet = within(await ui.findByRole('dialog', { name: 'Settings' }))
+    fireEvent.click(sheet.getByRole('tab', { name: 'Appearance' }))
+    expect(sheet.getByRole('heading', { name: 'New chat' })).toBeTruthy()
+    expect(sheet.queryByText('Make your own')).toBeNull()
+    expect(sheet.queryByText('Colour bands')).toBeNull()
+    const body = host.querySelector('.f-set__body')!
     body.scrollTop = 120
-    fireEvent.click(newChat)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(tabs.closed).toBe(0)
-    fireEvent.click(settings)
-    expect(ui.getByRole('button', { name: 'Appearance', current: 'page' })).toBeTruthy()
-    expect(ui.getByRole('heading', { name: 'New chat page' })).toBeTruthy()
-    expect(body.scrollTop).toBe(120)
-    expect(ui.queryByText('Make your own')).toBeNull()
-    expect(ui.queryByText('Colour bands')).toBeNull()
-    expect(ui.getByRole('heading', { name: 'Theme' })).toBeTruthy()
+    fireEvent.scroll(body)
 
-    fireEvent.click(newChat)
+    // The close key closes the pop-up, not the tab under it.
+    await press('w')
+    expect(tabs.closed).toBe(0)
+    expect(host.querySelector('.f-set')!.hasAttribute('data-closing')).toBe(true)
+    await press(',')
+    expect(sheet.getByRole('tab', { name: 'Appearance', selected: true })).toBeTruthy()
+    expect(body.scrollTop).toBe(120)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(host.querySelector('.f-set')!.hasAttribute('data-closing')).toBe(true)
     await press('/')
-    expect(ui.getByRole('button', { name: 'Keyboard shortcuts', current: 'page' })).toBeTruthy()
+    expect(sheet.getByRole('tab', { name: 'Shortcuts', selected: true })).toBeTruthy()
     expect(body.scrollTop).toBe(0)
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(tabs.closed).toBe(1)
+    expect(tabs.closed).toBe(0)
+    expect(host.querySelectorAll('.yl-mtabs [role="tab"]').length).toBe(count)
   })
 })

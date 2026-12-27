@@ -19,14 +19,15 @@ describe('the kinds of top tab', () => {
   it('know every page a tab can hold, and nothing else', () => {
     expect(kindOf('new-chat')?.id).toBe('new-chat')
     expect(kindOf('chat:abc-1')?.id).toBe('chat')
-    expect(kindOf('settings')?.id).toBe('settings')
     expect(kindOf('pull-requests')?.id).toBe('pull-requests')
     expect(kindOf('chat:')).toBeUndefined()
     expect(kindOf('nowhere')).toBeUndefined()
+    // A pop-up over the window, not a page.
+    expect(kindOf('settings')).toBeUndefined()
   })
 
   it('own each page once', () => {
-    for (const page of ['new-chat', 'chat:a', 'settings', 'pull-requests', 'browser', 'terminal'])
+    for (const page of ['new-chat', 'chat:a', 'pull-requests', 'browser', 'terminal'])
       expect(PAGE_KINDS.filter((kind) => kind.owns(page))).toHaveLength(1)
   })
 
@@ -52,7 +53,6 @@ describe('the kinds of top tab', () => {
 
   it('name their tabs, a chat by its title', () => {
     expect(shownOf('new-chat', undefined, []).label).toBe('New chat')
-    expect(shownOf('settings', undefined, []).label).toBe('Settings')
     expect(shownOf('pull-requests', undefined, []).label).toBe('Pull requests')
     expect(shownOf('profile', undefined, []).label).toBe('Profile')
     expect(shownOf('chat:a', undefined, []).label).toBe('Chat')

@@ -277,3 +277,30 @@ describe("the project Settings' Skills and Connections pages read", () => {
     expect(store.settingsProjectOf(seen.now!)?.id).toBe(SITE)
   })
 })
+
+describe("a project's icon", () => {
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    localStorage.clear()
+  })
+  afterEach(() => {
+    unmount()
+    delete (globalThis as { harness?: unknown }).harness
+  })
+
+  it('is kept, asked onto the disk at once, and there after the next start', async () => {
+    const keepStorage = vi.fn()
+    ;(globalThis as { harness?: unknown }).harness = { keepStorage }
+    const { store, tell } = await workspace()
+    tell([place(APP, 'The app')])
+    await act(() => store.setProjectLook(APP, { icon: 'bookmark' }))
+    expect(keepStorage).toHaveBeenCalled()
+    const saved = JSON.parse(localStorage.getItem('yolren.projects')!) as { icon?: string }[]
+    expect(saved.map((one) => one.icon)).toEqual(['bookmark'])
+    // Added once more, as a dropped folder is: the icon stays.
+    await act(() => store.addFolder(APP))
+    vi.resetModules()
+    const again = await import('./places')
+    expect(again.loadOpened().map((one) => one.icon)).toEqual(['bookmark'])
+  })
+})

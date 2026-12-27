@@ -3,7 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('./chat/store', () => ({ useChats: () => [] }))
+vi.mock('./chat/store', () => ({ useChats: () => chats }))
+
+let chats: unknown[] = []
+const waits = [{ id: 'c1', waiting: [{ id: 'a1', kind: 'approval', since: 1 }] }]
 
 import { ModuleNav } from './ModuleNav'
 
@@ -16,6 +19,7 @@ describe('the sidebar rows', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    chats = waits
     page = document.createElement('div')
     document.body.append(page)
     root = createRoot(page)
@@ -39,6 +43,29 @@ describe('the sidebar rows', () => {
     )
     act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
     expect(labels(page)).toEqual(['New project', 'New chat', 'Pull requests', 'Waiting'])
+  })
+
+  it('has Waiting only while something waits, and it keeps its place', () => {
+    localStorage.setItem(
+      'yolren.modules.order',
+      JSON.stringify(['new-chat', 'pull-requests', 'waiting', 'new-project']),
+    )
+    chats = []
+    act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
+    expect(labels(page)).toEqual(['New chat', 'Pull requests', 'New project'])
+    // Moved while it is away, the others leave its place alone.
+    const last = page.querySelectorAll<HTMLElement>('.nd-nav__item')[1]!
+    act(
+      () =>
+        void last.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }),
+        ),
+    )
+    expect(labels(page)).toEqual(['Pull requests', 'New chat', 'New project'])
+    chats = waits
+    act(() => root.render(<ModuleNav active="new-project" onSelect={() => {}} />))
+    expect(labels(page)).toEqual(['Pull requests', 'New chat', 'Waiting', 'New project'])
+    expect(page.querySelector('.nd-nav__count')?.textContent).toContain('1')
   })
 
   it('let the mark of the page that is up fade when another kind of page comes up', () => {

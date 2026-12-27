@@ -19,6 +19,7 @@ import { finishDeletions } from './features/sidechat/later'
 import { Recover } from './Recover'
 import { startTheme } from './theme'
 import { warmShaders } from './warm'
+import { isMainWindow } from './windowKind'
 import { startZoom } from './zoom'
 
 document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
@@ -30,11 +31,11 @@ startCloseSide()
 // Drawing in software (no GPU): styles that redraw large areas step aside (engine/core/render.ts).
 startRenderMark()
 // Chats armed to carry on at their reset go out from the main window only (chat/resume.ts).
-if (!location.hash.startsWith('#side-chat')) startResumes()
+if (isMainWindow()) startResumes()
 // The agent tools app_read and app_change are answered by the main window only (features/appctl).
-if (!location.hash.startsWith('#side-chat')) startAppAnswers()
+if (isMainWindow()) startAppAnswers()
 // A side chat deleted just before its window closed is deleted by the main window (sidechat/later.ts).
-if (!location.hash.startsWith('#side-chat')) finishDeletions()
+if (isMainWindow()) finishDeletions()
 window.yolren?.onFullScreen?.((full) => {
   if (full) document.documentElement.dataset['fullscreen'] = ''
   else delete document.documentElement.dataset['fullscreen']

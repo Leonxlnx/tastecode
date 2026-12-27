@@ -372,6 +372,7 @@ const TAKEN: { label: string; chords: Chord[] }[] = [
         { label: 'Quit', chords: [primary('q')] },
         { label: 'Hide the app', chords: [primary('h'), primary('h', { alt: true })] },
         { label: 'Minimise', chords: [primary('m')] },
+        { label: 'Close the window', chords: [primary('w', { shift: true })] },
       ]
     : []),
 ]

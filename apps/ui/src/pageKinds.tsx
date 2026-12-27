@@ -1,6 +1,6 @@
 /**
  * The kinds of page a top tab can hold (PageTabs.tsx). A tab is an id, a page and a right
- * panel; its page says which kind it is (`new-chat`, `chat:<id>`, `settings`, ...), and a kind
+ * panel; its page says which kind it is (`new-chat`, `chat:<id>`, `profile`, ...), and a kind
  * may keep a small state of its own on the tab that comes back after a restart. The strip,
  * its keys, the window menu's tab entries, saving over a restart and the rule that a visited
  * tab stays mounted read the kind and nothing else, so a new kind is one entry here and its
@@ -9,15 +9,7 @@
 import { useState, type ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { listed, runningLook } from './chats'
-import {
-  BrowserIcon,
-  ChatIcon,
-  FailedIcon,
-  RunningIcon,
-  SettingsIcon,
-  TerminalIcon,
-  WaitingIcon,
-} from './icons'
+import { BrowserIcon, ChatIcon, FailedIcon, RunningIcon, TerminalIcon, WaitingIcon } from './icons'
 import { faceOf, useMe } from './me'
 import { PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
@@ -84,15 +76,6 @@ const CHAT: PageKind = {
   dataPage: 'chat',
 }
 
-const SETTINGS: PageKind = {
-  id: 'settings',
-  owns: (page) => page === 'settings',
-  shown: () => ({ label: 'Settings', look: 'settings', icon: <SettingsIcon /> }),
-  // It keeps its section and drafts; NewDesign.tsx pauses it while another tab is up.
-  stays: true,
-  dataPage: 'settings',
-}
-
 const PULL_REQUESTS: PageKind = {
   id: 'pull-requests',
   owns: (page) => page === 'pull-requests',
@@ -126,7 +109,7 @@ const PROFILE: PageKind = {
   id: 'profile',
   owns: (page) => page === 'profile',
   shown: () => ({ label: 'Profile', look: 'profile', icon: <ProfileFace /> }),
-  // Like Settings, drawn afresh each time it comes up.
+  // Drawn afresh each time it comes up.
   stays: false,
   dataPage: 'profile',
 }
@@ -241,7 +224,6 @@ const TERMINAL: PageKind = {
 export const PAGE_KINDS: readonly PageKind[] = [
   NEW_CHAT,
   CHAT,
-  SETTINGS,
   PULL_REQUESTS,
   WAITING,
   PROFILE,

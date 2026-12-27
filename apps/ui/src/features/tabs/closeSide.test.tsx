@@ -5,6 +5,8 @@ import { Settings } from '../../Settings'
 import { setCloseSide } from './closeSide'
 
 vi.mock('../../Tip', () => ({ Tip: () => null }))
+// happy-dom animates nothing.
+Element.prototype.animate ??= () => ({ finished: Promise.resolve() }) as unknown as Animation
 
 const KEY = 'yolren.tabClose'
 const marked = () => document.documentElement.dataset['tabClose']
@@ -26,16 +28,27 @@ afterEach(() => {
 
 describe('the side of a tab its close button is on', () => {
   it('is the right until Left is picked in Settings', () => {
-    render(<Settings section="general" onClose={() => {}} />)
-    expect(screen.getByRole('radio', { name: 'Right', checked: true })).toBeTruthy()
+    // Its menu opens into the app's frame.
+    render(
+      <div className="nd">
+        <Settings section="general" onClose={() => {}} />
+      </div>,
+    )
+    const row = (side: string) =>
+      screen.getByRole('button', { name: `Close button on tabs: ${side}` })
+    const pick = (from: string, to: string) => {
+      fireEvent.click(row(from))
+      fireEvent.click(screen.getByRole('option', { name: to }))
+    }
+    expect(row('Right')).toBeTruthy()
     expect(marked()).toBeUndefined()
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Left' }))
-    expect(screen.getByRole('radio', { name: 'Left', checked: true })).toBeTruthy()
+    pick('Right', 'Left')
+    expect(row('Left')).toBeTruthy()
     expect(marked()).toBe('left')
     expect(localStorage.getItem(KEY)).toBe('left')
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Right' }))
+    pick('Left', 'Right')
     expect(marked()).toBeUndefined()
     expect(localStorage.getItem(KEY)).toBe('right')
   })

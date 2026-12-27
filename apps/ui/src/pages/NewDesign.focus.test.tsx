@@ -76,9 +76,11 @@ vi.mock('../ModuleNav', () => ({
 }))
 vi.mock('../Settings', () => ({
   Settings: ({ onClose }: { onClose: () => void }) => (
-    <button id="settings-done" onClick={onClose}>
-      Done
-    </button>
+    <div className="f-set">
+      <button id="settings-done" onClick={onClose}>
+        Done
+      </button>
+    </div>
   ),
 }))
 // The panel and its Browser, drawn a moment after they are asked for, as the real one is.

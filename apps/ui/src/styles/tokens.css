@@ -439,6 +439,10 @@ body {
   user-select: none;
 }
 
+:root[data-setup] body {
+  background: transparent;
+}
+
 html.is-macos-font-smoothing {
   -webkit-font-smoothing: antialiased;
 }

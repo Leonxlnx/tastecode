@@ -64,6 +64,12 @@ export type ShellBridge = {
   onOpenChat?: (listener: (chatId: string) => void) => Off
   /** The shell's key that stops computer use was pressed. */
   onStopComputerUse?: (listener: () => void) => Off
+  /** What belongs in the Mac's menu bar now (features/menubar/bar.ts). */
+  setMenuBar?: (bar: Record<string, unknown[]>) => void
+  /** A row of it was picked, by its id. */
+  onMenuPick?: (listener: (id: string) => void) => Off
+  /** Asks on the window's own sheet; true when the person said yes. */
+  askOnSheet?: (question: { message: string; detail: string; verb: string }) => Promise<boolean>
   /** Whether the shell keeps its local diagnostics log (apps/desktop/src/local-diagnostics.ts). */
   getDiagnosticsEnabled?: () => Promise<boolean>
   /** Turns the log on or off; answers what holds now. */
@@ -73,6 +79,15 @@ export type ShellBridge = {
   /** Opens the folder the open-source licences ship in, with their notices picked out; false
       when they are not there (apps/desktop/src/licence-notices.ts). */
   openLicences?: () => Promise<boolean>
+  /** Puts the first start's steps in a small window of their own, in place of this one; false
+      where the shell has none (Windows, Linux, a full screen): they come up in this window. */
+  openSetup?: () => Promise<boolean>
+  /** No steps are due: a first launch, which waits to hear it, shows this window now. */
+  noSetup?: () => void
+  /** The steps are through: their window becomes the main one. */
+  finishSetup?: () => void
+  /** The steps' window was closed before its end. */
+  onSetupClosed?: (listener: () => void) => Off
 }
 
 /** The bridge, if this page runs in the desktop app. */
