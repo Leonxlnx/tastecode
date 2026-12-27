@@ -336,7 +336,8 @@ export function PageNotes({
       return
     }
     const area = overlay.current.getBoundingClientRect()
-    const size = field.current.getBoundingClientRect()
+    // Its own size, not the one it is drawn at while it opens (`yl-dd-in`).
+    const size = { width: field.current.offsetWidth, height: field.current.offsetHeight }
     const scaleX = area.width / page.width
     const scaleY = area.height / page.height
     const next = notePlace(

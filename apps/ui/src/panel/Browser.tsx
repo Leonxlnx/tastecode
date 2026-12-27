@@ -15,6 +15,7 @@ import {
   type PageAct,
   type PageView,
 } from '../features/browser/BrowserTools'
+import { titled, visited } from '../features/browser/history'
 import { browserShell, type BrowserKey } from '../features/browser/shell'
 import { notesToParts, type PageNote } from '../features/browser/notes'
 import {
@@ -764,6 +765,8 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       setLoading(false)
       sync()
     }
+    /** Where it went last: a title is of that page, and the address on screen may be a step behind. */
+    let went = ''
     // The page lets go of what it showed: nothing asked of it waits for the user any more.
     const onGoing = (e: Event) => {
       if ((e as NavEvent).isMainFrame) repeat.current = null
@@ -791,6 +794,9 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
         setFloodedHere(false)
       } else if (asking.current && sameUrl(asking.current.url, to)) asking.current = null
       setUrl(to)
+      // An agent's session is its own, and so is where it went.
+      went = to
+      if (session !== 'agent') visited(to)
       showPageAddress(shownIn(to, session))
       sync()
       // Zoom is kept per site, so another site can bring another level.
@@ -831,7 +837,11 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       }
       closePage()
     }
-    const onTitle = (e: Event) => setTitle((e as Event & { title?: string }).title || undefined)
+    const onTitle = (e: Event) => {
+      const title = (e as Event & { title?: string }).title || undefined
+      setTitle(title)
+      if (title && session !== 'agent') titled(went, title)
+    }
     const onIcon = (e: Event) => setIcon((e as Event & { favicons?: string[] }).favicons?.[0])
     const events: [string, (e: Event) => void][] = [
       ['page-title-updated', onTitle],
