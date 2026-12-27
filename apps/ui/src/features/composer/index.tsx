@@ -1,19 +1,15 @@
 /**
  * The chat box's extras, for Composer.tsx to mount: the `$` skills and `@` MCP servers menu
- * (ResourceMenu.tsx) and its start from the + menu, the Creatify switch (CreatifyButton.tsx)
- * and the marker it puts on a message, and dictation (Voice.tsx). Each listens to the box
- * itself where it needs to (its text, keys, sending), so the box only places them.
+ * (ResourceMenu.tsx) and its start from the + menu, and dictation (Voice.tsx). Each listens to
+ * the box itself where it needs to (its text, keys, sending), so the box only places them.
  */
 import type { RefObject } from 'react'
-import type { ChatPart } from '@yolren/contracts'
 import '../../styles/features/composer.css'
 import { useResourceMenu } from '../../ResourceMenu'
 import { Voice } from '../../Voice'
 import { DICTATION_IN_BUILD } from './voice'
-import { CreatifyButton } from './CreatifyButton'
 import { CarryNote } from '../carry/CarryNote'
 import { carriedChat, startFresh, useCarried } from '../carry/carry'
-import { creatifyStarted, isCreatify, withCreatify } from './creatify'
 
 export function useComposerExtras({
   field,
@@ -59,8 +55,6 @@ export function useComposerExtras({
     start: resources.start,
     /** The @ at the caret is the MCP servers row's, so the box lists no files for it. */
     serving: resources.serving,
-    /** In the row, after the permissions. */
-    creatify: <CreatifyButton chat={chat} />,
     /** In the row, between its two ends: it takes the room there, the microphone at its end. */
     voice: DICTATION_IN_BUILD ? (
       <Voice agent={agent} busy={busy} field={field} form={form} place={place} />
@@ -68,12 +62,7 @@ export function useComposerExtras({
       // Not offered in this build: the empty room the slot keeps when no agent can dictate.
       <div className="f-composer-voice" />
     ),
-    /** The message as it goes: with Creatify's marker while Creatify is on. */
-    outgoing: (parts: ChatPart[]) => (isCreatify(chat) ? withCreatify(parts) : parts),
-    /** New chat started a chat: it keeps Creatify, and the next one starts fresh. */
-    started: (id: string) => {
-      creatifyStarted(id)
-      startFresh()
-    },
+    /** New chat started a chat: the next one starts fresh. */
+    started: startFresh,
   }
 }

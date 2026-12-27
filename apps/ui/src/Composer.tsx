@@ -50,7 +50,6 @@ import {
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
-import { BarLens } from './features/composer/BarLens'
 import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertInField, isInserting } from './features/composer/insert'
@@ -155,6 +154,11 @@ import {
 import { ModelPicker } from './ModelPicker'
 import { tierFor } from './features/agentset/fast'
 import { effortLevels, useEffortScale } from './features/agentset/modes'
+import { useTint, wornBy } from './features/agentset/tint'
+import { BoxMenu } from './features/menubar/BoxMenu'
+import { shareOf, waitName, type Wait } from './features/questions/wait'
+import { WaitRing } from './features/questions/WaitRing'
+import { WaitRuler } from './features/questions/WaitRuler'
 import { onChoicesSeeded } from './features/defaults/choices'
 import { notInBuild, ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
@@ -197,7 +201,6 @@ import {
   useWorkspace,
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
-import { PLAN_MODE } from './chat/plan'
 import { workUntil } from './chat/Until'
 import {
   NEEDS_FOLDER,
@@ -386,9 +389,10 @@ export function Composer({
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
   const [permissionMoved, setPermissionMoved] = useState(false)
   const permissionButton = useRef<HTMLButtonElement>(null)
+  // Whether the agent may ask, and how long a question waits before it goes on by itself
+  // (features/questions): told to the server once the ruler that sets it rests.
   const [questions, setQuestions] = useState(() => loadChoices().questions)
-  // TasteCode's plan mode (chat/plan.ts): the chat's, or off in a new box.
-  const [planning, setPlanning] = useState(false)
+  const [wait, setWait] = useState<Wait>(() => loadChoices().wait)
   // The model: one picked in its picker (ModelPicker) or the chat's own; until then the one
   // a new box starts on (models.ts, startModel: none before the first full roster), read
   // again as the agents are heard from.
@@ -408,6 +412,7 @@ export function Composer({
       ? LOADING_MODEL
       : ownModel(model)
     : modelById(model)
+  const tint = useTint()
   const runner = agents.find((one) => one.id === inUse.provider.id)
   // The signed-in accounts of the agent in use, where it takes several: a chat names the one
   // it runs on, a new one the account in use or the one picked here.
@@ -428,17 +433,13 @@ export function Composer({
   // of effort as the model names it (its own default for one it doesn't have).
   const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
   const mode = modes.find((one) => one.id === permission) ?? modes[0] ?? PERMISSIONS[0]!
-  // Plan mode where the agent can plan; the chip shows it in place of the access level.
-  const canPlan = runner?.can?.plan === true
-  const plan = planning && canPlan
-  const chip = plan ? PLAN_MODE : mode
   const level = inUse.efforts.includes(effort) ? effort : carryEffort(effort, undefined, inUse)
   const setup = info?.setup
   // The picker's key for the chat's model, once its agent has listed it.
   const theirs = setup ? pickerModel(setup.agent, setup.model) : null
   const stamp =
     chat && setup
-      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}:${setup.plan === true}`
+      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}:${setup.wait ?? ''}`
       : ''
   const [taken, setTaken] = useState('')
   const pickedBeforeRead = useRef<{
@@ -446,7 +447,7 @@ export function Composer({
     effort?: boolean
     mode?: boolean
     questions?: boolean
-    plan?: boolean
+    wait?: boolean
   }>({})
   const pickedFor = useRef(chat?.id ?? null)
   if (pickedFor.current !== (chat?.id ?? null)) {
@@ -467,7 +468,7 @@ export function Composer({
       setPermissionMoved(true)
     }
     if (!kept.questions) setQuestions(setup.questions !== false)
-    if (!kept.plan) setPlanning(setup.plan === true)
+    if (!kept.wait) setWait(setup.wait ?? null)
   }
   useEffect(() => {
     if (taken !== '') pickedBeforeRead.current = {}
@@ -522,7 +523,7 @@ export function Composer({
       ),
     // The agent can't ask: say so rather than only showing another chip, or a mode that
     // promises to ask before commands.
-    cantAsk: !!runner && askLost(permission, mode.id, plan, runner.can?.ask !== false),
+    cantAsk: !!runner && askLost(permission, mode.id, runner.can?.ask !== false),
     noAgent,
     notInBuild: !runner && !!withheld,
     gone,
@@ -553,7 +554,6 @@ export function Composer({
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
     ...(info?.can?.fork === false ? { fork: false } : {}),
-    ...(canPlan ? { plan: true } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: effortLevels(inUse) } : {}),
     ...(parallel ? { parallel: true } : {}),
@@ -617,7 +617,7 @@ export function Composer({
   const [commandNote, setCommandNote] = useState<string | null>(null)
   const firstText = parts[0] && 'text' in parts[0] ? parts[0].text.trimStart() : ''
   const heldCommandReady =
-    chatRead && roster.complete && written && /^\/(model|effort|plan|parallel)\b/i.test(firstText)
+    chatRead && roster.complete && written && /^\/(model|effort|parallel)\b/i.test(firstText)
   const { hold, unsent, readUnsent } = useHeldSend({
     parts,
     ready: (ready || heldCommandReady) && !worktreePending && !worktreeBlocked && !serverDown,
@@ -634,7 +634,7 @@ export function Composer({
       setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
   })
   useFieldGlide(field)
-  // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
+  // Skills and MCP servers from $ and @, dictation (features/composer).
   const extras = useComposerExtras({
     field,
     form,
@@ -845,12 +845,7 @@ export function Composer({
     } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'status') setStatusOpen(true)
-    else if (name === 'plan') {
-      const on = rest ? rest.toLowerCase() === 'on' : !plan
-      setPlanning(on)
-      setPermissionMoved(true)
-      choose({ plan: on })
-    } else if (name === 'parallel') {
+    else if (name === 'parallel') {
       const cwd = chat ? chat.cwd : folder
       if (!agent || !cwd) {
         setParallelNote(NEEDS_FOLDER)
@@ -1145,8 +1140,7 @@ export function Composer({
       : undefined
     const after = lead.replace(/^\s*\/[\w-]+\s*/, '')
     const rest: Part[] = [...(after ? [{ text: after }] : []), ...now.slice(1)]
-    const follows =
-      saysSomething(rest) && !(own === 'plan' && /^\/plan\s+(on|off)\s*$/i.test(words))
+    const follows = saysSomething(rest)
     // Hold messages and setup-dependent commands until the chat's own setup is read (S011):
     // never send with New chat's placeholder agent, model or access level.
     const localOnly =
@@ -1211,10 +1205,9 @@ export function Composer({
         return
       }
     }
-    const planned = follows && own === 'plan'
     const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
     const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
-    const ran = !goalText && !planned && words.startsWith('/') && runOwn(words)
+    const ran = !goalText && words.startsWith('/') && runOwn(words)
     if (ran === 'kept') return
     if (ran) {
       letGo(clearBox())
@@ -1234,11 +1227,6 @@ export function Composer({
       return
     }
     setStatusOpen(false)
-    if (planned && !plan) {
-      setPlanning(true)
-      setPermissionMoved(true)
-      choose({ plan: true })
-    }
     // The box clears at once; the message goes when its attachments have been read.
     const sending: Part[] = goalText
       ? [
@@ -1246,9 +1234,7 @@ export function Composer({
             text: `My goal for this chat: ${sentence(goalText)} Work toward it, and tell me when it's reached.`,
           },
         ]
-      : planned
-        ? rest
-        : now
+      : now
     // Without a base a private checkout starts at the commit its folder is on, branch or not.
     const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
     const typed = [...box.childNodes]
@@ -1262,13 +1248,13 @@ export function Composer({
       if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       const id = sendMessage(
         chat?.id ?? null,
-        extras.outgoing(message),
+        message,
         {
           ...agent,
           effort: level,
           mode: mode.id,
-          ...(plan || planned ? { plan: true } : {}),
           ...(questions ? {} : { questions: false }),
+          ...(wait === null ? {} : { wait }),
           ...tierFor(inUse.id),
           ...(account ? { account } : {}),
         },
@@ -1281,7 +1267,7 @@ export function Composer({
       )
       if (goalText) keepGoal(id, goalText.slice(0, 280))
       if (chat) return
-      extras.started(id)
+      extras.started()
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
     }
@@ -1330,8 +1316,7 @@ export function Composer({
     mode?: PermissionId
     model?: string
     questions?: boolean
-    /** Plan mode, for this chat only: never kept for the next one. */
-    plan?: boolean
+    wait?: Wait
   }) => {
     // Another model keeps the effort's intent on its own scale (models.ts: carryEffort).
     const next = change.model ? modelById(change.model) : undefined
@@ -1342,13 +1327,15 @@ export function Composer({
     if (
       change.effort !== undefined ||
       change.mode !== undefined ||
-      change.questions !== undefined
+      change.questions !== undefined ||
+      change.wait !== undefined
     ) {
       const kept = loadChoices()
       saveChoices({
         effort: change.effort ?? kept.effort,
         mode: change.mode ?? kept.mode,
         questions: change.questions ?? kept.questions,
+        wait: change.wait === undefined ? kept.wait : change.wait,
       })
     }
     if (!chat) return
@@ -1358,7 +1345,7 @@ export function Composer({
         pickedBeforeRead.current.effort = true
       if (change.mode !== undefined) pickedBeforeRead.current.mode = true
       if (change.questions !== undefined) pickedBeforeRead.current.questions = true
-      if (change.plan !== undefined) pickedBeforeRead.current.plan = true
+      if (change.wait !== undefined) pickedBeforeRead.current.wait = true
     }
     const runsIt = change.model ? runs(change.model) : null
     const currentAgent = setup?.agent ?? chat.agent
@@ -1383,7 +1370,7 @@ export function Composer({
           }
         : {}),
       ...(change.questions !== undefined ? { questions: change.questions } : {}),
-      ...(change.plan !== undefined ? { plan: change.plan } : {}),
+      ...(change.wait !== undefined ? { wait: change.wait } : {}),
     })
   }
   const pickEffort = (picked: string) => {
@@ -1391,6 +1378,27 @@ export function Composer({
     choose({ effort: picked })
   }
   const scale = useEffortScale(inUse, level, pickEffort, chat?.id)
+  const pickModel = (id: string) => {
+    setModel(id)
+    rememberChatModel(id)
+    choose({ model: id })
+  }
+  const pickMode = (id: string) => {
+    if (id === mode.id) return
+    setPermissionMoved(true)
+    setPermission(id as PermissionId)
+    choose({ mode: id as PermissionId })
+  }
+  // Only where the agent's questions can be turned away.
+  const asks = runner?.can?.questions !== false && info?.can?.questions !== false
+  const flipQuestions = () => {
+    setQuestions(!questions)
+    choose({ questions: !questions })
+  }
+  const settleWait = (next: Wait) => {
+    setWait(next)
+    choose({ wait: next })
+  }
 
   const openTray = (which: TrayMenu) => (e: MouseEvent<HTMLButtonElement>) => {
     const fromKeys = e.detail === 0
@@ -1524,7 +1532,6 @@ export function Composer({
       }}
     >
       {/* On New chat the background is faintly seen through the box. */}
-      {!chat && <BarLens />}
       {statusOpen && (
         <StatusBand
           agent={chat && info ? info.setup.agent : (runner?.id ?? '')}
@@ -1850,22 +1857,21 @@ export function Composer({
               ref={permissionButton}
               type="button"
               className="yl-chat__btn yl-chat__btn--mode"
-              data-mode={chip.id}
-              aria-label={`Permissions: ${chip.label}`}
+              data-mode={mode.id}
+              aria-label={`Permissions: ${mode.label}`}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'permission' || undefined}
               onClick={openTray('permission')}
             >
               <span
-                key={chip.id}
+                key={mode.id}
                 className="yl-chat__chip-icon"
                 data-fresh={permissionMoved || undefined}
               >
-                <chip.icon />
+                <mode.icon />
               </span>
-              <SwapText text={chip.label} />
+              <SwapText text={mode.label} />
             </button>
-            {extras.creatify}
             {docked && checks}
           </div>
           {docked && (accountButton || runsIn === 'worktree') && (
@@ -1931,6 +1937,8 @@ export function Composer({
           <button
             type="submit"
             className="yl-chat__send"
+            data-tint={wornBy(inUse.id, tint)}
+            data-ink={tint === 'ink' || undefined}
             aria-label="Send"
             title={working ? whileBusy.send : undefined}
             disabled={!ready}
@@ -1994,8 +2002,6 @@ export function Composer({
         open={tray?.which === 'project'}
         fromKeys={tray?.fromKeys ?? false}
         anchor={projectChip}
-        // On New chat what is typed stays in sight; in a chat this row is not there.
-        over={chat ? undefined : form}
         label="Project"
         width={340}
         search="Search projects"
@@ -2137,14 +2143,11 @@ export function Composer({
         fromKeys={tray?.fromKeys ?? false}
         anchor={permissionButton}
         label="Mode"
-        heading="Mode"
         numbered
-        hint
-        width={260}
-        choices={[...modes, ...(canPlan ? [PLAN_MODE] : [])].map((one) => ({
+        width={288}
+        choices={modes.map((one) => ({
           id: one.id,
           label: one.label,
-          detail: one.short,
           icon: (
             <span className="yl-mode-icon" data-mode={one.id}>
               <one.icon />
@@ -2152,9 +2155,8 @@ export function Composer({
           ),
         }))}
         actions={
-          // Not a mode: a setting on the tray under them, flipped with the menu left open;
-          // only where the agent's questions can be turned away.
-          runner?.can?.questions === false || info?.can?.questions === false
+          // Not a mode: a setting on the tray under them, flipped with the menu left open.
+          !asks
             ? []
             : [
                 {
@@ -2162,26 +2164,25 @@ export function Composer({
                   label: 'Ask me questions',
                   icon: <QuestionIcon />,
                   on: questions,
-                  onSelect: () => {
-                    setQuestions(!questions)
-                    choose({ questions: !questions })
+                  onSelect: flipQuestions,
+                  tune: {
+                    label: 'A question waits for you',
+                    value: waitName(wait),
+                    mark: <WaitRing share={shareOf(wait)} />,
+                    panel: (onLeave) => (
+                      <WaitRuler
+                        wait={wait}
+                        onChange={setWait}
+                        onSettle={settleWait}
+                        onLeave={onLeave}
+                      />
+                    ),
                   },
                 },
               ]
         }
-        value={chip.id}
-        onPick={(id) => {
-          if (id === chip.id) return
-          setPermissionMoved(true)
-          // Plan mode keeps the access level under it; another mode ends plan mode.
-          if (id === PLAN_MODE.id) {
-            setPlanning(true)
-            return choose({ plan: true })
-          }
-          setPermission(id as PermissionId)
-          setPlanning(false)
-          choose({ mode: id as PermissionId, ...(plan ? { plan: false } : {}) })
-        }}
+        value={mode.id}
+        onPick={pickMode}
         onClose={(returnFocus, picked) => closeTray(permissionButton, returnFocus, picked)}
       />
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => picked(e.target)} />
@@ -2222,15 +2223,26 @@ export function Composer({
         anchor={modelButton}
         value={inUse.id}
         tiers
-        onSelect={(id) => {
-          setModel(id)
-          rememberChatModel(id)
-          choose({ model: id })
-        }}
+        onSelect={pickModel}
         onClose={(returnFocus, picked) => {
           setPicker(null)
           focusAfter(modelButton, returnFocus, picked)
         }}
+      />
+      {/* TasteCode's: the same choices in the Mac's menu bar (features/menubar). */}
+      <BoxMenu
+        on={visible}
+        model={inUse}
+        providers={usable(agents, roster.known, roster.complete)}
+        scale={scale}
+        modes={modes}
+        mode={mode.id}
+        questions={asks ? { on: questions, wait } : undefined}
+        onModel={pickModel}
+        onModels={() => setPicker({ fromKeys: true })}
+        onMode={pickMode}
+        onQuestions={flipQuestions}
+        onWait={settleWait}
       />
     </form>
   )

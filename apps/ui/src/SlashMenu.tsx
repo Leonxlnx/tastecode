@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ChatCommand } from '@yolren/contracts'
 import { OWN } from './chat/commands'
 import { light } from './menu'
-import { glideHeight } from './glide'
+import { atRest, glideHeight, heightOf } from './glide'
 import { reducedMotion } from './pages/motion'
 import { PRODUCT_NAME } from './product'
 
@@ -146,18 +146,17 @@ export function SlashMenu({
       return
     }
     const was = sideAt.current
-    const box = sheet.current.getBoundingClientRect()
+    const box = atRest(sheet.current)
     const right = box.right + GAP + SIDE <= innerWidth - 8
     el.dataset['side'] = right ? 'right' : 'left'
     el.style.left = `${Math.round(right ? box.right + GAP : box.left - GAP - SIDE)}px`
     const aboutRest =
       was && was.name === litName ? was.about : glideHeight(about, was?.about ?? 0, ALONG)
     // The card's height as it will rest, whatever its white card is drawn at just now.
-    const height =
-      el.getBoundingClientRect().height - about.getBoundingClientRect().height + aboutRest
+    const height = el.getBoundingClientRect().height - heightOf(about) + aboutRest
     // Level with its row, but never hanging below the sheet (with a row or two left, the
     // card is the taller one and stood over the chat box's edge).
-    const level = Math.min(row.getBoundingClientRect().top - 4, box.bottom - height)
+    const level = Math.min(atRest(sheet.current, row).top - 4, box.bottom - height)
     const top = Math.round(Math.min(Math.max(level, 8), innerHeight - height - 8))
     sideAt.current = { top, about: aboutRest, name: litName }
     if (was?.top === top) return

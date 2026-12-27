@@ -288,48 +288,6 @@ describe('a command picked from the menu', () => {
 })
 
 describe('a command with words after it', () => {
-  const plans = () =>
-    sent.flatMap((one) =>
-      one.type === 'chat.setup' && one.setup.plan !== undefined ? [one.setup.plan] : [],
-    )
-
-  it('/plan turns plan mode on and sends the words in it', async () => {
-    await draw()
-    await type('/plan rework the sign-in page')
-    await press('Enter')
-    expect(plans()).toEqual([true])
-    expect(said()).toEqual(['rework the sign-in page'])
-    expect(messages()[0]?.setup.plan).toBe(true)
-  })
-
-  it('/plan never turns plan mode off for a prompt', async () => {
-    await draw({}, { info: { ...info, setup: { ...info.setup, plan: true } } })
-    await type('/plan rework the sign-in page')
-    await press('Enter')
-    expect(plans()).toEqual([])
-    expect(messages()[0]?.setup.plan).toBe(true)
-  })
-
-  it('/plan takes a file set in after it along', async () => {
-    await draw()
-    await type('/plan rework @app')
-    await press('Enter')
-    await press('Enter')
-    expect(said()).toEqual(['rework @src/app.ts '])
-    expect(messages()[0]?.setup.plan).toBe(true)
-  })
-
-  it('/plan on and /plan off only switch', async () => {
-    await draw()
-    await type('/plan on')
-    await press('Enter')
-    await type('/plan off')
-    await press('Enter')
-    expect(plans()).toEqual([true, false])
-    expect(said()).toEqual([])
-    expect(field.textContent).toBe('')
-  })
-
   it('/new and /clear take the words to New chat’s box, after what waits there', async () => {
     localStorage.setItem('yolren.drafts', JSON.stringify({ '': { text: 'half a thought', at: 1 } }))
     await draw({}, { onCommand: () => null })
@@ -900,7 +858,7 @@ describe('a message handed back', () => {
     expect(chips()).toHaveLength(1)
   })
 
-  it('has no file for Creatify, which the box has a switch for', async () => {
+  it('has no file for Creatify, whose marker is none', async () => {
     await draw()
     await back(`chat-${made}`, {
       parts: [{ text: 'make a poster' }, { file: { name: 'Creatify', path: CREATIFY_PATH } }],

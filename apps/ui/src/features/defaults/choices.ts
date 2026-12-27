@@ -61,7 +61,7 @@ export function seedChoices(defaults: ComposerDefaults): Seeded | null {
   const seeded = seededOf(defaults)
   rememberChatModel(seeded.model)
   const now = loadChoices()
-  saveChoices({ effort: seeded.effort ?? now.effort, mode: seeded.mode, questions: now.questions })
+  saveChoices({ ...now, effort: seeded.effort ?? now.effort, mode: seeded.mode })
   if (seeded.fast) setFast(true)
   return seeded
 }

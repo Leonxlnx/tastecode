@@ -140,4 +140,23 @@ describe('an answered question', () => {
     expect(line.querySelector('.yl-q__answer')?.textContent).toBe('Bakery')
     expect(line.querySelector('.yl-q__answer svg')).not.toBeNull()
   })
+
+  it('says that the agent went on by itself when nobody answered', async () => {
+    const item = {
+      id: 'q1',
+      kind: 'question',
+      state: 'answered',
+      questions: [{ question: 'Which colour?', options: [{ label: 'Green' }] }],
+      answers: {},
+      letGo: { by: 'wait', minutes: 5 },
+    } as unknown as Extract<ChatItem, { kind: 'question' }>
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    await act(() => root!.render(<Question chat="c1" item={item} />))
+    expect(box.querySelector('.yl-q__asked')?.textContent).toBe('Which colour?')
+    expect(box.querySelector('.f-wait-over')?.textContent).toBe(
+      'No answer in 5 min, so the agent went on by itself',
+    )
+  })
 })
