@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from 'react'
 import type { FleetAction, FleetAnswer, FleetState } from '@harness/contracts'
 import { fleetAction } from '../features/fleet/store'
+import { Arrows } from './parts'
 
 export type FleetPeer = FleetState['peers'][number]
 
@@ -61,6 +62,7 @@ export function SelectField({
       <select className="yl-np__input" value={value} onChange={(e) => onChange(e.target.value)}>
         {children}
       </select>
+      <Arrows />
     </label>
   )
 }

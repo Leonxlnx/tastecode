@@ -5,7 +5,7 @@
  * - Found on this computer: folders an agent's tool has signed in from that aren't accounts
  *   here yet (`accounts.detect`, the classic client's "Found on this computer"); Add makes one
  *   an account of its agent, used as it is (`accounts.create` with the folder).
- * - Sub-agents: whether an agent may start a sub-agent on another agent you use when its
+ * - How they work: whether an agent may start a sub-agent on another agent you use when its
  *   model fits a task better (`subagents.updateSettings`); off, they run on the chat's own
  *   agent unless your message names another (the classic client's Settings › Models). Whether
  *   they may move between an agent's accounts (off until turned on: some agents' terms forbid
@@ -19,7 +19,8 @@ import { Fold } from '../Fold'
 import { useState } from 'react'
 import type { FoundAccount } from '@yolren/contracts'
 import { logoFor, useAgents } from '../agents'
-import { RunningIcon } from '../icons'
+import { ChatIcon, RunningIcon, YouIcon } from '../icons'
+import { AgainIcon, HandOnIcon } from './RowIcons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Heading, Toggle } from '../Settings'
 import {
@@ -93,10 +94,7 @@ function Found({ found }: { found: FoundAccount[] }) {
   const agents = useAgents()
   return (
     <>
-      <Heading title="Found on this computer" />
-      <p className="yl-set__hint">
-        More sign-ins we found. Add one to use it as a separate account.
-      </p>
+      <Heading title="More sign-ins on this computer" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {found.map((one) => (
@@ -112,62 +110,60 @@ function Found({ found }: { found: FoundAccount[] }) {
   )
 }
 
-function Replies({ on }: { on: boolean }) {
-  return (
-    <>
-      <Heading title="Replies" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <Toggle
-            label="Reply before working"
-            detail="The agent first says in a sentence or two what it will do"
-            on={on}
-            onChange={setReplyFirst}
-          />
-        </div>
-      </div>
-    </>
-  )
-}
-
-function Helpers({
-  on,
+/** What every agent does in its chats, and what one may do with the others. */
+function HowTheyWork({
+  replyFirst,
+  helpers,
   accounts,
   goOn,
 }: {
-  on: boolean
+  replyFirst: boolean | undefined
+  helpers: boolean | undefined
   accounts: boolean | undefined
   goOn: boolean | undefined
 }) {
+  if (replyFirst === undefined && helpers === undefined) return null
   return (
     <>
-      <Heading title="Sub-agents" />
-      <p className="yl-set__hint">An agent can hand part of its work to a sub-agent.</p>
+      <Heading title="How they work" />
       <div className="yl-set__sheet">
-        <div className="yl-set__card">
+        {replyFirst !== undefined && (
           <Toggle
-            label="Use your other agents"
-            detail="When one of them fits the work better. You can always ask for one by name"
-            on={on}
-            onChange={allowHelpers}
+            icon={<ChatIcon />}
+            label="Say what they’ll do first"
+            info="They answer briefly, then start working"
+            on={replyFirst}
+            onChange={setReplyFirst}
           />
-          {accounts !== undefined && (
+        )}
+        {helpers !== undefined && (
+          <>
             <Toggle
-              label="Use your other accounts"
-              detail="When one of them has more room. Check that the agent’s terms allow it"
-              on={accounts}
-              onChange={allowHelperAccounts}
+              icon={<HandOnIcon />}
+              label="Hand work to your other agents"
+              info="Claude Code may ask Codex for help"
+              on={helpers}
+              onChange={allowHelpers}
             />
-          )}
-          {goOn !== undefined && (
-            <Toggle
-              label="Go on after a restart"
-              detail="Unfinished work continues when you open the app again"
-              on={goOn}
-              onChange={letHelpersGoOn}
-            />
-          )}
-        </div>
+            {accounts !== undefined && (
+              <Toggle
+                icon={<YouIcon />}
+                label="Hand work to your other accounts"
+                info="Check that its terms allow it"
+                on={accounts}
+                onChange={allowHelperAccounts}
+              />
+            )}
+            {goOn !== undefined && (
+              <Toggle
+                icon={<AgainIcon />}
+                label="Finish that work after a restart"
+                on={goOn}
+                onChange={letHelpersGoOn}
+              />
+            )}
+          </>
+        )}
       </div>
     </>
   )
@@ -182,14 +178,12 @@ export function AgentGroups() {
   return (
     <>
       {setup.found.length > 0 && <Found found={setup.found} />}
-      {setup.replyFirst !== undefined && <Replies on={setup.replyFirst} />}
-      {setup.helpers !== undefined && (
-        <Helpers
-          on={setup.helpers}
-          accounts={several ? setup.helperAccounts : undefined}
-          goOn={setup.helpersGoOn}
-        />
-      )}
+      <HowTheyWork
+        replyFirst={setup.replyFirst}
+        helpers={setup.helpers}
+        accounts={several ? setup.helperAccounts : undefined}
+        goOn={setup.helpersGoOn}
+      />
       {setup.connections !== null && <ApiConnections connections={setup.connections} />}
       <ComputerUse />
     </>

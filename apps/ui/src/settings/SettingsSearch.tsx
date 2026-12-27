@@ -1,18 +1,24 @@
 /**
  * TasteCode's: search across Settings (the classic client's "Search across every category").
- * A field in the title row; while it holds words, a list under it shows the settings whose name
- * or a related word matches, grouped by page. Up and Down move, Enter or a press opens the page
- * and brings the setting into view with the focus ring; Escape clears the words first, and only
- * then does what it did before. Typing alone never changes the page.
+ * A field at the sidebar's top; while it holds words, the settings whose name or a related word
+ * matches stand in the pages' place, in the pages' order. Up and Down move, Enter or a press opens
+ * the page and brings the setting into view with the focus ring; Escape brings the pages back.
+ * Typing alone never changes the page.
  *
  * The pages are not mounted until opened, so the settings are listed here by the name the page
  * shows. Every page must have an entry (SettingsSearch.test.tsx fails when one has none); a
  * setting whose name is not found on its page still opens the page, on the setting that hides it
  * where the list names one.
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { glideHeight } from '../glide'
-import { useLinger } from '../linger'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { light as lightRow } from '../menu'
 import type { SettingsSection } from '../Settings'
 import { SearchIcon } from '../icons'
 
@@ -29,71 +35,65 @@ export type SearchEntry = {
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
-    { label: 'Close button of a tab', words: 'close tab x cross left right side' },
-    { label: 'Show plan limits as', words: 'usage used remaining percent quota left' },
-    { label: 'Notifications', words: 'alerts sound finished needs you' },
-    { label: 'Tell me when a chat stops', words: 'notifications alerts off never' },
-    { label: 'Send a test', words: 'notification try' },
-    { label: 'Chats', words: 'composer message' },
+    { label: 'Close button on tabs', words: 'close tab x cross left right side' },
+    {
+      label: 'Notify me when a chat stops',
+      words: 'tell me notifications alerts sound finished needs you off never',
+    },
+    { label: 'Try a notification', words: 'send a test' },
     { label: 'Show thinking', words: 'thoughts reasoning steps' },
     { label: 'Bullet lists as you type', words: 'markdown formatting dashes' },
     { label: 'Saved prompts', words: 'slash templates snippets texts reuse' },
     {
-      label: 'A message while an agent works',
+      label: 'Messages while an agent works',
       words: 'queue send now steer busy follow-up interrupt',
     },
     { label: 'Archive quiet chats', words: 'archived chats old days' },
-    { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
+    { label: 'Replay onboarding', words: 'first start welcome steps setup show again' },
   ],
   appearance: [
+    { label: 'Appearance', words: 'look style' },
     {
       label: 'Light or dark',
       words: 'appearance theme dark light night system mode color colour look',
     },
     { label: 'Theme', words: 'appearance dark light color colour look high contrast' },
-    { label: 'Text size', words: 'chat font reading code small medium large' },
+    { label: 'Text size in chats', words: 'chat font reading code small medium large' },
     {
-      label: 'Background',
-      words: 'wallpaper backdrop gradient animated pattern picture image photo',
-      behind: 'New chat page',
+      label: 'Color',
+      words: 'colour models picker effort slider ultracode tint violet accent send',
     },
+    { label: 'Headline', words: 'clock dots braces time greeting new chat home drawing' },
     {
-      label: 'Gradient',
-      words: 'logo right horizon icon colors colours wallpaper framing',
-      behind: 'New chat page',
-    },
-    {
-      label: 'Motion',
-      words: 'moving animated alive breathes still wallpaper',
-      behind: 'New chat page',
-    },
-    {
-      label: 'Behind chats',
-      words: 'chat wallpaper gradient quiet background',
-      behind: 'New chat page',
-    },
-    { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
-    {
-      label: 'Fine tuning',
-      words:
-        'pattern style color colour hue saturation speed amount reach detail angle pointer mouse',
-      behind: 'New chat page',
+      label: 'Edit the headline',
+      words: 'size color words clock editor new chat home',
+      behind: 'Headline',
     },
   ],
   agents: [
     { label: 'Agents', words: 'accounts providers claude codex grok plan' },
-    { label: 'Add account', words: 'sign in login new account' },
+    {
+      label: 'Sign in, or add an account',
+      words: 'login log in sign out switch rename new second account',
+    },
     { label: 'Read limits again', words: 'usage plan refresh quota' },
     { label: 'Add agents', words: 'install provider new agent' },
-    { label: 'Found on this computer', words: 'detected installed agents' },
-    { label: 'Sub-agents', words: 'delegate helpers other agents accounts' },
-    { label: 'Use your other agents', words: 'sub-agents helpers delegate' },
-    { label: 'Use your other accounts', words: 'sub-agents helpers delegate' },
-    { label: 'Go on after a restart', words: 'sub-agents helpers continue resume closed' },
+    {
+      label: 'Say what they’ll do first',
+      words: 'replies reply before working short answer tools',
+    },
+    { label: 'Hand work to your other agents', words: 'sub-agents helpers delegate' },
+    {
+      label: 'Hand work to your other accounts',
+      words: 'sub-agents helpers delegate',
+      behind: 'Hand work to your other agents',
+    },
+    {
+      label: 'Finish that work after a restart',
+      words: 'sub-agents helpers continue resume closed go on',
+    },
     { label: 'API connections', words: 'api key address endpoint service' },
-    { label: 'Computer use', words: 'screen mouse keyboard control' },
-    { label: 'Let agents use this computer', words: 'screen mouse control' },
-    { label: 'Reply before working', words: 'replies reply first short answer before tools' },
+    { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },
   ],
   import: [
     {
@@ -102,10 +102,12 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     { label: 'All folders', words: 'projects sessions' },
   ],
-  models: [{ label: 'Model picker', words: 'models hide show list choose' }],
+  models: [{ label: 'In the model picker', words: 'models hide show list choose' }],
   usage: [
     { label: 'Usage', words: 'tokens cost spend quota' },
-    { label: 'Count again from the start', words: 'usage rebuild index numbers wrong' },
+    { label: 'Your plans', words: 'show limits as used remaining percent quota left reset' },
+    { label: 'History', words: 'tokens cost money spend days chart by agent model' },
+    { label: 'Numbers look wrong?', words: 'usage rebuild index count again from the start' },
   ],
   connections: [
     { label: 'Connections', words: 'mcp servers tools services' },
@@ -118,7 +120,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Only from your projects', words: 'pull requests repositories folders hide' },
   ],
   phone: [
-    { label: 'Phone access', words: 'iphone mobile remote pair qr' },
+    { label: 'Use your chats on your iPhone', words: 'phone access mobile remote pair qr' },
     { label: 'Pair a phone', words: 'code iphone connect' },
     { label: 'Paired phones', words: 'devices remove' },
   ],
@@ -158,7 +160,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'New schedule', words: 'chat start by itself time later steps workflow webhook' },
   ],
   browser: [
-    { label: 'Extensions', words: 'add-ons chrome unpacked' },
+    { label: 'History', words: 'browsing history pages visited sites opened' },
+    { label: 'Chrome extensions', words: 'add-ons unpacked' },
     { label: 'Site permissions', words: 'camera microphone location notifications' },
     { label: 'Browsing data', words: 'cookies cache history' },
     { label: 'Clear browsing data', words: 'cookies cache history sign-ins' },
@@ -173,10 +176,12 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   about: [
     { label: 'About', words: 'version' },
     { label: 'Check for updates', words: 'update version upgrade' },
+    { label: 'Documentation', words: 'help readme manual' },
+    { label: 'Send feedback', words: 'help report bug issue idea' },
+    { label: 'What’s new', words: 'changes releases changelog' },
     { label: 'Keep an error log', words: 'diagnostics logs crash debug' },
-    { label: 'Open its folder', words: 'diagnostics error logs crash' },
     { label: 'Open-source licenses', words: 'licences third party' },
-    { label: 'Source', words: 'code github' },
+    { label: 'Source on GitHub', words: 'code repository' },
   ],
 }
 
@@ -197,8 +202,9 @@ function score(words: string[], phrase: string, text: string): number {
 }
 
 /**
- * What the words find, grouped by page in the pages' order; inside a page the best match comes
- * first (a name before a related word). Pages the app does not show are left out.
+ * What the words find, grouped by page: the pages with something of that name first, then the ones
+ * with only a related word, each in the pages' order. Inside a page a name comes before a related
+ * word as well. Pages the app does not show are left out.
  */
 export function searchSettings(
   query: string,
@@ -208,7 +214,7 @@ export function searchSettings(
   const phrase = query.trim().toLowerCase()
   const words = tokens(phrase)
   if (words.length === 0) return []
-  const hits: Hit[] = []
+  const groups: { hits: Hit[]; named: boolean }[] = []
   for (const page of pages) {
     const found: { hit: Hit; rank: number }[] = []
     const about = (index[page.id] ?? []).find((entry) => entry.label === page.label)?.words ?? ''
@@ -231,10 +237,15 @@ export function searchSettings(
         })
     }
     found.sort((a, b) => b.rank - a.rank)
-    hits.push(...found.map((one) => one.hit))
+    if (found[0]) groups.push({ hits: found.map((one) => one.hit), named: found[0].rank > 2 })
   }
-  return hits.slice(0, 24)
+  return groups
+    .sort((a, b) => Number(b.named) - Number(a.named))
+    .flatMap((group) => group.hits)
+    .slice(0, 24)
 }
+
+const MAC = navigator.userAgent.includes('Mac')
 
 const FOCUSABLE = 'button, input, select, textarea, a[href]'
 
@@ -289,143 +300,146 @@ function bringUp({ label, behind }: Pick<Hit, 'label' | 'behind'>) {
   requestAnimationFrame(look)
 }
 
-const NONE: string[] = []
-/** --dur-popup-out. */
-const GONE_MS = 110
-const RESIZE: KeyframeAnimationOptions = { duration: 180, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
+/** A hit is gone to: its page comes up and the setting comes into view. */
+const goTo = (hit: Hit, onGo: (section: SettingsSection) => void) => {
+  onGo(hit.section)
+  if (hit.label !== hit.where) bringUp(hit)
+}
 
+/** The row the keys are on, for the field and the list, which are two places of one pop-up. */
+let lit = 0
+const listeners = new Set<() => void>()
+const light = (next: number) => {
+  if (next === lit) return
+  lit = next
+  for (const listener of listeners) listener()
+}
+const useLit = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    () => lit,
+  )
+
+const LIST = 'yl-settings-found'
+
+/** The field the words are typed into. */
 export function SettingsSearch({
+  field,
+  query,
   sections,
+  results,
+  onQuery,
   onGo,
+  onEnd,
 }: {
+  field: RefObject<HTMLInputElement | null>
+  query: string
   sections: readonly Page[]
+  /** Where the found rows are: the one the arrow keys reach comes into view. */
+  results: RefObject<HTMLElement | null>
+  onQuery: (query: string) => void
   onGo: (section: SettingsSection) => void
+  onEnd: () => void
 }) {
-  const [query, setQuery] = useState('')
-  const [at, setAt] = useState(0)
-  const [open, setOpen] = useState(false)
-  const list = useId()
-  useEffect(() => () => stopLooking(), [])
-  const box = useRef<HTMLDivElement>(null)
-  const found = useRef<HTMLDivElement>(null)
-  const byKeys = useRef(false)
-  // The list scrolls inside itself: the row the arrow keys reach comes into view, with the
-  // page's name over it when it's that page's first.
-  useLayoutEffect(() => {
-    if (byKeys.current) found.current?.children[at]?.scrollIntoView({ block: 'nearest' })
-    byKeys.current = false
-  })
+  const at = useLit()
   const hits = searchSettings(query, sections)
-  const showing = open && query.trim() !== ''
-  // As it goes, with the field empty already, it is what it last was.
-  const [last, setLast] = useState('')
-  if (showing && last !== query) setLast(query)
-  const card = useLinger(showing ? ['found'] : NONE, String, GONE_MS)[0]
-  const rows = showing ? hits : card ? searchSettings(last, sections) : hits
-  const height = useRef(0)
-  useLayoutEffect(() => {
-    const list = found.current
-    height.current = list && showing ? glideHeight(list, height.current, RESIZE) : 0
-  }, [query, showing])
-
-  const go = (hit: Hit) => {
-    setQuery('')
-    setOpen(false)
-    onGo(hit.section)
-    if (hit.label !== hit.where) bringUp(hit)
+  useEffect(() => () => stopLooking(), [])
+  const step = (by: number) => {
+    if (!hits.length) return
+    light((at + by + hits.length) % hits.length)
+    requestAnimationFrame(() =>
+      results.current
+        ?.querySelector('[role="option"][aria-selected="true"]')
+        ?.scrollIntoView({ block: 'nearest' }),
+    )
   }
-
   return (
-    <div
-      className="yl-set__find"
-      ref={box}
-      onFocus={() => setOpen(true)}
-      onBlur={(e) => {
-        if (!box.current?.contains(e.relatedTarget as Node | null)) setOpen(false)
-      }}
-    >
+    <label className="f-set__field">
       <SearchIcon />
       <input
-        className="yl-set__search"
+        ref={field}
         type="text"
         role="combobox"
-        aria-expanded={showing}
-        aria-controls={list}
+        aria-expanded={query.trim() !== ''}
+        aria-controls={LIST}
         aria-autocomplete="list"
-        aria-activedescendant={showing && hits[at] ? `${list}-${at}` : undefined}
+        aria-activedescendant={hits[at] ? `${LIST}-${at}` : undefined}
         value={query}
-        placeholder="Search settings"
+        placeholder="Search"
         aria-label="Search settings"
+        size={1}
         spellCheck={false}
         autoComplete="off"
         onChange={(e) => {
-          setQuery(e.target.value)
-          setAt(0)
-          setOpen(true)
+          light(0)
+          onQuery(e.target.value)
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return
-          if (e.key === 'Escape' && query) {
-            // The words go first; what Escape did before comes on the next press.
+          if (e.key === 'Escape') {
             e.preventDefault()
-            e.nativeEvent.preventDefault()
-            setQuery('')
-            setAt(0)
-          } else if (e.key === 'ArrowDown' && hits.length) {
+            onEnd()
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
-            setOpen(true)
-            byKeys.current = true
-            setAt((at + 1) % hits.length)
-          } else if (e.key === 'ArrowUp' && hits.length) {
-            e.preventDefault()
-            setOpen(true)
-            byKeys.current = true
-            setAt((at - 1 + hits.length) % hits.length)
+            step(e.key === 'ArrowDown' ? 1 : -1)
           } else if (e.key === 'Enter' && hits[at]) {
             e.preventDefault()
-            go(hits[at])
+            goTo(hits[at], onGo)
           }
         }}
       />
-      {card && (
-        <div
-          ref={found}
-          className="yl-set__found"
-          data-gone={card.gone || undefined}
-          inert={card.gone}
-          id={list}
-          role="listbox"
-          aria-label="Search results"
+      {query === '' && <kbd aria-hidden>{MAC ? '⌘F' : 'Ctrl F'}</kbd>}
+    </label>
+  )
+}
+
+/** What the words found, in the pages' place, each with the icon of the page it is on. */
+export function FoundSettings({
+  query,
+  sections,
+  pictureOf,
+  onGo,
+}: {
+  query: string
+  sections: readonly Page[]
+  pictureOf: (section: SettingsSection) => ReactNode
+  onGo: (section: SettingsSection) => void
+}) {
+  const at = useLit()
+  const hits = searchSettings(query, sections)
+  const list = useRef<HTMLDivElement>(null)
+  const ground = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    lightRow(ground.current, list.current?.querySelectorAll<HTMLElement>('[role="option"]')[at])
+  })
+  if (hits.length === 0) return <p className="f-set__none">Nothing called “{query.trim()}”</p>
+  return (
+    <div className="f-set__found" id={LIST} ref={list} role="listbox" aria-label="Search results">
+      <span ref={ground} className="yl-dd__hl" aria-hidden />
+      {hits.map((hit, index) => (
+        <button
+          key={`${hit.section}:${hit.label}`}
+          id={`${LIST}-${index}`}
+          type="button"
+          role="option"
+          aria-selected={index === at}
+          tabIndex={-1}
+          className="f-set__hit"
+          onMouseDown={(e) => e.preventDefault()}
+          // A move, not an enter: rows scrolling under a resting pointer don't choose.
+          onPointerMove={() => light(index)}
+          onClick={() => goTo(hit, onGo)}
         >
-          {rows.length === 0 ? (
-            <p className="yl-set__hint">Nothing in Settings matches.</p>
-          ) : (
-            rows.map((hit, index) => (
-              <div key={`${hit.section}:${hit.label}`} role="presentation">
-                {(index === 0 || rows[index - 1]?.section !== hit.section) && (
-                  <div className="yl-set__group">{hit.where}</div>
-                )}
-                <button
-                  id={`${list}-${index}`}
-                  role="option"
-                  aria-selected={index === at}
-                  tabIndex={-1}
-                  className="yl-set__navrow yl-hov"
-                  aria-current={index === at ? 'true' : undefined}
-                  onMouseDown={(e) => e.preventDefault()}
-                  // A move, not an enter: rows scrolling under a resting pointer don't choose.
-                  onPointerMove={() => {
-                    if (index !== at) setAt(index)
-                  }}
-                  onClick={() => go(hit)}
-                >
-                  {hit.label}
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+          {pictureOf(hit.section)}
+          <span className="f-set__hit-words">
+            <span className="f-set__hit-name">{hit.label}</span>
+            {hit.label !== hit.where && <span className="f-set__hit-where">{hit.where}</span>}
+          </span>
+        </button>
+      ))}
     </div>
   )
 }

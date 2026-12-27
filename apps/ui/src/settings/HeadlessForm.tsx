@@ -6,9 +6,10 @@
 import { useState } from 'react'
 import type { FleetAction, FleetHost, FleetRecipe } from '@harness/contracts'
 import { RunningIcon, WarningIcon } from '../icons'
-import { Field, Segments } from '../Settings'
+import { Field } from '../Settings'
 import { Command, Issue, KIND_NAME, SelectField, useFleetDo, type FleetPeer } from './DevicesParts'
 import { argumentsOf } from './DevicesShare'
+import { Pick, SettingRow } from './parts'
 
 /** What the server's contract takes (FleetConfigureSchema). */
 const LONGEST_NAME = 90
@@ -98,15 +99,17 @@ export function HeadlessForm({
           focus
           onChange={(value) => change({ name: value })}
         />
-        <Segments<FleetRecipe['kind']>
-          label="Kind"
-          value={form.kind}
-          options={[
-            { id: 'check', label: KIND_NAME.check },
-            { id: 'agent', label: KIND_NAME.agent },
-          ]}
-          onChange={(kind) => change({ kind })}
-        />
+        <SettingRow label="Kind">
+          <Pick<FleetRecipe['kind']>
+            label="Kind"
+            value={form.kind}
+            options={[
+              { id: 'check', label: KIND_NAME.check },
+              { id: 'agent', label: KIND_NAME.agent },
+            ]}
+            onChange={(kind) => change({ kind })}
+          />
+        </SettingRow>
       </div>
       {form.kind === 'check' ? (
         <>

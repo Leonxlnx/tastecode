@@ -2,6 +2,7 @@
  * Settings › About: which TasteCode this is, its updates, and where its source lives, as the
  * classic client's About had them (apps/web/src/ui/Settings.tsx, AboutSettings).
  *
+ * - The app itself: its icon, its name and version, and what the updater is doing.
  * - The version: the desktop app's, or "Browser" in a plain browser.
  * - Updates: what the app updater is doing, and the one thing to do now: check, or restart
  *   into a downloaded version. While chats run, restarting asks first, here in the row:
@@ -21,9 +22,12 @@ import { Fold } from '../Fold'
 import type { SourceCheck } from '@yolren/contracts'
 import { openLink } from '../chat/store'
 import { host } from '../host'
-import { UpdateIcon } from '../features/shell/icons'
-import { ExternalIcon, FileIcon, GitHubIcon, InfoIcon, RunningIcon } from '../icons'
-import { Heading, Toggle } from '../Settings'
+import { HELP_LINKS } from '../help'
+import logo from '../assets/logo.png'
+import { NewsIcon } from './RowIcons'
+import { GoRow, PageTop, SettingRow } from './parts'
+import { ChatIcon, CheckDiscIcon, FileIcon, GitHubIcon, WarningIcon } from '../icons'
+import { SwapText } from '../pages/SwapText'
 import { inDesktop, shellBridge } from '../shell'
 import { updates, useInstall, useUpdate } from '../signals'
 import { PRODUCT_NAME } from '../product'
@@ -39,6 +43,12 @@ import {
 /** TasteCode's repository (the profile menu's Help rows open its pages too). */
 const REPOSITORY = 'https://github.com/Leonxlnx/tastecode'
 
+const HELP = {
+  Documentation: { icon: <FileIcon />, about: 'How everything works' },
+  'Send feedback': { icon: <ChatIcon />, about: 'What is broken, or missing' },
+  'What’s new': { icon: <NewsIcon />, about: 'What each version brought' },
+}
+
 const short = (sha: string) => sha.slice(0, 7)
 
 /** What the checkout's comparison with GitHub says, on the row's one line. */
@@ -46,7 +56,7 @@ function sourceVerdict(check: SourceCheck | undefined): string | undefined {
   if (!check || check.error) return undefined
   if (check.upToDate) return check.remote ? `Up to date · ${short(check.remote.sha)}` : 'Up to date'
   if (check.upToDate === false && check.remote)
-    return `Newer: ${short(check.remote.sha)} · pull and restart`
+    return `${short(check.remote.sha)} is out · pull and restart`
   // Without the local commit, a newer one on GitHub is only a guess.
   return check.remote ? `Latest is ${short(check.remote.sha)}` : 'No answer'
 }
@@ -79,30 +89,30 @@ function Diagnostics() {
   }
 
   return (
-    <>
-      <Heading title="Diagnostics" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <Toggle
-            label="Keep an error log"
-            detail="Crashes and errors, in a file that stays on this computer"
-            on={on}
-            onChange={change}
-          />
-        </div>
-        <button
-          className="yl-set__add"
-          onClick={() => void shell.openDiagnostics?.().catch(() => {})}
-        >
-          <span className="yl-set__icon">
-            <ExternalIcon />
-          </span>
-          Open its folder
-        </button>
-      </div>
-    </>
+    <SettingRow icon={<WarningIcon />} label="Keep an error log" info="Only on this computer">
+      <button
+        className="yl-set__btn"
+        aria-label="Open the folder of the error log"
+        onClick={() => void shell.openDiagnostics?.().catch(() => {})}
+      >
+        Open folder
+      </button>
+      <button
+        type="button"
+        className="f-about__switch"
+        role="switch"
+        aria-label="Keep an error log"
+        aria-checked={on}
+        onClick={() => change(!on)}
+      >
+        <span className="yl-switch" data-on={on ? '' : undefined} aria-hidden />
+      </button>
+    </SettingRow>
   )
 }
+
+/** How long the button says that there is nothing newer. */
+const SAID_MS = 2600
 
 export function About() {
   const update = useUpdate()
@@ -128,15 +138,32 @@ export function About() {
   const one = running === 1
   const lookingNow = checking || nativeChecking
 
+  /** Asked for here and answered "nothing newer": the button says so for a moment. */
+  const [upToDate, setUpToDate] = useState(false)
+  useEffect(() => {
+    if (!upToDate) return
+    const timer = setTimeout(() => setUpToDate(false), SAID_MS)
+    return () => clearTimeout(timer)
+  }, [upToDate])
   const check = async () => {
     setChecking(true)
+    setUpToDate(false)
     try {
-      if (native) await updates.check()
-      else setSource(await updates.source())
+      if (native) setUpToDate((await updates.check())?.status === 'current')
+      else {
+        const found = await updates.source()
+        setSource(found)
+        setUpToDate(found.upToDate === true)
+      }
     } finally {
       setChecking(false)
     }
   }
+  /** What a build from the source is behind by: it is pulled, not installed from here. */
+  const behind =
+    !native && source?.upToDate === false && source.remote && source.localCommit
+      ? `${REPOSITORY}/compare/${source.localCommit}...${source.remote.sha}`
+      : undefined
 
   const state = lookingNow
     ? 'Checking'
@@ -175,7 +202,10 @@ export function About() {
       : 'In the browser'
   const commit = source?.localCommit ? ` · ${short(source.localCommit)}` : ''
 
-  // The row's own button: the one thing to do now (the question has its own, below).
+  const to = update?.version ? ` to version ${update.version}` : ''
+  // The one button, and the one thing to do now (the question has its own, below). It stays the same
+  // button from the check to the restart: its words change letter by letter, it grows with them, fills
+  // while the update comes and turns to the app's colour once it can be pressed.
   const verb = stopping
     ? one
       ? 'Stopping the chat…'
@@ -183,169 +213,155 @@ export function About() {
     : restarting
       ? 'Restarting…'
       : ready
-        ? 'Update'
+        ? `Update now${to}`
         : downloading
-          ? 'Downloading…'
+          ? `Downloading${update.version ? ` ${update.version}` : ''}`
           : preparing
             ? 'Getting it ready…'
             : lookingNow
               ? 'Checking…'
-              : update?.status === 'error'
-                ? 'Try again'
-                : 'Check for updates'
+              : upToDate
+                ? 'Up to date'
+                : behind
+                  ? 'See what’s new'
+                  : update?.status === 'error'
+                    ? 'Try again'
+                    : 'Check for updates'
   const busy = lookingNow || downloading || preparing || stopping || restarting
   const unfolded = asking || waiting
 
   return (
     <>
-      <Heading title="About" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <div className="yl-set__agent">
-            <span className="yl-set__icon">
-              <InfoIcon />
-            </span>
-            <span className="yl-set__agent-name">{PRODUCT_NAME}</span>
-            <span className="yl-set__version">
-              {update === undefined ? 'Looking for it' : `${version}${commit}`}
-            </span>
-          </div>
-          <div className="yl-set__account" data-open={unfolded ? '' : undefined}>
-            <div className="yl-set__line">
-              <div className="yl-set__row" data-still="">
-                <span className="yl-set__icon">
-                  <UpdateIcon />
-                </span>
-                <span className="yl-set__name">Updates</span>
-                {state && (
-                  <span className="yl-set__state">
-                    {(lookingNow || downloading || preparing || stopping) && (
-                      <RunningIcon kind="chase" />
-                    )}
-                    {state}
+      <PageTop title="About" />
+      <header className="f-about__app">
+        <img src={logo} alt="" width={76} height={76} draggable={false} />
+        <h3>{PRODUCT_NAME}</h3>
+        <p>
+          {update === undefined ? 'Version' : `${version}${commit}`}
+          <span className="f-about__state" role="status">
+            {state && ` · ${state}`}
+          </span>
+        </p>
+        {!unfolded && (native || host.engine) && (
+          <button
+            className="yl-set__btn f-about__do"
+            data-ink={ready && !busy ? '' : undefined}
+            aria-label={verb}
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (busy) return
+              if (ready) void updates.requestInstall()
+              else if (behind && !upToDate) openLink(behind)
+              else void check()
+            }}
+          >
+            <i
+              className="f-about__fill"
+              style={{ width: `${downloading ? (update.progress ?? 0) : preparing ? 100 : 0}%` }}
+              aria-hidden
+            />
+            <SwapText text={verb} />
+          </button>
+        )}
+      </header>
+      <div className="yl-set__sheet f-about" data-empty={(!unfolded && !error) || undefined}>
+        <div className="yl-acc" data-open={unfolded ? '' : undefined} inert={!unfolded}>
+          <div className="yl-acc__inner">
+            <div className="yl-set__detail">
+              {asking ? (
+                <div className="yl-set__ask">
+                  <span>{one ? 'Restarting stops it.' : 'Restarting stops them.'}</span>
+                  <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
+                    Not now
+                  </button>
+                  <button className="yl-set__btn" onClick={() => updates.installWhenChatsFinish()}>
+                    {one ? 'When it finishes' : 'When they finish'}
+                  </button>
+                  <button
+                    className="yl-set__btn"
+                    data-ink=""
+                    onClick={() => void updates.stopChatsAndInstall()}
+                  >
+                    {`Stop ${chatCount(running)} and update`}
+                  </button>
+                </div>
+              ) : confirmStop ? (
+                <div className="yl-set__ask">
+                  <span>{`Stop ${chatCount(running)} now? Queued messages stay.`}</span>
+                  <button className="yl-set__btn" onClick={() => setConfirmStop(false)}>
+                    Keep waiting
+                  </button>
+                  <button
+                    className="yl-set__btn"
+                    data-ink=""
+                    onClick={() => {
+                      setConfirmStop(false)
+                      void updates.stopChatsAndInstall()
+                    }}
+                  >
+                    {`Stop ${chatCount(running)} and install`}
+                  </button>
+                </div>
+              ) : (
+                <div className="yl-set__ask">
+                  <span>
+                    {one
+                      ? 'It installs by itself once the chat ends.'
+                      : 'It installs by itself once they end.'}
                   </span>
-                )}
-              </div>
-              {!unfolded && (native || host.engine) && (
-                <button
-                  className="yl-set__btn"
-                  data-ink={ready && !busy ? '' : undefined}
-                  disabled={busy}
-                  onClick={() => {
-                    if (ready) void updates.requestInstall()
-                    else void check()
-                  }}
-                >
-                  {verb}
-                </button>
+                  <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
+                    Install later
+                  </button>
+                  <button className="yl-set__btn" data-ink="" onClick={() => setConfirmStop(true)}>
+                    Install now
+                  </button>
+                </div>
               )}
             </div>
-            <div className="yl-acc" data-open={unfolded ? '' : undefined} inert={!unfolded}>
-              <div className="yl-acc__inner">
-                <div className="yl-set__detail">
-                  {asking ? (
-                    <div className="yl-set__ask">
-                      <span>{one ? 'Restarting stops it.' : 'Restarting stops them.'}</span>
-                      <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
-                        Not now
-                      </button>
-                      <button
-                        className="yl-set__btn"
-                        onClick={() => updates.installWhenChatsFinish()}
-                      >
-                        {one ? 'When it finishes' : 'When they finish'}
-                      </button>
-                      <button
-                        className="yl-set__btn"
-                        data-ink=""
-                        onClick={() => void updates.stopChatsAndInstall()}
-                      >
-                        {`Stop ${chatCount(running)} and update`}
-                      </button>
-                    </div>
-                  ) : confirmStop ? (
-                    <div className="yl-set__ask">
-                      <span>{`Stop ${chatCount(running)} now? Queued messages stay.`}</span>
-                      <button className="yl-set__btn" onClick={() => setConfirmStop(false)}>
-                        Keep waiting
-                      </button>
-                      <button
-                        className="yl-set__btn"
-                        data-ink=""
-                        onClick={() => {
-                          setConfirmStop(false)
-                          void updates.stopChatsAndInstall()
-                        }}
-                      >
-                        {`Stop ${chatCount(running)} and install`}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="yl-set__ask">
-                      <span>
-                        {one
-                          ? 'It installs by itself once the chat ends.'
-                          : 'It installs by itself once they end.'}
-                      </span>
-                      <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
-                        Install later
-                      </button>
-                      <button
-                        className="yl-set__btn"
-                        data-ink=""
-                        onClick={() => setConfirmStop(true)}
-                      >
-                        Install now
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
           </div>
-          <Fold>
-            {error && (
-              <div className="yl-set__detail">
-                <p
-                  className="yl-set__note yl-set__note--error"
-                  title={
-                    // The updater's own words, when the sentence leaves them out.
-                    update?.status === 'error' && update.error && !error.includes(update.error)
-                      ? update.error
-                      : undefined
-                  }
-                >
-                  {error}
-                </p>
-              </div>
-            )}
-          </Fold>
         </div>
-      </div>
-      <Diagnostics />
-      <Heading title="Source" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <div className="yl-set__account">
-            <div className="yl-set__line">
-              <div className="yl-set__row" data-still="">
-                <span className="yl-set__icon">
-                  <GitHubIcon />
-                </span>
-                {/* The repository keeps its name (installed copies update from it). */}
-                <span className="yl-set__name">{PRODUCT_NAME} on GitHub</span>
-              </div>
-              <button
-                className="yl-set__btn"
-                aria-label="Open the source on GitHub"
-                onClick={() => openLink(REPOSITORY)}
+        <Fold>
+          {error && (
+            <div className="yl-set__detail">
+              <p
+                className="yl-set__note yl-set__note--error"
+                title={
+                  // The updater's own words, when the sentence leaves them out.
+                  update?.status === 'error' && update.error && !error.includes(update.error)
+                    ? update.error
+                    : undefined
+                }
               >
-                Open
-              </button>
+                {error}
+              </p>
             </div>
-          </div>
-          <Licences />
-        </div>
+          )}
+        </Fold>
+      </div>
+      <div className="yl-set__sheet">
+        {/* The repository keeps its name (installed copies update from it). */}
+        {HELP_LINKS.map(({ label, url }) => (
+          <GoRow
+            key={label}
+            icon={HELP[label].icon}
+            label={label}
+            about={HELP[label].about}
+            out
+            onClick={() => openLink(url)}
+          />
+        ))}
+        <GoRow
+          icon={<GitHubIcon />}
+          label="Source on GitHub"
+          about="The code, open to everyone"
+          name="Open the source on GitHub"
+          out
+          onClick={() => openLink(REPOSITORY)}
+        />
+      </div>
+      <div className="yl-set__sheet">
+        <Licences />
+        <Diagnostics />
       </div>
     </>
   )
@@ -359,22 +375,13 @@ function Licences() {
   const shell = shellBridge()
   if (!inDesktop() || !shell?.openLicences) return null
   return (
-    <div className="yl-set__account">
-      <div className="yl-set__line">
-        <div className="yl-set__row" data-still="">
-          <span className="yl-set__icon">
-            <FileIcon />
-          </span>
-          <span className="yl-set__name">Open-source licenses</span>
-        </div>
-        <button
-          className="yl-set__btn"
-          aria-label="Open the folder of the open-source licenses"
-          onClick={() => void shell.openLicences?.().catch(() => {})}
-        >
-          Open folder
-        </button>
-      </div>
-    </div>
+    <GoRow
+      icon={<CheckDiscIcon />}
+      label="Open-source licenses"
+      about="What others made that ships with it"
+      name="Open the folder of the open-source licenses"
+      onClick={() => void shell.openLicences?.().catch(() => {})}
+      out
+    />
   )
 }

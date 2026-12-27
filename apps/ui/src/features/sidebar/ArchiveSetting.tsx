@@ -5,6 +5,7 @@
  */
 import { Fold } from '../../Fold'
 import { Pick, SettingRow } from '../../settings/parts'
+import { ArchiveBoxIcon } from '../../settings/RowIcons'
 import { setArchiveAfter, useArchiveAfter } from './store'
 
 const CHOICES: { days: number | null; label: string }[] = [
@@ -27,8 +28,9 @@ function Archive({ days }: { days: number | null }) {
     : [...CHOICES, { days, label: days === 1 ? 'After a day' : `After ${days} days` }]
   return (
     <SettingRow
+      icon={<ArchiveBoxIcon />}
       label="Archive quiet chats"
-      detail="They wait at the end of the chat list. A new message brings one back"
+      info={days === null ? 'Old chats stay in the list' : 'Old chats leave the list by themselves'}
     >
       <Pick
         label="Archive quiet chats"

@@ -71,9 +71,11 @@ beforeEach(() => {
   readLimitsCalls.length = 0
   signInCalls.length = 0
   page = document.createElement('div')
+  page.className = 'nd'
   document.body.append(page)
   root = createRoot(page)
   act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+  act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -108,7 +110,19 @@ describe('Settings › Agents: what each account offers', () => {
     ]
     root = createRoot(page)
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
     expect(tags()).toEqual([])
+    // Alone, its limits are right under it, so the row doesn't say one of them again.
+    expect(page.querySelector('.yl-set__state-text')).toBeNull()
+    expect(page.querySelector('.yl-limit')?.textContent).toContain('61% used')
+    act(() => root.unmount())
+    const limits = [{ id: 'week', label: 'Weekly limit', percent: 61, kind: 'week' as const }]
+    state.agents = [
+      { ...claude, accounts: [account('default', { limits }), account('other', { limits })] },
+    ]
+    root = createRoot(page)
+    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
     // A narrow window hides the second part (styles/desktop.css), never the share.
     expect(page.querySelector('.yl-set__state-text')?.textContent).toBe('61% used · Weekly limit')
     expect(page.querySelector('.yl-set__state-of')?.textContent).toBe(' · Weekly limit')
@@ -127,10 +141,12 @@ describe('Settings › Agents: what each account offers', () => {
     expect(notes.map((note) => note.textContent)).toContain('auth.status failed')
   })
 
-  it('says why an account could not be added next to Add account', () => {
-    const add = page.querySelector('.yl-set__add')!
-    const said = add.nextElementSibling?.querySelector('[role="alert"]')
-    expect(said?.textContent).toBe('Another account is already called “Work”.')
+  it('says why an account could not be added under that agent’s accounts', () => {
+    const agent = page.querySelector('.f-set-agent')!
+    expect(agent.querySelector('button[aria-label="Add account to Claude Code"]')).not.toBeNull()
+    expect(agent.querySelector('[role="alert"]')?.textContent).toBe(
+      'Another account is already called “Work”.',
+    )
   })
 
   it('requests a non-forced visible limit read once per signed-in account as it opens, even with partial limits (S089)', () => {
@@ -156,6 +172,7 @@ describe('Settings › Agents: what each account offers', () => {
     ]
     root = createRoot(page)
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
     expect(readLimitsCalls).toEqual([['claude-code', 'default']])
   })
 
@@ -181,6 +198,7 @@ describe('Settings › Agents: what each account offers', () => {
     ]
     root = createRoot(page)
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
     // Default built-in account with expired refusal gets Sign in and drops the "In use" tag.
     expect(lineButtons()[0]).toEqual(['Sign in'])
     expect(page.querySelectorAll('.yl-set__account')[0]!.querySelector('.yl-set__tag')).toBeNull()
@@ -195,7 +213,29 @@ describe('Settings › Agents: what each account offers', () => {
     expect(signInCalls).toEqual([['claude-code', 'default']])
   })
 
-  it('offers Sign in again inside a built-in account detail and shows elapsed limits as unknown instead of 0% (S086, S089)', () => {
+  it('is nothing but the way in while nobody is signed in, then says what to do in the browser', () => {
+    const only = (extra: Parameters<typeof account>[1]) => {
+      act(() => root.unmount())
+      state.agents = [{ ...claude, accounts: [account('default', extra)] }]
+      root = createRoot(page)
+      act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+      act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
+    }
+    only({ signedIn: false, standing: 'off' })
+    const first = page.querySelector('.f-acc-first')!
+    expect(first.textContent).toContain('Sign in to Claude Code')
+    expect(page.querySelector('[aria-label="Add account to Claude Code"]')).toBeNull()
+    act(() => first.querySelector('button')!.click())
+    expect(signInCalls).toEqual([['claude-code', 'default']])
+
+    only({ signedIn: false, standing: 'off', signingIn: 'browser' })
+    expect(page.querySelector('.f-acc-first')).toBeNull()
+    expect(page.querySelector('.f-acc-in')?.textContent).toContain(
+      'Finish signing in in your browser',
+    )
+  })
+
+  it('offers another sign-in in a built-in account’s menu and shows elapsed limits as unknown instead of 0% (S086, S089)', () => {
     act(() => root.unmount())
     state.agents = [
       {
@@ -220,15 +260,18 @@ describe('Settings › Agents: what each account offers', () => {
     ]
     root = createRoot(page)
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
     const row = page.querySelector('.yl-set__account')!
-    expect(row.querySelector('.yl-set__state')?.textContent).toBe('Limits outdated')
     expect(row.querySelector('.yl-limit__value')?.textContent).toBe('Unknown')
     expect(row.querySelector('.yl-limit__resets')?.textContent).toBe(
       'Reset passed · refresh to read',
     )
-    const detailButtons = [...row.querySelectorAll('.yl-set__ask button')].map(
-      (button) => button.textContent,
+    // Claude Code's own sign-in is signed in anew from the row's menu.
+    act(() => row.querySelector<HTMLElement>('[aria-label^="More for"]')!.click())
+    const again = [...page.querySelectorAll<HTMLElement>('[role="option"]')].find((one) =>
+      one.textContent?.includes('Switch account'),
     )
-    expect(detailButtons).toContain('Sign in again')
+    act(() => again!.click())
+    expect(signInCalls).toEqual([['claude-code', 'default']])
   })
 })

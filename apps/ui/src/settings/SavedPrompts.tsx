@@ -8,9 +8,10 @@ import { Acts } from './Acts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PromptsState, SavedPrompt } from '@yolren/contracts'
 import { removePrompt, savePrompt, typedName, usePrompts } from '../features/prompts/prompts'
-import { PlusIcon, RunningIcon } from '../icons'
+import { PlusIcon, RunningIcon, SlashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
+import { useInSight, Words } from './parts'
 import '../styles/features/prompts.css'
 
 /** As the server takes them (packages/contracts, `SavedPromptSchema`). */
@@ -33,10 +34,9 @@ export function SavedPrompts() {
   const formOpen = adding || editing !== null
   return (
     <>
-      <Heading title="Saved prompts" />
-      <p className="yl-set__hint">
-        Type / in the chat box and pick one to put its text there. You send it yourself.
-      </p>
+      <Heading title="Saved prompts">
+        <span className="f-set__aside">Type / to use one</span>
+      </Heading>
       <div className="yl-set__sheet">
         <Fold>
           {prompts.list.length > 0 && (
@@ -99,6 +99,9 @@ function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void
             setAsking(false)
           }}
         >
+          <span className="yl-set__icon">
+            <SlashIcon />
+          </span>
           <span className="yl-set__name">{prompt.name}</span>
           <span className="yl-set__state">/{typedName(prompt.name)}</span>
           <ChevronIcon className="yl-dd__chevron" />
@@ -154,8 +157,11 @@ function PromptForm({
     if (!prompts.failed) onDone()
   }, [prompts, onDone])
   const ok = name.trim() !== '' && text.trim() !== '' && !prompts.saving
+  const form = useRef<HTMLFormElement>(null)
+  useInSight(form)
   return (
     <form
+      ref={form}
       className="yl-set__form"
       aria-label={editing ? `Change ${editing.name}` : 'New prompt'}
       onSubmit={(e) => {
@@ -170,17 +176,13 @@ function PromptForm({
       }}
     >
       <Field label="Name" value={name} placeholder="Review" focus onChange={setName} />
-      <label className="yl-np__field">
-        <span className="yl-np__label">Prompt</span>
-        <textarea
-          className="yl-np__input"
-          rows={4}
-          maxLength={TEXT_MAX}
-          value={text}
-          placeholder="Review the changes and list what needs a fix."
-          onChange={(e) => setText(e.target.value)}
-        />
-      </label>
+      <Words
+        label="Prompt"
+        value={text}
+        placeholder="Review the changes and list what needs a fix."
+        max={TEXT_MAX}
+        onChange={setText}
+      />
       <Fold>
         {prompts.failed && (
           <p className="yl-set__note yl-set__note--error" role="alert">

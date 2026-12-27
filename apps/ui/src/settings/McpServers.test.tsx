@@ -67,8 +67,8 @@ describe('Settings › Connections: an agent without MCP', () => {
   it('says the agent takes no MCP servers instead of "none yet" and servers it cannot show', () => {
     shown.state = state('pi', 'Pi', { listed: false, add: false, hide: false })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
-    expect(page.textContent).toContain('Pi can’t use MCP servers.')
-    expect(page.textContent).not.toContain('Nothing connected yet.')
+    expect(page.textContent).toContain('Pi can’t use connections')
+    expect(page.textContent).not.toContain('Nothing connected yet')
     expect(page.textContent).not.toContain('can’t be shown here')
   })
 
@@ -136,13 +136,13 @@ describe('Settings › Connections: an agent without MCP', () => {
     // Settings falls back to the first opened project, so no folder means no project at all.
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: true })
     act(() => root.render(<McpServers cwd="" project={null} />))
-    expect(page.textContent).toContain('Open a project first.')
+    expect(page.textContent).toContain('Open a project first')
     expect(page.textContent).not.toContain('in the sidebar')
   })
 
-  it('says "Nothing connected yet." for an agent that can add them', () => {
+  it('says "Nothing connected yet" for an agent that can add them', () => {
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: true })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
-    expect(page.textContent).toContain('Nothing connected yet.')
+    expect(page.textContent).toContain('Nothing connected yet')
   })
 })

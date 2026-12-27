@@ -1,12 +1,12 @@
 /**
  * Which agent a Settings group shows (Connections' and Skills' groups for every agent): a
- * chip at the end of the group's heading that opens the agents in a menu, the one shown
+ * choice at the end of the page's heading that opens the agents in a menu, the one shown
  * checked. With one agent there's nothing to pick: its name stands there quietly.
  */
 import { useRef, useState } from 'react'
 import type { ToolAgent } from '@yolren/contracts'
 import { ChoiceMenu } from '../../ChoiceMenu'
-import { ChevronIcon } from '../../pages/NavIcons'
+import { Arrows } from '../../settings/parts'
 
 export function AgentPicker({
   agents,
@@ -27,14 +27,14 @@ export function AgentPicker({
       <button
         ref={chip}
         type="button"
-        className="yl-chip"
+        className="yl-set__btn yl-set__pick"
         aria-haspopup="menu"
         aria-expanded={!!menu}
         aria-label={`Agent: ${current.name}`}
         onClick={(e) => setMenu(menu ? null : { fromKeys: e.detail === 0 })}
       >
-        {current.name}
-        <ChevronIcon size={12} className="yl-chip__chevron" />
+        <span>{current.name}</span>
+        <Arrows />
       </button>
       <ChoiceMenu
         open={!!menu}
@@ -42,6 +42,7 @@ export function AgentPicker({
         anchor={chip}
         label="Agents"
         width={216}
+        toEnd
         choices={agents.map((agent) => ({ id: agent.id, label: agent.name, icon: null }))}
         value={value}
         onPick={onPick}

@@ -36,12 +36,15 @@ afterEach(() => {
   page.remove()
 })
 
-describe('Settings › General: Send a test', () => {
+describe('Settings › General: Try a notification', () => {
   it('says where Windows shows the notification', async () => {
-    const test = [...page.querySelectorAll('button')].find((one) =>
-      one.textContent?.startsWith('Send a test'),
-    )!
-    await act(async () => test.click())
-    expect(test.textContent).toContain('Sent: look at the bottom right of your screen')
+    await act(async () =>
+      [...page.querySelectorAll('button')]
+        .find((one) => one.textContent?.trim() === 'Send')!
+        .click(),
+    )
+    expect(page.querySelector('[role="status"]')?.textContent).toBe(
+      'Sent, at the bottom right of your screen.',
+    )
   })
 })

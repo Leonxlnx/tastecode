@@ -22,8 +22,7 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
     <>
       <Heading title="On this device" />
       <p className="yl-set__hint">
-        Checks and agents your own workflows can run here, listed there under This computer. They
-        need no hosting and no linked device, and run in a copy of the project.
+        What your own workflows can run here, in a copy of the project.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">

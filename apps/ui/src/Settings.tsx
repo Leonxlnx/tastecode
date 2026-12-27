@@ -1,24 +1,17 @@
-import { Crossfade } from './Crossfade'
 import { Fold } from './Fold'
-import { Acts } from './settings/Acts'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
-import type { Agent, AgentAccount, AgentLimit, GitHubStatus } from '@yolren/contracts'
+import type { Agent, GitHubStatus } from '@yolren/contracts'
 import {
-  addAccount,
-  cancelSignIn,
-  chooseAccount,
   logoFor,
   nameOf,
   planName,
-  readLimits,
   refreshAgents,
-  removeAccount,
   signIn,
-  signOut,
   useAgents,
   useNow,
-  when,
+  accountOf,
 } from './agents'
 import {
   notifyLevel,
@@ -49,456 +42,90 @@ import { WAITING_PAGE_KEYS } from './features/waiting/keys'
 import { setCloseSide, useCloseSide, type CloseSide } from './features/tabs/closeSide'
 import type { Choices } from './features/shortcuts/keys'
 import { ShortcutsPage, type ShortcutRow } from './features/shortcuts/ShortcutsPage'
-import { LimitBar } from './features/usage/LimitBar'
-import {
-  setLimitDisplay,
-  showLimit,
-  useLimitDisplay,
-  type LimitDisplay,
-} from './features/usage/limitDisplay'
+
+import { useLimitDisplay } from './features/usage/limitDisplay'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
+import { GitHubIcon, GlobeIcon, RefreshIcon, RunningIcon, ThoughtIcon, YouIcon } from './icons'
 import {
-  AgentsIcon,
-  BrowserIcon,
-  GitHubIcon,
-  HistoryIcon,
-  InfoIcon,
-  KeyboardIcon,
-  LaptopIcon,
-  PlugIcon,
-  PlusIcon,
-  RefreshIcon,
-  RunningIcon,
-  SettingsIcon,
-  ToolIcon,
-} from './icons'
+  AgainIcon,
+  BellIcon,
+  BringIcon,
+  BulletsIcon,
+  TabSideIcon,
+  TryIcon,
+} from './settings/RowIcons'
 import { settingsProjectOf, useWorkspace } from './workspace'
-import { ChevronIcon } from './pages/NavIcons'
+import { CloseIcon, ProjectIcon, PullRequestIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
-import { Segments } from './Segments'
 import { Devices } from './settings/Devices'
-import { Heading, Pick, SettingRow } from './settings/parts'
-import { Phone, PhoneNavIcon } from './settings/Phone'
+import {
+  GoRow,
+  GoSign,
+  Heading,
+  Nothing,
+  PageTop,
+  Pick,
+  SettingRow,
+  Sign,
+  ToolsPlace,
+} from './settings/parts'
+import { usePhone } from './features/phone/phone'
+import { Phone } from './settings/Phone'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
-import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
-import { RESET_IN_AGENT_WORDS, ResetInAgent } from './ResetInAgent'
+import { Usage, usageAvailable } from './settings/Usage'
+
 import { WINDOWS } from './system'
-import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
+import './styles/features/settings-sheet.css'
+
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
-import { AgentRunRows } from './settings/InstallCard'
-import { Models, ModelsIcon } from './settings/Models'
+import { AgentAccounts, needsSignIn, standingText } from './settings/Accounts'
+import { AgentRunRows, InstallAct } from './settings/InstallCard'
+import { ModelsOf } from './settings/Models'
 import { About } from './settings/About'
-import { ImportChats, ImportNavIcon } from './settings/ImportChats'
+import { ImportChats } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
-import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
-import { ReadingSetting } from './features/reading/ReadingSetting'
-import { ThemePicker } from './features/themes/ThemePicker'
-import { canSetUp, renameAccount } from './features/agentset/store'
+import { Appearance } from './settings/Appearance'
+
+import { keepAgent, keptAgent } from './features/mcp/store'
+import { useOnToSignIn } from './features/agentset/setUp'
+import { canSetUp, useSetup } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
-import { closeInnermost, useEscapeCloses } from './settings/escape'
-import { SettingsSearch } from './settings/SettingsSearch'
+import { closeInnermost } from './settings/escape'
+import { FoundSettings, SettingsSearch } from './settings/SettingsSearch'
+import { PageIcon } from './settings/PageIcons'
+import { Slide } from './settings/Slide'
 import { Looking } from './settings/Looking'
-import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
+
+import { useFreshLimits } from './settings/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
-import { possessive } from './possessive'
-import {
-  isExternalKeyProblem,
-  isRawProblem,
-  isSignInProblem,
-  plainProblem,
-} from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
 
-/** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
-
-const SignInScreen = lazy(() => import('./settings/SignInScreen'))
-/** The terminal's place while it loads, as high as it will be (its 12 lines). */
-const SCREEN_ROOM = <div className="f-agentset-signin" style={{ minHeight: 242 }} />
-
-/** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
-    point of the line; the name gives way instead), so it is said short, as the sidebar's
-    limit card says it ("Back 6:19 PM"), and in full on hover (`title`). */
-export function standingText(
-  account: AgentAccount,
-  now: number,
-  display: LimitDisplay = 'used',
-): { text: string; of?: string; title?: string; high?: boolean; whole?: boolean } {
-  if (account.signingIn)
-    return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
-  if (account.problem) return { text: plainProblem(account.problem), high: true }
-  if (account.signedIn === null) return { text: 'Checking' }
-  if (!account.signedIn) return { text: 'Signed out' }
-  if (account.metered) return { text: 'Billed by use' }
-  if (account.standing === 'held' || account.standing === 'spent') {
-    const back = account.until && account.until > now ? when(account.until, now) : ''
-    return {
-      text: back ? `Back ${back}` : 'At its limit',
-      title: back ? `At its limit, back ${back}` : 'At its limit',
-      high: true,
-      whole: true,
-    }
-  }
-  const shared = (account.limits ?? []).filter((limit) => limit.kind !== 'model')
-  const current = shared.filter((limit) => !isElapsed(limit, now))
-  const limit = current.reduce<AgentLimit | undefined>(
-    (most, one) => (!most || one.percent > most.percent ? one : most),
-    undefined,
-  )
-  if (!limit) {
-    if (shared.some((one) => isElapsed(one, now))) return { text: 'Limits outdated' }
-    return { text: 'Signed in' }
-  }
-  const { text, high } = showLimit(limit, display)
-  return { text, of: limit.label, high }
-}
-
-function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
-  const [open, setOpen] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  /** What "Reset in <agent>" asks while it waits for the confirming click, under the row. */
-  const [resetAsk, setResetAsk] = useState<string | null>(null)
-  // TasteCode's: the account's name, changed in place on its row (as a chat's is in the
-  // sidebar); nothing typed takes it back to its address.
-  const [renaming, setRenaming] = useState(false)
-  const [renameError, setRenameError] = useState('')
-  const editing = useRef(false)
-  useEscapeCloses(removing, () => setRemoving(false))
-  const inUse = agent.active === account.id
-  const display = useLimitDisplay()
-  const state = standingText(account, now, display)
-  const name = nameOf(agent, account)
-  const canRename = agent.can?.accounts === true
-  const startRename = () => {
-    editing.current = true
-    setRenameError('')
-    setRenaming(true)
-  }
-  const endRename = (value: string | null) => {
-    if (!editing.current) return
-    editing.current = false
-    setRenaming(false)
-    if (value === null) return
-    const next = value.trim()
-    if (next === (account.label ?? '')) return
-    void renameAccount(agent.id, account.id, next).then((error) => setRenameError(error ?? ''))
-  }
-
-  const externalKeyProblem = isExternalKeyProblem(account.problem)
-  const needsSignIn = !externalKeyProblem && (!account.signedIn || isSignInProblem(account.problem))
-
-  // The one thing to do with it now, at the row's end (signing in only where the agent can
-  // be signed in from here).
-  // TasteCode's: nothing while its sign-in is still being checked ("Checking"), where Sign in
-  // or Use would act on a state not known yet.
-  // An open limit-reset dialog is ended the way a sign-in is: its agent stays open after it.
-  const act =
-    account.signingIn || account.resetTerminal
-      ? {
-          label: account.signingIn ? 'Cancel' : RESET_IN_AGENT_WORDS.close,
-          run: () => cancelSignIn(agent.id, account.id),
-        }
-      : account.signedIn === null && !account.problem
-        ? null
-        : needsSignIn
-          ? agent.login
-            ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
-            : null
-          : !inUse && account.signedIn
-            ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
-            : null
-
-  return (
-    <div className="yl-set__account" data-open={open ? '' : undefined}>
-      <div className="yl-set__line">
-        <button
-          className="yl-set__row"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open)
-            setRemoving(false)
-          }}
-        >
-          <span className="yl-set__mark" data-on={inUse ? '' : undefined} aria-hidden />
-          <span className="yl-set__name">{name}</span>
-          {account.plan && <span className="yl-set__plan">{planName(account.plan)}</span>}
-          {/* With one account there is nothing to tell apart: the dot says it. */}
-          {inUse &&
-            agent.accounts.length > 1 &&
-            account.signedIn &&
-            !needsSignIn &&
-            !externalKeyProblem && <span className="yl-set__tag">In use</span>}
-          <span
-            className="yl-set__state"
-            data-high={state.high ? '' : undefined}
-            data-whole={state.whole ? '' : undefined}
-            title={
-              account.problem && isRawProblem(account.problem)
-                ? account.problem
-                : (state.title ?? (state.of ? `${state.text} · ${state.of}` : state.text))
-            }
-          >
-            {account.signingIn && <RunningIcon kind="chase" />}
-            <span className="yl-set__state-text">
-              {state.text}
-              {/* Which limit it is gives way first in a narrow window. */}
-              {state.of && <span className="yl-set__state-of"> · {state.of}</span>}
-            </span>
-          </span>
-          <ChevronIcon className="yl-dd__chevron" />
-        </button>
-        {renaming && (
-          <input
-            className="f-agentset-rename"
-            aria-label="Account name"
-            defaultValue={account.label ?? ''}
-            placeholder={nameOf(agent, { ...account, label: '' })}
-            maxLength={80}
-            spellCheck={false}
-            autoComplete="off"
-            ref={(input) => {
-              if (input && document.activeElement !== input) {
-                input.focus({ preventScroll: true })
-                input.select()
-              }
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.nativeEvent.isComposing) return
-              if (e.key === 'Enter') endRename(e.currentTarget.value)
-              else if (e.key === 'Escape') endRename(null)
-            }}
-            onBlur={(e) => endRename(e.currentTarget.value)}
-          />
-        )}
-        <ResetInAgent agent={agent} account={account} onAsk={setResetAsk} />
-        {act && (
-          <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
-            {act.label}
-          </button>
-        )}
-      </div>
-
-      <Fold>
-        {resetAsk && account.resetInAgent && !account.resetTerminal && (
-          <div className="f-agentset-signin">
-            <p className="yl-set__note f-agentset-signin__step">{resetAsk}</p>
-          </div>
-        )}
-      </Fold>
-      <Fold>
-        {account.signingIn && account.signInTerminal && (
-          <Suspense fallback={SCREEN_ROOM}>
-            <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
-          </Suspense>
-        )}
-      </Fold>
-      <Fold>
-        {!account.signingIn && account.resetTerminal && (
-          <Suspense fallback={SCREEN_ROOM}>
-            <SignInScreen
-              agent={agent.id}
-              account={account.id}
-              terminal={account.resetTerminal}
-              label={`${possessive(agent.name)} limit reset`}
-              note={RESET_IN_AGENT_WORDS.terminal(possessive(agent.name), PRODUCT_NAME)}
-            />
-          </Suspense>
-        )}
-      </Fold>
-
-      <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <div className="yl-set__detail">
-            {account.limits.map((limit) =>
-              isElapsed(limit, now) ? (
-                <div key={limit.id} className="yl-limit">
-                  <div className="yl-limit__top">
-                    <span>{limit.label}</span>
-                    <span className="yl-limit__value">Unknown</span>
-                  </div>
-                  <span
-                    className="yl-limit__track"
-                    role="progressbar"
-                    aria-label={`${name}, ${limit.label}`}
-                    aria-valuetext="Reset passed, refresh to read"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  />
-                  <div className="yl-limit__resets">Reset passed · refresh to read</div>
-                </div>
-              ) : (
-                <LimitBar key={limit.id} name={name} limit={limit} display={display} now={now} />
-              ),
-            )}
-            {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (
-              <p className="yl-set__note">
-                {account.metered
-                  ? 'This account is billed by what it uses, so no plan limits apply.'
-                  : 'Its limits haven’t been read yet.'}
-              </p>
-            )}
-            {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
-            {account.org && <p className="yl-set__note">{account.org}</p>}
-            {account.problem && isRawProblem(account.problem) && (
-              <p className="yl-set__note">{account.problem}</p>
-            )}
-            <Fold>
-              {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
-            </Fold>
-            {account.builtIn ? (
-              <>
-                <p className="yl-set__note">
-                  {possessive(agent.name)} own sign-in on this computer.
-                  {/* Only an account that is signed in without a sign-in refusal can be signed out there. */}
-                  {account.signedIn &&
-                    !needsSignIn &&
-                    !externalKeyProblem &&
-                    ` Sign it out in ${agent.name}.`}
-                </p>
-                {(canRename ||
-                  (agent.login &&
-                    !account.signingIn &&
-                    account.signedIn &&
-                    !externalKeyProblem)) && (
-                  <div className="yl-set__ask">
-                    {canRename && (
-                      <button className="yl-set__btn" onClick={startRename}>
-                        Rename
-                      </button>
-                    )}
-                    {agent.login &&
-                      !account.signingIn &&
-                      account.signedIn &&
-                      !externalKeyProblem && (
-                        <button
-                          className="yl-set__btn"
-                          onClick={() => signIn(agent.id, account.id)}
-                        >
-                          Sign in again
-                        </button>
-                      )}
-                  </div>
-                )}
-              </>
-            ) : removing ? (
-              <Acts at="asks">
-                {/* TasteCode's: the server keeps the account's folder and its sign-in unless
-                    asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
-                <span>
-                  Remove this account from {PRODUCT_NAME}? Its folder and sign-in stay on this
-                  computer.
-                </span>
-                <button className="yl-set__btn" onClick={() => setRemoving(false)}>
-                  Cancel
-                </button>
-                <button
-                  className="yl-set__btn"
-                  data-ink=""
-                  onClick={() => removeAccount(agent.id, account.id)}
-                >
-                  Remove
-                </button>
-              </Acts>
-            ) : (
-              <Acts at="acts">
-                {canRename && (
-                  <button className="yl-set__btn" onClick={startRename}>
-                    Rename
-                  </button>
-                )}
-                {account.signedIn && (
-                  <button className="yl-set__btn" onClick={() => signOut(agent.id, account.id)}>
-                    Sign out
-                  </button>
-                )}
-                <button className="yl-set__btn" onClick={() => setRemoving(true)}>
-                  Remove
-                </button>
-              </Acts>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
-  return (
-    <div className="yl-set__sheet">
-      <div className="yl-set__card">
-        <div className="yl-set__agent">
-          <span className="yl-set__icon">
-            <ProviderLogo src={logoFor(agent)} />
-          </span>
-          <span className="yl-set__agent-name">{agent.name}</span>
-          <span className="yl-set__version">
-            {agent.installed === false
-              ? 'Not installed'
-              : agent.installed === null
-                ? 'Looking for it'
-                : (agent.version ?? '')}
-          </span>
-        </div>
-        {agent.installed === false ? (
-          agent.install && (
-            <p className="yl-set__install">
-              Install it in a terminal, then come back:{' '}
-              <code>{agent.install.command ?? agent.install.url}</code>
-            </p>
-          )
-        ) : (
-          <>
-            <Fold>{agent.problem && <p className="yl-set__note">{agent.problem}</p>}</Fold>
-            {agent.accounts.map((account) => (
-              <AccountRow key={account.id} agent={agent} account={account} now={now} />
-            ))}
-          </>
-        )}
-        <AgentRunRows agent={agent} />
-      </div>
-      {agent.installed !== false && agent.can?.accounts !== false && (
-        <button className="yl-set__add" onClick={() => addAccount(agent.id)}>
-          <span className="yl-set__icon">
-            <PlusIcon />
-          </span>
-          Add account
-        </button>
-      )}
-      <Fold>
-        {agent.addProblem && (
-          <p
-            className="yl-set__note yl-set__note--error"
-            role="alert"
-            title={isRawProblem(agent.addProblem) ? agent.addProblem : undefined}
-          >
-            {isRawProblem(agent.addProblem)
-              ? 'The account could not be added. Try again.'
-              : agent.addProblem}
-          </p>
-        )}
-      </Fold>
-    </div>
-  )
-}
+/** Says on a scrolled part that there is more over it (its fade: settings-sheet.css). */
+const markOver = (e: UIEvent<HTMLElement>) =>
+  e.currentTarget.toggleAttribute('data-over', e.currentTarget.scrollTop > 1)
 
 /** A setting that's on or off: its name, what it does under it, a switch at the end. */
 export function Toggle({
   label,
+  icon,
+  info,
   detail,
   on,
   onChange,
 }: {
   label: string
+  icon?: ReactNode
+  /** What it means, in a few words under its name. */
+  info?: string | undefined
   detail?: string
   on: boolean
   onChange: (on: boolean) => void
@@ -507,13 +134,15 @@ export function Toggle({
     <button
       type="button"
       className="yl-set__toggle"
+      data-big={icon ? '' : undefined}
       role="switch"
       aria-checked={on}
       onClick={() => onChange(!on)}
     >
+      {icon && <Sign>{icon}</Sign>}
       <span className="yl-set__words">
         <span className="yl-set__label">{label}</span>
-        {detail && <span className="yl-set__about">{detail}</span>}
+        {(detail || info) && <span className="yl-set__about">{detail || info}</span>}
       </span>
       <span className="yl-switch" data-on={on ? '' : undefined} aria-hidden />
     </button>
@@ -541,103 +170,76 @@ export const SETTINGS_SECTION_IDS = [
 
 export type SettingsSection = (typeof SETTINGS_SECTION_IDS)[number]
 
-const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
-  { id: 'general', label: 'General', icon: <SettingsIcon /> },
-  { id: 'appearance', label: 'Appearance', icon: <AppearanceNavIcon /> },
-  { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
-  ...(host.engine
-    ? [{ id: 'import' as const, label: 'Import chats', icon: <ImportNavIcon /> }]
-    : []),
-  { id: 'models', label: 'Models', icon: <ModelsIcon /> },
-  ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
-  { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
-  { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
-  { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
-  ...(host.engine ? [{ id: 'devices' as const, label: 'Devices', icon: <LaptopIcon /> }] : []),
-  { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
-  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
-  ...(browserProfileAvailable()
-    ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
-    : []),
-  { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon /> },
-  { id: 'about', label: 'About', icon: <InfoIcon /> },
+type Section = { id: SettingsSection; label: string }
+
+/** Every page there is. */
+const SECTIONS: Section[] = [
+  { id: 'general', label: 'General' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'models', label: 'Models' },
+  { id: 'connections', label: 'Connections' },
+  { id: 'skills', label: 'Skills' },
+  ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage' }] : []),
+  { id: 'schedules', label: 'Schedules' },
+  { id: 'github', label: 'GitHub' },
+  ...(browserProfileAvailable() ? [{ id: 'browser' as const, label: 'Browser' }] : []),
+  ...(host.engine ? [{ id: 'devices' as const, label: 'Devices' }] : []),
+  { id: 'phone', label: 'Phone' },
+  ...(host.engine ? [{ id: 'import' as const, label: 'Import chats' }] : []),
+  { id: 'shortcuts', label: 'Shortcuts' },
+  { id: 'about', label: 'About' },
 ]
-
-const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
-
-const LOOKS: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: `Same as ${SYSTEM_NAME}` },
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
+/** The pages that are a part of another one: that one stands for them in the sidebar. An agent's
+    models, connections and skills are on the agent's own page; what is set up once is behind a row
+    of General. */
+const PART_OF: Partial<Record<SettingsSection, SettingsSection>> = {
+  models: 'agents',
+  connections: 'agents',
+  skills: 'agents',
+  import: 'general',
+  browser: 'general',
+  ...(host.engine ? { phone: 'devices' } : {}),
+}
+const topOf = (id: SettingsSection) => PART_OF[id] ?? id
+/** What the sidebar lists, and at its foot the one page that sets nothing. */
+const GROUPS: { title: string; pages: SettingsSection[] }[] = [
+  { title: 'Preferences', pages: ['general', 'appearance', 'shortcuts'] },
+  { title: 'Workspace', pages: ['agents', 'usage', 'schedules'] },
+  { title: 'Integrations', pages: ['github', host.engine ? 'devices' : 'phone'] },
 ]
+const LAST: SettingsSection = 'about'
+/** An agent's page. Its account goes by the list's own name. */
+const AGENT_TABS: { id: SettingsSection; label: string }[] = [
+  { id: 'agents', label: 'Account' },
+  { id: 'models', label: 'Models' },
+  { id: 'connections', label: 'Connections' },
+  { id: 'skills', label: 'Skills' },
+]
+const DEVICE_TABS: { id: SettingsSection; label: string }[] = [
+  { id: 'devices', label: 'Computers' },
+  { id: 'phone', label: 'Phone' },
+]
+const labelOf = (id: SettingsSection) => SECTIONS.find((one) => one.id === id)?.label ?? ''
 
-function LookPreview({ look }: { look: 'light' | 'dark' }) {
-  return (
-    <span className="yl-look__shot" data-look={look} aria-hidden>
-      <span className="yl-look__rail">
-        <i data-on />
-        <i />
-        <i />
-      </span>
-      <span className="yl-look__page">
-        <i />
-        <i />
-        <span className="yl-look__box" />
-      </span>
-    </span>
-  )
-}
-
-function LightOrDark() {
-  const choice = useThemeChoice()
-  return (
-    <>
-      <Heading title="Light or dark" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Light or dark">
-          {LOOKS.map((one) => (
-            <button
-              key={one.id}
-              className="yl-look"
-              role="radio"
-              aria-checked={choice === one.id}
-              onClick={() => setThemeChoice(one.id)}
-            >
-              <span className="yl-look__frame">
-                {one.id === 'system' ? (
-                  <>
-                    <LookPreview look="light" />
-                    <span className="yl-look__half">
-                      <LookPreview look="dark" />
-                    </span>
-                  </>
-                ) : (
-                  <LookPreview look={one.id} />
-                )}
-              </span>
-              <span className="yl-look__label">{one.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </>
-  )
-}
-
-const NOTIFY: { id: NotifyLevel; label: string; detail?: string }[] = [
-  { id: 'all', label: 'Every time', detail: 'It finishes, needs you or stops on an error' },
-  { id: 'needs-you', label: 'Only when it needs you', detail: 'A question, or a step to allow' },
+const NOTIFY: { id: NotifyLevel; label: string }[] = [
+  { id: 'all', label: 'Every time' },
+  { id: 'needs-you', label: 'Only when it needs you' },
   { id: 'off', label: 'Never' },
 ]
 
 const WHILE: { id: WhileWorking; label: string }[] = [
-  { id: 'queue', label: 'Waits' },
-  { id: 'now', label: 'Interrupts' },
+  { id: 'queue', label: 'Wait' },
+  { id: 'now', label: 'Interrupt' },
 ]
 
-function General() {
+const CLOSE_SIDES: { id: CloseSide; label: string }[] = [
+  { id: 'left', label: 'Left' },
+  { id: 'right', label: 'Right' },
+]
+
+function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
   const [level, setLevel] = useState(notifyLevel)
-  const display = useLimitDisplay()
   const closeSide = useCloseSide()
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
@@ -645,177 +247,310 @@ function General() {
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
-      <Heading title="Chats" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <SettingRow
-            label="A message while an agent works"
-            detail={
-              busy === 'now'
-                ? 'Stops the agent and is sent right away'
-                : 'Is sent when the agent is done'
-            }
-          >
-            <Segments<WhileWorking>
-              label="A message while an agent works"
-              value={busy}
-              onChange={(next) => {
-                setBusy(next)
-                setWhileWorking(next)
-              }}
-              options={WHILE}
-            />
-          </SettingRow>
-          <Toggle
-            label="Bullet lists as you type"
-            detail="A dash at the start of a line becomes a bullet"
-            on={bullets}
-            onChange={setBullets}
-          />
-          <Toggle
-            label="Show thinking"
-            detail="What the agent thought between its steps"
-            on={thoughts}
-            onChange={setThoughtsShown}
-          />
-          <ArchiveSetting />
-        </div>
-      </div>
-
       <Heading title="Notifications" />
       <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <SettingRow
-            label="Tell me when a chat stops"
-            detail="While you’re in another app. Press it to open the chat"
-          >
-            <Pick<NotifyLevel>
-              label="Tell me when a chat stops"
-              value={level}
-              width={296}
-              options={NOTIFY}
-              onChange={(next) => {
-                setLevel(next)
-                setNotifyLevel(next)
-                setTested(null)
-              }}
-            />
-          </SettingRow>
-        </div>
-        <button
-          className="yl-set__add"
-          disabled={level === 'off'}
-          onClick={() => void testNotification().then((ok) => setTested(ok ? 'sent' : 'blocked'))}
+        <SettingRow
+          icon={<BellIcon />}
+          label="Notify me when a chat stops"
+          info="When it’s done, needs you or hits an error"
         >
-          <span className="yl-set__icon">
-            <SendTestIcon />
-          </span>
-          Send a test
-          <span className="yl-set__end" key={tested ?? ''} role="status">
-            {tested === 'sent'
-              ? // TasteCode's: Windows shows notifications at the bottom right.
-                `Sent: look at the ${WINDOWS ? 'bottom' : 'top'} right of your screen`
-              : tested === 'blocked'
-                ? 'Your browser blocks them'
-                : ''}
-          </span>
-        </button>
-      </div>
-      {MAC && host.available && (
-        <p className="yl-set__hint yl-set__hint--after">
-          Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
-        </p>
-      )}
-
-      <SavedPrompts />
-
-      <Heading title="Window" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <SettingRow label="Close button of a tab">
-            <Segments<CloseSide>
-              label="Close button of a tab"
-              value={closeSide}
-              onChange={setCloseSide}
-              options={[
-                { id: 'left', label: 'Left' },
-                { id: 'right', label: 'Right' },
-              ]}
-            />
-          </SettingRow>
-          <SettingRow label="Show plan limits as">
-            <Segments<LimitDisplay>
-              label="Show plan limits as"
-              value={display}
-              onChange={setLimitDisplay}
-              options={[
-                { id: 'used', label: 'Used' },
-                { id: 'remaining', label: 'Remaining' },
-              ]}
-            />
-          </SettingRow>
-          {canSetUp() && (
+          <Pick<NotifyLevel>
+            label="Notify me when a chat stops"
+            value={level}
+            width={230}
+            options={NOTIFY}
+            onChange={(next) => {
+              setLevel(next)
+              setNotifyLevel(next)
+              setTested(null)
+            }}
+          />
+        </SettingRow>
+        <Fold>
+          {level !== 'off' && (
             <SettingRow
-              label="Welcome steps"
-              detail="Connect agents, import chats, add a first project"
+              icon={<TryIcon />}
+              label="Try a notification"
+              info="See what one looks like"
+              detail={
+                tested && (
+                  <span className="yl-arrive" key={tested} role="status">
+                    {tested === 'blocked'
+                      ? 'Your browser blocks them.'
+                      : // Windows shows notifications at the bottom right.
+                        `Sent, at the ${WINDOWS ? 'bottom' : 'top'} right of your screen.${
+                          MAC && host.available
+                            ? ` Nothing there? Allow ${PRODUCT_NAME} in System Settings, Notifications.`
+                            : ''
+                        }`}
+                  </span>
+                )
+              }
             >
-              <button className="yl-set__btn" onClick={showOnboardAgain}>
-                Show again
+              <button
+                className="yl-set__btn"
+                onClick={() =>
+                  void testNotification().then((ok) => setTested(ok ? 'sent' : 'blocked'))
+                }
+              >
+                Send
               </button>
             </SettingRow>
           )}
-        </div>
+        </Fold>
+      </div>
+
+      <Heading title="Chats" />
+      <div className="yl-set__sheet">
+        <SettingRow
+          icon={<YouIcon />}
+          label="Messages while an agent works"
+          info={busy === 'now' ? 'The agent gets them right away' : 'Sent when the agent is done'}
+        >
+          <Pick<WhileWorking>
+            label="Messages while an agent works"
+            value={busy}
+            width={180}
+            options={WHILE}
+            onChange={(next) => {
+              setBusy(next)
+              setWhileWorking(next)
+            }}
+          />
+        </SettingRow>
+        <Toggle
+          icon={<BulletsIcon />}
+          label="Bullet lists as you type"
+          info="Start a line with a dash"
+          on={bullets}
+          onChange={setBullets}
+        />
+        <Toggle
+          icon={<ThoughtIcon />}
+          label="Show thinking"
+          info="See what an agent thinks before it answers"
+          on={thoughts}
+          onChange={setThoughtsShown}
+        />
+        <ArchiveSetting />
+      </div>
+
+      <SavedPrompts />
+
+      <Heading title="More" />
+      <div className="yl-set__sheet">
+        <SettingRow
+          icon={<TabSideIcon side={closeSide} />}
+          label="Close button on tabs"
+          info="On the left or right of a tab"
+        >
+          <Pick<CloseSide>
+            label="Close button on tabs"
+            value={closeSide}
+            width={160}
+            options={CLOSE_SIDES}
+            onChange={setCloseSide}
+          />
+        </SettingRow>
+        {SECTIONS.some((one) => one.id === 'import') && (
+          <GoRow
+            icon={<BringIcon />}
+            label="Import chats"
+            about="From Claude Code, Codex and other apps"
+            onClick={() => onPage('import')}
+          />
+        )}
+        {SECTIONS.some((one) => one.id === 'browser') && (
+          <GoRow
+            icon={<GlobeIcon />}
+            label="Browser"
+            about="Extensions, site permissions and data"
+            onClick={() => onPage('browser')}
+          />
+        )}
+        {canSetUp() && (
+          <GoRow
+            icon={<AgainIcon />}
+            label="Replay onboarding"
+            about="See the welcome steps again"
+            onClick={showOnboardAgain}
+          />
+        )}
       </div>
     </>
   )
 }
 
-function SendTestIcon() {
+/** An agent in the list: who it runs as and how that stands. Pressed, its own page opens. One that
+    isn't here is set up in one press, one that nobody is signed in to has its Sign in on the row. */
+function AgentRow({
+  agent,
+  now,
+  onOpen,
+  onSetUp,
+}: {
+  agent: Agent
+  now: number
+  onOpen: () => void
+  onSetUp: () => void
+}) {
+  const display = useLimitDisplay()
+  const missing = agent.installed === false
+  const account = accountOf(agent, agent.active)
+  const name = account ? nameOf(agent, account) : ''
+  const state = account && standingText(account, now, display)
+  const about = missing
+    ? ''
+    : agent.accounts.length > 1
+      ? `${agent.accounts.length} accounts · ${name}`
+      : [name !== agent.name && name, account?.plan && planName(account.plan)]
+          .filter(Boolean)
+          .join(' · ')
+  const words = (
+    <>
+      <Sign>
+        <ProviderLogo src={logoFor(agent)} />
+      </Sign>
+      <span className="yl-set__words">
+        <span className="yl-set__label">{agent.name}</span>
+        {!missing && (
+          <span className="yl-set__about">
+            {about || (agent.installed === null ? 'Looking for it' : 'No account yet')}
+          </span>
+        )}
+      </span>
+    </>
+  )
+  const signsIn =
+    !missing && !!account && !!agent.login && needsSignIn(account) && !account.signingIn
   return (
-    <svg className="nd-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-      <path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.4L2.3 10.6A.75.75 0 0 0 3 11.75h10a.75.75 0 0 0 .7-1.15L12.5 8.4V6A4.5 4.5 0 0 0 8 1.5ZM6.25 12.75a1.75 1.75 0 0 0 3.5 0h-3.5Z" />
-    </svg>
+    <div className="f-set-agent" data-signs-in={signsIn || undefined}>
+      {missing ? (
+        <div className="yl-set__option" data-big="">
+          {words}
+          <InstallAct agent={agent} onStart={onSetUp} />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="f-set__go"
+          data-big=""
+          data-agent={agent.id}
+          onClick={onOpen}
+        >
+          {words}
+          {state && !signsIn && (
+            <span className="f-set__go-end" data-high={state.high ? '' : undefined}>
+              {state.text}
+            </span>
+          )}
+          <GoSign />
+        </button>
+      )}
+      {signsIn && (
+        <button
+          type="button"
+          className="yl-set__btn"
+          data-ink=""
+          aria-label={`Sign in to ${agent.name}`}
+          onClick={() => {
+            signIn(agent.id, account.id)
+            onOpen()
+          }}
+        >
+          Sign in
+        </button>
+      )}
+      <AgentRunRows agent={agent} />
+    </div>
   )
 }
 
-function Agents() {
-  const { known, complete, agents } = useAgents()
+function Agents({
+  onOpen,
+  onSetUp,
+}: {
+  onOpen: (agent: string) => void
+  /** An agent's install was started here: its sign-in comes next. */
+  onSetUp: (agent: string) => void
+}) {
+  const { known, agents } = useAgents()
   const now = useNow()
-  // Request non-forced visible limit reads once per signed-in account as this view opens:
-  // the server reuses fresh cached values within its interval and fills in missing or stale
-  // windows (e.g. a weekly limit when only a live 5-hour event arrived). And once more after each
-  // reset: what was read before it says nothing any more.
-  const askedLimits = useRef(new Set<string>())
-  useEffect(() => {
-    if (!complete) return
-    for (const agent of agents) {
-      for (const account of agent.accounts) {
-        if (!accountCanReadLimits(agent, account)) continue
-        const key = [agent.id, account.id, lastReset(account, now)].join('\u0000')
-        if (askedLimits.current.has(key)) continue
-        askedLimits.current.add(key)
-        readLimits(agent.id, account.id)
-      }
-    }
-  }, [complete, agents, now])
+  const here = agents.filter((agent) => agent.installed !== false)
+  const more = agents.filter((agent) => agent.installed === false)
+  const rows = (list: Agent[]) => (
+    <div className="yl-set__sheet f-set__agents">
+      {list.map((agent) => (
+        <AgentRow
+          key={agent.id}
+          agent={agent}
+          now={now}
+          onOpen={() => onOpen(agent.id)}
+          onSetUp={() => onSetUp(agent.id)}
+        />
+      ))}
+    </div>
+  )
   return (
     <>
-      <Heading title="Agents">
+      <PageTop title="Agents">
         <AddAgentsTool />
         <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
           <RefreshIcon />
           <Tip label="Read limits again" end />
         </button>
-      </Heading>
+      </PageTop>
       {host.demo && (
         <p className="yl-set__hint">These are examples. In the desktop app you connect your own.</p>
       )}
-      {known ? (
-        agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
-      ) : (
-        <Looking />
+      {known ? here.length > 0 && rows(here) : <Looking />}
+      {known && more.length > 0 && (
+        <>
+          <Heading title="Not installed" />
+          {rows(more)}
+        </>
       )}
       <AgentGroups />
+    </>
+  )
+}
+
+/** The limits are read as the agents come up, once for the list and every agent's page in it. */
+function FreshLimits() {
+  const { complete, agents } = useAgents()
+  useFreshLimits(agents, complete, useNow())
+  return null
+}
+
+/** One agent: who it runs as, its models, its connections and its skills, a tab each. */
+function AgentPage({ id, tab }: { id: string; tab: SettingsSection }) {
+  const { known, agents } = useAgents()
+  const now = useNow()
+  const { cwd, name } = useFolder()
+  const agent = agents.find((one) => one.id === id)
+  // Not known yet, or none at all: the lists say so themselves.
+  if (!agent && tab === 'connections') return <McpServers cwd={cwd} project={name} />
+  if (!agent && tab === 'skills') return <SkillList cwd={cwd} />
+  if (!agent)
+    return known ? (
+      <div className="yl-set__sheet">
+        <Nothing of="agents" title="No agent is installed yet" about="Set one up under Agents." />
+      </div>
+    ) : (
+      <Looking />
+    )
+  if (tab === 'models') return <ModelsOf agent={agent} />
+  if (tab === 'connections') return <McpServers cwd={cwd} project={name} only={id} />
+  if (tab === 'skills') return <SkillList cwd={cwd} only={id} />
+  return (
+    <>
+      <PageTop title={agent.name}>
+        <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
+          <RefreshIcon />
+          <Tip label="Read limits again" end />
+        </button>
+      </PageTop>
+      <AgentAccounts agent={agent} now={now} />
     </>
   )
 }
@@ -823,7 +558,7 @@ function Agents() {
 // TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx,
 // ApiConnection.tsx, pr/Review.tsx) still use this and `Segments` of his earlier helpers.
 export { Segments } from './Segments'
-export { Heading } from './settings/parts'
+export { Heading, PageTop } from './settings/parts'
 
 /** A form's field: its label over it, on the soft grey. */
 export function Field({
@@ -874,21 +609,6 @@ function useFolder() {
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
 
-// Each page shows only what every agent's chats load, per agent and account, as TasteCode's
-// server reads it (settings/McpServers.tsx, settings/SkillList.tsx). An earlier group above
-// them asked the host to start Claude Code on its default configuration (~/.claude), so it
-// showed and changed a configuration the chats might not use at all, and told a user without
-// Claude Code that it wasn't installed.
-function Connections() {
-  const { cwd, name } = useFolder()
-  return <McpServers cwd={cwd} project={name} />
-}
-
-function Skills() {
-  const { cwd, name } = useFolder()
-  return <SkillList cwd={cwd} project={name} />
-}
-
 function GitHub() {
   const prefs = useGitHubPrefs()
   const account = useGitHubAccount()
@@ -920,7 +640,7 @@ function GitHub() {
 
   return (
     <>
-      <Heading title="GitHub">
+      <PageTop title="GitHub">
         <button
           className="yl-tool"
           aria-label="Check again"
@@ -930,25 +650,25 @@ function GitHub() {
           <RefreshIcon />
           <Tip label="Check again" end />
         </button>
-      </Heading>
-      <p className="yl-set__hint">
-        Pull requests and reviews go through GitHub’s own tool, gh, with your sign-in there.
-      </p>
+      </PageTop>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          <div className="yl-set__agent">
-            <span className="yl-set__icon">
-              <GitHubIcon />
-            </span>
-            <span className="yl-set__agent-name">GitHub CLI</span>
-            <span className="yl-set__version">
-              {!status
-                ? 'Looking for it'
-                : status.state === 'no-gh'
-                  ? 'Not installed'
-                  : (status.version ?? '')}
-            </span>
-          </div>
+          {/* GitHub's own tool is only worth a line while it stands in the way. */}
+          {!status?.accounts.length && (
+            <div className="yl-set__agent">
+              <span className="yl-set__icon">
+                <GitHubIcon />
+              </span>
+              <span className="yl-set__agent-name">GitHub CLI</span>
+              <span className="yl-set__version">
+                {!status
+                  ? 'Looking for it'
+                  : status.state === 'no-gh'
+                    ? 'Not installed'
+                    : (status.version ?? '')}
+              </span>
+            </div>
+          )}
           <Fold>
             {!status ? null : status.state === 'no-gh' ? (
               <p className="yl-set__install">
@@ -962,21 +682,21 @@ function GitHub() {
             ) : (
               status.accounts.map((one) => (
                 <div key={one.login} className="yl-set__account">
-                  <div className="yl-set__line">
+                  <div className="yl-set__line" data-big="">
                     <div className="yl-set__row" data-still="">
-                      {one.active && status.avatar ? (
-                        <Avatar who={one.login} src={status.avatar} size={16} />
-                      ) : (
-                        <span
-                          className="yl-set__mark"
-                          data-on={one.active ? '' : undefined}
-                          aria-hidden
-                        />
-                      )}
-                      <span className="yl-set__name">{one.login}</span>
-                      {one.active && status.name && (
-                        <span className="yl-set__plan">{status.name}</span>
-                      )}
+                      <Sign>
+                        {one.active && status.avatar ? (
+                          <Avatar who={one.login} src={status.avatar} size={30} />
+                        ) : (
+                          <GitHubIcon />
+                        )}
+                      </Sign>
+                      <span className="yl-set__words">
+                        <span className="yl-set__name">{one.login}</span>
+                        {one.active && status.name && (
+                          <span className="yl-set__about">{status.name}</span>
+                        )}
+                      </span>
                       {one.active && one.ok && status.accounts.length > 1 && (
                         <span className="yl-set__tag">In use</span>
                       )}
@@ -1023,7 +743,7 @@ function GitHub() {
       <Fold>
         {status && status.accounts.length > 0 && (
           <p className="yl-set__hint yl-set__hint--after">
-            To sign out, run <code>gh auth logout</code> in a terminal.
+            To sign out, run <code>gh auth logout</code>.
           </p>
         )}
       </Fold>
@@ -1032,14 +752,16 @@ function GitHub() {
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Toggle
+            icon={<PullRequestIcon />}
             label="Show drafts"
-            detail="Pull requests that aren’t ready for review yet"
+            info="Pull requests that aren’t ready for review yet"
             on={prefs.drafts}
             onChange={(on) => setGitHubPrefs({ drafts: on })}
           />
           <Toggle
+            icon={<ProjectIcon />}
             label="Only from your projects"
-            detail={`Hide pull requests of repositories that aren’t a project in ${PRODUCT_NAME}`}
+            info="Hides the ones of repositories you haven’t opened here"
             on={prefs.onlyOpened}
             onChange={(on) => setGitHubPrefs({ onlyOpened: on })}
           />
@@ -1127,87 +849,324 @@ function putBack(body: HTMLElement, top: number, done: () => void): () => void {
   return stop
 }
 
+/** Tab goes round inside the pop-up. */
+function keepInside(e: KeyboardEvent, sheet: HTMLElement) {
+  const stops = [
+    ...sheet.querySelectorAll<HTMLElement>(
+      'button, input, select, textarea, a[href], [tabindex="0"]',
+    ),
+  ].filter(
+    (one) =>
+      !one.closest('[inert]') &&
+      !one.matches(':disabled') &&
+      one.tabIndex >= 0 &&
+      one.getClientRects().length > 0,
+  )
+  const at = stops.indexOf(document.activeElement as HTMLElement)
+  if (at >= 0 && at !== (e.shiftKey ? 0 : stops.length - 1)) return
+  // A part of the page that is no stop of its own (a found row) has the browser's next one.
+  if (at < 0 && document.activeElement !== sheet && sheet.contains(document.activeElement)) return
+  if (at < 0 && !e.shiftKey && sheet.contains(document.activeElement)) return
+  e.preventDefault()
+  stops.at(e.shiftKey ? -1 : 0)?.focus()
+}
+
+const BackIcon = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden
+  >
+    <path d="M9.6 3.6 5.2 8l4.4 4.4" />
+  </svg>
+)
+
+/** The bottom edge: what is scrolled under it goes out of focus. */
+const Foot = () => (
+  <span className="f-set__foot" aria-hidden>
+    <i />
+    <i />
+  </span>
+)
+
+/** The pages in the sidebar: the groups in a list that scrolls where it has to, About at its foot. */
+function PageList({
+  section,
+  sections,
+  onPick,
+}: {
+  /** The page that is up, or the one it is a part of. */
+  section: SettingsSection
+  sections: readonly Section[]
+  onPick: (id: SettingsSection) => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const pageOf = (id: SettingsSection) => sections.filter((one) => one.id === id)
+  const groups = GROUPS.map(({ title, pages }) => ({
+    title,
+    pages: pages.flatMap(pageOf),
+  })).filter((group) => group.pages.length > 0)
+  const listed = [...groups.flatMap((group) => group.pages), ...pageOf(LAST)]
+  const count = listed.length
+  useLayoutEffect(() => {
+    box.current
+      ?.querySelector<HTMLElement>('.f-set__list [aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [section, count])
+  const row = (one: Section) => (
+    <button
+      key={one.id}
+      type="button"
+      className="f-set__page"
+      data-id={one.id}
+      role="tab"
+      aria-selected={one.id === section}
+      tabIndex={one.id === section ? 0 : -1}
+      title={one.label}
+      onClick={() => onPick(one.id)}
+    >
+      <PageIcon of={one.id} />
+      <span className="f-set__name">{one.label}</span>
+    </button>
+  )
+  return (
+    <div
+      className="f-set__pages"
+      ref={box}
+      role="tablist"
+      aria-label="Settings"
+      aria-orientation="vertical"
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+        if (!step) return
+        e.preventDefault()
+        const at = listed.findIndex((one) => one.id === section)
+        const next = listed[(at + step + count) % count]!
+        onPick(next.id)
+        box.current?.querySelector<HTMLElement>(`[data-id='${next.id}']`)?.focus()
+      }}
+    >
+      <div className="f-set__list" role="presentation" onScroll={markOver}>
+        {groups.map((group) => (
+          <div className="f-set__group" key={group.title} role="presentation">
+            <span className="f-set__group-name" aria-hidden>
+              {group.title}
+            </span>
+            {group.pages.map(row)}
+          </div>
+        ))}
+      </div>
+      <div className="f-set__last" role="presentation">
+        {pageOf(LAST).map(row)}
+      </div>
+    </div>
+  )
+}
+
+/** The parts of one page, over it: an agent's, or the devices'. */
+function Tabs({
+  tabs,
+  value,
+  onPick,
+}: {
+  tabs: { id: SettingsSection; label: string }[]
+  value: SettingsSection
+  onPick: (id: SettingsSection) => void
+}) {
+  const at = tabs.findIndex((one) => one.id === value)
+  return (
+    <div
+      className="f-set__tabs"
+      role="tablist"
+      aria-label="Parts of this page"
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+        if (!step) return
+        e.preventDefault()
+        const next = (at + step + tabs.length) % tabs.length
+        onPick(tabs[next]!.id)
+        e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
+      }}
+    >
+      {tabs.map((one) => (
+        <button
+          key={one.id}
+          type="button"
+          className="f-set__tab"
+          role="tab"
+          aria-selected={one.id === value}
+          tabIndex={one.id === value ? 0 : -1}
+          onClick={() => onPick(one.id)}
+        >
+          {one.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Settings: a pop-up over the window (pages/NewDesign.tsx puts it there), made as the window itself
+ * is: a sidebar on the ground with every page in it, the open page on a card beside it. While the
+ * field at the sidebar's top holds words, what they find stands in the pages' place.
+ */
 export function Settings({
   onClose,
   section: askedIn,
   run: runIn,
   onSection,
+  closing = false,
 }: {
   onClose: () => void
   section?: SettingsSection
   run?: number
   /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
   onSection?: (section: SettingsSection) => void
+  /** On its way out: still drawn, no longer to be used. */
+  closing?: boolean
 }) {
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
   const [section, setSection] = useState<SettingsSection>(asked)
+  /** The agent whose page is up; none while the list of them is. */
+  const [agentAt, setAgentAt] = useState<string | null>(null)
   const [taken, setTaken] = useState(run)
+  const [query, setQuery] = useState('')
   if (run !== taken) {
     setTaken(run)
     setSection(asked)
+    setAgentAt(null)
+    setQuery('')
   }
-  const pick = (id: SettingsSection) => {
+  // A build without phone access has no page about it.
+  const phone = usePhone()
+  const sections =
+    phone.known && !phone.available ? SECTIONS.filter((one) => one.id !== 'phone') : SECTIONS
+  const { agents } = useAgents()
+  const top = topOf(section)
+  // Its models, connections and skills are asked for without saying whose: the last agent's looked at,
+  // else the first there is.
+  const agentPage =
+    top !== 'agents'
+      ? null
+      : (agentAt ??
+        (section === 'agents'
+          ? null
+          : (agents.find((one) => one.id === keptAgent() && one.installed !== false)?.id ??
+            agents.find((one) => one.installed !== false)?.id ??
+            '')))
+  const pageAgent = agents.find((one) => one.id === agentPage)
+  const setUp = useOnToSignIn(top === 'agents' && !closing, useSetup().roster)
+  /** Where the page was that a page behind one of its rows was opened from. */
+  const leftAt = useRef<{ shown: string; top: number } | null>(null)
+  const go = (id: SettingsSection, agent: string | null) => {
+    if (back === null) leftAt.current = { shown, top: body.current?.scrollTop ?? 0 }
+    setAgentAt(agent)
+    if (agent) keepAgent(agent)
     setSection(id)
     onSection?.(id)
   }
-  const page = useRef<HTMLDivElement>(null)
+  const pick = (id: SettingsSection) => go(id, null)
+  const tabs =
+    agentPage !== null
+      ? AGENT_TABS
+      : top === 'devices' && sections.some((one) => one.id === 'phone')
+        ? DEVICE_TABS
+        : null
+  /** What the page is called, and the one it goes back to. */
+  const back = agentPage !== null || (top !== section && !tabs) ? top : null
+  const title = pageAgent?.name ?? labelOf(tabs ? top : section)
+  /** What is drawn: another agent's page is another one. */
+  const shown = `${section} ${agentPage ?? ''}`
+  const sheet = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const side = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const [tools, setTools] = useState<HTMLElement | null>(null)
+  const endSearch = () => {
+    setQuery('')
+    sheet.current?.focus({ preventScroll: true })
+  }
 
-  useEffect(() => page.current?.focus({ preventScroll: true }), [])
+  useEffect(() => sheet.current?.focus({ preventScroll: true }), [])
 
-  /** Another section starts at its top, before the one it takes the place of is drawn over it. */
-  const toTop = () => page.current?.closest('.nd-body')?.scrollTo({ top: 0 })
+  const finding = query.trim() !== ''
 
   // TasteCode's: when it comes back, it is put back where it was scrolled (settings/place.ts);
   // another section starts at its top.
   const place = useRef({ section, run })
   place.current = { section, run }
   const puttingBack = useRef<(() => void) | null>(null)
-  const drawn = useRef<SettingsSection | null>(null)
+  const drawn = useRef<string | null>(null)
+  /** The page was gone back to: it is found where it was left. */
+  const cameBack = useRef(false)
   useLayoutEffect(() => {
-    const body = page.current?.closest<HTMLElement>('.nd-body')
-    if (!body) return
+    const box = body.current
+    if (!box) return
     puttingBack.current?.()
-    // Its tab coming back runs this again for the section it left; only another one starts
-    // at its top.
+    // Coming back runs this again for the section it left; only another one starts at its top.
     const top =
-      drawn.current === null || drawn.current === section ? settingsScrollFor(section, run) : 0
-    drawn.current = section
-    if (top <= 0) body.scrollTo({ top: 0 })
+      drawn.current === null || drawn.current === shown
+        ? settingsScrollFor(section, run)
+        : cameBack.current && leftAt.current?.shown === shown
+          ? leftAt.current.top
+          : 0
+    cameBack.current = false
+    drawn.current = shown
+    if (top <= 0) box.scrollTo({ top: 0 })
     else {
       let stop = () => {}
       puttingBack.current = () => stop()
-      stop = putBack(body, top, () => (puttingBack.current = null))
+      stop = putBack(box, top, () => (puttingBack.current = null))
     }
     return () => {
-      // Read before its tab hides it: hidden, it has no height left to be scrolled in.
-      if (!puttingBack.current) keepSettingsScroll(section, place.current.run, body.scrollTop)
+      // Read before it is hidden: hidden, it has no height left to be scrolled in.
+      if (!puttingBack.current) keepSettingsScroll(section, place.current.run, box.scrollTop)
     }
-  }, [section])
+  }, [section, shown])
   useEffect(() => {
-    const body = page.current?.closest<HTMLElement>('.nd-body')
-    if (!body) return
+    const box = body.current
+    if (!box) return
     const keep = () => {
       if (!puttingBack.current)
-        keepSettingsScroll(place.current.section, place.current.run, body.scrollTop)
+        keepSettingsScroll(place.current.section, place.current.run, box.scrollTop)
     }
-    body.addEventListener('scroll', keep, { passive: true })
+    box.addEventListener('scroll', keep, { passive: true })
     return () => {
-      body.removeEventListener('scroll', keep)
+      box.removeEventListener('scroll', keep)
       puttingBack.current?.()
     }
   }, [])
 
   useEffect(() => {
+    if (closing) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
-      // Another page is up and this one is only fading out: the key is that page's.
-      if (page.current?.closest('.yl-page[inert]')) return
-      // A menu or a field of its own takes Escape first.
+      if (e.defaultPrevented || e.isComposing) return
+      // A menu, the search or a dialog over it has the keys first.
       if (document.querySelector(OPEN_MENU)) return
-      if (
-        (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')
-      ) {
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (sheet.current) keepInside(e, sheet.current)
+        return
+      }
+      const field = (e.target as HTMLElement | null)?.closest?.(
+        'input, textarea, select, [contenteditable]',
+      )
+      if (e.key !== 'Escape') {
+        // Any word typed is looked for, as in Search; ⌘F and Ctrl+F start it as well.
+        const find = (MAC ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f'
+        const word = !e.metaKey && !e.ctrlKey && !e.altKey && /^[\p{L}\p{N}]$/u.test(e.key)
+        if (find) e.preventDefault()
+        // The letter that started it is typed into the field that has the focus by then.
+        if ((find || word) && !field) search.current?.focus({ preventScroll: true })
+        return
+      }
+      if (field) {
         ;(e.target as HTMLElement).blur()
         return
       }
@@ -1218,60 +1177,135 @@ export function Settings({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, closing])
 
   return (
-    <div className="yl-set" ref={page} tabIndex={-1} role="region" aria-label="Settings">
-      <div className="yl-edge" aria-hidden />
-      <header className="yl-set__head">
-        <h1 className="yl-set__title">Settings</h1>
-        {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
-        <SettingsSearch sections={SECTIONS} onGo={pick} />
-        <button className="yl-set__btn" onClick={onClose}>
-          Done
-        </button>
-      </header>
-      <div className="yl-set__layout">
-        <nav className="yl-set__nav" aria-label="Sections">
-          {SECTIONS.map((one) => (
-            <button
-              key={one.id}
-              className="yl-set__navrow yl-hov"
-              aria-current={section === one.id ? 'page' : undefined}
-              onClick={() => pick(one.id)}
-            >
-              <span className="yl-set__icon">{one.icon}</span>
-              {one.label}
-            </button>
-          ))}
-        </nav>
-        <Crossfade of={section} onSettle={toTop}>
-          <div className="yl-set__content" key={section}>
-            {section === 'general' && <General />}
-            {section === 'appearance' && (
-              <>
-                <LightOrDark />
-                <ThemePicker />
-                <Backdrop />
-                <ReadingSetting />
-              </>
-            )}
-            {section === 'agents' && <Agents />}
-            {section === 'import' && <ImportChats />}
-            {section === 'models' && <Models />}
-            {section === 'usage' && <Usage />}
-            {section === 'connections' && <Connections />}
-            {section === 'github' && <GitHub />}
-            {section === 'phone' && <Phone />}
-            {section === 'devices' && <Devices />}
-            {section === 'skills' && <Skills />}
-            {section === 'schedules' && <Schedules />}
-            {section === 'browser' && <BrowserSettings />}
-            {section === 'shortcuts' && <ShortcutsPage groups={shortcutGroups} />}
-            {section === 'about' && <About />}
-          </div>
-        </Crossfade>
+    <>
+      <div
+        className="yl-pal__scrim f-set__scrim"
+        data-closing={closing || undefined}
+        aria-hidden
+        onMouseDown={(e) => {
+          e.preventDefault()
+          onClose()
+        }}
+      />
+      <div
+        className="f-set"
+        ref={sheet}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        data-closing={closing || undefined}
+        inert={closing}
+      >
+        <div className="f-set__side" ref={side}>
+          <SettingsSearch
+            field={search}
+            query={query}
+            sections={sections}
+            results={side}
+            onQuery={setQuery}
+            onGo={(id) => {
+              endSearch()
+              pick(id)
+            }}
+            onEnd={endSearch}
+          />
+          {finding ? (
+            <div className="f-set__list" key="found" onScroll={markOver}>
+              <FoundSettings
+                query={query}
+                sections={sections}
+                pictureOf={(id) => <PageIcon of={id} />}
+                onGo={(id) => {
+                  endSearch()
+                  pick(id)
+                }}
+              />
+            </div>
+          ) : (
+            <PageList section={top} sections={sections} onPick={pick} />
+          )}
+          <Foot />
+        </div>
+        <div className="f-set__main" role="tabpanel" aria-label={title}>
+          {top === 'agents' && <FreshLimits />}
+          {/* A page behind a row comes in from the side, over the one the row is on. */}
+          <Slide group={top} at={back ? 1 : 0}>
+            <div className="f-set__whole">
+              <header className="f-set__head" data-back={back ? '' : undefined}>
+                {back && (
+                  <button
+                    type="button"
+                    className="yl-tool f-set__back"
+                    aria-label={`Back to ${labelOf(back)}`}
+                    onClick={() => {
+                      cameBack.current = true
+                      pick(back)
+                    }}
+                  >
+                    <BackIcon />
+                  </button>
+                )}
+                {pageAgent && (
+                  <Sign>
+                    <ProviderLogo src={logoFor(pageAgent)} />
+                  </Sign>
+                )}
+                <span className="f-set__title" key={title} aria-hidden>
+                  {title}
+                </span>
+                <span className="f-set__tools" key={`${section}-tools`} ref={setTools} />
+              </header>
+              {tabs && <Tabs tabs={tabs} value={section} onPick={(id) => go(id, agentPage)} />}
+              {/* The tabs' pages stand beside each other. */}
+              <Slide
+                group={`${top} ${agentPage ?? ''} ${tabs ? 'tabs' : section}`}
+                at={tabs?.findIndex((one) => one.id === section) ?? 0}
+              >
+                <ToolsPlace value={tools}>
+                  <div className="f-set__body yl-set" ref={body} onScroll={markOver}>
+                    <div className="yl-set__content" key={shown} data-section={section}>
+                      {agentPage !== null ? (
+                        <AgentPage id={agentPage} tab={section} />
+                      ) : (
+                        <>
+                          {section === 'general' && <General onPage={pick} />}
+                          {section === 'appearance' && <Appearance />}
+                          {section === 'agents' && (
+                            <Agents onOpen={(agent) => go('agents', agent)} onSetUp={setUp} />
+                          )}
+                          {section === 'import' && <ImportChats />}
+                          {section === 'usage' && <Usage />}
+                          {section === 'github' && <GitHub />}
+                          {section === 'phone' && <Phone />}
+                          {section === 'devices' && <Devices />}
+                          {section === 'schedules' && <Schedules />}
+                          {section === 'browser' && <BrowserSettings onLeave={onClose} />}
+                          {section === 'shortcuts' && <ShortcutsPage groups={shortcutGroups} />}
+                          {section === 'about' && <About />}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </ToolsPlace>
+              </Slide>
+            </div>
+          </Slide>
+          <button
+            type="button"
+            className="yl-tool f-set__close"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            <CloseIcon />
+            <Tip label="Close" keys="esc" end />
+          </button>
+          <Foot />
+        </div>
       </div>
-    </div>
+    </>
   )
 }

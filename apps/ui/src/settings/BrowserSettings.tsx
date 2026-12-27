@@ -2,6 +2,7 @@
  * Settings › Browser: the in-app Browser's extensions and what sites may use. Built from
  * Settings' own sheets, rows and switches, as Skills is:
  *
+ * - History: the pages you opened (BrowserHistory.tsx).
  * - Extensions: each unpacked Chrome extension a row with its switch; the row opens to Remove
  *   (asked first in place). "Add unpacked extension" picks a folder in the shell, which copies
  *   it into the app's data folder and loads it into the Browser's session only.
@@ -21,7 +22,9 @@ import {
   type ExtensionsAnswer,
   type SitePermissionEntry,
 } from '../features/browser/shell'
+import { forgetVisits } from '../features/browser/history'
 import { Heading } from '../Settings'
+import { BrowserHistory } from './BrowserHistory'
 import { useEscapeCloses } from './escape'
 import '../styles/features/browser-page.css'
 
@@ -118,10 +121,19 @@ function siteWords(entry: SitePermissionEntry): string {
     .join(' · ')
 }
 
-export function BrowserSettings() {
+/** Read once and kept: the page is whole the moment it comes up again. */
+let known: { extensions: BrowserExtension[] | null; sites: SitePermissionEntry[] | null } = {
+  extensions: null,
+  sites: null,
+}
+
+export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }) {
   const shell = browserShell()
-  const [extensions, setExtensions] = useState<BrowserExtension[] | null>(null)
-  const [sites, setSites] = useState<SitePermissionEntry[] | null>(null)
+  const [extensions, setExtensions] = useState(known.extensions)
+  const [sites, setSites] = useState(known.sites)
+  useEffect(() => {
+    known = { extensions, sites }
+  }, [extensions, sites])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [clearing, setClearing] = useState<'ask' | 'done' | null>(null)
@@ -156,11 +168,8 @@ export function BrowserSettings() {
 
   return (
     <>
-      <Heading title="Extensions" />
-      <p className="yl-set__hint">
-        Chrome extensions for the Browser tool, added from a folder. Their toolbar buttons don’t
-        show.
-      </p>
+      <BrowserHistory onLeave={onLeave} />
+      <Heading title="Chrome extensions" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Fold>
@@ -232,15 +241,12 @@ export function BrowserSettings() {
         </div>
       </div>
       <Heading title="Browsing data" />
-      <p className="yl-set__hint">
-        The Browser tool keeps your sign-ins and cookies after a restart.
-      </p>
       <div className="yl-set__sheet">
         {clearing === 'ask' ? (
           <div className="yl-set__card">
             <div className="yl-set__detail">
               <div className="yl-set__ask">
-                <span>Sign out of every site and clear their data?</span>
+                <span>Sign out of every site, and clear their data and your history?</span>
                 <button className="yl-set__btn" onClick={() => setClearing(null)}>
                   Cancel
                 </button>
@@ -251,7 +257,10 @@ export function BrowserSettings() {
                     void shell
                       .clearBrowserData?.()
                       .then(
-                        () => setClearing('done'),
+                        () => {
+                          forgetVisits()
+                          setClearing('done')
+                        },
                         () => setClearing(null),
                       )
                       // Clearing forgets the sites' permissions first, also when a session

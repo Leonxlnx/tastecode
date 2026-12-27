@@ -51,6 +51,8 @@ afterEach(() => {
 
 const field = () => page.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!
 const focus = () => act(() => field().focus())
+/** What the words find takes the place of the list of pages. */
+const searching = () => page.querySelector('.f-set__pages') === null
 const type = (value: string) => {
   focus()
   act(() => {
@@ -63,8 +65,10 @@ const press = (key: string) =>
     field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   })
 const found = () =>
-  [...page.querySelectorAll('.yl-set__found [role="option"]')].map((o) => o.textContent)
-const shown = () => page.querySelector('.yl-set__nav [aria-current="page"]')?.textContent
+  [...page.querySelectorAll('.f-set__found .f-set__hit-name')].map((o) => o.textContent)
+const shown = () => page.querySelector('[role="tabpanel"]')?.getAttribute('aria-label')
+const frame = () =>
+  act(async () => new Promise((done) => requestAnimationFrame(() => done(undefined))))
 const pages = SETTINGS_SECTION_IDS.map((id) => ({ id, label: id }))
 
 describe('Settings search index', () => {
@@ -84,14 +88,18 @@ describe('Settings search index', () => {
     // The switch between the two looks is a row of its own; the theme menu cannot do that.
     expect(where('dark mode')).toEqual(['appearance:Light or dark'])
     expect(where('high contrast')).toContain('appearance:Theme')
-    expect(where('wallpaper')).toContain('appearance:Background')
+    expect(where('clock')).toContain('appearance:Headline')
+    // New chat has no background to set.
+    expect(where('wallpaper')).toEqual([])
     expect(where('mcp')).toContain('connections:Connections')
-    expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
+    expect(where('sign in')[0]).toMatch(/^(agents:Sign in|github:GitHub)/)
+    // What is called that comes before what has only to do with it.
+    expect(where('log')[0]).toBe('about:Keep an error log')
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
-    expect(where('reply')).toContain('agents:Reply before working')
+    expect(where('reply')).toContain('agents:Say what they’ll do first')
     // The first start's steps, shown again from Settings (t-first, 19 Dec).
-    expect(where('onboarding')).toContain('general:Welcome steps')
-    expect(where('first start')).toContain('general:Welcome steps')
+    expect(where('replay onboarding')).toContain('general:Replay onboarding')
+    expect(where('first start')).toContain('general:Replay onboarding')
     expect(where('xyzzy')).toEqual([])
     expect(where('   ')).toEqual([])
   })
@@ -109,14 +117,14 @@ describe('Settings search field', () => {
   it('lists matches grouped by page and never moves the page by typing', () => {
     type('theme')
     expect(found()).toContain('Theme')
-    expect(page.querySelector('.yl-set__group')?.textContent).toBe('Appearance')
+    expect(page.querySelector('.f-set__hit-where')?.textContent).toBe('Appearance')
     expect(shown()).toBe('About')
     expect(picked).toEqual([])
   })
 
   it('says so in one line when nothing matches', () => {
     type('xyzzy')
-    expect(page.querySelector('.yl-set__found')?.textContent).toBe('Nothing in Settings matches.')
+    expect(page.querySelector('.f-set__none')?.textContent).toBe('Nothing called “xyzzy”')
   })
 
   it('opens the page on Enter and again on a press, and clears the field', () => {
@@ -125,20 +133,24 @@ describe('Settings search field', () => {
     expect(shown()).toBe('General')
     expect(picked).toEqual(['general'])
     expect(field().value).toBe('')
-    // It fades with what it had, out of reach.
-    expect(page.querySelector('.yl-set__found')?.hasAttribute('inert')).toBe(true)
-    expect(found()).toContain('Send a test')
-    type('wallpaper')
-    act(() => page.querySelector<HTMLElement>('.yl-set__found [role="option"]')!.click())
+    expect(searching()).toBe(false)
+    type('headline')
+    act(() => page.querySelector<HTMLElement>('.f-set__found [role="option"]')!.click())
     expect(shown()).toBe('Appearance')
   })
 
-  it('keeps the mark on what was chosen while the list fades', () => {
-    type('chat')
-    press('ArrowDown')
-    press('Enter')
-    const rows = [...page.querySelectorAll('.yl-set__found [role="option"]')]
-    expect(rows.map((one) => one.getAttribute('aria-selected')).indexOf('true')).toBe(1)
+  it('starts by itself with the first letter typed, and with the find key', () => {
+    const key = (init: KeyboardEventInit) =>
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { ...init, cancelable: true }))
+      })
+    key({ key: 't' })
+    expect(document.activeElement).toBe(field())
+    press('Escape')
+    expect(document.activeElement).not.toBe(field())
+    const mac = /Mac/.test(navigator.platform)
+    key({ key: 'f', metaKey: mac, ctrlKey: !mac })
+    expect(document.activeElement).toBe(field())
   })
 
   it('moves with the arrow keys', () => {
@@ -150,7 +162,7 @@ describe('Settings search field', () => {
   })
 
   // 24 matches in a list with room for about ten: the arrow keys went on out of sight.
-  it('keeps the row the arrow keys reach in view, and only then scrolls', () => {
+  it('keeps the row the arrow keys reach in view, and only then scrolls', async () => {
     const seen: (string | null)[] = []
     const real = Element.prototype.scrollIntoView
     Element.prototype.scrollIntoView = function (this: Element) {
@@ -160,37 +172,44 @@ describe('Settings search field', () => {
       type('sign in')
       const names = found()
       press('ArrowDown')
+      await frame()
       expect(seen).toHaveLength(1)
       expect(seen[0]).toContain(names[1])
       press('ArrowUp')
+      await frame()
       press('ArrowUp')
+      await frame()
       expect(seen).toHaveLength(3)
       expect(seen[2]).toContain(names.at(-1))
       // The pointer chooses a row that is already in view.
       act(() => {
         page
-          .querySelectorAll('.yl-set__found [role="option"]')[0]!
+          .querySelectorAll('.f-set__found [role="option"]')[0]!
           .dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
       })
-      expect(page.querySelector('.yl-set__found [aria-selected="true"]')?.textContent).toBe(
-        names[0],
-      )
+      expect(
+        page.querySelector('.f-set__found [aria-selected="true"] .f-set__hit-name')?.textContent,
+      ).toBe(names[0])
       expect(seen).toHaveLength(3)
     } finally {
       Element.prototype.scrollIntoView = real
     }
   })
 
-  it('clears on Escape first and only then lets Escape do its old work', () => {
+  it('brings the pages back on Escape, and closes Settings with the next one', () => {
     type('theme')
     press('Escape')
     expect(field().value).toBe('')
+    expect(searching()).toBe(false)
     expect(closed).toBe(0)
-    expect(page.querySelector('.yl-set__found:not([inert])')).toBeNull()
+    // Only a still picture of the list is left, on its way out.
+    expect(page.querySelector('.yl-set__content')?.getAttribute('data-section')).toBe('about')
     act(() => {
-      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
     })
-    expect(document.activeElement).not.toBe(field())
+    expect(closed).toBe(1)
   })
 
   /** What wears the found ring a moment after Enter on what the words find. */
@@ -209,14 +228,18 @@ describe('Settings search field', () => {
   }
 
   it('brings the setting up with the found ring', async () => {
-    const marked = await broughtUp('behind chats')
+    const marked = await broughtUp('text size')
     expect(marked?.classList.contains('yl-set')).toBe(false)
-    expect(marked?.closest('.yl-set__card')?.textContent).toContain('Behind chats')
+    expect(marked?.closest('.yl-set__sheet')?.textContent).toContain('Text size in chats')
   })
 
   it('brings up what hides a setting while that is not on its page', async () => {
-    const marked = await broughtUp('fine tuning')
+    // With no headline there is nothing to edit: the choice of one comes up.
+    const { setFace } = await import('../features/home/face')
+    act(() => setFace({ face: 'none' }))
+    const marked = await broughtUp('edit the headline')
     expect(marked?.classList.contains('yl-set')).toBe(false)
-    expect(marked?.textContent).toBe('New chat page')
+    expect(marked?.closest('.yl-set__option')?.textContent).toContain('Headline')
+    act(() => setFace({ face: 'clock' }))
   })
 })
