@@ -49,6 +49,7 @@ import {
   attachmentPreviewFromUrl,
   pickedAttachment,
 } from './attachment-preview.js'
+import { appUserModelId, keepDevIcon } from './app-identity.js'
 import { keepFilesOnThisComputer } from './app-requests.js'
 import { configureWindowClose } from './background-lifecycle.js'
 import {
@@ -406,7 +407,7 @@ const previewCaptures = new PreviewCaptureOwner({
 // intermittent all-black window. Verified over CDP: DOM complete, renderer
 // healthy, compositor off. The watchdog below covers whatever this misses.
 if (process.platform === 'win32') {
-  app.setAppUserModelId('dev.tastecode.desktop')
+  app.setAppUserModelId(appUserModelId(app.isPackaged))
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 }
 app.setName(nativeAppName)
@@ -720,6 +721,12 @@ const chatNotifier = new ChatNotifier({
 /** A clicked chat waiting for the page to load. */
 let chatToOpen: string | undefined
 
+/** Run from the repository on Windows, the taskbar shows this app's icon (app-identity.ts). */
+function showOwnIcon(): void {
+  if (process.platform !== 'win32' || app.isPackaged) return
+  keepDevIcon(app.getPath('appData'), windowIconPath, shell)
+}
+
 // No sound or urgency of our own: the OS decides how a notification sounds
 // and holds it back while do-not-disturb or Focus Assist is on.
 function showChatNotification(
@@ -730,6 +737,7 @@ function showChatNotification(
   if (!Notification.isSupported()) return undefined
   return toastHold.show(() => {
     const notification = new Notification({ title, body })
+    notification.on('show', showOwnIcon)
     notification.on('click', onClick)
     notification.on('failed', (_event, error) => {
       console.warn('[desktop] notification failed:', error)
@@ -1419,6 +1427,7 @@ function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
   if (!Notification.isSupported()) return
   const shown = new Notification({ title: note.title, body: note.body })
   luneriNotes.add(shown)
+  shown.on('show', showOwnIcon)
   const forget = () => luneriNotes.delete(shown)
   shown.on('click', () => {
     forget()
