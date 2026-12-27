@@ -142,6 +142,25 @@ export function isChatFolder(root: string, projectPath: string): boolean {
 }
 
 /**
+ * The folders other apps make for a chat that has no project, by what their paths look like. They
+ * come along with chats that are brought in.
+ */
+const BORROWED = [
+  // …/scratch-workspaces/<id>/<id>/scratch-2026-12-25-461e7d
+  /[\\/]scratch-workspaces[\\/](?:[^\\/]+[\\/])*scratch-\d{4}-\d{2}-\d{2}-[\da-z]+$/i,
+  // …/Codex/2026-12-25/fix-the-login
+  /[\\/]Codex[\\/]\d{4}-\d{2}-\d{2}[\\/][^\\/]+$/,
+]
+
+/**
+ * Whether another app made `projectPath` for one chat, as createChatFolder does here. Its chat
+ * belongs to no project; the folder itself stays that app's, and is never made again or taken away.
+ */
+export function isBorrowedChatFolder(projectPath: string): boolean {
+  return BORROWED.some((shape) => shape.test(projectPath))
+}
+
+/**
  * The project paths that can be repositories: a folder made for a chat without
  * a project is never one, and there can be hundreds of them.
  */

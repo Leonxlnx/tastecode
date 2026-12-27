@@ -71,6 +71,7 @@ import { createProjectListProjector, type ProjectListState } from './project-lis
 import { browseFolders } from './project-browser.js'
 import {
   createChatFolder,
+  isBorrowedChatFolder,
   isChatFolder,
   removeEmptyChatFolder,
   repositoryCandidates,
@@ -787,7 +788,8 @@ export function startServer(
   const chatFolders = chatFoldersRoot()
   const projectList = createProjectListProjector({
     includeDefaults: process.env['HARNESS_PROJECT_LIST_INCLUDE_DEFAULTS'] === '1',
-    isChatFolder: (projectPath) => isChatFolder(chatFolders, projectPath),
+    isChatFolder: (projectPath) =>
+      isChatFolder(chatFolders, projectPath) || isBorrowedChatFolder(projectPath),
   })
   const serializeProjectList = createSerializedResultCache()
   const historyResponse = createHistoryResponseProjector()
