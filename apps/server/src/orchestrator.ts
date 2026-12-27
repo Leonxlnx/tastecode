@@ -70,6 +70,7 @@ import {
   type ProviderControlsOptions,
 } from './provider-controls.js'
 import { ModelListCache } from './model-list-cache.js'
+import { listPrice } from './model-prices.js'
 import {
   PROVIDER_CAPABILITIES,
   PROVIDER_NAMES,
@@ -1549,7 +1550,12 @@ export class Orchestrator {
   async listModels(provider: ProviderId, agent?: string, accountId?: AccountId): Promise<Model[]> {
     const scope = this.#scope(provider, sourceAccount(agent, accountId))
     if (!scope.controls.forProvider(provider).listModels) return []
-    return scope.modelLists.list(provider, agent)
+    const models = await scope.modelLists.list(provider, agent)
+    const today = new Date().toISOString().slice(0, 10)
+    return models.map((model) => {
+      const price = model.price ?? listPrice(model, today)
+      return price ? { ...model, price } : model
+    })
   }
 
   listCustomHarnesses() {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LocalUsageRecord } from '@harness/contracts'
-import { MODEL_PRICES, modelRate, normalizeModelId, priceEntry } from './model-prices.js'
+import { listPrice, MODEL_PRICES, modelRate, normalizeModelId, priceEntry } from './model-prices.js'
 
 const tokens = (values: Partial<LocalUsageRecord['tokens']>): LocalUsageRecord['tokens'] => ({
   uncachedInputTokens: 0,
@@ -49,8 +49,10 @@ describe('model prices', () => {
 
   it('prices every model in current local histories exactly', () => {
     const current = [
+      'claude-opus-5-6',
       'claude-opus-5-5',
       'claude-opus-5',
+      'claude-sonnet-5-6',
       'claude-sonnet-5-5',
       'claude-fable-5-2',
       'claude-fable-5-1',
@@ -138,5 +140,27 @@ describe('model prices', () => {
         seen.add(key)
       }
     }
+  })
+})
+
+describe('the price beside a listed model', () => {
+  it('is found under its id, and for an alias by its family and generation', () => {
+    expect(listPrice({ id: 'gpt-6.1-sol' }, '2026-12-01')).toEqual({ input: 2, output: 10 })
+    expect(
+      listPrice({ id: 'opus', family: 'claude-opus', generation: '5.5' }, '2026-12-01'),
+    ).toEqual({ input: 4, output: 20 })
+    expect(
+      listPrice(
+        { id: 'claude-fable-5-1[1m]', family: 'claude-fable', generation: '5.1' },
+        '2026-12-01',
+      ),
+    ).toEqual({ input: 10, output: 50 })
+  })
+
+  it('is left out where nothing lists the model', () => {
+    expect(listPrice({ id: 'my-own-model' }, '2026-12-01')).toBeUndefined()
+    expect(
+      listPrice({ id: 'opus', family: 'claude-opus', generation: '9' }, '2026-12-01'),
+    ).toBeUndefined()
   })
 })
