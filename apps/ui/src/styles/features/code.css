@@ -268,9 +268,6 @@
   translate: -50% -50%;
   min-width: 360px;
   max-width: calc(100vw - 96px);
-  box-shadow:
-    var(--yl-menu-shadow),
-    0 24px 56px -20px rgb(0 0 0 / 20%);
   user-select: none;
 }
 

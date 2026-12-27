@@ -445,9 +445,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
   font: 500 12px / 1 var(--font-ui);
   white-space: nowrap;
-  box-shadow:
-    var(--yl-card-float),
-    0 8px 20px -8px rgb(0 0 0 / 14%);
+  box-shadow: var(--yl-card-float);
   pointer-events: none;
   opacity: 0;
   transform-origin: 50% 0;
@@ -587,7 +585,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-menu-line: #eceef1;
   --yl-menu-tray: #ebebed;
   --yl-menu-edge: rgb(var(--yl-fg) / 10%);
-  --yl-menu-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 12px 32px -12px rgb(0 0 0 / 16%);
+  --yl-menu-shadow: 0 1px 2px rgb(0 0 0 / 3%), 0 6px 16px -8px rgb(0 0 0 / 10%);
 }
 
 .nd .nd-workspace__chevron {
@@ -1388,7 +1386,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --nd-effort-thumb-shadow: none;
   --yl-menu-line: rgb(255 255 255 / 5%);
   --yl-menu-tray: #171718;
-  --yl-menu-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px -12px rgb(0 0 0 / 60%);
+  --yl-menu-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 6px 16px -8px rgb(0 0 0 / 40%);
   --yl-card-line: rgb(255 255 255 / 6%);
   --yl-card-edge: 0 0 0 0.5px rgb(255 255 255 / 7%);
   --yl-card-float: 0 1px 1px rgb(0 0 0 / 20%);
@@ -1777,10 +1775,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-chat-hint: rgb(var(--yl-fg) / 54%);
   --yl-chat-hover: var(--yl-soft);
   --yl-chat-tray-hover: rgb(var(--yl-fg) / 5%);
-  --yl-chat-shadow:
-    0 1px 2px light-dark(rgb(20 20 40 / 5%), rgb(0 0 0 / 14%)),
-    0 12px 28px -14px light-dark(rgb(20 20 50 / 9%), rgb(0 0 0 / 26%)),
-    0 36px 72px -30px light-dark(rgb(20 20 50 / 15%), rgb(0 0 0 / 44%));
 
   position: relative;
   isolation: isolate;
@@ -1792,7 +1786,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* The box is one piece: a body (what New chat's page shows through it is in features/composer.css),
-   one hairline around it and a soft shade under it. Its upper part, with send's pocket, is the
+   one hairline around it and no shadow under it. Its upper part, with send's pocket, is the
    paper; the foot is the body itself, one quiet tone deeper, with no line between the two. */
 .yl-chat::before,
 .yl-chat::after {
@@ -1811,9 +1805,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-chat::after {
   z-index: -1;
-  box-shadow:
-    inset 0 0 0 var(--yl-chat-edge-w) var(--yl-chat-edge),
-    var(--yl-chat-shadow);
+  box-shadow: inset 0 0 0 var(--yl-chat-edge-w) var(--yl-chat-edge);
   transition: box-shadow 420ms var(--nd-glide);
 }
 
@@ -5527,9 +5519,6 @@ html[data-away] .yl-working {
   left: 0;
   width: min(480px, calc(100vw - 48px));
   margin: 0 auto;
-  box-shadow:
-    var(--yl-menu-shadow),
-    0 24px 56px -20px rgb(0 0 0 / 20%);
 }
 
 .yl-np ~ .yl-dd {
@@ -8008,7 +7997,6 @@ html[data-away] .yl-working {
   border-radius: 16px;
   corner-shape: squircle;
   background: #fff;
-  box-shadow: 0 24px 64px -16px rgb(0 0 0 / 40%);
   animation: yl-view-in 280ms var(--nd-glide);
 }
 
