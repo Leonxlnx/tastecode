@@ -308,6 +308,23 @@ describe('chatRowsOf', () => {
     ).toEqual(['u1', 'work[steps:1,x0,steps:1]', 'q1', 'n1', 'w1', 'x1', 'turn1'])
   })
 
+  it('keeps a question in sight that the agent stopped waiting for', () => {
+    const letGo = (id: string, how: object) =>
+      ({ ...question(id, 'answered'), letGo: how }) as unknown as ChatItem
+    expect(
+      chatRowsOf([
+        user('u1'),
+        tool('t1'),
+        letGo('q1', { by: 'wait', minutes: 5 }),
+        tool('t2'),
+        // Turned away because you said so: nothing to notice.
+        letGo('q2', { by: 'off' }),
+        text('x1', 'done'),
+        turn('turn1'),
+      ]).rows.map(name),
+    ).toEqual(['u1', 'work[steps:1,steps:1,q2]', 'q1', 'x1', 'turn1'])
+  })
+
   it('folds an answered choice, an answered approval, a helper and a browser step', () => {
     const approved = tool('t1', { state: 'done', always: 'Bash' })
     const denied = tool('t2', { state: 'denied' })

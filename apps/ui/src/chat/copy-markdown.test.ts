@@ -92,6 +92,17 @@ describe('chatMarkdown', () => {
     expect(chatMarkdown(about, items)).not.toContain('is missing')
   })
 
+  it('says when a question went unanswered and the agent went on', () => {
+    const letGo = items.map((item) =>
+      item.kind === 'question'
+        ? { ...item, answers: {}, letGo: { by: 'wait' as const, minutes: 5 } }
+        : item,
+    )
+    expect(chatMarkdown({ title: 'Login test', agent: 'Claude Code', cwd: CWD }, letGo)).toContain(
+      '**Answer:** No answer in 5 min, so the agent went on by itself',
+    )
+  })
+
   it('writes the conversation with each turn’s steps, leaving thinking, output and ids out', () => {
     const text = chatMarkdown(
       { title: 'Login test', agent: 'Claude Code', model: 'Opus', cwd: CWD },

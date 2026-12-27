@@ -213,23 +213,6 @@ function Clock({ since }: { since: number }) {
  * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
  * it by its text) and when the line's width changes, never per streamed piece.
  */
-/** The working line's stop: its own component, so the line ChatView keeps between renders holds
-    no closure over ChatView's render (one did, and through it every earlier render stayed alive
-    while the chat was open: about 1.7 MB per answer). */
-function StopTurn({ chat }: { chat: string }) {
-  return (
-    <button
-      className="yl-now__stop yl-hov"
-      onClick={(e) => {
-        stopChat(chat)
-        backToBox(e.currentTarget)
-      }}
-    >
-      <kbd>esc</kbd> to stop
-    </button>
-  )
-}
-
 const DoingWords = memo(function DoingWords({ text }: { text: string }) {
   const words = text.split(' ')
   const box = useRef<HTMLSpanElement>(null)
@@ -669,7 +652,7 @@ const ChatRow = memo(function ChatRow({
         />
       )
     case 'text':
-      // TasteCode's: a plan from plan mode, to build or change (PlanCard.tsx).
+      // TasteCode's: a plan the agent handed over, to build or change (PlanCard.tsx).
       if (item.plan)
         return <PlanCard chat={id} item={item} info={info} ready={!early && !working} />
       return (
@@ -1279,7 +1262,7 @@ export function ChatView({
               ? 'It was deleted, here or in another window.'
               : 'It’s here to show how the list looks. Start a new chat to work with an agent.'}
           </p>
-          <button className="yl-button" onClick={onNew}>
+          <button className="yl-button yl-hov" onClick={onNew}>
             New chat
           </button>
         </div>
@@ -1341,8 +1324,6 @@ export function ChatView({
         {working && !waiting && (!busy || overdue > 0) && (
           <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
         )}
-        <span className="yl-thread__gap" />
-        <StopTurn chat={id} />
       </div>
     </div>
   ) : null

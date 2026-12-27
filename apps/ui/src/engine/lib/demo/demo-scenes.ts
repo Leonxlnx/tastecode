@@ -2,16 +2,18 @@ import type { Item } from '@harness/contracts'
 
 /**
  * Turns the design sandbox plays when a prompt begins with one of these words, for the moments
- * its ordinary answer never shows: many steps, an ask, a failure, text that comes in bursts.
+ * its ordinary answer never shows: many steps, an ask, a question, a failure, text that comes
+ * in bursts.
  */
 export type ScenePart =
   | { think: string }
   | { say: string; bursts?: true }
   | { step: Partial<Item> & Pick<Item, 'type'>; ms: number; done?: Partial<Item> }
   | { ask: string; output: string }
+  | { question: string; options: { label: string; description: string }[] }
   | { fail: string }
 
-export const DEMO_SCENES = ['tools', 'approve', 'fail', 'bursts'] as const
+export const DEMO_SCENES = ['tools', 'approve', 'question', 'fail', 'bursts'] as const
 export type DemoScene = (typeof DEMO_SCENES)[number]
 
 export const sceneOf = (prompt: string): DemoScene | undefined =>
@@ -69,6 +71,18 @@ export function scenePartsOf(scene: DemoScene, specimen: string): ScenePart[] {
       { say: 'The change is ready. It needs a new table first.' },
       { ask: 'pnpm db:migrate --name drafts', output: 'Applied 1 migration' },
       { say: 'The table is there, and the drafts are written to it.' },
+    ]
+  if (scene === 'question')
+    return [
+      { say: 'Drafts can be kept in two places, and it changes what happens offline.' },
+      {
+        question: 'Where should drafts be kept?',
+        options: [
+          { label: 'On this computer', description: 'Works offline, stays on one device' },
+          { label: 'On the server', description: 'On every device, needs a connection' },
+        ],
+      },
+      { say: 'I kept drafts on this computer. It is the choice that is easy to change later.' },
     ]
   return [
     { think: 'Drafts live in the store. I will read the save path first, then change the flush.' },

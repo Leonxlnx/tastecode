@@ -656,7 +656,9 @@ export function createSetupService(deps: {
   function dress(agents: Agent[]): Agent[] {
     return agents.map((agent) => {
       if (!agent.models?.length) return agent
-      const listed = roster.source(agent.id)?.models ?? []
+      const source = roster.source(agent.id)
+      const listed = source?.models ?? []
+      const windows = source?.capabilities?.context?.windows ?? []
       return {
         ...agent,
         models: agent.models.map((model) => {
@@ -673,6 +675,7 @@ export function createSetupService(deps: {
             ...model,
             ...(off ? { hidden: true } : {}),
             ...(tiers.length ? { tiers } : {}),
+            ...(windows.length === 1 ? { context: windows[0]! } : {}),
             ...(own?.defaultServiceTier ? { tier: own.defaultServiceTier } : {}),
           }
         }),

@@ -94,6 +94,9 @@ import {
   withOwn,
   type Own,
 } from '../features/answers/answers'
+import { letGoWords } from '../features/questions/wait'
+import { useQuestionWait, WaitLeft } from '../features/questions/WaitLeft'
+import { WaitRing } from '../features/questions/WaitRing'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
@@ -1379,6 +1382,7 @@ export function Question({
   /** The question picked in last: the digits stay on it while it takes several answers. */
   const [last, setLast] = useState<string | null>(null)
   const done = item.state !== 'open'
+  const { left, hold } = useQuestionWait(chat, item.id, !done)
   const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
   const send = (from: Record<string, string[]>) =>
     answerAsk(chat, item.id, true, { answers: answers(from) })
@@ -1484,11 +1488,28 @@ export function Question({
             )
           })
         )}
+        {item.letGo && (
+          <span className="yl-q__line">
+            <span className="yl-q__answer f-wait-over">
+              <WaitRing share={0} size={13} />
+              {letGoWords(item.letGo)}
+            </span>
+          </span>
+        )}
       </section>
     )
   }
   return (
-    <section className="yl-q" aria-label="A question from the agent" ref={root} {...onward}>
+    <section
+      className="yl-q"
+      aria-label="A question from the agent"
+      ref={root}
+      {...onward}
+      // On the question, its time to go unanswered starts over (features/questions).
+      onPointerMove={hold}
+      onKeyDownCapture={hold}
+      onClickCapture={hold}
+    >
       <div className="yl-q__card" data-keys={(keys && item.questions.length > 1) || undefined}>
         {item.questions.map((one) => (
           <div
@@ -1528,6 +1549,7 @@ export function Question({
       </div>
       <div className="yl-q__tray">
         <span className="yl-tl__q">{trayWords(item.questions, quick, own)}</span>
+        {left && <WaitLeft left={left} />}
         <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
           Skip
         </button>

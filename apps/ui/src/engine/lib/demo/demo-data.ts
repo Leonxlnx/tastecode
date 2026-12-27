@@ -13,6 +13,7 @@ import type {
   Usage,
 } from '@harness/contracts'
 import { PRODUCT_NAME } from '@harness/contracts/product'
+import { demoDrawing } from './demo-drawing'
 
 /**
  * The made-up world the design sandbox shows: three signed-in providers,
@@ -71,6 +72,17 @@ function model(
     ...(reasoningEfforts.length > 0 ? { defaultReasoningEffort: 'high' } : {}),
     ...extra,
   }
+}
+
+/** Claude Code's own mode beside the effort, as its adapter declares it. */
+const ULTRACODE = {
+  serviceTiers: [
+    {
+      id: 'ultracode',
+      name: 'Ultracode',
+      description: 'Dynamic workflows on every task, at any effort',
+    },
+  ],
 }
 
 const DIRECT_SOURCE = { agent: 'optional', connection: false, direct: true } as const
@@ -167,10 +179,34 @@ export const DEMO_PROVIDERS: ReadonlyArray<DemoProvider> = [
       source: DIRECT_SOURCE,
     },
     models: [
-      model('claude-fable-5-1', 'Fable 5.1', 'Long-horizon reasoning and coding', FULL_EFFORTS),
-      model('claude-opus-5-5', 'Opus 5.5', 'Deep reasoning', FULL_EFFORTS, { isDefault: true }),
-      model('claude-sonnet-5-5', 'Sonnet 5.5', 'Balanced speed and capability', FULL_EFFORTS),
-      model('claude-haiku-5-5', 'Haiku 5.5', 'Fastest and cheapest', ['low', 'medium', 'high']),
+      model(
+        'claude-fable-5-1',
+        'Fable 5.1',
+        'Fable 5.1 · Most capable for your hardest and longest-running tasks · Requires usage credits',
+        FULL_EFFORTS,
+        { ...ULTRACODE, price: { input: 10, output: 50 } },
+      ),
+      model(
+        'claude-opus-5-5',
+        'Opus 5.5',
+        'Opus 5.5 with 1M context · Best for everyday, complex tasks',
+        FULL_EFFORTS,
+        { ...ULTRACODE, isDefault: true, price: { input: 4, output: 20 } },
+      ),
+      model(
+        'claude-sonnet-5-5',
+        'Sonnet 5.5',
+        'Sonnet 5.5 · Efficient for routine tasks',
+        FULL_EFFORTS,
+        { ...ULTRACODE, price: { input: 2, output: 10 } },
+      ),
+      model(
+        'claude-haiku-5-5',
+        'Haiku 5.5',
+        'Haiku 5.5 · Fastest for quick answers',
+        ['low', 'medium', 'high'],
+        { price: { input: 0.1, output: 0.5 } },
+      ),
     ],
     email: 'designer@example.com',
     plan: 'max',
@@ -957,6 +993,8 @@ export function demoReply(prompt: string, providerName: string) {
     // with headings, a table and code blocks to measure a stream by.
     answer: /specimen/i.test(quoted)
       ? [SPECIMEN_ANSWER, SPECIMEN_ANSWER, SPECIMEN_ANSWER].join('\n\n')
-      : `This is a dummy answer from the design sandbox, streamed as ${providerName} would stream it. No provider ran and nothing left this browser tab.\n\nYou asked: “${shown}”\n\n- The prompt bar, sidebar and transcript are the real components.\n- This text arrives word by word through \`item.delta\` events, as in a real turn.\n- **Stop** ends the turn; a prompt sent meanwhile waits in the queue or steers it.\n\n\`\`\`ts\nconst sandbox = { provider: '${providerName}', streaming: true }\n\`\`\`\n\nEdit a stylesheet and Vite reloads it in place, so you can restyle this answer while it streams.`,
+      : /```svg/.test(prompt)
+        ? demoDrawing(prompt)
+        : `This is a dummy answer from the design sandbox, streamed as ${providerName} would stream it. No provider ran and nothing left this browser tab.\n\nYou asked: “${shown}”\n\n- The prompt bar, sidebar and transcript are the real components.\n- This text arrives word by word through \`item.delta\` events, as in a real turn.\n- **Stop** ends the turn; a prompt sent meanwhile waits in the queue or steers it.\n\n\`\`\`ts\nconst sandbox = { provider: '${providerName}', streaming: true }\n\`\`\`\n\nEdit a stylesheet and Vite reloads it in place, so you can restyle this answer while it streams.`,
   }
 }

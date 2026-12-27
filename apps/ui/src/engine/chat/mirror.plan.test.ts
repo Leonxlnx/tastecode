@@ -113,29 +113,10 @@ describe('plans in the chat', () => {
     expect(texts(ordinary)[0]).not.toHaveProperty('plan')
   })
 
-  it('opens a chat in plan mode when its newest turn planned, and out of it when not', () => {
+  // The chat box has no plan mode to show or to leave: it must not go on in one unseen.
+  it('does not put a chat in plan mode because its newest turn planned', () => {
     const planned = mirror()
     planned.replay(log([started('t1', 'native'), said('t1', 'm1', 'Plan'), completed('t1')]))
-    expect(planned.history().info.setup.plan).toBe(true)
-    const built = mirror()
-    built.replay(
-      log([
-        started('t1', 'native'),
-        said('t1', 'm1', 'Plan'),
-        completed('t1'),
-        started('t2'),
-        said('t2', 'm2', 'Built'),
-        completed('t2'),
-      ]),
-    )
-    expect(built.history().info.setup).not.toHaveProperty('plan')
-  })
-
-  it('leaves plan mode as the window has it after a read with no turn in it', () => {
-    const chat = mirror()
-    chat.replay(log([started('t1', 'native'), said('t1', 'm1', 'Plan'), completed('t1')]))
-    chat.patchInfo({ setup: { ...chat.info.setup, plan: false } })
-    chat.replay([])
-    expect(chat.history().info.setup.plan).toBe(false)
+    expect(planned.history().info.setup).not.toHaveProperty('plan')
   })
 })

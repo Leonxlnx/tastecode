@@ -212,6 +212,15 @@ type Ask = {
 
 type Question = { request: UserInputRequest; row?: string }
 
+/** How a question ended that nobody answered (`user_input.resolved`). */
+function letGoOf(
+  event: Extract<DomainEvent, { type: 'user_input.resolved' }>,
+): QuestionRow['letGo'] | undefined {
+  if (event.by === 'wait' && event.waitedMinutes)
+    return { by: 'wait', minutes: event.waitedMinutes }
+  return event.by === 'off' ? { by: 'off' } : undefined
+}
+
 export function blankInfo(setup: ChatSetup): ChatInfo {
   return {
     setup,
@@ -292,11 +301,6 @@ export class ChatMirror {
   private endedOnStop: string | undefined
   /** The turn a read log ended on the chat's error, until its own end says when that was. */
   private untimed: { rowId: string; from: number } | undefined
-  /** Whether the newest turn heard of only planned; none heard yet: undefined. */
-  private lastTurnPlan: boolean | undefined
-  /** The window turned plan mode on or off since the last turn it saw start: a later read of
-      the log leaves that choice as it is. */
-  private planChosen = false
   /** The turn the oldest rows here are from the middle of: it began on an older page. */
   private inside: string | undefined
   /** That turn's prompt, shown above everything until the page with its own place is read. */
@@ -329,8 +333,6 @@ export class ChatMirror {
     // server puts a provider's turns found later among the earlier ones by when they ran.
     // Everything after the place read before counts, whatever its order.
     this.replayFrom = this.cursor
-    const planBefore = this.lastTurnPlan
-    this.lastTurnPlan = undefined
     try {
       if (opening) {
         for (const { event } of entries)
@@ -341,13 +343,6 @@ export class ChatMirror {
       for (const { seq, event } of entries) this.fold(event, seq)
       this.rebuildDirty()
       this.showOpenAsks()
-      // A chat whose newest turn planned is still in plan mode when it's opened again. A read
-      // with no turn in it leaves plan mode as the window has it.
-      if (this.lastTurnPlan === undefined) this.lastTurnPlan = planBefore
-      else if (!this.planChosen && this.lastTurnPlan !== (this.info.setup.plan === true)) {
-        const { plan: _plan, ...setup } = this.info.setup
-        this.info.setup = this.lastTurnPlan ? { ...setup, plan: true } : setup
-      }
     } finally {
       this.quiet = false
       this.replayFrom = null
@@ -458,8 +453,6 @@ export class ChatMirror {
           files: [],
           ...(plan ? { plan } : {}),
         }
-        this.lastTurnPlan = plan !== undefined
-        if (!this.quiet) this.planChosen = false
         // A new turn starts with no plan: the last one's described work that's done.
         this.tell({ since: startedAt, ...this.atRest(), tasks: [] })
         break
@@ -512,7 +505,7 @@ export class ChatMirror {
         this.questioned(event.request)
         break
       case 'user_input.resolved':
-        this.questionResolved(event.id)
+        this.questionResolved(event.id, letGoOf(event))
         break
       case 'approval.review.started':
       case 'approval.review.completed':
@@ -1480,16 +1473,19 @@ export class ChatMirror {
     this.put({ id: row, kind: 'question', questions, state: 'open' })
   }
 
-  private questionResolved(id: string): void {
+  /** `letGo`: nobody answered it, and the agent went on by itself. That stays in the chat, also
+      when it is read back: what the agent decided is in its next words. */
+  private questionResolved(id: string, letGo?: QuestionRow['letGo']): void {
     const question = this.questions.get(id)
     if (!question) return
     this.questions.delete(id)
+    if (letGo && !question.row) this.showQuestion(question)
     if (!question.row) return
     this.questionRows.delete(question.row)
     const item = this.rowAt(question.row)
     // Answered here it says how already; answered elsewhere, what was picked isn't told.
     if (item?.kind === 'question' && item.state === 'open')
-      this.put({ ...item, state: 'answered', answers: {} })
+      this.put({ ...item, state: 'answered', answers: {}, ...(letGo ? { letGo } : {}) })
   }
 
   /* ---------- Out ---------- */
@@ -1781,16 +1777,6 @@ export class ChatMirror {
     if (this.moves.delete(id)) this.removeItem(id)
   }
 
-  /** Whether the window turned plan mode on or off since the last turn it saw start. */
-  get planWasChosen(): boolean {
-    return this.planChosen
-  }
-
-  /** A chat read anew keeps the plan choice the window made in the mirror it replaces. */
-  keepPlanChoice(): void {
-    this.planChosen = true
-  }
-
   /** Words each "moved to another agent" line again, as `noticeText` says it now (the agents'
       list came after the chat was read). True when a line changed. */
   renameNotices(): boolean {
@@ -1811,8 +1797,6 @@ export class ChatMirror {
   }
 
   patchInfo(info: Partial<ChatInfo>): void {
-    if (info.setup && (info.setup.plan === true) !== (this.info.setup.plan === true))
-      this.planChosen = true
     this.tell(info)
   }
 
