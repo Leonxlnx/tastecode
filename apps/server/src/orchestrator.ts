@@ -149,6 +149,7 @@ import type {
   ProviderId,
   ProviderLimitSource,
   ProviderRuntimeSettings,
+  QuestionSettings,
   ResultOf,
   QueuedTurn,
   SeenChange,
@@ -225,6 +226,7 @@ import { runGitCommand } from './workspace-git.js'
 import { SUBAGENT_LIMITS, subagentSlots } from './subagent-limits.js'
 import { formAnswers, typedWords } from './typed-words.js'
 import { readsOnlyBy, turnCheckTask } from './turn-check.js'
+import { QUESTION_DEFAULTS, QuestionWait } from './question-wait.js'
 import { endedByRestart, runUntilCheck, UntilRuns } from './until.js'
 import {
   accountRoom,
@@ -823,6 +825,17 @@ export class Orchestrator {
   readonly #browserGrants = new BrowserTurnGrants()
   /** Browser asks the turn's grant answered: their own resolved events are not recorded. */
   readonly #grantedAsks = new Set<string>()
+  /** Questions the person has not answered: told to go on when the chat's time for one is up. */
+  readonly #questions = new QuestionWait({
+    settings: (threadId) => this.#questionSettings(threadId),
+    answer: (threadId, requestId, answers, by) => {
+      // Nobody is there to see what the agent does to the computer next. Turned off, the person
+      // is at the window and said so.
+      if (by === 'wait') this.respondToUserInput(threadId, requestId, answers)
+      else this.#get(threadId).session.respondToUserInput?.(requestId, answers)
+    },
+    log: (line) => this.#onLog(line),
+  })
   /** The turn of each chat that only plans, while it runs (set by #commitRecord). */
   #planTurnIds = new Map<string, string>()
   /**
@@ -8250,6 +8263,38 @@ export class Orchestrator {
     session.respondToUserInput(requestId, answers)
   }
 
+  /** How much longer an open question may stand unanswered; `hold`: the person is on it, so
+      its time starts over first. Null: as long as it takes. */
+  questionWait(
+    threadId: string,
+    requestId: string,
+    hold: boolean,
+  ): { leftMs: number; ofMs: number } | null {
+    if (hold) this.#questions.held(threadId, requestId)
+    return this.#questions.left(threadId, requestId)
+  }
+
+  /** The chat's question settings changed: its open questions, and its sub-agents', follow. */
+  questionSettingsChanged(threadId: string): void {
+    for (const asking of this.#questions.chats())
+      if (asking === threadId || this.#questionOwner(asking) === threadId)
+        this.#questions.changed(asking)
+  }
+
+  /** The chat a sub-agent's or a side chat's questions belong to; its own for any other. */
+  #questionOwner(threadId: string): string {
+    const root = this.#subagentRoot(threadId)
+    return this.#sideParents.get(root) ?? root
+  }
+
+  #questionSettings(threadId: string): QuestionSettings {
+    return (
+      this.#store.threadQuestions(threadId) ??
+      this.#store.threadQuestions(this.#questionOwner(threadId)) ??
+      QUESTION_DEFAULTS
+    )
+  }
+
   async interrupt(threadId: string, by: StopCause = 'client'): Promise<void> {
     // Every Stop of the chat ends its computer use, "Always" included.
     this.#computerUse.stopped(threadId)
@@ -8930,6 +8975,7 @@ export class Orchestrator {
     this.#subagents.childBackgroundWorkChanged(threadId, false, { ended: true })
     this.#noteBackground(threadId)
     this.#openRequests.delete(threadId)
+    this.#questions.forget(threadId)
     this.#runtimeOperationCounts.delete(threadId)
     this.#mcpOAuthThreads.delete(threadId)
     this.#threadApprovals.delete(threadId)
@@ -9133,6 +9179,7 @@ export class Orchestrator {
     await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
     this.#until.dispose()
+    this.#questions.dispose()
     this.#computerUse.dispose()
     const agentToolsClosed = this.#agentTools?.close()
     this.#agentToolGrants.clear()
@@ -9666,6 +9713,15 @@ export class Orchestrator {
     if (event.type === 'approval.resolved' && this.#grantedAsks.delete(event.id)) return
     // Asked on a card after all: what settles it is recorded.
     if (event.type === 'approval.requested') this.#grantedAsks.delete(event.request.id)
+    // With the chat's questions off the agent is told to decide for itself, without a card.
+    if (event.type === 'user_input.requested' && this.#questions.asked(threadId, event.request))
+      return
+    if (event.type === 'user_input.resolved') {
+      const letGo = this.#questions.resolved(threadId, event.id)
+      if (letGo?.unseen) return
+      if (letGo?.by === 'wait') event = { ...event, by: 'wait', waitedMinutes: letGo.waitedMinutes }
+      else if (letGo) event = { ...event, by: 'off' }
+    }
     // A card whose yes would allow the turn's further looking steps names that site, so the
     // chat can say so on the card (its last line; every reader of the ask skips it).
     const scope =

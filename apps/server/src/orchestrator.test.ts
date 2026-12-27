@@ -2129,6 +2129,80 @@ describe('idle thread runtime retention', () => {
     },
   )
 
+  const asksColour = (id: string, turnId: string): DomainEvent => ({
+    type: 'user_input.requested',
+    request: {
+      id,
+      turnId,
+      questions: [
+        {
+          id: 'colour',
+          header: 'Colour',
+          question: 'Which colour?',
+          allowOther: true,
+          secret: false,
+          options: [{ label: 'Red', description: 'Red' }],
+        },
+      ],
+      autoResolutionMs: null,
+      createdAt: 0,
+    },
+  })
+
+  it('lets the agent go on once a question stood unanswered for as long as the chat gives it', async () => {
+    vi.useFakeTimers()
+    const store = new Store(':memory:')
+    const { orchestrator, sessions, received } = harness(undefined, store)
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      store.setThreadQuestions(thread.id, { ask: true, waitMinutes: 2 })
+      session.emit(turnStarted(thread.id, 'turn'))
+      session.emit(asksColour('q', 'turn'))
+      await vi.advanceTimersByTimeAsync(119_999)
+      expect(session.userInputs).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(session.userInputs).toEqual([
+        { requestId: 'q', answers: { colour: [expect.stringContaining('after 2 minutes')] } },
+      ])
+      session.emit({ type: 'user_input.resolved', id: 'q' })
+      expect(received.at(-1)?.event).toEqual({
+        type: 'user_input.resolved',
+        id: 'q',
+        by: 'wait',
+        waitedMinutes: 2,
+      })
+    } finally {
+      await orchestrator.disposeAll()
+      vi.useRealTimers()
+    }
+  })
+
+  it('answers a question itself, unseen, in a chat with its questions off', async () => {
+    const store = new Store(':memory:')
+    const { orchestrator, sessions, received } = harness(undefined, store)
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      store.setThreadQuestions(thread.id, { ask: false, waitMinutes: null })
+      session.emit(turnStarted(thread.id, 'turn'))
+      const before = received.length
+      session.emit(asksColour('q', 'turn'))
+      await Promise.resolve()
+      expect(session.userInputs).toHaveLength(1)
+      session.emit({ type: 'user_input.resolved', id: 'q' })
+      expect(received).toHaveLength(before)
+      // A permission is never the app's to give.
+      session.emit({
+        type: 'approval.requested',
+        request: { id: 'run', kind: 'command', command: 'pnpm test', createdAt: 0 },
+      } as DomainEvent)
+      expect(received.at(-1)?.event).toMatchObject({ type: 'approval.requested' })
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it("keeps a background agent's question answerable after the user stops the turn", async () => {
     vi.useFakeTimers()
     const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)

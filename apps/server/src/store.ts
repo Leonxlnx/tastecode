@@ -24,6 +24,7 @@ import {
   ProviderContextSettingsMapSchema,
   ProviderIdSchema,
   ProviderRuntimeSettingsSchema,
+  QuestionSettingsSchema,
   SidebarSettingsSchema,
   SubagentAccountsSchema,
   PRODUCT_NAME,
@@ -45,6 +46,7 @@ import type {
   ProviderId,
   ProviderHistorySession,
   ProviderRuntimeSettings,
+  QuestionSettings,
   SidebarSettings,
   SessionSearchResult,
   SubagentAccounts,
@@ -759,6 +761,13 @@ CREATE TABLE IF NOT EXISTS thread_settings (
   model        TEXT,
   effort       TEXT,
   service_tier TEXT
+);
+
+-- What becomes of the questions a chat's agent asks. No row: it asks, and waits.
+CREATE TABLE IF NOT EXISTS thread_questions (
+  thread_id    TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+  ask          INTEGER NOT NULL,
+  wait_minutes INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -3762,15 +3771,39 @@ export class Store {
     const model = text(row?.['model'])
     const effort = text(row?.['effort'])
     const serviceTier = text(row?.['service_tier'])
+    const questions = this.threadQuestions(threadId)
     return {
       ...(model !== undefined ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(serviceTier ? { serviceTier } : {}),
       ...(approval ? { approval } : {}),
+      ...(questions ? { questions } : {}),
     }
   }
 
-  /** Replaces the model, effort and tier together; the access level is kept apart. */
+  /** What becomes of the agent's questions in a chat; undefined while nobody has said. */
+  threadQuestions(threadId: string): QuestionSettings | undefined {
+    const row = this.#db
+      .prepare('SELECT ask, wait_minutes FROM thread_questions WHERE thread_id = ?')
+      .get(threadId)
+    return QuestionSettingsSchema.safeParse({
+      ask: row?.['ask'] === undefined ? undefined : row['ask'] === 1,
+      waitMinutes: row?.['wait_minutes'],
+    }).data
+  }
+
+  setThreadQuestions(threadId: string, { ask, waitMinutes }: QuestionSettings): void {
+    this.#db
+      .prepare(
+        `INSERT INTO thread_questions (thread_id, ask, wait_minutes) VALUES (?, ?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET
+        ask = excluded.ask, wait_minutes = excluded.wait_minutes`,
+      )
+      .run(threadId, ask ? 1 : 0, waitMinutes)
+  }
+
+  /** Replaces the model, effort and tier together; the access level and what becomes of the
+      agent's questions are kept apart. */
   setThreadSettings(
     threadId: string,
     settings: Pick<ThreadSettings, 'model' | 'effort' | 'serviceTier'>,

@@ -2961,6 +2961,7 @@ export function startServer(
         })
         store.markThreadThisRun(thread.id, 'started')
         store.setThreadSettings(thread.id, p)
+        if (p.questions) store.setThreadQuestions(thread.id, p.questions)
         const earlierChanges = orchestrator.earlierChanges(thread.id)
         return { threadId: thread.id, ...(earlierChanges ? { earlierChanges } : {}) }
       }
@@ -3191,6 +3192,19 @@ export function startServer(
           throw new Error(`This turn runs in ${elsewhereName(p.threadId)}. Stop it there.`)
         await orchestrator.interrupt(p.threadId)
         return {}
+      }
+
+      case 'thread.questionWait': {
+        const p = parseParams(method, params)
+        return { wait: orchestrator.questionWait(p.threadId, p.requestId, p.hold === true) }
+      }
+
+      case 'thread.setQuestions': {
+        const p = parseParams(method, params)
+        if (!store.thread(p.threadId)) throw new Error(`Unknown chat: ${p.threadId}`)
+        store.setThreadQuestions(p.threadId, p.questions)
+        orchestrator.questionSettingsChanged(p.threadId)
+        return announceSettings(p.threadId)
       }
 
       case 'thread.setApproval': {
