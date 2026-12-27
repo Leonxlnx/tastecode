@@ -48,7 +48,7 @@ export const LUNERI_ZOOM_KEYS = {
  * after (as its Ctrl+Shift+Tab / Ctrl+Tab); toggleSessionPin: pins or unpins the chat that's
  * up; newProject: Open folder, its way of adding a folder; openPullRequests: Pull requests;
  * archiveSession: the chat row's Archive, for the chat that's up; toggleFastMode: the model
- * picker's Fast switch; toggleDesignMode: Creatify in the chat box that's up; switchProject:
+ * picker's Fast switch; switchProject:
  * the project picker of New chat's box, where the project of a chat is chosen (an open chat's
  * is fixed; Search, which the item used to open, lists chats first).
  * rollback and toggleIsolatedSession have no command there and stay out of the menu.
@@ -62,7 +62,6 @@ export const LUNERI_PAGE_COMMANDS = [
   'openPullRequests',
   'archiveSession',
   'toggleFastMode',
-  'toggleDesignMode',
   'switchProject',
 ] as const satisfies readonly NativeMenuAction[]
 

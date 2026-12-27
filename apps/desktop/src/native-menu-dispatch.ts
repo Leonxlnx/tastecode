@@ -1,24 +1,27 @@
-import type { NativeMenuActionMessage } from './menu-contract.js'
-
 type MenuTarget = {
   isDestroyed(): boolean
-  send(channel: 'harness:menuAction', message: NativeMenuActionMessage): void
+  send(channel: string, message: unknown): void
 }
 
 const MAX_PENDING_ACTIONS = 16
 
 /**
- * Holds native menu actions until the page that handles them has installed its
+ * Holds what was picked in the menus until the page that does it has installed its
  * listener. A new or reloading window accepts IPC before React has subscribed.
  */
-export class NativeMenuDispatch<Target extends MenuTarget> {
+export class NativeMenuDispatch<Target extends MenuTarget, Message> {
   readonly #ready = new WeakSet<Target>()
-  readonly #pending = new WeakMap<Target, NativeMenuActionMessage[]>()
+  readonly #pending = new WeakMap<Target, Message[]>()
+  readonly #channel: string
 
-  send(target: Target, message: NativeMenuActionMessage): void {
+  constructor(channel: string) {
+    this.#channel = channel
+  }
+
+  send(target: Target, message: Message): void {
     if (target.isDestroyed()) return
     if (this.#ready.has(target)) {
-      target.send('harness:menuAction', message)
+      target.send(this.#channel, message)
       return
     }
     const pending = this.#pending.get(target) ?? []
@@ -31,7 +34,7 @@ export class NativeMenuDispatch<Target extends MenuTarget> {
     const pending = this.#pending.get(target)
     this.#pending.delete(target)
     if (target.isDestroyed()) return
-    for (const message of pending ?? []) target.send('harness:menuAction', message)
+    for (const message of pending ?? []) target.send(this.#channel, message)
   }
 
   /** A navigation replaces the page; actions sent from now on wait for its listener. */

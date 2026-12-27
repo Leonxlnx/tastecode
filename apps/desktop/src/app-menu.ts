@@ -6,17 +6,16 @@ import type {
   NativeMenuShortcuts,
 } from './menu-contract.js'
 
+/** The menu of Windows and Linux, whose window shows no menu bar; the Mac's is mac-menu.ts. */
 type AppMenuOptions = {
-  appName: string
-  isMacOS: boolean
   isDevelopment: boolean
   shortcuts: NativeMenuShortcuts
   onAction: (action: NativeMenuAction, source: NativeMenuActionSource) => void
   onZoom: (action: 'in' | 'out' | 'reset') => void
   onOpenDiagnostics: () => void
   /**
-   * The page handles these keys itself (the luneri interface): on Windows and Linux the zoom
-   * keys and Ctrl+W are shown but not taken by the menu, so they reach the page.
+   * The page handles these keys itself (the luneri interface): the zoom keys and Ctrl+W are
+   * shown but not taken by the menu, so they reach the page.
    */
   pageOwnsKeys?: boolean
   /**
@@ -43,27 +42,6 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
   const pageKey: Partial<MenuItem> = options.pageOwnsKeys ? { registerAccelerator: false } : {}
 
   const template: MenuItem[] = [
-    ...(options.isMacOS
-      ? [
-          {
-            label: options.appName,
-            submenu: [
-              { role: 'about' },
-              separator,
-              action('Settings…', 'settings'),
-              action('Keyboard Shortcuts…', 'keybindings'),
-              separator,
-              { role: 'services' },
-              separator,
-              { role: 'hide' },
-              { role: 'hideOthers' },
-              { role: 'unhide' },
-              separator,
-              { role: 'quit' },
-            ],
-          } satisfies MenuItem,
-        ]
-      : []),
     {
       label: 'File',
       submenu: [
@@ -72,9 +50,9 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
         action('Switch Project…', 'switchProject'),
         action('Open Pull Requests', 'openPullRequests'),
         separator,
-        ...(options.isMacOS
-          ? [{ role: 'close' } satisfies MenuItem]
-          : [action('Settings…', 'settings'), separator, { role: 'quit' } satisfies MenuItem]),
+        action('Settings…', 'settings'),
+        separator,
+        { role: 'quit' },
       ],
     },
     {
@@ -86,7 +64,6 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
-        ...(options.isMacOS ? [{ role: 'pasteAndMatchStyle' } satisfies MenuItem] : []),
         { role: 'delete' },
         separator,
         { role: 'selectAll' },
@@ -143,24 +120,17 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
       label: 'Workspace',
       submenu: [
         action('Toggle Fast Mode', 'toggleFastMode'),
-        action('Toggle Creatify', 'toggleDesignMode'),
         action('Toggle Isolated Checkout', 'toggleIsolatedSession'),
       ],
     },
     {
       label: 'Window',
-      submenu: [
-        { role: 'minimize' },
-        { role: 'zoom' },
-        ...(options.isMacOS
-          ? [separator, { role: 'front' } satisfies MenuItem]
-          : [{ role: 'close', ...pageKey } satisfies MenuItem]),
-      ],
+      submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close', ...pageKey }],
     },
     {
       role: 'help',
       submenu: [
-        ...(!options.isMacOS ? [action('Keyboard Shortcuts…', 'keybindings')] : []),
+        action('Keyboard Shortcuts…', 'keybindings'),
         {
           label: 'Open Diagnostics Folder',
           click: options.onOpenDiagnostics,

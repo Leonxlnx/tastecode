@@ -32,10 +32,9 @@ describe('LUNERI_MENU_KEYS', () => {
     ])
   })
 
-  it('sends Archive, Fast and Creatify as page commands', () => {
+  it('sends Archive and Fast as page commands', () => {
     expect(luneriRouteFor('archiveSession')).toEqual({ command: 'archiveSession' })
     expect(luneriRouteFor('toggleFastMode')).toEqual({ command: 'toggleFastMode' })
-    expect(luneriRouteFor('toggleDesignMode')).toEqual({ command: 'toggleDesignMode' })
     expect(luneriRouteFor('toggleIsolatedSession')).toBeUndefined()
   })
 

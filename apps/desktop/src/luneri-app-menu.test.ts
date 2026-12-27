@@ -6,11 +6,9 @@ import { NATIVE_MENU_ACTIONS, type NativeMenuAction } from './menu-contract.js'
 
 const hidden = new Set(unroutedLuneriActions(NATIVE_MENU_ACTIONS))
 
-function template(isMacOS: boolean, hiddenActions?: ReadonlySet<NativeMenuAction>) {
+function template(hiddenActions?: ReadonlySet<NativeMenuAction>) {
   const onAction = vi.fn()
   const items = createApplicationMenuTemplate({
-    appName: 'Taste Code',
-    isMacOS,
     isDevelopment: false,
     shortcuts: {},
     onAction,
@@ -33,8 +31,8 @@ const labels = (items: MenuItemConstructorOptions[]) =>
   menuItems(items).map((item) => item.label ?? item.role ?? item.type)
 
 describe('application menu in the luneri interface', () => {
-  it.each([true, false])('has no item that does nothing there (macOS: %s)', (isMacOS) => {
-    const { items, onAction } = template(isMacOS, hidden)
+  it('has no item that does nothing there', () => {
+    const { items, onAction } = template(hidden)
     for (const item of menuItems(items))
       item.click?.(item as never, undefined, { triggeredByAccelerator: false } as never)
     const reached = onAction.mock.calls.map(([action]) => action as NativeMenuAction)
@@ -46,7 +44,7 @@ describe('application menu in the luneri interface', () => {
   })
 
   it('leaves out the hidden items, the menu they empty and the separators they strand', () => {
-    const { items } = template(false, hidden)
+    const { items } = template(hidden)
     for (const label of ['Open Restore Points…', 'Toggle Isolated Checkout'])
       expect(labels(items)).not.toContain(label)
     expect(items.map((item) => item.label ?? item.role)).toEqual([
@@ -80,14 +78,11 @@ describe('application menu in the luneri interface', () => {
     ])
     const workspace = (items.find((menu) => menu.label === 'Workspace')?.submenu ??
       []) as MenuItemConstructorOptions[]
-    expect(workspace.map((item) => item.label ?? item.type)).toEqual([
-      'Toggle Fast Mode',
-      'Toggle Creatify',
-    ])
+    expect(workspace.map((item) => item.label ?? item.type)).toEqual(['Toggle Fast Mode'])
   })
 
   it('keeps every item in the classic interface', () => {
-    const classic = template(false).items
+    const classic = template().items
     expect(labels(classic)).toContain('Open Restore Points…')
     expect(classic.map((item) => item.label ?? item.role)).toContain('Workspace')
   })
