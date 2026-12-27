@@ -158,15 +158,11 @@ describe('a chosen theme', () => {
 
   it('counts as the app’s own look everywhere while it is gone, and is remembered', async () => {
     const app = await chosen()
-    app.setOwnBackground(true)
     say([])
     expect(app.themesView().there.dark).toBe('syntax')
     expect(app.themesView().selection.dark).toBe('night')
-    // The switch over the wallpaper is the app's own theme's now, not the one's that is gone.
-    expect(app.themesView().ownBackground.dark).toBe(false)
     say([written('night', night)])
     expect(app.themesView().there.dark).toBe('night')
-    expect(app.themesView().ownBackground.dark).toBe(true)
   })
 
   it('opens the next window in its colours before the server has said a word', async () => {
@@ -186,31 +182,6 @@ describe('a chosen theme', () => {
     localStorage.setItem('yolren.theme.dark', 'night')
     dispatchEvent(new StorageEvent('storage', { key: 'yolren.theme.dark' }))
     expect(app.themesView().current.dark.name).toBe('Night')
-  })
-
-  it('leaves the wallpaper to the person, theme by theme', async () => {
-    const app = await chosen()
-    app.setOwnBackground(true)
-    expect(app.themesView().ownBackground).toEqual({ dark: true, light: false })
-    say([written('night', night), written('both', both)])
-    await app.chooseTheme('both')
-    expect(app.themesView().ownBackground.dark).toBe(false)
-    await app.chooseTheme('night')
-    expect(app.themesView().ownBackground.dark).toBe(true)
-  })
-
-  it('tells what a wallpaper’s run found once, not again and again', async () => {
-    const app = await chosen()
-    const told = vi.fn()
-    app.onThemes(told)
-    const theme = app.themesView().current.dark
-    const why = () => [{ file: 'a.png', reason: 'It does not open.', kind: 'error' as const }]
-    app.wallpaperFound(theme, why())
-    app.wallpaperFound(theme, why())
-    expect(told).toHaveBeenCalledTimes(1)
-    app.wallpaperFound(theme, [])
-    app.wallpaperFound(theme, [])
-    expect(told).toHaveBeenCalledTimes(2)
   })
 
   it('ends on the second of two quick choices, though the page turns a frame later', async () => {
@@ -233,14 +204,6 @@ describe('a chosen theme', () => {
     await Promise.all([first, second])
     expect(app.themesView().selection.dark).toBe('night')
     delete (document as { startViewTransition?: unknown }).startViewTransition
-  })
-
-  it('keeps a slider the person moved, and forgets one put back', async () => {
-    const app = await chosen()
-    app.setSlider('night', 'rain', 0.4)
-    app.setSlider('night', 'neon', 0.9)
-    app.setSlider('night', 'rain', undefined)
-    expect(app.slidersOf('night')).toEqual({ neon: 0.9 })
   })
 })
 

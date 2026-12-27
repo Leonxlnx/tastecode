@@ -15,3 +15,6 @@ try {
     document.head.append(sheet)
   }
 } catch {}
+// The first start's own window stands on Apple's glass (src/features/onboard/SetupWindow.tsx): its page
+// is see-through from the first paint.
+if (location.hash === '#setup') document.documentElement.dataset.setup = ''

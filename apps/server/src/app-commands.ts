@@ -36,7 +36,7 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
   constructor(
     private readonly send: (socket: Client, command: AppCommand) => void,
     private readonly timeoutMs = 15_000,
-    /** Using a theme builds and tries its wallpaper program first, in each look it has. */
+    /** A theme's file may still have to be read, and the page changes in a fade. */
     private readonly themeTimeoutMs = 60_000,
   ) {}
 
