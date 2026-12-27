@@ -292,8 +292,8 @@ An imported chat reads like one made here: your message, one line for the work, 
   model that can't run comes from `cantRun()` (was "which Yolren can’t run yet. Pick a Claude
   Code model to send."); `<DraftBack …/>` is mounted before `.yl-chat__card` (answers). Why: any
   agent and model; a refused message comes back into the box.
-- `ModelPicker.tsx` (agents): the info card's Intelligence, Speed and Context rows show only
-  where reported. Why: the server reports none of them.
+- `ModelPicker.tsx` (agents): the info card's Intelligence and Speed rows are gone. Why: no agent
+  reports them. What stands there since 2026-12-26 is under "the model picker's card" below.
 - `AgentsCard.tsx` (agents): names the first two agents ("…, … or another agent" when there are
   more) and shows up to four logos through `logoFor`; the install line names agents instead of
   "Claude Code or Codex". Why: the card was drawn for two agents.
@@ -352,8 +352,7 @@ An imported chat reads like one made here: your message, one line for the work, 
   the menu item was left out because nothing in the page answered it.
 - `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
   (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`;
-  Toggle Fast Mode with `toggleFast`, Toggle Creatify with `setCreatify` for the box
-  `creatifyBoxOf` names; Switch Project… brings New chat up and clicks the project chip
+  Toggle Fast Mode with `toggleFast`; Switch Project… brings New chat up and clicks the project chip
   `shownProjectChip` finds, qa10c bug 6);
   the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
   `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
@@ -601,8 +600,9 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
 ### `apps/ui/src` centered New chat (2026-12-24)
 
 Use `3943be286` as the visual reference. In `pages/NewDesign.tsx`, keep the background,
-`features/home/HomeLine.tsx` and a single composer together. The original grid in
-`styles/features/home.css` keeps typing at the center when the project changes. Recent chats and
+`features/home/HomeFace.tsx` and a single composer together (until 2026-12-26 a sentence,
+`HomeLine.tsx`; since then the face the person sets or has an agent draw, with its editor, all in
+`features/home/`, ours). The grid in `styles/features/home.css` keeps typing at the center when the project changes. Recent chats and
 their menus stay in `ChatList.tsx`. The empty box in `Composer.tsx` recalls a prompt on Arrow Up.
 
 ### `apps/ui/src`: the animated background (2026-12-11)
@@ -655,27 +655,22 @@ engine's `engine/chat/review.ts`; the messages in `packages/host-contracts/src/r
 - Polish (2026-12-18): a disabled Keep, Undo or Put back hides its hover card, as a disabled
   `.yl-set__btn` in the chat does (`chat.css`); it stayed grey while the action ran.
 
-### Plan mode (2026-12-11)
+### Plans (2026-12-11; plan mode taken out 2026-12-26)
 
-A chat can plan first: its agent explores and writes a plan but changes no files, and the plan
-comes back as a card with Build it and Revise. His mode menu's reference has a Plan row
-(`DESIGN.md`); it is wired here. Ours: `chat/plan.ts` (the row and every word), `chat/PlanCard.tsx`
-(his wrap-up box holding a plan), `styles/features/plan.css`, the engine's part.
+A plan an agent hands over is a card with Build it and Revise. The chat box could also ask for
+one (a Plan row in the Mode menu and `/plan`); the designer had that taken out on 2026-12-26
+("remove plan mode"), so no message goes with `plan: true` from here and no chat opens in plan
+mode. The server and the contracts keep it: other clients share them. Ours: `chat/plan.ts` (the
+card's words), `chat/PlanCard.tsx` (his wrap-up box holding a plan), `styles/features/plan.css`.
 
 - `packages/host-contracts/src/index.ts`: `ChatSetup` is `{…} & ChatSetupExtras` (`plan?`) and
   the text `ChatItem` is `({…} & ChatTextExtras)` (`plan?: 'native' | 'plain'`), both from
-  `chat-extra.ts`; the import names them. Why: a chat's plan mode and its plans.
-- `Composer.tsx`: `planning` state, kept from the chat's `setup.plan` (one more field in the
-  setup stamp); where the agent can plan (`AgentCan.plan`), the Mode menu lists `PLAN_MODE`
-  after the access levels and the chip shows it while plan mode is on (`chip` in place of
-  `mode` in the chip and the menu's `value`); picking an access level ends plan mode; `choose`
-  takes `plan`; a message goes with `plan: true` in plan mode; `/plan` toggles it. Why: the
-  toggle on the chat box.
+  `chat-extra.ts`; the import names them. Why: a turn's plan, and chats of other clients.
 - `chat/ChatView.tsx`: a text row with `plan` is a `PlanCard`; `readyPlan`, the newest plan with
   nothing said since, looked for only while the chat is at rest, and `early` says for a plan
   whether it is not that one. Why: the card offers Build it and Revise on the plan to build.
-- `chat/commands.ts`: `/plan` in `OWN`, offered only with `CommandContext.plan`, and an agent's
-  own `/plan` hidden. Why: plan mode from the keyboard.
+- `chat/commands.ts`: an agent's own `/plan` is hidden. Why: it would start a mode the chat box
+  neither shows nor ends.
 
 ### A message sent while the agents load (QA round 8, 2026-12-12)
 
@@ -1431,19 +1426,22 @@ fixed colour of his gets the same treatment.
 - Keep the original layout in `styles/chat.css`, `desktop.css`, `panel.css` and `new-design.css`.
   Preserve the size choices, prompt recovery, keyboard focus and the long-chat performance fixes.
 
-### `apps/ui/src`: hold the slider's edge for a mode (2026-12-24)
+### `apps/ui/src`: a mode at the effort slider's end (2026-12-24, remade 2026-12-26)
 
-- `pages/EffortPicker.tsx`: holding within 30 px of the slider's left end fills and flips the
-  mode's pill (Ultracode), and the level held before comes back; the tab names the mode meanwhile.
-  The pill itself moved out to `features/agentset/ModePill.tsx` with `styles/mode-pill.css`
-  (both ours). Why: Karol asked for a hold on the left edge that turns Ultracode on.
-- `Composer.tsx`, `models.ts`: Codex's Persistent is that same pill beside the slider, not its last
+- `pages/EffortPicker.tsx`: the mode a model offers (Ultracode) is the end of the slider's track:
+  its name on a seat past the highest level, from `features/agentset/ModeButton.tsx` with
+  `styles/features/models.css` (both ours). The slider's measures come from `trackOf`; without a
+  mode they are his. Why: Karol asked for the modes to be apart from the levels; as a pill, then a
+  button beside the slider, they came late and looked randomly placed to the designer.
+- `Composer.tsx`, `models.ts`: Codex's Persistent has that same seat, and is not the slider's last
   level (`useEffortScale` in `features/agentset/modes.tsx`, ours). Codex takes it in the level's
-  place, so while it is on the chip reads "Persistent" alone and the slider stands empty
+  place, so while it is on the chip reads "Persistent" alone and the thumb stands on its name
   (`EffortPicker.tsx`, `data-empty`); the level before it comes back when it is turned off, picking
   a level turns it off, and carrying the top level over from another model never lands on it. Where
-  a tier of the model already has the pill (GPT-6.2 Sol's Ultrafast) it stays the last level. Why:
-  Karol asked for Persistent to be its own hold switch, never shown together with a level.
+  a tier of the model already has the seat (GPT-6.2 Sol's Ultrafast) it stays the last level. Why:
+  Karol asked for Persistent to be a switch of its own, never shown together with a level.
+- `pages/EffortPicker.tsx`: the level's tab goes before the slider draws back, and a control hidden
+  under the open slider fades back in. Why: both were cut off or back in one frame.
 
 ### `apps/ui/src` chat reliability changes (2026-12-24)
 
@@ -1648,6 +1646,272 @@ His files use them, with no other change to what they show:
 - `ChatList.tsx`: a chat name that is cut says itself in full on hover.
 - `panel/Files.tsx`: a new file opens in the chat it was made in. `panel/Changes.tsx` tells the
   commit form which folder its list is of, so that a drafted message outlives a change of chat.
+
+### `apps/ui/src`: the Mode menu, and a question nobody answers (2026-12-26)
+
+- `ChoiceMenu.tsx`: `hint` is gone; a `numbered` row's digit stands where the chosen row has its
+  check; a tray action with a switch takes `tune` (a pill before the switch that unfolds a setting
+  under the row, also with Arrow Right, and has the keys while it is open; a field in it can be
+  clicked into), and the menu glides (`data-moves`) when what unfolds
+  would leave the window. `styles/desktop.css`: `.yl-cm__num` without its keycap, `.yl-dd__hint`
+  gone, `.yl-dd[data-moves]`.
+- `Composer.tsx`: the Mode menu is `numbered width={288}` with no heading and no line on what a
+  mode does (`short` is gone from `places.ts` again); `wait` is kept,
+  stamped and sent with the chat's setup as `questions` is, and Ask me questions gets `WaitRuler`
+  as its `tune`. The folder menu opens under its button (`over` and `menuPlace.ts`'s `placeOver`
+  are gone).
+- `chat/outgoing.ts`: `Choices.wait` (minutes, or null for no limit).
+- `chat/items.tsx`: `Question` shows the time left in its tray, starts it over while someone is
+  on the card, and says in the chat when nobody answered. `chat/rows.ts` (ours) keeps that line
+  in sight when the turn folds; `chat/copy-markdown.ts` writes it.
+- Ours: `features/questions/`, `styles/features/questions.css`, `engine/chat/questions.ts`.
+- Why: the menu did not look like the others; the switch had gone because the engine told every
+  agent's chats that questions can't be turned off, which the server now can
+  (`thread.setQuestions`).
+
+### `apps/ui/src`: the model picker's card and colour, Waiting, corners (2026-12-26)
+
+- `ModelPicker.tsx`, `models.ts`: the card beside the list has the designer's bars and one-word rows
+  again, on facts (`Model.facts`, from `features/agentset/about.ts`, ours): Effort, Cost, Context,
+  Also, Released, each only where known; its height glides. The cost is the API list price the
+  server keeps (`apps/server/src/model-prices.ts`, sent as `price` on a model). Why: the ratings he
+  drew are reported by no agent, so the card stood empty.
+- `ModelPicker.tsx`: the model in use, dots and the card's logo and bars take a `data-tint`
+  (`features/agentset/tint.ts`, ours), as do the effort chip and slider in
+  `pages/EffortPicker.tsx`. `settings/Models.tsx` (ours) chooses it. The highlight stays grey.
+- `styles/desktop.css`: the line beside Older models' rows fades as they fold. Why: it was cut off
+  in one frame.
+- `ModuleNav.tsx`: Waiting is a row only while something waits; it keeps its place in the saved
+  order (`withAway`), opens and folds, and its icon is wrapped for the ring that leaves it.
+- `styles/desktop.css`, `styles/chat.css`, `menu.ts`: the corners of `.yl-dd`, `.yl-slash__card`,
+  `.yl-slash__about`, `.yl-plan`, `.yl-edit`, `.yl-queue` and its card, and of the highlight in a
+  menu's rows, never add up to more than the box is high. Why: in a menu with one row or none the
+  app's Chromium cut a corner off in a straight line.
+
+### `apps/ui/src`: the Mac's menu bar (2026-12-26)
+
+The rows are ours, in `features/menubar/`: `bar.ts` gathers what the parts of the window say and
+sends it, `windowMenus.ts`, `chatRows.ts` and `BoxMenu.tsx` are the rows themselves. The shell
+draws them (`apps/desktop/src/mac-menu.ts`). In his files:
+
+- `pages/NewDesign.tsx`: draws `MenuBar` with what the window does itself; closing a tab or a tool
+  (⌘W) is `closeOne`, which the menu shares.
+- `ChatList.tsx`: draws `ChatMenu` for the chat that's up. What a row's menu does moved from
+  `pickForChat` into `doForChat(choice, chat)`; `onReveal` opens the sidebar for Rename.
+- `Composer.tsx`: draws `BoxMenu`. The model's, the mode's and the questions' handlers got names
+  (`pickModel`, `pickMode`, `flipQuestions`, `settleWait`), used by both.
+
+### `apps/ui/src`: the right panel's Browser, Chat info and Files (2026-12-26)
+
+- `RightPanel.tsx`, `pages/NewDesign.tsx`, `PageTabs.tsx`, `styles/desktop.css`, `styles/panel.css`:
+  the panel has a second width, for Browser (`PANEL_WIDTH.browser`, `paneWidth`), and glides to it
+  and back. `yolren.panel` keeps it as `browser`, only once it was dragged.
+- `panel/Info.tsx` is laid out anew; its styles moved from `styles/chat.css` to
+  `styles/features/info.css` (ours). `modelShown`, `usedTokens` and what Commit and Create PR send
+  are as they were. `features/editors/FolderChip.tsx` (ours) can be a row.
+- `styles/panel.css`: `.yl-button` is a soft grey fill without an edge or a shadow, and wears
+  `yl-hov` (`panel/parts.tsx`, `Recover.tsx`, `chat/Nothing.tsx`, `chat/ChatView.tsx`).
+- `panel/Files.tsx`, `panel/parts.tsx`: the name field's timer ends with its field, New folder turns
+  an open New file field into its own, and what gave way to the field or came back at once goes
+  through `flip.ts` (`flip` on `Empty`). The open folders are read again as a turn ends and as the
+  window comes back.
+
+### `apps/ui/src`: colour, and how menus open (2026-12-26)
+
+- `styles/desktop.css`, `chat.css`, `panel.css`: the logo's violet (`--yl-accent` and its three
+  others on `:root`, a theme's own accent first) on Send, the chat's main buttons, switches that are
+  on, chosen answers, the unread dot, New project's Create, the agents card and the caret. The
+  other ink stays. Why: the designer asked for more colour where it is needed, Send first.
+- `Composer.tsx`: Send takes the `data-tint` of the model in use, as the effort slider beside it
+  does. Stop stays ink, and its sign comes in as Send's goes.
+- `styles/desktop.css`: `yl-dd-in`, `yl-dd-show` and `yl-dd-out` fade every menu while it grows the
+  last 4% out of what opened it, instead of a fade and a 4px slide; none has its own. Why: the
+  designer asked for something different, then, of a first one that ran a `clip-path` along the
+  sheet, for a normal one that doesn't stutter.
+- `glide.ts` (`atRest`, `heightOf`), used in `menu.ts`, `ModelPicker.tsx`, `ChoiceMenu.tsx`,
+  `IconMenu.tsx`, `ImagePeek.tsx`, `SlashMenu.tsx`, `panel/QuickOpen.tsx`: sizes and places are read
+  as they are once the menu has opened. Why: they were measured on its first, smaller frame.
+
+### `apps/ui/src`: the first start (2026-12-26)
+
+The steps are ours, in `features/onboard/`: `Onboarding.tsx` draws them, `QuestionSteps.tsx`,
+`AgentsStep.tsx` and `ChatsStep.tsx` say what each asks, `Rows.tsx` is the menus' rows. On a Mac
+they stand in a window of their own (`SetupWindow.tsx`, at `#setup`), on Apple's Liquid Glass
+(`apps/desktop/src/setup-window.ts`, `apps/desktop/native/glass.m`), while the main window waits
+hidden; elsewhere, and where that window can't be had, in the main one. In his files:
+
+- `Welcome.tsx`: asks the shell for that window. `App.tsx` draws the page at `#setup`.
+- `main.tsx`, `agents.ts`, `chat/store.ts`: what one window of the app does for all asks
+  `isMainWindow()` (`windowKind.ts`, ours) instead of looking for the side chat's address. Why: the
+  setup's window would have done it as well.
+- `menu.ts`: the light on a menu's row goes from as far as it had come. Why: left before it was all
+  there, it shone on to its end and was then gone from one frame to the next.
+- `ChoiceMenu.tsx`: a choice without an icon leaves no empty column for one. Why: the import's
+  time menu, and three more, stood indented by a column nobody used.
+- `styles/desktop.css`: the chat list scrolls down only (`overflow: hidden auto`). Why: with only
+  the one direction set the other scrolled as well, and a bar stood along its foot.
+- `styles/tokens.css`: the page of the setup's window has no ground of its own.
+- Why: the four steps looked like a page of Settings, and an agent took two presses, one to install
+  it and one to sign in.
+
+### `apps/ui/src`: Settings as a pop-up (2026-12-27)
+
+- `Settings.tsx`: a sheet over the window instead of a page. `SECTIONS` stay as they were (search,
+  commands and the server's words still name them); `PAGES` puts them on eight pages, `PageBar`
+  draws the pages' pictures (`settings/PageIcons.tsx`, ours), `keepInside` keeps Tab in it. Its
+  layout is `styles/features/settings-sheet.css` (ours); what that replaced in
+  `styles/desktop.css` is gone (the list of sections, the title row, the search in it).
+- `Settings.tsx`, agents: one line per agent with one account (`AccountRow`'s `alone`), the ones
+  not installed under a heading of their own with `InstallAct`. A page's tools stand beside its
+  tabs (`PageTop` in `settings/parts.tsx`, ours).
+- `pages/NewDesign.tsx`: Settings is a state of the window (`settingsOpen`), kept hidden in an
+  Activity while closed. The close key closes it before a tab; a page asked for from it closes
+  it as well.
+- `pageKinds.tsx`: no kind for Settings. A Settings tab saved before is left out at the next start.
+- Settings' own pages (`settings/*`, `features/backdrop/Appearance.tsx`,
+  `features/themes/ThemePicker.tsx`, `features/sidebar/ArchiveSetting.tsx`,
+  `features/agentset/TintChoice.tsx`, `features/imports/ImportPicker.tsx`) lost the sentences that
+  only explained, and their cards.
+- Why: the user found the old page overloaded and unlike the rest of the app, and wanted a pop-up
+  with its own pictures.
+
+### `apps/ui/src`: Settings with a sidebar, and Usage (2026-12-27)
+
+- `Settings.tsx`: the pictures along the top and the tabs in a page are gone. `GROUPS` puts the
+  sections in a sidebar (`PageList`), the page stands beside it on a card of its own. General is
+  regrouped (Notifications, Chats, Saved prompts, Window), agents share one field per group.
+- `settings/PageIcons.tsx`, `styles/features/settings-icons.css` (ours): an icon per section, one
+  plain colour a tile. `styles/features/settings-sheet.css` (ours) gives every page the same
+  groups, rows and controls; `settings-pics.css` is gone.
+- `settings/Usage.tsx`, `features/usage/UsageChart.tsx`, `styles/features/usage.css`: remade.
+  "Show plan limits as" moved here from General; `settings/limits.ts` (ours) reads limits that
+  have run out again, for Agents and for Usage.
+- `settings/{McpServers,SkillList,Schedules,Phone,Models}.tsx`: a page with nothing on it shows
+  `Nothing` (`settings/parts.tsx`) instead of a bare line.
+- Why: the user found the pictures on top and the pages under them inconsistent, and wanted a
+  sidebar with coloured icons and Usage's history remade.
+
+### `apps/ui/src`: Settings as one surface with outlined cards (2026-12-27)
+
+- `Settings.tsx`: the page stands on the window's own ground, no longer on a card. General says
+  what each row does in its name and has no group names; Look is called Appearance again; the
+  sidebar's groups are what is changed most, Tools and Syntax. `Foot` is the blurred bottom edge.
+- `settings/parts.tsx` (ours): `Pick` is a value with arrows; new `Info`, `GoRow` and `Arrows`;
+  `SettingRow` and `Toggle` take `info`.
+- `ChoiceMenu.tsx`: `toEnd` lets a menu end where its button does.
+- `settings/PageIcons.tsx` (ours): one white line drawing per tile, without movement.
+- `settings/About.tsx`, `settings/DotBoard.tsx` (ours): the wall of dots, and rows for the help
+  pages.
+- `features/backdrop/Appearance.tsx`, `features/reading/ReadingSetting.tsx`,
+  `settings/{Usage,Schedules}.tsx`, `features/mcp/AgentPicker.tsx`: `Pick` in place of segments
+  and chips.
+- Why: the user sent a Mac browser's settings window as the reference and found the last version
+  confusing, its icons weird and moving for no reason.
+
+### `apps/ui/src`: Settings on one set of sizes, from the app's own parts (2026-12-27)
+
+- `Settings.tsx`: the page's name as plain words; options of one line each; solid row icons.
+- `settings/PageIcons.tsx`, `settings/RowIcons.tsx`, `settings/Cover.tsx`,
+  `styles/features/about.css` (ours): one-tone page icons, solid row icons, About's cover.
+  `settings/DotBoard.tsx` is gone.
+- `settings/{About,AgentGroups,ComputerUse,Phone,SavedPrompts,SkillList,Usage,parts}.tsx`,
+  `features/agentset/TintChoice.tsx`, `features/backdrop/Appearance.tsx`,
+  `features/reading/ReadingSetting.tsx`, `features/sidebar/ArchiveSetting.tsx`,
+  `features/themes/ThemePicker.tsx`, `features/imports/ImportPicker.tsx`: rows have their icon.
+- `styles/features/{settings-sheet,settings-icons,usage,reading}.css`: rewritten on one set of
+  sizes (`DESIGN.md`).
+- `ChoiceMenu.tsx`, `styles/desktop.css`: a menu that ends with its button has its checks under
+  the button's arrow; one without a foot has no line and no shadow under its rows.
+- Why: the user found the last version copied from the reference and inconsistent, its dropdowns
+  unlike the chat box's and its icons hard to see.
+
+### `apps/ui/src`: plain forms in Settings (2026-12-27)
+
+- `settings/Schedules.tsx`, `styles/features/schedules.css`: a new schedule is one field and a row
+  each for project, repeat, time, model and mode. It is named by its words
+  (`features/schedules/schedules.ts`, `nameOf`).
+- `settings/parts.tsx`: `Words` (a field for a prompt) and `useInSight`.
+- `settings/{SavedPrompts,McpServers,ApiConnection,DevicesShare,DevicesParts,HeadlessForm}.tsx`,
+  `styles/features/settings-sheet.css`: forms are rows; rows with a menu in place of segments; a
+  connection's kind is read from what is typed.
+- `Settings.tsx`: the page's top fades only while it is scrolled.
+- Why: the user found making a schedule horrible, the fade ran over boxes that weren't scrolled, and
+  they want simple settings.
+
+### Settings rebuilt, chat info, reviews and slow starts (2026-12-27)
+
+- `Settings.tsx`, `settings/*`, `features/backdrop/Appearance.tsx`, `features/themes/ThemePicker.tsx`,
+  `features/agentset/TintChoice.tsx`, `features/reading/ReadingSetting.tsx`,
+  `features/sidebar/ArchiveSetting.tsx`, `styles/features/settings-sheet.css`: nine pages instead of
+  thirteen, made with the pull request page's boxes; an agent has a page of its own with its
+  account, models, connections and skills; every row says in a line what it does; Appearance opens
+  on New chat, live. Out: `settings/Cover.tsx`, `styles/features/about.css`, `Crossfade.tsx`, the
+  `.yl-look*` tiles.
+- `panel/Info.tsx`, `styles/features/info.css`, `features/editors/FolderChip.tsx`: chat info as named
+  groups of labels and values, with every limit of the plan.
+- `engine/chat/service.ts`, `engine/chat/words.ts`: a message that has waited 4 s for its agent says
+  "Starting Claude Code" (the agent's own name). `packages/adapter-claude-code/src/adapter.ts`: Claude
+  Code gets three minutes to start, not one.
+- `chat/ChatView.tsx`, `styles/chat.css`: "esc to stop" is out; Escape and the chat box's button stop.
+- `styles/desktop.css`: a chat row's time is gone before Pin and Archive come in.
+- `ChoiceMenu.tsx` (`near`), `pr/Details.tsx`, `pr/Review.tsx`, `styles/features/git.css`: a pull
+  request's Details menus open where the row was pressed, and once, with their options read ahead;
+  a review is a card with Comment, Request changes and Approve.
+- `features/agentset/ModeButton.tsx`, `styles/features/models.css`: Ultracode has a bolt, a fill that
+  grows stronger toward it and one light as it comes on.
+- Why: the user found Settings hard to use, chat info poorer than before, and named each of the rest.
+
+### Settings, second round, and Claude Code's skills (2026-12-27)
+
+- `settings/Slide.tsx`: a page behind a row, and a tab, come in from the side.
+- `Settings.tsx`, `settings/SettingsSearch.tsx`, `styles/features/settings-sheet.css`: names over the
+  sidebar's groups, a small search field, tiles with an edge.
+- `settings/Accounts.tsx`, `settings/SigningIn.tsx`, `settings/InstallCard.tsx`,
+  `features/agentset/setUp.ts` (from the onboarding's AgentsStep): signing in, and Set up as install and
+  sign-in in one press.
+- `settings/Usage.tsx`, `features/usage/UsageChart.tsx`, `styles/features/usage.css`: one column of bars,
+  models under their agent, periods beside each other, no card at the pointer.
+- `settings/Schedules.tsx`, `features/shortcuts/ShortcutsPage.tsx`: three schedules to begin with; keys as
+  a Mac's caps.
+- `packages/adapter-claude-code/src/local-commands.ts` (`listClaudeSkills`),
+  `apps/server/src/{provider-controls,provider-capabilities}.ts`: the server lists Claude Code's skills from the
+  folders it loads them from (project, user, plugins that are on, and the signed-in claude.ai
+  account's copy). `engine/skills/service.ts`: Skills shows the user's own beside the project's.
+- Why: the user's review of the round before.
+
+### Settings, third round, and what flickered (2026-12-27)
+
+- `settings/Slide.tsx`: a page no longer flashes after it slid in. `ChoiceMenu.tsx`: a menu stays as it
+  was while it closes (it said "Nothing matches" and lost its field).
+- `places.ts`, `apps/desktop/src/{main,preload}.ts` (`keepStorage`): a project's icon and colour go to the
+  disk at once; they were lost when the app ended soon after.
+- `apps/server/src/update-check.ts`: a build from the source is compared with its own branch, and work of
+  its own on top of the newest commit is up to date. `settings/About.tsx`: one button from the check to
+  Update now.
+- `features/browser/history.ts`, `settings/BrowserHistory.tsx`, `panel/Browser.tsx`: the pages opened in
+  the Browser, on this computer only, without an agent's session and this computer's own pages.
+- `Settings.tsx`, `settings/{Accounts,Phone,Schedules,Usage,PageIcons}.tsx`, `features/usage/LimitRing.tsx`:
+  About at the foot, an account's menu, rings, ideas for schedules, a phone's first row, livelier icons.
+- `pr/Details.tsx`: the arrow stands beside the value it changes, its menu under it.
+- `styles/chat.css`, `styles/desktop.css`: the marks at a chat's right edge swell under the pointer; the
+  scroll bars of the chat and of the chat list fade in and out.
+- `apps/desktop/src/setup-window.ts`, `styles/features/onboard.css`: a stronger tint on the first start's
+  glass.
+- Why: the user's review of the round before.
+
+### New chat without a background (2026-12-27)
+
+- Out: `features/backdrop`, `assets/backdrop` (3.9 MB of pictures), `styles/features/backdrop.css`,
+  `scripts/backdrop-logo.mjs`, `features/composer/BarLens.tsx`, `features/home/FaceMini.tsx`, and of
+  `features/themes` what drew a wallpaper (`ThemeBackdrop`, `stage`, `wallpaper*`). The setting Behind chats
+  too went with them.
+- `settings/Appearance.tsx` is new: colors, text size, the headline, and Edit the headline
+  (`features/home/askEdit.ts`). `features/home/{picture.ts,Range.tsx}` came over from the old folder.
+- `docs/THEMES.md`, `packages/themes/src/{guide,css}.ts`, `apps/server/src/agent-tools-mcp.ts`: a theme's
+  `wallpaper` is still read and has no visible effect; agents are no longer told to write one.
+- Left alone: the host's `background.*` messages and the picture a person kept through them, and the themes
+  that come with the app, whose files still name a wallpaper.
+- Why: the user is taking the backgrounds out of the product.
 
 ### Removed here (13)
 
