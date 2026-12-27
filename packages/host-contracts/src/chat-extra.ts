@@ -21,6 +21,33 @@ export type ChatSetupExtras = {
   /** Plan mode: the chat's next message asks the agent for a plan and changes no files. Only
       for an agent that can (`AgentCan.plan`). Absent: an ordinary message. */
   plan?: boolean
+  /** How many minutes a question of its agent may stand unanswered before the agent goes on by
+      itself (`questions` off: it never asks). Absent or null: as long as it takes. */
+  wait?: number | null
+}
+
+/** What a question carries beyond the designer's fields. */
+export type ChatQuestionRowExtras = {
+  /** Nobody answered it and the agent was told to decide for itself: the time the chat gives a
+      question was up (`minutes`), or its questions were turned off while it was open. */
+  letGo?: { by: 'wait'; minutes: number } | { by: 'off' }
+}
+
+/** Asked of the host about an open question: answered with `chat.questionWait`. */
+export type ChatQuestionWaitMessage = {
+  type: 'chat.questionWait'
+  id: string
+  chat: string
+  item: string
+  /** The person is on it (picking, typing): its time starts over first. */
+  hold?: boolean
+}
+
+/** How much longer it may stand unanswered, of how long; null: as long as it takes. */
+export type ChatQuestionWaitHostMessage = {
+  type: 'chat.questionWait'
+  id: string
+  wait: { leftMs: number; ofMs: number } | null
 }
 
 /** What the agent's words carry beyond the designer's fields. */
