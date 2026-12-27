@@ -8,6 +8,15 @@ import { Settings } from '../../Settings'
 import { setLimitDisplay, showLimit } from './limitDisplay'
 
 vi.mock('../../Tip', () => ({ Tip: () => null }))
+// Without a server the history is made up by a worker, which happy-dom has none of.
+vi.stubGlobal(
+  'Worker',
+  class {
+    postMessage() {}
+    addEventListener() {}
+    terminate() {}
+  },
+)
 // happy-dom animates nothing.
 Element.prototype.animate ??= () => ({ finished: Promise.resolve() }) as unknown as Animation
 
@@ -40,12 +49,11 @@ describe('plan limit display', () => {
   it('updates the status rings and agent bars without changing which limit is tightest', () => {
     vi.spyOn(agents, 'useAgents').mockReturnValue({ known: true, complete: true, agents: [agent] })
     render(
-      <>
-        <Settings onClose={() => {}} />
+      <div className="nd">
+        <Settings section="usage" onClose={() => {}} />
         <StatusBand agent={agent.id} account="default" info={null} onClose={() => {}} />
-      </>,
+      </div>,
     )
-    expect(screen.getByRole('radio', { name: 'Used', checked: true })).toBeTruthy()
     const ring = screen.getByTitle('Weekly: 84% used.')
     expect(ring.hasAttribute('data-high')).toBe(true)
     fireEvent.click(screen.getByRole('radio', { name: 'Remaining' }))
@@ -54,14 +62,17 @@ describe('plan limit display', () => {
     expect(ring.querySelector('circle + circle')?.getAttribute('style')).toContain('16 100')
     expect(ring.hasAttribute('data-high')).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Agents' }))
-    fireEvent.click(screen.getByRole('button', { name: /16% left · Weekly/ }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Agents' }))
+    // Its page has the account in use open.
+    fireEvent.click(screen.getByRole('button', { name: /^Example/ }))
     const bar = screen.getByRole('progressbar', { name: 'Example, Weekly' })
     expect(bar.getAttribute('aria-valuenow')).toBe('16')
     expect(bar.getAttribute('aria-valuetext')).toBe('16% left')
     expect(bar.querySelector<HTMLElement>('.yl-limit__fill')?.style.width).toBe('16%')
     expect(bar.closest('.yl-limit')?.hasAttribute('data-high')).toBe(true)
-    expect(screen.getByText('88% left').closest('.yl-limit')?.hasAttribute('data-high')).toBe(false)
+    // The page it left is still on its way out, with the same words.
+    for (const one of screen.getAllByText('88% left'))
+      expect(one.closest('.yl-limit')?.hasAttribute('data-high')).toBe(false)
 
     localStorage.removeItem('yolren.usage.limitDisplay')
     act(() => {

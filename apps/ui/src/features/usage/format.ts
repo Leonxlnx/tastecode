@@ -46,6 +46,14 @@ export function formatTokens(value: number): string {
 export const formatValue = (value: number) =>
   value > 0 && value < 0.005 ? 'under $0.01' : money.format(value)
 
+/** The round number an axis ends on, its half as round: 1, 2, 4, 5, 6 or 8 of a power of ten. */
+export function niceTop(value: number): number {
+  if (value <= 0) return 0
+  const power = 10 ** Math.floor(Math.log10(value))
+  const step = [1, 2, 3, 4, 5, 6, 8, 10].find((one) => one * power >= value * 0.999) ?? 10
+  return step * power
+}
+
 /** "1 session", "84 sessions". */
 export const plural = (value: number, one: string, many: string) =>
   `${formatInteger(value)} ${value === 1 ? one : many}`
@@ -142,3 +150,7 @@ export function listText(items: readonly string[]): string {
   if (items.length < 2) return items.join('')
   return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
 }
+
+/** An amount of the figure that is shown: "$12.40" or "1.23M". */
+export const sayFigure = (figure: 'value' | 'tokens', amount: number) =>
+  figure === 'value' ? formatValue(amount) : formatTokens(amount)
