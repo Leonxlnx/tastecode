@@ -25,6 +25,10 @@ export type AgentModel = {
   family?: string
   /** Release date, YYYY-MM-DD. */
   released?: string
+  /** The maker's API list price, USD per million tokens. A plan isn't billed by it. */
+  price?: { input: number; output: number }
+  /** Its context window in tokens, where its agent gives every model the same one. */
+  context?: number
   /** Still listed but superseded or retiring. */
   deprecated?: boolean
 } & AgentModelSetup
