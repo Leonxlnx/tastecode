@@ -151,7 +151,6 @@ describe('a pull request’s page, once the list no longer has it', () => {
     expect(under('Needs your review')).toEqual(['Change 1'])
     await openRow(pr)
     await click(button('Approve'))
-    await click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
     expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: pr.head }])
     expect(title()).toBe('Change 1')
     expect(notice()).toBe('Pull request approved')
@@ -296,7 +295,6 @@ describe('what you type about a pull request', () => {
     fakePr({ number: 2 })
     await draw()
     await openRow(pr)
-    await click(button('Request changes'))
     await type('Half a thought')
     await key('Escape')
     await openRow(github.prs[1]!)
@@ -304,9 +302,7 @@ describe('what you type about a pull request', () => {
     await click(button('Pull requests'))
     await openRow(pr)
     expect(field()).toBe('Half a thought')
-    await click(
-      [...place.querySelectorAll('button')].filter((b) => b.textContent === 'Request changes')[1],
-    )
+    await click(button('Request changes'))
     expect(pr.reviews).toEqual([{ who: 'you', state: 'changes', commit: pr.head }])
     expect(field()).toBe('')
   })
@@ -466,15 +462,12 @@ describe('a page left open', () => {
     expect(pr.state).toBe('merged')
   })
 
-  /** The verb at the end of a review, not the kind of review by the same name. */
-  const approve = () =>
-    click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+  const approve = () => click(button('Approve'))
 
   it('reviews the commit it showed, not one it has not read yet', async () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
-    await click(button('Approve'))
     const seen = pr.head
     pushTo(pr)
     await approve()
@@ -485,7 +478,6 @@ describe('a page left open', () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
-    await click(button('Approve'))
     await type('Good.')
     pushTo(pr)
     await settle(STILL_MS)
@@ -501,7 +493,6 @@ describe('a page left open', () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
-    await click(button('Approve'))
     await type('Half a thought')
     await key('Escape')
     pushTo(pr)
@@ -523,8 +514,7 @@ describe('a page left open', () => {
     pushTo(pr)
     await settle(STILL_MS)
     github.refusing = true
-    const send = () =>
-      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Comment')[1])
+    const send = () => click(button('Comment'))
     await send()
     expect(words()).toContain('network is unreachable')
     expect(words()).not.toContain('New commits came in')
@@ -537,11 +527,10 @@ describe('a page left open', () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
-    await click(button('Approve'))
+    await type('Good.')
     pr.head = newHead()
     await settle(STILL_MS)
-    const send = () =>
-      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+    const send = () => click(button('Approve'))
     await send()
     expect(pr.reviews).toEqual([])
     expect(words()).toContain('New commits came in')
@@ -553,11 +542,9 @@ describe('a page left open', () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
-    await click(button('Approve'))
     await type('Good.')
     pr.head = newHead()
-    const send = () =>
-      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+    const send = () => click(button('Approve'))
     await send()
     expect(words()).toContain('New commits came in')
     expect(field()).toBe('Good.')
@@ -674,9 +661,9 @@ describe('everything that can be done on a pull request’s page', () => {
     )
   /** A row of Details, and what it says. */
   const detail = (label: string) =>
-    [...place.querySelectorAll<HTMLElement>('.f-git-detail')].find(
-      (one) => one.querySelector('.f-git-detail-label')?.textContent === label,
-    )!
+    [...place.querySelectorAll<HTMLElement>('.f-git-detail')]
+      .find((one) => one.querySelector('.f-git-detail-label')?.textContent === label)!
+      .querySelector<HTMLElement>('.f-git-detail-pick')!
   const value = (label: string) => detail(label).querySelector('.f-git-detail-value')?.textContent
 
   it('comments', async () => {

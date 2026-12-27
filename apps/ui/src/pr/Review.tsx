@@ -1,12 +1,12 @@
 /**
  * Review, at the end of a pull request's page (TasteCode's, the classic client's review
- * box): a section in the page's own look, one white card holding a field for what you say
- * and, under it, what kind of review it is (Comment, Approve, Request changes, as GitHub has
- * them) and the verb. On your own pull request only Comment: GitHub takes no approval or
- * change request from its author. Approve and Request changes only while it's open.
+ * box): the page's own card and tray, a field for what you say and under it the ways to send it
+ * (Comment, Request changes, Approve, as GitHub has them), each a button of its own. On your own
+ * pull request only Comment: GitHub takes no approval or change request from its author. Approve
+ * and Request changes only while it's open.
  *
  * A comment and a change request need words; an approval may go without. Ctrl Enter (⌘↩)
- * sends. An approval or change request is bound to the head commit there was when you began it
+ * comments. An approval or change request is bound to the head commit there was when you began it
  * (engine/prs), so it never lands on commits you haven't seen: the page reads itself again
  * meanwhile. Once the page has newer ones, it says so first and sends nothing. What happened
  * is said in the page's notice and the field empties; why not is a line under the card, the
@@ -18,7 +18,6 @@ import type { PrState, PullRequest } from '@yolren/contracts'
 import { actOnPr, readPr } from '../features/git/prs'
 import { real } from '../features/git/where'
 import { RunningIcon } from '../icons'
-import { Segments } from '../Settings'
 
 type Verdict = 'comment' | 'approve' | 'changes'
 
@@ -28,14 +27,11 @@ const VERDICTS: { id: Verdict; label: string }[] = [
   { id: 'changes', label: 'Request changes' },
 ]
 
-const PLACEHOLDER: Record<Verdict, string> = {
-  comment: 'Say what you think of it',
-  approve: 'Anything to add (optional)',
-  changes: 'What needs to change',
-}
+/** Merely said first, then what holds the pull request up, then what lets it go. */
+const ORDER: Verdict[] = ['comment', 'changes', 'approve']
 
 /** A review begun and not sent. */
-type Draft = { verdict: Verdict; text: string; head: string }
+type Draft = { text: string; head: string }
 
 /** Those of every pull request, by its address: a page left is not a review given up. */
 const drafts = new Map<string, Draft>()
@@ -58,7 +54,7 @@ export function PrReview({
   const key = `${pr.repo}#${pr.number}`
   const [known, setKnown] = useState<{ key: string; state?: PrState } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(() => drafts.get(pr.url) ?? null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<Verdict | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -74,13 +70,11 @@ export function PrReview({
 
   const state = known?.key === key ? known.state : undefined
   if (!real() || !state) return null
-  const verdicts = state.mine || state.state !== 'open' ? VERDICTS.slice(0, 1) : VERDICTS
-  const begun: Draft = draft ?? { text: '', verdict: 'comment', head: state.head }
-  const { text, verdict, head } = begun
-  const kind = verdicts.some((one) => one.id === verdict) ? verdict : 'comment'
+  const kinds = state.mine || state.state !== 'open' ? ORDER.slice(0, 1) : ORDER
+  const begun: Draft = draft ?? { text: '', head: state.head }
+  const { text, head } = begun
   const words = text.trim()
-  const ready = !busy && (kind === 'approve' || words !== '')
-  const verb = VERDICTS.find((one) => one.id === kind)!.label
+  const ready = (kind: Verdict) => busy === null && (kind === 'approve' || words !== '')
 
   const forget = () => {
     drafts.delete(pr.url)
@@ -88,8 +82,8 @@ export function PrReview({
   }
   const write = (next: Partial<Draft>) => {
     const now = { ...begun, ...next }
-    // Nothing in it and nothing chosen: not begun.
-    if (!now.text && now.verdict === 'comment') return forget()
+    // Nothing in it: not begun.
+    if (!now.text) return forget()
     drafts.set(pr.url, now)
     setDraft(now)
   }
@@ -99,13 +93,13 @@ export function PrReview({
     write({ head: newer })
     setError('New commits came in since you began. Have a look, then send it again.')
   }
-  // A comment is about the pull request, whatever its commits.
-  const bound = kind !== 'comment'
 
-  const send = async () => {
-    if (!ready) return
+  const send = async (kind: Verdict) => {
+    if (!ready(kind)) return
+    // A comment is about the pull request, whatever its commits.
+    const bound = kind !== 'comment'
     if (bound && head !== state.head) return moveTo(state.head)
-    setBusy(true)
+    setBusy(kind)
     setError(null)
     const done = await actOnPr(pr.repo, pr.number, {
       type: 'review',
@@ -116,13 +110,13 @@ export function PrReview({
     if (!done.ok) {
       // A branch pushed over no longer has the commit it began on.
       const now = (await readPr(pr.repo, pr.number, true)).state ?? state
-      setBusy(false)
+      setBusy(null)
       if (bound && head !== now.head) moveTo(now.head)
       else setError(done.error ?? 'That didn’t work.')
       onRefused?.()
       return
     }
-    setBusy(false)
+    setBusy(null)
     forget()
     if (done.message) onSay(done.message)
     onChanged?.()
@@ -131,44 +125,48 @@ export function PrReview({
   return (
     <section className="yl-prd__section f-git-pr">
       <h3 className="yl-prd__heading">Review</h3>
-      <div className="yl-prd__box f-git-review">
+      <div className="yl-prd__sheet f-git-review">
         <textarea
-          className="f-git-review-field"
+          className="yl-prd__card f-git-review-field"
           rows={3}
           value={text}
-          placeholder={PLACEHOLDER[kind]}
+          placeholder={
+            kinds.length > 1
+              ? 'What do you think of it? You can approve without a word.'
+              : 'Say something about it'
+          }
           aria-label="What you say"
           spellCheck
-          disabled={busy}
+          disabled={busy !== null}
           onChange={(e) => write({ text: e.target.value })}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault()
-              void send()
+              void send('comment')
             }
           }}
         />
-        <div className="f-git-review-foot">
-          {verdicts.length > 1 && (
-            <Segments
-              value={kind}
-              options={verdicts}
-              onChange={(id) => write({ verdict: id })}
-              label="Kind of review"
-            />
-          )}
-          <button
-            className="yl-np__btn f-git-review-send"
-            data-ink=""
-            disabled={!ready}
-            aria-label={busy ? `${verb}…` : verb}
-            onClick={() => void send()}
-          >
-            <span className="f-git-review-verb" data-busy={busy || undefined}>
-              {verb}
-            </span>
-            {busy && <RunningIcon kind="chase" />}
-          </button>
+        <div className="yl-prd__tray">
+          {kinds.map((kind) => {
+            const verb = VERDICTS.find((one) => one.id === kind)!.label
+            const last = kind === kinds.at(-1)
+            return (
+              <button
+                key={kind}
+                className={`yl-np__btn f-git-review-send${last ? '' : ' yl-prd__btn yl-hov'}`}
+                data-ink={last ? '' : undefined}
+                data-last={last || undefined}
+                disabled={!ready(kind)}
+                aria-label={busy === kind ? `${verb}…` : verb}
+                onClick={() => void send(kind)}
+              >
+                <span className="f-git-review-verb" data-busy={busy === kind || undefined}>
+                  {verb}
+                </span>
+                {busy === kind && <RunningIcon kind="chase" />}
+              </button>
+            )
+          })}
         </div>
       </div>
       <Fold>
