@@ -3781,9 +3781,11 @@ function versionedClaudeModelName(id: string): string | undefined {
 /**
  * A session start measured 5-44 s on a busy Windows machine: the native
  * binary is large and loads settings and plugins before it answers. 15 s
- * failed sessions that would have started.
+ * failed sessions that would have started, and so did a minute while the
+ * machine rendered a video: the message came back twice in a row. A program
+ * that ends without starting is told at once, whatever this says.
  */
-const CLAUDE_STARTUP_TIMEOUT_MS = 60_000
+const CLAUDE_STARTUP_TIMEOUT_MS = 180_000
 /** A server id something other than this app holds: a guard, so it still ends the start. */
 const MCP_RESERVATION_FAILURE = /could not reserve MCP server|duplicate MCP server/
 
