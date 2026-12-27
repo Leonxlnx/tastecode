@@ -98,11 +98,13 @@ export function Tool({
   className: classNameIn,
   ref,
   menu,
+  onMouseDown,
   children,
 }: {
   label: string
   keys?: string
   onClick: (e: MouseEvent<HTMLButtonElement>) => void
+  onMouseDown?: (e: MouseEvent<HTMLButtonElement>) => void
   disabled?: boolean
   pressed?: boolean
   className?: string
@@ -120,6 +122,7 @@ export function Tool({
       aria-pressed={pressed}
       {...(menu === undefined ? {} : { 'aria-haspopup': 'listbox', 'aria-expanded': menu })}
       disabled={disabled}
+      onMouseDown={onMouseDown}
       onClick={onClick}
     >
       {children}
@@ -133,17 +136,20 @@ export function Empty({
   title,
   detail,
   action,
+  flip,
 }: {
   title: string
   detail?: ReactNode
+  /** Its key in a list whose rows glide (flip.ts), to come and go with them. */
+  flip?: string
   action?: { label: string; icon?: ReactNode; onClick: () => void }
 }) {
   return (
-    <div className="yl-empty">
+    <div className="yl-empty" data-flip={flip}>
       <p className="yl-empty__title">{title}</p>
       {detail && <p className="yl-empty__detail">{detail}</p>}
       {action && (
-        <button className="yl-button" onClick={action.onClick}>
+        <button className="yl-button yl-hov" onClick={action.onClick}>
           {action.icon}
           {action.label}
         </button>

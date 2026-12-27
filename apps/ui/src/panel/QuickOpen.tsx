@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { listAllFiles } from '../host'
 import { FileIcon, SearchIcon } from '../icons'
 import { light } from '../menu'
-import { glideHeight } from '../glide'
+import { glideHeight, heightOf } from '../glide'
 
 const SHOWN = 50
 const RECENT_KEPT = 8
@@ -261,7 +261,7 @@ export function QuickOpen({
     const box = view.current
     if (!box) return
     const watch = new ResizeObserver(() => {
-      viewHeight.current = box.getBoundingClientRect().height
+      viewHeight.current = heightOf(box)
     })
     watch.observe(box)
     return () => watch.disconnect()
