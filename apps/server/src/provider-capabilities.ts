@@ -159,6 +159,8 @@ export const PROVIDER_CAPABILITIES = {
   api: { ...unsupported, resume: true },
   'claude-code': {
     ...unsupported,
+    // Read from the folders it loads them from.
+    nativeSkills: true,
     resume: true,
     forkSession: true,
     managedMcp: true,

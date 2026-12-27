@@ -6461,9 +6461,9 @@ describe('skills inventory', () => {
     const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home)
 
     try {
-      // Claude Code loads ~/.claude/skills, never .agents; its skills come with its commands.
+      // Claude Code loads ~/.claude/skills, never .agents: neither of the two is one of its own.
       await expect(orchestrator.listSkills('claude-code', project)).resolves.toEqual({
-        capabilities: { inventory: false, configure: false, install: false },
+        capabilities: { inventory: true, configure: false, install: false },
         skills: [],
         errors: [],
       })

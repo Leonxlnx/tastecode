@@ -2,7 +2,7 @@ import type { Dirent } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { ProviderCommand } from '@harness/contracts'
+import type { ProviderCommand, Skill, SkillScope } from '@harness/contracts'
 import { staysOnThisComputer } from '@harness/proc/network-links'
 
 /**
@@ -29,9 +29,7 @@ export async function listClaudeLocalCommands(
   projectPath: string,
   options: ClaudeLocalCommandOptions = {},
 ): Promise<ProviderCommand[]> {
-  const environment = options.environment ?? process.env
-  const config =
-    environment.CLAUDE_CONFIG_DIR?.trim() || path.join(options.home ?? os.homedir(), '.claude')
+  const config = configFolder(options)
   const project = path.join(projectPath, '.claude')
   const found: ProviderCommand[][] = await Promise.all([
     readSkills(path.join(project, 'skills'), '', projectPath),
@@ -47,26 +45,88 @@ export async function listClaudeLocalCommands(
   return [...commands.values()]
 }
 
+/**
+ * The skills Claude Code loads for a project, as a list to look at: the project's, the user's own,
+ * those of their claude.ai account and those of the plugins that are on. One only Claude itself may start (`user-invocable: false`)
+ * is a skill as well, though no slash command.
+ */
+export async function listClaudeSkills(
+  projectPath: string,
+  options: ClaudeLocalCommandOptions = {},
+): Promise<Skill[]> {
+  const config = configFolder(options)
+  const listed = async (folder: string, scope: SkillScope, prefix = '', project?: string) =>
+    (await skillFiles(folder, project)).map(({ directory, name, fields, markdown }) => ({
+      id: path.join(directory, 'SKILL.md'),
+      name: `${prefix}${name}`,
+      description: (fields.description || firstLine(markdown)).slice(0, MAX_DESCRIPTION),
+      source: { type: 'folder' as const, path: directory },
+      scope,
+      enabled: true,
+      dependencyErrors: [],
+    }))
+  const synced = await syncedFolder(config, options)
+  const lists = await Promise.all([
+    listed(path.join(projectPath, '.claude', 'skills'), 'project', '', projectPath),
+    listed(path.join(config, 'skills'), 'user'),
+    ...(synced ? [listed(synced, 'user')] : []),
+    ...(await enabledPlugins(config)).map(({ prefix, installPath }) =>
+      listed(path.join(installPath, 'skills'), 'user', prefix),
+    ),
+  ])
+  return lists.flat()
+}
+
+function configFolder({ environment = process.env, home }: ClaudeLocalCommandOptions): string {
+  return environment.CLAUDE_CONFIG_DIR?.trim() || path.join(home ?? os.homedir(), '.claude')
+}
+
+/**
+ * Where Claude Code keeps its copy of the skills of the claude.ai account that is signed in:
+ * `skills/synced/<organization>_<account>`, beside those of every account that was before it.
+ */
+async function syncedFolder(
+  config: string,
+  { environment = process.env, home }: ClaudeLocalCommandOptions,
+): Promise<string | undefined> {
+  const settings = environment.CLAUDE_CONFIG_DIR?.trim() ? config : (home ?? os.homedir())
+  const account = record(json(await text(path.join(settings, '.claude.json')))?.oauthAccount)
+  const ids = [account?.organizationUuid, account?.accountUuid]
+  // Two ids and nothing else: they name a folder.
+  if (!ids.every((id) => typeof id === 'string' && /^[\w-]+$/.test(id))) return undefined
+  return path.join(config, 'skills', 'synced', ids.join('_'))
+}
+
+type SkillFile = { directory: string; name: string; fields: SkillFields; markdown: string }
+
 /** `project`: the opened folder these come with (see `followed`). */
+async function skillFiles(folder: string, project?: string): Promise<SkillFile[]> {
+  const found = await Promise.all(
+    (await entries(folder, project)).map(async (entry): Promise<SkillFile | undefined> => {
+      // A skill is often a link to a folder kept elsewhere; it is one if it has its file.
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) return undefined
+      const directory = path.join(folder, entry.name)
+      const markdown = await text(path.join(directory, 'SKILL.md'), project)
+      if (markdown === undefined) return undefined
+      const fields = frontmatter(markdown)
+      return { directory, name: fields.name || entry.name, fields, markdown }
+    }),
+  )
+  return found.filter((skill) => skill !== undefined)
+}
+
 async function readSkills(
   folder: string,
   prefix = '',
   project?: string,
 ): Promise<ProviderCommand[]> {
-  const skills = await Promise.all(
-    (await entries(folder, project)).map(async (entry) => {
-      if (!entry.isDirectory()) return undefined
-      const markdown = await text(path.join(folder, entry.name, 'SKILL.md'), project)
-      if (markdown === undefined) return undefined
-      const fields = frontmatter(markdown)
-      if (fields.userInvocable?.toLowerCase() === 'false') return undefined
-      const name = `${prefix}${fields.name || entry.name}`
-      return NAME.test(`${fields.name || entry.name}`)
-        ? command(name, fields, markdown, prefix ? 'plugin' : 'custom')
-        : undefined
-    }),
-  )
-  return skills.filter((skill) => skill !== undefined)
+  return (await skillFiles(folder, project))
+    .filter(
+      ({ name, fields }) => fields.userInvocable?.toLowerCase() !== 'false' && NAME.test(name),
+    )
+    .map(({ name, fields, markdown }) =>
+      command(`${prefix}${name}`, fields, markdown, prefix ? 'plugin' : 'custom'),
+    )
 }
 
 /** Each `*.md` directly in the folder runs as `/<file name>`. */
@@ -93,28 +153,30 @@ async function readCommands(
   return commands.filter((entry) => entry !== undefined)
 }
 
-/** Installed plugins that `settings.json` turns on; one that is off adds nothing. */
 async function readPlugins(config: string): Promise<ProviderCommand[]> {
+  const lists = await Promise.all(
+    (await enabledPlugins(config)).flatMap(({ prefix, installPath }) => [
+      readSkills(path.join(installPath, 'skills'), prefix),
+      readCommands(path.join(installPath, 'commands'), prefix),
+    ]),
+  )
+  return lists.flat()
+}
+
+/** Installed plugins that `settings.json` turns on; one that is off adds nothing. */
+async function enabledPlugins(config: string): Promise<{ prefix: string; installPath: string }[]> {
   const installed = json(await text(path.join(config, 'plugins', 'installed_plugins.json')))
   const plugins = record(installed?.plugins)
   if (!plugins) return []
   const enabled = record(json(await text(path.join(config, 'settings.json')))?.enabledPlugins)
   if (!enabled) return []
-  const lists = await Promise.all(
-    Object.entries(plugins).map(async ([key, installs]) => {
-      if (enabled[key] !== true || !Array.isArray(installs)) return []
-      const name = key.split('@')[0]
-      const installPath = record(installs[0])?.installPath
-      if (!name || !NAME.test(name) || typeof installPath !== 'string') return []
-      const prefix = `${name}:`
-      const [skills, commands] = await Promise.all([
-        readSkills(path.join(installPath, 'skills'), prefix),
-        readCommands(path.join(installPath, 'commands'), prefix),
-      ])
-      return [...skills, ...commands]
-    }),
-  )
-  return lists.flat()
+  return Object.entries(plugins).flatMap(([key, installs]) => {
+    if (enabled[key] !== true || !Array.isArray(installs)) return []
+    const name = key.split('@')[0]
+    const installPath = record(installs[0])?.installPath
+    if (!name || !NAME.test(name) || typeof installPath !== 'string') return []
+    return [{ prefix: `${name}:`, installPath }]
+  })
 }
 
 /**

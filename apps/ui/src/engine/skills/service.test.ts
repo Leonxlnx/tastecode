@@ -119,7 +119,7 @@ describe('skillOf', () => {
 })
 
 describe('the skills half of the engine', () => {
-  it('lists the project’s skills and TasteCode’s own, and what couldn’t be read', async () => {
+  it('lists the project’s skills, the user’s and TasteCode’s own, and what couldn’t be read', async () => {
     const t = setup(() =>
       list([RELEASE, MINE, MANAGED, TASTE], ALL, [
         { path: 'D:\\app\\.agents\\skills\\broken\\SKILL.md', message: 'No name in it' },
@@ -135,7 +135,7 @@ describe('the skills half of the engine', () => {
       picker: false,
       problems: [{ path: 'D:\\app\\.agents\\skills\\broken\\SKILL.md', message: 'No name in it' }],
     })
-    expect(t.last().skills.map((one) => one.id)).toEqual(['release'])
+    expect(t.last().skills.map((one) => one.id)).toEqual(['release', 'mine'])
     expect(t.last().included.map((one) => one.name)).toEqual(['Design Taste'])
     expect(t.params('skills.list')).toEqual([{ provider: 'codex', projectPath: 'D:\\app' }])
   })
