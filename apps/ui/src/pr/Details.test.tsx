@@ -60,9 +60,9 @@ const draw = async () => {
   await flush()
 }
 const row = (label: string) =>
-  [...place.querySelectorAll<HTMLElement>('.f-git-detail')].find((one) =>
-    one.textContent?.startsWith(label),
-  )!
+  [...place.querySelectorAll<HTMLElement>('.f-git-detail')]
+    .find((one) => one.textContent?.startsWith(label))!
+    .querySelector<HTMLElement>('.f-git-detail-pick')!
 const press = async (label: string) => {
   await act(async () => row(label).click())
   await flush()
@@ -98,10 +98,9 @@ afterEach(async () => {
 
 describe('what can be picked for a pull request', () => {
   it('is read again when the menu opens after a list could not be read', async () => {
-    github.options = [
-      { options: options({ labels: [], missing: ['labels'] }) },
-      { options: options() },
-    ]
+    // The page asks as it comes up, and the menu again.
+    const missing = { options: options({ labels: [], missing: ['labels'] }) }
+    github.options = [missing, missing, { options: options() }]
     await draw()
     await press('Labels')
     expect(names()).toEqual([])
@@ -117,6 +116,7 @@ describe('what can be picked for a pull request', () => {
 
   it('has what was made on GitHub since, and keeps the last lists while that is read', async () => {
     github.options = [
+      { options: options() },
       { options: options() },
       { options: options({ labels: ['bug', 'docs', 'new'] }) },
       { options: options({ labels: [], missing: ['labels'] }) },
