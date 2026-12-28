@@ -9,6 +9,8 @@ export const GROK_CAPABILITIES: Capabilities = {
   // Every session that may have to ask runs over ACP, where Grok sends
   // `session/request_permission` before it acts (captured from 1.0.106).
   approvals: true,
+  // Those sessions also ask the person questions (`_x.ai/ask_user_question`).
+  userInput: true,
   images: true,
   // Every Grok model reports a 256K window and an 80% compaction point. The
   // 500K variant is chosen only inside Grok's own TUI, so it is not offered here.
@@ -29,4 +31,5 @@ export const GROK_PRINT_CAPABILITIES: Capabilities = {
   ...GROK_CAPABILITIES,
   approvals: false,
   askFirst: false,
+  userInput: false,
 }
