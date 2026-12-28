@@ -9,12 +9,9 @@ const css = readFileSync(
   'utf8',
 )
 
-describe('the Full access mode', () => {
-  it("shows its icon in the error tone on the chip and in the menu, and nothing else's", () => {
-    const rule = css.match(
-      /\n\.yl-chat__btn--mode\[data-mode='full'\] \.yl-chat__chip-icon,\n\.yl-mode-icon\[data-mode='full'\] \{([^}]*)\}/,
-    )?.[1]
-    expect(rule).toMatch(/color:\s*var\(--yl-error\)/)
-    expect(css).not.toMatch(/data-mode='(ask|auto|review|plan)'/)
+describe('the modes', () => {
+  it("all show their icons in the menu's own tone, Full access's key too", () => {
+    expect(css).toMatch(/\n\.yl-mode-icon \{/)
+    expect(css).not.toMatch(/data-mode='(ask|auto|review|full|plan)'/)
   })
 })

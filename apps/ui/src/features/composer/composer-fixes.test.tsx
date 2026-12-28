@@ -288,7 +288,7 @@ describe('S011 sending before chat history has loaded', () => {
 
   it('leaves the access to the chat when another agent is picked before its info loads', async () => {
     // New chat stands at Full access; this chat may well be set to ask first.
-    saveChoices({ effort: 'high', mode: 'full', questions: true })
+    saveChoices({ effort: 'high', mode: 'full', questions: true, wait: null })
     const chat = chatOf({ agent: 'codex' })
     await act(async () => root.render(<Composer chat={chat} info={null} />))
     await tell({ type: 'agents.state', complete: true, agents: [claude, codex] })
@@ -339,7 +339,7 @@ describe('S011 sending before chat history has loaded', () => {
 
 describe('S015 effort-only or model-only changes never widen default access for new chats', () => {
   it('Route 1: changing effort on a Cursor model (auto fallback) keeps Ask first for new chats', async () => {
-    saveChoices({ effort: 'high', mode: 'ask', questions: true })
+    saveChoices({ effort: 'high', mode: 'ask', questions: true, wait: null })
     await act(async () => root.render(<Composer />))
     await tell({ type: 'agents.state', complete: true, agents: [cursor, claude] })
     await wait()
@@ -352,11 +352,11 @@ describe('S015 effort-only or model-only changes never widen default access for 
     await type('/effort medium')
     await press('Enter')
 
-    expect(loadChoices()).toEqual({ effort: 'medium', mode: 'ask', questions: true })
+    expect(loadChoices()).toEqual({ effort: 'medium', mode: 'ask', questions: true, wait: null })
   })
 
   it('Route 2: changing effort or model in a Full-access chat keeps Ask first for new chats', async () => {
-    saveChoices({ effort: 'high', mode: 'ask', questions: true })
+    saveChoices({ effort: 'high', mode: 'ask', questions: true, wait: null })
     const chat = chatOf({ agent: 'claude' })
     const fullInfo = infoOf({ agent: 'claude', model: 'opus', effort: 'high', mode: 'full' })
     await act(async () => root.render(<Composer chat={chat} info={fullInfo} />))
@@ -366,21 +366,33 @@ describe('S015 effort-only or model-only changes never widen default access for 
     // Move effort in the Full-access chat.
     await type('/effort low')
     await press('Enter')
-    expect(loadChoices()).toEqual({ effort: 'low', mode: 'ask', questions: true })
+    expect(loadChoices()).toEqual({ effort: 'low', mode: 'ask', questions: true, wait: null })
 
     // Pick another model in the Full-access chat.
     await type('/model sonnet')
     await press('Enter')
-    expect(loadChoices()).toEqual({ effort: 'low', mode: 'ask', questions: true })
+    expect(loadChoices()).toEqual({ effort: 'low', mode: 'ask', questions: true, wait: null })
+  })
 
-    // Toggling plan mode in the Full-access chat also leaves saved defaults untouched.
-    await type('/plan on')
-    await press('Enter')
-    expect(loadChoices()).toEqual({ effort: 'low', mode: 'ask', questions: true })
+  it('lists how much an agent may do and no plan mode, also for one that could plan', async () => {
+    const chat = chatOf({ agent: 'claude' })
+    const old = infoOf({ agent: 'claude', model: 'opus', effort: 'low', mode: 'ask' })
+    await act(async () => root.render(<Composer chat={chat} info={old} />))
+    await tell({ type: 'agents.state', complete: true, agents: [claude] })
+    await wait()
+    await act(async () => {
+      shell
+        .querySelector<HTMLElement>('button[aria-label^="Permissions:"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    })
+    await wait()
+    const rows = [...shell.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(rows.length).toBeGreaterThan(1)
+    expect(rows.some((row) => /plan/i.test(row.textContent ?? ''))).toBe(false)
   })
 
   it('changing only mode in an old chat keeps the saved effort for new chats', async () => {
-    saveChoices({ effort: 'high', mode: 'ask', questions: true })
+    saveChoices({ effort: 'high', mode: 'ask', questions: true, wait: null })
     const chat = chatOf({ agent: 'claude' })
     const lowInfo = infoOf({ agent: 'claude', model: 'opus', effort: 'low', mode: 'ask' })
     await act(async () => root.render(<Composer chat={chat} info={lowInfo} />))
@@ -402,7 +414,7 @@ describe('S015 effort-only or model-only changes never widen default access for 
     })
     await wait()
 
-    expect(loadChoices()).toEqual({ effort: 'high', mode: 'auto', questions: true })
+    expect(loadChoices()).toEqual({ effort: 'high', mode: 'auto', questions: true, wait: null })
   })
 })
 

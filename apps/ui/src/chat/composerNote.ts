@@ -55,13 +55,13 @@ export function composerNote(at: {
  * Whether the access level promises a question that never comes: the chat box shows another one
  * than the Ask first you chose because the model's agent declares it can't ask (its modes leave
  * Ask first out), or it runs in Auto-approve, which asks before commands, on an agent that never
- * asks. A plan turn shows Plan in the chip instead and changes nothing, so it says nothing then.
+ * asks.
  * - `chosen`: the access level you chose (kept while the agent can't run it).
  * - `shown`: the one the chip shows and the chat runs in.
  * - `asks`: false for an agent that declares it can't ask in any mode (`AgentCan.ask`).
  */
-export function askLost(chosen: string, shown: string, plan: boolean, asks = true): boolean {
-  if (plan || shown === 'ask') return false
+export function askLost(chosen: string, shown: string, asks = true): boolean {
+  if (shown === 'ask') return false
   return chosen === 'ask' || (shown === 'auto' && !asks)
 }
 

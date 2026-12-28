@@ -8,7 +8,7 @@ vi.stubGlobal('window', {})
 const { fileOf, handedBack, NEW_SIDE_CHAT, onHandedBack, takeBack, takenAfterAll } =
   await import('./drafts')
 const { pathOf } = await import('./paths')
-const { isCreatify, setCreatify, withCreatify } = await import('../composer/creatify')
+const { withCreatify } = await import('../composer/creatify')
 
 describe('a refused message handed back', () => {
   it('waits for its own chat’s box, and is taken once', () => {
@@ -24,17 +24,12 @@ describe('a refused message handed back', () => {
   })
 
   // The marker came back as a file called Creatify, in the box beside the words.
-  it('turns Creatify on again in its box, and shows no file for it', () => {
-    setCreatify('c1', false)
+  it('shows no file for Creatify in its box', () => {
     const parts = withCreatify([{ text: 'a poster' }])
     handedBack({ type: 'chat.draft', chat: 'c1', parts, why: 'No.' })
     expect(takeBack('c1')?.parts).toEqual([{ text: 'a poster' }])
-    expect(isCreatify('c1')).toBe(true)
-    expect(isCreatify(null)).toBe(false)
     handedBack({ type: 'chat.draft', chat: 'n1', parts, why: 'No.', gone: true })
     expect(takeBack(null)?.parts).toEqual([{ text: 'a poster' }])
-    expect(isCreatify(null)).toBe(true)
-    setCreatify(null, false)
   })
 
   it('goes to New chat’s box when its chat wasn’t started, one after another', () => {
