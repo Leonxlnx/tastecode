@@ -54,8 +54,8 @@ describe('Settings › Skills on a first start', () => {
       included: [],
       problems: [],
     } as unknown as AgentSkillsState
-    act(() => root.render(<SkillList cwd="" project={null} />))
-    expect(page.textContent).toContain('Open a project first.')
+    act(() => root.render(<SkillList cwd="" />))
+    expect(page.textContent).toContain('Open a project first')
     expect(page.textContent).not.toContain('in the sidebar')
   })
 })

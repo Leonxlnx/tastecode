@@ -18,8 +18,9 @@ import { ModelPicker } from '../ModelPicker'
 import { modelKey, parseModelKey, usable } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName } from '../places'
-import { Field, Heading, Segments } from '../Settings'
+import { Field, Heading } from '../Settings'
 import { Command, Issue, KIND_NAME, LOCAL, SelectField, useFleetDo } from './DevicesParts'
+import { Pick, SettingRow } from './parts'
 import { useEscapeCloses } from './escape'
 
 type AgentRecipe = Extract<FleetRecipe, { kind: 'agent' }>
@@ -91,9 +92,7 @@ export function Shares({
   return (
     <>
       <Heading title="Shared from this device" />
-      <p className="yl-set__hint">
-        A linked device can run only what is listed here for it, in the project it is listed for.
-      </p>
+      <p className="yl-set__hint">A linked device can run only what is listed here for it.</p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {shares.length === 0 ? (
@@ -318,15 +317,17 @@ export function ShareForm({
           focus
           onChange={(value) => change({ name: value })}
         />
-        <Segments<FleetRecipe['kind']>
-          label="Kind"
-          value={form.kind}
-          options={[
-            { id: 'check', label: KIND_NAME.check },
-            { id: 'agent', label: KIND_NAME.agent },
-          ]}
-          onChange={(kind) => change({ kind, autoApprove: false })}
-        />
+        <SettingRow label="Kind">
+          <Pick<FleetRecipe['kind']>
+            label="Kind"
+            value={form.kind}
+            options={[
+              { id: 'check', label: KIND_NAME.check },
+              { id: 'agent', label: KIND_NAME.agent },
+            ]}
+            onChange={(kind) => change({ kind, autoApprove: false })}
+          />
+        </SettingRow>
       </div>
       {form.kind === 'check' ? (
         <>

@@ -104,6 +104,17 @@ export function whenText(when: ScheduleWhen): string {
 
 const NEAR: Record<number, string> = { [-1]: 'yesterday', 0: 'today', 1: 'tomorrow' }
 
+/** A name for what a prompt asks: its first sentence, as far as it fits into a row. */
+export function nameOf(prompt: string): string {
+  const line = prompt.trim().split('\n')[0]!
+  const words = (line.split(/(?<=[.!?])\s/)[0] ?? line).replace(/[\s.,;:!?]+$/, '')
+  if (words.length <= NAME_ROOM) return words
+  const cut = words.slice(0, NAME_ROOM)
+  const at = cut.lastIndexOf(' ')
+  return `${(at > NAME_ROOM / 2 ? cut.slice(0, at) : cut).replace(/[\s.,;:]+$/, '')}…`
+}
+const NAME_ROOM = 48
+
 /** "today, 09:00", else "Fri, Dec 18, 09:00": a run's time, on the computer's own clock. */
 export function runTime(at: number, now = Date.now()): string {
   const date = new Date(at)

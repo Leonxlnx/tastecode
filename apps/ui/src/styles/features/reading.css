@@ -1,21 +1,12 @@
-/* Settings › Appearance › Chats (features/reading): a few lines of a chat in the size it is read. */
-.f-reading {
-  margin: 4px 14px 14px;
-  padding: 18px 20px 20px;
-  overflow: hidden;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--nd-main-bg);
-}
-
-:root[data-read='small'] :is(.yl-thread__col, .f-reading) {
+/* How large a chat is read (features/reading). */
+:root[data-read='small'] .yl-thread__col {
   --yl-read: 13px;
   --yl-read-line: 20px;
   --yl-read-code: 12px;
   --yl-read-code-line: 19px;
 }
 
-:root[data-read='large'] :is(.yl-thread__col, .f-reading) {
+:root[data-read='large'] .yl-thread__col {
   --yl-read: 16px;
   --yl-read-line: 26px;
   --yl-read-code: 14.5px;

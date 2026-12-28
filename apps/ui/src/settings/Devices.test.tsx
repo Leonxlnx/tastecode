@@ -72,6 +72,8 @@ const { closeInnermost } = await import('./escape')
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
+// The menus glide their highlight, which the test page can't.
+Element.prototype.animate ??= (() => ({ cancel: () => {}, finished: Promise.resolve() })) as never
 
 const fleet = (extra: Partial<FleetState> = {}): FleetState => ({
   name: 'Studio',
@@ -114,6 +116,15 @@ const button = (label: string) => {
   return found[0]
 }
 const press = (label: string) => act(async () => button(label).click())
+/** Opens the row that says which kind it is, and picks the other. */
+const choose = async (kind: string) => {
+  await act(async () => el.querySelector<HTMLElement>('form [aria-label^="Kind: "]')!.click())
+  await act(async () =>
+    [...el.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((one) => one.textContent === kind)!
+      .click(),
+  )
+}
 const field = <T extends HTMLElement = HTMLInputElement>(label: string) => {
   const found = [...el.querySelectorAll('label')].find((one) =>
     one.querySelector('.yl-np__label')?.textContent?.startsWith(label),
@@ -143,6 +154,8 @@ beforeEach(() => {
   })
   localStorage.clear()
   el = document.createElement('div')
+  // The menus open inside the app's root.
+  el.className = 'nd'
   document.body.append(el)
   root = createRoot(el)
 })
@@ -407,22 +420,14 @@ describe('Settings › Devices: sharing', () => {
     expect(box().checked).toBe(false)
     await act(async () => box().click())
     expect(text()).toContain('Laptop can then run this at any time')
-    await act(async () =>
-      [...el.querySelectorAll<HTMLElement>('[role="radio"]')]
-        .find((one) => one.textContent === 'Agent')!
-        .click(),
-    )
+    await choose('Agent')
     expect(box().checked).toBe(false)
   })
 
   it('shares an agent on this device’s own sign-in, or an API connection', async () => {
     await draw(hosting())
     await press('Share a check')
-    await act(async () =>
-      [...el.querySelectorAll<HTMLElement>('[role="radio"]')]
-        .find((one) => one.textContent === 'Agent')!
-        .click(),
-    )
+    await choose('Agent')
     await type('Name', 'Review')
     expect(text()).toContain('GPT-5.5 · Codex')
     expect(text()).toContain('They stay here.')
@@ -533,11 +538,7 @@ describe('Settings › Devices: on this device alone', () => {
   it('adds an agent the same way, and keeps the form when it is refused', async () => {
     await draw(fleet())
     await press('Add a check or an agent')
-    await act(async () =>
-      [...form()!.querySelectorAll<HTMLElement>('[role="radio"]')]
-        .find((one) => one.textContent === 'Agent')!
-        .click(),
-    )
+    await choose('Agent')
     await type('Name', 'Review')
     fake.refuse = 'Remove an unused shared action first.'
     await act(async () => submit().click())

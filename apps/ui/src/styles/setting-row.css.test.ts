@@ -52,5 +52,9 @@ describe('Settings rows on a narrow card', () => {
 
 // The magnifier has no class of its own: a rule for one left it standing above the field.
 it('puts the search picture into the field, whatever class it has', () => {
-  expect(rule('\\.yl-set__find > svg')).toMatch(/position:\s*absolute/)
+  const sheet = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), 'features', 'settings-sheet.css'),
+    'utf8',
+  )
+  expect(rule('\\.f-set__field > svg', sheet)).toMatch(/position:\s*absolute/)
 })

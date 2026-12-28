@@ -144,6 +144,16 @@ describe('a key the person chose', () => {
   })
 })
 
+describe('a key on the page', () => {
+  it('is one cap each, with the words between two presses beside them', async () => {
+    const { capsOf } = await import('./ShortcutsPage')
+    expect(capsOf('⇧⌘A')).toEqual(['⇧', '⌘', 'A'])
+    expect(capsOf('Ctrl Shift A')).toEqual(['Ctrl', 'Shift', 'A'])
+    expect(capsOf('⌘')).toEqual(['⌘'])
+    expect(capsOf('esc')).toEqual(['esc'])
+  })
+})
+
 describe('what can be a shortcut', () => {
   it('needs Ctrl or ⌘ and a key that edits nothing', () => {
     const plain = { ctrlKey: false, metaKey: false }
@@ -218,6 +228,8 @@ describe('Settings › Keyboard shortcuts', () => {
     }
   }
   const SIDEBAR = 'Open or close the sidebar'
+  /** The keys as they are drawn, a cap each. */
+  const caps = (of: HTMLElement) => [...of.querySelectorAll('kbd')].map((one) => one.textContent)
 
   it('takes the next keys, shows them everywhere, and gives the old ones back', () => {
     const { ui, key, send, heard, hint, end } = open()
@@ -231,11 +243,11 @@ describe('Settings › Keyboard shortcuts', () => {
     send(press('u', 'KeyU'))
     // The keys were a choice: nothing in the window acted on them.
     expect(heard).not.toHaveBeenCalled()
-    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘U' : 'Ctrl U')).toBeTruthy()
+    expect(caps(key(SIDEBAR))).toEqual([MAC ? '⌘' : 'Ctrl', 'U'])
     expect(document.activeElement).toBe(key(SIDEBAR))
     expect(hint()).toBe(MAC ? '⌘U' : 'Ctrl U')
     fireEvent.click(ui.getByRole('button', { name: `Reset ${SIDEBAR}` }))
-    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘B' : 'Ctrl B')).toBeTruthy()
+    expect(caps(key(SIDEBAR))).toEqual([MAC ? '⌘' : 'Ctrl', 'B'])
     expect(hint()).toBe('own')
     expect(localStorage.getItem('yolren.keys')).toBeNull()
     end()
@@ -249,11 +261,11 @@ describe('Settings › Keyboard shortcuts', () => {
       `${MAC ? '⌘K' : 'Ctrl K'} is used for “Search”.`,
     )
     fireEvent.click(ui.getByRole('button', { name: 'Use it here' }))
-    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘K' : 'Ctrl K')).toBeTruthy()
+    expect(caps(key(SIDEBAR))).toEqual([MAC ? '⌘' : 'Ctrl', 'K'])
     expect(within(key('Search')).getByText('None')).toBeTruthy()
     fireEvent.click(ui.getByRole('button', { name: 'Reset all' }))
     expect(document.activeElement).toBe(key('Search'))
-    expect(within(key('Search')).getByText(MAC ? '⌘K' : 'Ctrl K')).toBeTruthy()
+    expect(caps(key('Search'))).toEqual([MAC ? '⌘' : 'Ctrl', 'K'])
     end()
   })
 
@@ -278,7 +290,7 @@ describe('Settings › Keyboard shortcuts', () => {
     expect(heard).not.toHaveBeenCalled()
     fireEvent.click(key(SIDEBAR))
     act(() => ui.getByRole('button', { name: 'Elsewhere' }).focus())
-    expect(within(key(SIDEBAR)).getByText(MAC ? '⌘B' : 'Ctrl B')).toBeTruthy()
+    expect(caps(key(SIDEBAR))).toEqual([MAC ? '⌘' : 'Ctrl', 'B'])
     expect(hint()).toBe('own')
     fireEvent.click(key(SIDEBAR))
     send(press('Backspace', 'Backspace', plain))

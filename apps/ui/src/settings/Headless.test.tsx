@@ -42,6 +42,8 @@ const { closeInnermost } = await import('./escape')
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
+// The menus glide their highlight, which the test page can't.
+Element.prototype.animate ??= (() => ({ cancel: () => {}, finished: Promise.resolve() })) as never
 
 type Peer = FleetState['peers'][number]
 type Target = Peer['targets'][number]
@@ -122,12 +124,15 @@ const type = (label: string, value: string) =>
       new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }),
     )
   })
-const choose = (kind: string) =>
-  act(async () =>
-    [...el.querySelectorAll<HTMLElement>('[role="radio"]')]
+/** Opens the row that says which kind it is, and picks the other. */
+const choose = async (kind: string) => {
+  await act(async () => el.querySelector<HTMLElement>('form [aria-label^="Kind: "]')!.click())
+  await act(async () =>
+    [...el.querySelectorAll<HTMLElement>('[role="option"]')]
       .find((one) => one.textContent === kind)!
       .click(),
   )
+}
 const submitOf = (form: string) =>
   el.querySelector<HTMLButtonElement>(`form[aria-label="${form}"] [type="submit"]`)!
 const ADD = 'Add a check or an agent on Build box'
@@ -136,6 +141,8 @@ beforeEach(() => {
   Object.assign(fake, { fleet: null, sent: [], refuse: '', copied: [], copyFails: false })
   localStorage.clear()
   el = document.createElement('div')
+  // The menus open inside the app's root.
+  el.className = 'nd'
   document.body.append(el)
   root = createRoot(el)
 })

@@ -7,9 +7,9 @@
  *   Pause or Resume, Edit and Remove (asked first in place). A run with steps says where it
  *   stands, with Go on and End run where it waits for you; one that a webhook starts shows its
  *   address when asked, since that is a secret.
- * - The tray's "New schedule" unfolds the form where it stands: name, prompt, further steps,
- *   project, when (once, every day, chosen weekdays, or when another program starts it: a
- *   webhook), model (the chat box's picker) and access. Full access asks for a confirmation,
+ * - "New schedule" unfolds a plain form where it stands: what to do, then a row each for the
+ *   project, how often, the time, the model and the mode. It is named by its first words; an edit
+ *   can rename it. Further steps are there when asked for. Full access asks for a confirmation,
  *   since nobody is there to watch the run.
  *
  * The server keeps and runs them, also with no window open (engine/schedules/service.ts).
@@ -24,7 +24,7 @@ import type {
   ScheduleStep,
   ScheduleWhen,
 } from '@yolren/contracts'
-import { agentsNow, useNow } from '../agents'
+import { agentsNow, useAgents, useNow } from '../agents'
 import { newSetup, runs } from '../chat/outgoing'
 import { copyText } from '../clipboard'
 import {
@@ -34,6 +34,7 @@ import {
   dayName,
   endRun,
   lastText,
+  nameOf,
   pauseSchedule,
   progressText,
   readSchedules,
@@ -49,23 +50,33 @@ import {
   WEEK,
   whenText,
 } from '../features/schedules/schedules'
-import { PlusIcon, RunningIcon } from '../icons'
+import { PlusIcon, RunningIcon, TrashIcon } from '../icons'
 import { ModelPicker } from '../ModelPicker'
 import { modelById, modelKey, defaultModel, parseModelKey } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName, PERMISSIONS } from '../places'
-import { Field, Heading, Segments, Toggle } from '../Settings'
+import { Field, PageTop, Toggle } from '../Settings'
 import { allProjects, useWorkspace } from '../workspace'
 import { useEscapeCloses } from './escape'
-import { Pick, SettingRow } from './parts'
+import { Arrows, GoSign, Pick, SettingRow, Sign, useInSight, Words } from './parts'
+import { ClockIcon } from './RowIcons'
 import '../styles/features/schedules.css'
 
-const KINDS: { id: ScheduleWhen['kind']; label: string }[] = [
-  { id: 'once', label: 'Once' },
+type Repeat = 'daily' | 'work' | 'some' | 'once' | 'webhook'
+const REPEATS: { id: Repeat; label: string }[] = [
   { id: 'daily', label: 'Every day' },
-  { id: 'weekdays', label: 'On some days' },
-  { id: 'webhook', label: 'By a program' },
+  { id: 'work', label: 'Weekdays' },
+  { id: 'some', label: 'Some days' },
+  { id: 'once', label: 'Once' },
+  { id: 'webhook', label: 'When a program asks' },
 ]
+const WORK = [1, 2, 3, 4, 5]
+const repeatOf = (when: ScheduleWhen | undefined): Repeat =>
+  when?.kind === 'weekdays'
+    ? when.days.join() === WORK.join()
+      ? 'work'
+      : 'some'
+    : (when?.kind ?? 'daily')
 /** What the server takes after the prompt (SCHEDULE_STEPS_MAX of the server's contracts). */
 const MOST_STEPS = 9
 
@@ -84,6 +95,41 @@ export function modelName(agent: string, model: string): string {
   return model ? `${model} · ${source}` : source
 }
 
+/** What a schedule is good for, ready to be added: pressed, the form comes up filled in. */
+type Start = {
+  title: string
+  about: string
+  prompt: string
+  repeat: Repeat
+  days?: number[]
+  time: string
+}
+const STARTS: Start[] = [
+  {
+    title: 'Morning check',
+    about: 'Weekdays at 09:00. What changed and what needs you',
+    prompt: 'Look at new issues, pull requests and failed checks, and tell me what needs me today.',
+    repeat: 'work',
+    time: '09:00',
+  },
+  {
+    title: 'Fresh packages',
+    about: 'Mondays at 10:00. Updates them, then runs the tests',
+    prompt: 'Update the packages, run the tests and fix what breaks.',
+    repeat: 'some',
+    days: [1],
+    time: '10:00',
+  },
+  {
+    title: 'Week in short',
+    about: 'Fridays at 16:00. What got done, in plain words',
+    prompt: 'Sum up what changed in this project this week, in plain words.',
+    repeat: 'some',
+    days: [5],
+    time: '16:00',
+  },
+]
+
 export function Schedules() {
   const schedules = useSchedules()
   const only = useSchedulesProject()
@@ -94,17 +140,24 @@ export function Schedules() {
   /** Counts the openings of the form: one that is still closing is not the next one. */
   const [run, setRun] = useState(0)
   const [adding, setAdding] = useState(false)
+  const [start, setStart] = useState<Start>()
   const closeForm = useCallback(() => {
     setAdding(false)
     setEditing(null)
   }, [])
+  const add = (from?: Start) => {
+    setRun(run + 1)
+    setEditing(null)
+    setStart(from)
+    setAdding(true)
+  }
   const formOpen = adding || editing !== null
   useEscapeCloses(formOpen, closeForm)
   if (!schedules.known) {
     const unread = schedules.failed?.action === 'read' ? schedules.failed.error : undefined
     return (
       <>
-        <Heading title="Schedules" />
+        <PageTop title="Schedules" />
         <div className="yl-set__sheet">
           <div className="yl-set__card">
             {unread ? (
@@ -128,7 +181,7 @@ export function Schedules() {
   if (!schedules.available) {
     return (
       <>
-        <Heading title="Schedules" />
+        <PageTop title="Schedules" />
         <p className="yl-set__hint">Schedules work in the desktop app only.</p>
       </>
     )
@@ -144,11 +197,7 @@ export function Schedules() {
   const shown = only ? schedules.list.filter((one) => one.cwd === only) : schedules.list
   return (
     <>
-      <Heading title="Schedules" />
-      <p className="yl-set__hint">
-        Start a chat by itself at a set time. The app has to be open then. If it was closed, the
-        chat starts when you open it again, up to 12 hours later.
-      </p>
+      <PageTop title="Schedules" />
       {onlyName && (
         <div className="yl-set__ask f-sched-wrap">
           <span>Only {onlyName}’s schedules.</span>
@@ -180,28 +229,60 @@ export function Schedules() {
             )}
           </FoldEach>
           <Fold>
-            {shown.length === 0 && <p className="yl-set__loading">Nothing scheduled yet.</p>}
+            {shown.length === 0 && !formOpen && (
+              <>
+                <div className="f-sched-first">
+                  <b>Nothing scheduled</b>
+                  <span>
+                    A schedule starts a chat by itself. These are only ideas: pick one to change and
+                    add it, or write your own.
+                  </span>
+                </div>
+                {STARTS.map((one) => (
+                  <button
+                    key={one.title}
+                    type="button"
+                    className="f-set__go"
+                    data-big=""
+                    onClick={() => add(one)}
+                  >
+                    <Sign>
+                      <ClockIcon />
+                    </Sign>
+                    <span className="yl-set__words">
+                      <span className="yl-set__label">{one.title}</span>
+                      <span className="yl-set__about">{one.about}</span>
+                    </span>
+                    <span className="f-set__go-end" aria-hidden>
+                      Use this idea
+                    </span>
+                    <GoSign />
+                  </button>
+                ))}
+              </>
+            )}
           </Fold>
         </div>
         <button
           className="yl-set__add"
           aria-expanded={formOpen}
-          onClick={() => {
-            if (!formOpen) setRun(run + 1)
-            setEditing(null)
-            setAdding(!formOpen)
-          }}
+          onClick={() => (formOpen ? closeForm() : add())}
         >
           <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
             <PlusIcon />
           </span>
-          {editing ? 'Edit schedule' : 'New schedule'}
+          {editing
+            ? 'Edit schedule'
+            : shown.length === 0 && !formOpen
+              ? 'Write your own'
+              : 'New schedule'}
         </button>
         <Fold>
           {formOpen && (
             <ScheduleForm
               key={run}
               editing={editing}
+              start={start}
               project={only}
               saving={schedules.busy?.action === 'save'}
               failed={failedSave}
@@ -359,7 +440,15 @@ function ScheduleRow({
                 >
                   {schedule.paused ? 'Resume' : 'Pause'}
                 </button>
-                <button className="yl-set__btn" disabled={busy !== undefined} onClick={onEdit}>
+                <button
+                  className="yl-set__btn"
+                  disabled={busy !== undefined}
+                  onClick={() => {
+                    // The form says all that the row did.
+                    setOpen(false)
+                    onEdit()
+                  }}
+                >
                   Edit
                 </button>
                 <button
@@ -425,6 +514,7 @@ function Webhook({
 
 function ScheduleForm({
   editing,
+  start,
   project,
   saving,
   failed,
@@ -432,6 +522,8 @@ function ScheduleForm({
   onDone,
 }: {
   editing: ScheduledChat | null
+  /** What a new one is filled in with. */
+  start?: Start | undefined
   /** A new schedule's project, when Schedules shows one project's alone. */
   project: string | undefined
   saving: boolean
@@ -443,28 +535,31 @@ function ScheduleForm({
   const { opened } = useWorkspace()
   const projects = allProjects(opened)
   const [name, setName] = useState(editing?.name ?? '')
-  const [prompt, setPrompt] = useState(editing?.prompt ?? '')
+  const [prompt, setPrompt] = useState(editing?.prompt ?? start?.prompt ?? '')
   const [cwd, setCwd] = useState(
     editing?.cwd ??
       (projects.some((one) => one.id === project) ? project : undefined) ??
       projects[0]?.id ??
       '',
   )
-  const [kind, setKind] = useState<ScheduleWhen['kind']>(editing?.when.kind ?? 'daily')
+  const [repeat, setRepeat] = useState<Repeat>(
+    editing ? repeatOf(editing.when) : (start?.repeat ?? 'daily'),
+  )
   const [date, setDate] = useState(editing?.when.kind === 'once' ? editing.when.date : today())
   const [time, setTime] = useState(
-    editing && editing.when.kind !== 'webhook' ? editing.when.time : '09:00',
+    editing && editing.when.kind !== 'webhook' ? editing.when.time : (start?.time ?? '09:00'),
   )
   // Each keeps a key of its own, so removing one leaves the others' fields alone.
   const [steps, setSteps] = useState<FormStep[]>(() =>
     (editing?.steps ?? []).map((step, key) => ({ ...step, key })),
   )
   const [days, setDays] = useState<number[]>(
-    editing?.when.kind === 'weekdays' ? editing.when.days : [1, 2, 3, 4, 5],
+    editing?.when.kind === 'weekdays' ? editing.when.days : (start?.days ?? WORK),
   )
-  const [model, setModel] = useState(() =>
-    editing ? modelKey(editing.agent, editing.model) : defaultModel(),
-  )
+  // Until one is picked it is the default, which there is none of before the agents are known.
+  useAgents()
+  const [own, setModel] = useState(editing ? modelKey(editing.agent, editing.model) : null)
+  const model = own ?? defaultModel()
   const [mode, setMode] = useState<ChatMode>(editing?.mode ?? 'ask')
   const [confirmFull, setConfirmFull] = useState(false)
   const [picking, setPicking] = useState(false)
@@ -480,27 +575,31 @@ function ScheduleForm({
   }, [phase, stamp, saving, failed, onDone])
 
   const when: ScheduleWhen =
-    kind === 'once'
-      ? { kind, date, time }
-      : kind === 'daily'
-        ? { kind, time }
-        : kind === 'webhook'
-          ? { kind }
-          : { kind, days, time }
+    repeat === 'once'
+      ? { kind: 'once', date, time }
+      : repeat === 'daily'
+        ? { kind: 'daily', time }
+        : repeat === 'webhook'
+          ? { kind: 'webhook' }
+          : { kind: 'weekdays', days: repeat === 'work' ? WORK : days, time }
   const timeOk =
-    kind === 'webhook' || (TIME_PATTERN.test(time) && (kind !== 'once' || DATE_PATTERN.test(date)))
+    repeat === 'webhook' ||
+    (TIME_PATTERN.test(time) && (repeat !== 'once' || DATE_PATTERN.test(date)))
   const ok =
-    name.trim() !== '' &&
+    (!editing || name.trim() !== '') &&
     prompt.trim() !== '' &&
     cwd !== '' &&
     timeOk &&
-    (kind !== 'weekdays' || days.length > 0) &&
-    steps.every((step) => step.name.trim() !== '' && step.prompt.trim() !== '') &&
+    (repeat !== 'some' || days.length > 0) &&
+    steps.every((step) => step.prompt.trim() !== '') &&
     (mode !== 'full' || confirmFull) &&
     !saving &&
     phase === 'idle'
   const picked = parseModelKey(model)
   const entry = modelById(model)
+  const chosenModel = picked
+    ? modelName(picked.agent, picked.model)
+    : entry.name || 'Choose a model'
 
   const submit = () => {
     // newSetup puts the default agent in place of one that can't run now; a schedule must
@@ -516,7 +615,7 @@ function ScheduleForm({
         : { ...newSetup(model), mode }
     saveSchedule({
       ...(editing ? { id: editing.id } : {}),
-      name: name.trim(),
+      name: editing ? name.trim() : nameOf(prompt),
       prompt: prompt.trim(),
       cwd,
       setup,
@@ -525,7 +624,7 @@ function ScheduleForm({
         ? {
             steps: steps.map(({ key: _key, ...step }) => ({
               ...step,
-              name: step.name.trim(),
+              name: step.name.trim() || nameOf(step.prompt),
               prompt: step.prompt.trim(),
             })),
           }
@@ -536,8 +635,11 @@ function ScheduleForm({
     setPhase('sent')
   }
 
+  const form = useRef<HTMLFormElement>(null)
+  useInSight(form)
   return (
     <form
+      ref={form}
       className="yl-set__form"
       aria-label={editing ? `Change ${editing.name}` : 'New schedule'}
       onSubmit={(e) => {
@@ -545,47 +647,15 @@ function ScheduleForm({
         if (ok) submit()
       }}
     >
-      <Field label="Name" value={name} placeholder="Morning review" focus onChange={setName} />
-      <label className="yl-np__field">
-        <span className="yl-np__label">Prompt</span>
-        <textarea
-          className="yl-np__input"
-          rows={3}
-          value={prompt}
-          placeholder="Review yesterday’s changes and list what needs a fix."
-          onChange={(e) => setPrompt(e.target.value)}
-        />
-      </label>
-      {steps.map((step, index) => (
-        <StepFields
-          key={step.key}
-          step={step}
-          number={index + 2}
-          onChange={(next) =>
-            setSteps(steps.map((one) => (one.key === step.key ? { ...next, key: one.key } : one)))
-          }
-          onRemove={() => setSteps(steps.filter((one) => one.key !== step.key))}
-        />
-      ))}
-      {steps.length < MOST_STEPS && (
-        <div className="yl-set__form-row">
-          <button
-            type="button"
-            className="yl-set__btn"
-            onClick={() =>
-              setSteps([
-                ...steps,
-                { key: Math.max(-1, ...steps.map((one) => one.key)) + 1, name: '', prompt: '' },
-              ])
-            }
-          >
-            New step
-          </button>
-          <span className="yl-set__about">
-            {steps.length === 0 ? 'What to do next, once that is done.' : ''}
-          </span>
-        </div>
-      )}
+      <Words
+        label="Prompt"
+        value={prompt}
+        placeholder="What should it do?"
+        focus
+        onChange={setPrompt}
+      />
+      {/* A new one is named by its words. */}
+      {editing && <Field label="Name" value={name} placeholder="Name" onChange={setName} />}
       <SettingRow
         label="Project"
         detail={projects.length === 0 && cwd === '' && 'Open a project first'}
@@ -604,72 +674,62 @@ function ScheduleForm({
           onChange={setCwd}
         />
       </SettingRow>
-      <SettingRow label="When">
-        <Segments value={kind} options={KINDS} onChange={setKind} label="When" />
+      <SettingRow label="Repeat">
+        <Pick label="Repeat" value={repeat} options={REPEATS} onChange={setRepeat} />
       </SettingRow>
       <Fold>
-        {kind === 'weekdays' && (
-          <div
-            className="yl-set__form-row f-sched-wrap f-sched-days"
-            role="group"
-            aria-label="Days"
-          >
+        {repeat === 'some' && (
+          <div className="yl-set__option f-sched-days" role="group" aria-label="Days">
+            <span className="yl-set__words">
+              <span className="yl-set__label">Days</span>
+            </span>
             {WEEK.map((day) => {
               const on = days.includes(day)
               return (
                 <button
                   key={day}
                   type="button"
-                  className="yl-set__btn"
-                  data-ink={on ? '' : undefined}
+                  className="f-sched-day"
+                  aria-label={dayName(day)}
                   aria-pressed={on}
                   onClick={() =>
                     setDays(on ? days.filter((one) => one !== day) : [...days, day].sort())
                   }
                 >
-                  {dayName(day)}
+                  {dayName(day)[0]}
                 </button>
               )
             })}
           </div>
         )}
       </Fold>
-      {kind === 'webhook' ? (
-        <p className="yl-set__about f-sched-about">
-          Save it first. It then has an address (a webhook) that a program on this computer can call
-          to start it. What the program sends goes to the agent with the prompt.
-        </p>
-      ) : (
-        <div className="yl-set__form-row">
-          {kind === 'once' && (
-            <Field
-              label="Date"
-              type="date"
-              value={date}
-              placeholder="2026-12-18"
-              onChange={setDate}
-            />
-          )}
+      <Fold>
+        {repeat === 'once' && (
+          <Field label="Day" type="date" value={date} placeholder="2026-12-18" onChange={setDate} />
+        )}
+      </Fold>
+      <Fold>
+        {repeat !== 'webhook' && (
           <Field label="Time" type="time" value={time} placeholder="09:00" onChange={setTime} />
-        </div>
-      )}
+        )}
+      </Fold>
       <SettingRow label="Model">
         <button
           ref={modelButton}
           type="button"
           className="yl-set__btn yl-set__pick"
+          aria-label={`Model: ${chosenModel}`}
           aria-haspopup="listbox"
           aria-expanded={picking}
           onClick={() => setPicking(!picking)}
         >
-          <span>
-            {picked ? modelName(picked.agent, picked.model) : (entry.name ?? 'Choose a model')}
-          </span>
-          <ChevronIcon size={12} />
+          <span>{chosenModel}</span>
+          <Arrows />
         </button>
       </SettingRow>
       <SettingRow label="Mode">
-        <Segments
+        <Pick
+          label="Mode"
           value={mode}
           options={ACCESS}
           onChange={(next) => {
@@ -677,7 +737,6 @@ function ScheduleForm({
             if (next !== mode) setConfirmFull(false)
             setMode(next)
           }}
-          label="Mode"
         />
       </SettingRow>
       <ModelPicker
@@ -695,12 +754,43 @@ function ScheduleForm({
         {mode === 'full' && (
           <Toggle
             label="Let it work without asking"
-            detail="It changes files and runs commands by itself, also while you are away"
+            detail="Also while you are away"
             on={confirmFull}
             onChange={setConfirmFull}
           />
         )}
       </Fold>
+      <FoldEach items={steps} keyOf={(step) => String(step.key)}>
+        {(step) => (
+          <StepFields
+            step={step}
+            number={steps.findIndex((one) => one.key === step.key) + 2}
+            onChange={(next) =>
+              setSteps((all) =>
+                all.map((one) => (one.key === step.key ? { ...next, key: one.key } : one)),
+              )
+            }
+            onRemove={() => setSteps((all) => all.filter((one) => one.key !== step.key))}
+          />
+        )}
+      </FoldEach>
+      {steps.length < MOST_STEPS && (
+        <button
+          type="button"
+          className="yl-set__add"
+          onClick={() =>
+            setSteps((all) => [
+              ...all,
+              { key: Math.max(-1, ...all.map((one) => one.key)) + 1, name: '', prompt: '' },
+            ])
+          }
+        >
+          <span className="yl-set__icon">
+            <PlusIcon />
+          </span>
+          Add a step
+        </button>
+      )}
       <Fold>
         {failed && phase === 'idle' && (
           <p className="yl-set__note yl-set__note--error" role="alert">
@@ -710,7 +800,9 @@ function ScheduleForm({
       </Fold>
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span className="yl-set__about">
-          {mode === 'full' && !confirmFull ? 'Full access has to be allowed above first.' : ''}
+          {repeat === 'webhook'
+            ? 'Once added, it has an address a program can call.'
+            : 'If Syntax is closed then, it starts when you open it.'}
         </span>
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
           {saving && <RunningIcon kind="chase" />}
@@ -723,8 +815,8 @@ function ScheduleForm({
 
 type FormStep = ScheduleStep & { key: number }
 
-/** One further step of a run: its name, what it sends, whose chat it runs in, and whether the
-    run waits for you before it. */
+/** One further step of a run: what it sends once the one before is done, whose chat it runs in, and
+    whether the run waits for you before it. */
 function StepFields({
   step,
   number,
@@ -737,58 +829,53 @@ function StepFields({
   onRemove: () => void
 }) {
   const [picking, setPicking] = useState(false)
-  const button = useRef<HTMLButtonElement>(null)
+  const row = useRef<HTMLDivElement>(null)
   const { key: _key, ...plain } = step
   return (
-    <div className="f-sched-step" role="group" aria-label={`Step ${number}`}>
-      <div className="yl-set__form-row">
-        <Field
-          label={`Step ${number}`}
-          value={step.name}
-          placeholder="Fix"
-          onChange={(name) => onChange({ ...plain, name })}
-        />
-        <button type="button" className="yl-set__btn" onClick={onRemove}>
+    <div ref={row} className="f-sched-step" role="group" aria-label={`Step ${number}`}>
+      <div className="yl-set__option f-sched-step__head">
+        <span className="yl-set__label">Step {number}</span>
+        <button
+          type="button"
+          className="yl-set__btn"
+          aria-label={`Remove step ${number}`}
+          onClick={onRemove}
+        >
+          <TrashIcon size={14} />
           Remove
         </button>
       </div>
-      <label className="yl-np__field">
-        <span className="yl-np__label">Prompt</span>
-        <textarea
-          className="yl-np__input"
-          rows={2}
-          value={step.prompt}
-          placeholder="Fix what you found."
-          onChange={(e) => onChange({ ...plain, prompt: e.target.value })}
+      <Words
+        label={`Step ${number}`}
+        value={step.prompt}
+        placeholder="Then what?"
+        focus={step.prompt === ''}
+        onChange={(prompt) => {
+          // A name that came from the words goes with them; one that was given stays.
+          const own = step.name !== '' && step.name !== nameOf(step.prompt)
+          onChange({ ...plain, prompt, name: own ? step.name : '' })
+        }}
+      />
+      <SettingRow label="Chat">
+        <Pick
+          label="Chat"
+          value={step.agent ? 'new' : 'same'}
+          options={[
+            { id: 'same', label: 'The same one' },
+            {
+              id: 'new',
+              label: step.agent
+                ? `New, on ${modelName(step.agent, step.model ?? '')}`
+                : 'A new one…',
+            },
+          ]}
+          onChange={(where) => {
+            if (where === 'new') return setPicking(true)
+            const { agent: _agent, model: _model, ...same } = plain
+            onChange(same)
+          }}
         />
-      </label>
-      <div className="yl-set__form-row f-sched-wrap">
-        <button
-          ref={button}
-          type="button"
-          className="yl-set__btn yl-set__pick"
-          aria-haspopup="listbox"
-          aria-expanded={picking}
-          onClick={() => setPicking(!picking)}
-        >
-          <span>
-            {step.agent ? `New chat on ${modelName(step.agent, step.model ?? '')}` : 'Same chat'}
-          </span>
-          <ChevronIcon size={12} />
-        </button>
-        {step.agent && (
-          <button
-            type="button"
-            className="yl-set__btn"
-            onClick={() => {
-              const { agent: _agent, model: _model, ...same } = plain
-              onChange(same)
-            }}
-          >
-            Use the same chat
-          </button>
-        )}
-      </div>
+      </SettingRow>
       <Toggle
         label="Ask me first"
         on={step.ask === true}
@@ -800,7 +887,7 @@ function StepFields({
       <ModelPicker
         open={picking}
         fromKeys={false}
-        anchor={button}
+        anchor={row}
         value={step.agent ? modelKey(step.agent, step.model ?? '') : ''}
         onSelect={(id) => {
           const picked = parseModelKey(id)

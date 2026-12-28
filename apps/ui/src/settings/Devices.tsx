@@ -30,7 +30,7 @@ import { host } from '../host'
 import { CopyIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { PRODUCT_NAME } from '../product'
-import { Field, Heading } from '../Settings'
+import { Field, Heading, PageTop } from '../Settings'
 import { Tip } from '../Tip'
 import { LocalActions } from './DevicesLocal'
 import {
@@ -79,7 +79,7 @@ export function Devices() {
   const shared = fleet?.shares.some((share) => share.peerId !== LOCAL)
   return (
     <>
-      <Heading title="This device">
+      <PageTop title="This device">
         <button
           className="yl-tool yl-set__spin"
           aria-label="Check devices again"
@@ -90,12 +90,7 @@ export function Devices() {
           <RefreshIcon />
           <Tip label="Check devices again" end />
         </button>
-      </Heading>
-      <p className="yl-set__hint">
-        Run checks and agents on your other computers, or let those run them here. No computer can
-        link to this one until you turn hosting on, and a linked one can run nothing here until you
-        share something with it.
-      </p>
+      </PageTop>
       {!fleet ? (
         <div className="yl-set__sheet">
           <div className="yl-set__card">
@@ -134,8 +129,7 @@ export function Devices() {
           )}
           <Heading title="Devices you can use" />
           <p className="yl-set__hint">
-            On the other computer, turn on hosting under Settings, Devices, and make a code with
-            Invite a device. Then enter it here.
+            On the other computer, turn on hosting here, choose Invite a device and enter its code.
           </p>
           <div className="yl-set__sheet f-dev-tray">
             <div className="yl-set__card">

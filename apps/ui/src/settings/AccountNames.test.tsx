@@ -65,9 +65,11 @@ let page: HTMLElement
 beforeEach(() => {
   renamed.length = 0
   page = document.createElement('div')
+  page.className = 'nd'
   document.body.append(page)
   root = createRoot(page)
   act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+  act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -77,8 +79,16 @@ afterEach(() => {
 const rows = () => [...page.querySelectorAll('.yl-set__account')] as HTMLElement[]
 const names = () => rows().map((row) => row.querySelector('.yl-set__name')?.textContent)
 const field = () => page.querySelector<HTMLInputElement>('input[aria-label="Account name"]')
-const renameOn = (row: HTMLElement) =>
-  [...row.querySelectorAll('button')].find((one) => one.textContent === 'Rename')!
+/** Picks something from the menu at an account's end. */
+const more = async (row: Element, what: string) => {
+  act(() => row.querySelector<HTMLElement>('[aria-label^="More for"]')!.click())
+  const found = [...page.querySelectorAll<HTMLElement>('[role="option"]')].find((one) =>
+    one.textContent?.includes(what),
+  )
+  act(() => found!.click())
+  // The menu is on its way out for a moment.
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 160)))
+}
 const type = (input: HTMLInputElement, value: string, key: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -88,26 +98,26 @@ const type = (input: HTMLInputElement, value: string, key: string) => {
 describe('Settings › Agents: account names', () => {
   it('names each account by its label, else its address or plan, and two Pros apart', () => {
     expect(names()).toEqual(['me@example.com', 'Work', 'Ultra2', 'Pro'])
-    // The address of a named account stays in its detail.
-    expect(rows()[1]!.querySelector('.yl-set__detail')?.textContent).toContain('work@example.com')
+    // The address of a named account stays under its name.
+    expect(rows()[1]!.querySelector('.yl-set__about')?.textContent).toContain('work@example.com')
   })
 
   it('renames in place on the row, and nothing typed takes the name away', async () => {
-    act(() => renameOn(rows()[1]!).click())
+    await more(rows()[1]!, 'Rename')
     expect(field()?.value).toBe('Work')
     await act(async () => type(field()!, '  Team  ', 'Enter'))
     expect(field()).toBeNull()
     expect(renamed).toEqual([['codex', 'acc-2', 'Team']])
 
-    act(() => renameOn(rows()[2]!).click())
+    await more(rows()[2]!, 'Rename')
     await act(async () => type(field()!, '', 'Enter'))
     expect(renamed.at(-1)).toEqual(['codex', 'acc-3', ''])
 
     // Escape, or the same name again, changes nothing; the default account can be named too.
-    act(() => renameOn(rows()[0]!).click())
+    await more(rows()[0]!, 'Rename')
     expect(field()?.placeholder).toBe('me@example.com')
     await act(async () => type(field()!, 'Personal', 'Escape'))
-    act(() => renameOn(rows()[1]!).click())
+    await more(rows()[1]!, 'Rename')
     await act(async () => type(field()!, 'Work', 'Enter'))
     expect(renamed).toHaveLength(2)
   })
