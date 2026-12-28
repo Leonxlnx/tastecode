@@ -102,8 +102,9 @@ Windows and macOS CI.
 
 TasteSkill integrated, preview pane, screenshot + critique loop, direction gallery, token
 editor, reference board. TasteSkill v2 runtime work continues separately.
-Since 2026-11-22 the prompt bar has Creatify in place of the Design button: the agent applies
-the bundled creative skill that fits (TasteSkill, Cinetic, Cook) in an ordinary turn. The
+From 2026-11-22 the prompt bar had Creatify in place of the Design button: the agent applied
+the bundled creative skill that fits (TasteSkill, Cinetic, Cook) in an ordinary turn. Its
+button left the chat box on 2026-12-25; the server still reads the marker. The
 server's multi-phase Design workflow is removed; `packages/design-agent` and its reference
 library stay for a later feature, and the unused preview-capture protocol goes with a later
 contracts change.

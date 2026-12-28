@@ -30,6 +30,10 @@ pasted into the release body of v0.6.0.
 - **A new interface.** Syntax looks and works differently: a new sidebar, chat, chat box,
   right panel and Settings. Your chats, projects, accounts and limits are the same ones, read
   from the same place on your computer.
+- **A first start that sets you up.** Syntax asks a few short questions, one at a time: which
+  agents you use, how it should look, when to notify you and which chats to bring along. One press
+  installs an agent and goes on to its sign-in. On a Mac it is a small window of Liquid Glass that
+  grows into Syntax. Skip it whenever you like; Settings › General replays it.
 - **Chats.** Code in replies is coloured by language, with Wrap and Copy. Pictures an agent
   names in its reply show in the chat and open in a viewer. A chat shows that it is working
   from the moment you send, and Stop works from then on. Messages waiting for the running turn
@@ -41,12 +45,16 @@ pasted into the release body of v0.6.0.
   pace. A turn cut off by closing Syntax can be continued with one click. New chat says when
   no agent is set up yet, and a chat of an agent this version doesn't offer stays readable and
   says so.
-- **Plan mode.** Ask the agent to plan first: it changes no files, and the plan comes back as
-  a card with Build it and Revise.
-- **Chat box.** Type `$` for skills and `@` for MCP servers. Creatify and voice dictation are
-  in the chat box. `/status` shows the chat's account, limits and context, and `/goal` keeps
+- **Chat box.** Type `$` for skills and `@` for MCP servers. Voice dictation is in the chat
+  box. `/status` shows the chat's account, limits and context, and `/goal` keeps
   a goal in sight. Pick the account a chat runs on right in the chat box, and the `/` menu
   lists that account's own commands.
+- **Questions.** The Mode menu turns an agent's questions off or on, and sets how long one waits
+  for you. With no answer by then, the agent is told so, decides and carries on, and the chat
+  says so. Without a time set, it waits as long as it takes.
+- **Models.** Rest on a model in the picker to see how far it can think, what it costs beside the
+  others, its context window and its extra modes. Ultracode is the end of the effort slider, and
+  Settings › Appearance has a color for the picker, the slider and Send, or one for each model.
 - **Agents and accounts.** Add, install and update agents from Settings, hide models you don't
   use, and pick the Fast tier where an agent offers it. Accounts show the names you gave them,
   and Rename in Settings › Agents changes a name. A failed chat can carry on in another
@@ -55,7 +63,8 @@ pasted into the release body of v0.6.0.
   account of the same agent, with a switch in Settings. An agent can start helpers on any
   agent you set up, by default on its own. When a turn stops at a usage limit, a card says
   which account ran out and when it is back, and Syntax lets you know when an account runs
-  out. An agent that has sent nothing for a minute is marked as quiet.
+  out. An agent that has sent nothing for a minute is marked as quiet. A chat says when it is
+  still starting its agent, and Claude Code gets three minutes to start on a busy computer.
 - **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
   in a private checkout, and commit, push and open a pull request from Changes. Changes says
   when Git isn't installed, and offers Start a repository here in a folder without one. A new
@@ -65,13 +74,22 @@ pasted into the release body of v0.6.0.
   review, and Fix CI hands a failed check to the chat's agent. Comment on lines in Changes and
   send the comments to the chat. Chats can be archived; pins are kept with your chats, and
   projects have their own menu with Rename.
-- **Settings.** Connections and Skills list each agent's own MCP servers and skills, with sign
-  in, sign out, reconnect, turn off and remove per server. Adding a server for every project at
-  once, New skill and Move to Trash are not there yet. A usage page by agent, model and account
-  over a period you choose. Feedback from the app. About can keep a diagnostics log on this
-  computer and open its folder, and opens the folder of the open-source licences. An animated
-  background behind New chat is on from the start (the Quiet look); change it or turn it off in
-  Settings › Appearance.
+- **Chat info.** The right panel lists what a chat runs on, where it works, how full its context
+  is, what is left of your plan, what it used, its tasks and the files it changed.
+- **Settings.** Settings opens as a window over the app, with its pages in a sidebar, each with
+  an icon of its own, and every setting says in a line what it does. Start typing to find one.
+  Each agent has a page with its accounts, models, connections and skills, Claude Code's too.
+  Set up installs an agent and signs you in. Schedules has a few ideas to begin with. Browser
+  lists the pages you opened, kept on this computer only. A project keeps the icon you gave it.
+  Connections and Skills list the agent's own MCP servers and skills, with sign in, sign out,
+  reconnect, turn off and remove per server. Adding a server for every project at once, New
+  skill and Move to Trash are not there yet. Usage shows what is left of your plans, and what
+  you used over a period you choose, by agent, account and model. Feedback from the app. About
+  can keep a diagnostics log on this computer and open its folder, and opens the folder of the
+  open-source licences. Over the chat box stands a large clock: double-click it to change its
+  letters, size and color, or to have your own words there in dots or between Syntax's braces
+  instead. Or let your agent draw something for it: say what you want, a sleeping pixel cat or
+  the days until New Year, and it shows up there.
 - **Skills that come with Syntax.** tasteskill is now 2.6.0 (design-taste-frontend, for
   websites) and cinetic 3.0.0: the cinetic Remotion kit (needs Node 22 and ffmpeg) and the new
   cinetic-studio, for launch films and motion graphics with their music and sound (its tools
@@ -86,6 +104,10 @@ pasted into the release body of v0.6.0.
   opens as a small window of its own, and a page that asks for a window without a click gets
   none. A page that crashed or stopped responding says so, with Reload, and a page that fails
   to load says why in plain words.
+- **The Mac's menu bar.** It now has what the app can do, with the keys that work and a check mark
+  on what is on: your last chats under Go, everything a chat's own menu does under Chat, the
+  model, effort and mode under Agent, the right panel's tools under View, and the open tabs under
+  Window. ⌘W closes a tab and ⇧⌘W the window.
 - **Tabs.** A tab at the top can also be a Browser or a Terminal. Open one from the palette
   (New Browser tab, New Terminal tab), or move the Browser pane's page up with Open in a tab.
   The + still opens a new chat. Tabs come back after a restart in their order. With the focus
@@ -355,7 +377,7 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Waiting messages, restore with Undo                                     | #2722; #2751 QA round 2 PASS                                                               |
 | Typed text kept per chat                                                | #2752 QA round 2 PASS                                                                      |
 | Copy as Markdown                                                        | #2753 (in #2801)                                                                           |
-| `$` / `@` pickers, Creatify, dictation                                  | #2715                                                                                      |
+| `$` / `@` pickers, dictation                                            | #2715                                                                                      |
 | Add/install/update agents, hide models, Fast, continue in another agent | #2723                                                                                      |
 | Carry on as another account                                             | #2756 (in #2801)                                                                           |
 | Helpers panel; helpers on other accounts                                | #2714; #2729, #2727, #2757 (in #2801)                                                      |
@@ -381,7 +403,6 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Charts, steps and comparisons in the chat                               | #2778 (in #2805)                                                                           |
 | Even streaming                                                          | #2841                                                                                      |
 | Continue a cut-off turn                                                 | #2797 (in #2805)                                                                           |
-| Plan mode                                                               | #2825, #2832                                                                               |
 | `/status`, `/goal`; account on the chat box                             | #2795, #2799 (in #2805)                                                                    |
 | Helpers on any agent                                                    | #2831, #2830                                                                               |
 | Usage-limit card and notice; quiet agent                                | #2800, #2782 (in #2805)                                                                    |

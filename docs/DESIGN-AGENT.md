@@ -8,7 +8,8 @@ remains before M4 is complete.
 It is not a live ownership tracker. Before changing code, read `AGENTS.md`, the linked rules,
 `docs/ARCHITECTURE.md`, and the current GitHub issues and pull requests.
 
-> **Status, 2026-11-22.** The Design button is gone from the prompt bar. Creatify took its place:
+> **Status, 2026-11-22.** The Design button is gone from the prompt bar. Creatify took its place
+> (its own button left the chat box on 2026-12-25; the server still reads the marker):
 > it lets the agent apply the bundled creative skill that fits instead of running this workflow
 > (see `apps/server/src/creatify.ts`). The server's Design workflow is removed: no prompt starts,
 > resumes or restores a run. A prompt that still carries the old Design marker is an ordinary
