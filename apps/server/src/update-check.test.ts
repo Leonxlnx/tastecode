@@ -14,6 +14,17 @@ describe('checkForUpdates', () => {
     })
   })
 
+  it('is up to date with work of its own on top, and not without the newest commit', async () => {
+    const check = (has: boolean) =>
+      checkForUpdates({
+        head: async () => 'mine',
+        contains: async (sha) => has && sha === 'tip',
+        fetchLatest: async () => ({ sha: 'tip', message: '', date: '' }),
+      })
+    expect((await check(true)).upToDate).toBe(true)
+    expect((await check(false)).upToDate).toBe(false)
+  })
+
   it('reports an update without claiming certainty it cannot have', async () => {
     // No local commit (packaged build): remote is shown, upToDate is absent —
     // claiming either verdict would be a guess.
