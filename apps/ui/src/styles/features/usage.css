@@ -1,17 +1,7 @@
 /* ---------- Usage (settings/Usage.tsx) ----------
-   Settings › Usage, built from Settings' own parts (headings, hints, a sheet per agent with
-   its title row). What's new here: the heading's two tools (the period's chip and the
-   refresh), the totals in the hint, each agent's chart and its tables of sign-ins and
-   models, indented to the rows' text (35px), and the index's row with its question folding
-   in under it. Ink is the only emphasis: the bars are ink, a read bar sits on the hover
-   card's grey, the reading is a hint's white card. Only his tokens and listed raw values. */
-
-/* The heading's tools: the period's chip, then the refresh. */
-.f-usage-tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
+   Settings › Usage, on Settings' own groups and rows (settings-sheet.css). What is its own: a line for
+   each limit of a plan, the figure with its bars, and the lines that show their share of the whole.
+   Every bar of the page starts and ends in one column. One colour, the app's: what was used. */
 
 .f-usage-refresh[data-spinning] svg {
   animation: yl-prs-spin 800ms linear infinite;
@@ -21,20 +11,6 @@
   opacity: 1;
 }
 
-/* The totals: three facts in the hint, their figures in ink. */
-.f-usage-totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  font-variant-numeric: tabular-nums;
-}
-
-.f-usage-totals b {
-  color: var(--nd-text);
-  font-weight: 500;
-}
-
-/* The last read failed: the figures stay, a way to read again beside the words. */
 .f-usage-failed {
   display: flex;
   align-items: center;
@@ -42,119 +18,282 @@
   color: var(--yl-error);
 }
 
-.f-usage-failed .yl-set__btn {
-  margin: -4px 0;
+.f-usage-failed > span {
+  flex: 1;
 }
 
-/* Nothing to show and the read failed: why, then Try again. */
-.f-usage-none {
+/* ---------- The plans: a row each, its limits as rings beside each other ---------- */
+
+.f-set__body .f-usage-plan {
+  min-height: 62px;
+}
+
+.f-set__body .f-usage-plan > .yl-set__words {
+  flex: 0 1 104px;
+}
+
+.f-usage-rings {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 8px;
+  min-width: 0;
+}
+
+.f-ring {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 40px;
-  padding: 4px 8px 4px 12px;
+  gap: 10px;
+  min-width: 0;
 }
 
-.f-usage-none .yl-set__note {
-  flex: 1;
-  text-wrap: pretty;
+.f-ring__mark {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
 }
 
-/* Under the agent's title row: its chart and tables, at the rows' text. */
-.f-usage-body {
+.f-ring__mark > svg {
+  grid-area: 1 / 1;
+  rotate: -90deg;
+}
+
+.f-ring__mark circle {
+  fill: none;
+  stroke: rgb(var(--yl-fg) / 9%);
+  stroke-width: 3.5;
+}
+
+.f-ring__mark .f-ring__fill {
+  stroke: var(--yl-accent);
+  stroke-linecap: round;
+  transition: stroke-dasharray 520ms var(--nd-glide);
+}
+
+.f-ring[data-high] .f-ring__fill {
+  stroke: var(--yl-warn-fill);
+}
+
+.f-ring__mark > b {
+  grid-area: 1 / 1;
+  font: 600 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-ring__words {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 2px 12px 10px 35px;
+  gap: 1px;
+  min-width: 0;
 }
 
-/* ---------- The chart (features/usage/UsageChart.tsx) ---------- */
+.f-ring__words > span {
+  overflow: hidden;
+  font: 400 13px / 17px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-ring__words > span + span {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+/* ---------- On an agent's own page a line a limit: its name, its bar, how much, and until when ---------- */
+
+.f-set__body .yl-limit,
+.f-set__body .yl-limit + .yl-limit {
+  display: grid;
+  grid-template-columns: 122px minmax(0, 1fr) 76px 132px;
+  align-items: center;
+  column-gap: 14px;
+  min-height: 28px;
+  margin: 0;
+}
+
+.f-set__body .yl-limit__top {
+  display: contents;
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-set__body .yl-limit__top > :first-child {
+  overflow: hidden;
+  order: 1;
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-set__body .yl-limit__track {
+  order: 2;
+  height: 6px;
+  margin: 0;
+  border-radius: 3px;
+  background: rgb(var(--yl-fg) / 8%);
+}
+
+.f-set__body .yl-limit__value {
+  order: 3;
+  color: var(--nd-text);
+  font: 500 13px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.f-set__body .yl-limit__resets {
+  order: 4;
+  font: 400 12px / 16px var(--font-ui);
+  text-align: right;
+  text-wrap: balance;
+}
+
+.f-set__body .yl-limit__fill {
+  background: var(--yl-accent);
+}
+
+.f-set__body .yl-limit[data-high] .yl-limit__fill {
+  background: var(--yl-warn-fill);
+}
+
+/* ---------- The figure and its bars ---------- */
+
+/* Another period is on its way: these numbers stay, a little back. */
+.f-usage {
+  transition: opacity 160ms ease;
+}
+
+.f-usage[data-waiting] {
+  opacity: 0.55;
+}
+
+.f-usage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px var(--f-set-pad) 0;
+}
+
+.f-usage-head__words {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
+}
+
+.f-usage-head__words > b {
+  font:
+    600 34px / 40px 'Mona Sans Variable',
+    var(--font-ui);
+  font-stretch: 108%;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.f-usage-totals {
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
 .f-usage-chart {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  padding: 26px var(--f-set-pad) 12px;
+}
+
+.f-usage-chart__plot,
+.f-usage-chart__lines {
+  height: 148px;
+  margin-right: 44px;
+}
+
+.f-usage-chart__lines {
+  position: absolute;
+  top: 26px;
+  right: var(--f-set-pad);
+  left: var(--f-set-pad);
+  pointer-events: none;
+}
+
+.f-usage-chart__lines > span {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 0.5px;
+  background: rgb(var(--yl-fg) / 9%);
+}
+
+.f-usage-chart__lines > span:last-child {
+  background: rgb(var(--yl-fg) / 18%);
+}
+
+.f-usage-chart__lines i {
+  position: absolute;
+  top: -7px;
+  left: calc(100% + 10px);
+  color: var(--nd-text-3);
+  font: normal 400 11px / 14px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 .f-usage-chart__plot {
   position: relative;
-  height: 76px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
+  display: flex;
   outline: none;
 }
 
-.f-usage-chart__plot svg {
-  display: block;
-  overflow: visible;
-}
-
 .f-usage-chart__plot:focus-visible {
+  border-radius: 6px;
   outline: 1.5px solid var(--nd-text);
-  outline-offset: 2px;
+  outline-offset: 5px;
 }
 
-.f-usage-chart__base {
-  stroke: var(--yl-menu-line);
-  stroke-width: 1;
+.f-usage-chart__slot {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
 }
 
 .f-usage-chart__bar {
-  fill: var(--nd-text);
-}
-
-/* The read bar's column: the hover card's grey, growing in under it. */
-.f-usage-chart__slot {
-  fill: var(--yl-menu-hover);
-  transform-box: fill-box;
+  width: clamp(2px, 68%, 22px);
+  min-height: 3px;
+  border-radius: min(4px, 100cqi) min(4px, 100cqi) 0 0;
+  background: var(--yl-accent);
   transform-origin: 50% 100%;
-  animation: f-usage-slot 280ms var(--nd-glide) backwards;
+  transition:
+    height 420ms var(--nd-glide),
+    opacity 140ms ease,
+    background-color 140ms ease;
+  animation: f-usage-grow 480ms var(--nd-glide) backwards;
 }
 
-@keyframes f-usage-slot {
+/* A day without use keeps its place on the line. */
+.f-usage-chart__bar[data-none] {
+  min-height: 2px;
+  border-radius: 1px 1px 0 0;
+  background: rgb(var(--yl-fg) / 14%);
+}
+
+@keyframes f-usage-grow {
   from {
     opacity: 0;
-    scale: 0.9 0.96;
+    scale: 1 0;
   }
 }
 
-.f-usage-chart__peak {
-  fill: var(--nd-text-3);
-  font: 400 11px / 1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-}
-
-/* The reading: a hint's white card in the plot, beside the read bar, so it never covers the
-   agent's figures above the chart. */
-.f-usage-chart__tip {
-  position: absolute;
-  top: 50%;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--nd-main-bg);
-  color: var(--nd-text);
-  font: 500 12px / 1 var(--font-ui);
-  white-space: nowrap;
-  box-shadow:
-    var(--yl-card-edge),
-    0 8px 20px -8px rgb(0 0 0 / 14%);
-  pointer-events: none;
-  translate: 14px -50%;
-}
-
-.f-usage-chart__tip[data-side='end'] {
-  translate: calc(-100% - 14px) -50%;
-}
-
-.f-usage-chart__figures {
-  color: var(--nd-text-2);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+/* The bar that is read stays, the others step back. */
+.f-usage-chart__plot[data-reading] .f-usage-chart__slot:not([data-read]) > .f-usage-chart__bar {
+  opacity: 0.38;
 }
 
 .f-usage-chart__axis {
@@ -162,9 +301,9 @@
   display: flex;
   justify-content: space-between;
   height: 14px;
+  margin: 8px 44px 0 0;
   color: var(--nd-text-3);
   font: 400 11px / 14px var(--font-ui);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -174,66 +313,125 @@
   translate: -50% 0;
 }
 
-/* ---------- Tables: an agent's sign-ins and models ---------- */
-.f-usage-table {
-  display: flex;
-  flex-direction: column;
-}
+/* ---------- An agent, and under it its models: a line each, its bar where the limits have theirs ---------- */
 
-.f-usage-table__row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 88px 112px;
-  align-items: center;
-  gap: 12px;
-  height: 28px;
-  border-top: 0.5px solid var(--yl-menu-line);
-  color: var(--nd-text-2);
-  font: 400 13px / 16px var(--font-ui);
+.f-usage-agent__amount {
+  flex: none;
+  padding-right: 2px;
+  font: 500 14px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
 
-.f-usage-table__row > :not(:first-child) {
-  text-align: right;
+.f-set__body .f-set__row.f-usage-share {
+  display: grid;
+  grid-template-columns: 122px minmax(0, 1fr) 94px;
+  gap: 14px;
+  min-height: 28px;
+  padding-left: calc(var(--f-set-pad) + var(--f-set-big));
 }
 
-.f-usage-table__row [data-quiet] {
-  color: var(--nd-text-3);
+.f-set__body .f-usage-share:last-child {
+  margin-bottom: 8px;
 }
 
-.f-usage-table__head {
-  height: 24px;
-  border-top: 0;
-  color: var(--nd-text-3);
-  font: 500 11px / 14px var(--font-ui);
+/* Whose sign-in it is, is said by a mark of its own. */
+.f-set__body .f-set__row.f-usage-share[data-marked] {
+  grid-template-columns: 150px minmax(0, 1fr) 94px;
+  min-height: 34px;
+  padding-left: var(--f-set-pad);
 }
 
 .f-usage-table__name {
   overflow: hidden;
-  color: var(--nd-text);
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
-  user-select: text;
 }
 
-.f-usage-more {
-  align-self: flex-start;
-  margin: 4px 0 0;
+.f-usage-table__name > .yl-logo {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 10px;
+  vertical-align: -3px;
 }
 
-/* ---------- What the figures mean ---------- */
-.f-usage-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 12px;
+.f-usage-share__bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgb(var(--yl-fg) / 8%);
 }
 
-.f-usage-notes .yl-set__hint {
-  margin: 0;
-  text-wrap: pretty;
+.f-usage-share__bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--yl-accent);
+  transition: width 420ms var(--nd-glide);
 }
 
-.f-usage-heading {
-  display: flex;
-  justify-content: space-between;
+.f-usage-share__amount {
+  padding-right: 2px;
+  font: 400 13px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.f-usage-share__amount[data-quiet] {
+  color: var(--nd-text-3);
+}
+
+.f-set__body .yl-set__add.f-usage-more {
+  padding-left: calc(var(--f-set-pad) + var(--f-set-big));
+  color: var(--nd-text-3);
+  font-size: 13px;
+}
+
+.f-usage-again {
+  margin-top: 20px;
+}
+
+@container settings (width < 620px) {
+  .f-set__body .f-usage-plan {
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+
+  .f-set__body .f-usage-plan > .yl-set__words {
+    flex: 1;
+  }
+
+  .f-usage-rings {
+    flex: 1 0 100%;
+  }
+}
+
+@container settings (width < 520px) {
+  .f-set__body .yl-limit,
+  .f-set__body .yl-limit + .yl-limit {
+    grid-template-columns: 92px minmax(0, 1fr) 70px;
+  }
+
+  .f-set__body .yl-limit__resets {
+    display: none;
+  }
+
+  .f-set__body .f-set__row.f-usage-share {
+    grid-template-columns: 92px minmax(0, 1fr) 80px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-usage-chart__bar,
+  .f-usage-head__words,
+  .f-usage-chart__lines i {
+    animation: none;
+  }
+
+  .f-usage *,
+  .f-usage {
+    transition: none;
+  }
 }

@@ -1,6 +1,15 @@
 import type { UsageSlot } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { ago, axisTicks, dayText, formatTokens, formatValue, listText, rangeText } from './format'
+import {
+  ago,
+  axisTicks,
+  dayText,
+  formatTokens,
+  formatValue,
+  listText,
+  niceTop,
+  rangeText,
+} from './format'
 
 const slot = (start: string, end = start): UsageSlot => ({ start, end, tokens: 0, value: 0 })
 
@@ -18,6 +27,14 @@ describe('the usage page’s words', () => {
     expect(formatValue(1234.5)).toBe('$1,234.50')
     expect(formatValue(0.004)).toBe('under $0.01')
     expect(formatValue(0)).toBe('$0.00')
+  })
+
+  it('ends an axis on a round number that holds the tallest bar', () => {
+    expect(niceTop(0)).toBe(0)
+    expect(niceTop(737)).toBe(800)
+    expect(niceTop(41)).toBe(50)
+    expect(niceTop(900)).toBe(1000)
+    expect(niceTop(2_000_000)).toBe(2_000_000)
   })
 
   it('names days and weeks, with the year only when it isn’t the reference year', () => {

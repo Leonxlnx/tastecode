@@ -1,21 +1,17 @@
 /**
- * Settings › Usage: what the agents used on this computer, read from their own local
- * histories by TasteCode's server and valued at public API list prices (not what a plan
- * bills). The classic client's usage page (apps/web `ui/UsageSettings.tsx`) in this window's
- * look: the period's totals under the heading, then a sheet per agent with its tokens a day
- * (a week on long periods), its sign-ins when there are several, and its models; then what
- * caching saved, what the values mean and when it was counted. The period is a chip
- * that opens a menu; the refresh tool looks for new usage. Under that, everything can be
- * counted again from scratch.
+ * Settings › Usage: how much of each plan is left, then what was used on this computer, read from
+ * the agents' own local histories by TasteCode's server and valued at public API list prices (not
+ * what a plan bills). The history is one figure at a time (cost or tokens) with its bars over the
+ * period; a bar that is pointed at is said in the figure's place. Under it each agent with its
+ * models, every bar of the page in one column. Then what the values mean, and a way to count
+ * everything again.
  *
- * Plan limits stay where they already are in this window (Settings › Agents, the profile
- * menu), so they aren't repeated here. Without TasteCode's server there's no usage, and
- * Settings leaves the section out. State: features/usage/usage.ts. Styles:
- * styles/features/usage.css.
+ * Without TasteCode's server there's no usage, and Settings leaves the page out. State:
+ * features/usage/usage.ts. Styles: styles/features/usage.css.
  */
-import { useEffect, useRef, useState } from 'react'
-import type { UsageAgent, UsageHistory, UsageModel } from '@yolren/contracts'
-import { nameOf, useAgents, useNow } from '../agents'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { Agent, AgentAccount, UsageAgent, UsageHistory, UsagePeriod } from '@yolren/contracts'
+import { logoFor, nameOf, planName, useAgents, useNow } from '../agents'
 import { sameSource } from '../engine/core/sources'
 import antigravityLogo from '../assets/providers/antigravity-mono.png'
 import claudeLogo from '../assets/providers/claude-mono.png'
@@ -23,13 +19,14 @@ import cursorLogo from '../assets/providers/cursor.png'
 import grokLogo from '../assets/providers/grok.png'
 import openaiLogo from '../assets/providers/openai.png'
 import opencodeLogo from '../assets/providers/opencode.png'
-import { ChoiceMenu } from '../ChoiceMenu'
+import { Fold } from '../Fold'
 import { RefreshIcon, RunningIcon } from '../icons'
 import { usedNames } from '../listed-as'
-import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Tip } from '../Tip'
-import { Heading, SettingRow } from './parts'
+import { useFreshLimits } from './limits'
+import { Choose, Heading, Nothing, PageTop, SettingRow, Sign } from './parts'
+import { AgainIcon } from './RowIcons'
 import {
   ago,
   axisTicks,
@@ -38,13 +35,20 @@ import {
   formatInteger,
   formatTokens,
   formatValue,
-  listText,
   periodOf,
   PERIODS,
   plural,
   rangeText,
+  sayFigure,
 } from '../features/usage/format'
-import { UsageChart, type ChartAxis } from '../features/usage/UsageChart'
+import { LimitRing } from '../features/usage/LimitRing'
+import { setLimitDisplay, useLimitDisplay, type LimitDisplay } from '../features/usage/limitDisplay'
+import {
+  UsageChart,
+  type ChartAxis,
+  type ChartPart,
+  type Figure,
+} from '../features/usage/UsageChart'
 import {
   rebuildUsage,
   refreshUsage,
@@ -54,7 +58,7 @@ import {
 } from '../features/usage/usage'
 import '../styles/features/usage.css'
 
-/** Each agent's mark, painted in ink (an agent without one keeps an empty icon column). */
+/** The agents' logos, by the server's provider ids. */
 const LOGO: Record<string, string> = {
   'claude-code': claudeLogo,
   codex: openaiLogo,
@@ -64,8 +68,17 @@ const LOGO: Record<string, string> = {
   antigravity: antigravityLogo,
 }
 
-/** Models listed before "N more models". */
-const MODELS_SHOWN = 3
+/** An agent's models listed before "N more". */
+const MODELS_SHOWN = 4
+
+/** The periods as they stand beside each other. */
+const SHORT: Record<UsagePeriod, string> = {
+  '7d': '7 days',
+  '30d': '30 days',
+  '90d': '90 days',
+  '365d': 'Year',
+  all: 'All',
+}
 
 /** Usage: three bars of a chart, rising, solid. */
 export function UsageNavIcon({ size = 16 }: { size?: number }) {
@@ -82,7 +95,7 @@ export function UsageNavIcon({ size = 16 }: { size?: number }) {
 const progressOf = ({ done, total }: { done: number; total: number }) =>
   total > 0 ? ` · ${formatInteger(done)} of ${formatInteger(total)} files` : ''
 
-/** The period's axis, shared by every agent's chart. */
+/** The time under the bars. */
 function axisOf(history: UsageHistory, now: number): ChartAxis {
   const year = Number(history.endDate.slice(0, 4))
   return {
@@ -98,8 +111,6 @@ function axisOf(history: UsageHistory, now: number): ChartAxis {
 export function Usage() {
   const usage = useUsage()
   const now = useNow()
-  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  const chip = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     watchUsage()
@@ -113,240 +124,402 @@ export function Usage() {
   // only turns the refresh tool.
   const indexing =
     history?.scanning && (history.indexedAt === 0 || usage.rebuilt) ? history.scanning : undefined
-  const axis = history && axisOf(history, now)
 
   return (
     <>
-      <div className="yl-set__heading">
-        <h2>Usage</h2>
-        <span className="f-usage-tools">
-          <button
-            ref={chip}
-            className="yl-chip"
-            aria-haspopup="menu"
-            aria-expanded={!!menu}
-            onClick={(e) => setMenu(menu ? null : { fromKeys: e.detail === 0 })}
-          >
-            {periodOf(period).label}
-            <ChevronIcon size={12} className="yl-chip__chevron" />
-          </button>
-          <button
-            className="yl-tool f-usage-refresh"
-            aria-label="Look for new usage"
-            data-spinning={busy || undefined}
-            disabled={busy}
-            onClick={refreshUsage}
-          >
-            <RefreshIcon />
-            <Tip label="Look for new usage" end />
-          </button>
-        </span>
-      </div>
+      <PageTop title="Usage">
+        <button
+          className="yl-tool f-usage-refresh"
+          aria-label="Look for new usage"
+          data-spinning={busy || undefined}
+          disabled={busy}
+          onClick={refreshUsage}
+        >
+          <RefreshIcon />
+          <Tip label="Look for new usage" end />
+        </button>
+      </PageTop>
 
-      {history && history.sessions + history.tokens > 0 && (
-        <p className="yl-set__hint f-usage-totals">
-          <span>
-            <b>{formatTokens(history.tokens)}</b> tokens
-          </span>
-          <span>
-            <b>{formatValue(history.value)}</b> at API prices
-          </span>
-          <span>
-            <b>{formatInteger(history.sessions)}</b> {history.sessions === 1 ? 'chat' : 'chats'}
-          </span>
-        </p>
-      )}
-      {indexing && history?.agents.length ? (
-        <p className="yl-set__hint">
-          Counting{progressOf(indexing)}. The numbers fill in as it goes.
-        </p>
-      ) : null}
-      {readFailed && history && (
-        <p className="yl-set__hint f-usage-failed">
-          <span>These numbers are from the last time. Counting again didn’t work.</span>
-          <button className="yl-set__btn" onClick={refreshUsage}>
-            Try again
-          </button>
-        </p>
-      )}
+      <PlanLimits now={now} />
+
+      <Heading title="History">
+        <Choose
+          label="Period"
+          value={period}
+          options={PERIODS.map(({ id, label }) => ({ id, label: SHORT[id], name: label }))}
+          onChange={(next) => watchUsage(next)}
+        />
+      </Heading>
+      <Fold>
+        {readFailed && history && (
+          <p className="yl-set__hint f-usage-failed">
+            <span>These numbers are from the last time. Counting again didn’t work.</span>
+            <button className="yl-set__btn" onClick={refreshUsage}>
+              Try again
+            </button>
+          </p>
+        )}
+      </Fold>
 
       {!history ? (
         <div className="yl-set__sheet">
-          <div className="yl-set__card">
-            {readFailed ? (
-              <div className="f-usage-none">
-                <p className="yl-set__note yl-set__note--error">
-                  Usage couldn’t be read. {readFailed}
-                </p>
-                <button className="yl-set__btn" data-ink="" onClick={refreshUsage}>
-                  Try again
-                </button>
-              </div>
-            ) : (
-              <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
-                Counting your usage…
-              </p>
-            )}
-          </div>
+          {readFailed ? (
+            <Nothing of="usage" title="Usage couldn’t be read" about={readFailed}>
+              <button className="yl-set__btn" data-ink="" onClick={refreshUsage}>
+                Try again
+              </button>
+            </Nothing>
+          ) : (
+            <p className="yl-set__loading">
+              <RunningIcon kind="chase" />
+              Counting your usage…
+            </p>
+          )}
         </div>
       ) : history.agents.length === 0 ? (
         <div className="yl-set__sheet">
-          <div className="yl-set__card">
-            {indexing ? (
-              <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
-                Counting your usage{progressOf(indexing)}…
-              </p>
-            ) : (
-              <p className="yl-set__loading">No chats {periodOf(history.period).within}.</p>
-            )}
-          </div>
+          {indexing ? (
+            <p className="yl-set__loading">
+              <RunningIcon kind="chase" />
+              Counting your usage{progressOf(indexing)}…
+            </p>
+          ) : (
+            <Nothing
+              of="usage"
+              title={`No chats ${periodOf(history.period).within}`}
+              about="What your agents use on this computer shows up here."
+            />
+          )}
         </div>
       ) : (
-        history.agents.map((agent) => (
-          <AgentSheet
-            key={`${history.period}:${agent.id}`}
-            agent={agent}
-            axis={axis!}
-            unit={history.span === 7 ? 'week' : 'day'}
-          />
-        ))
+        <History history={history} now={now} waiting={period !== history.period} />
       )}
 
-      {history && <Notes history={history} now={now} indexing={!!indexing} />}
-
-      <Rebuild />
-
-      <ChoiceMenu
-        open={!!menu}
-        fromKeys={menu?.fromKeys ?? false}
-        anchor={chip}
-        label="Period"
-        width={216}
-        choices={PERIODS.map((one) => ({ id: one.id, label: one.label, icon: null }))}
-        value={period}
-        onPick={(id) => watchUsage(PERIODS.find((one) => one.id === id)?.id)}
-        onClose={(returnFocus) => {
-          setMenu(null)
-          if (returnFocus) chip.current?.focus({ preventScroll: true })
-        }}
-      />
+      {history && <Meaning history={history} />}
+      <CountAgain now={now} indexing={indexing} />
     </>
   )
 }
 
-/** One agent: its name and totals, its tokens over the period, its sign-ins, its models. */
-function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis; unit: string }) {
-  const logo = LOGO[agent.id]
-  // Each sign-in by the name Settings › Agents gives it (its address), not "Default" or "Account 2".
-  const { agents } = useAgents()
-  const known = agents.find((one) => sameSource(one.id, agent.id))
-  const accountName = (id: string, label: string) => {
-    const account = known?.accounts.find((one) => one.id === id)
-    return known && account ? nameOf(known, account) : label
-  }
+// ── what is left of the plans ──
+
+/** Every signed-in account with a plan, and how far into each of its limits it is. */
+function PlanLimits({ now }: { now: number }) {
+  const { agents, complete } = useAgents()
+  const display = useLimitDisplay()
+  useFreshLimits(agents, complete, now)
+  const plans = agents.flatMap((agent) =>
+    agent.accounts
+      .filter((account) => account.signedIn && (account.limits?.length ?? 0) > 0)
+      .map((account) => ({ agent, account })),
+  )
+  if (plans.length === 0) return null
   return (
-    <div className="yl-set__sheet">
-      <div className="yl-set__card">
-        <div className="yl-set__agent">
-          <span className="yl-set__icon">{logo && <ProviderLogo src={logo} />}</span>
-          <span className="yl-set__agent-name">{agent.name}</span>
-          <span className="yl-set__version">
-            {plural(agent.sessions, 'chat', 'chats')} · {formatTokens(agent.tokens)} tokens ·{' '}
-            {formatValue(agent.value)}
-          </span>
-        </div>
-        <div className="f-usage-body">
-          <UsageChart name={agent.name} slots={agent.slots} axis={axis} unit={unit} />
-          {agent.accounts && (
-            <div className="f-usage-table" role="table" aria-label={`${agent.name} accounts`}>
-              <div className="f-usage-table__row f-usage-table__head" role="row">
-                <span role="columnheader">Accounts</span>
-                <span role="columnheader">Tokens</span>
-                <span role="columnheader">At API prices</span>
-              </div>
-              {agent.accounts.map((account) => (
-                <div key={account.id} className="f-usage-table__row" role="row">
-                  <span role="cell" className="f-usage-table__name">
-                    {accountName(account.id, account.label)}
-                  </span>
-                  <span role="cell">{formatTokens(account.tokens)}</span>
-                  <span role="cell">{formatValue(account.value)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <Models agent={agent} models={agent.models} />
-        </div>
+    <>
+      <Heading title="Your plans">
+        <Choose<LimitDisplay>
+          label="Show plan limits as"
+          value={display}
+          onChange={setLimitDisplay}
+          options={[
+            { id: 'used', label: 'Used' },
+            { id: 'remaining', label: 'Remaining' },
+          ]}
+        />
+      </Heading>
+      <div className="yl-set__sheet">
+        {plans.map(({ agent, account }) => (
+          <Plan
+            key={`${agent.id}:${account.id}`}
+            agent={agent}
+            account={account}
+            display={display}
+            now={now}
+          />
+        ))}
+      </div>
+    </>
+  )
+}
+
+function Plan({
+  agent,
+  account,
+  display,
+  now,
+}: {
+  agent: Agent
+  account: AgentAccount
+  display: LimitDisplay
+  now: number
+}) {
+  const name = nameOf(agent, account)
+  return (
+    <div className="f-set__row f-usage-plan" data-big="">
+      <Sign>
+        <ProviderLogo src={logoFor(agent)} />
+      </Sign>
+      <span className="yl-set__words">
+        <span className="yl-set__label">{agent.name}</span>
+        <span className="yl-set__about">
+          {[
+            agent.accounts.length > 1 && name !== agent.name && name,
+            account.plan && planName(account.plan),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      </span>
+      <div className="f-usage-rings">
+        {account.limits.map((limit) => (
+          <LimitRing key={limit.id} name={name} limit={limit} display={display} now={now} />
+        ))}
       </div>
     </div>
   )
 }
 
-/** The period's models: name, tokens and value at API prices, the first few, then the rest. */
-function Models({ agent, models }: { agent: UsageAgent; models: UsageModel[] }) {
-  const [all, setAll] = useState(false)
-  // The histories know a model by its id: here it goes by the name the model menu gives it.
-  const listed = useAgents().agents.find((one) => sameSource(one.id, agent.id))?.models ?? []
-  const names = usedNames(listed, models)
-  if (models.length === 0) return null
-  const shown = all ? models : models.slice(0, MODELS_SHOWN)
-  const rest = models.length - MODELS_SHOWN
+// ── what was used ──
+
+function History({
+  history,
+  now,
+  waiting,
+}: {
+  history: UsageHistory
+  now: number
+  waiting: boolean
+}) {
+  const [figure, setFigure] = useState<Figure>('value')
+  const [read, setRead] = useState<number>()
+  const parts: ChartPart[] = history.agents.map((agent) => ({
+    id: agent.id,
+    name: agent.name,
+    mark: LOGO[agent.id] ? <ProviderLogo src={LOGO[agent.id]!} /> : null,
+    tokens: agent.tokens,
+    value: agent.value,
+    slots: agent.slots,
+  }))
+  const axis = axisOf(history, now)
+
   return (
-    <div className="f-usage-table" role="table" aria-label={`${agent.name} models`}>
-      <div className="f-usage-table__row f-usage-table__head" role="row">
-        <span role="columnheader">Models</span>
-        <span role="columnheader">Tokens</span>
-        <span role="columnheader">At API prices</span>
-      </div>
-      {shown.map((model, at) => (
-        <div key={model.name} className="f-usage-table__row" role="row">
-          <span role="cell" className="f-usage-table__name" title={model.name}>
-            {names[at]}
+    <div className="f-usage" data-waiting={waiting || undefined}>
+      <div className="yl-set__sheet">
+        <div className="f-usage-head">
+          <span className="f-usage-head__words" key={`${figure}:${history.period}`}>
+            {read !== undefined && read < axis.slots.length ? (
+              <OneBar when={axis.slots[read]!} parts={parts} slot={read} figure={figure} />
+            ) : (
+              <>
+                <b>{sayFigure(figure, history[figure])}</b>
+                <span className="f-usage-totals">
+                  {figure === 'value'
+                    ? `${formatTokens(history.tokens)} tokens`
+                    : `${formatValue(history.value)} at API prices`}
+                  {' · '}
+                  {plural(history.sessions, 'chat', 'chats')} on{' '}
+                  {plural(history.activeDays, 'day', 'days')}
+                </span>
+              </>
+            )}
           </span>
-          <span role="cell">{formatTokens(model.tokens)}</span>
-          <span role="cell" data-quiet={model.pricing === 'unpriced' || undefined}>
-            {model.pricing === 'unpriced'
-              ? 'Not priced'
-              : `${model.pricing === 'family' ? '≈ ' : ''}${formatValue(model.value)}`}
-          </span>
+          <Choose<Figure>
+            label="Show"
+            value={figure}
+            onChange={setFigure}
+            options={[
+              { id: 'value', label: 'Cost' },
+              { id: 'tokens', label: 'Tokens' },
+            ]}
+          />
         </div>
+        <UsageChart
+          parts={parts}
+          figure={figure}
+          axis={axis}
+          unit={history.span === 7 ? 'week' : 'day'}
+          read={read}
+          onRead={setRead}
+        />
+      </div>
+
+      <Heading title="Agents and models" />
+      {history.agents.map((agent) => (
+        <AgentUse
+          key={`${agent.id}:${history.period}`}
+          agent={agent}
+          figure={figure}
+          whole={history[figure]}
+        />
       ))}
+      <Accounts history={history} figure={figure} />
+    </div>
+  )
+}
+
+/** The figure while a bar is read: that day's, and what each agent had in it. */
+function OneBar({
+  when,
+  parts,
+  slot,
+  figure,
+}: {
+  when: string
+  parts: readonly ChartPart[]
+  slot: number
+  figure: Figure
+}) {
+  const inIt = parts.filter((part) => {
+    const own = part.slots[slot]
+    return !!own && own.tokens + own.value > 0
+  })
+  const amount = inIt.reduce((sum, part) => sum + part.slots[slot]![figure], 0)
+  return (
+    <>
+      <b>{amount > 0 || inIt.length === 0 ? sayFigure(figure, amount) : 'No price'}</b>
+      <span className="f-usage-totals" role="status">
+        {[
+          when,
+          ...(inIt.length > 1
+            ? inIt.map((part) => `${part.name} ${sayFigure(figure, part.slots[slot]![figure])}`)
+            : []),
+        ].join(' · ')}
+      </span>
+    </>
+  )
+}
+
+const shareOf = (part: number, whole: number) => (whole > 0 ? part / whole : 0)
+
+/** A part of the whole: who, how much of it as a bar, and the amount. */
+function Share({
+  mark,
+  name,
+  id,
+  share,
+  amount,
+  quiet = false,
+}: {
+  mark?: string | undefined
+  name: string
+  /** What it is called where it was read, said on hover. */
+  id?: string
+  share: number
+  amount: ReactNode
+  quiet?: boolean
+}) {
+  return (
+    <div className="f-set__row f-usage-share" role="row" data-marked={mark ? '' : undefined}>
+      <span role="cell" className="f-usage-table__name" title={id}>
+        {mark && <ProviderLogo src={mark} />}
+        {name}
+      </span>
+      <span role="cell" className="f-usage-share__bar" aria-label={`${Math.round(share * 100)}%`}>
+        <i style={{ width: `${share > 0 ? Math.max(1.5, share * 100) : 0}%` }} />
+      </span>
+      <span role="cell" className="f-usage-share__amount" data-quiet={quiet || undefined}>
+        {amount}
+      </span>
+    </div>
+  )
+}
+
+/** What one agent used, and under it each of its models with its share of everything: the first few,
+    then the rest. */
+function AgentUse({ agent, figure, whole }: { agent: UsageAgent; figure: Figure; whole: number }) {
+  const [all, setAll] = useState(false)
+  const { agents } = useAgents()
+  // The histories know a model by its id: here it goes by the name the model menu gives it.
+  const listed = agents.find((one) => sameSource(one.id, agent.id))?.models ?? []
+  const names = usedNames(listed, agent.models)
+  const models = agent.models
+    .map((model, at) => ({ model, name: names[at] ?? model.name }))
+    .sort((a, b) => b.model[figure] - a.model[figure] || b.model.tokens - a.model.tokens)
+  // One more is no longer than the row that would say so.
+  const first = models.length <= MODELS_SHOWN + 1 ? models.length : MODELS_SHOWN
+  const rest = models.length - first
+  const row = ({ model, name }: (typeof models)[number]) => {
+    const unpriced = figure === 'value' && model.pricing === 'unpriced'
+    return (
+      <Share
+        key={model.name}
+        name={name}
+        id={model.name}
+        share={shareOf(model[figure], whole)}
+        quiet={unpriced}
+        amount={
+          unpriced
+            ? 'No price'
+            : figure === 'tokens'
+              ? formatTokens(model.tokens)
+              : `${model.pricing === 'family' ? '≈ ' : ''}${formatValue(model.value)}`
+        }
+      />
+    )
+  }
+  return (
+    <div className="yl-set__sheet f-usage-agent" role="table" aria-label={agent.name}>
+      <div className="f-set__row" data-big="" role="row">
+        <Sign>{LOGO[agent.id] && <ProviderLogo src={LOGO[agent.id]!} />}</Sign>
+        <span className="yl-set__words" role="cell">
+          <span className="yl-set__label">{agent.name}</span>
+          <span className="yl-set__about">{plural(agent.sessions, 'chat', 'chats')}</span>
+        </span>
+        <span className="f-usage-agent__amount" role="cell">
+          {sayFigure(figure, agent[figure])}
+        </span>
+      </div>
+      {models.slice(0, first).map(row)}
+      <Fold>{all && rest > 0 && models.slice(first).map(row)}</Fold>
       {rest > 0 && (
         <button
-          className="yl-set__btn f-usage-more"
+          className="yl-set__add f-usage-more"
           aria-expanded={all}
           onClick={() => setAll(!all)}
         >
-          {all ? 'Fewer models' : `${rest} more ${rest === 1 ? 'model' : 'models'}`}
+          {all ? 'Fewer models' : `${rest} more models`}
         </button>
       )}
     </div>
   )
 }
 
-/** What caching saved, what the values mean, and where they come from. */
-function Notes({
-  history,
-  now,
-  indexing,
-}: {
-  history: UsageHistory
-  now: number
-  indexing: boolean
-}) {
-  const histories = history.sources.length
-    ? `the ${listText(history.sources)} histories`
-    : 'the histories'
+/** The sign-ins of the agents that were used with more than one, by the names Settings gives them. */
+function Accounts({ history, figure }: { history: UsageHistory; figure: Figure }) {
+  const { agents } = useAgents()
+  const rows = history.agents.flatMap((agent) =>
+    (agent.accounts ?? []).map((account) => {
+      const known = agents.find((one) => sameSource(one.id, agent.id))
+      const own = known?.accounts.find((one) => one.id === account.id)
+      return { agent, account, name: known && own ? nameOf(known, own) : account.label }
+    }),
+  )
+  if (rows.length === 0) return null
+  return (
+    <>
+      <Heading title="By account" />
+      <div className="yl-set__sheet" role="table" aria-label="By account">
+        {rows.map(({ agent, account, name }) => (
+          <Share
+            key={`${agent.id}:${account.id}`}
+            mark={LOGO[agent.id]}
+            name={name}
+            share={shareOf(account[figure], history[figure])}
+            amount={figure === 'value' ? formatValue(account.value) : formatTokens(account.tokens)}
+          />
+        ))}
+      </div>
+    </>
+  )
+}
+
+// ── what the figures mean ──
+
+function Meaning({ history }: { history: UsageHistory }) {
   const partial = history.priced !== undefined && history.priced < 0.95
   const sibling = history.agents.some((agent) => agent.models.some((m) => m.pricing === 'family'))
-  const meaning = [
-    ...(history.tokens > 0
-      ? [
-          'The amounts are what these tokens would cost at public API prices, not what your plan bills.',
-        ]
-      : []),
+  const words = [
+    ...(history.tokens > 0 ? ['Cost is at API prices, not what your plan bills.'] : []),
     ...(partial
       ? [
           `Prices are known for ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the real total is higher.`,
@@ -355,68 +528,57 @@ function Notes({
     ...history.warnings,
     ...(sibling ? ['≈ is an estimate from a similar model.'] : []),
   ]
-  return (
-    <div className="f-usage-notes">
-      {history.tokens > 0 && (
-        <p className="yl-set__hint">
-          Without caching it would have been {formatValue(history.cacheSavings)} more.
-        </p>
-      )}
-      {meaning.length > 0 && <p className="yl-set__hint">{meaning.join(' ')}</p>}
-      {/* While a first index runs, the line above the sheets says how far it is. */}
-      {!indexing && (
-        <p className="yl-set__hint">
-          {history.indexedAt > 0
-            ? `Counted ${ago(history.indexedAt, now)} from ${histories} on this computer.`
-            : 'Not counted yet.'}
-        </p>
-      )}
-    </div>
-  )
+  return words.length > 0 ? (
+    <p className="yl-set__hint yl-set__hint--after">{words.join(' ')}</p>
+  ) : null
 }
 
 /** Counts everything again from scratch, then says how far it is until it's read. The chats and
     the agents' own histories are only read, so it starts at once, with nothing to confirm. */
-function Rebuild() {
+function CountAgain({
+  now,
+  indexing,
+}: {
+  now: number
+  indexing: { done: number; total: number } | undefined
+}) {
   const { rebuilding, rebuilt, failed, history } = useUsage()
-  const reading = rebuilt ? history?.scanning : undefined
+  const reading = rebuilt ? history?.scanning : indexing
   const error = failed?.action === 'rebuild' ? failed.error : undefined
-
   return (
-    <>
-      <Heading title="Numbers look wrong?" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <SettingRow
-            label="Count again from the start"
-            detail={
-              error ? (
-                <span className="yl-set__note--error" role="alert">
-                  It didn’t start. {error}
-                </span>
-              ) : (
-                'Takes a few minutes. Your chats stay as they are'
-              )
-            }
-          >
-            {rebuilding || reading ? (
-              <span className="yl-set__state" role="status">
-                <RunningIcon kind="chase" />
-                {!reading
-                  ? 'Starting'
-                  : reading.total > 0
-                    ? `${formatInteger(reading.done)} of ${formatInteger(reading.total)} files`
-                    : 'Counting'}
-              </span>
-            ) : (
-              <button className="yl-set__btn" onClick={rebuildUsage}>
-                Count again
-              </button>
-            )}
-          </SettingRow>
-        </div>
-      </div>
-    </>
+    <div className="yl-set__sheet f-usage-again">
+      <SettingRow
+        icon={<AgainIcon />}
+        label="Numbers look wrong?"
+        info={
+          history && history.indexedAt > 0 && !reading
+            ? `Counted ${ago(history.indexedAt, now)}`
+            : undefined
+        }
+        detail={
+          error && (
+            <span className="yl-set__note--error" role="alert">
+              It didn’t start. {error}
+            </span>
+          )
+        }
+      >
+        {rebuilding || reading ? (
+          <span className="yl-set__state" role="status">
+            <RunningIcon kind="chase" />
+            {!reading
+              ? 'Starting'
+              : reading.total > 0
+                ? `${formatInteger(reading.done)} of ${formatInteger(reading.total)} files`
+                : 'Counting'}
+          </span>
+        ) : (
+          <button className="yl-set__btn" onClick={rebuildUsage}>
+            Count again
+          </button>
+        )}
+      </SettingRow>
+    </div>
   )
 }
 
