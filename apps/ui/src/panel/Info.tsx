@@ -1,15 +1,19 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
-import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
+import { accountOf, logoFor, nameOf, planName, useAgents, useNow } from '../agents'
 import { runningLook } from '../chats'
+import { chatFolder } from '../chat/folder'
 import { pickerModel } from '../chat/outgoing'
 import { withTier } from '../chat/setupTier'
 import '../chat/tierResolver'
 import { sameSource } from '../engine/core/sources'
+import { FolderChip } from '../features/editors/FolderChip'
 import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
+import { useTint, wornBy } from '../features/agentset/tint'
 import { useRepo } from '../features/git/where'
 import { inFolder, openFileLink } from '../features/links/open'
-import { showLimit, useLimitDisplay } from '../features/usage/limitDisplay'
+import { LimitBar } from '../features/usage/LimitBar'
+import { useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
   count,
@@ -30,55 +34,100 @@ import {
   WaitingIcon,
 } from '../icons'
 import { effortName, modelById } from '../models'
+import { SwapText } from '../pages/SwapText'
+import { CLOCK, WORDS } from '../locale'
 import { PERMISSIONS } from '../places'
+import { ProviderLogo } from '../ProviderLogo'
 import type { PaneProps } from '../RightPanel'
-import { Fold } from '../Fold'
+import { Fold, FoldEach } from '../Fold'
 import { Empty } from './parts'
 import { baseName, dirName, shortPath } from '../paths'
 import '../styles/chat.css'
+import '../styles/features/info.css'
 
-const EFFORTS: Record<string, string> = {
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-  max: 'Max',
+/** As many of the changed files as show by themselves (chat/items.tsx, a turn's own card). */
+const FIRST_FILES = 10
+
+/** "today at 14:05", "yesterday at 09:30", else "Dec 18 at 14:05". */
+function when(at: number, now: number): string {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0)
+  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000)
+  const day =
+    days === 0
+      ? 'today'
+      : days === 1
+        ? 'yesterday'
+        : new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
+  return `${day} at ${new Date(at).toLocaleTimeString(WORDS, CLOCK)}`
+}
+const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
+
+/** A part of the page: what it is about, then its rows. */
+function Part({ title, end, children }: { title: string; end?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="yl-info__group" aria-label={title}>
+      <h3 className="yl-info__label">
+        {title}
+        {end}
+      </h3>
+      {children}
+    </section>
+  )
 }
 
-const short = shortPath
-
-function Row({ name, children }: { name: string; children: ReactNode }) {
+function Row({ name, title, children }: { name: string; title?: string; children: ReactNode }) {
   return (
-    <div className="yl-info__row">
+    <div className="yl-info__row" title={title}>
       <span className="yl-info__key">{name}</span>
       <span className="yl-info__value">{children}</span>
     </div>
   )
 }
 
-function State({ chat, doing }: { chat: ChatSummary; doing: string | undefined }) {
+/** What the chat is at; at rest, since when. */
+function State({
+  chat,
+  doing,
+  now,
+}: {
+  chat: ChatSummary
+  doing: string | undefined
+  now: number
+}) {
+  if (chat.state === 'idle')
+    return (
+      <span>{chat.updated ? `Last active ${when(chat.updated, now)}` : 'Nothing running'}</span>
+    )
   if (chat.state === 'running')
     return (
       <>
         <RunningIcon {...runningLook(chat.id)} />
-        {doing || 'Working'}
+        <SwapText text={doing || 'Working'} />
       </>
     )
   if (chat.state === 'waiting')
     return (
       <>
         <WaitingIcon />
-        Waiting for you
+        <span>Waiting for you</span>
       </>
     )
-  if (chat.state === 'failed')
-    return (
-      <>
-        <FailedIcon />
-        Stopped on an error
-      </>
-    )
-  return <>Nothing running</>
+  return (
+    <>
+      <FailedIcon />
+      <span>Stopped on an error</span>
+    </>
+  )
+}
+
+/** Lines that came and went, in the colours of a diff. */
+function Lines({ added, removed }: { added: number; removed: number }) {
+  return (
+    <span className="yl-th__counts">
+      {added > 0 && <span className="yl-plus">+{added.toLocaleString('en-US')}</span>}
+      {removed > 0 && <span className="yl-minus">−{removed.toLocaleString('en-US')}</span>}
+    </span>
+  )
 }
 
 /**
@@ -126,9 +175,11 @@ export function InfoPane({ open }: PaneProps) {
   const { agents } = useAgents()
   const display = useLimitDisplay()
   const now = useNow()
+  const tint = useTint()
+  const [all, setAll] = useState<string | null>(null)
+  const folder = chat ? chatFolder(chat) : null
   // A folder git doesn't know has nothing to commit to: the two ways are left out there.
-  const repo = useRepo(info?.files.length ? (chat?.cwd ?? null) : null, 0)
-  const git = !repo || repo.repo || !!repo.failed
+  const repo = useRepo(info?.files.length ? folder : null, 0)
 
   if (!chat || !info) {
     return (
@@ -145,93 +196,136 @@ export function InfoPane({ open }: PaneProps) {
     (one) => one.id === info.setup.agent || sameSource(one.id, info.setup.agent),
   )
   const account = agent && accountOf(agent, info.account ?? agent.active)
-  const limit = account && tightest(account)
+  const plan = account && planName(account.plan)
   // A chat that names no model runs on its agent's default.
   const model = modelNow(agents, info.setup, info.model)
+  const key = pickerModel(info.setup.agent, info.setup.model)
   const mode = PERMISSIONS.find((one) => one.id === info.setup.mode)
+  const effort = info.setup.effort && effortName(info.setup.effort)
   const full = info.context ? Math.round((info.context.used / info.context.max) * 100) : 0
   const busy = chat.state === 'running' || chat.state === 'waiting'
   const say = (text: string) => sendMessage(chat.id, [{ text }], withTier(info.setup))
   const added = info.files.reduce((sum, file) => sum + file.added, 0)
   const removed = info.files.reduce((sum, file) => sum + file.removed, 0)
   const tokens = usedTokens(info.tokens)
+  const files = all === chat.id ? info.files : info.files.slice(0, FIRST_FILES)
+  const done = info.tasks.filter((task) => task.state === 'done').length
 
   return (
     <div className="yl-pane__body">
-      <div className="yl-info" key={chat.id}>
-        <div>
+      <div className="yl-info" key={chat.id} data-tint={wornBy(key ?? undefined, tint)}>
+        <header className="yl-info__head">
           <h2 className="yl-info__title">{chat.title}</h2>
           <p className="yl-info__state">
-            <State chat={chat} doing={info.doing} />
+            <State chat={chat} doing={info.doing} now={now} />
           </p>
-        </div>
+        </header>
 
-        <section className="yl-info__group" aria-label="What runs it">
-          <h3 className="yl-info__label">Runs on</h3>
-          <Row name="Agent">{agent?.name ?? info.setup.agent}</Row>
+        <Part title="Runs on">
+          <Row name="Agent">
+            {agent && <ProviderLogo src={logoFor(agent)} />}
+            {agent?.name ?? info.setup.agent}
+          </Row>
           {agent && account && <Row name="Account">{nameOf(agent, account)}</Row>}
-          {limit && (
-            <Row name={limit.label}>
-              {showLimit(limit, display).text}
-              {limit.resetsAt ? ` · ${resets(limit.resetsAt, now, true).replace(/^R/, 'r')}` : ''}
+          {plan && <Row name="Plan">{plan}</Row>}
+          <Row name="Model">{model || 'Its default'}</Row>
+          {effort && <Row name="Effort">{effort}</Row>}
+          <Row name="Mode">{mode?.label ?? info.setup.mode}</Row>
+        </Part>
+
+        <Part title="Where">
+          {folder ? (
+            <div className="yl-info__row">
+              <span className="yl-info__key">Folder</span>
+              <span className="yl-info__value">
+                <FolderChip name={baseName(folder)} folder={folder} />
+              </span>
+            </div>
+          ) : (
+            <Row name="Folder">None</Row>
+          )}
+          {folder && (
+            <Row name="In" title={folder}>
+              <span className="yl-info__path">{shortPath(dirName(folder))}</span>
             </Row>
           )}
-          <Row name="Model">{model}</Row>
-          <Row name="Effort">{EFFORTS[info.setup.effort] ?? effortName(info.setup.effort)}</Row>
-          <Row name="Mode">{mode?.label ?? info.setup.mode}</Row>
-        </section>
-
-        <section className="yl-info__group" aria-label="Where it runs">
-          <h3 className="yl-info__label">Where</h3>
-          <Row name="Folder">
-            {chat.cwd ? <span title={chat.cwd}>{short(chat.cwd)}</span> : 'No folder'}
-          </Row>
           {chat.branch && <Row name="Branch">{chat.branch}</Row>}
+          {chat.checkout && <Row name="Copy">Its own, apart from your folder</Row>}
           {info.pr && (
             <Row name="Pull request">
-              <button className="yl-md__link" onClick={() => openLink(info.pr!.url)}>
+              <button className="yl-info__link" onClick={() => openLink(info.pr!.url)}>
                 #{info.pr.number} <ExternalIcon size={12} />
               </button>
             </Row>
           )}
-        </section>
+        </Part>
 
         <Fold>
           {info.context && (
-            <section className="yl-info__group" aria-label="Context">
-              <h3 className="yl-info__label">Context</h3>
-              <div className="yl-info__bar" data-high={full >= 80 || undefined}>
-                <div className="yl-info__fill" style={{ scale: `${Math.min(1, full / 100)} 1` }} />
-              </div>
+            <Part title="Context">
+              <span
+                className="yl-limit__track yl-info__bar"
+                role="progressbar"
+                aria-label="Context"
+                aria-valuenow={full}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                data-high={full >= 80 ? '' : undefined}
+              >
+                <span className="yl-limit__fill" style={{ width: `${Math.min(100, full)}%` }} />
+              </span>
               <Row name={`${full}% full`}>
                 {count(info.context.used)} of {count(info.context.max)} tokens
               </Row>
-            </section>
+            </Part>
           )}
         </Fold>
 
-        <section className="yl-info__group" aria-label="What it has used">
-          <h3 className="yl-info__label">Used</h3>
+        <Fold>
+          {agent && account && account.limits.length > 0 && (
+            <Part title="Your plan">
+              <div className="yl-info__limits">
+                {account.limits.map((limit) => (
+                  <LimitBar
+                    key={limit.label}
+                    name={nameOf(agent, account)}
+                    limit={limit}
+                    display={display}
+                    now={now}
+                  />
+                ))}
+              </div>
+            </Part>
+          )}
+        </Fold>
+
+        <Part title="Used">
+          <Row name="Started">{capital(when(chat.created, now))}</Row>
           <Row name="Turns">{info.turns}</Row>
           <Row name="Worked">{info.worked ? took(info.worked) : '—'}</Row>
           <Row name="Tokens in">{tokens.in}</Row>
+          {info.tokens.cached > 0 && <Row name="Of those, cached">{count(info.tokens.cached)}</Row>}
           <Row name="Tokens out">{tokens.out}</Row>
           {info.cost > 0 && (
-            <Row name="At API prices">
-              <span title="What the agent says this would cost billed by use. A plan pays nothing extra for it.">
-                ${info.cost.toFixed(info.cost < 1 ? 3 : 2)}
-              </span>
+            <Row
+              name="At API prices"
+              title="What the agent says this would cost billed by use. A plan pays nothing extra for it."
+            >
+              ${info.cost.toFixed(info.cost < 1 ? 3 : 2)}
             </Row>
           )}
-        </section>
+        </Part>
 
         <Fold>
           {info.tasks.length > 0 && (
-            <section className="yl-info__group" aria-label="Tasks">
-              <h3 className="yl-info__label">
-                Tasks · {info.tasks.filter((task) => task.state === 'done').length} of{' '}
-                {info.tasks.length}
-              </h3>
+            <Part
+              title="Tasks"
+              end={
+                <span className="yl-info__count">
+                  {done} of {info.tasks.length}
+                </span>
+              }
+            >
               <ol className="yl-plan__list">
                 {info.tasks.map((task, i) => (
                   <li key={i} className="yl-plan__task" data-state={task.state}>
@@ -248,83 +342,81 @@ export function InfoPane({ open }: PaneProps) {
                   </li>
                 ))}
               </ol>
-            </section>
+            </Part>
           )}
         </Fold>
 
-        <section className="yl-info__group" aria-label="Files changed">
-          <h3 className="yl-info__label">
-            {info.files.length === 0
-              ? 'Files changed'
-              : `${info.files.length} ${info.files.length === 1 ? 'file' : 'files'} changed`}
+        <Part
+          title="Files changed"
+          end={
+            info.files.length > 0 && (
+              <>
+                <span className="yl-info__count">{info.files.length}</span>
+                <Lines added={added} removed={removed} />
+              </>
+            )
+          }
+        >
+          {info.files.length === 0 && <p className="yl-info__none">None yet</p>}
+          <FoldEach items={files} keyOf={(file) => file.path}>
+            {(file) => {
+              const named = inFolder(folder, file.path)
+              return (
+                <button
+                  className="yl-info__file yl-hov"
+                  title={file.path}
+                  disabled={!named}
+                  onClick={(e) => named && openFileLink(named, e)}
+                >
+                  <span className="yl-files__name">{baseName(file.path)}</span>
+                  <span className="yl-files__dir">{dirName(named?.path ?? file.path)}</span>
+                  {file.created && <span className="yl-files__new">New</span>}
+                  <span className="yl-thread__gap" />
+                  <Lines added={file.added} removed={file.removed} />
+                </button>
+              )
+            }}
+          </FoldEach>
+          {info.files.length > FIRST_FILES && (
+            <button
+              className="yl-info__more"
+              onClick={() => setAll(all === chat.id ? null : chat.id)}
+            >
+              {all === chat.id ? 'Show fewer' : `Show all ${info.files.length} files`}
+            </button>
+          )}
+          <Fold>
             {info.files.length > 0 && (
-              <span className="yl-th__counts" style={{ marginLeft: 8 }}>
-                {added > 0 && <span className="yl-plus">+{added.toLocaleString('en-US')}</span>}
-                {removed > 0 && (
-                  <span className="yl-minus">−{removed.toLocaleString('en-US')}</span>
-                )}
-              </span>
-            )}
-          </h3>
-          {info.files.length === 0 ? (
-            <p className="yl-info__state" style={{ margin: 0 }}>
-              None yet
-            </p>
-          ) : (
-            <>
-              {info.files.map((file) => {
-                const named = inFolder(chat.checkout || chat.cwd, file.path)
-                return (
-                  <button
-                    key={file.path}
-                    className="yl-info__file yl-hov"
-                    title={file.path}
-                    disabled={!named}
-                    onClick={(e) => named && openFileLink(named, e)}
-                  >
-                    <span className="yl-files__name">{baseName(file.path)}</span>
-                    <span className="yl-files__dir">{dirName(named?.path ?? file.path)}</span>
-                    {file.created && <span className="yl-files__new">New</span>}
-                    <span className="yl-thread__gap" />
-                    <span className="yl-th__counts">
-                      {file.added > 0 && (
-                        <span className="yl-plus">+{file.added.toLocaleString('en-US')}</span>
-                      )}
-                      {file.removed > 0 && (
-                        <span className="yl-minus">−{file.removed.toLocaleString('en-US')}</span>
-                      )}
-                    </span>
-                  </button>
-                )
-              })}
               <div className="yl-info__actions">
-                <button className="yl-button" onClick={() => open?.('changes')}>
+                <button className="yl-button yl-hov" onClick={() => open?.('changes')}>
                   Review changes
                 </button>
-                {git && (
-                  <button
-                    className="yl-button"
-                    title={COMMIT_HINT}
-                    disabled={busy}
-                    onClick={() => say(COMMIT)}
-                  >
-                    Commit
-                  </button>
-                )}
-                {git && !info.pr && (
-                  <button
-                    className="yl-button yl-button--ink"
-                    title={PULL_REQUEST_HINT}
-                    disabled={busy}
-                    onClick={() => say(PULL_REQUEST)}
-                  >
-                    Create PR
-                  </button>
+                {(!repo || repo.repo || repo.failed) && (
+                  <>
+                    <button
+                      className="yl-button yl-hov"
+                      title={COMMIT_HINT}
+                      disabled={busy}
+                      onClick={() => say(COMMIT)}
+                    >
+                      Commit
+                    </button>
+                    {!info.pr && (
+                      <button
+                        className="yl-button yl-button--ink"
+                        title={PULL_REQUEST_HINT}
+                        disabled={busy}
+                        onClick={() => say(PULL_REQUEST)}
+                      >
+                        Create PR
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
-            </>
-          )}
-        </section>
+            )}
+          </Fold>
+        </Part>
       </div>
     </div>
   )

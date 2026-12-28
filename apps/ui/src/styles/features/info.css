@@ -1,0 +1,225 @@
+/* Chat info in the right panel (panel/Info.tsx): which chat it is and what it is at, then one part
+   after the other, each a name and its rows. Every row has what it is at the start and how it stands at the
+   end, with a line between two. */
+
+.yl-info {
+  --f-info: var(--f-tint, var(--nd-text));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 18px 18px 40px;
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.yl-info :is(p, h2, h3) {
+  margin: 0;
+}
+
+/* The gap over each part comes and goes with it. */
+.yl-info .yl-room {
+  --yl-room-gap: 0px;
+}
+
+.yl-info__title {
+  font: 600 16px / 22px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.yl-info__state {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 20px;
+  margin-top: 3px;
+  color: var(--nd-text-2);
+}
+
+.yl-info__state :is(.yl-run, svg) {
+  color: var(--nd-text);
+}
+
+/* ---------- A part ---------- */
+
+.yl-info__group {
+  display: flex;
+  flex-direction: column;
+  padding-top: 24px;
+}
+
+.yl-info__label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding-bottom: 5px;
+  color: var(--nd-text);
+  font: 600 13px / 18px var(--font-ui);
+}
+
+.yl-info__count {
+  color: var(--nd-text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-info__label > .yl-th__counts {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.yl-info__row {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 31px;
+  border-bottom: 1px solid var(--yl-menu-line);
+}
+
+.yl-info__row:last-child {
+  border-bottom: 0;
+}
+
+.yl-info__key {
+  flex: none;
+  color: var(--nd-text-2);
+}
+
+.yl-info__value {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-info__value .yl-logo {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* A folder's own end says which it is: it is the start that is cut. */
+.yl-info__path {
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+
+.yl-info__value > .yl-thread__chip {
+  margin-right: -7px;
+  color: var(--nd-text);
+}
+
+.yl-info__link {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--yl-fg) / 25%);
+  text-underline-offset: 3px;
+}
+
+.yl-info__link:hover {
+  text-decoration-color: currentColor;
+}
+
+.yl-info__none {
+  min-height: 24px;
+  color: var(--nd-text-3);
+}
+
+/* ---------- What is left ---------- */
+
+.yl-info__bar {
+  display: block;
+  margin: 5px 0 4px;
+}
+
+.yl-info .yl-limit__fill {
+  background: var(--f-info);
+}
+
+.yl-info :is(.yl-limit, .yl-info__bar)[data-high] .yl-limit__fill {
+  background: var(--yl-warn-fill);
+}
+
+.yl-info__limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 14px 22px;
+  padding-top: 3px;
+}
+
+.yl-info__limits > .yl-limit + .yl-limit {
+  margin-top: 0;
+}
+
+/* ---------- What it did ---------- */
+
+.yl-info .yl-plan__list {
+  padding: 0;
+}
+
+.yl-info__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 20px);
+  min-height: 30px;
+  margin: 0 -10px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: inherit;
+  text-align: left;
+}
+
+/* A room clips what stands out of it, and the hover card stands out to both sides. */
+.yl-info__group > .yl-room > .yl-acc__inner {
+  margin: 0 -10px;
+  padding: 0 10px;
+}
+
+.yl-info__file:disabled {
+  cursor: default;
+}
+
+.yl-info__file .yl-files__name {
+  max-width: 55%;
+}
+
+.yl-info__more {
+  align-self: flex-start;
+  height: 28px;
+  color: var(--nd-text-3);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-info__more:hover {
+  color: var(--nd-text);
+}
+
+.yl-info__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.yl-info__actions .yl-button {
+  margin-top: 0;
+}
+
+.yl-info__actions .yl-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
