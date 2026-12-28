@@ -24,6 +24,7 @@ export type {
   ProviderCommand,
   ProviderId,
   ProviderStatus,
+  QuestionSettings,
   QueuedTurn,
   ResultOf,
   Schedule,

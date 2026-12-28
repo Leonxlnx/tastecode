@@ -384,27 +384,9 @@ html[data-render='soft'] .yl-thread__scroll {
   font-variant-numeric: tabular-nums;
 }
 
-.yl-now__stop {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 7px 0 5px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-3);
-  font: 400 12px / 1 var(--font-ui);
-  transition: color var(--dur-hover) ease;
-}
-
-.yl-now__stop:hover {
-  color: var(--nd-text);
-}
-
 /* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
-   was cut to "Wai…" beside the hint): how many steps were taken goes first, then the "esc to stop"
-   hint; the box's own Stop button stays, and Escape still stops.
+   was cut to "Wai…"): how many steps were taken goes first. The chat box has the Stop button, and
+   Escape stops as well.
    Scrolled past, it stays at the top of the column over the work under it: a long turn says what
    it does wherever you read in it. Over the column's fade (.yl-edge), inside its height, so a
    message gone to by key or by the rail still lands under both. */
@@ -458,27 +440,11 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text);
 }
 
-@container yl-now (width < 340px) {
-  .yl-now__stop {
-    display: none;
-  }
-}
-
-.yl-now__stop kbd {
-  display: inline-grid;
-  place-items: center;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: rgb(var(--yl-fg) / 5%);
-  color: var(--nd-text-2);
-  font: 500 11px / 1 var(--font-ui);
-}
-
 .yl-plan {
   margin: 0 0 8px;
   border: 1px solid var(--yl-th-edge);
-  border-radius: var(--yl-r-panel);
+  /* As .yl-dd: folded, it is one line high. */
+  border-radius: var(--yl-r-panel) / min(var(--yl-r-panel), 49%);
   corner-shape: squircle;
   overflow: clip;
   background: var(--yl-paper);
@@ -1071,7 +1037,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-md li[data-task='done'] > .yl-md__box {
-  background: var(--nd-text)
+  background: var(--yl-accent)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3.4 6.2 1.8 1.8 3.4-3.8' fill='none' stroke='%23fff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
     center / 12px no-repeat;
   box-shadow: none;
@@ -1617,7 +1583,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-wrap,
 .yl-edit {
   border: 1px solid var(--yl-th-edge);
-  border-radius: var(--yl-r-panel);
+  border-radius: var(--yl-r-panel) / min(var(--yl-r-panel), 49%);
   corner-shape: squircle;
   overflow: clip;
   background: var(--yl-menu-tray);
@@ -1843,11 +1809,11 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-q__opt[aria-pressed='true'] .yl-q__mark {
-  box-shadow: inset 0 0 0 4px var(--nd-text);
+  box-shadow: inset 0 0 0 4px var(--yl-accent);
 }
 
 .yl-q__opt[aria-pressed='true'] .yl-q__mark[data-multi] {
-  background: var(--nd-text);
+  background: var(--yl-accent);
   box-shadow: none;
 }
 
@@ -2208,146 +2174,6 @@ html[data-render='soft'] .yl-thread__scroll {
   outline-offset: -2px;
 }
 
-.yl-info {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 16px 18px 40px;
-  color: var(--nd-text);
-  font: 400 13px / 18px var(--font-ui);
-}
-
-.yl-info__title {
-  margin: 0;
-  color: var(--nd-text);
-  font: 600 15px / 20px var(--font-ui);
-  text-wrap: pretty;
-}
-
-.yl-info__state {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 4px;
-  color: var(--nd-text-2);
-}
-
-.yl-info__state .yl-run,
-.yl-info__state svg {
-  color: var(--nd-text);
-}
-
-.yl-info > .yl-room {
-  --yl-room-gap: 18px;
-}
-
-.yl-info__file {
-  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
-}
-
-.yl-info__group {
-  display: flex;
-  flex-direction: column;
-}
-
-.yl-info__label {
-  margin: 0 0 6px;
-  color: var(--nd-text-3);
-  font: 500 12px / 16px var(--font-ui);
-}
-
-.yl-info__row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 26px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--yl-menu-line);
-}
-
-.yl-info__row:last-child {
-  border-bottom: 0;
-}
-
-.yl-info__key {
-  flex: none;
-  color: var(--nd-text-2);
-}
-
-.yl-info__value {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--nd-text);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.yl-info__bar {
-  height: 4px;
-  margin: 2px 0 6px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: rgb(var(--yl-fg) / 7%);
-}
-
-.yl-info__fill {
-  width: 100%;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--nd-text);
-  transform-origin: left;
-  transition: scale 400ms var(--nd-glide);
-}
-
-.yl-info__bar[data-high] .yl-info__fill {
-  background: var(--yl-warn-fill);
-}
-
-.yl-info .yl-plan__list {
-  padding: 0;
-}
-
-.yl-info__file {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: calc(100% + 16px);
-  min-height: 28px;
-  margin: 0 -8px;
-  padding: 0 8px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  font: inherit;
-  text-align: left;
-}
-
-.yl-info__file:disabled {
-  cursor: default;
-}
-
-.yl-info__file .yl-files__name {
-  max-width: 55%;
-}
-
-.yl-info__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.yl-info__actions .yl-button {
-  margin-top: 0;
-}
-
-.yl-info__actions .yl-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .yl-msg:not(.yl-msg--you, .yl-msg--agent),
   .yl-say,
@@ -2503,7 +2329,10 @@ html[data-render='soft'] .yl-thread__scroll {
   bottom: calc(100% + 8px);
   left: 0;
   z-index: 3;
-  animation: yl-dd-in 180ms var(--nd-glide);
+  transform-origin: 50% 100%;
+  animation:
+    yl-dd-in 200ms var(--nd-glide),
+    yl-dd-show 110ms ease-out;
 }
 
 .yl-over {
@@ -5194,7 +5023,8 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__todo-row[aria-checked='true'] .yl-vis__tick {
-  background: var(--nd-text);
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
   box-shadow: none;
 }
 
@@ -5346,7 +5176,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-queue {
   margin-bottom: 8px;
   border: 1px solid var(--yl-th-edge);
-  border-radius: var(--yl-r-panel);
+  border-radius: var(--yl-r-panel) / min(var(--yl-r-panel), 49%);
   corner-shape: squircle;
   overflow: clip;
   background: var(--yl-menu-tray);
@@ -5357,7 +5187,8 @@ html[data-render='soft'] .yl-thread__scroll {
   flex-direction: column;
   padding: 6px 8px;
   border-bottom: 0.5px solid var(--yl-seam);
-  border-radius: calc(var(--yl-r-panel) - 1px);
+  /* The sheet rounds the top two: one message is too low a card for four. */
+  border-radius: 0 0 calc(var(--yl-r-panel) - 1px) calc(var(--yl-r-panel) - 1px);
   corner-shape: squircle;
   background: var(--yl-paper);
   background-clip: padding-box;
@@ -5476,43 +5307,67 @@ html[data-render='soft'] .yl-thread__scroll {
   position: absolute;
   right: 14px;
   z-index: 4;
-  width: 12px;
+  width: 28px;
   pointer-events: none;
 }
 
 .yl-navrail__mark {
   position: absolute;
   right: 0;
-  width: 8px;
-  height: 2px;
-  margin-top: -1px;
+  width: 10px;
+  height: 3px;
+  margin-top: -1.5px;
   padding: 0;
   border: 0;
-  border-radius: 1px;
+  border-radius: 1.5px;
   background: var(--nd-text-3);
-  opacity: 0.45;
+  opacity: 0.6;
   pointer-events: auto;
   cursor: pointer;
   transition:
-    opacity 120ms ease-out,
-    width 120ms ease-out;
+    opacity 180ms ease-out,
+    background-color 180ms ease-out,
+    width 220ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
-/* A larger target than the line it draws. */
+/* A larger target than the line it draws, so that the way along the rail has no gaps. */
 .yl-navrail__mark::before {
   content: '';
   position: absolute;
-  inset: -3px -4px;
-}
-
-.yl-navrail__mark:hover {
-  opacity: 1;
+  inset: -8px -8px -8px -12px;
 }
 
 .yl-navrail__mark[data-on] {
-  width: 11px;
+  width: 16px;
   background: var(--th-mark, var(--nd-text));
-  opacity: 0.6;
+  opacity: 0.85;
+}
+
+/* The one pointed at comes out furthest, the two on each side of it a little less each: the whole
+   rail swells where the pointer is. */
+.yl-navrail__mark + .yl-navrail__mark:has(+ .yl-navrail__mark + .yl-navrail__mark:hover),
+.yl-navrail__mark:first-child:has(+ .yl-navrail__mark + .yl-navrail__mark:hover),
+.yl-navrail__mark:hover + .yl-navrail__mark + .yl-navrail__mark {
+  width: 15px;
+  opacity: 0.75;
+}
+
+.yl-navrail__mark:has(+ .yl-navrail__mark:hover),
+.yl-navrail__mark:hover + .yl-navrail__mark {
+  width: 20px;
+  opacity: 0.85;
+}
+
+.yl-navrail__mark:hover {
+  width: 28px;
+  background: var(--th-mark, var(--nd-text));
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-navrail__mark {
+    transition: none;
+  }
 }
 
 /* A form: a few questions answered at once, sent as the user's reply. */
@@ -5586,9 +5441,9 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__opt[aria-checked='true'] {
-  background: var(--th-action, var(--nd-text));
+  background: var(--yl-accent);
   box-shadow: none;
-  color: var(--th-on-action, var(--yl-on-ink));
+  color: var(--yl-on-accent);
 }
 
 .yl-vis__opt:disabled:not([aria-checked='true']) {
@@ -5609,8 +5464,8 @@ html[data-render='soft'] .yl-thread__scroll {
   border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--th-action, var(--nd-text));
-  color: var(--th-on-action, var(--yl-on-ink));
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
   font: 550 12.5px / 1 var(--font-ui);
   cursor: pointer;
   transition: opacity 140ms ease;
@@ -5619,6 +5474,17 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-vis__send:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* What the chat waits for you to press (Allow, Answer, Build it, Continue), as Send is. The same
+   button elsewhere (Settings) stays ink. */
+.yl-thread__col .yl-set__btn[data-ink] {
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
+}
+
+.yl-thread__col .yl-set__btn[data-ink]:hover {
+  background: var(--yl-accent-hover);
 }
 
 /* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. On the

@@ -203,10 +203,9 @@ describe('the chat column while an answer streams', () => {
       '2…',
     ])
     expect(words.textContent).toBe('Running Get-ChildItem -Force -Recurse -Depth 2…')
-    // The seconds and the stop hint follow it in the same line.
+    // The seconds follow it in the same line.
     const line = words.closest('.yl-now')!
     expect(line.querySelector('.yl-now__time')).not.toBeNull()
-    expect(line.querySelector('.yl-now__stop')).not.toBeNull()
   })
   describe('a long task list', () => {
     // happy-dom lays nothing out: 24 px rows in a list as high as `height` says.

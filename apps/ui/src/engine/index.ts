@@ -58,6 +58,7 @@ import { createTasksService } from './tasks/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
+import { isMainWindow } from '../windowKind'
 import { createProfileService, isProfileStats } from './profile/service'
 import { createResourcesService, type ResourcesClientMessage } from './resources/service'
 import { createVoiceService, type VoiceClientMessage } from './voice/service'
@@ -156,10 +157,6 @@ const isTasks = (message: ClientMessage): message is TasksClientMessage =>
 const isParallel = (message: ClientMessage): message is ParallelClientMessage =>
   message.type.startsWith('parallel.')
 
-/** Whether this page is the side chat popped out into a window of its own. */
-const isSideChat = (): boolean =>
-  typeof location !== 'undefined' && location.hash.startsWith('#side-chat')
-
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
   const kept = new Map<string, string>()
@@ -242,7 +239,7 @@ export function startEngine(
     roster,
     emit,
     kept,
-    recovers: !isSideChat(),
+    recovers: isMainWindow(),
     places,
     onTurnFailed: (source, account) => agents.check(source, account),
   })

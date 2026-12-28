@@ -90,6 +90,7 @@ export function modelOf(model: Model): AgentModel {
     ...(model.images !== undefined ? { images: model.images } : {}),
     ...(model.family ? { family: model.family } : {}),
     ...(model.released ? { released: model.released } : {}),
+    ...(model.price ? { price: model.price } : {}),
     ...(model.deprecated ? { deprecated: true } : {}),
   }
 }
@@ -225,8 +226,8 @@ export function agentsOf(input: AgentsInput): Agent[] {
       can: {
         accounts: multiple,
         images: capabilities?.images === true || capabilities?.imageFiles === true,
-        // No server switch turns an agent's questions away (spec G28).
-        questions: false,
+        // Only an agent that asks has questions to turn off.
+        questions: capabilities?.userInput === true,
         stop: capabilities?.interrupt === true,
         plan: capabilities?.plan !== undefined,
         ...(capabilities?.askFirst === false ? { ask: false } : {}),

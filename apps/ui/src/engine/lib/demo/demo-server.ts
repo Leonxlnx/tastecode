@@ -137,6 +137,10 @@ type Run = {
   timer: ReturnType<typeof setTimeout> | undefined
   /** The approval it waits for. */
   asks?: string | undefined
+  /** An open question of the agent's, and when it is let go unanswered. */
+  question?:
+    | { id: string; ends?: { at: number; ofMs: number }; timer?: ReturnType<typeof setTimeout> }
+    | undefined
 }
 
 /** What a check of a turn finds in the sandbox. */
@@ -632,6 +636,36 @@ export class DemoServer {
             }),
         },
       ]
+    if ('question' in part)
+      return [
+        {
+          delay: stepMs,
+          asks: id,
+          run: () => {
+            this.#record(thread, {
+              type: 'user_input.requested',
+              request: {
+                id,
+                turnId: run.turnId,
+                questions: [
+                  {
+                    id: 'demo-question',
+                    header: 'Drafts',
+                    question: part.question,
+                    allowOther: true,
+                    secret: false,
+                    options: part.options,
+                  },
+                ],
+                autoResolutionMs: null,
+                createdAt: this.#now(),
+              },
+            })
+            run.question = { id }
+            this.#waitForAnswer(thread, run)
+          },
+        },
+      ]
     return [
       {
         delay: stepMs,
@@ -741,7 +775,8 @@ export class DemoServer {
     }
     run.open.clear()
     const now = this.#now()
-    if (run.asks) this.#record(thread, { type: 'approval.resolved', id: run.asks })
+    if (run.question) this.#endQuestion(thread, run)
+    else if (run.asks) this.#record(thread, { type: 'approval.resolved', id: run.asks })
     run.asks = undefined
     if (status === 'completed') {
       thread.tokens += 2_600
@@ -828,6 +863,35 @@ export class DemoServer {
     const thread = this.#thread(threadId)
     const run = this.#runs.get(threadId)
     if (run) this.#finishTurn(thread, run, 'interrupted')
+  }
+
+  /** Starts (over) the time the open question may stand unanswered, as the chat gives it. */
+  #waitForAnswer(thread: DemoThread, run: Run): void {
+    if (!run.question) return
+    clearTimeout(run.question.timer)
+    const { ask, waitMinutes } = thread.settings.questions ?? { ask: true, waitMinutes: null }
+    run.question = { id: run.question.id }
+    const goOn = (how: { by: 'wait' | 'off'; waitedMinutes?: number }) => {
+      this.#endQuestion(thread, run, how)
+      this.#advance(thread, run)
+    }
+    if (!ask) return void queueMicrotask(() => goOn({ by: 'off' }))
+    if (waitMinutes === null) return
+    const ofMs = waitMinutes * 60_000
+    run.question.ends = { at: this.#now() + ofMs, ofMs }
+    run.question.timer = setTimeout(() => goOn({ by: 'wait', waitedMinutes: waitMinutes }), ofMs)
+  }
+
+  #endQuestion(
+    thread: DemoThread,
+    run: Run,
+    how: { by?: 'wait' | 'off'; waitedMinutes?: number } = {},
+  ): void {
+    if (!run.question) return
+    clearTimeout(run.question.timer)
+    this.#record(thread, { type: 'user_input.resolved', id: run.question.id, ...how })
+    run.question = undefined
+    run.asks = undefined
   }
 
   /** The arranged ask is answered: its chat works on, or its turn ends. */
@@ -1425,6 +1489,7 @@ export class DemoServer {
             ...(params.effort ? { effort: params.effort } : {}),
             ...(params.serviceTier ? { serviceTier: params.serviceTier } : {}),
             approval,
+            ...(params.questions ? { questions: params.questions } : {}),
           },
           log: [],
           queue: [],
@@ -1488,8 +1553,34 @@ export class DemoServer {
           ...(effort ? { effort } : {}),
           ...(serviceTier ? { serviceTier } : {}),
           approval: thread.approval,
+          ...(thread.settings.questions ? { questions: thread.settings.questions } : {}),
         }
         this.#pushSettings(thread)
+        return thread.settings
+      },
+      'thread.respondToUserInput': ({ threadId, requestId }) => {
+        const thread = this.#thread(threadId)
+        const run = this.#runs.get(threadId)
+        if (run?.question?.id !== requestId) return {}
+        this.#endQuestion(thread, run)
+        this.#advance(thread, run)
+        return {}
+      },
+      'thread.questionWait': ({ threadId, requestId, hold }) => {
+        const run = this.#runs.get(threadId)
+        if (run?.question?.id !== requestId) return { wait: null }
+        if (hold) this.#waitForAnswer(this.#thread(threadId), run)
+        const { ends } = run.question
+        return {
+          wait: ends ? { leftMs: Math.max(0, ends.at - this.#now()), ofMs: ends.ofMs } : null,
+        }
+      },
+      'thread.setQuestions': ({ threadId, questions }) => {
+        const thread = this.#thread(threadId)
+        thread.settings = { ...thread.settings, questions }
+        this.#pushSettings(thread)
+        const run = this.#runs.get(threadId)
+        if (run) this.#waitForAnswer(thread, run)
         return thread.settings
       },
       'thread.setApproval': ({ threadId, approval }) => {

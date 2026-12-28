@@ -8,6 +8,7 @@
  * their line counts, helpers it started, the rest counted. Thinking, tool output and ids stay out.
  */
 import type { ChatFile, ChatItem } from '@yolren/contracts'
+import { letGoWords } from '../features/questions/wait'
 import { visualsAsMarkdown } from './visualSpec'
 
 export type MarkdownChat = {
@@ -192,7 +193,7 @@ export function chatMarkdown(chat: MarkdownChat, items: readonly ChatItem[]): st
         for (const question of item.questions) {
           const answer = item.answers?.[question.question]
           out.push(
-            `**Asked:** ${question.question.trim()}\n\n**Answer:** ${answer?.trim() || (item.state === 'skipped' ? 'skipped' : 'none')}`,
+            `**Asked:** ${question.question.trim()}\n\n**Answer:** ${answer?.trim() || (item.letGo ? letGoWords(item.letGo) : item.state === 'skipped' ? 'skipped' : 'none')}`,
           )
         }
         break

@@ -3089,6 +3089,60 @@ describe('what else the window asks', () => {
     ])
   })
 
+  it('sends what becomes of questions, and asks how long an open one has left', async () => {
+    const { service, transport, asked, of } = engine({
+      'thread.settings': () => ({ questions: { ask: true, waitMinutes: null } }),
+      'thread.setQuestions': (params: object) => params,
+      'thread.questionWait': () => ({ wait: { leftMs: 60_000, ofMs: 300_000 } }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { wait: 5 } })
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { questions: false } })
+    await wait()
+    // Each keeps what the one before it chose.
+    expect(asked('thread.setQuestions')).toEqual([
+      { threadId: 'th-1', questions: { ask: true, waitMinutes: 5 } },
+      { threadId: 'th-1', questions: { ask: false, waitMinutes: 5 } },
+    ])
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q1',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'a',
+              header: 'A',
+              question: 'A?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    service.handle({ type: 'chat.questionWait', id: 'w7', chat: 'th-1', item: 'q:q1', hold: true })
+    service.handle({ type: 'chat.questionWait', id: 'w8', chat: 'th-1', item: 'q:gone' })
+    await wait()
+    expect(asked('thread.questionWait')).toEqual([
+      { threadId: 'th-1', requestId: 'q1', hold: true },
+    ])
+    expect(of('chat.questionWait')).toEqual(
+      expect.arrayContaining([
+        { type: 'chat.questionWait', id: 'w7', wait: { leftMs: 60_000, ofMs: 300_000 } },
+        { type: 'chat.questionWait', id: 'w8', wait: null },
+      ]),
+    )
+  })
+
   it('skips a question with no answers at all, not with a word the agent would read', async () => {
     const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
     await wait()
@@ -3711,6 +3765,41 @@ describe('a message on its way before its turn starts', () => {
     })
     await wait()
     expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
+  it('says that the agent is starting once it takes long, until the turn starts', async () => {
+    const { of, take, transport } = await slow()
+    const doing = () =>
+      of('chat.events')
+        .flatMap((one) => one.events)
+        .findLast((one) => 'info' in one && one.info.doing !== undefined)
+    // An agent that is up answers within this: nothing flashes by.
+    await wait(3900)
+    expect(doing()).toBeUndefined()
+    await wait(200 + FLUSH_MS)
+    expect(doing()).toMatchObject({ info: { doing: 'Starting Codex' } })
+    take()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait(FLUSH_MS)
+    expect(doing()).toMatchObject({ info: { doing: '' } })
+  })
+
+  it('no longer says so when the message was not sent', async () => {
+    const run = engine({
+      'thread.sendTurn': () =>
+        new Promise((_, reject) => setTimeout(() => reject(new Error('It did not start.')), 9000)),
+    })
+    run.service.handle({ type: 'chat.watch' })
+    await wait()
+    run.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    run.service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup })
+    await wait(4100 + FLUSH_MS)
+    expect(run.of('chat.events').at(-1)?.events).toEqual([{ info: { doing: 'Starting Codex' } }])
+    // The message goes back to its box, and the chat is told anew without it.
+    await wait(5000 + FLUSH_MS)
+    expect(run.of('chat.history').at(-1)?.info.doing).toBe('')
+    expect(run.of('chat.draft').at(-1)?.why).toContain('It did not start.')
   })
 
   it('is at rest again when the message was not sent', async () => {

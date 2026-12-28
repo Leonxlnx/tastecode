@@ -18,6 +18,7 @@ import type {
   ChatInfo,
   ChatMode,
   ChatPart,
+  ChatQuestionWaitMessage,
   ChatSetup,
   ChatSummary,
   ChatWaiting,
@@ -31,6 +32,7 @@ import {
   type ApprovalMode,
   type ProviderId,
   type ParamsOf,
+  type QuestionSettings,
   type ResultOf,
   type ThreadSettings,
 } from '../core/dev'
@@ -86,6 +88,7 @@ import { fenced } from './fenced'
 import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
+import { answerWait, questionsIn } from './questions'
 import { createReview } from './review'
 import { snoozedUntil, type PlacesService } from './places'
 import { commandHoldsUntil } from '../shell/background'
@@ -120,6 +123,7 @@ import {
   NOT_READ,
   notRead,
   notSent,
+  startingUp,
   notStopped,
   SECRET_ANSWER,
   tooBig,
@@ -164,6 +168,8 @@ const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
 
 /** A waiting message that left the server's list becomes an item about now, or was taken back. */
 const LEFT_QUEUE_MS = 1500
+/** How long an agent may take before the chat says that it is starting. */
+const SLOW_START_MS = 4000
 
 /** A message the server took without queueing it has its turn by now, and one it queued while no
     turn runs and no Stop holds the queue gets it next. The chat counts as working until that
@@ -285,6 +291,8 @@ type Open = {
   confirmedMode: ChatMode
   /** Optimistic mode while an explicit `thread.setApproval` request is in flight. */
   targetMode: ChatMode | undefined
+  /** The same for `thread.setQuestions`. */
+  targetQuestions?: QuestionSettings | undefined
   /** Monotonic id and count for in-flight `thread.setApproval` requests. */
   approvalSeq: number
   approvalPending: number
@@ -603,6 +611,30 @@ export function createChatService(deps: {
     if (sending(lives, threadId, on)) tellList()
   }
 
+  /** Chats whose agent takes long to start: the line said "Thinking", and then "Quiet for 1m 50s",
+      while nothing had started that could think. An agent that is up answers well within this. */
+  const slowStarts = new Map<string, ReturnType<typeof setTimeout>>()
+  function startsBy(chat: Open) {
+    clearTimeout(slowStarts.get(chat.ui))
+    const timer = setTimeout(() => {
+      slowStarts.delete(chat.ui)
+      const name = sourceOf(chat.source)?.name
+      if (chat.onTheWay === 0 || chat.mirror.running || !name) return
+      chat.mirror.patchInfo({ doing: startingUp(name) })
+      schedule(chat)
+    }, SLOW_START_MS)
+    slowStarts.set(chat.ui, timer)
+  }
+  /** It started, or won't for this message. */
+  function startDone(chat: Open) {
+    clearTimeout(slowStarts.get(chat.ui))
+    slowStarts.delete(chat.ui)
+    const name = sourceOf(chat.source)?.name
+    if (!name || chat.mirror.info.doing !== startingUp(name)) return
+    chat.mirror.patchInfo({ doing: '' })
+    schedule(chat)
+  }
+
   // Another window started a side chat, or read or marked a chat: this one's list says so too.
   deps.kept.onWritten?.((key) => {
     if (key !== null && !LOCAL_KEYS.has(key)) return
@@ -677,8 +709,8 @@ export function createChatService(deps: {
       edit: false,
       fork: false,
       stop: !elsewhere && can?.interrupt !== false,
-      // No agent's questions can be turned off per chat on the server.
-      questions: false,
+      // Only an agent that asks has questions to turn off.
+      questions: can?.userInput === true,
       ...(images === undefined ? {} : { images }),
     }
   }
@@ -697,7 +729,8 @@ export function createChatService(deps: {
     const confirmed = approval ? modeOf(approval) : chat.confirmedMode
     const move = chat.move ?? chat.movingMove
     const tier = move?.tier || serviceTier
-    const { plan = before.plan, questions = before.questions } = change ?? {}
+    const { plan = before.plan } = change ?? {}
+    const { ask, waitMinutes } = { ...questionsOf(chat), ...questionsIn(change) }
     return {
       agent: move?.agent ?? chat.source,
       model: move?.model ?? model ?? entry?.session.model ?? '',
@@ -705,8 +738,19 @@ export function createChatService(deps: {
       ...(tier ? { tier } : {}),
       mode: move?.mode || (chat.targetMode ?? confirmed),
       ...(plan ? { plan: true } : {}),
-      ...(questions === false ? { questions: false } : {}),
+      ...(ask ? {} : { questions: false }),
+      ...(waitMinutes === null ? {} : { wait: waitMinutes }),
     }
+  }
+
+  /** What becomes of the chat's questions: what was picked and is on its way to the server, else
+      what the server has, else (a chat it was not asked about yet) what the box shows. */
+  function questionsOf(chat: Open): QuestionSettings {
+    const { questions, wait } = chat.mirror.info.setup
+    return (
+      chat.targetQuestions ??
+      chat.settings.questions ?? { ask: questions !== false, waitMinutes: wait ?? null }
+    )
   }
 
   function applySettings(chat: Open, threadId: string, settings: ThreadSettings) {
@@ -733,6 +777,7 @@ export function createChatService(deps: {
       (sourceHasModel(sourceOf(nextSource), chat.settings.model) ? chat.settings.model : undefined)
     chat.settings = {
       ...(chat.settings.approval ? { approval: chat.settings.approval } : {}),
+      ...(chat.settings.questions ? { questions: chat.settings.questions } : {}),
       ...(nextModel ? { model: nextModel } : {}),
     }
     chat.mirror.patchInfo({
@@ -1031,6 +1076,7 @@ export function createChatService(deps: {
     }
     if (!chat) return
     if (event.type === 'turn.started') {
+      startDone(chat)
       chat.ending = undefined
       settleLater(chat, waitList.began(chat))
     }
@@ -1506,10 +1552,6 @@ export function createChatService(deps: {
         setup: chat.mirror.info.setup,
         noticeText,
       })
-      // Plan mode switched off (or on) in this window since the last turn stays as picked:
-      // the newest turn's plan doesn't turn it back on (the tester saw the chip go back to
-      // Plan after a switch to Full access in a plan turn).
-      if (chat.mirror.planWasChosen) mirror.keepPlanChoice()
       mirror.replay(history.events, history.page?.opening)
       if (history.page) mirror.cursor = Math.max(mirror.cursor ?? 0, history.page.snapshotSeq)
       const olderCursor = await readBack(chat, mirror, history.page?.olderCursor ?? null)
@@ -1753,7 +1795,6 @@ export function createChatService(deps: {
     !chat.paging &&
     chat.readingWhole.size === 0 &&
     !chat.mirror.running &&
-    !chat.mirror.planWasChosen &&
     chat.mirror.unsaid(true).length === 0 &&
     chat.onTheWay === 0 &&
     chat.unsure.size === 0 &&
@@ -1952,6 +1993,11 @@ export function createChatService(deps: {
     const account = pickedAccount || options?.account || merged.account
     const approval = MODES[merged.mode] ?? 'ask'
     const chosen = choice(merged, source)
+    // Nothing said is the server's own answer: the agent asks, and waits.
+    const questions =
+      merged.questions === false || merged.wait
+        ? { ask: merged.questions !== false, waitMinutes: merged.wait ?? null }
+        : undefined
     const { threadId, earlierChanges } = await request('thread.start', {
       provider: ref.provider,
       ...(ref.agent ? { agent: ref.agent } : {}),
@@ -1959,6 +2005,7 @@ export function createChatService(deps: {
       ...(account ? { accountId: account } : {}),
       workspacePath,
       approval,
+      ...(questions ? { questions } : {}),
       ...chosen,
       ...startOptions(options?.where),
       ...(earlier ? { continueFrom: earlier } : {}),
@@ -1981,7 +2028,7 @@ export function createChatService(deps: {
     threads.set(threadId, chat)
     chat.lastListedSource = source
     chat.confirmedMode = modeOf(approval)
-    chat.settings = { approval, ...chosen }
+    chat.settings = { approval, ...(questions ? { questions } : {}), ...chosen }
     local.alias(chat.ui, threadId)
     outbox.attachThread(chat.ui, threadId)
     for (const listener of started) listener(chat.ui, threadId)
@@ -2223,6 +2270,7 @@ export function createChatService(deps: {
       chat.confirmedMode = effectiveMode
       chat.settings = {
         approval: MODES[effectiveMode] ?? 'ask',
+        ...(chat.settings.questions ? { questions: chat.settings.questions } : {}),
         ...chosen,
       }
       const nextAccount =
@@ -2466,6 +2514,7 @@ export function createChatService(deps: {
       chat.asking = false
       owed = false
       chat.onTheWay--
+      startDone(chat)
       outbox.forget(id)
       pending.finish(chat.ui, id)
       chat.mirror.setQueued(id, result.queued)
@@ -2492,6 +2541,7 @@ export function createChatService(deps: {
       if (owed && !item.cancelled) {
         chat.asking = false
         chat.onTheWay--
+        startDone(chat)
         // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
         // nothing to stop. One written behind it is on its way still.
         if (started) {
@@ -2544,6 +2594,7 @@ export function createChatService(deps: {
     showNote = true,
     note = `note:${id}`,
   ) {
+    startDone(chat)
     chat.mirror.removeItem(id)
     if (showNote) chat.mirror.note(note, said)
     flush(chat)
@@ -2747,6 +2798,7 @@ export function createChatService(deps: {
     target.mirror.addUser(id, shownParts(parts), at, waits)
     schedule(target)
     target.onTheWay++
+    if (!waits) startsBy(target)
     const number = ++target.written
     // Working from now: the agent may take seconds to start (a new chat's own row says so).
     // Also behind a message that is being stopped, whose Stop isn't for this one.
@@ -2978,6 +3030,13 @@ export function createChatService(deps: {
     )
   }
 
+  /** How much longer an open question may stand unanswered (`chat.questionWait`). */
+  function questionWait(message: ChatQuestionWaitMessage) {
+    const chat = chats.get(message.chat)
+    const asked = chat?.mirror.questionOf(String(message.item))
+    void answerWait({ request, emit }, message, chat?.thread, asked?.id)
+  }
+
   function setup(message: Extract<ChatClientMessage, { type: 'chat.setup' }>) {
     const chat = chats.get(message.chat)
     if (!chat || !message.setup) return
@@ -3202,6 +3261,25 @@ export function createChatService(deps: {
             chat.approvalPending--
             if (chat.modeChange === modeChange) chat.modeChange = undefined
           }),
+      )
+    }
+
+    // What becomes of the agent's questions holds from now on, also for one that is open.
+    const asks = questionsIn(change)
+    if (asks) {
+      const questions = { ...questionsOf(chat), ...asks }
+      chat.targetQuestions = questions
+      chat.approvalChain = chat.approvalChain.then(() =>
+        request('thread.setQuestions', { threadId, questions }).then(
+          (settings) => {
+            chat.settings = { ...chat.settings, questions: settings.questions ?? questions }
+            if (chat.targetQuestions === questions) chat.targetQuestions = undefined
+          },
+          (error: unknown) => {
+            if (chat.targetQuestions === questions) chat.targetQuestions = undefined
+            back(error)
+          },
+        ),
       )
     }
 
@@ -3603,6 +3681,8 @@ export function createChatService(deps: {
         return sendNow(message.chat, String(message.item))
       case 'chat.answer':
         return answer(message)
+      case 'chat.questionWait':
+        return questionWait(message)
       case 'chat.setup':
         return setup(message)
       case 'chat.dismiss':

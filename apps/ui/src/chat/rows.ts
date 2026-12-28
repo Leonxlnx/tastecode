@@ -94,11 +94,15 @@ const isAsking = (row: Row) =>
   row.kind === 'steps' && row.items.some((step) => step.kind === 'tool' && step.state === 'asking')
 /** What folds into a finished turn's work: its steps (except any still asking for an answer),
     the texts it wrote on the way (a plan stays out: it has its own card to build from) and a
-    question it asked and got answered. What doesn't fold stays in sight under the work's line. */
+    question it asked and got answered (one it stopped waiting for stays out: that it decided by
+    itself is there to be seen). What doesn't fold stays in sight under the work's line. */
 const folds = (row: Row) =>
   (row.kind === 'steps' && !isAsking(row)) ||
   isAnswer(row) ||
-  (row.kind === 'item' && row.item.kind === 'question' && row.item.state !== 'open')
+  (row.kind === 'item' &&
+    row.item.kind === 'question' &&
+    row.item.state !== 'open' &&
+    row.item.letGo?.by !== 'wait')
 
 const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
 const isAside = (row: Row) =>
