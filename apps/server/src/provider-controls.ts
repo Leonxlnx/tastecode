@@ -542,6 +542,12 @@ const defaultServices = {
       watchPaths: async (projectPath) =>
         (await loadClaude()).claudeInventoryWatchPaths(projectPath),
     },
+    // Its skills are files too, so the list needs no process and no chat.
+    listSkills: async (projectPath) => ({
+      capabilities: { inventory: true, configure: false, install: false },
+      skills: await (await loadClaude()).listClaudeSkills(projectPath),
+      errors: [],
+    }),
     account: async () => (await loadClaude()).claudeAccount(),
     usageLimitSource: async ({ runtime }) =>
       (await loadClaude()).claudeLimitSource(claudeLaunch(runtime)),
@@ -650,6 +656,15 @@ const accountServices = new Map<ProviderId, (accountHome: string) => ProviderSer
             withClaudeAccount(process.env, accountHome),
           ),
       },
+      listSkills: async (projectPath) => ({
+        capabilities: { inventory: true, configure: false, install: false },
+        skills: await (
+          await loadClaude()
+        ).listClaudeSkills(projectPath, {
+          environment: withClaudeAccount(process.env, accountHome),
+        }),
+        errors: [],
+      }),
       account: async () => (await loadClaude()).claudeAccount({ accountHome }),
       usageLimitSource: async ({ runtime }) =>
         (await loadClaude()).claudeLimitSource({ ...claudeLaunch(runtime), accountHome }),
