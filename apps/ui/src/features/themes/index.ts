@@ -1,22 +1,15 @@
 /**
  * Themes for a page to list and choose: hooks and actions for Settings,
- * and nothing about how they are kept (store.ts) or drawn (@harness/themes, ThemeBackdrop.tsx).
+ * and nothing about how they are kept (store.ts) or drawn (@harness/themes).
  * docs/THEMES.md says what a theme holds.
  */
 import type { Theme, ThemeProblem } from '@harness/contracts'
 import { builtInThemes } from '@harness/themes'
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { onLook, shownLook, type Look } from '../../theme'
-import { onThemes, slidersOf, themesView, watchThemes } from './store'
+import { onThemes, themesView, watchThemes } from './store'
 
-export {
-  chooseTheme,
-  resetSliders,
-  restoreSelection,
-  setOwnBackground,
-  setSlider,
-  themeColours,
-} from './store'
+export { chooseTheme, restoreSelection, themeColours } from './store'
 
 const useView = () => useSyncExternalStore(onThemes, themesView)
 
@@ -53,29 +46,4 @@ export function useThemeProblems(look?: Look): readonly ThemeProblem[] {
   const { problems } = useView()
   const now = useShownLook()
   return problems[look ?? now]
-}
-
-/** The current theme's wallpaper, and whether the person keeps a background of their own over it
-    (`own`, said for each theme: Off chosen under one theme takes no other its wallpaper). */
-export function useThemeWallpaper(look?: Look) {
-  const { ownBackground } = useView()
-  const now = useShownLook()
-  const theme = useCurrentTheme(look)
-  const wallpaper = theme.sides[look ?? now]?.wallpaper
-  const own = ownBackground[look ?? now]
-  return { theme, wallpaper, own, used: wallpaper !== undefined && !own }
-}
-
-/** The values a theme's sliders stand at: the person's, over the theme's own. */
-export function useSliderValues(theme: Theme, look: Look): Readonly<Record<string, number>> {
-  const read = useCallback(() => JSON.stringify(slidersOf(theme.id)), [theme.id])
-  const moved = JSON.parse(useSyncExternalStore(onThemes, read)) as Record<string, number>
-  const wallpaper = theme.sides[look]?.wallpaper
-  const sliders = wallpaper?.kind === 'program' ? wallpaper.sliders : []
-  return Object.fromEntries(
-    sliders.map(({ name, min, max, value }) => [
-      name,
-      Math.min(max, Math.max(min, Object.hasOwn(moved, name) ? moved[name]! : value)),
-    ]),
-  )
 }

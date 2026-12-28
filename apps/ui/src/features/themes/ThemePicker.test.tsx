@@ -44,7 +44,9 @@ afterEach(async () => {
 const said = async (current: Theme, themes: Theme[]) => {
   Object.assign(kept, { current, themes })
   await act(async () => root.render(<ThemePicker />))
-  return box.querySelector('.yl-set__hint')?.textContent
+  // With nothing wrong its line says what the row is for.
+  const line = box.querySelector('.yl-set__about')?.textContent
+  return line?.startsWith('Used in') ? undefined : line
 }
 
 it('says which theme file cannot be read, as the menu leaves that theme out', async () => {

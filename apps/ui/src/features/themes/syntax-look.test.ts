@@ -29,9 +29,10 @@ const LOOKS = ['dark', 'light'] as const satisfies readonly Look[]
 const sheets = styleFiles()
 const rules = tokenRules(sheets)
 
-/** Shades of black, and white on a red that no theme changes: right on any ground. */
+/** Shades of black, and white on a red that no theme changes: right on any ground. And the accent,
+    which is the theme's own by itself (`--th-action`). */
 const NOT_A_THEMES =
-  /-shadow$|^--shadow-|^--yl-card-float$|^--yl-seam$|^--on-danger$|^--nd-line-highlight$/
+  /-shadow$|^--shadow-|^--yl-card-float$|^--yl-seam$|^--on-danger$|^--nd-line-highlight$|^--yl-(on-)?accent/
 
 describe('the app’s own look', () => {
   it.each(LOOKS)('has every token as it was before themes, %s', (look) => {

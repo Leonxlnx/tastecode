@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { checkProgram, PROGRAM_HELPERS, PROGRAM_NAMES } from './glsl.js'
 import { THEME_GUIDE } from './guide.js'
 import { COLOUR_NAMES } from './names.js'
 import { readTheme } from './schema.js'
@@ -22,7 +21,7 @@ describe('docs/THEMES.md', () => {
     expect(THEME_GUIDE.length).toBeLessThan(8_500)
   })
 
-  it('names every colour and every value a program finds', () => {
+  it('names every colour, and no wallpaper to write: nothing draws one', () => {
     for (const name of COLOUR_NAMES) {
       const known =
         THEME_GUIDE.includes(`\`${name}\``) ||
@@ -30,20 +29,13 @@ describe('docs/THEMES.md', () => {
           THEME_GUIDE.includes(name.replace(/^terminal-(?:bright-)?/, '-')))
       expect(known, name).toBe(true)
     }
-    for (const name of [...Object.keys(PROGRAM_NAMES), ...Object.keys(PROGRAM_HELPERS)])
-      if (name !== 'time') expect(THEME_GUIDE, name).toMatch(new RegExp(`\`${name}[(\`]`))
+    expect(THEME_GUIDE).not.toMatch(/GLSL|## Wallpaper/)
   })
 
   it('has examples without a single problem', () => {
-    const [smallest, , whole] = blocks('json')
-    const [line, rain] = blocks('glsl')
-    expect(readTheme({ id: 'a', file: 'a.json', source: smallest! }, 'v').problems).toEqual([])
-    expect(checkProgram(line!)).toEqual([])
-    const theme = readTheme(
-      { id: 'b', file: 'theme.json', source: whole!, programs: { 'rain.glsl': rain! } },
-      'v',
-    )
-    expect(theme.problems).toEqual([])
-    expect(theme.sides.dark?.wallpaper).toMatchObject({ kind: 'program', program: 'rain.glsl' })
+    const examples = blocks('json')
+    expect(examples).toHaveLength(2)
+    for (const source of examples)
+      expect(readTheme({ id: 'a', file: 'a.json', source }, 'v').problems).toEqual([])
   })
 })

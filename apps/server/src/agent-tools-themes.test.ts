@@ -135,7 +135,9 @@ describe('theme tools', () => {
   it('make a theme from nothing: the guide, a write, its problems, and its use', async () => {
     const window = openWindow()
     const list = JSON.parse((await call('theme_list', {})).text)
-    expect(list.guide).toContain('vec3 paint(vec2 uv, vec2 px, float t)')
+    expect(list.guide).toContain('# Themes')
+    // The app shows no backgrounds, so an agent isn't told how to write one.
+    expect(list.guide).not.toContain('vec3 paint')
     expect(list.themes[0]).toEqual({ id: 'syntax', name: 'Syntax', looks: ['dark', 'light'] })
     expect(list.themes.map((one: { id: string }) => one.id)).toEqual([...BUILT_IN_THEME_IDS])
     expect(list.using).toEqual({ look: 'dark', dark: 'syntax', light: 'syntax', shown: 'dark' })

@@ -25,7 +25,7 @@ import {
   type ThemePaint,
 } from '@harness/themes'
 import type { ThemesState } from '@yolren/contracts'
-import { host, request } from '../../host'
+import { host } from '../../host'
 import {
   crossfade,
   faded,
@@ -40,14 +40,10 @@ import {
   chosenTheme,
   isThemeKey,
   keepChosen,
-  keepOwnBackground,
   keepSheet,
-  keepSliders,
   keepTheme,
   keptTheme,
   LOOKS,
-  ownBackground,
-  sliderValues,
 } from './choice'
 import { missingFonts } from './fonts'
 
@@ -66,8 +62,6 @@ export type ThemesView = {
   current: Record<Look, Theme>
   /** What is wrong with it: its file's faults, and what only this window can find. */
   problems: Record<Look, readonly ThemeProblem[]>
-  /** The person keeps a background of their own under it, not the theme's wallpaper. */
-  ownBackground: Record<Look, boolean>
 }
 
 let state: ThemesState = host.engine
@@ -75,13 +69,9 @@ let state: ThemesState = host.engine
   : { known: true, available: false, list: [] }
 let shown: Record<Look, Theme | undefined> = { dark: undefined, light: undefined }
 let paints: Record<Look, ThemePaint | undefined> = { dark: undefined, light: undefined }
-/** What a wallpaper program's run found, by its theme and version. */
-const found = new Map<string, readonly ThemeProblem[]>()
 let watching = false
 let view: ThemesView | undefined
 const listeners = new Set<() => void>()
-
-const runKey = (theme: Theme) => `${theme.id} ${theme.version}`
 
 const selectionNow = (): ThemeSelection => ({
   follow: themeChoice(),
@@ -102,7 +92,7 @@ const chosenFiles = () => LOOKS.some((look) => !isBuiltInTheme(chosenTheme(look)
 /** What is wrong with a theme: its file's faults, and what only this window can find. */
 export function faultsOf(theme: Theme): readonly ThemeProblem[] {
   if (theme.id === BUILT_IN_THEME_ID) return []
-  return [...theme.problems, ...missingFonts(theme), ...(found.get(runKey(theme)) ?? [])]
+  return [...theme.problems, ...missingFonts(theme)]
 }
 
 function problemsOf(look: Look): readonly ThemeProblem[] {
@@ -119,10 +109,6 @@ export function themesView(): ThemesView {
     there: { follow: themeChoice(), dark: thereIs('dark'), light: thereIs('light') },
     current: { dark: shown.dark ?? SYNTAX_THEME, light: shown.light ?? SYNTAX_THEME },
     problems: { dark: problemsOf('dark'), light: problemsOf('light') },
-    ownBackground: {
-      dark: ownBackground(thereIs('dark')),
-      light: ownBackground(thereIs('light')),
-    },
   }
   return view
 }
@@ -237,7 +223,7 @@ export function startThemes() {
 export function paintKey(): Look | `${Look} ${string}` {
   const look = shownLook()
   const theme = shown[look]
-  return theme ? `${look} ${runKey(theme)}` : look
+  return theme ? `${look} ${theme.id} ${theme.version}` : look
 }
 
 /** The terminal's colours and font under a theme; nothing with the app's own look. */
@@ -315,55 +301,4 @@ export async function restoreSelection(selection: ThemeSelection): Promise<void>
   for (const look of LOOKS) keepChosen(look, selection[look])
   apply()
   setThemeChoice(selection.follow)
-}
-
-/** Under the theme on the page: the person's own background, or the wallpaper it brings. */
-export function setOwnBackground(on: boolean) {
-  keepOwnBackground(thereIs(shownLook()), on)
-  tell()
-}
-
-// ── the wallpaper's sliders ──
-
-export const slidersOf = sliderValues
-
-/** Puts all of a theme's sliders back where the theme has them. */
-export function resetSliders(theme: string) {
-  keepSliders(theme, undefined)
-  tell()
-}
-
-/** Moves a slider; `undefined` puts the theme's own value back. */
-export function setSlider(theme: string, name: string, value: number | undefined) {
-  const { [name]: _before, ...rest } = sliderValues(theme)
-  keepSliders(theme, value === undefined ? rest : { ...rest, [name]: value })
-  tell()
-}
-
-// ── the files ──
-
-async function ask(make: Parameters<typeof request<'themes.done'>>[0]) {
-  if (!host.engine) throw new Error('Themes are kept by the desktop app.')
-  watchThemes()
-  const done = await request(make, 'themes.done')
-  if (done.error !== undefined) throw new Error(done.error)
-  return done
-}
-export async function themePicture(theme: string, name: string): Promise<Blob> {
-  const { picture } = await ask((id) => ({ type: 'themes.picture', id, theme, name }))
-  if (!picture) throw new Error('The theme has no such picture.')
-  const bytes = Uint8Array.from(atob(picture.data), (char) => char.charCodeAt(0))
-  return new Blob([bytes], { type: picture.mimeType })
-}
-
-/** What a wallpaper's run in this window found; empty when it runs. */
-export function wallpaperFound(theme: Theme, problems: readonly ThemeProblem[]) {
-  const key = runKey(theme)
-  // Told only when it is news: a page that hears of it draws again, and would find the same.
-  if (JSON.stringify(found.get(key) ?? []) === JSON.stringify(problems)) return
-  found.delete(key)
-  found.set(key, problems)
-  // Every edit is a version of its own; the last few are all anybody asks for.
-  if (found.size > 20) found.delete(found.keys().next().value!)
-  tell()
 }

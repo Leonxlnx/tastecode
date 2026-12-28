@@ -5,7 +5,6 @@
  * says what was before it, so its step in the chat can offer Undo (`undoAppSetting`).
  */
 import {
-  THEME_LOOKS,
   ThemeSelectionSchema,
   type AppCommand,
   type AppResult,
@@ -56,22 +55,14 @@ export function applyAppSetting(change: AppSettingChange): { before: string | bo
 
 /**
  * Uses a theme, and says what only a window can find wrong with it: a font this computer does not
- * have, a wallpaper program its graphics card does not build.
+ * have.
  */
 async function useTheme(id: string, look: ThemeLook | undefined, show: boolean) {
   const before = themesView().selection
   const after = await chooseTheme(id, { look, show })
   const theme = await themeById(id)
   if (!theme) return { before, after }
-  const { tryWallpaper } = await import('../themes/wallpaper')
-  const looks = THEME_LOOKS.filter((one) => after[one] === id && theme.sides[one])
-  const problems = [...missingFonts(theme)]
-  // One after the other: a program is never tried beside another.
-  for (const one of looks)
-    for (const problem of await tryWallpaper(theme, one))
-      if (!problems.some((had) => JSON.stringify(had) === JSON.stringify(problem)))
-        problems.push(problem)
-  return { before, after, problems: problems.slice(0, 20) }
+  return { before, after, problems: missingFonts(theme).slice(0, 20) }
 }
 
 const selectionIn = (value: string | boolean): ThemeSelection | undefined => {
