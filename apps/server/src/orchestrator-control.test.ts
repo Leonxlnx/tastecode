@@ -262,9 +262,18 @@ describe('shared model lists', () => {
   it('answers repeated requests from one listing', async () => {
     control.models = [row('gpt-6.1-sol')]
     const { orchestrator, first } = await started()
-    await expect(first).resolves.toEqual([row('gpt-6.1-sol')])
-    await expect(orchestrator.listModels('codex')).resolves.toEqual([row('gpt-6.1-sol')])
+    await expect(first).resolves.toMatchObject([row('gpt-6.1-sol')])
+    await expect(orchestrator.listModels('codex')).resolves.toMatchObject([row('gpt-6.1-sol')])
     expect(control.listed).toBe(1)
+    await orchestrator.disposeAll()
+  })
+
+  it('says what a model costs at list price, where that is known', async () => {
+    control.models = [row('gpt-6.1-sol'), row('house-model')]
+    const { orchestrator, first } = await started()
+    const [known, unknown] = await first
+    expect(known?.price).toEqual({ input: expect.any(Number), output: expect.any(Number) })
+    expect(unknown).not.toHaveProperty('price')
     await orchestrator.disposeAll()
   })
 
@@ -276,13 +285,13 @@ describe('shared model lists', () => {
     control.models = [row('gpt-6-astra'), row('gpt-6.1-sol')]
     control.login?.({ loginId: null, success: true, error: null })
     // The known list answers at once while the new account's list is read.
-    await expect(orchestrator.listModels('codex')).resolves.toEqual([row('gpt-6-astra')])
+    await expect(orchestrator.listModels('codex')).resolves.toMatchObject([row('gpt-6-astra')])
     await vi.waitFor(
       () => expect(onModelsChanged).toHaveBeenCalledWith('codex', undefined),
       STARTUP,
     )
     expect(control.listed).toBe(2)
-    await expect(orchestrator.listModels('codex')).resolves.toEqual([
+    await expect(orchestrator.listModels('codex')).resolves.toMatchObject([
       row('gpt-6-astra'),
       row('gpt-6.1-sol'),
     ])
@@ -325,7 +334,7 @@ describe('shared model lists', () => {
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 61_000)
     try {
       await orchestrator.account('codex')
-      await expect(orchestrator.listModels('codex')).resolves.toEqual([row('gpt-6-astra')])
+      await expect(orchestrator.listModels('codex')).resolves.toMatchObject([row('gpt-6-astra')])
       // A list read in the background would have started by now.
       await new Promise((resolve) => setTimeout(resolve, 50))
     } finally {
