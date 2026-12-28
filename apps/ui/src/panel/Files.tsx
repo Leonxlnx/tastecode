@@ -49,6 +49,7 @@ import {
 } from '../icons'
 import { reducedMotion } from '../pages/motion'
 import { ChevronIcon, FolderIcon, FolderOpenIcon, NewProjectIcon } from '../pages/NavIcons'
+import { Fold } from '../Fold'
 import type { PaneProps } from '../RightPanel'
 import { Counts } from '../chat/Counts'
 import { chatNow, useCurrentChat, useSummary } from '../chat/store'
@@ -130,6 +131,16 @@ const changeKey = (path: string) =>
 /** The pictures the viewer shows as pictures (and the tree marks as such). */
 const PICTURE = /\.(?:png|jpe?g|gif|webp|avif|svg|ico)$/i
 
+/** What a file is drawn as, by its name: a picture as one, every other as a file. */
+const iconOf = (name: string, dir: boolean) =>
+  dir ? (
+    <FolderIcon size={14} />
+  ) : PICTURE.test(name) ? (
+    <PhotoIcon size={14} />
+  ) : (
+    <FileIcon size={14} />
+  )
+
 type Cover = { scale: string; origin: string }
 
 function measureCover(card: HTMLElement): Cover {
@@ -179,7 +190,9 @@ const MOD = MAC ? '⌘' : 'Ctrl '
 
 type Listing = { entries: FileEntry[]; error?: string }
 type Editing =
-  { kind: 'rename'; path: string; was?: string } | { kind: 'new'; dir: string; folder: boolean }
+  | { kind: 'rename'; path: string; was?: string }
+  /** `press`: asked for once more, for the field that is there already. */
+  | { kind: 'new'; dir: string; folder: boolean; press: number }
 
 const join = joinPath
 const parentOf = dirName
@@ -288,6 +301,17 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     return listing
   }
 
+  /** Reads folders again as they stand on the disk: what came or went since comes in or goes out,
+      and the rest moves to its place. */
+  const reread = async (dirs: string[]) => {
+    const listings = await Promise.all(dirs.map((dir) => listFolder(dir, root ?? '')))
+    if (shownRoot.current !== root) return
+    const was = treeNow.current
+    if (dirs.every((dir, i) => JSON.stringify(was[dir]) === JSON.stringify(listings[i]))) return
+    if (treeEl.current) flipFrom.current = snapshot(treeEl.current)
+    setTree((all) => ({ ...all, ...Object.fromEntries(dirs.map((dir, i) => [dir, listings[i]!])) }))
+  }
+
   const settle = async (
     dirs: string[],
     change: () => void,
@@ -325,6 +349,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     flipFrom.current = null
     const field = flipField.current
     flipField.current = null
+    // In view before anything glides: the rows then glide by what was scrolled, too.
+    if (field) rowOf(field.key)?.scrollIntoView?.({ block: 'nearest' })
     const was = field && from.get(field.key)
     const row = field ? rowOf(field.key) : undefined
     let stays = false
@@ -377,6 +403,12 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   /** The folders this pane showed, each with the file that was open there as it left. */
   const been = useRef(new Map<string, string | null>())
   const shownRoot = useRef(root)
+  const treeNow = useRef(tree)
+  const editingNow = useRef(editing)
+  useLayoutEffect(() => {
+    treeNow.current = tree
+    editingNow.current = editing
+  })
 
   useEffect(() => {
     const before = shownRoot.current
@@ -406,13 +438,6 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     if (left) void show(left)
   }, [active, root])
 
-  useEffect(() => {
-    if (!active || !root) return
-    void list(root)
-    for (const dir of openDirs) void list(dir)
-    preloadFiles(root)
-  }, [active, root, spins])
-
   // What git says changed, as letters on the rows (and a dot on a folder that holds changes),
   // read when the folder opens and on Refresh; nothing where the folder isn't a repository.
   const [changes, setChanges] = useState<FolderChanges | null>(null)
@@ -421,6 +446,24 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const state = useSummary(chat)?.state
   /** Looked at again as a turn ends: what it changed is there then. */
   const working = state === 'running' || state === 'waiting'
+  // Nothing watches the disk: it is read as the tool comes up, as a turn ends (what the agent made
+  // is there then) and as the window comes back from where something may have been made.
+  useEffect(() => {
+    if (!active || !root) return
+    void reread([root, ...openDirs])
+    preloadFiles(root)
+  }, [active, root, spins, working])
+  const look = useRef(() => {})
+  useEffect(() => {
+    look.current = () => {
+      if (active && root && treeNow.current[root]) void reread([root, ...openDirs])
+    }
+  })
+  useEffect(() => {
+    const onFocus = () => look.current()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
   useEffect(() => {
     if (!active || !root) return
     let alive = true
@@ -463,7 +506,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
 
   const openDir = async (dir: string) => {
     if (dir === root || openDirs.includes(dir)) return
-    if (!tree[dir]) await list(dir)
+    if (tree[dir]) void reread([dir])
+    else await list(dir)
     setOpenDirs((all) => (all.includes(dir) ? all : [...all, dir]))
   }
 
@@ -591,8 +635,26 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
 
   const startNew = async (folderNew: boolean, dir = targetDir()) => {
     if (!dir) return
+    const there = dir === root || openDirs.includes(dir)
+    // The field stands in the tree, so the tree has to be what is there.
+    setFilter('')
+    setOnlyChanged(false)
     await openDir(dir)
-    setEditing({ kind: 'new', dir, folder: folderNew })
+    // What gives way to the field fades, and what it scrolls glides; not in a folder that opens.
+    if (there && treeEl.current) flipFrom.current = snapshot(treeEl.current)
+    setEditing((now) => ({
+      kind: 'new',
+      dir,
+      folder: folderNew,
+      press: now?.kind === 'new' ? now.press + 1 : 0,
+    }))
+  }
+
+  /** Gone from the field, unless another one stands there by now. */
+  const letNewGo = (own: Editing) => {
+    if (editingNow.current !== own) return
+    if (treeEl.current) flipFrom.current = snapshot(treeEl.current)
+    setEditing(null)
   }
 
   const followMove = (from: string, to: string) => {
@@ -608,32 +670,41 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     const path = join(dir, name)
     const done = await createEntry(path, folderNew, root ?? '')
     if (!done.ok) return nameProblem(name, done.error) ?? 'Couldn’t make it.'
-    const top = join(dir, splitPath(name)[0]!)
+    const parts = splitPath(name)
+    const ways = parts.slice(0, -1).map((_, i) => join(dir, parts.slice(0, i + 1).join('/')))
+    const top = join(dir, parts[0]!)
+    // In a folder that was there already it is the file that is new, not the folder.
+    const landing = tree[dir]?.entries.some((one) => one.name === parts[0]) ? path : top
+    const pushed = pushes.current
     await settle(
-      [dir],
+      [dir, ...ways.filter((way) => openDirs.includes(way))],
       () => {
         setEditing(null)
         setSelected(path)
-        setFresh(top)
+        setFresh(landing)
       },
-      { key: top, from: fieldRow(), field: true },
+      { key: landing, from: fieldRow(), field: true },
     )
     // Another chat's folder is up by now (a click on it takes the field's focus, which makes
     // the file): opened there, it would be edited in the wrong chat.
     if (shownRoot.current !== root) return null
-    const parts = splitPath(name).slice(0, -1)
-    let at = dir
-    for (const part of parts) {
-      at = join(at, part)
-      await openDir(at)
+    for (const way of ways)
+      if (!openDirs.includes(way)) {
+        await list(way)
+        setOpenDirs((all) => (all.includes(way) ? all : [...all, way]))
+      }
+    if (folderNew) {
+      const on = document.activeElement
+      if (!on || on === document.body || treeEl.current?.contains(on)) focusRow(path)
+      return null
     }
-    if (!folderNew)
-      window.setTimeout(
-        () => {
-          if (shownRoot.current === root) void show(path)
-        },
-        reducedMotion() ? 0 : LANDED_MS,
-      )
+    window.setTimeout(
+      () => {
+        // Not over something else that was opened meanwhile.
+        if (shownRoot.current === root && pushes.current === pushed) void show(path, true)
+      },
+      reducedMotion() ? 0 : LANDED_MS,
+    )
     return null
   }
 
@@ -888,19 +959,25 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     },
   })
 
-  const newField = (dir: string, depth: number) =>
+  const newField = (dir: string, depth: number, instead: boolean) =>
     editing?.kind === 'new' &&
     editing.dir === dir && (
       <NameField
-        key={`new-${editing.folder}`}
+        key="new"
         depth={depth}
-        icon={editing.folder ? <FolderIcon size={14} /> : <FileIcon size={14} />}
+        icon={
+          <span className="yl-tree__kind" key={editing.folder ? 'folder' : 'file'}>
+            {iconOf('', editing.folder)}
+          </span>
+        }
         initial=""
         isNew
+        instead={instead}
+        press={editing.press}
         placeholder={editing.folder ? 'Folder name' : 'File name'}
         label={editing.folder ? 'New folder name' : 'New file name'}
         onDone={(name) => create(dir, name, editing.folder)}
-        onCancel={() => setEditing(null)}
+        onCancel={() => letNewGo(editing)}
       />
     )
 
@@ -910,6 +987,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     if (listing.error && dir === root)
       return (
         <Empty
+          flip="empty"
           title="Can’t read this folder"
           detail="It may have moved, or you may not have access to it."
           action={{
@@ -919,24 +997,34 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           }}
         />
       )
-    if (listing.error) return <p className="yl-tree__note">Can’t read this folder.</p>
-    const field = newField(dir, depth)
-    if (!listing.entries.length) {
-      if (field) return field
-      if (dir === root)
-        return (
-          <Empty
-            title="No files yet"
-            detail="What you or the agent make in this folder shows up here."
-            action={{
-              label: 'New file',
-              icon: <FilePlusIcon />,
-              onClick: () => void startNew(false),
-            }}
-          />
-        )
-      return <p className="yl-tree__note">Empty</p>
-    }
+    const note = (says: string) => (
+      <p className="yl-tree__note" data-flip={`note:${dir}`}>
+        {says}
+      </p>
+    )
+    if (listing.error) return note('Can’t read this folder.')
+    const none = !listing.entries.length
+    const field = newField(dir, depth, none && dir !== root)
+    // The field keeps its place in here whatever comes to stand under it: it is the same field.
+    if (none)
+      return (
+        <>
+          {field}
+          {!field && dir !== root && note('Empty')}
+          {!field && dir === root && (
+            <Empty
+              flip="empty"
+              title="No files yet"
+              detail="What you or the agent make in this folder shows up here."
+              action={{
+                label: 'New file',
+                icon: <FilePlusIcon />,
+                onClick: () => void startNew(false),
+              }}
+            />
+          )}
+        </>
+      )
     const all = more.includes(dir) ? listing.entries : listing.entries.slice(0, FIRST_ENTRIES)
     return (
       <>
@@ -951,15 +1039,12 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
               <ChevronIcon size={14} className="yl-row__chevron" />
             </span>
           ) : (
-            <span className="yl-row__icon">
-              {/* A picture shows as one, as the viewer opens it; every other file as a file. */}
-              {PICTURE.test(entry.name) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
-            </span>
+            <span className="yl-row__icon">{iconOf(entry.name, false)}</span>
           )
           const row = renaming ? (
             <NameField
               depth={depth}
-              icon={entry.dir ? <FolderIcon size={14} /> : <FileIcon size={14} />}
+              icon={iconOf(entry.name, entry.dir)}
               initial={entry.name}
               label={`Rename ${entry.name}`}
               selectStem={!entry.dir}
@@ -1028,6 +1113,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
               {row}
               <div className="yl-acc" data-open={isOpen || undefined}>
                 <div className="yl-acc__inner yl-tree__kids" style={indent}>
+                  <span className="yl-tree__line" data-flip={`line:${path}`} aria-hidden />
                   {(isOpen || tree[path]) && level(path, depth + 1)}
                 </div>
               </div>
@@ -1037,6 +1123,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         {all.length < listing.entries.length && (
           <button
             className="yl-more"
+            data-flip={`more:${dir}`}
             style={{ '--depth': depth } as CSSProperties}
             onClick={() => setMore((open) => [...open, dir])}
           >
@@ -1045,6 +1132,11 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         )}
       </>
     )
+  }
+
+  /** The two buttons turn the field that is there into the other kind: it keeps the caret. */
+  const keepField = (e: { preventDefault(): void }) => {
+    if (editing) e.preventDefault()
   }
 
   const trashAction: Action[] =
@@ -1076,10 +1168,10 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           </Tool>
         </ToolFold>
         <ToolFold shown={!!root && !viewing}>
-          <Tool label="New file" onClick={() => void startNew(false)}>
+          <Tool label="New file" onMouseDown={keepField} onClick={() => void startNew(false)}>
             <FilePlusIcon />
           </Tool>
-          <Tool label="New folder" onClick={() => void startNew(true)}>
+          <Tool label="New folder" onMouseDown={keepField} onClick={() => void startNew(true)}>
             <FolderPlusIcon />
           </Tool>
           <ToolFold shown={openDirs.length > 0}>
@@ -1229,6 +1321,8 @@ function NameField({
   isNew: isNewIn,
   selectStem: selectStemIn,
   was,
+  instead = false,
+  press = 0,
   onDone,
   onCancel,
 }: {
@@ -1239,6 +1333,10 @@ function NameField({
   placeholder?: string
   was?: string | undefined
   isNew?: boolean
+  /** It stands where a line of the same height stood, so its room is there already. */
+  instead?: boolean
+  /** Asked for again while it stands there: it has the caret again. */
+  press?: number
   selectStem?: boolean
   onDone: (name: string) => Promise<string | null>
   onCancel: () => void
@@ -1252,11 +1350,51 @@ function NameField({
   const input = useRef<HTMLInputElement>(null)
   const card = useRef<HTMLSpanElement>(null)
 
+  /** Given up: nothing it still hears makes the file any more. */
+  const over = useRef(false)
+  const closing = useRef(0)
+  const letGo = useRef(onCancel)
+  useEffect(() => {
+    letGo.current = onCancel
+  })
+  useEffect(() => () => window.clearTimeout(closing.current), [])
   const cancel = () => {
+    if (over.current) return
+    over.current = true
     if (!isNew || reducedMotion()) return onCancel()
-    if (leaving) return
     setLeaving(true)
-    window.setTimeout(onCancel, FIELD_CLOSE_MS)
+    closing.current = window.setTimeout(() => letGo.current(), FIELD_CLOSE_MS)
+  }
+  const pressed = useRef(press)
+  useEffect(() => {
+    if (pressed.current === press) return
+    pressed.current = press
+    window.clearTimeout(closing.current)
+    over.current = false
+    setLeaving(false)
+    input.current?.focus({ preventScroll: true })
+  }, [press])
+
+  /** A press elsewhere takes the caret as the button goes down: the rows under an empty field stay
+      where they are until it is up again, or it would come up over another one. */
+  const down = useRef(false)
+  useEffect(() => {
+    const onDown = () => (down.current = true)
+    const onUp = () => (down.current = false)
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('pointercancel', onUp, true)
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('pointerup', onUp, true)
+      window.removeEventListener('pointercancel', onUp, true)
+    }
+  }, [])
+  const onBlur = () => {
+    // Another window, or another app: it is still there when they come back.
+    if (error || !document.hasFocus()) return
+    if (value.trim() || !down.current) return void finish()
+    window.addEventListener('click', () => cancel(), { once: true })
   }
 
   useLayoutEffect(() => {
@@ -1264,7 +1402,7 @@ function NameField({
     if (!box) return
     const { scale } = measureCover(box)
     if (reducedMotion()) return
-    const delay = isNew ? 150 : 0
+    const delay = isNew ? 50 : 0
     box.animate([{ scale }, { scale: '1' }], { ...CARD_IN, delay })
     box.animate([{ opacity: 0 }, { opacity: 1 }], { ...CARD_FADE_IN, delay })
   }, [])
@@ -1279,7 +1417,7 @@ function NameField({
   }, [])
 
   const finish = async () => {
-    if (busy.current) return
+    if (busy.current || over.current) return
     const name = value.trim()
     if (!name || name === initial) return cancel()
     busy.current = true
@@ -1295,6 +1433,7 @@ function NameField({
     <div
       className="yl-tree__editing"
       data-new={isNew || undefined}
+      data-over={instead || undefined}
       data-leaving={leaving || undefined}
       style={{ '--depth': depth, '--was': was } as CSSProperties}
     >
@@ -1325,12 +1464,10 @@ function NameField({
               cancel()
             }
           }}
-          onBlur={() => {
-            if (!error) void finish()
-          }}
+          onBlur={onBlur}
         />
       </div>
-      {error && <p className="yl-tree__error">{error}</p>}
+      <Fold>{error && <p className="yl-tree__error">{error}</p>}</Fold>
     </div>
   )
 }
