@@ -9,35 +9,32 @@ import type { Agent } from '@yolren/contracts'
 import { logoFor, refreshAgents, useAgents } from '../agents'
 import { modelKey } from '../models'
 import { ProviderLogo } from '../ProviderLogo'
-import { Heading, Toggle } from '../Settings'
+import { Heading, PageTop, Toggle } from '../Settings'
 import { canSetUp, hideModels } from '../features/agentset/store'
 import { Looking } from './Looking'
+import { Nothing } from './parts'
 import '../styles/features/agentset.css'
 
-/** Models: a solid stack of three layers, the top one whole. */
-export function ModelsIcon({ size = 16 }: { size?: number }) {
-  return (
-    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <path d="M7.4 1.45a1.3 1.3 0 0 1 1.2 0l5.35 2.75a.9.9 0 0 1 0 1.6L8.6 8.55a1.3 1.3 0 0 1-1.2 0L2.05 5.8a.9.9 0 0 1 0-1.6Z" />
-      <path d="M2.4 7.6 7.4 10.15a1.3 1.3 0 0 0 1.2 0l5-2.55.35.2a.9.9 0 0 1 0 1.6L8.6 12.15a1.3 1.3 0 0 1-1.2 0L2.05 9.4a.9.9 0 0 1 0-1.6Z" />
-      <path d="M2.4 11.2 7.4 13.75a1.3 1.3 0 0 0 1.2 0l5-2.55.35.2a.9.9 0 0 1 0 1.6l-5.35 2.6a1.3 1.3 0 0 1-1.2 0L2.05 13a.9.9 0 0 1 0-1.6Z" />
-    </svg>
-  )
-}
-
-function AgentModels({ agent }: { agent: Agent }) {
+/** `alone`: on the agent's own page, which has its name already. */
+function AgentModels({ agent, alone = false }: { agent: Agent; alone?: boolean }) {
   const models = agent.models ?? []
   const keys = models.map((model) => modelKey(agent.id, model.id))
   const shown = models.filter((model) => !model.hidden).length
   const hiddenKeys = keys.filter((_, at) => models[at]!.hidden)
   return (
     <div className="yl-set__sheet">
-      <div className="yl-set__card">
+      <div className="yl-set__card" data-alone={alone || undefined}>
         <div className="yl-set__agent">
-          <span className="yl-set__icon">
-            <ProviderLogo src={logoFor(agent)} />
-          </span>
-          <span className="yl-set__agent-name">{agent.name}</span>
+          {alone ? (
+            <span className="yl-set__agent-name">In the model picker</span>
+          ) : (
+            <>
+              <span className="yl-set__icon">
+                <ProviderLogo src={logoFor(agent)} />
+              </span>
+              <span className="yl-set__agent-name">{agent.name}</span>
+            </>
+          )}
           <span className="yl-set__version">
             {shown === models.length
               ? `All ${models.length} shown`
@@ -62,7 +59,6 @@ function AgentModels({ agent }: { agent: Agent }) {
           <Toggle
             key={model.id}
             label={model.name}
-            detail={model.description ?? ''}
             on={!model.hidden}
             onChange={(on) => hideModels([keys[at]!], !on)}
           />
@@ -94,6 +90,18 @@ function FailedModels({ agent }: { agent: Agent }) {
   )
 }
 
+/** One agent's models, on its own page. */
+export function ModelsOf({ agent }: { agent: Agent }) {
+  if (!canSetUp()) return null
+  if ((agent.models?.length ?? 0) > 0) return <AgentModels agent={agent} alone />
+  if (agent.modelsState === 'failed') return <FailedModels agent={agent} />
+  return (
+    <div className="yl-set__sheet">
+      <Nothing of="models" title="No models yet" about={`Sign in to ${agent.name} to see them.`} />
+    </div>
+  )
+}
+
 export function Models() {
   const { known, agents } = useAgents()
   const listed = agents.filter((agent) => (agent.models?.length ?? 0) > 0)
@@ -103,16 +111,18 @@ export function Models() {
   )
   return (
     <>
-      <Heading title="Model picker" />
-      <p className="yl-set__hint">
-        Switch off the ones you don’t use. A chat that already uses one keeps it.
-      </p>
+      <PageTop title="Models" />
+      <Heading title="In the model picker" />
       {!canSetUp() ? null : !known ? (
         <Looking />
       ) : listed.length === 0 && failed.length === 0 ? (
         <div className="yl-set__sheet">
           <div className="yl-set__card">
-            <p className="yl-set__loading">No models yet. Sign in to an agent to see its models.</p>
+            <Nothing
+              of="models"
+              title="No models yet"
+              about="Sign in to an agent to see its models."
+            />
           </div>
         </div>
       ) : (

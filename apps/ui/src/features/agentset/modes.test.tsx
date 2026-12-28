@@ -18,6 +18,11 @@ const agent = (id: string, tiers: { id: string; name: string; description?: stri
   accounts: [{ id: 'default', builtIn: true, signedIn: true, limits: [], standing: 'ready' }],
   models: [{ id: 'm', name: 'M', efforts: ['low', 'high'], tiers }],
 })
+const cursor = agent('cursor', [
+  { id: 'standard', name: 'Standard' },
+  { id: 'fast', name: 'Fast' },
+])
+cursor.models![0]!.tier = 'standard'
 const roster = {
   known: true,
   complete: true,
@@ -25,6 +30,7 @@ const roster = {
     agent('claude-code', [ultracode]),
     agent('codex', [{ id: 'priority', name: 'Fast' }]),
     agent('plain', []),
+    cursor,
     agent('sol', [{ id: 'ultrafast', name: 'Ultrafast' }]),
   ],
 }
@@ -36,6 +42,9 @@ const { tierFor, setFast } = await import('./fast')
 const { keepLevelUnder, modelKey } = await import('../../models')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// happy-dom has no popovers, which the button's hint is.
+;(HTMLElement.prototype as unknown as Record<string, unknown>)['showPopover'] ??= () => {}
 
 beforeEach(() => {
   setMode('ultracode', false)
@@ -62,6 +71,10 @@ describe('a mode beside the effort', () => {
     expect(modeTierOf(modelKey('plain', 'm'))).toBeUndefined()
   })
 
+  it('is not the tier the model runs on anyway', () => {
+    expect(modeTierOf(modelKey('cursor', 'm'))).toBeUndefined()
+  })
+
   it('sends the mode’s tier only while its switch is on, whatever the effort', () => {
     const key = modelKey('claude-code', 'm')
     expect(tierFor(key)).toEqual({})
@@ -73,7 +86,7 @@ describe('a mode beside the effort', () => {
     expect(tierFor(modelKey('codex', 'm'))).toEqual({ tier: 'priority' })
   })
 
-  it('lives inside the effort control: a switch row under the slider, the chip says so while on', async () => {
+  it('lives inside the effort control: its name at the end of the slider, the chip says so while on', async () => {
     const proto = HTMLElement.prototype as unknown as Record<string, unknown>
     proto['getAnimations'] ??= () => []
     proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {} })
@@ -100,116 +113,29 @@ describe('a mode beside the effort', () => {
     expect(row.textContent).not.toContain('Ultracode')
     await act(async () => chip.click())
     const sw = nd.querySelector<HTMLButtonElement>('.nd-effort [role="switch"]')!
-    expect(sw.textContent).toBe('Ultracode')
-    expect(sw.title).toBe('Dynamic workflows on every task, at any effort')
+    // The name stands on the track from the first moment, inside the slider's own box.
+    expect(nd.querySelector('.nd-effort__slider > .f-seat')?.textContent).toBe('Ultracode')
+    expect(sw.getAttribute('aria-label')).toBe('Ultracode')
+    expect(sw.getAttribute('aria-description')).toBe(
+      'Dynamic workflows on every task, at any effort',
+    )
     expect(sw.getAttribute('aria-checked')).toBe('false')
     await act(async () => sw.click())
     expect(sw.getAttribute('aria-checked')).toBe('true')
     expect(tierFor(modelKey('claude-code', 'm'))).toEqual({ tier: 'ultracode' })
     expect(chip.getAttribute('aria-label')).toBe('Effort: High, Ultracode on')
     expect(chip.hasAttribute('data-mode')).toBe(true)
+    // The level stays, and the rest of the track is filled to the name.
+    expect(nd.querySelector('.nd-effort__track')?.getAttribute('aria-valuetext')).toBe('High')
+    expect(nd.querySelector('.f-past')).not.toBeNull()
     await act(async () => root.unmount())
-    // A model without the mode has no switch row.
+    // A model without the mode has no name at its slider's end.
     const again = createRoot(row)
     await act(async () => again.render(picker(modelKey('plain', 'm'))))
     await act(async () => row.querySelector<HTMLButtonElement>('.nd-effort-trigger')!.click())
-    expect(nd.querySelector('.nd-effort [role="switch"]')).toBeNull()
+    expect(nd.querySelector('.nd-effort [role="switch"], .nd-effort .f-seat')).toBeNull()
     await act(async () => again.unmount())
     nd.remove()
-  })
-
-  describe('holding the slider’s left edge', () => {
-    const key = modelKey('claude-code', 'm')
-    let level = 1
-    let nd: HTMLElement
-    let root: ReturnType<typeof createRoot>
-
-    const point = (type: string, clientX: number) =>
-      act(async () => {
-        nd.querySelector('.nd-effort__track')!.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX }),
-        )
-      })
-    const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
-    const on = () => tierFor(key).tier === 'ultracode'
-
-    beforeEach(async () => {
-      vi.useFakeTimers()
-      const proto = Element.prototype as unknown as Record<string, unknown>
-      proto['getAnimations'] ??= () => []
-      proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {} })
-      level = 1
-      nd = document.createElement('div')
-      nd.className = 'nd'
-      const row = document.createElement('div')
-      row.className = 'nd-model'
-      nd.append(row)
-      document.body.append(nd)
-      root = createRoot(row)
-      const Picker = () => {
-        const [value, setValue] = useState(level)
-        level = value
-        return (
-          <EffortPicker
-            levels={['Low', 'High']}
-            value={value}
-            onChange={setValue}
-            version="5.5"
-            mode={key}
-          />
-        )
-      }
-      await act(async () => root.render(<Picker />))
-      await act(async () => row.querySelector<HTMLButtonElement>('.nd-effort-trigger')!.click())
-    })
-    afterEach(async () => {
-      await act(async () => root.unmount())
-      nd.remove()
-      vi.useRealTimers()
-    })
-
-    it('turns the mode on once the pill is full and gives back the level it started from', async () => {
-      await point('pointerdown', 8)
-      expect(level).toBe(0)
-      await pass(600)
-      expect(on()).toBe(false)
-      await pass(700)
-      expect(on()).toBe(true)
-      expect(level).toBe(1)
-      // Still held: once per hold, it does not go on to flip back.
-      await pass(3000)
-      expect(on()).toBe(true)
-      await point('pointerup', 8)
-      expect(level).toBe(1)
-      // Held again, it turns the mode off.
-      await point('pointerdown', 8)
-      await pass(1300)
-      expect(on()).toBe(false)
-      expect(level).toBe(1)
-    })
-
-    it('does nothing when let go early or dragged off the edge', async () => {
-      await point('pointerdown', 8)
-      await pass(700)
-      await point('pointerup', 8)
-      await pass(2000)
-      expect(on()).toBe(false)
-      expect(level).toBe(0)
-      await point('pointerdown', 8)
-      await pass(700)
-      await point('pointermove', 200)
-      await pass(2000)
-      expect(on()).toBe(false)
-      expect(level).toBe(1)
-    })
-
-    it('is dropped when the control closes under it', async () => {
-      await point('pointerdown', 8)
-      await pass(700)
-      await act(async () => void window.dispatchEvent(new Event('blur')))
-      await pass(2000)
-      expect(on()).toBe(false)
-    })
   })
 })
 
@@ -228,11 +154,6 @@ describe('Persistent, an effort that is a mode of its own', () => {
         new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX }),
       )
     })
-  const hold = async () => {
-    await point('pointerdown', 8)
-    await act(async () => vi.advanceTimersByTimeAsync(1300))
-    await point('pointerup', 8)
-  }
   const show = async (from: string, id = 'codex', chat?: string) => {
     effort = from
     const Box = () => {
@@ -284,18 +205,18 @@ describe('Persistent, an effort that is a mode of its own', () => {
     vi.useRealTimers()
   })
 
-  it('is off the slider, and a hold on its left edge turns it on and off over the level', async () => {
+  it('is off the slider, and its button turns it on and off over the level', async () => {
     await show('high')
     expect(slider().getAttribute('aria-valuemax')).toBe('2')
-    expect(pill()!.textContent).toBe('Persistent')
-    await hold()
+    expect(pill()!.getAttribute('aria-label')).toBe('Persistent')
+    await act(async () => pill()!.click())
     expect(effort).toBe('persistent')
     expect(pill()!.getAttribute('aria-checked')).toBe('true')
     // It runs in the level's place: no level on the chip, none on the slider.
     expect(chip().getAttribute('aria-label')).toBe('Effort: Persistent')
     expect(slider().getAttribute('aria-valuetext')).toBe('Persistent')
     expect(isEmpty()).toBe(true)
-    await hold()
+    await act(async () => pill()!.click())
     expect(effort).toBe('high')
     expect(chip().getAttribute('aria-label')).toBe('Effort: high')
     expect(slider().getAttribute('aria-valuetext')).toBe('high')
@@ -318,18 +239,6 @@ describe('Persistent, an effort that is a mode of its own', () => {
       expect(pill()!.getAttribute('aria-checked')).toBe('false')
       expect(isEmpty()).toBe(false)
     }
-  })
-
-  it('stays on when the hold that turns it off is let go early', async () => {
-    await show('high')
-    await act(async () => pill()!.click())
-    await point('pointerdown', 8)
-    expect(isEmpty()).toBe(false)
-    await act(async () => vi.advanceTimersByTimeAsync(700))
-    await point('pointerup', 8)
-    await act(async () => vi.advanceTimersByTimeAsync(2000))
-    expect(effort).toBe('persistent')
-    expect(isEmpty()).toBe(true)
   })
 
   it('brings its level back on the first arrow key', async () => {
@@ -363,9 +272,32 @@ describe('Persistent, an effort that is a mode of its own', () => {
     expect(effort).toBe('high')
   })
 
+  it('is not turned on by a drag past the highest level that ends on its name', async () => {
+    await show('high')
+    await point('pointerdown', 110)
+    await point('pointermove', 180)
+    await point('pointermove', 260)
+    await act(async () => {
+      vi.advanceTimersByTime(3000)
+    })
+    await point('pointerup', 260)
+    // The browser gives the press to the slider; a click that reached the name anyway is no press.
+    await act(async () => {
+      pill()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    })
+    expect(effort).toBe('ultra')
+    expect(pill()!.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('has its name on the thumb while it runs, and no second fill', async () => {
+    await show('persistent')
+    expect(nd.querySelector('.nd-effort__thumb .f-seat')?.textContent).toBe('Persistent')
+    expect(nd.querySelector('.f-past')).toBeNull()
+  })
+
   it('stays the last level where a tier of the model has the switch', async () => {
     await show('high', 'sol')
-    expect(pill()!.textContent).toBe('Ultrafast')
+    expect(pill()!.getAttribute('aria-label')).toBe('Ultrafast')
     expect(slider().getAttribute('aria-valuemax')).toBe('3')
   })
 })

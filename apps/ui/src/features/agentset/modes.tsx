@@ -77,8 +77,9 @@ export function modeTierOf(key: string): AgentTier | undefined {
   const named = parseModelKey(key)
   if (!named) return undefined
   const agent = agentsNow().agents.find((one) => one.id === named.agent)
-  const tiers = agent?.models?.find((model) => model.id === named.model)?.tiers ?? []
-  return tiers.find((tier) => !isFastTier(tier))
+  const model = agent?.models?.find((one) => one.id === named.model)
+  // The tier a model runs on anyway (Cursor's Standard) is no mode.
+  return model?.tiers?.find((tier) => !isFastTier(tier) && tier.id !== model.tier)
 }
 
 /** The mode's tier while its switch is on and the model declares it. */
@@ -98,8 +99,8 @@ export type Mode = {
 }
 
 /** The mode the model in use (`key`) offers, whether it is on, and its switch; undefined when
-    the model offers none. The effort control shows it as a switch row under its slider and
-    names it on its chip while on (EffortPicker). */
+    the model offers none. The effort control shows it at its slider's end
+    (ModeButton) and names it on its chip while on (EffortPicker). */
 export function useModeOf(key: string | undefined): Mode | undefined {
   const on = useModes()
   const tier = key ? modeTierOf(key) : undefined
@@ -136,7 +137,7 @@ export function useEffortScale(
   const levels = effortLevels(model)
   const on = id !== undefined && effort === id
   const level = on ? carryEffort(under, undefined, model) : effort
-  // The hold gives the level back and flips the mode at once, before the next render.
+  // A level can be picked and the mode flipped before the next render.
   const standing = useRef(level)
   useLayoutEffect(() => {
     standing.current = level
