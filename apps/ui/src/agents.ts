@@ -12,6 +12,7 @@ import { isElapsed } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { host } from './host'
 import { CLOCK, WORDS } from './locale'
+import { isMainWindow } from './windowKind'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -43,7 +44,7 @@ const out = (account: AgentAccount | undefined) =>
  * One whose limits weren't read yet (`unknown`, as the roster fills in) says nothing.
  */
 function tellLimits(was: Agent[], now: Agent[]) {
-  if (location.hash.startsWith('#side-chat') || notifyLevel() === 'off') return
+  if (!isMainWindow() || notifyLevel() === 'off') return
   for (const agent of now)
     for (const account of agent.accounts) {
       const before = was

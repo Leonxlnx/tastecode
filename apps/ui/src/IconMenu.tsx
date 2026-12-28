@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { atRest } from './glide'
 import { SearchIcon } from './icons'
 import { ProjectIcon } from './pages/NavIcons'
 import { PROJECT_ICONS } from './pages/project-icons'
@@ -65,11 +66,11 @@ export function IconMenu({
     if (!shown || place || !sheet.current) return
     const at = anchor.current?.getBoundingClientRect()
     if (!at) return
-    const box = sheet.current.getBoundingClientRect()
-    const left = Math.round(Math.min(Math.max(at.left - 4, 8), innerWidth - box.width - 8))
+    const { width, height } = atRest(sheet.current)
+    const left = Math.round(Math.min(Math.max(at.left - 4, 8), innerWidth - width - 8))
     const below = at.bottom + 6
     setPlace(
-      below + box.height <= innerHeight - 8
+      below + height <= innerHeight - 8
         ? { left, top: Math.round(below) }
         : { left, bottom: Math.round(innerHeight - at.top + 6) },
     )

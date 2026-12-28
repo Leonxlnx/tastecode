@@ -23,6 +23,12 @@
   --yl-add-rgb: 47 138 78;
   --yl-del-rgb: 196 71 58;
   --yl-scrim: rgb(18 18 22 / 22%);
+  /* The logo's violet, for what is ready, on or new (send, a switch, an unread chat); a theme's own
+     accent. The first is a fill that takes white, the last a dot or a line on the page. */
+  --yl-accent: var(--th-action, light-dark(rgb(118 86 230), rgb(122 92 224)));
+  --yl-accent-hover: var(--th-action-hover, light-dark(rgb(106 77 207), rgb(110 83 202)));
+  --yl-on-accent: var(--th-on-action, #ffffff);
+  --yl-accent-text: var(--th-action, light-dark(rgb(118 86 230), rgb(170 150 255)));
 }
 
 :root[data-theme='dark'] {
@@ -145,7 +151,7 @@ button {
 }
 
 .nd {
-  caret-color: var(--th-link, auto);
+  caret-color: var(--th-link, var(--yl-accent-text));
   -webkit-app-region: drag;
 }
 
@@ -602,7 +608,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   will-change: transform;
   display: flex;
   flex-direction: column;
-  border-radius: var(--yl-r-panel);
+  /* What cuts its content never asks for more corner than its height has (one row: 38px for two
+     of 26px): the app's Chromium cut one of them off in a straight line then. */
+  border-radius: var(--yl-r-panel) / min(var(--yl-r-panel), 49%);
   corner-shape: squircle;
   overflow: clip;
   outline: none;
@@ -613,8 +621,34 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
   user-select: none;
-  animation: yl-dd-in 180ms var(--nd-glide);
+  transform-origin: var(--yl-from, 24px) 0;
+  animation:
+    yl-dd-in 200ms var(--nd-glide),
+    yl-dd-show 110ms ease-out;
   -webkit-app-region: no-drag;
+}
+
+/* It opens out of what it hangs from: the button over or under its icons, or the middle of the
+   window's edge for a sheet that stands in the middle. */
+.yl-dd:is([data-side='above'], .yl-slash) {
+  transform-origin: var(--yl-from, 24px) 100%;
+}
+
+.yl-dd:is(.yl-pal, .yl-np, .yl-qo, .yl-zoom) {
+  transform-origin: 50% 0;
+}
+
+.yl-dd:is(.yl-peek, .yl-sim__sheet, .yl-sim__notice) {
+  transform-origin: 50% 100%;
+}
+
+/* Kept inside the window as a row unfolds (ChoiceMenu `fit`): in step with the fold (.yl-acc). */
+@media (prefers-reduced-motion: no-preference) {
+  .yl-dd[data-moves] {
+    transition:
+      top 220ms var(--nd-glide),
+      bottom 220ms var(--nd-glide);
+  }
 }
 
 .yl-dd__card {
@@ -630,6 +664,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
+/* Without a foot under it there is nothing to part from: its line and its shadow would draw the
+   sheet's lower edge a second time. */
+.yl-dd > .yl-dd__card:only-child {
+  padding-bottom: 4px;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
 .yl-dd__tray {
   position: relative;
   display: flex;
@@ -643,20 +685,29 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-dd[data-closing] {
   pointer-events: none;
-  animation: yl-dd-out 100ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: yl-dd-out 100ms ease-out both;
 }
 
+/* Only `scale` and `opacity`: the graphics side draws those by itself, so a menu opens evenly
+   also while the page is busy putting its rows in. (It was a `clip-path` that ran along the sheet
+   for a day: drawn anew on every frame, shadow and all, it came in steps, "like a slideshow".)
+   What measures a sheet as it opens asks for its size at rest (glide.ts). */
 @keyframes yl-dd-in {
   from {
+    scale: 0.96;
+  }
+}
+
+@keyframes yl-dd-show {
+  from {
     opacity: 0;
-    translate: 0 -4px;
   }
 }
 
 @keyframes yl-dd-out {
   to {
     opacity: 0;
-    translate: 0 -4px;
+    scale: 0.98;
   }
 }
 
@@ -981,18 +1032,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* One thing in the place of another (Crossfade.tsx): the old one's still picture fades over the new. */
-.yl-crossfade {
-  position: relative;
-  min-width: 0;
-}
-
-.yl-crossfade__was {
-  position: absolute;
-  margin: 0;
-  pointer-events: none;
-}
-
 /* What was waited for (a list, a count, a page's first look) comes in where it stands. */
 .yl-arrive {
   animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
@@ -1006,7 +1045,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 /* A page or tool whose code came after its place did (React.lazy) comes in, as one that was there.
    No list inside a :where() here: it would stand under no class (style-cost.css.test.ts). */
 :where(.yl-page) > .yl-prs,
-:where(.yl-page) > .yl-set,
 :where(.yl-page) > .yl-prof,
 :where(.yl-panel__card > .yl-pane) > *,
 :where(.yl-pane__body) > * {
@@ -1404,6 +1442,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   :is(
     .nd-tip,
     .yl-dd,
+    .f-set,
     .yl-mpi,
     .yl-slash__side,
     .yl-chats__ghost,
@@ -1608,6 +1647,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .nd:not([data-wide]) > .nd-main > .yl-page[data-page='chat'][data-panel-open]:not([data-on]) {
+  /* Its own panel's width: with a page in it that is another than the one in front has. */
+  --nd-rail-now: inherit;
+  --yl-panel-fit: clamp(
+    320px,
+    var(--yl-page-w, 440px),
+    calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - 460px)
+  );
   right: calc(
     var(--yl-panel-fit) + var(--nd-card-inset) - var(--yl-panel-now, var(--yl-panel-col))
   );
@@ -1909,11 +1955,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* In a narrow box (a chat beside the open right panel in a small window) the row's buttons
-   never run into each other: Creatify shows its palette only, and what still doesn't fit
-   goes to a second line, the model and its effort at the right as on the first. Only the
-   model's line keeps clear of send's pocket, so the first line can use the box's width once
-   the model has gone below it. As wide as they fit, everything stays where it was. The box
-   is measured as a container (its width never came from what's in it). */
+   never run into each other: what doesn't fit goes to a second line, the model and its effort
+   at the right as on the first. Only the model's line keeps clear of send's pocket, so the
+   first line can use the box's width once the model has gone below it. As wide as they fit,
+   everything stays where it was. The box is measured as a container (its width never came
+   from what's in it). */
 .yl-chat__row {
   display: flex;
   flex-wrap: wrap;
@@ -1926,18 +1972,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-chat {
   container: yl-chat / inline-size;
-}
-
-@container yl-chat (width < 460px) {
-  .yl-chat__row .f-composer-creatify {
-    justify-content: center;
-    width: 32px;
-    padding: 0;
-  }
-
-  .yl-chat__row .f-composer-creatify .yl-chat__name {
-    display: none;
-  }
 }
 
 /* Narrower still, the permissions show their mode's icon only (its name stays the button's
@@ -2359,9 +2393,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-send-r);
   corner-shape: squircle;
   background: var(--yl-chat-hover);
-  color: var(--th-on-action, var(--yl-on-ink));
+  /* What the model in use wears (Settings › Models); its colours are in features/models.css. */
+  --yl-send-fill: var(--f-tint-fill, var(--yl-accent));
+  color: var(--f-tint-on, var(--yl-on-accent));
   isolation: isolate;
   transition: color 180ms ease;
+}
+
+/* Stop, and Send where Ink is chosen. */
+.yl-chat__send[data-stop],
+.yl-chat__send[data-ink] {
+  --yl-send-fill: var(--nd-text);
+  color: var(--yl-on-ink);
 }
 
 .yl-chat__send::before {
@@ -2370,16 +2413,32 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   inset: 0;
   border-radius: inherit;
   corner-shape: inherit;
-  background: var(--th-action, var(--nd-text));
+  background: var(--yl-send-fill);
   content: '';
   transition:
     opacity 160ms ease,
     scale 320ms var(--nd-glide),
-    background-color var(--dur-hover) ease;
+    background-color 200ms ease;
 }
 
 .yl-chat__send:hover:not(:disabled)::before {
-  background: var(--th-action-hover, light-dark(#3a3a3f, #d4d4d8));
+  background: color-mix(in srgb, var(--yl-send-fill) 88%, var(--yl-paper));
+}
+
+.yl-chat__send:not([data-stop], [data-ink]):hover:not(:disabled)::before {
+  background: color-mix(in srgb, var(--yl-send-fill) 88%, #000);
+}
+
+/* Send turns into Stop and back in one place: the sign comes in as the colour goes over. */
+.yl-chat__send > svg {
+  animation: yl-send-sign 220ms var(--nd-glide) backwards;
+}
+
+@keyframes yl-send-sign {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
 }
 
 .yl-chat__send:disabled {
@@ -2569,20 +2628,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Send takes room on the first line here, so Creatify and the permissions go to their icons a
-   little sooner than on the New chat page (the line stays one down to a 560 px column). */
-@container yl-chat (width < 520px) {
-  .yl-chat[data-docked] .yl-chat__row .f-composer-creatify {
-    justify-content: center;
-    width: 32px;
-    padding: 0;
-  }
-
-  .yl-chat[data-docked] .yl-chat__row .f-composer-creatify .yl-chat__name {
-    display: none;
-  }
-}
-
 @container yl-chat (width < 460px) {
   .yl-chat[data-docked] .yl-chat__row .yl-chat__btn--mode {
     justify-content: center;
@@ -2649,39 +2694,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-switch[data-on] {
-  background: var(--th-action, var(--nd-text));
+  background: var(--yl-accent);
 }
 
 .yl-switch[data-on]::after {
   translate: 10px 0;
-  background: var(--th-on-action, var(--yl-on-ink));
+  background: var(--yl-on-accent);
 }
 
 .yl-dd__tray .yl-switch:not([data-on]) {
   background: var(--th-fill-strong, light-dark(#c6c7cd, #48484b));
-}
-
-.yl-dd[data-side='above']:not([data-closing]) {
-  animation-name: yl-dd-in-above;
-}
-
-@keyframes yl-dd-in-above {
-  from {
-    opacity: 0;
-    translate: 0 4px;
-  }
-}
-
-@keyframes yl-dd-out-above {
-  to {
-    opacity: 0;
-    translate: 0 4px;
-  }
-}
-
-.yl-dd[data-side='above'][data-closing],
-.yl-dd.yl-slash[data-closing] {
-  animation-name: yl-dd-out-above;
 }
 
 .yl-dd__key {
@@ -3378,15 +3400,27 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-bottom-left-radius: 6px;
 }
 
-/* "Older models" inside an open provider: quieter than a model, and the guide ends at it while
-   its generations are folded away (its own list follows it, so it is never :last-child). */
+/* "Older models" inside an open provider: quieter than a model. Its elbow draws the guide from the
+   top of the row; the piece that goes on to its generations fades with them, as a provider's does
+   (its own list follows it, so it is never :last-child). */
 .yl-mp__older .yl-dd__label,
 .yl-mp__older .yl-dd__end {
   color: var(--nd-text-3);
 }
 
-.yl-mp__older[aria-expanded='false']::before {
-  bottom: calc(50% + 6px);
+.yl-mp__older::after {
+  top: 0;
+  height: 50%;
+}
+
+.yl-mp__older::before {
+  top: calc(50% - 6px);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.yl-mp__older[aria-expanded='true']::before {
+  opacity: 1;
 }
 
 .yl-mp__empty {
@@ -3426,21 +3460,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow: hidden;
   color: var(--nd-text-3);
   font: 400 12px / 15px var(--font-ui);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* The Mode menu's one line of description (ChoiceMenu `hint`): the row pointed at, else the chosen
-   one, under the rows and in line with their names, instead of a second line on every row. */
-/* About the row in use, not the one it stands under: a line parts them. */
-.yl-dd__hint {
-  flex: none;
-  margin: 4px 0 0;
-  padding: 7px 10px 4px;
-  border-top: 1px solid var(--yl-menu-line);
-  overflow: hidden;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -3519,13 +3538,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: grid;
 }
 
-/* Full access asks before nothing: its icon in the error tone, on the chip and in the menu, as a
-   reminder rather than an alarm. Its word keeps the row's own tone; the other modes stay neutral. */
-.yl-chat__btn--mode[data-mode='full'] .yl-chat__chip-icon,
-.yl-mode-icon[data-mode='full'] {
-  color: var(--yl-error);
-}
-
 .yl-mode-icon {
   display: grid;
 }
@@ -3546,7 +3558,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-fade-end: 0px;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  /* Nothing in it is wider than it: a pixel over would put a bar along its foot. */
+  overflow: hidden auto;
   overscroll-behavior: contain;
   mask-image: linear-gradient(
     to bottom,
@@ -3846,7 +3859,7 @@ html[data-away] .yl-working {
   width: 6px;
   height: 6px;
   border-radius: calc(50% * var(--th-round, 1));
-  background: var(--th-mark, currentColor);
+  background: var(--th-mark, var(--yl-accent-text));
 }
 
 .yl-mark-waiting,
@@ -3902,10 +3915,11 @@ html[data-away] .yl-working {
   grid-area: 1 / 1;
 }
 
+/* What stands at a row's end gives way before its buttons come: the time went out under the pin
+   that came in, and the name was cut only after both. */
 .yl-crow__room {
   width: 0;
   height: 1px;
-  transition: width 180ms var(--nd-glide);
 }
 
 .yl-crow__meta {
@@ -3913,7 +3927,7 @@ html[data-away] .yl-working {
   font: 400 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transition: opacity 120ms ease;
+  transition: opacity 120ms ease 40ms;
 }
 
 .yl-crow__actions {
@@ -3923,7 +3937,6 @@ html[data-away] .yl-working {
   display: flex;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease;
 }
 
 .yl-crow:is(:hover, [data-menu], :has(:focus-visible)) .yl-crow__room {
@@ -3932,11 +3945,13 @@ html[data-away] .yl-working {
 
 .yl-crow:is(:hover, [data-menu], :has(:focus-visible)) .yl-crow__meta {
   opacity: 0;
+  transition: none;
 }
 
 .yl-crow:is(:hover, [data-menu], :has(:focus-visible)) .yl-crow__actions {
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 120ms ease;
 }
 
 .yl-crow__act {
@@ -4541,14 +4556,14 @@ html[data-away] .yl-working {
   padding: 0 12px;
   border-radius: calc(var(--yl-r-panel) - 12px);
   corner-shape: squircle;
-  background: var(--th-action, var(--nd-text));
-  color: var(--th-on-action, var(--yl-on-ink));
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
   font: 500 12.5px / 1 var(--font-ui);
   transition: background-color var(--dur-hover) ease;
 }
 
 .yl-agents__go:hover {
-  background: var(--th-action-hover, var(--yl-ink-hover));
+  background: var(--yl-accent-hover);
 }
 
 .yl-agents__go:focus-visible,
@@ -4564,43 +4579,6 @@ html[data-away] .yl-working {
 .yl-agents__go[data-quiet]:hover {
   background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text);
-}
-
-.nd-body[data-page='settings'] {
-  container: settings / inline-size;
-  display: block;
-  padding: 0;
-  overflow-y: auto;
-}
-
-.yl-set {
-  width: min(100% - 64px, 560px);
-  margin: 0 auto;
-  /* The title stands where every page's does (Waiting, Pull requests, the profile). */
-  padding: 28px 0 96px;
-  outline: none;
-  color: var(--nd-text);
-  font: 400 14px / 18px var(--font-ui);
-  user-select: none;
-}
-
-/* Another section: it comes in under a head and a list that stay where they are. */
-.yl-set__content {
-  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
-}
-
-.yl-set__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 32px;
-  /* The title starts where the section list's icons do. */
-  padding: 0 0 0 10px;
-}
-
-.yl-set__title {
-  font: 600 20px / 24px var(--font-ui);
-  letter-spacing: -0.012em;
 }
 
 .yl-set__heading {
@@ -4955,155 +4933,6 @@ html[data-away] .yl-working {
   text-align: left;
 }
 
-.yl-set__card.yl-looks {
-  flex-direction: row;
-  gap: 6px;
-  padding: 12px 12px 10px;
-}
-
-.yl-look {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  color: var(--nd-text-2);
-  font: 500 12px / 16px var(--font-ui);
-  transition: color 160ms ease;
-}
-
-.yl-look[aria-checked='true'] {
-  color: var(--nd-text);
-}
-
-.yl-look__frame {
-  position: relative;
-  display: block;
-  width: 100%;
-  max-width: 168px;
-  aspect-ratio: 16 / 10;
-  border: 1.5px solid transparent;
-  border-radius: 15px;
-  corner-shape: squircle;
-  transition: border-color 160ms ease;
-}
-
-.yl-look:hover .yl-look__frame,
-.yl-look:focus-visible .yl-look__frame {
-  border-color: rgb(var(--yl-fg) / 14%);
-}
-
-.yl-look:focus-visible {
-  outline: none;
-}
-
-.yl-look[aria-checked='true'] .yl-look__frame {
-  border-color: var(--nd-text);
-}
-
-.yl-look__half {
-  position: absolute;
-  inset: 0;
-  display: block;
-  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
-}
-
-.yl-look__shot {
-  --lk-ground: #f3f4f6;
-  --lk-paper: #fff;
-  --lk-card: #fff;
-  --lk-ink: #1f1f22;
-  --lk-sel: #e5e7eb;
-  --lk-tray: #ebebed;
-  --lk-edge: #dcdde2;
-  --lk-line: rgb(0 0 0 / 8%);
-
-  position: absolute;
-  inset: 3px;
-  display: flex;
-  gap: 4px;
-  padding: 5px 5px 5px 4px;
-  border: 0.5px solid var(--lk-line);
-  border-radius: 11px;
-  corner-shape: squircle;
-  overflow: clip;
-  background: var(--lk-ground);
-  background-clip: padding-box;
-}
-
-.yl-look__shot[data-look='dark'] {
-  --lk-ground: #090909;
-  --lk-paper: #131313;
-  --lk-card: #1c1c1e;
-  --lk-ink: #e6e6e7;
-  --lk-sel: #232325;
-  --lk-tray: #171718;
-  --lk-edge: #262628;
-  --lk-line: rgb(255 255 255 / 8%);
-}
-
-.yl-look__rail {
-  display: flex;
-  flex: 0 0 27%;
-  flex-direction: column;
-  gap: 3px;
-  padding-top: 9px;
-}
-
-.yl-look__rail i,
-.yl-look__page > i {
-  display: block;
-  height: 4px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--lk-ink) 16%, transparent);
-}
-
-.yl-look__rail i {
-  width: 68%;
-  margin-left: 4px;
-}
-
-.yl-look__rail i[data-on] {
-  width: auto;
-  height: 9px;
-  margin: 0 0 1px;
-  border-radius: 4px;
-  corner-shape: squircle;
-  background: var(--lk-sel);
-}
-
-.yl-look__page {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 9px 7px;
-  border-radius: 7px;
-  corner-shape: squircle;
-  background: var(--lk-paper);
-}
-
-.yl-look__page > i {
-  width: 64%;
-  background: color-mix(in srgb, var(--lk-ink) 22%, transparent);
-}
-
-.yl-look__page > i + i {
-  width: 42%;
-  background: color-mix(in srgb, var(--lk-ink) 12%, transparent);
-}
-
-.yl-look__box {
-  display: block;
-  height: 15px;
-  margin-top: auto;
-  border: 1px solid var(--lk-edge);
-  border-radius: 5px;
-  corner-shape: squircle;
-  background: linear-gradient(var(--lk-card) 58%, var(--lk-tray) 58%);
-}
-
 /* A setting: its words at the start, one control at its end (settings/parts.tsx). A row that is a
    control as a whole (.yl-set__toggle) is laid out the same. */
 .yl-set__option {
@@ -5218,14 +5047,14 @@ html[data-away] .yl-working {
   margin-left: 0;
 }
 
-.yl-dd.yl-slash {
-  animation-name: yl-dd-in-above;
-}
-
+/* It cuts its rows, so its corners must fit its height: with one row or none, four round ones ask
+   for more than there is, and the app's Chromium then cut the top left one off in a straight line
+   (the user's "this thing keeps appearing on many.. (corner)"). The sheet rounds the top two. */
 .yl-slash__card {
   min-height: 0;
   padding: 0;
   overflow: hidden;
+  border-radius: 0 0 var(--yl-r-panel) var(--yl-r-panel);
 }
 
 .yl-slash__list {
@@ -5294,11 +5123,18 @@ html[data-away] .yl-working {
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
   overflow: clip;
-  animation: yl-dd-in-above 180ms var(--nd-glide);
+  transform-origin: 0 100%;
+  animation:
+    yl-dd-in 200ms var(--nd-glide),
+    yl-dd-show 110ms ease-out;
+}
+
+.yl-slash__side[data-side='left'] .yl-slash__side-in {
+  transform-origin: 100% 100%;
 }
 
 .yl-slash__side[data-closing] .yl-slash__side-in {
-  animation: yl-dd-out-above 100ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: yl-dd-out 100ms ease-out both;
 }
 
 .yl-slash__words {
@@ -5314,7 +5150,8 @@ html[data-away] .yl-working {
 .yl-slash__about {
   box-sizing: border-box;
   padding: 11px 13px 12px;
-  border-radius: var(--yl-r-panel);
+  /* As .yl-slash__card: a command with no description is one line high. */
+  border-radius: 0 0 var(--yl-r-panel) var(--yl-r-panel);
   corner-shape: squircle;
   background: var(--nd-main-bg);
   border-bottom: 0.5px solid var(--yl-seam);
@@ -5723,7 +5560,7 @@ html[data-away] .yl-working {
   z-index: -1;
   border-radius: inherit;
   corner-shape: inherit;
-  background: var(--th-action, var(--nd-text));
+  background: var(--yl-accent);
   opacity: 0;
   scale: 0.6;
   transition:
@@ -5733,7 +5570,7 @@ html[data-away] .yl-working {
 }
 
 .yl-np__go[data-ready] {
-  color: var(--th-on-action, var(--yl-on-ink));
+  color: var(--yl-on-accent);
 }
 
 .yl-np__go[data-ready]::before {
@@ -5742,11 +5579,11 @@ html[data-away] .yl-working {
 }
 
 .yl-np__go[data-ready]:not([aria-busy]):hover::before {
-  background: var(--th-action-hover, var(--yl-ink-hover));
+  background: var(--yl-accent-hover);
 }
 
 .yl-np__go .yl-run {
-  color: var(--th-on-action, var(--yl-on-ink));
+  color: var(--yl-on-accent);
 }
 
 .yl-np__glyph:focus-visible,
@@ -7128,179 +6965,10 @@ html[data-away] .yl-working {
   }
 }
 
-.yl-set {
-  width: min(100% - 64px, 820px);
-}
-
-.yl-set__layout {
-  display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
-  margin-top: 18px;
-}
-
-.yl-set__nav {
-  position: sticky;
-  top: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.yl-set__navrow {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  font: 400 14px / 16px var(--font-ui);
-  text-align: left;
-  --yl-hover-from: 0.95 0.9;
-}
-
-.yl-set__navrow:hover {
-  color: var(--nd-text);
-}
-
-.yl-set__navrow .yl-set__icon {
-  color: inherit;
-}
-
-.yl-set__navrow[aria-current='page'] {
-  background: var(--yl-menu-hover);
-  color: var(--nd-text);
-  font-weight: 500;
-}
-
-.nd .yl-set__navrow[aria-current='page']::before {
-  opacity: 0;
-}
-
-/* TasteCode's: search across Settings (settings/SettingsSearch.tsx). */
-.yl-set__find {
-  position: relative;
-  flex: 1;
-  max-width: 300px;
-  margin: 0 auto 0 16px;
-}
-
-/* The search starts where the page under it does: past the section list. */
-@container settings (width >= 620px) {
-  .yl-set__title {
-    flex: none;
-    width: 186px;
-  }
-
-  .yl-set__find {
-    margin-left: 28px;
-  }
-
-  .yl-set__find + .yl-set__btn {
-    margin-left: 16px;
-  }
-}
-
-/* The search of the other pages (Pull requests), its picture and its words on the rows' columns. */
-.yl-set__find > svg {
-  position: absolute;
-  top: 9px;
-  left: 18px;
-  color: var(--nd-text-3);
-  pointer-events: none;
-}
-
-.yl-set__search {
-  display: block;
-  width: 100%;
-  height: 34px;
-  padding: 0 12px 0 43px;
-  border: 1px solid transparent;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  /* The soft field of the other searches (Pull requests, the model picker). */
-  background: var(--yl-menu-hover);
-  color: var(--nd-text);
-  font: 400 14px / 18px var(--font-ui);
-  user-select: text;
-}
-
-.yl-set__search::placeholder {
-  color: var(--nd-text-3);
-}
-
-.yl-set__search:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: -1px;
-}
-
-.yl-set__found {
-  position: absolute;
-  /* Above the sticky section list (z-index 6), which sits right under the field in a narrow window. */
-  z-index: 7;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 60vh;
-  padding: 6px;
-  overflow-y: auto;
-  border: 0.5px solid var(--yl-menu-edge);
-  border-radius: var(--yl-r-panel);
-  corner-shape: squircle;
-  background: var(--yl-menu-tray);
-  background-clip: padding-box;
-  box-shadow: var(--yl-menu-shadow);
-  animation: yl-dd-in 180ms var(--nd-glide);
-}
-
-.yl-set__found {
-  animation: yl-arrive var(--dur-popup-in) var(--ease-out) backwards;
-}
-
-.yl-set__found[data-gone] {
-  opacity: 0;
-  transition: opacity var(--dur-popup-out) ease;
-}
-
-.yl-set__found[data-resizing] {
-  overflow: hidden;
-}
-
-.yl-set__found .yl-set__hint {
-  margin: 6px 0;
-  padding: 0 10px;
-}
-
-.yl-set__group {
-  padding: 8px 10px 2px;
-  color: var(--nd-text-3);
-  font: 500 12px / 16px var(--font-ui);
-}
-
-.yl-set__found .yl-set__navrow {
-  width: 100%;
-}
-
-.yl-set__found .yl-set__navrow[aria-current='true'] {
-  background: var(--yl-menu-hover);
-  color: var(--nd-text);
-}
-
 /* The setting a search found: the page's own focus ring, for a press as well as for keys. */
 [data-found] {
   outline: 1.5px solid var(--nd-text);
   outline-offset: 2px;
-}
-
-.yl-set__navrow:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: -1px;
 }
 
 .yl-set__content > :first-child,
@@ -7576,19 +7244,6 @@ html[data-away] .yl-working {
   font: 400 12px / 1 var(--font-ui);
 }
 
-/* The page's own width, not the window's: an open side panel makes it as narrow. */
-@container settings (width < 620px) {
-  .yl-set__layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .yl-set__nav {
-    position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-}
-
 * {
   scrollbar-width: auto !important;
   scrollbar-color: auto !important;
@@ -7620,13 +7275,43 @@ html[data-away] .yl-working {
   background-color: rgb(var(--yl-fg) / 30%);
 }
 
+/* A chat's and the chat list's come and go in a short fade. A scroll bar has no transitions of its
+   own: its list carries the colour, and that changes over time. Not handed down to the rows, or
+   every one of them would be styled anew in every frame. */
+@property --yl-bar {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
+.yl-thread__scroll,
+.yl-chats {
+  --yl-bar: transparent;
+  transition: --yl-bar 220ms ease;
+}
+
+.yl-thread__scroll:hover,
+.yl-chats:hover {
+  --yl-bar: rgb(var(--yl-fg) / 18%);
+}
+
+.yl-thread__scroll::-webkit-scrollbar-thumb,
+.yl-chats::-webkit-scrollbar-thumb {
+  --yl-bar: inherit;
+  background-color: var(--yl-bar);
+}
+
+.yl-thread__scroll::-webkit-scrollbar-thumb:hover,
+.yl-chats::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--yl-fg) / 32%);
+}
+
 .yl-ptabs__list::-webkit-scrollbar,
 .yl-terms::-webkit-scrollbar {
   display: none;
 }
 
 .yl-thread__scroll,
-.nd-body[data-page='settings'],
 .yl-prs__list,
 .yl-prs__pane {
   scrollbar-gutter: stable both-edges;
@@ -7867,16 +7552,6 @@ html[data-away] .yl-working {
   margin: -6px -18px calc(-1 * var(--yl-edge-h) - 12px);
 }
 
-.yl-set__nav {
-  z-index: 6;
-}
-
-.yl-set > .yl-edge {
-  margin-top: -40px;
-  margin-bottom: calc(40px - var(--yl-edge-h));
-  margin-inline: -32px;
-}
-
 :root[data-tab-press] * {
   -webkit-app-region: no-drag !important;
 }
@@ -7945,14 +7620,11 @@ html[data-away] .yl-working {
   padding: 8px 10px 2px;
 }
 
+/* The key that picks a row, in the place of the chosen one's check: quiet, no keycap. */
 .yl-cm__num {
-  margin-left: auto;
-  min-width: 18px;
-  text-align: center;
-}
-
-.yl-cm__num + .yl-mp__check {
-  margin-left: 6px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 .yl-inline[data-peek],

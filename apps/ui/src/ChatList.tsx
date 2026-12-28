@@ -53,6 +53,7 @@ import { FoldedRows } from './FoldedRows'
 import { WindowedRows } from './WindowedRows'
 import { host } from './host'
 import { archivable, onMenuCommand } from './desktopMenu'
+import { ChatMenu } from './features/menubar/ChatMenu'
 import { IconMenu } from './IconMenu'
 import {
   ActivityIcon,
@@ -88,7 +89,7 @@ import {
 } from './features/sidebar/icons'
 import { CarryMenu } from './features/carry/CarryMenu'
 import { carryOn } from './features/carry/carry'
-import { setMuted, useMuted } from './features/sidebar/muted'
+import { isMuted, setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   loadChatOrder,
@@ -206,12 +207,15 @@ export function ChatList({
   onSelect,
   onNewChat,
   onGone,
+  onReveal,
   folderOver = false,
 }: {
   selected: string | null
   onSelect: (id: string, another?: boolean) => void
   onNewChat: (project: string, another?: boolean) => void
   onGone: (id: string) => void
+  /** The sidebar has to be open for what comes: a name is about to be typed in it. */
+  onReveal?: () => void
   /** A folder from the system is dragged over the sidebar: dropped, it becomes a project. */
   folderOver?: boolean
 }) {
@@ -597,29 +601,34 @@ export function ChatList({
 
   const pickForChat = (choice: string) => {
     if (!menuOf) return
+    if (choice === 'rename') keepFocus.current = true
+    doForChat(choice, menuOf)
+  }
+
+  /** What a chat's menu does, for its row's and the Mac's menu bar (features/menubar). */
+  const doForChat = (choice: string, one: Chat) => {
     if (choice === 'tab') {
-      open(menuOf, true)
+      open(one, true)
     } else if (choice === 'pin') {
-      if (pinned.includes(menuOf.id)) unpin(menuOf.id)
-      else pin(menuOf.id)
+      if (pinned.includes(one.id)) unpin(one.id)
+      else pin(one.id)
     } else if (choice === 'rename') {
-      keepFocus.current = true
-      startRename(menuOf.id)
+      startRename(one.id)
     } else if (choice === 'read') {
       moving()
-      if (hold?.id === menuOf.id) setHold(null)
-      setStatus(menuOf.id, marks === 'read' ? 'idle' : 'ready')
+      if (hold?.id === one.id) setHold(null)
+      setStatus(one.id, marked(one) === 'read' ? 'idle' : 'ready')
     } else if (choice === 'mute') {
-      setMuted(menuOf.id, !menuMuted)
+      setMuted(one.id, !isMuted(one.id))
     } else if (choice === 'wake') {
       moving()
-      snoozeChat(menuOf.id, null)
+      snoozeChat(one.id, null)
     } else if (choice === 'archive') {
-      if (!menuOf.archived) return putAway(menuOf.id)
+      if (!one.archived) return putAway(one.id)
       moving()
-      archiveChat(menuOf.id, false)
+      archiveChat(one.id, false)
     } else if (choice === 'markdown') {
-      const { id, title, project } = menuOf
+      const { id, title, project } = one
       void wholeChat(id)
         .then((data) => {
           if (!data) return
@@ -711,6 +720,16 @@ export function ChatList({
   const startRename = (id: string) => {
     editing.current = id
     setRenaming(id)
+  }
+
+  const shownChat = chats.find((chat) => chat.id === selected)
+  /** Asked for outside the list: the sidebar opens, and the chat's project with it. */
+  const renameInSight = (chat: Chat) => {
+    onReveal?.()
+    const section = sections.find((one) => one.chats.some(({ id }) => id === chat.id))
+    if (section && !pinned.includes(chat.id) && view.collapsed.includes(section.key))
+      toggle('collapsed', section.key)
+    startRename(chat.id)
   }
 
   const endRename = (value: string | null, scrolled = 0) => {
@@ -1801,6 +1820,31 @@ export function ChatList({
         }
         onPick={pickForChat}
         onClose={closeMenu}
+      />
+      {/* TasteCode's: the chat that's up, in the Mac's menu bar. */}
+      <ChatMenu
+        chat={shownChat}
+        pinned={!!shownChat && pinned.includes(shownChat.id)}
+        places={shownChat ? allProjects(opened).filter((one) => one.id !== shownChat.project) : []}
+        act={{
+          rename: () => shownChat && renameInSight(shownChat),
+          pin: () => shownChat && doForChat('pin', shownChat),
+          read: () => shownChat && doForChat('read', shownChat),
+          mute: () => shownChat && doForChat('mute', shownChat),
+          wake: () => shownChat && doForChat('wake', shownChat),
+          copy: () => shownChat && doForChat('markdown', shownChat),
+          archive: () => shownChat && doForChat('archive', shownChat),
+          snooze: (time) => shownChat && snooze(shownChat.id, time),
+          carry: (project) => {
+            if (!shownChat) return
+            carryOn(shownChat.id)
+            onNewChat(project)
+          },
+        }}
+        onDelete={(id) => {
+          deleteChat(id)
+          onGone(id)
+        }}
       />
       <CarryMenu
         open={menu === 'carry'}

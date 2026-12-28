@@ -43,9 +43,8 @@ import {
 } from '../chat/store'
 import { Composer } from '../Composer'
 import { host } from '../host'
-import { creatifyBoxOf, onMenuCommand, shownProjectChip, steppedTab } from '../desktopMenu'
+import { onMenuCommand, shownProjectChip, steppedTab } from '../desktopMenu'
 import { toggleFast } from '../features/agentset/fast'
-import { isCreatify, setCreatify } from '../features/composer/creatify'
 import {
   AppearanceIcon,
   BrowserIcon,
@@ -107,6 +106,7 @@ import {
   withState,
   type Pages,
   type PageTab,
+  type TabPanel,
 } from '../PageTabs'
 import { moved } from '../tabs'
 import { browserStateOf, kindOf } from '../pageKinds'
@@ -118,6 +118,7 @@ import { watchChats } from '../signals'
 import {
   loadPanel,
   paneForKey,
+  paneWidth,
   PANEL_WIDTH,
   panelTools,
   RightPanel,
@@ -126,6 +127,7 @@ import {
   toolOfTab,
   type PaneId,
   type PanelState,
+  type PanelWidths,
   type TabId,
 } from '../RightPanel'
 import { askToClose, paneKey } from '../panel/leave'
@@ -133,6 +135,7 @@ import { useFolder } from '../panel/parts'
 import { askRun, useScripts } from '../panel/scripts'
 import { EDITOR_KEYS, openInEditor, useEditors } from '../features/editors/editors'
 import { EditorIcon } from '../features/editors/EditorIcon'
+import { MenuBar } from '../features/menubar/MenuBar'
 import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
@@ -152,9 +155,8 @@ import { onSettingsAsk } from '../settingsAsk'
 import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
-import { ChatBackdrop, HomeBackdrop } from '../features/backdrop/home'
-import { useBackdrop } from '../features/backdrop/config'
-import { HomeLine } from '../features/home/HomeLine'
+import { onHomeEditAsk } from '../features/home/askEdit'
+import { HomeFace } from '../features/home/HomeFace'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import { typesCharacter } from '../engine/lib/shortcut-keys'
@@ -213,6 +215,11 @@ const TerminalPane = early(() =>
 
 /** How long a page that leaves stays drawn while it fades (desktop.css, --dur-page-out). */
 const PAGE_OUT_MS = 120
+
+/** How long Settings stays drawn as it goes (settings-sheet.css). */
+const SETTINGS_OUT_MS = 130
+const SETTINGS_UP = ['settings']
+const NOTHING_UP: string[] = []
 
 /** A page in the main card: a tab that turns to another page is another one. */
 const sheetOf = (tab: PageTab) => `${tab.id} ${tab.page} ${tab.draft ?? ''}`
@@ -301,26 +308,33 @@ export function NewDesign() {
   const pinning = useRef(false)
   const hovering = useRef(false)
   const peekTimer = useRef<number | undefined>(undefined)
-  const [panelWidth, setPanelWidth] = useState(() => loadPanel().width)
+  const [widths, setWidths] = useState<PanelWidths>(() => {
+    const { width, browser } = loadPanel()
+    return browser === undefined ? { width } : { width, browser }
+  })
   // The panel as the tab keeps it, and as it is shown: with no room for a chat beside it (a small
   // or zoomed window) it covers the chat, as Hide chat does, and gives it back when there is room.
   const kept = pages.tabs.find((tab) => tab.id === pages.on)?.panel ?? SHUT
   const [cramped, setCramped] = useState(false)
   const panel: PanelState = {
     ...kept,
-    width: panelWidth,
+    width: paneWidth(widths, kept.pane),
     wide: kept.open && (kept.wide || cramped),
   }
   const [panelShown, setPanelShown] = useState(panel.open)
   const [wideShown, setWideShown] = useState(panel.open && panel.wide)
   const panelSliding = useRef<(() => void) | null>(null)
   const panelColumn = useRef<HTMLElement | null>(null)
-  const keepPanel = ({ width, ...change }: Partial<PanelState>) => {
-    if (width !== undefined) {
-      setPanelWidth(width)
-      savePanel({ ...panel, wide: kept.wide, width })
-    }
-    if (Object.keys(change).length) setPages((was) => withPanel(was, was.on, change))
+  const keepPanel = (change: Partial<TabPanel>) => setPages((was) => withPanel(was, was.on, change))
+  const inBrowser = panel.pane !== null && toolOfTab(panel.pane) === 'browser'
+  /** For what is up: a page has a width of its own. None is the one it starts with. */
+  const keepWidth = (to: number | null) => {
+    const { width, browser } = widths
+    const next: PanelWidths = inBrowser
+      ? { width, ...(to === null ? {} : { browser: to }) }
+      : { width: to ?? PANEL_WIDTH.start, ...(browser === undefined ? {} : { browser }) }
+    setWidths(next)
+    savePanel({ ...panel, wide: kept.wide, ...next })
   }
 
   const setWide = (wide: boolean) => {
@@ -656,20 +670,8 @@ export function NewDesign() {
     const tab = pages.tabs.find((one) => one.id === id)
     if (!tab) return
     let next = closeTab(pages, id)
-    if (tab.page === 'settings' && id === pages.on) {
-      // Settings closing (Escape, Done, its tab, the key) leaves the focus on what opened it,
-      // or the shown page's chat box, not on the page's body.
-      const leaving = shell.current?.querySelector('.yl-page[data-on]')
-      requestAnimationFrame(() => {
-        // The page that comes up has given its box the focus; nobody typed there yet.
-        const box = shownChatBox(shell.current)
-        if (document.activeElement !== box && !mayMoveFocus(document, leaving)) return
-        afterSettings(settingsOpener.current, shell.current)?.focus({ preventScroll: true })
-        settingsOpener.current = null
-      })
-    }
     if (
-      (tab.page === 'settings' || tab.page === 'profile') &&
+      tab.page === 'profile' &&
       id === pages.on &&
       before &&
       next.tabs.some((one) => one.id === before)
@@ -680,18 +682,26 @@ export function NewDesign() {
 
   // Ctrl+W and the palette's Close tab: the tab that comes to the front takes the typing (its
   // chat box, its address field; a Terminal's prompt takes it itself), as a new tab does.
-  // Without it the focus fell to <body> and what was typed next went nowhere. Settings puts
-  // the focus back on what opened it (closePage).
+  // Without it the focus fell to <body> and what was typed next went nowhere. Settings, up over
+  // the window, goes first.
   const closeShown = () => {
-    const settings = active === 'settings'
+    if (settingsOpen) return closeSettings()
     closePage(pages.on)
-    if (!settings) focusShown(shownField)
+    focusShown(shownField)
   }
 
-  // TasteCode's: the section Settings shows, kept while the app runs. Settings is drawn afresh
-  // each time it comes up (pageKinds.tsx), so the section the user picked lives here: back by
-  // its tab, the key or the profile menu, it is where they left it. A place that names a
+  // Settings is a pop-up over the window. The section it shows is kept while the app runs: by the
+  // key, the sidebar or the profile menu it is where the user left it. A place that names a
   // section (`run` goes up) goes there; a new start opens General.
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  // Once it was open it stays, hidden: what was typed in it is there again.
+  const settingsMade = useRef(false)
+  if (settingsOpen) settingsMade.current = true
+  const settingsSheet = useLinger(
+    settingsOpen ? SETTINGS_UP : NOTHING_UP,
+    String,
+    SETTINGS_OUT_MS,
+  )[0]
   const [settingsAt, setSettingsAt] = useState<{ section: SettingsSection; run: number }>({
     section: 'general',
     run: 0,
@@ -703,19 +713,24 @@ export function NewDesign() {
   )
   const openSettings = (section?: SettingsSection) => {
     if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
-    if (active === 'settings') return
-    if (kept.open && kept.wide) setWide(false)
+    if (settingsOpen) return
     settingsOpener.current = document.activeElement
-    setBefore(pages.on)
-    inTab('settings', true)
+    setSettingsOpen(true)
   }
   useEffect(() => onSettingsAsk((section) => openSettings(section)))
+  useEffect(() =>
+    onHomeEditAsk(() => {
+      closeSettings()
+      go('new-chat')
+    }),
+  )
   // Settings › General's ask to see the first start's steps again: they come up on New chat.
   const onboardAsked = useOnboardAsked()
   const onboardSeen = useRef(onboardAsked)
   useEffect(() => {
     if (onboardAsked === onboardSeen.current) return
     onboardSeen.current = onboardAsked
+    setSettingsOpen(false)
     go('new-chat')
   })
   const openProfile = () => {
@@ -725,17 +740,89 @@ export function NewDesign() {
     inTab('profile', true)
   }
   useEffect(() => onPullRequestAsk(() => inTab('pull-requests')))
+  // The focus goes back to what opened it, or to the shown page's chat box.
   const closeSettings = () => {
-    const tab = pages.tabs.find((one) => one.page === 'settings')
-    if (tab) closePage(tab.id)
+    if (!settingsOpen) return
+    setSettingsOpen(false)
+    const sheet = document.querySelector('.f-set')
+    requestAnimationFrame(() => {
+      const now = document.activeElement
+      if (now && now !== document.body && !sheet?.contains(now)) return
+      afterSettings(settingsOpener.current, shell.current)?.focus({ preventScroll: true })
+      settingsOpener.current = null
+    })
   }
+  // Another page is asked for from it, or by a key: it makes way.
+  const settingsOver = useRef(pages.on + active)
+  useEffect(() => {
+    if (settingsOver.current === pages.on + active) return
+    settingsOver.current = pages.on + active
+    setSettingsOpen(false)
+  }, [pages.on, active])
 
-  const setPanelOpen = (open: boolean, change: Partial<PanelState> = {}) => {
+  // The panel grows for a page and gives the room back after it, from its own edge: what is in it
+  // is as wide as it will be from the start, so a page is not laid out again with every frame.
+  const glides = useRef(false)
+  const panelBefore = useRef({ on: pages.on, open: panel.open, inBrowser, width: panel.width })
+  useLayoutEffect(() => {
+    const was = panelBefore.current
+    panelBefore.current = { on: pages.on, open: panel.open, inBrowser, width: panel.width }
+    const asked = glides.current
+    glides.current = false
+    if (was.on !== pages.on || !was.open || !panel.open) return
+    if (was.inBrowser === inBrowser && !asked) return
+    const root = shell.current
+    const slide = panelColumn.current?.firstElementChild as HTMLElement | null | undefined
+    const card = slide?.querySelector<HTMLElement>('.yl-panel__card')
+    if (!root || !slide || !card || panel.wide || wideShown) return
+    if (root.style.getPropertyValue('--yl-main-now')) return
+    panelSliding.current?.()
+    panelSliding.current = null
+    const inset = cssPx('--nd-card-inset', 8)
+    const fit = (width: number) =>
+      Math.max(
+        PANEL_WIDTH.min,
+        Math.min(width, window.innerWidth - (railOpen ? railWidth() : 0) - 460),
+      )
+    const midway = parseFloat(root.style.getPropertyValue('--yl-panel-now'))
+    root.style.removeProperty('--yl-panel-now')
+    slide.style.width = ''
+    const from = Number.isNaN(midway) ? fit(was.width) + inset : midway
+    // Where it ends goes along with the window's edge.
+    const end = () => fit(panel.width) + inset
+    if (reducedMotion() || document.hidden || Math.abs(end() - from) < 1) return
+    const loose = () => {
+      root.style.removeProperty('--yl-panel-now')
+      slide.style.width = ''
+      delete card.dataset['glides']
+    }
+    slide.style.width = '100%'
+    card.style.setProperty('--yl-pane-was', `${from - inset}px`)
+    card.style.setProperty('--yl-pane-is', `${end() - inset}px`)
+    card.dataset['glides'] = ''
+    const frame = (k: number) =>
+      root.style.setProperty('--yl-panel-now', `${snap(from + (end() - from) * k)}px`)
+    const stop = tween(0, 1, WIDE_MS, easePanelIn, frame, () => {
+      panelSliding.current = null
+      loose()
+    })
+    panelSliding.current = () => {
+      stop()
+      delete card.dataset['glides']
+    }
+  }, [pages.on, panel.open, panel.wide, inBrowser, panel.width])
+
+  const setPanelOpen = (open: boolean, change: Partial<TabPanel> = {}) => {
     keepPanel({ ...change, open, wide: false })
     const root = shell.current
     const column = panelColumn.current
     if (!root || !column) return
     panelSliding.current?.()
+    // As wide as for what it opens with, which is measured here before React has written it.
+    if (open) {
+      const pane = change.pane === undefined ? kept.pane : change.pane
+      root.style.setProperty('--yl-panel-w', `${paneWidth(widths, pane)}px`)
+    }
     // On its way over the chat, or back: it goes on from where it is.
     const midway = root.style.getPropertyValue('--yl-main-now')
       ? column.getBoundingClientRect().width
@@ -856,6 +943,10 @@ export function NewDesign() {
     const slide = panelColumn.current?.firstElementChild as HTMLElement | null
     if (!root || !slide) return
     e.preventDefault()
+    panelSliding.current?.()
+    panelSliding.current = null
+    root.style.removeProperty('--yl-panel-now')
+    slide.style.width = ''
     const grip = e.currentTarget
     grip.setPointerCapture(e.pointerId)
     const inset = cssPx('--nd-card-inset', 8)
@@ -874,7 +965,8 @@ export function NewDesign() {
       grip.removeEventListener('pointermove', move)
       grip.removeEventListener('pointerup', up)
       grip.removeEventListener('pointercancel', up)
-      keepPanel({ width })
+      // A press that moved nothing chose nothing.
+      if (width !== startW) keepWidth(width)
     }
     grip.addEventListener('pointermove', move)
     grip.addEventListener('pointerup', up)
@@ -1099,6 +1191,18 @@ export function NewDesign() {
     lastInPanel.current = panelColumn.current?.contains(shownFocus()) ?? false
   }, [pages.on])
 
+  /** Settings, up over all of it; the tool of the right panel while the focus is in it, else the
+      tab; `last`: with one tab, which stays, the tool all the same. */
+  const closeOne = (last = false) => {
+    if (settingsOpen) return closeSettings()
+    const at = shownFocus()
+    const inPanel = at ? panelColumn.current?.contains(at) : lastInPanel.current
+    const alone = pages.tabs.length < 2
+    if (panel.open && panel.pane && (inPanel || panel.wide || (last && alone)))
+      closeTool(panel.pane)
+    else if (!alone) closeShown()
+  }
+
   // The keys below also work while a Browser page has the focus.
   useEffect(() => windowKeysFromPages(windowChords(keys.choices)), [keys])
 
@@ -1144,16 +1248,9 @@ export function NewDesign() {
             e.preventDefault()
             return
           }
-          const at = shownFocus()
-          const inPanel = at ? panelColumn.current?.contains(at) : lastInPanel.current
-          if (panel.open && panel.pane && (inPanel || chatHidden)) {
-            e.preventDefault()
-            closeTool(panel.pane)
-          } else {
-            // The last tab stays, and the key must not close the window either.
-            e.preventDefault()
-            if (pages.tabs.length > 1) closeShown()
-          }
+          // The last tab stays, and the key must not close the window either.
+          e.preventDefault()
+          closeOne()
           return
         }
         if (place && !chatHidden) {
@@ -1217,7 +1314,7 @@ export function NewDesign() {
         }
       } else if (key === ',') {
         e.preventDefault()
-        if (active === 'settings') closeSettings()
+        if (settingsOpen) closeSettings()
         else openSettings()
       }
     }
@@ -1226,16 +1323,13 @@ export function NewDesign() {
   })
 
   // The desktop menu's items that have no key here (desktopMenu.ts); Pin and Archive are
-  // ChatList's. Fast and Creatify flip what the model picker's and the chat box's switches do.
+  // ChatList's. Fast flips what the model picker's switch does.
   useEffect(() =>
     onMenuCommand((command) => {
       if (command === 'focusComposer') focusBox()
       else if (command === 'openPullRequests') go('pull-requests')
       else if (command === 'toggleFastMode') toggleFast()
-      else if (command === 'toggleDesignMode') {
-        const box = creatifyBoxOf(active, chat, panel.open && panel.wide)
-        if (box !== undefined) setCreatify(box, !isCreatify(box))
-      } else if (command === 'newProject')
+      else if (command === 'newProject')
         void openFolder().then((opened) => {
           if (!opened) return
           go('new-chat')
@@ -1416,6 +1510,7 @@ export function NewDesign() {
               focusBox()
             }}
             onGone={(id) => setPages((was) => withoutChats(was, (one) => one === id))}
+            onReveal={() => !railOpen && setRail(true)}
           />
           {/* How the line to the server is doing (features/sidebar). */}
           <ConnectionLine />
@@ -1429,8 +1524,8 @@ export function NewDesign() {
           {/* TasteCode's: Settings at the sidebar's foot, with the update over it while there's
               news (features/sidebar/SettingsRow.tsx, UpdateRow.tsx). */}
           <SettingsRow
-            open={active === 'settings'}
-            onToggle={() => (active === 'settings' ? closeSettings() : openSettings())}
+            open={settingsOpen}
+            onToggle={() => (settingsOpen ? closeSettings() : openSettings())}
           />
         </div>
       </aside>
@@ -1456,10 +1551,14 @@ export function NewDesign() {
               data-first={key === firstSheet || undefined}
               data-sent={sent || undefined}
               data-panel-open={(tab.panel?.open && !tab.panel.wide && !cramped) || undefined}
+              style={
+                tab.panel?.open
+                  ? ({ '--yl-page-w': `${paneWidth(widths, tab.panel.pane)}px` } as CSSProperties)
+                  : undefined
+              }
               inert={!on}
             >
-              {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <HomeLine />}
+              {tab.page === 'new-chat' && <HomeFace />}
               {tab.page === 'new-chat' && (
                 <Composer
                   draft={tab.draft}
@@ -1471,9 +1570,8 @@ export function NewDesign() {
                   }}
                 />
               )}
-              {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
+              {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats too,
                   off by default), mounted only when on: off, nothing of it runs. */}
-              {id && <BehindChat />}
               {id && (
                 <ChatView
                   key={id}
@@ -1489,21 +1587,6 @@ export function NewDesign() {
                   }}
                   onFork={(fork) => inTab(`chat:${fork}`)}
                 />
-              )}
-              {tab.page === 'settings' && (
-                // Keep the section and drafts, but stop watches and the Escape handler while away.
-                <Activity
-                  mode={gone || lately.some((one) => one.item === tab.id) ? 'visible' : 'hidden'}
-                >
-                  <Suspense fallback={null}>
-                    <Settings
-                      onClose={closeSettings}
-                      section={settingsAt.section}
-                      run={settingsAt.run}
-                      onSection={keepSettingsSection}
-                    />
-                  </Suspense>
-                </Activity>
               )}
               {kind?.id === 'browser' && (
                 <section className="yl-pane yl-tabpane" data-on="" aria-label="Browser">
@@ -1565,6 +1648,20 @@ export function NewDesign() {
           focusBox()
         }}
       />
+      {settingsMade.current && (
+        // Hidden it keeps the section and what was typed, but its watches and keys stop.
+        <Activity mode={settingsSheet ? 'visible' : 'hidden'}>
+          <Suspense fallback={null}>
+            <Settings
+              closing={!settingsOpen}
+              onClose={closeSettings}
+              section={settingsAt.section}
+              run={settingsAt.run}
+              onSection={keepSettingsSection}
+            />
+          </Suspense>
+        </Activity>
+      )}
       {newProject.open && (
         <Suspense fallback={null}>
           <NewProject
@@ -1587,6 +1684,54 @@ export function NewDesign() {
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />
+      {/* TasteCode's: what the window can do now, in the Mac's menu bar. */}
+      <MenuBar
+        settingsOpen={settingsOpen}
+        pages={pages}
+        chats={chats}
+        railOpen={railOpen}
+        panel={panel}
+        folder={folderPath}
+        act={{
+          newTab,
+          newChatIn: (project) => {
+            void chooseProject(project)
+            inTab('new-chat')
+            focusBox()
+          },
+          newProject: () => openNewProject(),
+          openFolder: () =>
+            void openFolder().then((opened) => {
+              if (!opened) return
+              go('new-chat')
+              focusBox()
+            }),
+          openInEditor: () => folderPath && void openInEditor({ root: folderPath }),
+          runScript: (script) => {
+            if (folderPath) askRun(folderPath, script)
+            openTool('terminal')
+          },
+          close: () => closeOne(true),
+          index: () => chat && openIndex(chat),
+          rail: () => setRail(!railOpen),
+          panel: toggleRightPanel,
+          wide: () => setWide(!panel.wide),
+          tool: toolKey,
+          search: openSearch,
+          page: (page) => (page === 'profile' ? openProfile() : inTab(page)),
+          chat: (id) => {
+            go(`chat:${id}`)
+            focusShown(shownChatBox)
+          },
+          tab: (id) => setPages({ ...pages, on: id }),
+          step: (by) => {
+            const next = steppedTab(pages, by)
+            if (next) setPages(next)
+          },
+          write: focusBox,
+          settings: () => openSettings(),
+        }}
+      />
       <ImagePeek />
       <ProfileMenu
         open={profileOpen}
@@ -1626,8 +1771,8 @@ export function NewDesign() {
           aria-hidden
           onPointerDown={startResize}
           onDoubleClick={() => {
-            shell.current?.style.removeProperty('--yl-panel-w')
-            keepPanel({ width: PANEL_WIDTH.start })
+            glides.current = true
+            keepWidth(null)
           }}
         />
       )}
@@ -1711,9 +1856,4 @@ export function NewDesign() {
       <FeedbackSheet />
     </div>
   )
-}
-
-/** The chat page's wallpaper, only while its setting is on (features/backdrop/home.tsx). */
-function BehindChat() {
-  return useBackdrop().behindChats ? <ChatBackdrop /> : null
 }
