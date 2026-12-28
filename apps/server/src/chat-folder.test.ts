@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   createChatFolder,
+  isBorrowedChatFolder,
   isChatFolder,
   removeEmptyChatFolder,
   repositoryCandidates,
@@ -83,5 +84,30 @@ describe('repository candidates', () => {
     const work = path.join(path.dirname(root), 'work', 'repo')
     const nested = path.join(root, '2026-11-01-chat-0', 'inner')
     expect(repositoryCandidates(root, [...chats, work, nested])).toEqual([work, nested])
+  })
+})
+
+describe("other apps' folders for one chat", () => {
+  it('are told by their paths, on every system', () => {
+    for (const folder of [
+      '/Users/sam/Library/Application Support/Claude/scratch-workspaces/a1/b2/scratch-2026-12-25-461e7d',
+      'C:\\Users\\sam\\AppData\\Roaming\\Claude\\scratch-workspaces\\12\\scratch-2026-10-12-f927b5',
+      '/Users/sam/Documents/Codex/2026-12-25/fix-the-login',
+      'C:\\Users\\sam\\Documents\\Codex\\2026-12-25\\fix-the-login',
+    ])
+      expect(isBorrowedChatFolder(folder), folder).toBe(true)
+  })
+
+  it('and a project that only looks like one stays a project', () => {
+    for (const folder of [
+      '/Users/sam/code/scratch-2026-12-25-461e7d',
+      '/Users/sam/code/scratch-workspaces',
+      '/x/scratch-workspaces/a1/b2/scratch-2026-12-25-461e7d/site',
+      '/Users/sam/Documents/Codex',
+      '/Users/sam/Documents/Codex/2026-12-25',
+      '/Users/sam/Documents/Codex/site',
+      '/Users/sam/Documents/Codex/2026-12-25/fix-the-login/site',
+    ])
+      expect(isBorrowedChatFolder(folder), folder).toBe(false)
   })
 })
