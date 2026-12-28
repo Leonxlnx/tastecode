@@ -149,7 +149,6 @@ const ROOT = {
   '--th-error': 'error',
   '--th-added': 'added',
   '--th-removed': 'removed',
-  '--th-wash': rgb('base'),
   '--th-code-keyword': 'code-keyword',
   '--th-code-string': 'code-string',
   '--th-code-number': 'code-number',

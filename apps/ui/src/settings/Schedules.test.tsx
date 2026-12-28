@@ -36,6 +36,7 @@ vi.mock('../clipboard', () => ({
 
 vi.mock('../agents', () => ({
   useNow: () => 0,
+  useAgents: () => {},
   agentsNow: () => ({
     known: true,
     complete: true,
@@ -116,8 +117,17 @@ const draw = async () => {
 }
 const button = (label: string) =>
   [...el.querySelectorAll('button')].find((one) => one.textContent?.trim().startsWith(label))!
-const radio = (label: string) =>
-  [...el.querySelectorAll<HTMLElement>('[role="radio"]')].find((one) => one.textContent === label)!
+/** Opens a row's menu and picks from it. */
+const choose = async (row: string, option: string) => {
+  await act(async () => el.querySelector<HTMLElement>(`form [aria-label^="${row}: "]`)!.click())
+  await act(async () =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((one) => one.textContent === option)!
+      .click(),
+  )
+  // The menu fades before the next one can be told from it.
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 130)))
+}
 const text = () => el.textContent ?? ''
 
 beforeEach(() => {
@@ -225,29 +235,22 @@ describe('Settings › Schedules', () => {
     await draw()
     await act(async () => button('New schedule').click())
     const form = el.querySelector('form')!
-    const field = (label: string) =>
-      [...form.querySelectorAll('label')]
-        .find((one) => one.textContent?.startsWith(label))!
-        .querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')!
-    const type = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-      const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!
-      await act(async () => {
-        set.call(input, value)
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-    }
-    await type(field('Name'), 'Nightly')
-    await type(field('Prompt'), 'Run the tests.')
-    const add = () => button('Add')
+    const prompt = form.querySelector('textarea')!
+    const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(prompt), 'value')!.set!
+    await act(async () => {
+      set.call(prompt, 'Run the tests.')
+      prompt.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const add = () => form.querySelector<HTMLElement>('[type="submit"]')!
     const allow = () => form.querySelector<HTMLElement>('[role="switch"]')!
     expect(add().hasAttribute('disabled')).toBe(false)
-    await act(async () => radio('Full access').click())
+    await choose('Mode', 'Full access')
     expect(add().hasAttribute('disabled')).toBe(true)
     await act(async () => allow().click())
     expect(add().hasAttribute('disabled')).toBe(false)
     // Away and back: the earlier yes does not count.
-    await act(async () => radio('Ask first').click())
-    await act(async () => radio('Full access').click())
+    await choose('Mode', 'Ask first')
+    await choose('Mode', 'Full access')
     expect(add().hasAttribute('disabled')).toBe(true)
     expect(allow().getAttribute('aria-checked')).toBe('false')
   })
@@ -318,24 +321,38 @@ describe('Settings › Schedules', () => {
     await act(async () => button('Edit').click())
     const step = (number: number) =>
       el.querySelector<HTMLElement>(`[role="group"][aria-label="Step ${number}"]`)!
-    expect(step(2).textContent).toContain('New chat on sonnet-4 · Cursor')
-    expect(step(3).textContent).toContain('Same chat')
+    expect(step(2).textContent).toContain('New, on sonnet-4 · Cursor')
+    expect(step(3).textContent).toContain('The same one')
     expect(step(3).querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
 
-    await act(async () => button('New step').click())
+    await act(async () => button('Add a step').click())
     // A step without words can't be saved.
     expect(button('Save').hasAttribute('disabled')).toBe(true)
-    await typeInto(step(4).querySelector('input')!, 'Tell')
     await typeInto(step(4).querySelector('textarea')!, 'Write it up.')
     expect(button('Save').hasAttribute('disabled')).toBe(false)
     await act(async () =>
-      [...step(3).querySelectorAll('button')].find((one) => one.textContent === 'Remove')!.click(),
+      step(3).querySelector<HTMLElement>('[aria-label="Remove step 3"]')!.click(),
     )
     await submit()
     expect((fake.saved as ScheduleDraft[])[0]?.steps).toEqual([
       { name: 'Fix', prompt: 'Fix it.', agent: 'cursor', model: 'sonnet-4' },
-      { name: 'Tell', prompt: 'Write it up.' },
+      // It is called by its words, as the schedule itself is.
+      { name: 'Write it up', prompt: 'Write it up.' },
     ])
+  })
+
+  it('names a new one by its words, and runs it on the days that were picked', async () => {
+    await draw()
+    await act(async () => button('New schedule').click())
+    await typeInto(el.querySelector('form textarea')!, 'Update the packages. Then run the tests.')
+    await choose('Repeat', 'Some days')
+    await act(async () => el.querySelector<HTMLElement>('form [aria-label="Mon"]')!.click())
+    await submit()
+    expect((fake.saved as ScheduleDraft[])[0]).toMatchObject({
+      name: 'Update the packages',
+      prompt: 'Update the packages. Then run the tests.',
+      when: { kind: 'weekdays', days: [2, 3, 4, 5], time: '09:00' },
+    })
   })
 
   it('says where a run stands, and takes it on or ends it', async () => {

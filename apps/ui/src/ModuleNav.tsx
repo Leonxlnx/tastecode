@@ -21,7 +21,7 @@ type Module = { id: string; label: string; Icon: ComponentType<{ size?: number }
 /** The sidebar's mark for a chat that waits for you, at the size of the rows' icons. */
 const WaitingNavIcon = ({ size }: { size?: number }) => (
   // In the box the rows' own icons come in (new-design.css spaces them from the label).
-  <span className="nd-icon">
+  <span className="nd-icon nd-icon--waiting">
     <WaitingIcon size={size ?? 16} />
   </span>
 )
@@ -31,7 +31,7 @@ const WaitingNavIcon = ({ size }: { size?: number }) => (
 // An order the person dragged into place (ORDER_KEY) still wins.
 const MODULES: Module[] = [
   { id: 'new-chat', label: 'New chat', Icon: NewChatIcon },
-  // Everything that waits for you, with how much (features/waiting).
+  // Everything that waits for you, with how much (features/waiting). Only while something does.
   { id: 'waiting', label: WAITING_WORDS.title, Icon: WaitingNavIcon },
   { id: 'pull-requests', label: 'Pull requests', Icon: PullRequestIcon },
   { id: 'new-project', label: 'New project', Icon: NewProjectIcon },
@@ -43,6 +43,8 @@ const DRAG_FROM = 4
 const SETTLE_MS = 180
 /** --dur-page-out. */
 const COUNT_GONE_MS = 120
+/** The row that is there only while it has something closes in this time (sidebar.css). */
+const ROW_GONE_MS = 220
 
 function loadOrder(): string[] {
   const ids = MODULES.map((m) => m.id)
@@ -71,6 +73,15 @@ function moved(order: string[], from: number, to: number): string[] {
   return next
 }
 
+/** The rows on show in a new order, with those not on show kept where they were. */
+function withAway(shown: string[], order: string[]): string[] {
+  const next = [...shown]
+  order.forEach((id, at) => {
+    if (!shown.includes(id)) next.splice(at, 0, id)
+  })
+  return next
+}
+
 type Drag = { id: string; from: number; to: number; dy: number; settling: boolean }
 
 export function ModuleNav({
@@ -86,9 +97,13 @@ export function ModuleNav({
     waiting: waitingCount(useChats(), useFleet()),
     'pull-requests': usePullRequestNeeds(),
   }
+  // The user: "i dont like that waiting is there". With nothing to answer it isn't.
+  const rows = order.filter((id) => id !== 'waiting' || needs[id])
+  const drawn = useLinger(rows, (id) => id, ROW_GONE_MS)
   const [drag, setDrag] = useState<Drag | null>(null)
   const card = useRef<HTMLSpanElement>(null)
   const placedOrder = useRef(order)
+  const placedRows = useRef(rows.join())
   const suppressClick = useRef(false)
 
   useLayoutEffect(() => {
@@ -100,18 +115,25 @@ export function ModuleNav({
     if (!row) return
     const first = el.dataset['ready'] === undefined
     const jump = first || placedOrder.current !== order
+    // A row that comes or goes above it takes it along, in the row's own time.
+    const along = !jump && placedRows.current !== rows.join()
     placedOrder.current = order
+    placedRows.current = rows.join()
     if (jump) el.style.transition = first ? 'none' : 'opacity 160ms ease'
-    el.style.translate = `0 ${row.offsetTop}px`
+    else if (along) el.style.transition = `translate ${ROW_GONE_MS}ms var(--nd-glide)`
+    // By its place in the list: a row above it may still be opening.
+    const top = el.parentElement?.querySelector<HTMLElement>('.nd-nav__item')?.offsetTop ?? 0
+    el.style.translate = `0 ${top + rows.indexOf(active) * SLOT}px`
     el.style.height = `${row.offsetHeight}px`
-    if (jump) {
+    if (jump || along) {
       void el.offsetHeight
-      window.setTimeout(() => (el.style.transition = ''), 200)
+      window.setTimeout(() => (el.style.transition = ''), ROW_GONE_MS)
     }
     el.dataset['ready'] = ''
-  }, [active, order])
+  }, [active, order, rows.join()])
 
-  const commit = (next: string[]) => {
+  const commit = (shown: string[]) => {
+    const next = withAway(shown, order)
     setOrder(next)
     saveOrder(next)
   }
@@ -127,7 +149,7 @@ export function ModuleNav({
   const startPress = (e: ReactPointerEvent<HTMLButtonElement>, id: string, from: number) => {
     if (e.button !== 0 || drag) return
     const startY = e.clientY
-    const last = order.length - 1
+    const last = rows.length - 1
     let dragging = false
     let current: Drag | null = null
 
@@ -152,7 +174,7 @@ export function ModuleNav({
       setDrag({ ...current, dy: (to - start) * SLOT, settling: true })
       window.setTimeout(() => {
         setDrag(null)
-        if (to !== start) commit(moved(order, start, to))
+        if (to !== start) commit(moved(rows, start, to))
       }, SETTLE_MS)
     }
 
@@ -165,8 +187,8 @@ export function ModuleNav({
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
     e.preventDefault()
     const to = e.key === 'ArrowUp' ? index - 1 : index + 1
-    if (to < 0 || to >= order.length || drag) return
-    commit(moved(order, index, to))
+    if (to < 0 || to >= rows.length || drag) return
+    commit(moved(rows, index, to))
   }
 
   // A count that goes fades with the last number it had.
@@ -184,7 +206,8 @@ export function ModuleNav({
       data-settling={drag?.settling ? '' : undefined}
     >
       <span className="yl-nav__card" ref={card} aria-hidden />
-      {order.map((id, index) => {
+      {drawn.map(({ item: id, gone }) => {
+        const index = rows.indexOf(id)
         const module = MODULES.find((m) => m.id === id)
         if (!module) return null
         const { label, Icon } = module
@@ -194,6 +217,9 @@ export function ModuleNav({
             className="nd-nav__item"
             aria-current={active === id ? 'page' : undefined}
             aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+            data-comes={id === 'waiting' ? '' : undefined}
+            data-gone={gone || undefined}
+            inert={gone}
             data-dragged={drag?.id === id ? '' : undefined}
             style={drag ? { translate: `0 ${shift(index)}px` } : undefined}
             onPointerDown={(e) => startPress(e, id, index)}

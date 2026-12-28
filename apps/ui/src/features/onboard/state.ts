@@ -1,6 +1,7 @@
 /**
- * The first start's four steps (Onboarding.tsx): whether they are due, which one is up, and
- * that they never come again once finished or skipped. Kept on this computer under one key:
+ * The first start's steps (Onboarding.tsx): whether they are due, which one is up, and that they
+ * never come again once finished or skipped. Kept on this computer under one key, which the setup's
+ * own window and the main one both read (a change in one reaches the other):
  * the step that is up (so a window closed in the middle comes back at that step), `done`, or
  * `skip` for a profile that already had chats or projects when this version first ran.
  *
@@ -13,7 +14,7 @@ import { useSyncExternalStore } from 'react'
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 export const ONBOARD_KEY = 'yolren.onboard.1'
-export const STEPS = ['welcome', 'agents', 'chats', 'project'] as const
+export const STEPS = ['welcome', 'agents', 'look', 'notify', 'chats'] as const
 export type Step = (typeof STEPS)[number]
 export type Kept = Step | 'done' | 'skip' | null
 
@@ -30,8 +31,12 @@ function read(key: string): string | null {
   }
 }
 
+/** Steps there were once, and where a profile left at one goes on. */
+const GONE_STEPS: Record<string, Kept> = { mode: 'notify', project: 'done' }
+
 function readKept(): Kept {
   const value = read(ONBOARD_KEY)
+  if (value !== null && Object.hasOwn(GONE_STEPS, value)) return GONE_STEPS[value]!
   if (value === 'done' || value === 'skip') return value
   return (STEPS as readonly string[]).includes(value ?? '') ? (value as Step) : null
 }
@@ -70,6 +75,14 @@ function set(value: Exclude<Kept, null>) {
   for (const listener of listeners) listener()
 }
 
+// The setup's own window went on a step, or finished: the main one knows, and the other way round.
+if (typeof addEventListener === 'function')
+  addEventListener('storage', (e) => {
+    if (e.key !== ONBOARD_KEY) return
+    kept = readKept()
+    for (const listener of listeners) listener()
+  })
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => void listeners.delete(listener)
@@ -90,9 +103,9 @@ export function settle(chats: number, projects: number) {
 export const goToStep = (step: Step) => set(step)
 export const finishOnboard = () => set('done')
 
-/** The next step after this one, or none after the last. */
-export function nextOf(step: Step): Step | null {
-  return STEPS[STEPS.indexOf(step) + 1] ?? null
+/** The step `by` further among those there are, or none past either end. */
+export function stepFrom(step: Step, by: 1 | -1, steps: readonly Step[] = STEPS): Step | null {
+  return steps[steps.indexOf(step) + by] ?? null
 }
 
 /** From Settings › General: the steps again, from the first. */

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listClaudeLocalCommands } from './local-commands.js'
+import { listClaudeLocalCommands, listClaudeSkills } from './local-commands.js'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -179,5 +179,75 @@ describe('Claude Code skills and commands read from files', () => {
 
   it('answers an empty list when no folder exists', async () => {
     expect(await listClaudeLocalCommands(project, { environment: {}, home })).toEqual([])
+  })
+
+  it('lists the skills of the project, the user and the plugins that are on, with their folders', async () => {
+    const plugin = path.join(root, 'plugins', 'market', 'taste')
+    await file(
+      path.join(project, '.claude', 'skills', 'release', 'SKILL.md'),
+      '---\nname: release-notes\ndescription: Write release notes\n---\n',
+    )
+    // Only Claude itself may start this one: no slash command, but a skill.
+    await file(
+      path.join(config, 'skills', 'house-style', 'SKILL.md'),
+      '---\ndescription: How we write\nuser-invocable: false\n---\n',
+    )
+    await file(
+      path.join(config, 'plugins', 'installed_plugins.json'),
+      JSON.stringify({ plugins: { 'taste@market': [{ installPath: plugin }] } }),
+    )
+    await file(
+      path.join(config, 'settings.json'),
+      JSON.stringify({ enabledPlugins: { 'taste@market': true } }),
+    )
+    await file(path.join(plugin, 'skills', 'pages', 'SKILL.md'), '# Build pages\n')
+    await file(path.join(config, 'skills', 'empty', 'README.md'), 'Not a skill')
+
+    const skills = await listClaudeSkills(project, { environment: {}, home })
+
+    expect(skills.map(({ name, scope, description }) => [name, scope, description])).toEqual([
+      ['release-notes', 'project', 'Write release notes'],
+      ['house-style', 'user', 'How we write'],
+      ['taste:pages', 'user', 'Build pages'],
+    ])
+    expect(skills[1]).toMatchObject({
+      id: path.join(config, 'skills', 'house-style', 'SKILL.md'),
+      source: { type: 'folder', path: path.join(config, 'skills', 'house-style') },
+      enabled: true,
+    })
+  })
+
+  it.skipIf(!canCreateSymlinks())(
+    'lists a skill that is a link to a folder elsewhere',
+    async () => {
+      const kept = path.join(home, '.agents', 'skills', 'animate')
+      await file(path.join(kept, 'SKILL.md'), '---\ndescription: Animate\n---\n')
+      await mkdir(path.join(config, 'skills'), { recursive: true })
+      await symlink(kept, path.join(config, 'skills', 'animate'), 'dir')
+
+      const skills = await listClaudeSkills(project, { environment: {}, home })
+
+      expect(skills.map(({ name, scope }) => [name, scope])).toEqual([['animate', 'user']])
+    },
+  )
+
+  it('lists the skills of the claude.ai account that is signed in, not of one before it', async () => {
+    const synced = path.join(config, 'skills', 'synced')
+    await file(path.join(synced, 'org-1_me', 'pdf', 'SKILL.md'), '---\ndescription: PDFs\n---\n')
+    await file(path.join(synced, 'org-2_old', 'docs', 'SKILL.md'), '---\ndescription: Docs\n---\n')
+    const names = async () =>
+      (await listClaudeSkills(project, { environment: {}, home })).map(({ name }) => name)
+    expect(await names()).toEqual([])
+
+    const signedIn = (organizationUuid: string) =>
+      file(
+        path.join(home, '.claude.json'),
+        JSON.stringify({ oauthAccount: { accountUuid: 'me', organizationUuid } }),
+      )
+    await signedIn('org-1')
+    expect(await names()).toEqual(['pdf'])
+    // An id that isn't one names no folder.
+    await signedIn('../synced/org-2_old')
+    expect(await names()).toEqual([])
   })
 })

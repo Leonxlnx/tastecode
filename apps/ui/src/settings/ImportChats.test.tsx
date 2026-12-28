@@ -177,7 +177,7 @@ describe('Settings › Import chats', () => {
     fake.imports = scanned
     await draw()
     expect(text()).toContain('2 projects · 1 chat · 1 pinned · 1 archived')
-    await click(button('Import all from T3 Code'))
+    await click(button('Import all'))
     expect(fake.workspace).toBe(1)
     expect(fake.started).toEqual([])
     expect(button('Stop')).toBeDefined()
@@ -207,7 +207,7 @@ describe('Settings › Import chats', () => {
     }
     fake.imports = scanned
     await draw()
-    await click(button('Import all from T3 Code'))
+    await click(button('Import all'))
     expect(agents()).toEqual([])
     const job = {
       state: 'finished' as const,
@@ -225,7 +225,7 @@ describe('Settings › Import chats', () => {
     await act(() => setImports({ ...scanned, chats, job }))
     expect(text()).toContain('T3 Code · 1 new project · 1 new chat')
     expect(text()).not.toContain('already here')
-    expect(button('Import all from T3 Code')).toBeUndefined()
+    expect(button('Import all')).toBeUndefined()
     expect(agents().map((one) => one[0])).toEqual(['Claude Code', 'Codex'])
     await click(agent('Codex'))
     await click(button('Import 1 chat'))
@@ -353,7 +353,7 @@ describe('Settings › Import chats', () => {
       ['project', 'site', 'false'],
       ['project', 'api', 'false'],
     ])
-    expect(row('Fix the login page').textContent).toContain('Scratch space')
+    expect(row('Fix the login page').textContent).toContain('No folder')
     expect(row('Fix the login page').textContent).not.toContain('scratch-2026')
     await click(button('Pick single chats'))
     // Its room closes: what is in it is out of reach.

@@ -5,7 +5,15 @@
 import type { AgentAccountExtras, AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatDraftSentMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
-import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
+import type {
+  ChatCan,
+  ChatQuestionRowExtras,
+  ChatQuestionWaitHostMessage,
+  ChatQuestionWaitMessage,
+  ChatSendExtras,
+  ChatSetupExtras,
+  ChatTextExtras,
+} from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
@@ -267,6 +275,7 @@ export type ClientMessage =
   | ScriptsClientMessage
   | EditorsClientMessage
   | ReviewClientMessage
+  | ChatQuestionWaitMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
   | ShellClientMessage
@@ -435,6 +444,7 @@ export type HostMessage =
   | ScriptsHostMessage
   | EditorsHostMessage
   | ReviewHostMessage
+  | ChatQuestionWaitHostMessage
   | PlacesHostMessage
   | ShellHostMessage
   | HelpersHostMessage
@@ -813,13 +823,13 @@ export type ChatItem =
       /** An app setting the agent changed (`app_change`): the value Undo puts back. */
       undo?: { key: string; value: string | boolean }
     }
-  | {
+  | ({
       id: string
       kind: 'question'
       questions: ChatQuestion[]
       state: 'open' | 'answered' | 'skipped'
       answers?: Record<string, string>
-    }
+    } & ChatQuestionRowExtras)
   | { id: string; kind: 'notice'; text: string; tone?: 'warn' }
   | { id: string; kind: 'wrap'; recap: string; ask?: string; replies?: string[]; closed?: boolean }
   | {

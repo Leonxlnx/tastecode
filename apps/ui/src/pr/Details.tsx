@@ -1,7 +1,7 @@
 /**
  * Details, on a pull request's page (TasteCode's, the classic client's side rows): who's asked
  * to review it, who it's assigned to, its labels, its milestone and the branch it goes into,
- * each a row of the page's own kind that opens a menu to change it. Reviewers, assignees and
+ * each a row whose value is the button that changes it: its arrow right beside it, its menu under it. Reviewers, assignees and
  * labels are switches in their menu (each flip goes to GitHub at once, the menu left open);
  * the milestone and the branch are one pick each. What can be picked is read from GitHub each
  * time a menu opens (`pr.options`, which the server answers from a short cache); the last
@@ -106,6 +106,21 @@ export function PrDetailsSection({
     }
   }, [pr.repo, pr.number, reads, asks])
 
+  // What can be picked is there before a menu asks for it: one that opened with a row or two and
+  // then grew to twenty jumped about.
+  useEffect(() => {
+    if (!canChange || kept.has(pr.repo)) return
+    let live = true
+    void readPrOptions(pr.repo).then(({ options: next }) => {
+      if (!next || next.missing.length > 0 || kept.has(pr.repo)) return
+      kept.set(pr.repo, next)
+      if (live) setOptions(next)
+    })
+    return () => {
+      live = false
+    }
+  }, [canChange, pr.repo])
+
   if (!real() || !details || pr.state === 'merged' || pr.state === 'closed') return null
 
   const openMenu = (field: Field, fromKeys: boolean) => {
@@ -206,25 +221,27 @@ export function PrDetailsSection({
         {ROWS.map((row) => {
           const value = shown(details, row.id)
           return (
-            <button
-              key={row.id}
-              ref={(el) => void anchors.current.set(row.id, el)}
-              className="yl-prd__item yl-hov f-git-detail"
-              aria-haspopup="menu"
-              aria-expanded={open?.field === row.id || undefined}
-              disabled={!canChange || busy !== null}
-              onClick={(e) => openMenu(row.id, e.detail === 0)}
-            >
+            <div key={row.id} className="f-git-detail">
               <span className="f-git-detail-label">{row.label}</span>
-              <span className="f-git-detail-value" data-none={value ? undefined : ''}>
-                {value || 'None'}
-              </span>
-              {busy === row.id ? (
-                <RunningIcon kind="chase" />
-              ) : (
-                canChange && <ChevronIcon size={14} />
-              )}
-            </button>
+              <button
+                ref={(el) => void anchors.current.set(row.id, el)}
+                className="f-git-detail-pick yl-hov"
+                aria-label={`${row.label}: ${value || 'None'}`}
+                aria-haspopup="menu"
+                aria-expanded={open?.field === row.id || undefined}
+                disabled={!canChange || busy !== null}
+                onClick={(e) => openMenu(row.id, e.detail === 0)}
+              >
+                <span className="f-git-detail-value" data-none={value ? undefined : ''}>
+                  {value || 'None'}
+                </span>
+                {busy === row.id ? (
+                  <RunningIcon kind="chase" />
+                ) : (
+                  canChange && <ChevronIcon size={14} />
+                )}
+              </button>
+            </div>
           )
         })}
       </div>

@@ -2,7 +2,16 @@
 import { renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadPages, savePages, withPanel } from './PageTabs'
-import { agentTab, linkTab, panelTools, useChosen, type TabId } from './RightPanel'
+import {
+  agentTab,
+  linkTab,
+  loadPanel,
+  PANEL_WIDTH,
+  panelTools,
+  paneWidth,
+  useChosen,
+  type TabId,
+} from './RightPanel'
 import type { BrowserHolds } from './panel/AgentBrowser'
 
 describe('what is up beside a tab', () => {
@@ -47,6 +56,29 @@ describe('what is up beside a tab', () => {
     // Switching away and explicitly picking Terminal again on chat c1: chosen.
     expect(is('a', 'files', 'c1')).toBe(true)
     expect(is('a', 'terminal', 'c1')).toBe(true)
+  })
+})
+
+describe('how wide the panel is', () => {
+  afterEach(() => localStorage.clear())
+
+  it('is more with a page in it than with anything else, unless both were set', () => {
+    const start = { width: PANEL_WIDTH.start }
+    expect(paneWidth(start, 'files')).toBe(440)
+    expect(paneWidth(start, null)).toBe(440)
+    expect(paneWidth(start, 'browser')).toBe(640)
+    expect(paneWidth(start, 'browser:2' as TabId)).toBe(640)
+    // Never narrower for a page than the panel already is.
+    expect(paneWidth({ width: 800 }, 'browser')).toBe(800)
+    expect(paneWidth({ width: 800, browser: 500 }, 'browser')).toBe(500)
+  })
+
+  it('keeps a page’s own width over a restart, within what the panel can be', () => {
+    const kept = { open: false, tabs: [], pane: null, wide: false }
+    localStorage.setItem('yolren.panel', JSON.stringify({ ...kept, width: 500, browser: 5000 }))
+    expect(loadPanel()).toMatchObject({ width: 500, browser: PANEL_WIDTH.max })
+    localStorage.setItem('yolren.panel', JSON.stringify({ ...kept, width: 500, browser: 'x' }))
+    expect(loadPanel()).not.toHaveProperty('browser')
   })
 })
 

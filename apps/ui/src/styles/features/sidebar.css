@@ -206,3 +206,84 @@
 .yl-foot__update:disabled {
   cursor: default;
 }
+
+/* Waiting is in the sidebar only while something waits (ModuleNav.tsx): it opens and closes there,
+   and the rows under it go along. */
+.nd .nd-nav .nd-nav__item[data-comes] {
+  animation: f-nav-comes 220ms var(--nd-glide);
+}
+
+.nd .nd-nav .nd-nav__item[data-gone] {
+  height: 0;
+  margin-bottom: -2px;
+  opacity: 0;
+  transition:
+    height 220ms var(--nd-glide),
+    margin-bottom 220ms var(--nd-glide),
+    opacity 120ms ease;
+}
+
+@keyframes f-nav-comes {
+  from {
+    height: 0;
+    margin-bottom: -2px;
+    opacity: 0;
+  }
+}
+
+/* Its icon calls: a ring leaves it now and then, and under the pointer its middle dips. */
+.nd-icon--waiting {
+  position: relative;
+  display: grid;
+  width: 16px;
+  height: 16px;
+}
+
+.nd-icon--waiting::after {
+  position: absolute;
+  inset: 1px;
+  border: 1.5px solid currentcolor;
+  border-radius: 50%;
+  opacity: 0;
+  content: '';
+  animation: f-nav-calls 2.8s ease-out infinite;
+}
+
+@keyframes f-nav-calls {
+  0% {
+    opacity: 0.55;
+    scale: 0.9;
+  }
+
+  55%,
+  100% {
+    opacity: 0;
+    scale: 1.55;
+  }
+}
+
+.nd-icon--waiting circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 420ms var(--nd-glide);
+}
+
+.nd-nav__item:hover .nd-icon--waiting circle:first-child {
+  transform: scale(1.06);
+}
+
+.nd-nav__item:hover .nd-icon--waiting circle:last-child {
+  transform: scale(0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd .nd-nav .nd-nav__item[data-comes],
+  .nd-icon--waiting::after {
+    animation: none;
+  }
+
+  .nd .nd-nav .nd-nav__item[data-gone],
+  .nd-icon--waiting circle {
+    transition: none;
+  }
+}

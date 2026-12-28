@@ -1,5 +1,38 @@
-/* Settings › Keyboard shortcuts, the keys a person can change (features/shortcuts). A key looks as
-   the ones beside it; the press area around it shows only under the pointer. */
+/* Settings › Shortcuts (features/shortcuts). A key is a cap of a Mac's keyboard seen from above: flat,
+   with an outline and nothing under it. */
+.f-caps {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+
+.f-cap {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid light-dark(rgb(0 0 0 / 14%), rgb(255 255 255 / 14%));
+  border-radius: 6px;
+  background: light-dark(#fff, rgb(255 255 255 / 6%));
+  color: light-dark(#2b2b2f, #ececee);
+  font: 500 12px / 1 var(--font-ui);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.yl-keys__change:hover .f-cap {
+  border-color: light-dark(rgb(0 0 0 / 26%), rgb(255 255 255 / 28%));
+  background: light-dark(#fff, rgb(255 255 255 / 11%));
+}
+
+.f-set__body .yl-set__keys > .yl-set__keyrow {
+  height: 38px;
+  padding-block: 0;
+}
+
 .yl-keys__change {
   display: flex;
   align-items: center;

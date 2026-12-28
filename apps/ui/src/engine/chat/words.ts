@@ -199,6 +199,9 @@ export const switchingTo = (where: string, afterTurn: boolean) =>
 export const newSession = (where: string) =>
   `New ${where} session: the saved one could not be reopened, so the chat so far was carried over`
 
+/** What the chat's line says while its agent's program is not up yet. New. */
+export const startingUp = (agent: string) => `Starting ${agent}`
+
 /** A Stop before the agent was up for the message, as the server says it. */
 const STOPPED_AT_START = 'turn cancelled while resuming'
 /** A message the server didn't take, with what it said. New. */

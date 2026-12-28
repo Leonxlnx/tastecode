@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Heading } from '../../Settings'
 import { resetKey, whoHas } from '../../appKeys'
+import { holdMenuKeys } from '../menubar/bar'
 import {
   chooseKeys,
   chosenFrom,
@@ -33,13 +34,35 @@ const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsL
 
 type Trouble = { text: string; take?: { from: KeyId; key: Chosen } }
 
+/** The keys of one press, one cap each: "⇧⌘A" is three, "Ctrl Shift A" as well. */
+export function capsOf(press: string): string[] {
+  return press.split(' ').flatMap((word) => {
+    const signs = /^[⌃⌥⇧⌘]+/.exec(word)?.[0] ?? ''
+    const rest = word.slice(signs.length)
+    return [...signs, ...(rest ? [rest] : [])]
+  })
+}
+
+/** What stands between two presses. */
+const BETWEEN = /\s+(or|–|-)\s+/
+
 function Caps({ keys }: { keys: string }) {
-  return keys.split(/\s{2}or\s{2}/).map((one, at) => (
-    <span key={one} className="yl-set__cap-group">
-      {at > 0 && <span className="yl-set__or">or</span>}
-      <kbd className="yl-dd__key">{one}</kbd>
-    </span>
-  ))
+  // Every other part is the word between two presses.
+  return keys.split(BETWEEN).map((part, at) =>
+    at % 2 === 1 ? (
+      <span key={at} className="yl-set__or">
+        {part}
+      </span>
+    ) : (
+      <span key={at} className="f-caps">
+        {capsOf(part).map((cap, i) => (
+          <kbd key={i} className="f-cap">
+            {cap}
+          </kbd>
+        ))}
+      </span>
+    ),
+  )
 }
 
 /** Listens for the new keys of one shortcut. */
@@ -52,6 +75,8 @@ function Asking({ id, label, onDone }: { id: KeyId; label: string; onDone: () =>
     done.current = onDone
   })
   useEffect(() => field.current?.focus({ preventScroll: true }), [])
+  // A key the Mac's menu bar has would never get here (⌃Tab).
+  useEffect(() => holdMenuKeys(), [])
   useEffect(() => {
     // Before everything else in the window: the keys pressed now are a choice, not a command.
     const onKey = (e: KeyboardEvent) => {
@@ -162,6 +187,9 @@ export function ShortcutsPage({
       {groups(chosen).map((group, at) => (
         <div key={group.name}>
           <Heading title={group.name}>
+            {at === 0 && Object.keys(chosen).length === 0 && (
+              <span className="f-set__aside">Click a key to change it</span>
+            )}
             {at === 0 && Object.keys(chosen).length > 0 && (
               <button
                 className="yl-set__btn"
@@ -177,7 +205,6 @@ export function ShortcutsPage({
               </button>
             )}
           </Heading>
-          {at === 0 && <p className="yl-set__hint">Click a key to change it.</p>}
           <div className="yl-set__sheet">
             <div className="yl-set__card yl-set__keys">
               {group.rows.map(({ id, label, keys, note }) => (

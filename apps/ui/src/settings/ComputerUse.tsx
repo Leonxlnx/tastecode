@@ -5,9 +5,10 @@
  * for good ("Always"). Shown only where the server can do it (Windows for now).
  */
 import { Fold } from '../Fold'
+import { Toggle } from '../Settings'
 import { COMPUTER_USE_STOP_LABEL } from '@harness/contracts/computer-stop-key'
-import { Heading, Toggle } from '../Settings'
 import { setComputerUse, useComputerUse } from '../features/computer/computer'
+import { LaptopIcon } from '../icons'
 
 export function ComputerUse() {
   const computer = useComputerUse()
@@ -20,16 +21,12 @@ export function ComputerUse() {
       : ''
   return (
     <>
-      <Heading title="Computer use" />
-      <p className="yl-set__hint">
-        An agent asks first, unless you chose Always in that chat. {COMPUTER_USE_STOP_LABEL} stops
-        it at any time.
-      </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Toggle
+            icon={<LaptopIcon />}
             label="Let agents use this computer"
-            detail="They can see the screen and use the mouse and keyboard"
+            info={`They ask first, ${COMPUTER_USE_STOP_LABEL} stops them`}
             on={shown}
             onChange={setComputerUse}
           />

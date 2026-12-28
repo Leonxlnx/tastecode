@@ -26,15 +26,18 @@ import {
 } from '../features/mcp/store'
 import { host } from '../host'
 import { PRODUCT_NAME } from '../product'
-import { FolderPlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
+import { PlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
-import { Field, Heading } from '../Settings'
+import { Field, Heading, PageTop } from '../Settings'
+import { Nothing, Sign } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
 
+/** As long as a skill's words may be to stand in its row whole. */
+const ROW_WORDS = 60
 const MAC = navigator.userAgent.includes('Mac')
 
 function SkillRow({
@@ -70,15 +73,15 @@ function SkillRow({
   }
   return (
     <div className="yl-set__account" data-open={open || undefined}>
-      <div className="yl-set__line">
+      <div className="yl-set__line" data-big="">
         <button
           className="yl-set__row yl-set__row--two"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          <span className="yl-set__icon">
+          <Sign>
             <ToolIcon />
-          </span>
+          </Sign>
           <span className="yl-set__words">
             <span className="yl-set__name">{skill.name}</span>
             {skill.description && <span className="yl-set__about">{skill.description}</span>}
@@ -109,7 +112,10 @@ function SkillRow({
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
-            {skill.description && <p className="yl-set__note">{skill.description}</p>}
+            {/* The row has a short one in full. */}
+            {skill.description.length > ROW_WORDS && (
+              <p className="yl-set__note">{skill.description}</p>
+            )}
             {skill.missing.map((one) => (
               <p key={one.dependency} className="yl-set__note yl-set__note--error">
                 It needs {one.dependency}: {one.message}
@@ -164,7 +170,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
       >
         {/* A folder, not a plus: it stays still while the form is open (only his + turns). */}
         <span className="yl-set__icon">
-          {busy && state.picker ? <RunningIcon kind="chase" /> : <FolderPlusIcon />}
+          {busy && state.picker ? <RunningIcon kind="chase" /> : <PlusIcon />}
         </span>
         {busy && state.picker ? 'Installing…' : 'Install from a folder…'}
       </button>
@@ -209,9 +215,17 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
   )
 }
 
-export function SkillList({ cwd, project }: { cwd: string; project: string | null }) {
+export function SkillList({
+  cwd,
+  only,
+}: {
+  cwd: string
+  /** The agent whose page this is on: there is none to pick then. */
+  only?: string
+}) {
   const state = useAgentSkills()
-  const [agent, setAgent] = useState(keptAgent)
+  const [picked, setAgent] = useState(keptAgent)
+  const agent = only ?? picked
   const [made, setMade] = useState('')
 
   useEffect(() => {
@@ -228,11 +242,28 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
     setMade('')
   }
 
+  // The project's own and those that come along everywhere, each under its name once there are both.
+  const own = current?.skills.filter((one) => one.scope === 'project') ?? []
+  const everywhere = current?.skills.filter((one) => one.scope !== 'project') ?? []
+  const both = own.length > 0 && everywhere.length > 0
+  const first = own.length > 0 ? own : everywhere
+  const rows = (skills: typeof first) =>
+    current &&
+    skills.map((skill) => (
+      <SkillRow
+        key={`${state.agent}:${skill.id}`}
+        skill={skill}
+        state={current}
+        toggle={current.can.toggle}
+      />
+    ))
+  const listing = !!current?.known && current.listed && current.skills.length > 0
+
   return (
     <>
-      <Heading title="Skills">
+      <PageTop title="Skills">
         <span className="f-mcp-tools-head">
-          <AgentPicker agents={state.agents} value={state.agent} onPick={pick} />
+          {!only && <AgentPicker agents={state.agents} value={state.agent} onPick={pick} />}
           <button
             className="yl-tool yl-set__spin"
             aria-label="Read again"
@@ -244,20 +275,24 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
             <Tip label="Read again" end />
           </button>
         </span>
-      </Heading>
-      <p className="yl-set__hint">
-        {agentName
-          ? `Instructions ${agentName} reads when a task calls for them${project ? `, in ${project}` : ''}.`
-          : 'Instructions an agent reads when a task calls for them.'}
-      </p>
+      </PageTop>
+      {listing && <Heading title={own.length > 0 ? 'In this project' : 'In every project'} />}
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {!state.agentsKnown ? (
             <Looking className="yl-set__loading" running />
           ) : !state.agent ? (
-            <p className="yl-set__loading">No agent is installed yet.</p>
+            <Nothing
+              of="skills"
+              title="No agent is installed yet"
+              about="Set one up under Agents."
+            />
           ) : !cwd ? (
-            <p className="yl-set__loading">Open a project first.</p>
+            <Nothing
+              of="skills"
+              title="Open a project first"
+              about="Every project has its own skills."
+            />
           ) : !current?.known ? (
             current?.error ? (
               <p className="yl-set__loading">{current.error}</p>
@@ -268,20 +303,21 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
               </p>
             )
           ) : !current.listed ? (
-            <p className="yl-set__loading">
-              {agentName} uses its own skills in its chats, but they can’t be shown here.
-            </p>
+            <Nothing
+              of="skills"
+              title={`${possessive(agentName)} skills can’t be shown here`}
+              about="It still uses them in its chats."
+            />
           ) : current.skills.length === 0 ? (
-            <p className="yl-set__loading">{current.error || 'No skills yet.'}</p>
+            <Nothing
+              of="skills"
+              title="No skills yet"
+              about={
+                current.error || `A skill teaches ${agentName} how to do one kind of work well.`
+              }
+            />
           ) : (
-            current.skills.map((skill) => (
-              <SkillRow
-                key={`${state.agent}:${skill.id}`}
-                skill={skill}
-                state={current}
-                toggle={current.can.toggle}
-              />
-            ))
+            rows(first)
           )}
         </div>
         {made && (
@@ -293,6 +329,14 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
           <Install key={`install:${state.agent}`} state={current} onDone={setMade} />
         )}
       </div>
+      {both && (
+        <>
+          <Heading title="In every project" />
+          <div className="yl-set__sheet">
+            <div className="yl-set__card">{rows(everywhere)}</div>
+          </div>
+        </>
+      )}
       {current?.known && current.error && current.skills.length > 0 && (
         <p className="yl-set__hint yl-set__hint--after f-mcp-error">{current.error}</p>
       )}
@@ -303,8 +347,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
       ))}
       {current?.known && current.included.length > 0 && (
         <>
-          <Heading title={`Included with ${PRODUCT_NAME}`} />
-          <p className="yl-set__hint">Every agent can use these.</p>
+          <Heading title={`Included with ${PRODUCT_NAME}, for every agent`} />
           <div className="yl-set__sheet">
             <div className="yl-set__card">
               {current.included.map((skill) => (

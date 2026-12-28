@@ -1,9 +1,9 @@
 /* The import picker (features/imports/ImportPicker.tsx): one object. As a card (Settings) one
    surface, one hairline, his panel radius; as `bare` (the first start's panel) no surface of its
    own. Its head: one quiet trigger in the composer's language (the span) and "Pick single
-   chats"; later, in the same place and as the card's primary text, how the import goes and what
-   came in. One tight unit per row: mark, name, its count with its word, and one trailing slot of
-   one size (his switch; a dim ring before its turn; the turning ring; a check).
+   chats"; later, in the same place and as the card's primary text, how the import goes (its count
+   on wheels, and one bar) and what came in. One tight unit per row: mark, name, its count with its
+   word, and one trailing slot of one size (his switch; a ring that fills; a check).
 
    Motion: every swap is out first (100 ms), then in (150 ms with a 4 px rise): no frame ever
    shows two values in one place. Row states only move forward. Transform and opacity only (the
@@ -83,7 +83,14 @@
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
-/* Bare: on the host's own surface, no second slab. */
+/* Bare: a step of the first start (onboard.css). The chat box there is the surface, and the rows are
+   its own: as high, as wide and lit the same way as every other step's. */
+.yl-ip[data-surface='bare'] {
+  --nd-row-hover: var(--yl-menu-hover);
+  --yl-ip-row: 32px;
+  gap: 0;
+}
+
 .yl-ip[data-surface='bare'] .yl-ip__card {
   padding: 0;
   border: 0;
@@ -91,48 +98,189 @@
   background: none;
   box-shadow: none;
   overflow: visible;
-  margin-inline: -12px;
 }
 
-/* Bare on the first start's wallpaper: the rows are one sheet of milky glass (a translucent white
-   fill and a hairline, no blur), the head stands on the wallpaper above it, the words white. */
-.yl-ip[data-surface='bare'] {
-  --nd-text: #fff;
-  --nd-text-2: rgb(255 255 255 / 78%);
-  --nd-text-3: rgb(255 255 255 / 64%);
-  --nd-row-hover: rgb(255 255 255 / 9%);
-  --yl-ip-row: 52px;
-}
-
-.yl-ip[data-surface='bare'] .yl-ip__card {
-  margin-inline: 0;
+/* What comes over as one stands as a row like the others, under them. */
+.yl-ip[data-surface='bare'] > .yl-ip__workspace {
+  order: 1;
 }
 
 .yl-ip[data-surface='bare'] .yl-ip__workspace {
-  background: rgb(255 255 255 / 9%);
-  border-color: rgb(255 255 255 / 16%);
+  flex-wrap: nowrap;
+  gap: 9px;
+  height: 32px;
+  margin: 0 6px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  font: 400 14px / 16px var(--font-ui);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__workspace .yl-ip__words {
+  display: flex;
+  flex: 1;
+  flex-direction: row;
+  gap: 9px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__workspace .yl-ip__about-row {
+  color: var(--nd-text-3);
+  font: 400 13px / 16px var(--font-ui);
+  white-space: nowrap;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__workspace .yl-ip__about-row + .yl-ip__about-row {
+  display: none;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__workspace .yl-set__btn {
+  height: 24px;
+  margin-right: -6px;
+  padding: 0 10px;
+  border-radius: calc(var(--yl-r-control) - 2px);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 8%);
+  color: var(--nd-text);
+  font: 500 13px / 1 var(--font-ui);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__workspace .yl-set__btn:hover {
+  background: rgb(var(--yl-fg) / 14%);
 }
 
 .yl-ip[data-surface='bare'] .yl-ip__head {
-  margin-inline: -12px;
-  text-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  min-height: 30px;
+  margin: -6px 6px 4px;
 }
 
 .yl-ip[data-surface='bare'] .yl-ip__rows-box {
-  padding: 6px;
-  border-radius: 18px;
-  background: rgb(255 255 255 / 9%);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+  padding: 0 6px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .yl-ip[data-surface='bare'] .yl-ip__agent {
-  padding: 0 14px;
-  border-radius: 12px;
-  font-size: 15px;
+  gap: 9px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: 400 14px / 16px var(--font-ui);
 }
 
-.yl-ip[data-surface='bare'] .yl-ip__count {
-  font-size: 14px;
+.yl-ip[data-surface='bare'] .yl-ip__agent :is(.yl-ip__logo, .yl-ip__logo img, .yl-logo) {
+  width: 16px;
+  height: 16px;
+}
+
+/* The box there stays as it is: the chats one by one come in the agents' place and go again, as one
+   question does for the next. */
+.yl-ip[data-surface='bare'] .yl-ip__place {
+  display: grid;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__place > * {
+  grid-area: 1 / 1;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__place > .yl-ip__rows-box {
+  align-self: start;
+  transition: visibility 0s;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__place[data-away] > .yl-ip__rows-box {
+  visibility: hidden;
+  transition: visibility 0s 120ms;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__agent {
+  transition:
+    background-color var(--dur-hover) ease,
+    opacity 260ms ease calc(100ms + var(--i, 0) * 24ms),
+    translate 360ms var(--nd-glide) calc(100ms + var(--i, 0) * 24ms);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__place[data-away] .yl-ip__agent {
+  opacity: 0;
+  translate: -12px 0;
+  transition:
+    opacity 110ms ease-in,
+    translate 110ms ease-in;
+}
+
+.yl-ip__instead[data-gone] {
+  opacity: 0;
+  translate: 12px 0;
+  transition:
+    opacity 110ms ease-in,
+    translate 110ms ease-in;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__detail {
+  margin: 0 6px;
+  padding: 0;
+  border: 0;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__find {
+  flex: 1;
+  height: 28px;
+  margin: 0;
+  opacity: 1;
+  transition: opacity 180ms ease 90ms;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__find[data-away] {
+  opacity: 0;
+  transition-duration: 100ms;
+  transition-delay: 0ms;
+}
+
+/* One line each, as every row there: the name, and where it is right after it. */
+.yl-ip[data-surface='bare'] .yl-ip__hit {
+  font: 400 14px / 16px var(--font-ui);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__words {
+  flex-direction: row;
+  gap: 9px;
+  align-items: baseline;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__words .yl-ip__about-row {
+  flex: 1;
+  font-size: 13px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__row--project .yl-ip__day {
+  display: none;
+}
+
+.yl-ip[data-surface='bare'] :is(.yl-ip__tally, .yl-ip__day) {
+  font-size: 13px;
+}
+
+/* Its words begin where every line's do there. */
+.yl-ip[data-surface='bare'] .yl-ip__when {
+  padding-left: 10px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__said {
+  padding: 0 10px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__of {
+  padding-right: 10px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__bar {
+  right: 10px;
+  left: 10px;
+}
+
+/* What has nothing to bring is only left out here. */
+.yl-ip[data-surface='bare'] .yl-ip__nothing {
+  display: none;
 }
 
 /* ---------- The head ---------- */
@@ -143,8 +291,8 @@
 }
 
 .yl-ip__face {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
   grid-area: 1 / 1;
   align-items: center;
   gap: 8px;
@@ -245,7 +393,99 @@
   white-space: nowrap;
 }
 
+/* The count turns on its wheels, as the clock's and the timer's digits do; the bar runs on without a
+   stop from one count to the next. Both are the send button's colour. */
+.yl-ip__of {
+  display: flex;
+  gap: 0.3em;
+  margin-left: auto;
+  padding-right: 12px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: opacity 160ms ease;
+}
+
+.yl-ip__of[data-over] {
+  opacity: 0;
+}
+
+.yl-ip__wheels {
+  --f-wheel-tall: 18px;
+  --f-wheel-step: 18px;
+  --f-wheel-edge: 0px;
+  --f-wheel-soft: 4px;
+  --f-wheel-ms: 500ms;
+  display: flex;
+  color: var(--nd-text);
+}
+
+.yl-ip__bar {
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  height: 3px;
+  overflow: clip;
+  border-radius: 2px;
+  background: rgb(var(--yl-fg) / 9%);
+}
+
+.yl-ip__bar[data-over] {
+  opacity: 0;
+  transition: opacity 260ms ease 420ms;
+}
+
+/* One long chat can keep the count still for seconds: a light goes along what is left, so it never
+   looks stuck. */
+.yl-ip__bar::before {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--f-tint, var(--yl-accent)) 55%, transparent),
+      transparent
+    )
+    no-repeat 0 0 / 40% 100%;
+  content: '';
+  transform: translateX(-40%);
+  animation: yl-ip-pass 1.8s cubic-bezier(0.45, 0, 0.55, 1) 300ms infinite;
+}
+
+.yl-ip__bar[data-over]::before {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes yl-ip-pass {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.yl-ip__bar > i {
+  position: relative;
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--f-tint, var(--yl-accent));
+  transform-origin: 0 50%;
+  transition: transform 640ms linear;
+}
+
+.yl-ip__bar[data-over] > i {
+  transition: transform 380ms var(--nd-glide);
+}
+
 /* ---------- The agents: one tight unit per row ---------- */
+
+.yl-ip__place {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 
 .yl-ip__rows-box {
   display: flex;
@@ -323,54 +563,6 @@
   opacity: 0.55;
 }
 
-/* Bringing in: the row under way fills with light by its real share (transform only); once its
-   chats are in the light settles to a quiet tint; its mark breathes while it works. */
-.yl-ip__agent {
-  position: relative;
-  isolation: isolate;
-}
-
-.yl-ip__fill {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: linear-gradient(
-    90deg,
-    rgb(var(--yl-fg) / 3%),
-    rgb(var(--yl-fg) / 11%) 82%,
-    rgb(var(--yl-fg) / 0%)
-  );
-  transform-origin: 0 50%;
-  transition:
-    transform 700ms var(--ease-out),
-    opacity 600ms var(--ease-out);
-}
-
-.yl-ip__agent[data-run='queued'] .yl-ip__fill {
-  opacity: 0;
-}
-
-.yl-ip__agent[data-run='in'] .yl-ip__fill {
-  opacity: 0;
-}
-
-@keyframes yl-ip-breathe {
-  50% {
-    transform: scale(1.14);
-  }
-}
-
-.yl-ip__agent[data-run='active'] .yl-ip__logo {
-  animation: yl-ip-breathe 1600ms ease-in-out infinite;
-}
-
-/* The ring of the row under way, bright enough to be seen on the glass. */
-.yl-ip[data-surface='bare'] .yl-ip__ring {
-  color: #fff;
-  opacity: 0.9;
-}
-
 /* Done: the tick draws itself. */
 @keyframes yl-ip-draw {
   from {
@@ -380,7 +572,7 @@
 
 .yl-ip__tick-done path {
   stroke-dasharray: 13;
-  animation: yl-ip-draw 480ms var(--ease-out) 120ms both;
+  animation: yl-ip-draw 420ms var(--ease-out) 160ms both;
 }
 
 /* One trailing slot of one size. */
@@ -393,10 +585,12 @@
 }
 
 /* The sign that is due rises in once the last has gone (it is no longer drawn). */
-.yl-ip__wait,
 .yl-ip__ring,
 .yl-ip__tick-done {
   grid-area: 1 / 1;
+}
+
+.yl-ip__ring {
   animation: yl-ip-rise 150ms var(--ease-out) 100ms both;
 }
 
@@ -430,40 +624,42 @@
   transition: background-color 140ms var(--ease-out);
 }
 
-/* Before its turn: a dim ring of the slot's size. */
-.yl-ip__wait {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid rgb(var(--yl-fg) / 16%);
-  border-radius: 50%;
-}
-
-/* While its chats come in: the same ring, turning. */
+/* A ring that fills by the row's real share, and gives way to the check once it is full. */
 .yl-ip__ring {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid rgb(var(--yl-fg) / 16%);
-  border-top-color: var(--nd-text);
-  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: rgb(var(--yl-fg) / 14%);
+  stroke-width: 2;
+  rotate: -90deg;
 }
 
-.yl-ip__agent[data-run='active'] .yl-ip__ring {
-  animation:
-    yl-ip-rise 150ms var(--ease-out) 100ms both,
-    yl-ip-turn 900ms linear 250ms infinite;
+.yl-ip__ring > circle:last-child {
+  stroke: var(--f-tint, var(--yl-accent));
+  stroke-dasharray: 100;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 640ms linear;
 }
 
-@keyframes yl-ip-turn {
-  to {
-    transform: rotate(1turn);
-  }
+/* A round end shows even where there is nothing yet. */
+.yl-ip__agent[data-run='queued'] .yl-ip__ring > circle:last-child {
+  stroke: transparent;
 }
 
-/* Done: a check at icon size in the text colour. */
+.yl-ip__agent[data-run='in'] .yl-ip__ring {
+  opacity: 0;
+  transition: opacity 160ms ease 60ms;
+}
+
+.yl-ip__agent[data-run='in'] .yl-ip__ring > circle:last-child {
+  transition-duration: 160ms;
+}
+
+/* Done: a check at icon size. */
 .yl-ip__tick-done {
   display: grid;
   place-items: center;
-  color: var(--nd-text);
+  color: var(--f-tint, var(--yl-accent));
 }
 
 /* ---------- The chats one by one, on request ---------- */
@@ -475,10 +671,6 @@
   margin-top: 4px;
   padding-top: 8px;
   border-top: 0.5px solid var(--yl-seam);
-}
-
-.yl-ip[data-surface='bare'] .yl-ip__detail {
-  animation: yl-arrive var(--dur-page-in) var(--ease-out) backwards;
 }
 
 /* The card takes the place of the looking line. */
@@ -527,9 +719,46 @@
 
 .yl-ip__list {
   position: relative;
-  overflow-y: auto;
+  overflow: hidden auto;
   contain: strict;
   scrollbar-gutter: stable;
+}
+
+/* As a folder opens or closes the list itself takes as long as what moves in it (ChatRows.tsx). */
+.yl-ip__list[data-turning] {
+  transition: height 280ms var(--nd-glide);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__list:not([data-came]) .yl-ip__row {
+  animation: yl-ip-in 360ms var(--nd-glide) backwards;
+  animation-delay: calc(100ms + var(--i, 5) * 24ms);
+}
+
+@keyframes yl-ip-in {
+  from {
+    opacity: 0;
+    translate: 20px 0;
+  }
+}
+
+.yl-ip :is(.yl-ip__agent, .yl-ip__row):nth-child(1) {
+  --i: 0;
+}
+
+.yl-ip :is(.yl-ip__agent, .yl-ip__row):nth-child(2) {
+  --i: 1;
+}
+
+.yl-ip :is(.yl-ip__agent, .yl-ip__row):nth-child(3) {
+  --i: 2;
+}
+
+.yl-ip :is(.yl-ip__agent, .yl-ip__row):nth-child(4) {
+  --i: 3;
+}
+
+.yl-ip :is(.yl-ip__agent, .yl-ip__row):nth-child(5) {
+  --i: 4;
 }
 
 .yl-ip__list:has(> .yl-ip__empty) {
@@ -538,6 +767,14 @@
 
 .yl-ip__rows {
   position: relative;
+}
+
+/* A folder's chats: the edge of what stands under them uncovers them. */
+.yl-ip__pocket {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
 }
 
 .yl-ip__row {
@@ -583,8 +820,9 @@
 }
 
 .yl-ip__tick:not([data-mark='none']) {
-  border-color: var(--nd-text);
-  background: var(--nd-text);
+  border-color: var(--yl-accent);
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
 }
 
 .yl-ip__dash {
@@ -603,6 +841,12 @@
 
 .yl-ip__name--chat {
   flex: 1;
+  max-width: none;
+}
+
+/* Its day ends where a folder's count does, before the folder's chevron. */
+.yl-ip__row--chat .yl-ip__hit {
+  padding-right: 40px;
 }
 
 .yl-ip__about-row {

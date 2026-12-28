@@ -18,7 +18,6 @@ import {
 } from './browser-shortcuts.js'
 import { clipboardImage } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
-import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
 import { isLuneriArgument } from './interface-mode.js'
 import { exposeLuneriBridge } from './luneri-bridge.js'
 import { editionFromArguments } from './owned-server-env.js'
@@ -137,6 +136,8 @@ const api = {
     ipcRenderer.invoke('harness:setWindowChrome', chrome),
   getWindowMaterialSupport: (): Promise<WindowMaterialSupport> =>
     ipcRenderer.invoke('harness:getWindowMaterialSupport'),
+  /** What the page just kept (localStorage) goes to the disk now, not in a while. */
+  keepStorage: (): void => ipcRenderer.send('harness:keepStorage'),
   prepareHaptics: (): void => ipcRenderer.send('harness:hapticsPrepare'),
   performHaptic: (pattern: NativeHapticPattern): void =>
     ipcRenderer.send('harness:hapticFeedback', pattern),
@@ -173,16 +174,33 @@ const api = {
   },
   setMenuShortcuts: (shortcuts: unknown): void =>
     ipcRenderer.send('harness:setMenuShortcuts', shortcuts),
-  onMenuAction: (
-    listener: (action: string, source: NativeMenuActionSource) => void,
-  ): (() => void) => {
-    const handler = (_event: IpcRendererEvent, message: unknown) => {
-      if (isNativeMenuActionMessage(message)) listener(message.action, message.source)
+  /** What belongs in the Mac's menu bar now (mac-menu-bar.ts). */
+  setMenuBar: (bar: unknown): void => ipcRenderer.send('harness:setMenuBar', bar),
+  /** A row of it was picked, by its id; those picked before the page was there come first. */
+  onMenuPick: (listener: (id: string) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, id: unknown) => {
+      if (typeof id === 'string') listener(id)
     }
-    ipcRenderer.on('harness:menuAction', handler)
+    ipcRenderer.on('harness:menuPick', handler)
     ipcRenderer.send('harness:menuReady')
-    return () => ipcRenderer.removeListener('harness:menuAction', handler)
+    return () => ipcRenderer.removeListener('harness:menuPick', handler)
   },
+  /** The first start's steps in a window of their own, in place of this one (setup-window.ts);
+      false where there is none, and they come up in this one. */
+  openSetup: (): Promise<boolean> => ipcRenderer.invoke('harness:openSetup'),
+  /** No steps are due: a first launch, which waits to hear it, shows this window now. */
+  noSetup: (): void => ipcRenderer.send('harness:noSetup'),
+  /** From the steps' window: they are through. */
+  finishSetup: (): void => ipcRenderer.send('harness:finishSetup'),
+  /** The steps' window was closed before its end. */
+  onSetupClosed: (listener: () => void): (() => void) => {
+    const handler = () => listener()
+    ipcRenderer.on('harness:setupClosed', handler)
+    return () => ipcRenderer.removeListener('harness:setupClosed', handler)
+  },
+  /** Asks on the window's own sheet; true when the person said yes. */
+  askOnSheet: (question: unknown): Promise<boolean> =>
+    ipcRenderer.invoke('harness:askOnSheet', question),
   suspendMenuShortcuts: (suspended: boolean): void =>
     ipcRenderer.send('harness:suspendMenuShortcuts', suspended === true),
   onUpdateState: (listener: (state: AppUpdateState) => void): (() => void) => {

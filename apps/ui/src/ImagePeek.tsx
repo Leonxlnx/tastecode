@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { atRest } from './glide'
 import { preventImageSelection, useImageMenu } from './ImageMenu'
 
 const DELAY_MS = 220
@@ -101,7 +102,7 @@ export function ImagePeek() {
 
   useLayoutEffect(() => {
     if (!peek || place || !card.current) return
-    const box = card.current.getBoundingClientRect()
+    const box = atRest(card.current)
     const left = Math.round(
       Math.min(
         Math.max(peek.at.left + peek.at.width / 2 - box.width / 2, 8),

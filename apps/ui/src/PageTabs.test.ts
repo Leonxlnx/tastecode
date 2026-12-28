@@ -40,10 +40,10 @@ describe('the top tabs', () => {
   it('open a tab after the one that is up, or last, and bring it up', () => {
     let pages = loadPages()
     pages = openTab(pages, 'chat:a')
-    pages = openTab(pages, 'settings', true)
+    pages = openTab(pages, 'profile', true)
     pages = { ...pages, on: pages.tabs[0]!.id }
     pages = openTab(pages, 'pull-requests')
-    expect(pagesOf(pages)).toEqual(['new-chat', 'pull-requests', 'chat:a', 'settings'])
+    expect(pagesOf(pages)).toEqual(['new-chat', 'pull-requests', 'chat:a', 'profile'])
     expect(pageOn(pages)).toBe('pull-requests')
   })
 
@@ -130,10 +130,10 @@ describe('the top tabs after repeated crashes', () => {
   it('come back as they were when another page was up, or after a single crash', () => {
     localStorage.setItem(
       KEY,
-      JSON.stringify({ tabs: [{ page: 'chat:a' }, { page: 'settings' }], on: 1 }),
+      JSON.stringify({ tabs: [{ page: 'chat:a' }, { page: 'profile' }], on: 1 }),
     )
     shell.harness = { crashedRepeatedly: true }
-    expect(pageOn(loadPages())).toBe('settings')
+    expect(pageOn(loadPages())).toBe('profile')
     expect(leftChatOut()).toBeNull()
 
     localStorage.setItem(KEY, JSON.stringify({ tabs: [{ page: 'chat:a' }], on: 0 }))
@@ -143,13 +143,13 @@ describe('the top tabs after repeated crashes', () => {
   })
 
   it('do the same with the window up, and only when a chat is in front', () => {
-    const pages = openTab(openTab(loadPages(), 'settings', true), 'chat:a', true)
+    const pages = openTab(openTab(loadPages(), 'profile', true), 'chat:a', true)
     const left = leaveChat(pages)
     expect(pageOn(left)).toBe('new-chat')
     expect(pagesOf(left)).toEqual(pagesOf(pages))
     // Left once, it changes nothing more; nor with any other page up.
     expect(leaveChat(left)).toBe(left)
-    const other = goTo(pages, 'settings')
+    const other = goTo(pages, 'profile')
     expect(leaveChat(other)).toBe(other)
   })
 })
@@ -257,9 +257,9 @@ describe('the top tabs over a restart', () => {
   })
 
   it('are saved as pages, panels and drafts only, never their ids', () => {
-    savePages(openTab(loadPages(), 'settings'))
+    savePages(openTab(loadPages(), 'profile'))
     expect(saved()).toEqual({
-      tabs: [{ page: 'new-chat', draft: expect.any(String) }, { page: 'settings' }],
+      tabs: [{ page: 'new-chat', draft: expect.any(String) }, { page: 'profile' }],
       on: 1,
     })
   })
@@ -268,13 +268,22 @@ describe('the top tabs over a restart', () => {
     localStorage.setItem(
       KEY,
       JSON.stringify({
-        tabs: ['chat:a', { page: 'nowhere' }, 42, null, { page: 'chat:b c' }, { page: 'settings' }],
-        on: 5,
+        // Settings was a tab once; it is a pop-up now.
+        tabs: [
+          'chat:a',
+          { page: 'nowhere' },
+          42,
+          null,
+          { page: 'chat:b c' },
+          { page: 'settings' },
+          { page: 'profile' },
+        ],
+        on: 6,
       }),
     )
     const pages = loadPages()
-    expect(pagesOf(pages)).toEqual(['chat:a', 'settings'])
-    expect(pageOn(pages)).toBe('settings')
+    expect(pagesOf(pages)).toEqual(['chat:a', 'profile'])
+    expect(pageOn(pages)).toBe('profile')
   })
 
   it('start fresh from nothing readable', () => {

@@ -120,7 +120,9 @@
 }
 
 .f-browser-notes__field {
-  animation: yl-dd-in var(--dur-popup-in) var(--ease-out) backwards;
+  animation:
+    yl-dd-in 200ms var(--nd-glide),
+    yl-dd-show 110ms ease-out;
   position: absolute;
   z-index: 2;
   display: flex;

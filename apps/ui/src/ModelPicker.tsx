@@ -27,9 +27,12 @@ import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { ProviderLogo } from './ProviderLogo'
 import { light } from './menu'
-import { glideHeight } from './glide'
+import { atRest, glideHeight, heightOf } from './glide'
 import { EDGE_RIGHT } from './menuPlace'
 import { askSettings } from './settingsAsk'
+import { BARS } from './features/agentset/about'
+import { useTint, wornBy } from './features/agentset/tint'
+import './styles/features/models.css'
 
 const EXIT_MS = 100
 const WIDTH = 296
@@ -123,10 +126,10 @@ function before(from: Before, key: string) {
 
 function Meter({ value }: { value: number }) {
   return (
-    <span className="yl-mpi__meter" role="img" aria-label={`${value} of 5`}>
-      {[0, 1, 2, 3, 4].map((step) => {
+    <span className="yl-mpi__meter">
+      {Array.from({ length: BARS }, (_, step) => {
         const on = step < value
-        const delay = (on ? step : 4 - step) * 34
+        const delay = (on ? step : BARS - 1 - step) * 34
         return (
           <span
             key={step}
@@ -172,6 +175,31 @@ function CardLogo({ provider }: { provider: Provider }) {
         </span>
       ))}
     </span>
+  )
+}
+
+/** What is known about a model. The rows are the same ones from model to model, so nothing moves
+    but the bars and the letters; the box stays there also with none (its height glides to it). */
+function Facts({ of, dir }: { of: Entry; dir: 1 | -1 }) {
+  return (
+    <div className="f-about">
+      {!!of.facts?.length && (
+        <dl className="yl-mpi__facts">
+          {of.facts.map((fact) => (
+            <Fragment key={fact.id}>
+              <dt>{fact.label}</dt>
+              <dd>
+                {'bars' in fact ? (
+                  <Meter value={fact.bars} />
+                ) : (
+                  <SwapText text={fact.value} dir={dir} />
+                )}
+              </dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+    </div>
   )
 }
 
@@ -233,6 +261,9 @@ export function ModelPicker({
   const cardTimer = useRef<number | undefined>(undefined)
   const cardPlaced = useRef(false)
   const cardGlide = useRef<Animation | null>(null)
+  const aboutHeight = useRef(0)
+  const chosen = useTint()
+  const tintOf = (key: string | undefined) => wornBy(key, chosen)
   const flipFrom = useRef<Before | null>(null)
   const popPin = useRef<string | null>(null)
   const dragging = useRef(false)
@@ -349,9 +380,9 @@ export function ModelPicker({
         innerWidth - WIDTH - EDGE_RIGHT,
       ),
     )
-    const height = box.getBoundingClientRect().height
+    const height = heightOf(box)
     // Everything but the list: the search, the tray.
-    const frame = height - list.getBoundingClientRect().height
+    const frame = height - heightOf(list)
     const below = Math.round(at.bottom + GAP)
     const roomBelow = innerHeight - EDGE - below
     const roomAbove = at.top - GAP - EDGE
@@ -399,7 +430,7 @@ export function ModelPicker({
     const box = view.current
     if (!box) return
     const watch = new ResizeObserver(() => {
-      viewHeight.current = box.getBoundingClientRect().height
+      viewHeight.current = heightOf(box)
     })
     watch.observe(box)
     return () => watch.disconnect()
@@ -526,12 +557,15 @@ export function ModelPicker({
   useLayoutEffect(() => {
     const box = cardEl.current
     if (!box || !cardShown || !card) {
-      if (!cardShown) cardPlaced.current = false
+      if (!cardShown) {
+        cardPlaced.current = false
+        aboutHeight.current = 0
+      }
       return
     }
     const row = sheet.current?.querySelector<HTMLElement>(`[data-row="${card.key}"]`)
-    const edge = sheet.current?.getBoundingClientRect()
-    if (!row || !edge) return
+    if (!row || !sheet.current) return
+    const edge = atRest(sheet.current)
     // The card stays over the chat's own column (the card the box sits in), never over a side
     // panel beside it: with no room on either side of the menu there, it is left out (the menu
     // names the model; the card only adds its facts and keys).
@@ -543,11 +577,14 @@ export function ModelPicker({
     box.toggleAttribute('data-no-room', !right && !roomLeft)
     const left = right ? edge.right + CARD_GAP : edge.left - CARD_GAP - CARD_W
     const sliding = getComputedStyle(row).translate.split(' ')[1]
-    const rests = row.getBoundingClientRect().top - (sliding ? parseFloat(sliding) : 0)
-    const top = Math.min(
-      Math.max(rests - 12, EDGE),
-      innerHeight - EDGE - box.getBoundingClientRect().height,
-    )
+    const rests = atRest(sheet.current, row).top - (sliding ? parseFloat(sliding) : 0)
+    // What is said about a model is longer or shorter than about the last one: the card goes
+    // along, and is placed by the height it will rest at.
+    const about = box.querySelector<HTMLElement>('.f-about')
+    if (about) aboutHeight.current = glideHeight(about, aboutHeight.current, CARD_GLIDE)
+    const drawn = about ? heightOf(about) : 0
+    const height = box.getBoundingClientRect().height - drawn + (about ? aboutHeight.current : 0)
+    const top = Math.min(Math.max(rests - 12, EDGE), innerHeight - EDGE - height)
     box.style.left = `${Math.round(left)}px`
     box.dataset['side'] = right ? 'right' : 'left'
     const y = `translateY(${Math.round(top)}px)`
@@ -775,6 +812,7 @@ export function ModelPicker({
         className={where === 'list' ? 'yl-dd__item yl-dd__item--sub yl-mp__leaf' : 'yl-dd__item'}
         role="option"
         aria-selected={entry.id === value}
+        data-tint={tintOf(entry.id)}
         onPointerEnter={() => hover(key)}
         onPointerDown={(e) => press(e, entry, where)}
         onClick={() => {
@@ -862,6 +900,7 @@ export function ModelPicker({
         className="yl-dd yl-mp nd-menu"
         role="dialog"
         aria-label="Model"
+        data-tint={tintOf(value)}
         data-closing={closing ? '' : undefined}
         data-side={place?.side}
         data-dragging={drag ? '' : undefined}
@@ -970,7 +1009,11 @@ export function ModelPicker({
                           <span className="yl-dd__label">
                             {provider.name}
                             {provider.models.some((model) => model.id === value) && (
-                              <span className="yl-mp__dot" title="The model in use is here" />
+                              <span
+                                className="yl-mp__dot"
+                                data-tint={tintOf(value)}
+                                title="The model in use is here"
+                              />
                             )}
                           </span>
                           <ChevronIcon className="yl-dd__chevron" />
@@ -1041,7 +1084,7 @@ export function ModelPicker({
         <div className="yl-mpi__in">
           <div className="yl-mpi__card">
             {info && card && (
-              <div key={cardRun} className="yl-mpi__body">
+              <div key={cardRun} className="yl-mpi__body" data-tint={tintOf(info.id)}>
                 <div className="yl-mpi__head">
                   <CardLogo provider={info.provider} />
                   <div className="yl-mpi__title">
@@ -1053,37 +1096,7 @@ export function ModelPicker({
                     </div>
                   </div>
                 </div>
-                {/* Only what the agent reports about the model. */}
-                {(info.smarts !== undefined ||
-                  info.speed !== undefined ||
-                  info.context !== undefined) && (
-                  <dl className="yl-mpi__facts">
-                    {info.smarts !== undefined && (
-                      <>
-                        <dt>Intelligence</dt>
-                        <dd>
-                          <Meter value={info.smarts} />
-                        </dd>
-                      </>
-                    )}
-                    {info.speed !== undefined && (
-                      <>
-                        <dt>Speed</dt>
-                        <dd>
-                          <Meter value={info.speed} />
-                        </dd>
-                      </>
-                    )}
-                    {info.context !== undefined && (
-                      <>
-                        <dt>Context</dt>
-                        <dd>
-                          <SwapText text={info.context} dir={card.dir} />
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                )}
+                <Facts of={info} dir={card.dir} />
               </div>
             )}
           </div>

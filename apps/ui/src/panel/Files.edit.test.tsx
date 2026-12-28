@@ -40,9 +40,14 @@ vi.mock('../host', () => ({
   request: async () => ({ editors: [] }),
   listFolder: async (dir: string) => ({
     ...(shut.has(dir) ? { error: 'EACCES' } : {}),
-    entries: [...disk.keys()]
-      .filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/'))
-      .map((path) => ({ name: path.slice(dir.length + 1), dir: false, ignored: false })),
+    entries: [
+      ...new Map(
+        [...disk.keys()]
+          .filter((path) => path.startsWith(`${dir}/`))
+          .map((path) => path.slice(dir.length + 1).split('/'))
+          .map(([name, ...more]) => [name!, { name: name!, dir: more.length > 0, ignored: false }]),
+      ).values(),
+    ],
   }),
   listAllFiles: async () => ({ files: [], truncated: false }),
   readChanges: async (root: string) => ({ repo: false, root, branch: null, files: [] }),
@@ -51,6 +56,7 @@ vi.mock('../host', () => ({
     return now ? { path, size: now.text?.length ?? 0, ...now } : { path, kind: 'missing', size: 0 }
   },
   createEntry: async (path: string) => {
+    if (disk.has(path)) return { ok: false, error: 'exists' }
     if (!path.endsWith('fresh.md')) return { ok: false, error: 'name' }
     put(path, '')
     return { ok: true }
@@ -319,6 +325,119 @@ it('a new file named as another chat is clicked is made in its own folder and no
   expect(row(`${other}/else.md`)).not.toBeNull()
   expect(place.querySelector('.cm-editor')).toBeNull()
   expect(place.textContent).not.toContain('fresh.md')
+})
+
+describe('the field a new file or folder is named in', () => {
+  const field = () => place.querySelector<HTMLInputElement>('.yl-tree input')
+  const write = (name: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), name)
+      field()!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const key = async (name: string) => {
+    await act(async () =>
+      field()!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })),
+    )
+    await settle()
+  }
+
+  it('turns from a file’s into a folder’s with what was typed, and stays', async () => {
+    put(`${A}/one.md`, 'one')
+    await draw()
+    await press(button('New file'))
+    const was = field()
+    await write('drafts')
+    await press(button('New folder'))
+    expect(field()).toBe(was)
+    expect(field()!.value).toBe('drafts')
+    expect(field()!.getAttribute('aria-label')).toBe('New folder name')
+    // Longer than a field that was let go takes to close.
+    await settle(300)
+    expect(field()).toBe(was)
+  })
+
+  it('is there again when it is asked for while it closes', async () => {
+    put(`${A}/one.md`, 'one')
+    await draw()
+    await press(button('New file'))
+    await key('Escape')
+    await press(button('New folder'))
+    await settle(300)
+    expect(field()?.getAttribute('aria-label')).toBe('New folder name')
+  })
+
+  it('makes nothing any more once Escape was pressed', async () => {
+    put(`${A}/one.md`, 'one')
+    await draw()
+    await press(button('New file'))
+    await write('fresh.md')
+    await key('Escape')
+    act(() => field()?.blur())
+    await settle(300)
+    expect(field()).toBeNull()
+    expect(disk.has(`${A}/fresh.md`)).toBe(false)
+  })
+
+  it('takes the place of “No files yet”, which is back after Escape', async () => {
+    await draw()
+    await press(button('New file'))
+    expect(field()).not.toBeNull()
+    expect(place.querySelector('.yl-empty')).toBeNull()
+    await key('Escape')
+    await settle(300)
+    expect(place.querySelector('.yl-empty__title')?.textContent).toBe('No files yet')
+  })
+
+  it('says that a name is taken, until another one is typed', async () => {
+    put(`${A}/fresh.md`, 'x')
+    await draw()
+    await press(button('New file'))
+    await write('fresh.md')
+    await key('Enter')
+    expect(field()!.getAttribute('aria-invalid')).toBe('true')
+    expect(place.querySelector('.yl-tree__error')?.textContent).toBe('“fresh.md” is already here.')
+    await write('fresher.md')
+    expect(field()!.getAttribute('aria-invalid')).toBe('false')
+  })
+
+  it('shows the file made in a folder that was there, open or shut', async () => {
+    put(`${A}/docs/one.md`, 'one')
+    await draw()
+    // Read once, then shut.
+    await press(row(`${A}/docs`))
+    await press(row(`${A}/docs`))
+    await press(button('New file'))
+    await write('docs/fresh.md')
+    await key('Enter')
+    await settle(50)
+    // Pressing the folder chose it, so the name was for a file inside it.
+    expect(disk.has(`${A}/docs/docs/fresh.md`)).toBe(true)
+    expect(row(`${A}/docs/docs/fresh.md`)).not.toBeNull()
+  })
+
+  it('brings the tree back from a filter', async () => {
+    put(`${A}/one.md`, 'one')
+    await draw()
+    const filter = place.querySelector<HTMLInputElement>('.yl-filter__bar input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, 'zz')
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(place.querySelector('.yl-tree')).toBeNull()
+    await press(button('New file'))
+    expect(field()).not.toBeNull()
+    expect(filter.value).toBe('')
+  })
+})
+
+it('shows what was made elsewhere once the window is back', async () => {
+  await draw()
+  expect(place.querySelector('.yl-empty')).not.toBeNull()
+  put(`${A}/agent.md`, 'made')
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await settle()
+  expect(row(`${A}/agent.md`)).not.toBeNull()
+  expect(place.querySelector('.yl-empty')).toBeNull()
 })
 
 describe('text typed in a file and not saved', () => {

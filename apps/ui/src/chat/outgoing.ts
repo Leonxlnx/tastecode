@@ -165,12 +165,19 @@ export function newSetup(model: string | undefined, choices = loadChoices()): Ch
     effort,
     mode: runnableMode(runner?.agent, choices.mode),
     ...(choices.questions ? {} : { questions: false }),
+    ...(choices.wait === null ? {} : { wait: choices.wait }),
   }
 }
 
 const KEY = 'yolren.chat.setup'
 
-type Choices = { effort: ChatEffort; mode: ChatMode; questions: boolean }
+type Choices = {
+  effort: ChatEffort
+  mode: ChatMode
+  questions: boolean
+  /** Minutes a question waits for you before the agent goes on by itself; null: no limit. */
+  wait: number | null
+}
 
 export function loadChoices(): Choices {
   try {
@@ -178,6 +185,7 @@ export function loadChoices(): Choices {
       effort?: unknown
       mode?: unknown
       questions?: unknown
+      wait?: unknown
     } | null
     return {
       effort: typeof saved?.effort === 'string' ? saved.effort : 'high',
@@ -185,9 +193,10 @@ export function loadChoices(): Choices {
         ? (saved!.mode as ChatMode)
         : 'ask',
       questions: saved?.questions !== false,
+      wait: typeof saved?.wait === 'number' && saved.wait >= 1 ? saved.wait : null,
     }
   } catch {
-    return { effort: 'high', mode: 'ask', questions: true }
+    return { effort: 'high', mode: 'ask', questions: true, wait: null }
   }
 }
 

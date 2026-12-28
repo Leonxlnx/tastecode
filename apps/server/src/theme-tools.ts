@@ -3,7 +3,7 @@
  * library and the same checks as the app's own themes page, said back so an agent can put a theme
  * right by itself. Which theme is chosen belongs to a window, so using one goes there.
  */
-import type { ThemeLook, ThemeProblem, ThemeSelection, ThemeWallpaper } from '@harness/contracts'
+import type { ThemeLook, ThemeProblem, ThemeSelection } from '@harness/contracts'
 import { PRODUCT_NAME, THEME_LOOKS } from '@harness/contracts'
 import { builtInTheme, builtInThemes } from '@harness/themes'
 import { THEME_GUIDE } from '@harness/themes/guide'
@@ -39,9 +39,6 @@ type Windows = {
 
 const said = (problems: readonly ThemeProblem[]) =>
   problems.map(({ file, key, reason, kind }) => ({ file, ...(key ? { key } : {}), kind, reason }))
-
-const programOf = (wallpaper: ThemeWallpaper | undefined) =>
-  wallpaper?.kind === 'program' ? wallpaper.program : undefined
 
 /** Which theme each look uses, without the words of a setting. */
 const using = ({ follow, dark, light }: ThemeSelection) => ({ look: follow, dark, light })
@@ -93,12 +90,11 @@ export function createThemeTools(library: ThemeLibrary, windows: Windows): Theme
         ...(args.replace === undefined ? {} : { replace: args.replace }),
       })
       const looks = THEME_LOOKS.filter((look) => theme.sides[look])
-      const program = programOf(theme.sides.dark?.wallpaper ?? theme.sides.light?.wallpaper)
       return {
         id: theme.id,
         looks,
         problems: said(theme.problems),
-        next: `${theme.problems.length > 0 ? 'Put the problems right with replace: true. ' : ''}theme_use shows it${program ? ' and builds the wallpaper program' : ''}.`,
+        next: `${theme.problems.length > 0 ? 'Put the problems right with replace: true. ' : ''}theme_use shows it.`,
       }
     },
 

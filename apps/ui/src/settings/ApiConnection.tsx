@@ -14,7 +14,8 @@ import { logoFor } from '../agents'
 import { PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
-import { Field, Heading, Segments } from '../Settings'
+import { Field, Heading } from '../Settings'
+import { Pick, SettingRow } from './parts'
 import { validUrl } from '../engine/agents/connections'
 import { dropConnection, saveConnection } from '../features/agentset/store'
 import { useEscapeCloses } from './escape'
@@ -224,19 +225,11 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
   return (
     <>
       <Heading title="API connections" />
-      <p className="yl-set__hint">
-        Use a service’s models with your own key and pay for what you use. The key stays on this
-        computer.
-      </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {connections.length === 0 ? (
-            <p className="yl-set__loading">No API key yet.</p>
-          ) : (
-            connections.map((connection) => (
-              <ConnectionRow key={connection.id} connection={connection} />
-            ))
-          )}
+          {connections.map((connection) => (
+            <ConnectionRow key={connection.id} connection={connection} />
+          ))}
         </div>
         <button
           className="yl-set__add"
@@ -250,6 +243,9 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
             <PlusIcon />
           </span>
           Add an API connection
+          {connections.length === 0 && !adding && (
+            <span className="yl-set__end">Your own key, kept on this computer</span>
+          )}
         </button>
         <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
           <div className="yl-acc__inner">
@@ -260,8 +256,8 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                 void add()
               }}
             >
-              <div className="yl-set__form-row">
-                <Segments
+              <SettingRow label="Service">
+                <Pick
                   label="Service"
                   value={form.service}
                   options={SERVICES.map((one) => ({ id: one.id, label: one.label }))}
@@ -272,7 +268,7 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                     setForm({ ...form, service: id, url: typed ? form.url : next.url })
                   }}
                 />
-              </div>
+              </SettingRow>
               <div className="yl-set__form-row">
                 <Field
                   label="Name"

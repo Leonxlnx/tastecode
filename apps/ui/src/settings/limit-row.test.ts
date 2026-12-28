@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 // The spinner paints in a worker, which the test page has none of.
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 
-const { standingText } = await import('../Settings')
+const { standingText } = await import('./Accounts')
 
 // happy-dom lays nothing out, so the rule itself is read: the account row in Settings › Agents
 // cut "At its limit, back 1:57 PM" to "At its limit, back 1:57 ..." (gate-a, run GU).

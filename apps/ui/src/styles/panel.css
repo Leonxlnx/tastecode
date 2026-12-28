@@ -790,6 +790,17 @@
   }
 }
 
+/* While the panel grows or gives the room back (NewDesign.tsx): each as wide as it was, and what
+   comes as wide as it will be, so nothing in them is laid out again on the way. */
+.yl-panel__card[data-glides] > :is(.yl-pane, .yl-launch) {
+  right: auto;
+  width: var(--yl-pane-was);
+}
+
+.yl-panel__card[data-glides] > :is(.yl-pane[data-on], .yl-launch:not([data-gone])) {
+  width: var(--yl-pane-is);
+}
+
 /* A closed tab's tool goes over what is under it: the next tool, or the list of tools. */
 .yl-panel__card > .yl-pane[data-gone] {
   z-index: 2;
@@ -1139,38 +1150,37 @@
   gap: 7px;
   height: 30px;
   margin-top: 16px;
-  padding: 0 12px 0 10px;
+  padding: 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--yl-paper);
+  /* On the white of a card a white button is only its outline: as quiet as the app's others there,
+     the grey under the pointer growing in on it (.yl-hov). */
+  --yl-hover: rgb(var(--yl-fg) / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text);
   font: 500 13px / 1 var(--font-ui);
-  background-clip: padding-box;
-  border: 0.5px solid var(--yl-card-line);
-  box-shadow: var(--yl-card-float);
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease,
-    background-color 140ms ease;
 }
 
-.yl-button:hover {
-  border-color: rgb(var(--yl-fg) / 16%);
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 6%),
-    0 4px 10px -4px rgb(0 0 0 / 10%);
+.yl-button > svg {
+  flex: none;
+  margin-left: -2px;
+  color: var(--nd-text-2);
+}
+
+.yl-button:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
 }
 
 .yl-button--ink {
   margin-top: 0;
   background: var(--th-action, var(--nd-text));
   color: var(--th-on-action, var(--yl-on-ink));
-  box-shadow: none;
+  transition: background-color 140ms ease;
 }
 
 .yl-button--ink:hover {
   background: var(--th-action-hover, var(--yl-ink-hover));
-  box-shadow: none;
 }
 
 .yl-skel {
@@ -1591,8 +1601,8 @@
   position: relative;
 }
 
-.yl-tree__kids::before {
-  content: '';
+/* A row of its own to the motion helper (flip.ts), so it goes along with the rows beside it. */
+.yl-tree__line {
   position: absolute;
   z-index: 1;
   top: 2px;
@@ -1600,6 +1610,7 @@
   left: calc(10px + var(--depth, 0) * 14px + 7.5px);
   width: 1px;
   background: var(--yl-menu-line);
+  pointer-events: none;
 }
 
 .yl-tree__note {
@@ -2693,7 +2704,8 @@
 }
 
 .yl-side__send[data-ready] {
-  background: var(--nd-text);
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
 }
 
 .yl-side__tools {
@@ -3811,9 +3823,19 @@
   animation: yl-fade 200ms ease backwards;
 }
 
-.yl-tree {
+/* All of the room under the filter, and no more: nothing to scroll where nothing is. */
+.yl-files__tree {
+  display: flex;
+  flex-direction: column;
+}
+
+.yl-files__tree > * {
+  flex: none;
+}
+
+.yl-files__tree > .yl-tree {
   position: relative;
-  min-height: 100%;
+  flex: 1 0 auto;
 }
 
 .yl-tree > .yl-empty {
@@ -3884,6 +3906,10 @@
   pointer-events: none;
 }
 
+.yl-tree__card {
+  transition: border-color 140ms ease;
+}
+
 .yl-tree__row[data-error] > .yl-tree__card {
   border-color: color-mix(in srgb, var(--yl-del) 55%, transparent);
 }
@@ -3920,37 +3946,47 @@
   }
 }
 
+/* From wherever it is, both ways: closed while it still opens, it turns round there. */
 .yl-tree__editing[data-new] {
   overflow: hidden;
   interpolate-size: allow-keywords;
-  animation: yl-new-open 240ms var(--nd-glide) backwards;
+  transition:
+    height 240ms var(--nd-glide),
+    opacity 160ms ease;
 }
 
-.yl-tree__editing[data-new] .yl-row__icon {
-  animation: yl-new-icon 320ms var(--yl-pop) 110ms backwards;
-}
-
-.yl-tree__editing[data-leaving] {
-  animation: yl-new-close 160ms var(--nd-glide) forwards;
-}
-
-@keyframes yl-new-open {
-  from {
+@starting-style {
+  .yl-tree__editing[data-new] {
     height: 0;
+    opacity: 0;
   }
+
+  .yl-tree__editing[data-over] {
+    height: auto;
+  }
+}
+
+.yl-tree__kind {
+  display: grid;
+  animation: yl-new-icon 260ms var(--yl-pop) 30ms backwards;
+}
+
+.yl-tree__editing[data-new][data-leaving] {
+  height: 0;
+  opacity: 0;
+  transition:
+    height 160ms var(--nd-glide),
+    opacity 110ms ease;
+}
+
+.yl-tree__editing[data-over][data-leaving] {
+  height: auto;
 }
 
 @keyframes yl-new-icon {
   from {
     opacity: 0;
     scale: 0.5;
-  }
-}
-
-@keyframes yl-new-close {
-  to {
-    height: 0;
-    opacity: 0;
   }
 }
 
@@ -3975,7 +4011,12 @@
   padding-left: calc(35px + var(--depth, 0) * 14px);
   color: var(--yl-del);
   font: 400 12px / 16px var(--font-ui);
-  animation: yl-fade 160ms ease backwards;
+}
+
+/* Clear of the bar over the tree and of the fade at its foot, however it is brought into view. */
+.yl-tree__row,
+.yl-tree__input {
+  scroll-margin-block: 24px 64px;
 }
 
 .yl-tree__dir,
@@ -4099,12 +4140,15 @@
   border: 0.5px solid var(--yl-menu-edge);
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
-  animation: yl-dd-in 180ms var(--nd-glide);
+  transform-origin: 100% 0;
+  animation:
+    yl-dd-in 200ms var(--nd-glide),
+    yl-dd-show 110ms ease-out;
 }
 
 .yl-goto[data-closing] {
   pointer-events: none;
-  animation: yl-dd-out 100ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: yl-dd-out 100ms ease-out both;
 }
 
 .yl-goto__field {
@@ -4690,7 +4734,8 @@
 }
 
 .yl-ask__send[data-ready] {
-  background: var(--nd-text);
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
 }
 
 .yl-ask__foot {
@@ -4772,8 +4817,7 @@ button.yl-ask__key:hover {
   .yl-spin[data-run],
   .yl-ask,
   .yl-ask__tray,
-  .yl-tree__editing,
-  .yl-tree__editing .yl-row__icon,
+  .yl-tree__kind,
   .yl-tree__editing > .yl-tree__row::before,
   .yl-tree__row[data-back],
   .yl-tree__row[data-back]::after,
@@ -4798,6 +4842,9 @@ button.yl-ask__key:hover {
   .yl-files__tree,
   .yl-files__foot,
   .yl-files__view,
+  .yl-tree__card,
+  .yl-tree__editing[data-new],
+  .yl-tree__editing[data-new][data-leaving],
   .yl-tfold,
   .yl-tfold > .yl-tool > :first-child,
   .nd .nd-body,

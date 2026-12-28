@@ -64,44 +64,33 @@
   text-wrap: pretty;
 }
 
-/* Review: a field, then what kind of review it is and the verb. */
-.f-git-review {
-  gap: 4px;
-}
-
+/* Review: the page's card is the field, its tray holds the ways to send it. */
 .f-git-review-field {
   display: block;
+  box-sizing: border-box;
   width: 100%;
-  min-height: 76px;
-  padding: 10px 12px;
+  min-height: 84px;
+  max-height: 320px;
   border: 0;
-  border-radius: calc(var(--yl-r-panel) - 5px);
-  corner-shape: squircle;
-  background: var(--yl-menu-hover);
+  border-bottom: 0.5px solid var(--yl-seam);
+  padding: 14px 18px;
   color: var(--nd-text);
-  font: 400 13px / 18px var(--font-ui);
-  resize: vertical;
+  font: 400 14px / 20px var(--font-ui);
+  field-sizing: content;
+  resize: none;
   outline: none;
 }
 
-.f-git-review-field:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--yl-chat-edge);
+.f-git-review:has(> .f-git-review-field:focus) {
+  border-color: rgb(var(--yl-fg) / 22%);
 }
 
 .f-git-review-field::placeholder {
   color: var(--nd-text-3);
 }
 
-.f-git-review-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 2px;
-}
-
-.f-git-review-foot .yl-seg {
-  margin-right: auto;
+.f-git-review-send[data-last] {
+  margin-left: auto;
 }
 
 /* The verb and, busy, the running mark share one place, so the button keeps its width. */
@@ -120,14 +109,47 @@
 
 /* Details: a row per field, its name in a column of its own and the value after it, the
    chevron (his) showing under the pointer. A field with nothing in it says None, quieter. */
-.f-git-detail .f-git-detail-label {
+.f-git-detail {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-git-detail-label {
   flex: none;
-  width: 88px;
+  width: 80px;
   color: var(--nd-text-2);
 }
 
+.f-git-detail-pick {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px 0 9px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  font: inherit;
+  text-align: left;
+}
+
+.f-git-detail-pick:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.f-git-detail-pick > .nd-icon {
+  flex: none;
+  color: var(--nd-text-3);
+}
+
 .f-git-detail-value {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -19,12 +19,14 @@ const manifest = JSON.parse(
 }
 
 describe("desktop packaging of the designer's interface", () => {
-  it('ships the interface host and the simulator helper', () => {
+  it('ships the interface host, the simulator helper and the setup window’s glass', () => {
     expect(manifest.build.files).toContain(
       'dist/{main.js,preload.cjs,host.cjs,native-binding-proof.js}',
     )
     expect(manifest.build.files).toContain('dist/sim-input')
     expect(manifest.build.asarUnpack).toContain('dist/sim-input')
+    expect(manifest.build.files).toContain('dist/glass.node')
+    expect(manifest.build.asarUnpack).toContain('dist/glass.node')
     expect(manifest.dependencies['node-pty']).toBeDefined()
   })
 

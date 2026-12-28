@@ -39,7 +39,7 @@ export function fromText(origin: Origin, agentName: string): string {
     case 'plugin':
     case 'connector':
     case 'managed':
-      return 'Set where it came from, so it’s changed there.'
+      return 'Change it where it came from.'
     default:
       return `From ${possessive(agentName)} own settings, so every project gets it.`
   }

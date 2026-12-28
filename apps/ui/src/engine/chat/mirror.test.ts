@@ -1363,6 +1363,23 @@ describe('questions', () => {
     })
   })
 
+  it('says when nobody answered and the agent went on, also when the chat is read back', () => {
+    const over = { type: 'user_input.resolved', id: 'q1', by: 'wait', waitedMinutes: 5 } as const
+    const asked = { type: 'user_input.requested', request } as const
+    const live = run([started(), asked])
+    live.apply(over, 9)
+    expect(live.history().items[0]).toMatchObject({
+      kind: 'question',
+      state: 'answered',
+      letGo: { by: 'wait', minutes: 5 },
+    })
+    const back = run([started(), asked, over, completed()])
+    expect(back.history().items[0]).toMatchObject({ letGo: { by: 'wait', minutes: 5 } })
+    // Turned away by the chat's switch.
+    const off = run([started(), asked, { type: 'user_input.resolved', id: 'q1', by: 'off' }])
+    expect(off.history().items[0]).toMatchObject({ letGo: { by: 'off' } })
+  })
+
   it('says which questions take words of your own, and which are typed hidden', () => {
     const typed = {
       ...request,

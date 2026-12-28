@@ -1,16 +1,25 @@
 /**
- * The first start (features/onboard): four steps, the welcome, the agents found on this
- * computer, the chats other agents saved here and the first project, each skippable, on every
- * first start of a profile whether an agent is signed in or not, and never again once finished
- * or skipped (features/onboard/state.ts decides). Drawn over the whole window;
- * NewDesign mounts it once. Only with TasteCode's server. The steps
- * load only when they come up, so New chat doesn't carry their code.
+ * The first start (features/onboard): a few questions, one at a time, on every first start of a
+ * profile whether an agent is signed in or not, and never again once finished or skipped
+ * (features/onboard/state.ts decides). NewDesign mounts it once. Only with TasteCode's server.
+ *
+ * On a Mac the shell gives them a small window of their own and keeps this one hidden behind it;
+ * elsewhere, and in a full screen, they stand in this one. They load only when they come up, so New
+ * chat doesn't carry their code.
  */
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useChats, useChatsKnown } from './chat/store'
 import { canSetUp } from './features/agentset/store'
-import { settle, STEPS, useOnboardKept, type Kept } from './features/onboard/state'
+import {
+  finishOnboard,
+  onboardKept,
+  settle,
+  STEPS,
+  useOnboardKept,
+  type Kept,
+} from './features/onboard/state'
 import { usePlaces } from './features/sidebar/store'
+import { shellBridge } from './shell'
 
 const Onboarding = lazy(() =>
   import('./features/onboard/Onboarding').then((m) => ({ default: m.Onboarding })),
@@ -51,25 +60,50 @@ export function Welcome({ onDone }: { onDone?: () => void } = {}) {
   useEffect(() => {
     if (due) settle(chats.length, places?.length ?? 0)
   }, [due, chats.length, places?.length])
-  // Finishing, the steps stay drawn over the app until their leaving move has played.
-  const [leaving, setLeaving] = useState(false)
+
   const shown = can && isStep(kept)
+  const none = !can || (kept !== null && !shown)
+  // Where they are: in a window of their own, or here. Null until the shell has answered.
+  const [where, setWhere] = useState<'own' | 'here' | null>(null)
   useEffect(() => {
-    if (!shown) return
+    if (!shown) {
+      if (none) shellBridge()?.noSetup?.()
+      return
+    }
     tell(1)
-    return () => tell(-1)
-  }, [shown])
-  if (!shown && !leaving) return null
+    let up = true
+    const ask = shellBridge()?.openSetup
+    if (!ask) setWhere('here')
+    else
+      void ask()
+        .catch(() => false)
+        .then((own) => up && setWhere(own ? 'own' : 'here'))
+    return () => {
+      up = false
+      tell(-1)
+    }
+  }, [shown, none])
+  // Closed before its end: that is an answer too.
+  useEffect(
+    () => shellBridge()?.onSetupClosed?.(() => isStep(onboardKept()) && finishOnboard()),
+    [],
+  )
+  // In their own window they end over there, and this one goes on.
+  const done = useRef(onDone)
+  done.current = onDone
+  useEffect(() => {
+    if (shown || where !== 'own') return
+    setWhere(null)
+    done.current?.()
+  }, [shown, where])
+
+  if (where !== 'here') return null
   return (
     <Suspense fallback={null}>
       <Onboarding
-        onDone={onDone}
-        onLeave={() => {
-          setLeaving(true)
-          return () => {
-            setLeaving(false)
-            onDone?.()
-          }
+        onGone={() => {
+          setWhere(null)
+          onDone?.()
         }}
       />
     </Suspense>

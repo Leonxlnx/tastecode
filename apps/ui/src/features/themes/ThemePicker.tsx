@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Heading } from '../../Settings'
 import { Pick, SettingRow } from '../../settings/parts'
+import { ThemeIcon } from '../../settings/RowIcons'
 import { chooseTheme, useCurrentTheme, useShownLook, useThemes } from './index'
 import { problemSentence } from './problems'
 
@@ -28,31 +28,25 @@ export function ThemePicker() {
   const broken = useBrokenTheme()
 
   return (
-    <>
-      <Heading title="Theme" />
-      {broken && <p className="yl-set__hint">{broken}</p>}
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <SettingRow
-            label={look === 'dark' ? 'Dark theme' : 'Light theme'}
-            detail={error && <span role="alert">{error}</span>}
-          >
-            <Pick
-              label="Theme"
-              value={current.id}
-              options={themes
-                .filter((theme) => theme.sides[look])
-                .map(({ id, name }) => ({ id, label: name }))}
-              onChange={(id) => {
-                setError('')
-                void chooseTheme(id, { look }).catch(() =>
-                  setError('This theme could not be used. Try another one.'),
-                )
-              }}
-            />
-          </SettingRow>
-        </div>
-      </div>
-    </>
+    <SettingRow
+      icon={<ThemeIcon />}
+      label={look === 'dark' ? 'Dark theme' : 'Light theme'}
+      info={look === 'dark' ? 'Used in dark mode' : 'Used in light mode'}
+      detail={error ? <span role="alert">{error}</span> : broken}
+    >
+      <Pick
+        label="Theme"
+        value={current.id}
+        options={themes
+          .filter((theme) => theme.sides[look])
+          .map(({ id, name }) => ({ id, label: name }))}
+        onChange={(id) => {
+          setError('')
+          void chooseTheme(id, { look }).catch(() =>
+            setError('This theme could not be used. Try another one.'),
+          )
+        }}
+      />
+    </SettingRow>
   )
 }

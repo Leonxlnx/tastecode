@@ -39,15 +39,15 @@ describe('composer defaults', () => {
       fast: false,
     })
     expect(loadRecent()[0]).toBe('claude-code:haiku')
-    expect(loadChoices()).toEqual({ effort: 'low', mode: 'review', questions: true })
+    expect(loadChoices()).toEqual({ effort: 'low', mode: 'review', questions: true, wait: null })
     expect(fastOn()).toBe(false)
     expect(choseNothing()).toBe(false)
   })
 
   it("leave a window's own choices alone", () => {
-    saveChoices({ effort: 'max', mode: 'full', questions: false })
+    saveChoices({ effort: 'max', mode: 'full', questions: false, wait: null })
     expect(seedChoices(leons)).toBeNull()
-    expect(loadChoices()).toEqual({ effort: 'max', mode: 'full', questions: false })
+    expect(loadChoices()).toEqual({ effort: 'max', mode: 'full', questions: false, wait: null })
     expect(localStorage.getItem('yolren.models.recent')).toBeNull()
   })
 
@@ -110,7 +110,7 @@ describe('composer defaults', () => {
     rememberModel('codex:gpt-a')
     expect(choseNothing()).toBe(false)
     localStorage.clear()
-    saveChoices({ effort: 'high', mode: 'ask', questions: true })
+    saveChoices({ effort: 'high', mode: 'ask', questions: true, wait: null })
     expect(choseNothing()).toBe(false)
     localStorage.clear()
     setFast(false)

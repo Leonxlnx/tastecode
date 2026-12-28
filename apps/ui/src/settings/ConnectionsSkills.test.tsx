@@ -29,6 +29,8 @@ vi.mock('./SkillList', () => ({
 const { Settings } = await import('../Settings')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+HTMLElement.prototype.showPopover ??= () => {}
+HTMLElement.prototype.hidePopover ??= () => {}
 
 let root: Root
 let page: HTMLElement

@@ -46,6 +46,7 @@ vi.mock('../Settings', () => ({
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+HTMLElement.prototype.showPopover ??= () => {}
 
 const bridge = () => ({
   isDesktop: true as const,
@@ -75,27 +76,18 @@ afterEach(() => {
 
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)))
 const toggle = () => host.querySelector<HTMLButtonElement>('button[role="switch"]')
-const button = (text: string) =>
-  [...host.querySelectorAll('button')].find((one) => one.textContent?.trim() === text)
+const labelled = (label: string) =>
+  host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+const LICENCES = 'Open the folder of the open-source licenses'
 
 describe('Settings › About › diagnostics', () => {
-  it('shows the log switch off, as the shell keeps it, and says what it writes and where', async () => {
+  it('shows the log switch off, as the shell keeps it, and says where it stays', async () => {
     act(() => root.render(<About />))
     await settle()
     expect(shell!.getDiagnosticsEnabled).toHaveBeenCalledOnce()
     expect(toggle()!.getAttribute('aria-checked')).toBe('false')
-    // Its own section: two cards in one sheet cut into each other's corners.
-    expect([...host.querySelectorAll('h2')].map((one) => one.textContent)).toEqual([
-      'About',
-      'Diagnostics',
-      'Source',
-    ])
-    for (const sheet of host.querySelectorAll('.yl-set__sheet'))
-      expect(sheet.querySelectorAll('.yl-set__card')).toHaveLength(1)
-    expect(host.querySelector('.label')!.textContent).toBe('Keep an error log')
-    expect(host.querySelector('.detail')!.textContent).toBe(
-      'Crashes and errors, in a file that stays on this computer',
-    )
+    expect(toggle()!.getAttribute('aria-label')).toBe('Keep an error log')
+    expect(host.textContent).toContain('Only on this computer')
   })
 
   it('turns the log on through the shell and keeps what the shell answers', async () => {
@@ -119,7 +111,7 @@ describe('Settings › About › diagnostics', () => {
   it('opens the log’s folder through the shell', async () => {
     act(() => root.render(<About />))
     await settle()
-    act(() => button('Open its folder')!.click())
+    act(() => labelled('Open the folder of the error log')!.click())
     await settle()
     expect(shell!.openDiagnostics).toHaveBeenCalledOnce()
   })
@@ -129,19 +121,17 @@ describe('Settings › About › diagnostics', () => {
     act(() => root.render(<About />))
     await settle()
     expect(toggle()).toBeNull()
-    expect(button('Open its folder')).toBeUndefined()
+    expect(labelled('Open the folder of the error log')).toBeNull()
     expect(host.textContent).toContain('In the browser')
   })
 })
 
 describe('Settings › About › open-source licences', () => {
-  it('has a row under Source whose button opens the licences’ folder through the shell', async () => {
+  it('has a row whose button opens the licences’ folder through the shell', async () => {
     act(() => root.render(<About />))
     await settle()
-    const headings = [...host.querySelectorAll('h2')].map((one) => one.textContent)
-    expect(headings.at(-1)).toBe('Source')
     expect(host.textContent).toContain('Open-source licenses')
-    act(() => button('Open folder')!.click())
+    act(() => labelled(LICENCES)!.click())
     await settle()
     expect(shell!.openLicences).toHaveBeenCalledOnce()
   })
@@ -150,7 +140,7 @@ describe('Settings › About › open-source licences', () => {
     delete (globalThis as { harness?: unknown }).harness
     act(() => root.render(<About />))
     await settle()
-    expect(button('Open folder')).toBeUndefined()
+    expect(labelled(LICENCES)).toBeNull()
     act(() => root.unmount())
     root = createRoot(host)
     const older = bridge() as Partial<ReturnType<typeof bridge>>
@@ -158,7 +148,7 @@ describe('Settings › About › open-source licences', () => {
     ;(globalThis as { harness?: unknown }).harness = older
     act(() => root.render(<About />))
     await settle()
-    expect(button('Open folder')).toBeUndefined()
+    expect(labelled(LICENCES)).toBeNull()
     expect(host.textContent).not.toContain('Open-source licenses')
   })
 })
@@ -168,13 +158,29 @@ describe("Settings › About's updates", () => {
     signals.update = update
     act(() => root.render(<About />))
     return [...host.querySelectorAll('button')].find((button) =>
-      ['Update', 'Try again', 'Check for updates'].includes(button.textContent ?? ''),
+      /^(Update now|Try again|Check for updates)/.test(button.getAttribute('aria-label') ?? ''),
     )!
   }
 
-  it('offers a ready update as Update', async () => {
+  it('is one button from the check to the update, and says which version', async () => {
+    const first = draw({ status: 'idle', currentVersion: '1.2.3' })
+    expect(first.getAttribute('aria-label')).toBe('Check for updates')
+    signals.update = {
+      status: 'downloading',
+      currentVersion: '1.2.3',
+      version: '1.3.0',
+      progress: 40,
+    }
+    act(() => root.render(<About />))
+    expect(first.getAttribute('aria-label')).toBe('Downloading 1.3.0')
+    expect(first.getAttribute('aria-disabled')).toBe('true')
+    expect(first.querySelector<HTMLElement>('.f-about__fill')!.style.width).toBe('40%')
+    expect(draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })).toBe(first)
+  })
+
+  it('offers a ready update as Update now', async () => {
     const button = draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })
-    expect(button.textContent).toBe('Update')
+    expect(button.getAttribute('aria-label')).toBe('Update now to version 1.3.0')
     await act(async () => button.click())
     expect(signals.requestInstall).toHaveBeenCalledOnce()
   })
@@ -185,7 +191,7 @@ describe("Settings › About's updates", () => {
       currentVersion: '1.2.3',
       error: 'GitHub answered the update check with HTTP 502.',
     })
-    expect(button.textContent).toBe('Try again')
+    expect(button.getAttribute('aria-label')).toBe('Try again')
     const line = host.querySelector<HTMLElement>('.yl-set__note--error')!
     expect(line.textContent).toBe(
       'The update didn’t work. GitHub has trouble answering right now. Try again in a few minutes.',
@@ -200,7 +206,7 @@ describe("Settings › About's updates", () => {
     const said = (install: InstallState) => {
       signals.install = install
       draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })
-      return host.querySelector('.yl-set__account')!.textContent
+      return host.textContent
     }
     const one = said({ phase: 'confirming', running: 1 })
     expect(one).toContain('1 chat still running')
@@ -220,5 +226,31 @@ describe("Settings › About's updates", () => {
     expect(host.querySelector('.yl-set__note--error')!.textContent).toBe(
       'Version 1.3.0 didn’t install last time. Press Update to try again.',
     )
+  })
+})
+
+describe('Settings › About › its links', () => {
+  it('opens the help pages and the source in the browser', async () => {
+    const { openLink } = await import('../chat/store')
+    act(() => root.render(<About />))
+    for (const [name, url] of [
+      ['Documentation', /#readme$/],
+      ['Send feedback', /issues\/new$/],
+      ['What’s new', /releases$/],
+    ] as const) {
+      const row = [...host.querySelectorAll('button')].find((one) =>
+        one.textContent?.startsWith(name),
+      )!
+      act(() => row.click())
+      expect(openLink).toHaveBeenLastCalledWith(expect.stringMatching(url))
+    }
+    act(() => labelled('Open the source on GitHub')!.click())
+    expect(openLink).toHaveBeenLastCalledWith('https://github.com/Leonxlnx/tastecode')
+  })
+
+  it('says which app and which version it is', () => {
+    act(() => root.render(<About />))
+    expect(host.querySelector('.f-about__app h3')!.textContent).toBe('Syntax')
+    expect(host.querySelector('.f-about__app p')!.textContent).toContain('1.2.3')
   })
 })

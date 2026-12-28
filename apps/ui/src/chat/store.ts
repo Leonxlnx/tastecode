@@ -20,6 +20,7 @@ import { isTalk } from '../features/subagents/talk'
 import { NOT_READ } from '../engine/chat/words'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
+import { isMainWindow } from '../windowKind'
 import { finishedWords, helpersAsking, lostWords } from './background-words'
 import { armedNow, CONTINUE, disarmResume } from './resume'
 import { withTier } from './setupTier'
@@ -232,7 +233,7 @@ function tellOf(chat: ChatSummary, asks = chat.state === 'waiting') {
 function notify(was: ChatSummary[], now: ChatSummary[]) {
   // The popped-out side chat holds the same list: the main window says it, once, and knows
   // whether you are looking at it.
-  if (location.hash.startsWith('#side-chat')) return
+  if (!isMainWindow()) return
   if (!state.known) return
   const held = new Map(was.map((chat) => [chat.id, chat]))
   for (const chat of now) {

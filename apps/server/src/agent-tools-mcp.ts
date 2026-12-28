@@ -534,13 +534,13 @@ type AppToolName = (typeof APP_TOOLS)[number]['name']
 const THEME_TOOLS = [
   {
     name: 'theme_list',
-    description: `List ${PRODUCT_NAME}'s themes, which one is in use, and the guide to writing one (every value, the wallpaper program, a complete example). Read it before you write a theme.`,
+    description: `List ${PRODUCT_NAME}'s themes, which one is in use, and the guide to writing one (every value, a complete example). Read it before you write a theme.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'theme_read',
-    description: "One theme's file, its wallpaper program and what is wrong with it.",
+    description: "One theme's file and what is wrong with it.",
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },
@@ -558,7 +558,10 @@ const THEME_TOOLS = [
       properties: {
         id: { type: 'string', description: 'Absent: made from its name.' },
         theme: { type: 'object', description: 'What theme.json holds.' },
-        program: { type: 'string', description: 'The GLSL wallpaper program, if it has one.' },
+        program: {
+          type: 'string',
+          description: 'An older theme’s wallpaper program. Kept, but nothing shows it.',
+        },
         program_file: { type: 'string', description: 'Which one, when the theme names two.' },
         replace: { type: 'boolean' },
       },

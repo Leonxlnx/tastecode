@@ -476,7 +476,18 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
     mode: z.enum(['ask', 'auto', 'auto-review', 'full']).optional(),
   }),
   z.object({ type: z.literal('user_input.requested'), request: UserInputRequestSchema }),
-  z.object({ type: z.literal('user_input.resolved'), id: z.string() }),
+  z.object({
+    type: z.literal('user_input.resolved'),
+    id: z.string(),
+    /**
+     * Set when the app told the agent to decide for itself: `wait`, nobody had answered in the
+     * time the chat gives a question; `off`, the person turned the chat's questions off while it
+     * was open. Absent for every other way a question ends.
+     */
+    by: z.enum(['wait', 'off']).optional(),
+    /** With `wait`: how many minutes it had stood unanswered. */
+    waitedMinutes: z.number().int().positive().optional(),
+  }),
   z.object({ type: z.literal('approval.review.started'), review: ApprovalReviewSchema }),
   z.object({ type: z.literal('approval.review.completed'), review: ApprovalReviewSchema }),
 ])
@@ -624,6 +635,11 @@ export const ModelSchema = z.object({
     .optional(),
   /** Release date as an ISO calendar date (YYYY-MM-DD). */
   released: z.iso.date().optional(),
+  /**
+   * The maker's public API list price in USD per million tokens, filled in by the server where it
+   * knows one. For telling models apart: a chat on a plan is not billed by it.
+   */
+  price: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
   /** Part of the source's curated set that is visible before the user picks. */
   recommended: z.boolean().optional(),
   /** Still listed by the source but superseded or retiring; starts hidden. */

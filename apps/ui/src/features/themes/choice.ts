@@ -12,8 +12,6 @@ export const LOOKS = ['dark', 'light'] as const satisfies readonly Look[]
 export const SHEET_KEY = 'yolren.theme.sheet'
 const choiceKey = (look: Look) => `yolren.theme.${look}`
 const keptKey = (look: Look) => `yolren.theme.${look}.kept`
-const SLIDERS_KEY = 'yolren.theme.sliders'
-const OWN_BACKGROUND_KEY = 'yolren.theme.own-background'
 
 /** Whether another window's change of `key` is one of a theme's. */
 export const isThemeKey = (key: string | null) =>
@@ -63,40 +61,3 @@ export const keepTheme = (look: Look, theme: Theme | undefined) =>
   write(keptKey(look), theme ? JSON.stringify({ ...theme, source: '' }) : null)
 
 export const keepSheet = (css: string) => write(SHEET_KEY, css || null)
-
-// ── the wallpaper's settings ──
-
-/** Slider values the person moved, by theme and slider. */
-export function sliderValues(theme: string): Readonly<Record<string, number>> {
-  const all = parsed(SLIDERS_KEY)
-  const own =
-    typeof all === 'object' && all !== null && Object.hasOwn(all, theme)
-      ? (all as Record<string, unknown>)[theme]
-      : undefined
-  if (typeof own !== 'object' || own === null) return {}
-  return Object.fromEntries(
-    Object.entries(own).filter((one): one is [string, number] => Number.isFinite(one[1])),
-  )
-}
-export function keepSliders(theme: string, values: Readonly<Record<string, number>> | undefined) {
-  const all = parsed(SLIDERS_KEY)
-  const { [theme]: _before, ...rest } =
-    typeof all === 'object' && all !== null ? (all as Record<string, unknown>) : {}
-  const next = values && Object.keys(values).length > 0 ? { ...rest, [theme]: values } : rest
-  write(SLIDERS_KEY, Object.keys(next).length > 0 ? JSON.stringify(next) : null)
-}
-
-/**
- * The themes the person keeps a background of their own under (Settings › Appearance). By theme:
- * another one brings its wallpaper, and this one is as they left it when they come back.
- */
-const ownBackgrounds = (): string[] => {
-  const kept = parsed(OWN_BACKGROUND_KEY)
-  return Array.isArray(kept) ? kept.filter((id) => typeof id === 'string') : []
-}
-export const ownBackground = (theme: string) => ownBackgrounds().includes(theme)
-export function keepOwnBackground(theme: string, on: boolean) {
-  const rest = ownBackgrounds().filter((id) => id !== theme)
-  const next = on ? [...rest, theme] : rest
-  write(OWN_BACKGROUND_KEY, next.length > 0 ? JSON.stringify(next) : null)
-}

@@ -1,0 +1,383 @@
+/* The time a question may stand unanswered (features/questions): the ruler that sets it in the
+   mode menu, the pill that shows it there, and what is left of it on an open question. */
+
+.f-wait-ring {
+  display: block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  rotate: -90deg;
+}
+
+.f-wait-ring circle:not([data-arc]) {
+  opacity: 0.22;
+}
+
+.f-wait-ring [data-arc] {
+  transition: stroke-dashoffset 260ms var(--nd-glide);
+}
+
+.f-wait-ring [data-none] {
+  opacity: 0;
+}
+
+/* The pill beside the switch: it opens the ruler under the row. Away while the switch is off. */
+.f-wait-pill {
+  gap: 0;
+  margin-right: 0;
+  padding: 0 4px;
+  cursor: default;
+  transition:
+    color var(--dur-hover) ease,
+    opacity 160ms ease,
+    scale 200ms var(--nd-glide);
+}
+
+/* Open, only its ring is left: the ruler under it says the time. The time stands still, held on
+   the right, and is gone before the ring closes over it. */
+.f-wait-pill__text {
+  display: flex;
+  justify-content: flex-end;
+  width: auto;
+  /* Clipped, a flex item still keeps the width of its words, and they stood out of the pill. */
+  min-width: 0;
+  overflow: clip;
+  interpolate-size: allow-keywords;
+  mask-image: linear-gradient(to right, transparent, #000 5px);
+  transition:
+    width 220ms var(--nd-glide),
+    opacity 160ms ease-out 50ms;
+}
+
+.f-wait-pill__text > * {
+  flex: none;
+  margin: 0 4px 0 5px;
+}
+
+.f-wait-pill[aria-expanded='true'] .f-wait-pill__text {
+  width: 0;
+  opacity: 0;
+  transition:
+    width 220ms var(--nd-glide),
+    opacity 70ms ease-out;
+}
+
+.f-wait-pill:hover,
+.f-wait-pill[aria-expanded='true'] {
+  color: var(--nd-text);
+}
+
+.f-wait-pill[data-off] {
+  opacity: 0;
+  scale: 0.94;
+  pointer-events: none;
+}
+
+.f-wait {
+  --f-wait-fade: 34px;
+  /* The time it is on: the logo's violet, as a selection in the chat; a theme's own accent. */
+  --f-wait-now: var(--th-action, light-dark(rgb(118 86 230), rgb(170 150 255)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 6px 9px;
+  color: var(--nd-text);
+}
+
+/* The number, over the needle whatever its width; pressed, it is a field in the same place, on a
+   card of its own. */
+.f-wait__value {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 32px;
+}
+
+.f-wait__value::before {
+  content: '';
+  position: absolute;
+  inset: 0 22px;
+  border-radius: calc(var(--yl-r-control) - 2px);
+  corner-shape: squircle;
+  background: light-dark(var(--nd-main-bg), color-mix(in oklab, var(--nd-text) 8%, transparent));
+  opacity: 0;
+  scale: 0.94;
+  transition:
+    opacity 140ms ease,
+    scale 200ms var(--nd-glide);
+}
+
+.f-wait__value[data-typing]::before {
+  opacity: 1;
+  scale: none;
+}
+
+.f-wait__type {
+  position: absolute;
+  inset: 0;
+  cursor: text;
+}
+
+.f-wait__value:has(> .f-wait__type:hover) .f-wait__unit {
+  color: var(--nd-text);
+}
+
+.f-wait__number {
+  position: relative;
+  display: grid;
+}
+
+/* Its words are never seen: the wheels and the caret show them. */
+.f-wait__field {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: transparent;
+  caret-color: transparent;
+  text-align: center;
+}
+
+.f-wait__field::selection {
+  background: color-mix(in oklab, var(--f-wait-now) 30%, transparent);
+  color: transparent;
+}
+
+.f-wait__caret {
+  position: absolute;
+  top: 5px;
+  left: calc(100% + 1px);
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+  background: var(--f-wait-now);
+  pointer-events: none;
+  animation: f-wait-caret 1.1s linear infinite;
+}
+
+.f-wait__caret[data-empty] {
+  left: -3px;
+}
+
+@keyframes f-wait-caret {
+  0%,
+  50% {
+    opacity: 1;
+  }
+
+  60%,
+  90% {
+    opacity: 0;
+  }
+}
+
+.f-wheels,
+.f-wait__field {
+  font: 500 26px / 30px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.f-wheels {
+  position: relative;
+  display: grid;
+  place-items: center;
+  user-select: none;
+}
+
+.f-wheels[data-ghost] {
+  opacity: 0.3;
+}
+
+.f-wheels__digits {
+  display: flex;
+}
+
+.f-wheels__digits,
+.f-wheels > svg {
+  transition:
+    translate 320ms var(--nd-glide),
+    opacity 180ms ease;
+}
+
+.f-wheels > svg {
+  position: absolute;
+  opacity: 0;
+  translate: 0 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+
+.f-wheels[data-none] > svg {
+  opacity: 1;
+  translate: none;
+}
+
+.f-wheels[data-none] > .f-wheels__digits {
+  opacity: 0;
+  translate: 0 -16px;
+}
+
+.f-wait__unit {
+  position: absolute;
+  bottom: 4px;
+  left: calc(100% + 3px);
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  transition:
+    color var(--dur-hover) ease,
+    opacity 160ms ease;
+}
+
+/* The line under the ruler says minutes while they are typed. */
+.f-wait[data-none] .f-wait__unit,
+.f-wait__value[data-typing] .f-wait__unit {
+  opacity: 0;
+}
+
+.f-wait__rule {
+  position: relative;
+  contain: strict;
+  align-self: stretch;
+  height: 34px;
+  margin-top: 2px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+}
+
+.f-wait__rule:active {
+  cursor: grabbing;
+}
+
+.f-wait__mark {
+  position: absolute;
+  bottom: 8px;
+  left: calc(50% - 0.75px);
+  width: 1.5px;
+  height: var(--tall, 6px);
+  border-radius: 1px;
+  background: currentColor;
+  pointer-events: none;
+}
+
+/* No limit is where the marks end and time goes on: dots from there, out of sight. */
+.f-wait__mark[data-none]::after {
+  content: '';
+  position: absolute;
+  bottom: 2px;
+  left: 14px;
+  width: 135px;
+  height: 2px;
+  background: radial-gradient(circle at 1px 1px, currentColor 1px, transparent 1.2px) 0 0 / 7.5px
+    2px;
+}
+
+/* The digits pick a time while the keys are here, not a mode. */
+.yl-cm__num {
+  transition: opacity 140ms ease;
+}
+
+.yl-dd:has(.f-wait:focus-within) .yl-cm__num {
+  opacity: 0;
+}
+
+/* The marks go out of sight at the ruler's ends; the needle never does. */
+.f-wait__rule {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--f-wait-fade),
+    #000 calc(100% - var(--f-wait-fade)),
+    transparent
+  );
+}
+
+.f-wait__needle {
+  position: absolute;
+  bottom: 5px;
+  left: calc(50% - 1.5px);
+  width: 3px;
+  height: 24px;
+  border-radius: 1.5px;
+  background: var(--f-wait-now);
+  /* A gap in the tray's colour keeps the marks beside it apart. */
+  box-shadow: 0 0 0 2.5px var(--yl-menu-tray);
+  transform-origin: bottom;
+  pointer-events: none;
+}
+
+.f-wait__rule:focus-visible .f-wait__needle {
+  box-shadow:
+    0 0 0 2.5px var(--yl-menu-tray),
+    0 0 0 4px color-mix(in oklab, var(--f-wait-now) 45%, transparent);
+}
+
+.f-wait__means {
+  display: grid;
+  margin: 2px 0 0;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.f-wait__means > span {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.f-wait__means > span[data-on] {
+  opacity: 1;
+}
+
+.f-wait-left {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-wait-left [data-arc] {
+  transition: stroke-dashoffset 1s linear;
+}
+
+/* What a question nobody answered leaves in the chat, where its answer would be. */
+.yl-q__answer.f-wait-over {
+  gap: 7px;
+  color: var(--nd-text-2);
+  font-weight: 400;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-wait__caret {
+    animation: none;
+  }
+
+  .f-wait-ring [data-arc],
+  .f-wait-pill,
+  .f-wait-pill .f-wait-pill__text,
+  .f-wheels__digits,
+  .f-wheels > svg,
+  .f-wait__unit,
+  .f-wait__value::before,
+  .f-wait__means > span {
+    transition: none;
+  }
+}

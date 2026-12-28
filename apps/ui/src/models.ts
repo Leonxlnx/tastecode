@@ -12,6 +12,7 @@
 import type { Agent, AgentId } from '@yolren/contracts'
 import { agentsNow, logoFor } from './agents'
 import { sameSource } from './engine/core/sources'
+import { factsOf, type Fact } from './features/agentset/about'
 
 export type Model = {
   /** The picker's key: `<agent>:<the agent's id, URI-encoded>`. */
@@ -19,11 +20,8 @@ export type Model = {
   /** The agent's own id for it, as `ChatSetup.model` carries it. */
   model: string
   name: string
-  /** How it rates, 1 to 5, against the others; only where the agent reports it. */
-  smarts?: number
-  speed?: number
-  /** Its context window, short ("1M", "200K"); only where the agent reports it. */
-  context?: string
+  /** What is known about it, for the picker's card (features/agentset/about.ts). */
+  facts?: Fact[]
   /** How hard it can think, low to high; empty: no effort control. */
   efforts: string[]
   /** The level it starts on. */
@@ -59,6 +57,7 @@ function providerOf(agent: Agent): Provider {
     id: modelKey(agent.id, model.id),
     model: model.id,
     name: model.name,
+    facts: factsOf(model),
     efforts: model.efforts,
     ...(model.effort ? { effort: model.effort } : {}),
     ...(model.default ? { default: true } : {}),

@@ -22,10 +22,39 @@ export function AgentRunRows({ agent }: { agent: Agent }) {
   return <Fold>{runRow(agent, setup)}</Fold>
 }
 
+/**
+ * What brings an agent that isn't here, at the end of its line: Set up where the server can do it
+ * (its install, then its sign-in: `onStart`), else its command to copy, or its page. While it
+ * installs, the row under it has the say.
+ */
+export function InstallAct({ agent, onStart }: { agent: Agent; onStart?: () => void }) {
+  const setup = useSetup()
+  if (setup.runs.some((one) => one.agent === agent.id)) return null
+  if (canSetUp() && setup.roster.find((one) => one.id === agent.id)?.canInstall)
+    return (
+      <button
+        className="yl-set__btn"
+        aria-label={`Set up ${agent.name}: install it, then sign in`}
+        onClick={() => {
+          onStart?.()
+          installAgent(agent.id)
+        }}
+      >
+        Set up
+      </button>
+    )
+  const { command, url } = agent.install ?? {}
+  if (command) return <code className="f-agentset-command">{command}</code>
+  return url ? (
+    <button className="yl-set__btn" onClick={() => openPage(url)}>
+      How to install
+    </button>
+  ) : null
+}
+
 function runRow(agent: Agent, setup: ReturnType<typeof useSetup>) {
   if (!canSetUp() || !setup.known) return null
   const run = setup.runs.find((one) => one.agent === agent.id)
-  const choice = setup.roster.find((one) => one.id === agent.id)
   const update = setup.updates.find((one) => one.agent === agent.id)
 
   if (run) {
@@ -75,19 +104,6 @@ function runRow(agent: Agent, setup: ReturnType<typeof useSetup>) {
       </div>
     )
   }
-
-  if (agent.installed === false && choice?.canInstall)
-    return (
-      <div className="f-agentset-run">
-        <span className="yl-set__icon" aria-hidden />
-        <span className="f-agentset-run__words">
-          <span className="f-agentset-run__state">Or install it from here.</span>
-        </span>
-        <button className="yl-set__btn" data-ink="" onClick={() => installAgent(agent.id)}>
-          Install
-        </button>
-      </div>
-    )
 
   if (agent.installed === true && update)
     return (

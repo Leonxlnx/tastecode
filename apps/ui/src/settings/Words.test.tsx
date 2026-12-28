@@ -60,6 +60,7 @@ describe('Settings › Agents words', () => {
     document.body.append(page)
     root = createRoot(page)
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
   })
   afterEach(() => {
     act(() => root.unmount())
@@ -68,9 +69,8 @@ describe('Settings › Agents words', () => {
   const rows = () => [...page.querySelectorAll('.yl-set__account')]
 
   it('does not tell a signed-out own sign-in to sign out', () => {
-    const notes = [...rows()[0]!.querySelectorAll('.yl-set__note')].map((one) => one.textContent)
-    expect(notes).toContain('Claude Code’s own sign-in on this computer.')
-    expect(notes.join(' ')).not.toContain('Sign it out')
+    expect(rows()[0]!.textContent).toContain('Sign in')
+    expect(rows()[0]!.textContent).not.toMatch(/Sign(ing)? out/)
   })
 
   it('says Signing in, not Starting, while a terminal sign-in runs', () => {

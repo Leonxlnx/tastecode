@@ -8,11 +8,9 @@ import {
 } from './menu-contract.js'
 
 describe('application menu', () => {
-  it.each(['macOS', 'Windows', 'Linux'])('exposes every renderer action on %s', (platform) => {
+  it('exposes every renderer action', () => {
     const onAction = vi.fn()
     const template = createApplicationMenuTemplate({
-      appName: 'Taste Code',
-      isMacOS: platform === 'macOS',
       isDevelopment: false,
       shortcuts: {},
       onAction,
@@ -31,7 +29,6 @@ describe('application menu', () => {
     settings.click?.(settings as never, undefined, { triggeredByAccelerator: true } as never)
     expect(onAction).toHaveBeenLastCalledWith('settings', 'accelerator')
     expect(template.map((item) => item.label ?? item.role)).toEqual([
-      ...(platform === 'macOS' ? ['Taste Code'] : []),
       'File',
       'Edit',
       'View',
@@ -46,8 +43,6 @@ describe('application menu', () => {
 
   it('uses current custom shortcuts and leaves unassigned actions free', () => {
     const template = createApplicationMenuTemplate({
-      appName: 'Taste Code',
-      isMacOS: false,
       isDevelopment: false,
       shortcuts: {
         toggleSidebar: { key: 's', primary: true, alt: true },
@@ -86,8 +81,6 @@ describe('application menu', () => {
 describe('application menu for a page that owns its keys', () => {
   const template = (pageOwnsKeys: boolean) =>
     createApplicationMenuTemplate({
-      appName: 'Taste Code',
-      isMacOS: false,
       isDevelopment: false,
       shortcuts: {},
       onAction: vi.fn(),

@@ -33,6 +33,7 @@ import { HelperRows, helperList, helperOf, savedEvents } from '../chat/helpers'
 import { clip } from '../chat/items'
 import { createLocal } from '../chat/local'
 import { blankInfo, ChatMirror, type Entry } from '../chat/mirror'
+import { answerWait } from '../chat/questions'
 import { FLUSH_MS, picks } from '../chat/service'
 import { NO_REASON, notAnswered, notRead, notStopped, SECRET_ANSWER } from '../chat/words'
 import { omitted } from './words'
@@ -563,7 +564,11 @@ export function createHelpersService(deps: {
   return {
     handles(message) {
       if (message.type === 'chat.helpers' || message.type === 'chat.helper') return true
-      if (message.type === 'chat.answer' || message.type === 'chat.stop')
+      if (
+        message.type === 'chat.answer' ||
+        message.type === 'chat.questionWait' ||
+        message.type === 'chat.stop'
+      )
         return talks.has(message.chat)
       return false
     },
@@ -576,6 +581,11 @@ export function createHelpersService(deps: {
         case 'chat.answer': {
           const talk = talks.get(message.chat)
           return talk ? answer(talk, message) : undefined
+        }
+        case 'chat.questionWait': {
+          const talk = talks.get(message.chat)
+          const asked = talk?.mirror.questionOf(String(message.item))
+          return void answerWait({ request, emit }, message, talk?.child, asked?.id)
         }
         case 'chat.stop': {
           const talk = talks.get(message.chat)

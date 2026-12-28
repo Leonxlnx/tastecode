@@ -1,0 +1,178 @@
+/**
+ * Icons for Settings' rows that the app had none for, or only in thin lines: every row's icon is a
+ * solid shape on 16, with what belongs into it cut out, so that a page's icons weigh the same.
+ */
+import type { ReactNode } from 'react'
+import { useMaskId } from '../icons'
+
+function Solid({ cut, children }: { cut?: ReactNode; children: ReactNode }) {
+  const id = useMaskId('row')
+  return (
+    <svg className="nd-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+      {cut && (
+        <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
+          <rect width="16" height="16" fill="#fff" />
+          <g
+            fill="none"
+            stroke="#000"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            {cut}
+          </g>
+        </mask>
+      )}
+      <g mask={cut ? `url(#${id})` : undefined}>{children}</g>
+    </svg>
+  )
+}
+
+const Disc = () => <circle cx="8" cy="8" r="6.8" />
+const Plate = () => <rect x="1.6" y="1.6" width="12.8" height="12.8" rx="3.6" />
+
+export const BellIcon = () => (
+  <Solid>
+    <path d="M8 1.2a4.7 4.7 0 0 1 4.7 4.7c0 2.1.4 3.2 1.2 4.1.6.8.1 1.9-.9 1.9H3c-1 0-1.5-1.1-.9-1.9.8-.9 1.2-2 1.2-4.1A4.7 4.7 0 0 1 8 1.2Z" />
+    <path d="M5.8 13h4.4a2.3 2.3 0 0 1-4.4 0Z" />
+  </Solid>
+)
+
+/** Sends one now. */
+export const TryIcon = () => (
+  <Solid cut={<path d="M6.7 5.6v4.8L10.6 8Z" fill="#000" strokeWidth="1" />}>
+    <Disc />
+  </Solid>
+)
+
+export const BulletsIcon = () => (
+  <Solid cut={<path d="M4.9 5.9h.01M4.9 10.1h.01M7.6 5.9h3.7M7.6 10.1h3.7" />}>
+    <Plate />
+  </Solid>
+)
+
+export const ArchiveBoxIcon = () => (
+  <Solid cut={<path d="M6.6 9.4h2.8" />}>
+    <rect x="1.4" y="1.9" width="13.2" height="3.7" rx="1.3" />
+    <path d="M2.3 6.7h11.4v4.7a2.6 2.6 0 0 1-2.6 2.6H4.9a2.6 2.6 0 0 1-2.6-2.6Z" />
+  </Solid>
+)
+
+/** A tab, its close button on one of its sides. */
+export const TabSideIcon = ({ side }: { side: 'left' | 'right' }) => (
+  <Solid
+    cut={
+      <path
+        d="m3.9 6.8 2.4 2.4m0-2.4L3.9 9.2"
+        transform={side === 'left' ? undefined : 'translate(16 0) scale(-1 1)'}
+        strokeWidth="1.4"
+      />
+    }
+  >
+    <rect x="1" y="3" width="14" height="10" rx="3" />
+  </Solid>
+)
+
+/** Once more. */
+export const AgainIcon = () => (
+  <Solid cut={<path d="M10.9 8.2a2.95 2.95 0 1 1-.9-2.2M10.8 4.5v1.8H9" strokeWidth="1.4" />}>
+    <Disc />
+  </Solid>
+)
+
+export const ClockIcon = () => (
+  <Solid cut={<path d="M8 4.8V8l2.2 1.4" />}>
+    <Disc />
+  </Solid>
+)
+
+/** What a release brought. */
+export const NewsIcon = () => (
+  <Solid cut={<path d="M5 5.5h6M5 8.1h6M5 10.7h3.2" strokeWidth="1.4" />}>
+    <Plate />
+  </Solid>
+)
+
+export const DropIcon = () => (
+  <Solid>
+    <path d="M8 1.2c2.8 2.8 4.8 5.2 4.8 8a4.8 4.8 0 0 1-9.6 0c0-2.8 2-5.2 4.8-8Z" />
+  </Solid>
+)
+
+/** Two looks in one: a disc, half of it open. */
+export const LookIcon = () => (
+  <Solid cut={<path d="M8 3.6a4.4 4.4 0 0 0 0 8.8Z" fill="#000" stroke="none" />}>
+    <Disc />
+  </Solid>
+)
+
+/** Something on its way. */
+export const MotionIcon = () => (
+  <Solid cut={<path d="M5 5.6 7.4 8 5 10.4M8.8 5.6 11.2 8l-2.4 2.4" />}>
+    <Disc />
+  </Solid>
+)
+
+/** Work passed on. */
+export const HandOnIcon = () => (
+  <Solid cut={<path d="M4.8 8h6M8.4 5.5 10.9 8l-2.5 2.5" />}>
+    <Disc />
+  </Solid>
+)
+
+/** The size of the words. */
+export const LettersIcon = () => (
+  <Solid cut={<path d="M5 11.2 8 4.6l3 6.6M6.1 9.1h3.8" strokeWidth="1.4" />}>
+    <Plate />
+  </Solid>
+)
+
+export const HandsetIcon = () => (
+  <Solid cut={<path d="M7 11.9h2" />}>
+    <rect x="3.6" y="1.2" width="8.8" height="13.6" rx="2.4" />
+  </Solid>
+)
+
+export const SunIcon = () => (
+  <Solid>
+    <circle cx="8" cy="8" r="3.3" />
+    {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => (
+      <rect
+        key={angle}
+        x="7.2"
+        y="0.9"
+        width="1.6"
+        height="2.5"
+        rx=".8"
+        transform={`rotate(${angle} 8 8)`}
+      />
+    ))}
+  </Solid>
+)
+
+export const MoonIcon = () => (
+  <Solid>
+    <path d="M6.7 1.6a.6.6 0 0 1 .5.9 5 5 0 0 0 6.3 6.3.6.6 0 0 1 .8.7A6.6 6.6 0 1 1 6.7 1.6Z" />
+  </Solid>
+)
+
+/** What stands over New chat: its large words. */
+export const HeadlineIcon = () => (
+  <Solid cut={<path d="M4.8 5.6V5h6.4v.6M8 5v6M6.7 11h2.6" strokeWidth="1.4" />}>
+    <Plate />
+  </Solid>
+)
+
+/** Chats that come over from elsewhere. */
+export const BringIcon = () => (
+  <Solid cut={<path d="M8 4.7v5M5.8 7.7 8 9.9l2.2-2.2M5.2 11.6h5.6" strokeWidth="1.4" />}>
+    <Plate />
+  </Solid>
+)
+
+/** A theme: its colours side by side. */
+export const ThemeIcon = () => (
+  <Solid cut={<path d="M8 2v12M2 8h12" strokeWidth="1.3" />}>
+    <Plate />
+  </Solid>
+)

@@ -1,16 +1,16 @@
 /**
- * A plan a turn in plan mode handed back (TasteCode's), drawn like the designer's wrap-up box
- * (WrapBox in items.tsx): the plan on a white card resting on its grey tray, and under it,
- * for the newest plan while nothing has been said since, "Build it" and "Revise". Build it
- * leaves plan mode and tells the agent to go ahead; Revise keeps plan mode on and puts you in
- * the chat box to say what to change.
+ * A plan an agent handed over (TasteCode's), drawn like the designer's wrap-up box (WrapBox in
+ * items.tsx): the plan on a white card resting on its grey tray, and under it, for the newest
+ * plan while nothing has been said since, "Build it" and "Revise". Build it tells the agent to
+ * go ahead; Revise puts you in the chat box to say what to change. The chat box asks for no
+ * plans any more: they are from chats of before, from another client, or the agent's own idea.
  */
 import { useRef } from 'react'
 import type { ChatInfo, ChatItem } from '@yolren/contracts'
 import { Markdown } from './Markdown'
 import { PLAN_WORDS } from './plan'
 import { withTier } from './setupTier'
-import { sendMessage, setChatSetup } from './store'
+import { sendMessage } from './store'
 import '../styles/features/plan.css'
 
 type PlanText = Extract<ChatItem, { kind: 'text' }>
@@ -33,11 +33,9 @@ export function PlanCard({
   const box = useRef<HTMLElement>(null)
   const build = () => {
     if (!info) return
-    setChatSetup(chat, { plan: false })
-    sendMessage(chat, [{ text: PLAN_WORDS.buildMessage }], withTier({ ...info.setup, plan: false }))
+    sendMessage(chat, [{ text: PLAN_WORDS.buildMessage }], withTier(info.setup))
   }
   const revise = () => {
-    if (info?.setup.plan !== true) setChatSetup(chat, { plan: true })
     box.current
       ?.closest('.yl-page')
       ?.querySelector<HTMLElement>('.yl-chat__field')

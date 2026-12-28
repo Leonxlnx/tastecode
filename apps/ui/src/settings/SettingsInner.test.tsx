@@ -52,6 +52,7 @@ let closed = 0
 beforeEach(() => {
   closed = 0
   page = document.createElement('div')
+  page.className = 'nd'
   document.body.append(page)
   root = createRoot(page)
   act(() =>
@@ -64,6 +65,7 @@ beforeEach(() => {
       />,
     ),
   )
+  act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -74,20 +76,29 @@ const press = (key: string) =>
   act(() => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
   })
-const button = (words: string, within: ParentNode = page) =>
-  [...within.querySelectorAll('button')].find((one) => one.textContent === words)!
+
+/** Picks something from the menu at an account's end. */
+const more = async (row: Element, what: string) => {
+  act(() => row.querySelector<HTMLElement>('[aria-label^="More for"]')!.click())
+  const found = [...page.querySelectorAll<HTMLElement>('[role="option"]')].find((one) =>
+    one.textContent?.includes(what),
+  )
+  act(() => found!.click())
+  // The menu is on its way out for a moment.
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 160)))
+}
 
 describe('Settings: Escape closes what is open inside it first', () => {
-  it('closes a Remove confirmation, then Settings', () => {
+  it('closes a Remove confirmation, then Settings', async () => {
     const work = page.querySelectorAll('.yl-set__account')[1]!
     act(() => work.querySelector<HTMLButtonElement>('button.yl-set__row')!.click())
-    act(() => button('Remove', work).click())
-    expect(work.querySelector('.yl-set__ask span')).not.toBeNull()
+    await more(work, 'Remove')
+    const asked = () => work.querySelector('.yl-room[data-open] .yl-set__ask span')
+    expect(asked()).not.toBeNull()
 
     press('Escape')
     expect(closed).toBe(0)
-    expect(work.querySelector('.yl-set__ask span')).toBeNull()
-    expect(button('Remove', work)).toBeDefined()
+    expect(asked()).toBeNull()
 
     press('Escape')
     expect(closed).toBe(1)
@@ -107,10 +118,10 @@ describe('Settings: Escape closes what is open inside it first', () => {
 
 describe('Settings › Agents: Remove', () => {
   // It said "this account and its settings", but the account's folder and its sign-in stay.
-  it('says what stays on the computer', () => {
+  it('says what stays on the computer', async () => {
     const work = page.querySelectorAll('.yl-set__account')[1]!
     act(() => work.querySelector<HTMLButtonElement>('button.yl-set__row')!.click())
-    act(() => button('Remove', work).click())
+    await more(work, 'Remove')
     const asked = work.querySelector('.yl-set__ask span')?.textContent ?? ''
     expect(asked).toContain('Its folder and sign-in stay on this computer.')
     expect(asked).not.toContain('its settings')

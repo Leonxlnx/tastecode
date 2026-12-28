@@ -13,8 +13,7 @@
  *
  * The state is the engine's (features/phone/phone.ts), which answers from TasteCode's
  * server with the classic client's behaviour. Phone is in some builds only: until the
- * server says this one has it, `PhoneNavIcon` marks Settings' nav row and the stylesheet
- * leaves the row out. Styles: styles/features/phone.css.
+ * server says this one has it, Settings leaves the page out. Styles: styles/features/phone.css.
  */
 import { Fold } from '../Fold'
 import { Gliding } from '../Gliding'
@@ -32,10 +31,12 @@ import {
   usePhone,
 } from '../features/phone/phone'
 import { modulePixels, qrPath } from '../features/phone/qr'
-import { CopyIcon, PlusIcon, RunningIcon } from '../icons'
+import { CopyIcon, GlobeIcon, PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { PRODUCT_NAME } from '../product'
-import { Heading, Toggle } from '../Settings'
+import { Heading, PageTop, Toggle } from '../Settings'
+import { SettingRow, Sign } from './parts'
+import { HandsetIcon } from './RowIcons'
 import '../styles/features/phone.css'
 import { copyText } from '../clipboard'
 
@@ -48,37 +49,12 @@ const KIND: Record<PhoneAddress['kind'], string> = {
   tailscale: 'Tailscale',
 }
 
-/** Phone, in Settings' sections: a phone, solid, its home bar cut out. Marks its row
-    `data-hidden` while this build has no phone access (or it isn't known yet). */
-export function PhoneNavIcon() {
-  const { available } = usePhone()
-  return <PhoneIcon hidden={!available} />
-}
-
-function PhoneIcon({ size = 16, hidden = false }: { size?: number; hidden?: boolean }) {
-  return (
-    <svg
-      className="nd-icon f-phone-icon"
-      data-hidden={hidden || undefined}
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      aria-hidden
-    >
-      <path
-        fillRule="evenodd"
-        d="M6.25 1.25h3.5a2.5 2.5 0 0 1 2.5 2.5v8.5a2.5 2.5 0 0 1-2.5 2.5h-3.5a2.5 2.5 0 0 1-2.5-2.5v-8.5a2.5 2.5 0 0 1 2.5-2.5ZM7.4 11.6h1.2a.65.65 0 0 1 0 1.3H7.4a.65.65 0 0 1 0-1.3Z"
-      />
-    </svg>
-  )
-}
-
 export function Phone() {
   const phone = usePhone()
   if (!phone.known) {
     return (
       <>
-        <Heading title="Phone access" />
+        <PageTop title="Phone access" />
         <div className="yl-set__sheet">
           <div className="yl-set__card">
             {phone.failed ? (
@@ -99,7 +75,7 @@ export function Phone() {
   if (!phone.available) {
     return (
       <>
-        <Heading title="Phone access" />
+        <PageTop title="Phone access" />
         <p className="yl-set__hint">Phone access isn’t part of this build.</p>
       </>
     )
@@ -125,23 +101,24 @@ function Access({ phone }: { phone: PhoneState }) {
   const issue = phone.error ?? failed
   return (
     <>
-      <Heading title="Phone access" />
-      <p className="yl-set__hint">
-        Follow and answer your chats from your iPhone. The agents keep working on this computer.
-      </p>
+      <PageTop title="Phone access" />
       <Gliding
         className="yl-set__sheet"
         of={`${phone.enabled} ${phone.addresses.length} ${issue ?? ''}`}
       >
         <div className="yl-set__card">
           <Toggle
-            label="Phone access"
+            icon={<HandsetIcon />}
+            label="Use your chats on your iPhone"
             detail="Over your Wi-Fi or Tailscale, encrypted from end to end"
             on={on}
             onChange={setPhoneAccess}
           />
           {phone.enabled && phone.addresses.length > 0 && (
-            <div className="f-phone-reach">
+            <div className="f-phone-reach" data-big="">
+              <Sign>
+                <GlobeIcon />
+              </Sign>
               <span className="yl-set__words">
                 <span className="yl-set__label">This computer’s address</span>
                 <span className="yl-set__about">Port {phone.port}</span>
@@ -184,31 +161,36 @@ function Phones({ phone }: { phone: PhoneState }) {
   return (
     <>
       <Heading title="Paired phones" />
-      <p className="yl-set__hint">
-        Press Pair a phone, then scan the code with {PRODUCT_NAME} on your iPhone.
-      </p>
       <Gliding
         className="yl-set__sheet"
         of={[phone.devices.map((one) => one.id), phone.pairing ? 'code' : 'add', failed].join(' ')}
       >
         <div className="yl-set__card">
-          {phone.devices.length === 0 ? (
-            <p className="yl-set__loading">No phone yet.</p>
-          ) : (
-            phone.devices.map((device) => (
-              <PhoneRow
-                key={device.id}
-                device={device}
-                now={now}
-                removing={phone.busy?.action === 'remove' && phone.busy.device === device.id}
-                error={
-                  phone.failed?.action === 'remove' && phone.failed.device === device.id
-                    ? phone.failed.error
-                    : undefined
-                }
-              />
-            ))
-          )}
+          {phone.devices.length === 0
+            ? !phone.pairing && (
+                <SettingRow
+                  icon={<HandsetIcon />}
+                  label="Pair your iPhone"
+                  info={`Scan a code with ${PRODUCT_NAME} on it, and your chats are there`}
+                >
+                  <button className="yl-set__btn" data-ink="" disabled={making} onClick={pairPhone}>
+                    {making ? 'Making a code…' : 'Show code'}
+                  </button>
+                </SettingRow>
+              )
+            : phone.devices.map((device) => (
+                <PhoneRow
+                  key={device.id}
+                  device={device}
+                  now={now}
+                  removing={phone.busy?.action === 'remove' && phone.busy.device === device.id}
+                  error={
+                    phone.failed?.action === 'remove' && phone.failed.device === device.id
+                      ? phone.failed.error
+                      : undefined
+                  }
+                />
+              ))}
         </div>
         {phone.pairing ? (
           <Code
@@ -216,7 +198,7 @@ function Phones({ phone }: { phone: PhoneState }) {
             serverName={phone.serverName}
             cancelling={phone.busy?.action === 'cancel'}
           />
-        ) : (
+        ) : phone.devices.length === 0 ? null : (
           <button className="yl-set__add" disabled={making} onClick={pairPhone}>
             <span className="yl-set__icon">
               {making ? <RunningIcon kind="chase" /> : <PlusIcon />}

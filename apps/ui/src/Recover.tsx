@@ -59,7 +59,7 @@ export class RecoverPart extends Component<{ children: ReactNode }, { failed: bo
       <div className="yl-empty" role="alert">
         <p className="yl-empty__title">Something went wrong here</p>
         <p className="yl-empty__detail">Everything else goes on.</p>
-        <button className="yl-button" onClick={() => this.setState({ failed: false })}>
+        <button className="yl-button yl-hov" onClick={() => this.setState({ failed: false })}>
           Try again
         </button>
       </div>
@@ -78,7 +78,7 @@ export function RecoverView() {
           <p className="yl-empty__detail">
             The window ran into an error. Reload to carry on; your chats are kept.
           </p>
-          <button className="yl-button" onClick={() => location.reload()}>
+          <button className="yl-button yl-hov" onClick={() => location.reload()}>
             Reload
           </button>
         </div>

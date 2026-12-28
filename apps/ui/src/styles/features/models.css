@@ -1,0 +1,259 @@
+/* The model picker's colour (features/agentset/tint.ts) on the picker, the effort slider and the
+   mode at its end (ModeButton.tsx). Without a data-tint all of it is ink. */
+
+[data-tint='violet'] {
+  --f-tint: var(--th-action, light-dark(rgb(118 86 230), rgb(170 150 255)));
+  --f-tint-fill: var(--th-action, light-dark(rgb(118 86 230), rgb(122 92 224)));
+  --f-tint-on: var(--th-on-action, #ffffff);
+}
+
+[data-tint='rose'] {
+  --f-tint: light-dark(#c2459f, #f3a0dc);
+  --f-tint-fill: light-dark(#c2459f, #b8408f);
+  --f-tint-on: #ffffff;
+}
+
+[data-tint='blue'] {
+  --f-tint: light-dark(#2f6bdc, #93b9ff);
+  --f-tint-fill: light-dark(#2f6bdc, #3a6fd6);
+  --f-tint-on: #ffffff;
+}
+
+[data-tint='teal'] {
+  --f-tint: light-dark(#0f7c8a, #7fd6e2);
+  --f-tint-fill: light-dark(#0f7c8a, #1b7683);
+  --f-tint-on: #ffffff;
+}
+
+[data-tint='green'] {
+  --f-tint: light-dark(#1d7f54, #86dcae);
+  --f-tint-fill: light-dark(#1d7f54, #23794f);
+  --f-tint-on: #ffffff;
+}
+
+/* ---------- The effort slider ---------- */
+
+:root .nd .nd-effort[data-tint] {
+  --nd-accent: var(--f-tint-fill);
+  --nd-effort-fill-a: var(--f-tint-fill);
+  --nd-effort-fill-b: var(--f-tint-fill);
+}
+
+.nd-effort[data-tint] .nd-effort__label b {
+  color: var(--f-tint);
+}
+
+/* The chat box says the mode is on in its colour. */
+.nd .yl-chat__model .nd-effort-trigger[data-mode][data-tint] {
+  color: var(--f-tint);
+}
+
+/* ---------- The mode at the slider's end ---------- */
+
+/* Its name on a seat of the thumb's own height and inset. Every layer of the slider (the track, the
+   fill, the thumb) has its copy, in its own ink, so the name turns colour as they pass over it. */
+.f-seat {
+  position: absolute;
+  top: 3px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  border-radius: 13px;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.f-seat > svg {
+  flex: none;
+  fill: currentColor;
+  opacity: 0.75;
+}
+
+.f-seat--measure {
+  visibility: hidden;
+}
+
+.f-seat--track {
+  background: rgb(var(--yl-fg) / 5%);
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.nd-effort__slider[data-lit] .f-seat--track {
+  background: rgb(var(--yl-fg) / 9%);
+  color: var(--nd-text);
+}
+
+.nd-effort__fill .f-seat {
+  color: var(--f-tint-on, #ffffff);
+}
+
+.nd-effort__thumb .f-seat {
+  color: #1d1d20;
+}
+
+/* What a mode beside the level fills: the rest of the track, softer than the level's own fill, and
+   the seat at its end in full. */
+.nd-effort__fill.f-past {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--nd-effort-fill-b) 26%, var(--nd-effort-track)),
+    color-mix(in srgb, var(--nd-effort-fill-b) 62%, var(--nd-effort-track))
+  );
+}
+
+.f-past .f-seat > svg {
+  opacity: 1;
+}
+
+/* Switched on, a light runs along it once, to the name. */
+.nd-effort__slider[data-more] .f-past::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 42%), transparent) no-repeat;
+  background-size: 90px 100%;
+  animation: f-past-light 720ms cubic-bezier(0.4, 0, 0.2, 1) 120ms both;
+}
+
+@keyframes f-past-light {
+  from {
+    background-position: -90px 0;
+  }
+
+  to {
+    background-position: calc(100% + 90px) 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-effort__slider[data-more] .f-past::before {
+    content: none;
+  }
+}
+
+.f-past .f-seat {
+  background: var(--nd-effort-fill-b);
+}
+
+.f-mode {
+  position: absolute;
+  top: 3px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  outline: none;
+  background: none;
+  cursor: pointer;
+}
+
+/* Inside the seat: around it, the ring would lie on the fill in the fill's own colour. */
+.f-mode:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: -2px;
+}
+
+.f-mode[aria-checked='true']:not([data-instead]):focus-visible {
+  outline-color: var(--f-tint-on, #ffffff);
+}
+
+/* ---------- The picker ---------- */
+
+/* The model in use: its name, its check and the dot at its agent. */
+.yl-mp .yl-dd__item[data-tint][aria-selected='true'] :is(.yl-dd__label, .yl-mp__check) {
+  color: var(--f-tint);
+}
+
+.yl-mp .yl-dd__item[data-tint][aria-selected='true'] .yl-dd__label {
+  font-weight: 500;
+}
+
+.yl-mp__dot[data-tint] {
+  background: var(--f-tint);
+}
+
+.yl-mp[data-tint] .yl-mp__input {
+  caret-color: var(--f-tint);
+}
+
+/* ---------- Its card ---------- */
+
+/* Its height glides from one model to the next: what doesn't fit yet waits under the foot. */
+.f-about {
+  display: flow-root;
+  overflow: clip;
+}
+
+.yl-mpi__body[data-tint] .yl-mpi__logo {
+  background: color-mix(in srgb, var(--f-tint) 11%, transparent);
+  color: var(--f-tint);
+  transition:
+    background-color 200ms ease,
+    color 200ms ease;
+}
+
+.yl-mpi__body[data-tint] .yl-mpi__meter > span[data-on] {
+  background: var(--f-tint);
+}
+
+/* ---------- The choice, in Settings › Models ---------- */
+
+.f-tints {
+  display: flex;
+  gap: 12px;
+  margin-left: auto;
+  padding: 4px;
+}
+
+.f-tints__one {
+  --own: var(--f-tint, var(--nd-text));
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--own);
+}
+
+/* Every family its own: a slice of each. */
+.f-tints__one[data-each] {
+  --own: var(--nd-text-3);
+  background: conic-gradient(
+    light-dark(#c2459f, #f3a0dc) 0 25%,
+    light-dark(rgb(118 86 230), rgb(170 150 255)) 0 50%,
+    light-dark(#2f6bdc, #93b9ff) 0 75%,
+    light-dark(#0f7c8a, #7fd6e2) 0
+  );
+}
+
+.f-tints__one::after {
+  position: absolute;
+  inset: -3.5px;
+  border: 1.5px solid var(--own);
+  border-radius: 50%;
+  opacity: 0;
+  content: '';
+  scale: 0.8;
+  transition:
+    opacity 160ms ease,
+    scale 260ms var(--nd-glide);
+}
+
+.f-tints__one:is([aria-checked='true'], :hover)::after {
+  opacity: 0.45;
+  scale: 1;
+}
+
+.f-tints__one[aria-checked='true']::after {
+  opacity: 1;
+}
+
+.f-tints__one:focus-visible {
+  outline: 2px solid var(--own);
+  outline-offset: 5px;
+}

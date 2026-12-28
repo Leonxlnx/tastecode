@@ -18,6 +18,7 @@ export const THREAD_ROW_TABLES = [
   'thread_runtime_state',
   'thread_approvals',
   'thread_settings',
+  'thread_questions',
   'recovery_errors',
   'queued_turns',
   'restore_undos',

@@ -298,8 +298,8 @@ describe('declared provider controls', () => {
     const claude = registry.forProvider('claude-code')
     expect(claude.listMcpServers).toBeDefined()
     expect(claude.listCommands).toBeDefined()
-    // Claude's skills arrive only as commands; Grok's probe also names them as skills.
-    expect(claude.listSkills).toBeUndefined()
+    // Claude's skills are read from its folders; Grok's probe names them.
+    expect(claude.listSkills).toBeDefined()
     const grok = registry.forProvider('grok')
     expect(grok.listMcpServers).toBeDefined()
     expect(grok.listCommands).toBeDefined()

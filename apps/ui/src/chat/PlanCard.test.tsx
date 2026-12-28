@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import type { Agent, ChatInfo } from '@yolren/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const store = vi.hoisted(() => ({ sendMessage: vi.fn(), setChatSetup: vi.fn() }))
+const store = vi.hoisted(() => ({ sendMessage: vi.fn() }))
 const agentsState = vi.hoisted(() => ({ current: [] as Agent[] }))
 vi.mock('./store', () => store)
 vi.mock('./Markdown', () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }))
@@ -17,8 +17,7 @@ const { setFast } = await import('../features/agentset/fast')
 const { setMode } = await import('../features/agentset/modes')
 
 const SETUP = { agent: 'claude-code', model: 'opus', effort: 'high', mode: 'auto' as const }
-const info = (plan?: boolean) =>
-  ({ setup: { ...SETUP, ...(plan ? { plan } : {}) } }) as unknown as ChatInfo
+const info = { setup: SETUP } as unknown as ChatInfo
 
 async function draw(props: Partial<Parameters<typeof PlanCard>[0]> = {}) {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -37,7 +36,7 @@ async function draw(props: Partial<Parameters<typeof PlanCard>[0]> = {}) {
       <PlanCard
         chat="chat-1"
         item={{ id: 'p1', kind: 'text', text: '# Plan\n\n1. Do it', plan: 'native' }}
-        info={info(true)}
+        info={info}
         ready
         {...props}
       />,
@@ -65,20 +64,19 @@ describe('the plan card', () => {
     expect(button(PLAN_WORDS.revise)).toBeDefined()
   })
 
-  it('leaves plan mode and tells the agent to go ahead on Build it', async () => {
+  it('tells the agent to go ahead on Build it', async () => {
     const { button } = await draw()
     await act(async () => button(PLAN_WORDS.build)!.click())
-    expect(store.setChatSetup).toHaveBeenCalledWith('chat-1', { plan: false })
-    expect(store.sendMessage).toHaveBeenCalledWith('chat-1', [{ text: PLAN_WORDS.buildMessage }], {
-      ...SETUP,
-      plan: false,
-    })
+    expect(store.sendMessage).toHaveBeenCalledWith(
+      'chat-1',
+      [{ text: PLAN_WORDS.buildMessage }],
+      SETUP,
+    )
   })
 
-  it('keeps plan mode on and puts you in the chat box on Revise', async () => {
-    const { button, field } = await draw({ info: info(false) })
+  it('puts you in the chat box on Revise', async () => {
+    const { button, field } = await draw()
     await act(async () => button(PLAN_WORDS.revise)!.click())
-    expect(store.setChatSetup).toHaveBeenCalledWith('chat-1', { plan: true })
     expect(store.sendMessage).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(field)
   })
@@ -128,20 +126,20 @@ describe('the plan card', () => {
     expect(store.sendMessage).toHaveBeenLastCalledWith(
       'chat-1',
       [{ text: PLAN_WORDS.buildMessage }],
-      { ...SETUP, plan: false, tier: 'ultracode' },
+      { ...SETUP, tier: 'ultracode' },
     )
 
     document.body.replaceChildren()
     setFast(true)
     const codexSetup = { agent: 'codex', model: 'gpt-5', effort: 'high', mode: 'auto' as const }
     const codex = await draw({
-      info: { setup: { ...codexSetup, plan: true } } as unknown as ChatInfo,
+      info: { setup: codexSetup } as unknown as ChatInfo,
     })
     await act(async () => codex.button(PLAN_WORDS.build)!.click())
     expect(store.sendMessage).toHaveBeenLastCalledWith(
       'chat-1',
       [{ text: PLAN_WORDS.buildMessage }],
-      { ...codexSetup, plan: false, tier: 'priority' },
+      { ...codexSetup, tier: 'priority' },
     )
   })
 })

@@ -1,4 +1,4 @@
-import type { LocalUsageRecord } from '@harness/contracts'
+import type { LocalUsageRecord, Model } from '@harness/contracts'
 
 type TokenCounts = LocalUsageRecord['tokens']
 
@@ -137,12 +137,14 @@ export const MODEL_PRICES: readonly ModelPrice[] = [
   listedOn(ANTHROPIC_PRICING, '2026-11-20')(['claude-fable-5-2'], usd(8, 0.2, 40)),
   anthropic(['claude-fable-5-1'], usd(10, 0.25, 50)),
   anthropic(['claude-fable-5'], usd(10, 1, 50)),
+  listedOn(ANTHROPIC_PRICING, '2026-12-26')(['claude-opus-5-6'], usd(4, 0.2, 20)),
   anthropic(['claude-opus-5-5'], usd(4, 0.2, 20)),
   anthropic(
     ['claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-opus-4-5'],
     usd(5, 0.5, 25),
   ),
   anthropic(['claude-opus-4-1', 'claude-opus-4'], usd(15, 1.5, 75)),
+  listedOn(ANTHROPIC_PRICING, '2026-12-26')(['claude-sonnet-5-6'], usd(2, 0.1, 10)),
   anthropic(['claude-sonnet-5-5'], usd(2, 0.1, 10)),
   // Launched as introductory pricing; the page now lists it as the standard price.
   anthropic(['claude-sonnet-5'], usd(2, 0.2, 10)),
@@ -200,6 +202,23 @@ export function modelRate(model: string, date: string): ModelRate | undefined {
   )
   const price = family ? priceOn(PRICES_BY_MODEL.get(family), date) : undefined
   return price ? rateOf(price, 'family') : undefined
+}
+
+/**
+ * What a listed model costs on `date`, for the model picker. An agent can list a model under an
+ * alias (`opus`) or with a suffix of its own (`claude-fable-5-1[1m]`): then its family and
+ * generation name it.
+ */
+export function listPrice(
+  model: Pick<Model, 'id' | 'family' | 'generation'>,
+  date: string,
+): { input: number; output: number } | undefined {
+  const rate =
+    modelRate(model.id, date) ??
+    (model.family && model.generation
+      ? modelRate(`${model.family}-${model.generation}`, date)
+      : undefined)
+  return rate && { input: rate.input, output: rate.output }
 }
 
 function priceOn(prices: readonly ModelPrice[] | undefined, date: string) {

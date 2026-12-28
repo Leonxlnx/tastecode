@@ -8,7 +8,7 @@ export function Nothing({ chat, data }: { chat: string; data: ReturnType<typeof 
       <div className="yl-empty" role="alert">
         <p className="yl-empty__title">This chat couldn’t be read</p>
         <p className="yl-empty__detail">{data.failed}</p>
-        <button className="yl-button" onClick={() => openChat(chat)}>
+        <button className="yl-button yl-hov" onClick={() => openChat(chat)}>
           Try again
         </button>
       </div>

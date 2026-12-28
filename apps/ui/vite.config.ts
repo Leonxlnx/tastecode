@@ -27,7 +27,7 @@ const productName: Plugin = {
   transformIndexHtml: (html) => html.replaceAll('__PRODUCT_NAME__', PRODUCT_NAME),
 }
 
-/** Asks for the letters of New chat's one big sentence (features/home/HomeLine.tsx) with the page itself,
+/** Asks for the letters of what stands over New chat's box (features/home/HomeFace.tsx) with the page itself,
     before any script runs, so they are there when the page is. */
 const startFont: Plugin = {
   name: 'start-font',

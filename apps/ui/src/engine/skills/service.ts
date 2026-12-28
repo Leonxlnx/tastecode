@@ -89,7 +89,9 @@ export function createSkillsService(deps: {
       },
       picker: pickFolder !== undefined,
       skills: list?.capabilities.inventory
-        ? list.skills.filter((skill) => skill.scope === 'project').map(skillOf)
+        ? list.skills
+            .filter((skill) => skill.scope === 'project' || skill.scope === 'user')
+            .map(skillOf)
         : [],
       included: list?.skills.filter(isIncluded).map(skillOf) ?? [],
       problems: list?.errors.map(({ path, message }) => ({ path, message })) ?? [],

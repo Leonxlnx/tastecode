@@ -402,7 +402,7 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
-  it('gives a slow Claude Code a minute to start', async () => {
+  it('gives a slow Claude Code three minutes to start', async () => {
     vi.useFakeTimers()
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({
@@ -417,9 +417,9 @@ describe('Claude Agent SDK session', () => {
       const starting = adapter.startThread('/repo').finally(() => {
         settled = true
       })
-      const failed = expect(starting).rejects.toThrow('Claude Code did not start within a minute.')
-      // Measured starts took up to 44 s on a busy machine; 15 s failed them.
-      await vi.advanceTimersByTimeAsync(59_999)
+      const failed = expect(starting).rejects.toThrow('Claude Code did not start within 3 minutes.')
+      // Starts took over a minute while the machine rendered a video.
+      await vi.advanceTimersByTimeAsync(179_999)
       expect(settled).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
       await failed

@@ -18,10 +18,10 @@ vi.mock('../features/computer/computer', () => ({
 // Settings' heading and switch only: the whole Settings module would start the window's engine.
 vi.mock('../Settings', () => ({
   Heading: ({ title }: { title: string }) => <h2>{title}</h2>,
-  Toggle: ({ label, detail, on }: { label: string; detail: string; on: boolean }) => (
+  Toggle: ({ label, info, on }: { label: string; info: string; on: boolean }) => (
     <button role="switch" aria-checked={on}>
       <span className="label">{label}</span>
-      <span className="detail">{detail}</span>
+      <span className="info">{info}</span>
     </button>
   ),
 }))
@@ -44,23 +44,19 @@ const draw = (state: Partial<ComputerUseState>) => {
   computer.state = { known: true, available: true, enabled: false, using: [], ...state }
   act(() => root.render(<ComputerUse />))
 }
-const detail = () => host.querySelector('.detail')?.textContent
+const info = () => host.querySelector('.info')?.textContent
 const checked = () => host.querySelector('[role="switch"]')?.getAttribute('aria-checked')
 
 describe('Settings › Agents › Computer use', () => {
-  it('says that each turn asks unless the chat chose Always, and names the stop key', () => {
+  it('says that they ask first, and names the stop key', () => {
     draw({})
-    const hint = host.querySelector('.yl-set__hint')?.textContent
-    expect(hint).toBe(
-      `An agent asks first, unless you chose Always in that chat. ${COMPUTER_USE_STOP_LABEL} stops it at any time.`,
-    )
+    expect(info()).toBe(`They ask first, ${COMPUTER_USE_STOP_LABEL} stops them`)
   })
 
-  it('says what the switch gives agents, on or off', () => {
+  it('shows whether it is on', () => {
     for (const enabled of [false, true]) {
       draw({ enabled })
       expect(checked()).toBe(String(enabled))
-      expect(detail()).toBe('They can see the screen and use the mouse and keyboard')
     }
   })
 

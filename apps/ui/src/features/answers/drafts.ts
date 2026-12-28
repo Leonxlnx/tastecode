@@ -8,7 +8,7 @@
  */
 import type { ChatDraftMessage, ChatPart } from '@yolren/contracts'
 import { host } from '../../host'
-import { setCreatify, withoutCreatify } from '../composer/creatify'
+import { withoutCreatify } from '../composer/creatify'
 import { keepDraft, keptDraft, keptFiles } from '../drafts/kept'
 import { keepPath } from './paths'
 
@@ -108,11 +108,8 @@ function wait(key: string, message: Waiting) {
 /** A refused message heard: kept for its box. (Exported for the tests.) */
 export function handedBack(message: ChatDraftMessage) {
   if (!Array.isArray(message.parts)) return
-  // Creatify's marker is no file: its box has the switch on again (New chat's went to the chat
-  // that didn't start), and puts the marker on as it's sent again.
+  // Creatify's marker is no file.
   const parts = withoutCreatify(message.parts)
-  if (parts.length < message.parts.length && !message.kind)
-    setCreatify(message.gone ? null : message.chat, true)
   if (parts.length === 0) return
   // A side chat's and the editor's have boxes of their own: theirs stay out of New chat's.
   const key = !message.gone

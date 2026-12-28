@@ -1,0 +1,47 @@
+/* The icons of Settings' pages (settings/PageIcons.tsx): a tile in one colour, one white shape. */
+
+.f-pi {
+  display: block;
+  flex: none;
+}
+
+/* The tile's outline, the same all round: no light from above. */
+.f-pi__rim {
+  fill: none;
+  stroke: #fff;
+  stroke-opacity: 0.24;
+}
+
+.f-pi__shape {
+  fill: #fff;
+  stroke: #fff;
+  stroke-width: 0;
+}
+
+.f-pi__cut {
+  fill: #000;
+  stroke: #000;
+  stroke-width: 0;
+}
+
+/* Corners rounded by the pen. */
+.f-pi__soft {
+  stroke-width: 1.2px;
+  stroke-linejoin: round;
+}
+
+.f-pi__line {
+  fill: none;
+  stroke-width: 2.1px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.f-pi__line--thin {
+  stroke-width: 1.4px;
+}
+
+/* GitHub's mark is dark on light and light on dark. */
+.f-pi__turned {
+  fill: light-dark(#fff, #18181b);
+}

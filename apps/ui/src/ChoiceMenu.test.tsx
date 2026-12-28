@@ -73,6 +73,34 @@ const press = (init: KeyboardEventInit) =>
       .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
   })
 
+describe('a menu on its way out', () => {
+  it('stays as it was, whatever its owner has left to list by then', () => {
+    const anchor = createRef<HTMLButtonElement>()
+    const menu = (up: boolean) => (
+      <>
+        <button ref={anchor}>people</button>
+        <ChoiceMenu
+          open={up}
+          fromKeys={false}
+          anchor={anchor}
+          label={up ? 'People' : ''}
+          width={240}
+          {...(up ? { search: 'Find a person' } : {})}
+          choices={up ? [{ id: 'mara', label: 'mara' }] : []}
+          value=""
+          onPick={onPick}
+          onClose={() => {}}
+        />
+      </>
+    )
+    act(() => root.render(menu(true)))
+    act(() => root.render(menu(false)))
+    expect(host.querySelector('[role="option"]')?.textContent).toContain('mara')
+    expect(host.querySelector('.yl-mp__input')).not.toBeNull()
+    expect(host.textContent).not.toContain('Nothing matches')
+  })
+})
+
 describe('a menu in a modal dialog', () => {
   it('hangs in the dialog, whose outside is out of reach, and in the window otherwise', () => {
     const anchor = createRef<HTMLButtonElement>()

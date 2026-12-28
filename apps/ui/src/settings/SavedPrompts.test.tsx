@@ -38,7 +38,10 @@ const show = (state: Partial<PromptsState>) => {
   act(() => root.render(<SavedPrompts />))
 }
 const button = (words: string) =>
-  [...host.querySelectorAll('button')].find((one) => one.textContent === words)!
+  [...host.querySelectorAll('button')].find(
+    // The first one says beside it how a prompt is used.
+    (one) => one.textContent?.replace('Type / in the chat box to use one', '') === words,
+  )!
 const fill = (selector: string, value: string) =>
   act(() => {
     const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!

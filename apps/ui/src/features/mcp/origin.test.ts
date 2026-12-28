@@ -36,6 +36,6 @@ describe('where one of the agent’s own servers comes from', () => {
       'Connector',
       'Your organization',
     ])
-    expect(fromText('managed', 'X')).toBe('Set where it came from, so it’s changed there.')
+    expect(fromText('managed', 'X')).toBe('Change it where it came from.')
   })
 })

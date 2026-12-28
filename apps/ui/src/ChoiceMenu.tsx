@@ -14,16 +14,8 @@ import { PlusIcon, RunningIcon, SearchIcon } from './icons'
 import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
-import { glideHeight } from './glide'
-import {
-  EDGE,
-  EDGE_RIGHT,
-  keepInside,
-  placeOver,
-  placeSheet,
-  unfoldedHeight,
-  type Place,
-} from './menuPlace'
+import { glideHeight, heightOf } from './glide'
+import { EDGE, EDGE_RIGHT, keepInside, placeSheet, unfoldedHeight, type Place } from './menuPlace'
 
 export type Choice = {
   id: string
@@ -59,6 +51,15 @@ export type Action =
       on?: boolean
       confirm?: Confirmation
       onSelect: () => void
+      /** A switch's one setting, while it is on: a pill before the switch says it, and unfolds
+          what sets it (`panel`) under the row. */
+      tune?: {
+        label: string
+        value: string
+        mark: ReactNode
+        /** `onLeave`: a key it has no use for, back to the rows. */
+        panel: (onLeave: (e: KeyboardEvent<HTMLElement>) => void) => ReactNode
+      }
     }
   | {
       id: string
@@ -72,7 +73,11 @@ export type Action =
     }
 type Select = Extract<Action, { options: unknown }>
 
+/** From a check's end to the sheet's edge. */
+const CHECK_END = 13
 const EXIT_MS = 100
+/** The least from a menu's side to what it opens out of. */
+const NEAR_IN = 24
 const ICON_MID = 4 + 10 + 8
 const CHIP_ICON_MID = 8 + 8
 const RESIZE = { duration: 220, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
@@ -114,21 +119,21 @@ export function ChoiceMenu({
   open,
   fromKeys,
   anchor,
-  over,
   label,
   width,
-  choices,
-  value,
-  search,
+  choices: choicesIn,
+  value: valueIn,
+  search: searchIn,
   create,
   actions: actionsIn,
   twoLine: twoLineIn,
   iconMid: iconMidIn,
   centred: centredIn,
+  toEnd = false,
+  near = null,
   point: pointIn,
   heading,
   numbered: numberedIn,
-  hint: hintIn,
   onPoint,
   onPick,
   onCreate,
@@ -137,8 +142,6 @@ export function ChoiceMenu({
   open: boolean
   fromKeys: boolean
   anchor: RefObject<HTMLElement | null>
-  /** The box the button is in: the menu stands over all of it if there is room (placeOver). */
-  over?: RefObject<HTMLElement | null> | undefined
   label: string
   width: number
   choices: Choice[]
@@ -149,12 +152,14 @@ export function ChoiceMenu({
   twoLine?: boolean
   iconMid?: number
   centred?: boolean
+  /** Its checks stand under its button's arrow, for one at the end of a row. */
+  toEnd?: boolean
+  /** Where along a wide button it was pressed: the menu opens there, not at the button's start. */
+  near?: number | null
   point?: { x: number; y: number } | null
   heading?: string
+  /** The keys 1 to 9 pick a row; each says its own where the chosen one has its check. */
   numbered?: boolean
-  /** One line under the rows with the description of the row pointed at (else the chosen one),
-      instead of a second line on every row. */
-  hint?: boolean
   /** The choice pointed at or reached with the keys, or none; `null` again once it closes. */
   onPoint?: (id: string | null) => void
   onPick: (id: string) => void
@@ -163,23 +168,32 @@ export function ChoiceMenu({
       a choice closed it; one made with the mouse takes the focus along with the menu. */
   onClose: (returnFocus: boolean, picked?: boolean) => void
 }) {
-  const actions = actionsIn ?? []
+  // On its way out it stays as it was: its owner often has nothing left to list by then, and the
+  // menu said "Nothing matches" and lost its field for the moment it took to go.
+  const held = useRef({ choices: choicesIn, value: valueIn, search: searchIn, actions: actionsIn })
+  if (open)
+    held.current = { choices: choicesIn, value: valueIn, search: searchIn, actions: actionsIn }
+  const { choices, value, search } = held.current
+  const actions = held.current.actions ?? []
   const twoLine = twoLineIn ?? false
   const iconMid = iconMidIn ?? CHIP_ICON_MID
   const centred = centredIn ?? false
   const point = pointIn ?? null
   const numbered = numberedIn ?? false
-  const hint = hintIn ?? false
   const id = useId()
   const [shown, setShown] = useState(open)
   const [closing, setClosing] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [place, setPlace] = useState<Place | null>(null)
   const [fit, setFit] = useState<Place | null>(null)
+  /** It moved to stay in the window: from then on it glides there and back with what unfolds. */
+  const [moves, setMoves] = useState(false)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<string | null>(null)
   const [opened, setOpened] = useState<Action | null>(null)
   const [stepped, setStepped] = useState<1 | -1>(1)
+  /** A switch's setting was opened with the keys: they go on in it. */
+  const [tuning, setTuning] = useState(false)
   const sheet = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const view = useRef<HTMLDivElement>(null)
@@ -231,6 +245,7 @@ export function ChoiceMenu({
       setClosing(false)
       setPlace(null)
       setFit(null)
+      setMoves(false)
       setQuery('')
       setOpened(null)
       setActive(fromKeys ? `choice:${value}` : null)
@@ -261,15 +276,21 @@ export function ChoiceMenu({
       ? at.left
       : centred
         ? at.left + (at.width - width) / 2
-        : at.left + iconMid - ICON_MID
+        : toEnd
+          ? at.right - width + CHECK_END
+          : near !== null
+            ? Math.max(at.left, Math.min(near - NEAR_IN, at.right - width))
+            : at.left + iconMid - ICON_MID
     const left = Math.round(Math.max(Math.min(from, innerWidth - width - EDGE_RIGHT), EDGE))
+    // It grows out of what was pressed, wherever that is along its edge.
+    const pressed = point ? point.x : (near ?? (at.width < width ? at.left + at.width / 2 : left))
+    box.style.setProperty(
+      '--yl-from',
+      `${Math.round(Math.max(NEAR_IN, Math.min(pressed - left, width - NEAR_IN)))}px`,
+    )
     const height = box.offsetHeight
     const frame = height - list.offsetHeight
-    const whole = over?.current?.getBoundingClientRect()
-    setPlace(
-      (whole && placeOver(whole, height, frame, innerHeight)) ??
-        placeSheet(at, left, height, frame, innerHeight, !search),
-    )
+    setPlace(placeSheet(at, left, height, frame, innerHeight, !search))
   })
 
   // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it
@@ -279,7 +300,16 @@ export function ChoiceMenu({
     if (!place || !box) return
     const next = keepInside(place, unfoldedHeight(box), innerHeight)
     setFit(next === place ? null : next)
+    if (next !== place) setMoves(true)
   }, [unfolded, place])
+
+  useEffect(() => {
+    if (!tuning) return
+    setTuning(false)
+    sheet.current
+      ?.querySelector<HTMLElement>('.yl-acc[data-open] [role="slider"]')
+      ?.focus({ preventScroll: true })
+  }, [tuning])
 
   const pointed = useRef(onPoint)
   useEffect(() => {
@@ -332,7 +362,7 @@ export function ChoiceMenu({
     const box = view.current
     if (!box) return
     const watch = new ResizeObserver(() => {
-      viewHeight.current = box.getBoundingClientRect().height
+      viewHeight.current = heightOf(box)
     })
     watch.observe(box)
     return () => watch.disconnect()
@@ -353,6 +383,10 @@ export function ChoiceMenu({
     if (row && byKeys.current) row.scrollIntoView({ block: 'nearest' })
     byKeys.current = false
   })
+
+  /** A switch that is on and has a setting to open. */
+  const tuned = (row: Row | undefined): row is Extract<Row, { kind: 'action' }> =>
+    row?.kind === 'action' && 'tune' in row.action && !!row.action.tune && row.action.on === true
 
   const step = (action: Select, by: 1 | -1) => {
     const at = action.options.findIndex((option) => option.id === action.value)
@@ -461,6 +495,10 @@ export function ChoiceMenu({
       'options' in rows[at].action
     ) {
       if (unfolded !== rows[at].action.id) pick(rows[at]!, true)
+    } else if (e.key === 'ArrowRight' && tuned(rows[at])) {
+      byKeys.current = true
+      setOpened(rows[at]!.action)
+      setTuning(true)
     } else if (e.key === 'ArrowLeft' && unfolded && active?.includes(`:${unfolded}`)) {
       byKeys.current = true
       setActive(`action:${unfolded}`)
@@ -484,6 +522,21 @@ export function ChoiceMenu({
       e.preventDefault()
       e.stopPropagation()
     }
+  }
+
+  /** Keys in a switch's setting that it has no use for: Escape folds it, and up, down and Tab go
+      on from its row. */
+  const onTuneKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      focusRows()
+      setOpened(null)
+      return
+    }
+    focusRows()
+    onKeyDown(e)
   }
 
   /** Keys on Cancel or the confirming button of a question unfolded under its row. */
@@ -613,10 +666,9 @@ export function ChoiceMenu({
                   role="option"
                   aria-selected={choice.id === value}
                   aria-checked={choice.on}
-                  aria-description={hint ? choice.detail : undefined}
                   onClick={() => pick({ key, kind: 'choice', choice }, false)}
                 >
-                  {choice.icon !== undefined && <span className="yl-dd__icon">{choice.icon}</span>}
+                  {choice.icon != null && <span className="yl-dd__icon">{choice.icon}</span>}
                   {twoLine && choice.detail ? (
                     <span className="yl-dd__text">
                       <span className="yl-dd__label">{choice.label}</span>
@@ -646,14 +698,17 @@ export function ChoiceMenu({
                     </span>
                   )}
                   {choice.end != null && <span className="yl-dd__end">{choice.end}</span>}
-                  {numbered && choice.end == null && index < 9 && (
-                    <kbd className="yl-dd__key yl-cm__num">{index + 1}</kbd>
-                  )}
                   {choice.on !== undefined && (
                     <span className="yl-switch" data-on={choice.on || undefined} aria-hidden />
                   )}
-                  {checks && (
-                    <span className="yl-mp__check">{choice.id === value && <CheckIcon />}</span>
+                  {(checks || numbered) && (
+                    <span className="yl-mp__check">
+                      {choice.id === value ? (
+                        <CheckIcon />
+                      ) : (
+                        numbered && index < 9 && <kbd className="yl-cm__num">{index + 1}</kbd>
+                      )}
+                    </span>
                   )}
                 </div>
               )
@@ -663,14 +718,6 @@ export function ChoiceMenu({
             )}
           </div>
         </div>
-        {hint && (
-          <p className="yl-dd__hint" aria-hidden>
-            {(
-              choices.find((choice) => active === `choice:${choice.id}`) ??
-              choices.find((choice) => choice.id === value)
-            )?.detail ?? '\u00a0'}
-          </p>
-        )}
       </div>
 
       {actions.length > 0 && (
@@ -679,8 +726,9 @@ export function ChoiceMenu({
           {actions.map((action) => {
             const key = `action:${action.id}`
             if (!('options' in action)) {
-              const confirm = action.confirm
+              const { confirm, tune } = action
               const asking = !!confirm && unfolded === action.id
+              const tuning = !!tune && action.on === true && unfolded === action.id
               const row = (
                 <div
                   key={action.id}
@@ -694,11 +742,45 @@ export function ChoiceMenu({
                   <span className="yl-dd__icon">{action.icon}</span>
                   <span className="yl-dd__label">{action.label}</span>
                   {action.end && <span className="yl-dd__end">{action.end}</span>}
+                  {tune && (
+                    <button
+                      type="button"
+                      className="yl-cm__pill f-wait-pill"
+                      tabIndex={-1}
+                      data-off={!action.on || undefined}
+                      disabled={!action.on}
+                      aria-label={`${tune.label}: ${tune.value}`}
+                      aria-expanded={tuning}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setActive(key)
+                        setOpened(tuning ? null : action)
+                        // The keys go to what opened, and back.
+                        if (tuning) focusRows()
+                        else setTuning(true)
+                      }}
+                    >
+                      {tune.mark}
+                      {/* Folds away while the setting is open, which says it itself. */}
+                      <span className="f-wait-pill__text">
+                        <SwapText text={tune.value} still={tuning} />
+                      </span>
+                    </button>
+                  )}
                   {action.on !== undefined && (
                     <span className="yl-switch" data-on={action.on || undefined} aria-hidden />
                   )}
                 </div>
               )
+              if (tune)
+                return (
+                  <Fragment key={action.id}>
+                    {row}
+                    <div className="yl-acc" data-open={tuning || undefined} inert={!tuning}>
+                      <div className="yl-acc__inner">{tune.panel(onTuneKey)}</div>
+                    </div>
+                  </Fragment>
+                )
               if (!confirm || confirm.title) return row
               return (
                 <Fragment key={action.id}>
@@ -832,13 +914,14 @@ export function ChoiceMenu({
       aria-activedescendant={!prompt && !search && active ? `${id}-${active}` : undefined}
       data-closing={closing ? '' : undefined}
       data-side={place?.side}
+      data-moves={moves || undefined}
       style={
         place
           ? { left: place.left, top: (fit ?? place).top, bottom: (fit ?? place).bottom, width }
           : { left: 0, top: 0, width, visibility: 'hidden' }
       }
       onMouseDown={(e) => {
-        if (e.target !== input.current) e.preventDefault()
+        if (!(e.target instanceof HTMLInputElement)) e.preventDefault()
       }}
       onKeyDown={search && !prompt ? undefined : onKeyDown}
       onPointerLeave={() => setActive(null)}
