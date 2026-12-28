@@ -16,7 +16,6 @@ export const MENU_COMMANDS = [
   'openPullRequests',
   'archiveSession',
   'toggleFastMode',
-  'toggleDesignMode',
   'switchProject',
 ] as const
 
@@ -53,19 +52,6 @@ export function steppedTab(pages: Pages, step: -1 | 1): Pages | null {
   const at = pages.tabs.findIndex((tab) => tab.id === pages.on)
   const to = pages.tabs[(at + step + pages.tabs.length) % pages.tabs.length]
   return to ? { ...pages, on: to.id } : null
-}
-
-/** The chat box whose Creatify the menu's Toggle Creatify flips, for the page that's up: the
-    chat's (`chat`, its id), New chat's (null), or none (undefined) where no chat box can be
-    reached: another page, or the page hidden behind the wide right panel. */
-export function creatifyBoxOf(
-  page: string,
-  chat: string | null,
-  hidden: boolean,
-): string | null | undefined {
-  if (hidden) return undefined
-  if (page === 'new-chat') return null
-  return chat ?? undefined
 }
 
 /** The project picker the menu's Switch Project opens: the project chip of the shown page's

@@ -2,7 +2,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   archivable,
-  creatifyBoxOf,
   MENU_COMMANDS,
   menuCommandOf,
   onMenuCommand,
@@ -64,7 +63,6 @@ describe('desktop menu commands', () => {
       'openPullRequests',
       'archiveSession',
       'toggleFastMode',
-      'toggleDesignMode',
       'switchProject',
     ])
   })
@@ -86,16 +84,6 @@ describe('desktop menu commands', () => {
       .insertAdjacentHTML('beforeend', '<div class="f-agentset-welcome"></div>')
     expect(shownProjectChip(root)).toBeNull()
     expect(shownProjectChip(null)).toBeNull()
-  })
-
-  it('flips Creatify in the chat box that is up, and none elsewhere', () => {
-    expect(creatifyBoxOf('chat:abc', 'abc', false)).toBe('abc')
-    expect(creatifyBoxOf('new-chat', null, false)).toBeNull()
-    expect(creatifyBoxOf('settings', null, false)).toBeUndefined()
-    expect(creatifyBoxOf('pull-requests', null, false)).toBeUndefined()
-    // Behind the wide right panel the chat box can't be reached.
-    expect(creatifyBoxOf('chat:abc', 'abc', true)).toBeUndefined()
-    expect(creatifyBoxOf('new-chat', null, true)).toBeUndefined()
   })
 
   it('archives only a chat whose row menu offers Archive', () => {
