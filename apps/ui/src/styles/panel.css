@@ -790,6 +790,17 @@
   }
 }
 
+/* While the panel grows or gives the room back (NewDesign.tsx): each as wide as it was, and what
+   comes as wide as it will be, so nothing in them is laid out again on the way. */
+.yl-panel__card[data-glides] > :is(.yl-pane, .yl-launch) {
+  right: auto;
+  width: var(--yl-pane-was);
+}
+
+.yl-panel__card[data-glides] > :is(.yl-pane[data-on], .yl-launch:not([data-gone])) {
+  width: var(--yl-pane-is);
+}
+
 /* A closed tab's tool goes over what is under it: the next tool, or the list of tools. */
 .yl-panel__card > .yl-pane[data-gone] {
   z-index: 2;

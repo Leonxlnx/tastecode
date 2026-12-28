@@ -305,26 +305,36 @@ export type PanelState = {
   open: boolean
   tabs: TabId[]
   pane: TabId | null
-  width: number
   wide: boolean
-}
+} & PanelWidths
+
+/** How wide the panel is, and how wide with a page in it where that was dragged. */
+export type PanelWidths = { width: number; browser?: number }
 
 const PANEL_KEY = 'yolren.panel'
-export const PANEL_WIDTH = { min: 320, start: 440, max: 900 } as const
+export const PANEL_WIDTH = { min: 320, start: 440, browser: 640, max: 900 } as const
+
+/** A page needs more room than a list does: with the Browser up the panel is wider by itself. */
+export const paneWidth = ({ width, browser }: PanelWidths, pane: TabId | null | undefined) =>
+  pane && toolOfTab(pane) === 'browser' ? (browser ?? Math.max(width, PANEL_WIDTH.browser)) : width
+
+const widthOf = (saved: unknown) =>
+  typeof saved === 'number'
+    ? Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, saved))
+    : undefined
 
 export function loadPanel(): PanelState {
   try {
     const saved = JSON.parse(localStorage.getItem(PANEL_KEY) ?? 'null') as Partial<PanelState>
     if (saved && typeof saved === 'object') {
       const tabs = Array.isArray(saved.tabs) ? [...new Set(saved.tabs.filter(isTab))] : []
+      const browser = widthOf(saved.browser)
       return {
         open: saved.open === true,
         tabs,
         pane: saved.pane && tabs.includes(saved.pane) ? saved.pane : (tabs[0] ?? null),
-        width:
-          typeof saved.width === 'number'
-            ? Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, saved.width))
-            : PANEL_WIDTH.start,
+        width: widthOf(saved.width) ?? PANEL_WIDTH.start,
+        ...(browser === undefined ? {} : { browser }),
         wide: saved.open === true && saved.wide === true,
       }
     }
