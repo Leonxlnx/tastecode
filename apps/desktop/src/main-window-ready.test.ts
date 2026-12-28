@@ -14,7 +14,9 @@ const delay = Number(
   /const MAIN_WINDOW_READY_FALLBACK_MS = ([\d_]+)/.exec(main)?.[1]?.replaceAll('_', '') ?? NaN,
 )
 
-function fixture(options: { offscreen?: boolean; env?: Record<string, string> } = {}) {
+function fixture(
+  options: { offscreen?: boolean; env?: Record<string, string>; setup?: boolean } = {},
+) {
   let visible = false
   const window = Object.assign(new EventEmitter(), {
     isDestroyed: vi.fn(() => false),
@@ -40,6 +42,7 @@ function fixture(options: { offscreen?: boolean; env?: Record<string, string> } 
     logStartupMilestone: vi.fn(),
     finishStartupBenchmarkIfReady: vi.fn(),
     showServerFailureNotice: vi.fn(),
+    setupFlow: { holdsMain: () => options.setup ?? false },
     showMainWindow: vi.fn(() => {
       visible = true
     }),
@@ -135,6 +138,12 @@ describe('main window first show', () => {
     destroyed.window.isDestroyed.mockReturnValue(true)
     vi.advanceTimersByTime(60_000)
     expect(destroyed.window.showInactive).not.toHaveBeenCalled()
+  })
+
+  it('stays hidden behind the first start’s own window, however long that is up', () => {
+    const { window } = fixture({ setup: true })
+    vi.advanceTimersByTime(60_000)
+    expect(window.showInactive).not.toHaveBeenCalled()
   })
 
   it('leaves the start-up benchmark alone', () => {

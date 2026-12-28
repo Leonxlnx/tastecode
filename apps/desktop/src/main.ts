@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { createReadStream, readFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -104,6 +104,8 @@ import {
   type NativeMenuAction,
   type NativeMenuShortcuts,
 } from './menu-contract.js'
+import { CLOSE_TAB, macMenuTemplate } from './mac-menu.js'
+import { parseMenuBar, parseSheetQuestion, type MenuBar } from './mac-menu-bar.js'
 import { NativeMenuDispatch } from './native-menu-dispatch.js'
 import {
   devServerUrl,
@@ -184,6 +186,7 @@ import {
   SIDE_CHAT_MIN_SIZE,
   sideChatBounds,
 } from './luneri-window.js'
+import { createSetupWindow, setupBounds, setupWindowOptions, type Glass } from './setup-window.js'
 
 // Whatever started the app may be gone long before it.
 surviveClosedOutput()
@@ -383,7 +386,7 @@ function finishStartupBenchmarkIfReady(): void {
 
 const attachmentPreviewSecret = randomBytes(32)
 const pickedImagePaths = new PickedImagePaths()
-const nativeMenuDispatch = new NativeMenuDispatch<Electron.WebContents>()
+const nativeMenuDispatch = new NativeMenuDispatch<Electron.WebContents, string>('harness:menuPick')
 const attachmentThumbnailCache = new Map<string, Promise<Buffer | undefined>>()
 const MAX_ATTACHMENT_THUMBNAILS = 64
 /** Hidden capture windows are real BrowserWindows; lifecycle checks that count
@@ -420,6 +423,8 @@ if (process.env['HARNESS_DEBUG_PORT']) {
 
 const ownsSingleInstance = app.requestSingleInstanceLock()
 let mainWindow: BrowserWindow | undefined
+/** The first start's own window, on a Mac (setup-window.ts). */
+let setupWindow: BrowserWindow | undefined
 let tray: Tray | undefined
 let appIsQuitting = false
 let serverSupervisor: ServerSupervisor | undefined
@@ -1181,6 +1186,9 @@ function createWindow(): void {
     },
   })
 
+  // A first launch may start with the setup in a window of its own, in place of this one.
+  if (!offscreen && (!savedWindowState || existsSync(setupPendingPath))) setupFlow.hold()
+
   // If the page never reports ready (a stuck first paint), the window would
   // stay hidden and the app look dead: show it anyway after a while. Without
   // focus, so it never takes the keyboard from what the user went on to do.
@@ -1188,6 +1196,7 @@ function createWindow(): void {
   const readyFallback = setTimeout(() => {
     if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] === '1') return
     if (appIsQuitting || window.isDestroyed() || window.isVisible()) return
+    if (setupFlow.holdsMain()) return
     console.warn(
       `[desktop] main window not ready after ${MAIN_WINDOW_READY_FALLBACK_MS}ms; showing it`,
     )
@@ -1344,8 +1353,80 @@ function openSideChatWindow(from: BrowserWindow | null): void {
 /** The interface's own windows: the main one and the side chat. */
 function isLuneriWindow(window: BrowserWindow | null): boolean {
   if (!window || window.isDestroyed()) return false
-  return window === mainWindow || window === sideChatWindow
+  return window === mainWindow || window === sideChatWindow || window === setupWindow
 }
+
+/** Whether the first start's steps were under way when the app was last quit. */
+const setupPendingPath = path.join(productDataPath, 'setup-pending')
+
+/** The first start's window (setup-window.ts); without its glass the steps stand in the main one. */
+const setupFlow = createSetupWindow({
+  glass: loadGlass(),
+  main: () => mainWindow,
+  create: () => {
+    const from = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : undefined
+    const { workArea } = screen.getDisplayMatching(from ?? screen.getPrimaryDisplay().workArea)
+    const window = new BrowserWindow({
+      ...setupWindowOptions(),
+      ...setupBounds(workArea),
+      title: nativeAppName,
+      icon: windowIconPath,
+      webPreferences: { ...luneriWebPreferences(), webviewTag: false },
+    })
+    setupWindow = window
+    configureLuneriWindow(window)
+    // An empty pane of glass helps nobody: closed, as if by the person, and the app comes up.
+    window.webContents.on('render-process-gone', () => window.destroy())
+    window.on('closed', () => {
+      if (setupWindow === window) setupWindow = undefined
+    })
+    const ready = new Promise<void>((resolve) => {
+      window.once('ready-to-show', () => resolve())
+      window.once('closed', () => resolve())
+    })
+    loadRenderer(window, 'setup')
+    return { window, ready }
+  },
+  showMain: showMainWindow,
+  tellClosed: () => mainWindow?.webContents.send('harness:setupClosed'),
+  setPending: (pending) => {
+    try {
+      if (pending) writeFileSync(setupPendingPath, '')
+      else rmSync(setupPendingPath, { force: true })
+    } catch (error) {
+      console.warn('[desktop] failed to keep the setup’s state', error)
+    }
+  },
+  reducedMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+  dark: () => nativeTheme.shouldUseDarkColors,
+  ending: () => appIsQuitting || installingUpdate,
+})
+nativeTheme.on('updated', () => setupFlow.look())
+
+/** native/glass.m, on a Mac where it was built (scripts/build-native.js). */
+function loadGlass(): Glass | undefined {
+  if (process.platform !== 'darwin') return undefined
+  const file = path.join(here, 'glass.node').replace('app.asar', 'app.asar.unpacked')
+  try {
+    return createRequire(import.meta.url)(file) as Glass
+  } catch (error) {
+    console.warn('[desktop] no glass for the setup window', error)
+    return undefined
+  }
+}
+
+for (const [channel, act] of [
+  ['harness:noSetup', () => setupFlow.none()],
+  ['harness:finishSetup', () => setupFlow.finish()],
+] as const)
+  ipcMain.on(channel, (event) => {
+    const from = channel === 'harness:finishSetup' ? setupWindow : mainWindow
+    if (isOwnRenderer(event.sender) && event.sender === from?.webContents) act()
+  })
+ipcMain.handle('harness:openSetup', (event) => {
+  requireOwnRenderer(event.sender)
+  return event.sender === mainWindow?.webContents && !offscreen ? setupFlow.open() : false
+})
 
 function startLuneriHost(): void {
   if (luneriHost) return
@@ -1522,6 +1603,11 @@ function showMainWindow(): void {
   // Quit hides the window first; a Dock, tray or second-launch click while
   // the server stops must not bring it back for its last seconds.
   if (appIsQuitting) return
+  // The first start's steps are up in its place, or about to be.
+  if (setupFlow.holdsMain()) {
+    setupFlow.toFront()
+    return
+  }
   const window = mainWindow
   if (!window || window.isDestroyed()) {
     createWindow()
@@ -1557,11 +1643,10 @@ function createBackgroundTray(): void {
 }
 
 function installApplicationMenu(): void {
+  if (process.platform === 'darwin') return installMacMenu()
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       createApplicationMenuTemplate({
-        appName: nativeAppName,
-        isMacOS: process.platform === 'darwin',
         isDevelopment: !app.isPackaged,
         shortcuts: nativeMenuShortcuts,
         onAction: sendNativeMenuAction,
@@ -1623,6 +1708,85 @@ ipcMain.on('harness:menuReady', (event) => {
   nativeMenuDispatch.markReady(event.sender)
 })
 
+/** What the page last said belongs in the Mac's menu bar (mac-menu-bar.ts). */
+let menuBar: MenuBar = {}
+/** A window of the app other than the main one was the last to come to the front. */
+let otherInFront = false
+/** Apple's symbols for the menus, made once each; undefined where macOS has none by the name. */
+const menuSymbols = new Map<string, Electron.NativeImage | undefined>()
+
+function menuSymbol(name: string): Electron.NativeImage | undefined {
+  // The system's own menus carry symbols since macOS 26; before, a menu is words only.
+  if (macVersion() < 26) return undefined
+  if (!menuSymbols.has(name)) {
+    const image = nativeImage.createMenuSymbol(name)
+    menuSymbols.set(name, image.isEmpty() ? undefined : image)
+  }
+  return menuSymbols.get(name)
+}
+
+const macVersion = () => Number.parseInt(process.getSystemVersion(), 10) || 0
+
+function installMacMenu(): void {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      macMenuTemplate({
+        appName: nativeAppName,
+        isDevelopment: !app.isPackaged,
+        bar: menuBar,
+        otherInFront,
+        symbol: menuSymbol,
+        titles: macVersion() >= 14,
+        onPick: pickInMacMenu,
+        onOpenDiagnostics: () => void openDiagnosticsDirectory(),
+        onOpenLicences: () => void openLicences(),
+      }),
+    ),
+  )
+}
+
+function pickInMacMenu(id: string, byKey: boolean): void {
+  // The key pressed in something in front that is no window of the app's (its developer tools)
+  // closes that, not a tab behind it.
+  if (id === CLOSE_TAB && byKey && mainWindow?.isVisible() && !mainWindow.isFocused()) {
+    Menu.sendActionToFirstResponder('performClose:')
+    return
+  }
+  showMainWindow()
+  const window = mainWindow
+  if (window && !window.isDestroyed()) nativeMenuDispatch.send(window.webContents, id)
+  // Electron flips a row's check mark by itself: it goes back to what is so, and the page says
+  // when that has changed.
+  setImmediate(installMacMenu)
+}
+
+// What belongs in the Mac's menu bar now; only the main window's page says so.
+ipcMain.on('harness:setMenuBar', (event, value: unknown) => {
+  if (process.platform !== 'darwin') return
+  if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
+  const bar = parseMenuBar(value)
+  if (!bar) return
+  menuBar = bar
+  installMacMenu()
+})
+
+// A question on the window's own sheet, before something the menu bar asked for is done for good.
+ipcMain.handle('harness:askOnSheet', async (event, value: unknown) => {
+  requireOwnRenderer(event.sender)
+  const question = parseSheetQuestion(value)
+  const window = BrowserWindow.fromWebContents(event.sender)
+  if (!question || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: question.message,
+    detail: question.detail,
+    buttons: [question.verb, 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
 // The chats that are not at rest, sent after every sidebar status change.
 // Only the main window's own page reports them.
 ipcMain.on('harness:chatAttention', (event, report: unknown) => {
@@ -1668,9 +1832,7 @@ ipcMain.handle('harness:openDiagnostics', async (event) => {
 
 ipcMain.handle('harness:openLicences', async (event) => {
   requireOwnRenderer(event.sender)
-  return openNotices(noticesFile(app.isPackaged, process.resourcesPath, app.getAppPath()), (file) =>
-    shell.showItemInFolder(file),
-  )
+  return openLicences()
 })
 
 ipcMain.handle('harness:crashAgents', async (event) => {
@@ -1728,6 +1890,10 @@ ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
 ipcMain.on('harness:crashedRepeatedly', (event) => {
   event.returnValue =
     isOwnRenderer(event.sender) && event.sender === mainWindow?.webContents && crashGuard.take()
+})
+
+ipcMain.on('harness:keepStorage', (event) => {
+  if (isOwnRenderer(event.sender)) event.sender.session.flushStorageData()
 })
 
 ipcMain.handle('harness:getUpdateState', (event): AppUpdateState => {
@@ -1898,6 +2064,12 @@ function applyZoom(window: BrowserWindow, action: ZoomAction): void {
   const factor = nextZoomFactor(window.webContents.getZoomFactor(), action)
   window.webContents.setZoomFactor(factor)
   window.webContents.send('harness:zoomChanged', factor)
+}
+
+function openLicences(): Promise<boolean> {
+  return openNotices(noticesFile(app.isPackaged, process.resourcesPath, app.getAppPath()), (file) =>
+    shell.showItemInFolder(file),
+  )
 }
 
 async function openDiagnosticsDirectory(): Promise<boolean> {
@@ -2374,6 +2546,13 @@ if (ownsSingleInstance) {
     createBackgroundTray()
     app.on('activate', openAgain)
     if (process.platform === 'darwin') {
+      // The menus are the window's in front: another one has no tabs to close.
+      app.on('browser-window-focus', (_event, window) => {
+        const other = window !== mainWindow
+        if (other === otherInFront) return
+        otherInFront = other
+        installMacMenu()
+      })
       app.on('did-become-active', () => {
         const window = mainWindow
         if (window && !window.isDestroyed()) {

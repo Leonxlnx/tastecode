@@ -7,30 +7,10 @@
  *
  * The first-start offer (features/imports/ImportOffer.tsx) opens this page.
  */
-import { Heading } from '../Settings'
+import { PageTop } from './parts'
 import { answerImportOffer } from '../features/imports/ImportOffer'
 import { ImportPicker } from '../features/imports/ImportPicker'
 import { offerOf, useImports } from '../features/imports/imports'
-
-/** Something coming in: Schedules, two rows down, has the clock. */
-export function ImportNavIcon() {
-  return (
-    <svg
-      width={16}
-      height={16}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M8 2v7M5.25 6.5 8 9.25l2.75-2.75" />
-      <path d="M2.25 9.75v1.5a2.5 2.5 0 0 0 2.5 2.5h6.5a2.5 2.5 0 0 0 2.5-2.5v-1.5" />
-    </svg>
-  )
-}
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
@@ -61,7 +41,7 @@ export function ImportChats() {
 
   return (
     <>
-      <Heading title="Import chats" />
+      <PageTop title="Import chats" />
       <ImportPicker onFinished={answerImportOffer} />
       {carries && <p className="yl-set__hint yl-set__hint--after">{carries}</p>}
       {offer.archived > 0 && (

@@ -697,6 +697,7 @@ describe('while the app quits', () => {
       createWindow: vi.fn(),
       restoreMainWindowPresence: vi.fn(),
       reviveCrashedPage: vi.fn(),
+      setupFlow: { holdsMain: () => false },
       process,
       app: {},
     }
@@ -711,6 +712,32 @@ describe('while the app quits', () => {
     context.mainWindow = undefined
     vm.runInNewContext('showMainWindow()', context)
     expect(context.createWindow).toHaveBeenCalledOnce()
+  })
+
+  it('brings the first start’s own window up in place of the one behind it', () => {
+    const source = main.slice(
+      main.indexOf('function showMainWindow(): void {'),
+      main.indexOf('\nfunction createBackgroundTray'),
+    )
+    const context = {
+      appIsQuitting: false,
+      mainWindow: {
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        show: vi.fn(),
+        focus: vi.fn(),
+      },
+      createWindow: vi.fn(),
+      restoreMainWindowPresence: vi.fn(),
+      reviveCrashedPage: vi.fn(),
+      setupFlow: { holdsMain: () => true, toFront: vi.fn() },
+      process,
+      app: {},
+    }
+    vm.runInNewContext(`${source.replace('(): void', '()')}\nshowMainWindow()`, context)
+    expect(context.setupFlow.toFront).toHaveBeenCalledOnce()
+    expect(context.mainWindow.show).not.toHaveBeenCalled()
+    expect(context.createWindow).not.toHaveBeenCalled()
   })
 
   it('announces none of the chats the quit stops', () => {
