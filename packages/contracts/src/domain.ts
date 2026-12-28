@@ -476,7 +476,18 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
     mode: z.enum(['ask', 'auto', 'auto-review', 'full']).optional(),
   }),
   z.object({ type: z.literal('user_input.requested'), request: UserInputRequestSchema }),
-  z.object({ type: z.literal('user_input.resolved'), id: z.string() }),
+  z.object({
+    type: z.literal('user_input.resolved'),
+    id: z.string(),
+    /**
+     * Set when the app told the agent to decide for itself: `wait`, nobody had answered in the
+     * time the chat gives a question; `off`, the person turned the chat's questions off while it
+     * was open. Absent for every other way a question ends.
+     */
+    by: z.enum(['wait', 'off']).optional(),
+    /** With `wait`: how many minutes it had stood unanswered. */
+    waitedMinutes: z.number().int().positive().optional(),
+  }),
   z.object({ type: z.literal('approval.review.started'), review: ApprovalReviewSchema }),
   z.object({ type: z.literal('approval.review.completed'), review: ApprovalReviewSchema }),
 ])

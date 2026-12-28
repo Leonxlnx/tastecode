@@ -140,6 +140,22 @@ export const BackgroundTaskSchema = z.object({
 })
 export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>
 
+/** The longest a chat may be told to wait for an answer before its agent goes on. */
+export const QUESTION_WAIT_MAX_MINUTES = 60
+
+/** What becomes of the questions a chat's agent asks the person. */
+export const QuestionSettingsSchema = z.object({
+  /** Off: the agent is told to decide for itself, and the person never sees the question. */
+  ask: z.boolean(),
+  /**
+   * How long a question may stand unanswered before the server tells the agent to decide for
+   * itself and go on. Null: it waits for as long as it takes. Only questions: a request for
+   * permission always waits for the person.
+   */
+  waitMinutes: z.number().int().min(1).max(QUESTION_WAIT_MAX_MINUTES).nullable(),
+})
+export type QuestionSettings = z.infer<typeof QuestionSettingsSchema>
+
 /**
  * A chat's setup: what its next turn runs with. The server keeps it so every
  * client shows the same choice, and pushes `thread.settings` when one client
@@ -150,6 +166,8 @@ export const ThreadSettingsSchema = z.object({
   effort: z.string().min(1).optional(),
   serviceTier: z.string().min(1).optional(),
   approval: ApprovalModeSchema.optional(),
+  /** Absent: the agent asks, and a question waits for as long as it takes. */
+  questions: QuestionSettingsSchema.optional(),
 })
 export type ThreadSettings = z.infer<typeof ThreadSettingsSchema>
 
@@ -2894,6 +2912,7 @@ export const methods = {
         serviceTier: z.string().optional(),
         effort: z.string().optional(),
         approval: ApprovalModeSchema.optional(),
+        questions: QuestionSettingsSchema.optional(),
         /**
          * Give this session a private git worktree instead of the project folder
          * itself. Two agents in one directory overwrite each other, and the
@@ -3179,6 +3198,22 @@ export const methods = {
     }),
     result: z.object({}),
   },
+  /**
+   * How much longer an open question may stand unanswered (`QuestionSettings.waitMinutes`).
+   * With `hold` the person is on it (picking, typing), so its time starts over first. `wait` is
+   * null for one that waits as long as it takes, or is closed. The time left rather than a time
+   * of day: the client's clock may be another computer's.
+   */
+  'thread.questionWait': {
+    params: z.object({
+      threadId: z.string(),
+      requestId: z.string().min(1),
+      hold: z.boolean().optional(),
+    }),
+    result: z.object({
+      wait: z.object({ leftMs: z.number().nonnegative(), ofMs: z.number().positive() }).nullable(),
+    }),
+  },
   'thread.interrupt': {
     params: z.object({ threadId: z.string() }),
     result: z.object({}),
@@ -3195,6 +3230,14 @@ export const methods = {
       approval: ApprovalModeSchema,
     }),
     result: z.object({}),
+  },
+  /**
+   * What becomes of the agent's questions in this chat, from now on: a question that is open
+   * is given the new time from this moment, or, with questions turned off, is let go at once.
+   */
+  'thread.setQuestions': {
+    params: z.object({ threadId: z.string(), questions: QuestionSettingsSchema }),
+    result: ThreadSettingsSchema,
   },
   /** The chat's setup as the server keeps it. */
   'thread.settings': {
