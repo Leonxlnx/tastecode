@@ -39,6 +39,48 @@ CLI. An OpenCode-backed replacement was built the same day and removed with the 
 user signs in to OpenCode with their key and chats through the OpenCode provider. Chats saved
 under an API connection stay readable but cannot start again.
 
+## Local models through OpenCode
+
+On `dev` and `nightly`, use the OpenCode agent to run local Ollama models. Syntax does
+not need a separate model API connection or an API key for a local Ollama server. The
+public beta on `main` does not ship the OpenCode adapter.
+
+1. Install and start Ollama and OpenCode. Run `ollama list` to see your downloaded models.
+2. Run `opencode models ollama` in the project. OpenCode versions with local-model
+   discovery find models on the default loopback address automatically. See the
+   [OpenCode provider guide](https://opencode.ai/docs/providers/#ollama).
+3. If an older OpenCode version does not discover Ollama, merge a provider entry into
+   the project's `opencode.json`. The following configuration was checked with OpenCode
+   1.19.5; replace the example model ID with an installed model from `ollama list`.
+
+   ```json
+   {
+     "$schema": "https://opencode.ai/config.json",
+     "provider": {
+       "ollama": {
+         "npm": "@ai-sdk/openai-compatible",
+         "name": "Ollama",
+         "options": {
+           "baseURL": "http://127.0.0.1:11434/v1"
+         },
+         "models": {
+           "qwen3-vl:4b": {
+             "name": "Qwen3 VL 4B"
+           }
+         }
+       }
+     }
+   }
+   ```
+
+4. Run `opencode models ollama` again and confirm that it lists the expected model.
+5. In a Syntax build that includes OpenCode, select the OpenCode agent for the project
+   and choose the discovered Ollama model in the model picker.
+
+The adapter reads OpenCode's reported model catalog rather than shipping a hardcoded
+list. For coding tasks, choose a local model with sufficient context and tool-calling
+support; discovery alone does not guarantee that a model can perform agent tools.
+
 ## Delivery order
 
 Each line ships as a separate, short-lived PR. Shared contracts land before consumers.
