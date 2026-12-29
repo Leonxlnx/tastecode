@@ -3583,6 +3583,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    with more to see: with nothing to scroll the timelines are idle and both fades are 0. */
 .yl-mp__view,
 .yl-ip__list,
+.yl-ip__rows-box[data-scroll],
 .yl-launch,
 .yl-start,
 .yl-view__body,
@@ -3624,13 +3625,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     --yl-fade-top: 0px;
   }
   to {
-    --yl-fade-top: 16px;
+    --yl-fade-top: var(--yl-fade-size, 16px);
   }
 }
 
 @keyframes yl-chats-end {
   from {
-    --yl-fade-end: 16px;
+    --yl-fade-end: var(--yl-fade-size, 16px);
   }
   to {
     --yl-fade-end: 0px;

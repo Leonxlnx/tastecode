@@ -53,6 +53,7 @@ import {
   grouped,
   groupsOf,
   idsIn,
+  LINE_HEIGHT,
   newestOf,
   plural,
   sinceOf,
@@ -85,8 +86,8 @@ export type ImportPickerProps = {
   skipLabel?: string
   /** Once an import this picker started has finished. */
   onFinished?: (job: ImportJob) => void
-  /** The list's height in pixels. Default 360. Opening "Choose chats" grows the picker by this
-      plus the search field (48px); the card carries `data-open` while it is open. */
+  /** The list's height in pixels. Default 360. On the bare surface the agents and single
+      chats share this space with the workspace row. */
   listHeight?: number
   /** For a host that draws the main action itself (the first-start flow): the picker leaves
       out its own buttons and tells the host what Import would do, whenever that changes. */
@@ -131,9 +132,6 @@ const SHORT_SPAN: Record<Span, string> = {
 
 /** From a menu's own middle of its icons (ChoiceMenu) back to where its words begin with none. */
 const MENU_INSET = 7
-
-/** Folders the first start's box shows without a scroll and a search. */
-const FEW_FOLDERS = 5
 
 /** "Grok, Cursor or Pi". */
 const eitherOf = (names: readonly string[]) =>
@@ -627,6 +625,10 @@ export function ImportPicker({
   const Room = bare ? Plain : Fold
   const List = bare ? Instead : Fold
   const picking = detail && phase === 'ready'
+  const offerWorkspace = workspace && !busy && !others
+  const rowsHeight =
+    bare && (offerWorkspace || workspaceJob) ? listHeight - LINE_HEIGHT.agent : listHeight
+  const scrollAgents = bare && shownLines.length * LINE_HEIGHT.agent > rowsHeight
 
   return (
     <div
@@ -638,7 +640,7 @@ export function ImportPicker({
       onPointerDown={() => setKeys(false)}
     >
       <Room>
-        {workspace && !busy && !others && (
+        {offerWorkspace && (
           <div className="yl-ip__workspace">
             <span className="yl-dd__icon">
               <ProjectIcon />
@@ -683,7 +685,7 @@ export function ImportPicker({
           <div className="yl-ip__head">
             <div className="yl-ip__face" data-face="choose" inert={busy} aria-hidden={busy}>
               <SpanTrigger value={span} options={spans} inset={bare ? 10 : 12} onChange={setSpan} />
-              {bare && listRows.length > FEW_FOLDERS && (
+              {bare && listRows.length * LINE_HEIGHT.project > rowsHeight && (
                 <FindChats value={query} onChange={setQuery} away={!picking} />
               )}
               {looking ? (
@@ -726,6 +728,8 @@ export function ImportPicker({
           <Place away={bare && picking}>
             <div
               className="yl-ip__rows-box"
+              data-scroll={scrollAgents || undefined}
+              style={bare ? { maxHeight: rowsHeight } : undefined}
               role="group"
               aria-label="Agents"
               inert={busy || (bare && picking)}
@@ -793,7 +797,7 @@ export function ImportPicker({
                   {!bare && <FindChats value={query} onChange={setQuery} />}
                   <ChatRows
                     rows={listRows}
-                    height={listHeight}
+                    height={rowsHeight}
                     lines={bare}
                     now={now}
                     logoOf={logoOf}

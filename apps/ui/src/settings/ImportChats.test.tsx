@@ -272,6 +272,30 @@ describe('Settings › Import chats', () => {
     expect(bringWords()).not.toBe('Import')
   })
 
+  it('reserves one row for the workspace in both first-start lists', async () => {
+    const { ImportPicker } = await import('../features/imports/ImportPicker')
+    const workspace = { projects: 2, chats: 1, pinned: 0, archived: 0, unavailable: 0 }
+    const sources = SCANNED.sources.map((source) =>
+      source.id === 't3-code' ? { ...source, workspace } : source,
+    )
+    fake.imports = { ...SCANNED, sources }
+    await act(async () => root.render(<ImportPicker />))
+    expect(el.querySelector<HTMLElement>('.yl-ip__rows-box')!.style.maxHeight).toBe('')
+    // Two agents fit until the workspace takes the second row.
+    await act(async () => root.render(<ImportPicker surface="bare" listHeight={64} />))
+    const switches = el.querySelector<HTMLElement>('.yl-ip__rows-box')!
+    expect(switches.style.maxHeight).toBe('32px')
+    expect(switches.hasAttribute('data-scroll')).toBe(true)
+    await openList()
+    const chats = el.querySelector<HTMLElement>('.yl-ip__list')!
+    expect(chats.style.height).toBe('32px')
+    expect(button('Import all')).toBeDefined()
+    await act(async () => setImports(SCANNED))
+    expect(switches.style.maxHeight).toBe('64px')
+    expect(switches.hasAttribute('data-scroll')).toBe(false)
+    expect(chats.style.height).toBe('64px')
+  })
+
   it('switches an agent off again', async () => {
     await draw()
     await click(agent('Codex'))
