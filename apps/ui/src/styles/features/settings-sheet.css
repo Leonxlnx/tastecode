@@ -1071,8 +1071,16 @@
   margin-left: auto;
 }
 
-/* What it is for goes under its name where the two don't fit beside each other. */
+/* What it is for goes under its name where the two don't fit beside each other. "Sign in" says by
+   itself that nobody is, and leaves the room to whose account it is. */
 @container settings (width < 520px) {
+  .f-set__body
+    .yl-set__line:has(> .yl-set__btn[data-ink])
+    > .yl-set__row
+    > .yl-set__state:not([data-high]) {
+    display: none;
+  }
+
   .f-set__body .yl-set__add:has(> .yl-set__end) {
     flex-wrap: wrap;
     row-gap: 1px;
@@ -1856,7 +1864,7 @@
 
 .f-set__body :is(.yl-ip__workspace, .yl-ip__card) {
   padding: 4px;
-  border: 0.5px solid var(--f-set-line);
+  border: 1px solid var(--f-set-line);
   border-radius: var(--f-set-round) / min(var(--f-set-round), 49%);
   corner-shape: squircle;
   background: var(--f-set-box);
@@ -1865,11 +1873,7 @@
 }
 
 .f-set__body .yl-ip__workspace {
-  padding: 9px var(--f-set-in);
-}
-
-.f-set__body .yl-ip__workspace {
-  gap: 11px;
+  gap: var(--f-set-gap);
   padding: 11px 16px;
   font: 500 13.5px / 18px var(--font-ui);
 }
@@ -1891,8 +1895,13 @@
 }
 
 .f-set__body .yl-ip :is(.yl-ip__logo, .yl-ip__logo img, .yl-logo) {
-  width: 16px;
-  height: 16px;
+  width: var(--f-set-slot);
+  height: var(--f-set-slot);
+}
+
+/* Its button ends where the switches over it do. */
+.f-set__body .yl-ip__foot {
+  padding-right: var(--f-set-in);
 }
 
 .f-set__body .yl-ip :is(.yl-ip__nothing, .yl-ip__unread, .yl-ip__note) {
@@ -1900,7 +1909,7 @@
 }
 
 .f-set .yl-ip .yl-ip__agent {
-  gap: 10px;
+  gap: var(--f-set-gap);
   padding: 0 var(--yl-ip-pad);
   font-weight: 400;
 }
