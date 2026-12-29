@@ -124,6 +124,7 @@ import {
   notRead,
   notSent,
   startingUp,
+  WAITS_FOR_LINE,
   notStopped,
   SECRET_ANSWER,
   tooBig,
@@ -421,6 +422,8 @@ export function createChatService(deps: {
   /** Chats to look at once more, and how often each of those messages was looked for. */
   const relooks = new Set<string>()
   const looks = new Map<string, number>()
+  /** Those the server is starting an agent for, which this window did not see sent. */
+  const coming = new Set<string>()
   const request = connection.request
   /** What the messages written after a change of `later` wait for, by that change. */
   const laterWaits = new WeakMap<
@@ -619,8 +622,9 @@ export function createChatService(deps: {
     const timer = setTimeout(() => {
       slowStarts.delete(chat.ui)
       const name = sourceOf(chat.source)?.name
-      if (chat.onTheWay === 0 || chat.mirror.running || !name) return
-      chat.mirror.patchInfo({ doing: startingUp(name) })
+      const doing = connection.state !== 'open' ? WAITS_FOR_LINE : name && startingUp(name)
+      if (chat.onTheWay === 0 || chat.mirror.running || !doing) return
+      chat.mirror.patchInfo({ doing })
       schedule(chat)
     }, SLOW_START_MS)
     slowStarts.set(chat.ui, timer)
@@ -630,10 +634,23 @@ export function createChatService(deps: {
     clearTimeout(slowStarts.get(chat.ui))
     slowStarts.delete(chat.ui)
     const name = sourceOf(chat.source)?.name
-    if (!name || chat.mirror.info.doing !== startingUp(name)) return
+    const { doing } = chat.mirror.info
+    if (doing !== WAITS_FOR_LINE && !(name && doing === startingUp(name))) return
     chat.mirror.patchInfo({ doing: '' })
     schedule(chat)
   }
+
+  /** The connection went, or is back: what the line of a message on its way says is no longer so. */
+  let wasOpen = connection.state === 'open'
+  connection.onState((state) => {
+    if ((state === 'open') === wasOpen) return
+    wasOpen = state === 'open'
+    for (const chat of chats.values()) {
+      if (chat.onTheWay === 0) continue
+      if (wasOpen) startDone(chat)
+      startsBy(chat)
+    }
+  })
 
   // Another window started a side chat, or read or marked a chat: this one's list says so too.
   deps.kept.onWritten?.((key) => {
@@ -1213,17 +1230,34 @@ export function createChatService(deps: {
     reconcileOutbox()
   })
 
+  /** A chat shows those of its messages from before this window that its agent is started for. */
+  function showComing(chat: Open) {
+    if (coming.size === 0 || chat.loading) return
+    for (const { id, chat: ui, thread, parts, at } of restoring.values()) {
+      if (!coming.has(id) || chat.mirror.has(id)) continue
+      if (ui !== chat.ui && (thread ?? threadOf(ui)) !== chat.thread) continue
+      chat.mirror.addUser(id, shownParts(parts), at, false)
+      schedule(chat)
+    }
+  }
+
   function forgetRestored({ id }: OutboxEntry) {
+    coming.delete(id)
     restoring.delete(id)
     looks.delete(id)
     outbox.forget(id)
   }
 
   function restoreDraft(entry: OutboxEntry, thread?: string, kind?: ChatSummary['kind']) {
-    forgetRestored(entry)
     const { chat, id, parts } = entry
     const asked = thread !== undefined && entry.asked
-    if (asked) (chats.get(chat) ?? threads.get(thread))?.returned.add(id)
+    const open = chats.get(chat) ?? (thread === undefined ? undefined : threads.get(thread))
+    if (asked) open?.returned.add(id)
+    if (open && coming.has(id)) {
+      open.mirror.removeItem(id)
+      schedule(open)
+    }
+    forgetRestored(entry)
     emit({
       type: 'chat.draft',
       chat,
@@ -1267,12 +1301,16 @@ export function createChatService(deps: {
           // first after a start of the app: no turn runs then, and the list says that it starts.
           const comes = history.running || projects.session(threadId)?.session.status === 'starting'
           for (const entry of missing) {
-            const count = (looks.get(entry.id) ?? 0) + 1
-            if (!entry.asked || !comes || count > RESTORE_LOOKS) {
-              restoreDraft(entry, threadId)
-              continue
+            // The server says itself that this one is on its way: then however long it takes.
+            if (queue.starting?.includes(entry.id)) coming.add(entry.id)
+            else {
+              const count = (looks.get(entry.id) ?? 0) + 1
+              if (!entry.asked || !comes || count > RESTORE_LOOKS) {
+                restoreDraft(entry, threadId)
+                continue
+              }
+              looks.set(entry.id, count)
             }
-            looks.set(entry.id, count)
             if (relooks.has(threadId)) continue
             relooks.add(threadId)
             setTimeout(() => {
@@ -1280,6 +1318,8 @@ export function createChatService(deps: {
               reconcileOutbox()
             }, STARTED_MS)
           }
+          const chat = threads.get(threadId)
+          if (chat) showComing(chat)
         })
         .catch(() => {
           // Keep the entries for the next resync.
@@ -1476,6 +1516,7 @@ export function createChatService(deps: {
       queue?.items.map((item) => item.id),
     )
     if (!recovering) chat.loading = false
+    showComing(chat)
     applyDeferredSetup(chat, true)
     if (recovering) flush(chat)
     else sendHistory(chat)
@@ -2798,7 +2839,7 @@ export function createChatService(deps: {
     target.mirror.addUser(id, shownParts(parts), at, waits)
     schedule(target)
     target.onTheWay++
-    if (!waits) startsBy(target)
+    if (!waits || connection.state !== 'open') startsBy(target)
     const number = ++target.written
     // Working from now: the agent may take seconds to start (a new chat's own row says so).
     // Also behind a message that is being stopped, whose Stop isn't for this one.

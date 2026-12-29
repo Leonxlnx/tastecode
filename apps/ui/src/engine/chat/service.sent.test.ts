@@ -899,6 +899,63 @@ describe('what was not sent yet', () => {
     expect(outboxOf(first.kept)).toHaveLength(1)
   })
 
+  it('is shown after a reload, however long the server starts its agent', async () => {
+    const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
+    first.send('on its way')
+    await wait()
+    const [{ id }] = outboxOf(first.kept) as [{ id: string }]
+
+    let queue: object = { items: [], canSteer: false, held: false, starting: [id] }
+    const second = engine({ 'thread.queue': () => queue }, first.kept)
+    await wait()
+    second.watch()
+    second.open()
+    const shown = () =>
+      second
+        .of('chat.history')
+        .at(-1)
+        ?.items.map((item) => item.id)
+    await wait()
+    expect(shown()).toEqual([id])
+    await wait(10 * 60_000)
+    expect(second.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toHaveLength(1)
+
+    // The agent did not start: the server no longer has it, and the words come back.
+    queue = { items: [], canSteer: false, held: false }
+    await wait(15_000)
+    expect(second.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'on its way' }] }),
+    ])
+    expect(shown()).toEqual([])
+    expect(outboxOf(first.kept)).toEqual([])
+  })
+
+  it('says that it waits while the connection is down, and is shown all along', async () => {
+    const answered = deferred()
+    const h = await openChat({ 'thread.sendTurn': () => answered.promise })
+    h.send('on its way')
+    await wait()
+    h.transport.emitState('reconnecting')
+    // One that is back within this says nothing.
+    await wait(3900)
+    expect(h.latestInfo().doing ?? '').toBe('')
+    h.transport.emitState('connecting')
+    await wait(200)
+    expect(h.latestInfo().doing).toBe('Waiting for the connection')
+
+    h.transport.emitState('open')
+    await wait()
+    expect(h.latestInfo().doing).toBe('')
+    await wait(4100)
+    expect(h.latestInfo().doing).toBe('Starting Codex')
+    answered.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(h.latestInfo().doing).toBe('')
+    expect(h.asked('thread.sendTurn')).toHaveLength(1)
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
   it('is handed back in the end when it never arrived, though another turn runs on', async () => {
     const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
     first.send('on its way')
