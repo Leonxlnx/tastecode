@@ -7,6 +7,7 @@
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
 import { shortDetail, verbAndObject } from '../../chat/step-text'
+import { PRODUCT_NAME } from '../../product'
 import type { ApprovalMode } from '../core/dev'
 
 /** What a tool row is called. The host's words (host/chat/describe.ts). A tool with none of
@@ -206,6 +207,8 @@ export const startingUp = (agent: string) => `Starting ${agent}`
 
 /** The same line while the connection is down: the message goes by itself once it is back. New. */
 export const WAITS_FOR_LINE = 'Waiting for the connection'
+/** Why what waited for the connection is back in its box: it did not come back in time. New. */
+export const NO_LINE = `${PRODUCT_NAME} isn’t connected to its server.`
 
 /** A Stop before the agent was up for the message, as the server says it. */
 const STOPPED_AT_START = 'turn cancelled while resuming'
