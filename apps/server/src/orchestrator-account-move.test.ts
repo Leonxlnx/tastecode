@@ -65,6 +65,8 @@ function computer(
     /** Answers reach the file only when \`save()\` is called. */
     savesLate?: boolean
     models?: Record<string, string[]>
+    /** How long a stopped turn's agent may take to end it. */
+    stopSettleMs?: number
   } = {},
 ) {
   const provider = given.provider ?? 'claude-code'
@@ -85,6 +87,8 @@ function computer(
   const behaviour = {
     /** Why no session starts on an account, by account id. */
     broken: {} as Record<string, string>,
+    /** The agent takes a Stop and goes on for a while; `finish` ends its turn. */
+    slowStop: false,
     /** Held until resolved, to look at the chat while it moves. */
     gate: undefined as Promise<void> | undefined,
   }
@@ -177,7 +181,8 @@ function computer(
         changed?.()
       },
       interrupt: async () => {
-        if (running) setImmediate(() => running && created.finish(undefined, 'interrupted'))
+        if (running && !behaviour.slowStop)
+          setImmediate(() => running && created.finish(undefined, 'interrupted'))
       },
       respondToApproval: (approvalId) => log.push(`answered ${approvalId} for ${threadIdOfTurn}`),
       dispose: () => {
@@ -268,6 +273,7 @@ function computer(
     onAccountPick: (_threadId, moved) => picks.push(moved),
     mcpConfig: new McpConfigStore(path.join(root, 'mcp.json')),
     worktreeRoot: path.join(root, 'trees'),
+    ...(given.stopSettleMs === undefined ? {} : { stopSettleMs: given.stopSettleMs }),
   })
   const move = (threadId: string, accountId: AccountId, when: 'afterTurn' | 'stop' = 'afterTurn') =>
     orchestrator.switchAccount(threadId, { provider, accountId, model: 'opus' }, when)
@@ -455,6 +461,50 @@ describe('switching the account of an open chat', () => {
     sessions[1]!.finish('Docs done')
     await vi.waitFor(() => expect(sessions[1]!.knows()).toContain('Go on'), PATIENT)
     expect(shown(id).filter((text) => text === 'Then the docs')).toHaveLength(1)
+  })
+
+  it.each(['a Stop, then the account', 'one press for both'])(
+    'lets the agent end a stopped turn before another one starts (%s)',
+    async (how) => {
+      const { id, move, send, sessions, behaviour, log, orchestrator, on } = await chatWithATurn()
+      behaviour.slowStop = true
+      await send(id, 'Now the tests')
+      let moved: Promise<boolean> | undefined
+      // A window sends what is written next once the server has taken the Stop.
+      if (how === 'one press for both') await move(id, 'work', 'stop')
+      else {
+        await orchestrator.interrupt(id)
+        moved = move(id, 'work')
+      }
+      const written = send(id, 'Only the unit tests')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(sessions).toHaveLength(1)
+      expect(on(id)).toBe('default')
+
+      sessions[0]!.finish('Half of the tests', 'interrupted')
+      await moved
+      await written
+      await vi.waitFor(() => expect(log).toContain('work: Only the unit tests'), PATIENT)
+      expect(sessions[1]!.knows()).toContain('Half of the tests')
+      expect(sessions.map(({ disposed }) => disposed)).toEqual([true, false])
+      expect(log.filter((line) => line.startsWith('BESIDE'))).toEqual([])
+    },
+  )
+
+  it('moves also when the agent never ends its stopped turn, whose process is ended first', async () => {
+    const { id, move, send, sessions, behaviour, log, on } = await chatWithATurn({
+      stopSettleMs: 40,
+    })
+    behaviour.slowStop = true
+    await send(id, 'Now the tests')
+    await move(id, 'work', 'stop')
+    await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
+    await settle()
+    expect(sessions[0]!.disposed).toBe(true)
+    expect(sessions.filter(({ disposed }) => !disposed).map(({ home }) => home)).toHaveLength(1)
+    await send(id, 'Go on')
+    await vi.waitFor(() => expect(log).toContain('work: Go on'), PATIENT)
+    expect(log.filter((line) => line.startsWith('BESIDE'))).toEqual([])
   })
 
   it('leaves an open permission card answerable until the turn has ended', async () => {

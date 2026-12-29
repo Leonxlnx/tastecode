@@ -3580,6 +3580,8 @@ export class Orchestrator {
         this.#assertCanChangeProvider(threadId, accountOnly)
       }
       if (accountOnly) await this.#assertAccountTakes(stored, accountId, target.model)
+      // The agent of a turn stopped just now may still work, and write how the turn ended.
+      await this.#settlingStops.get(threadId)?.ended.done
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       // The next agent is told the whole conversation, also what an earlier move hid.
