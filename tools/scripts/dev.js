@@ -262,11 +262,12 @@ async function waitForProcessGroupToExit(groupId, timeoutMs) {
 }
 
 async function stopChild(child) {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (!child.pid) return
   if (isWin) {
-    await stopProcessTree(child.pid)
+    if (child.exitCode === null && child.signalCode === null) await stopProcessTree(child.pid)
     return
   }
+  // Also when the child itself is gone: a killed pnpm leaves Electron running in its group.
   await stopProcessGroup(child.pid, 'SIGTERM')
   if (await waitForProcessGroupToExit(child.pid, 3_000)) return
   await stopProcessGroup(child.pid, 'SIGKILL')

@@ -11,6 +11,7 @@
  * - apps/desktop/package.json: `productName` (the installer, its shortcuts and uninstall entry,
  *   the exe's file name and version info, the macOS app bundle) and the macOS microphone
  *   permission text.
+ * - apps/mobile/app.json: `expo.name`, the name under the phone app's icon.
  *
  * The identity installed copies rely on (app id, NSIS GUID, data folders, release repository,
  * installer asset names) is not mirrored: it must not follow the name.
@@ -23,6 +24,7 @@ export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.met
 
 const CONTRACTS_FILE = 'packages/contracts/src/product.ts'
 const DESKTOP_PACKAGE = 'apps/desktop/package.json'
+const PHONE_APP = 'apps/mobile/app.json'
 
 /**
  * Characters a name may not hold: Windows file-name characters (the exe and the shortcuts are
@@ -34,7 +36,7 @@ const FORBIDDEN = /[\\/:*?"<>|'`$&%^()\p{Cc}]/u
 
 /** The macOS microphone permission text, as macOS shows it before dictation starts. */
 export function microphoneUsageDescription(name) {
-  return `${name} uses your microphone to record dictation that you choose to send to OpenAI for transcription.`
+  return `${name} uses your microphone to record voice messages you choose to send to the model you picked, and dictation you choose to send to OpenAI for transcription.`
 }
 
 /** product.json's names, or an error that says which one is unusable and why. */
@@ -80,6 +82,15 @@ export const mirrors = [
       manifest.productName = product.osName
       extendInfo.NSMicrophoneUsageDescription = microphoneUsageDescription(product.name)
       return `${JSON.stringify(manifest, null, 2)}\n`
+    },
+  },
+  {
+    file: PHONE_APP,
+    // Only the name's own line: the formatter lays the rest of the file out in its own way.
+    render(text, product) {
+      const pattern = /^( {4}"name": )"[^"\n]*"/m
+      if (!pattern.test(text)) throw new Error(`${PHONE_APP} has no expo.name`)
+      return text.replace(pattern, (_, key) => `${key}${JSON.stringify(product.name)}`)
     },
   },
 ]

@@ -104,12 +104,6 @@
       "reason": "Author in the exe properties and the installer: Leon words it (RENAME-SPEC question 7)."
     },
     {
-      "files": "apps/mobile/**",
-      "pattern": "TasteCode",
-      "kind": "kept",
-      "reason": "Phone app (Karol, redesign in progress): display name, permission texts and messages change in its own build; slug, scheme, bundle id, keychain service and link prologue stay (RENAME-SPEC 1f, commit 12, question 12)."
-    },
-    {
       "files": "apps/ui/src/engine/chat/mirror.ts",
       "pattern": "\\[PRODUCT_NAME, 'TasteCode'\\]",
       "kind": "identity",
