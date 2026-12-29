@@ -2119,7 +2119,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   ): Promise<void> {
     if (this.#query || this.#promptQueue || this.#starting)
       throw new Error('Claude adapter already has a session')
-    this.#tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    const generation = this.#sessionGeneration
+    const tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    // Stopped while a long transcript was read: nothing would end a process started now.
+    if (generation !== this.#sessionGeneration) throw new Error('Claude session is closed')
+    this.#tasks = tasks
     this.#pendingTaskTools.clear()
     this.#disposed = false
     this.#sessionGeneration += 1
