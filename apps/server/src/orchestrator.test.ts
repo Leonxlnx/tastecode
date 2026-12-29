@@ -7837,20 +7837,103 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
-    it('holds a prompt sent meanwhile until the agent has ended the turn', async () => {
-      const { orchestrator, thread, session, confirm, stopping } = await stoppedWhileUnconfirmed()
+    it('starts a prompt sent meanwhile once the agent has ended the turn, without queueing it', async () => {
+      const { orchestrator, thread, session, confirm, stopping, queueStates } =
+        await stoppedWhileUnconfirmed()
+      session.turnIds.push('s2-turn')
+      const queues = queueStates.length
 
-      await expect(orchestrator.submitTurn(thread.id, 'the real question')).resolves.toMatchObject({
+      const sending = orchestrator.submitTurn(thread.id, 'the real question', [], {}, 'second')
+      // The chat works on it from the moment it was sent.
+      expect(orchestrator.inboxStatus(thread.id)).toBe('starting')
+      await expect(
+        orchestrator.submitTurn(thread.id, 'the real question', [], {}, 'second'),
+      ).rejects.toThrow('already used')
+      confirm()
+      await stopping
+      expect(session.sent).toEqual(['sent by accident'])
+      expect(orchestrator.queue(thread.id)).toMatchObject({ items: [], held: false })
+
+      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+      await expect(sending).resolves.toEqual({ queued: false, turnId: 's2-turn' })
+      expect(session.sent).toEqual(['sent by accident', 'the real question'])
+      expect(queueStates.slice(queues).filter((state) => state.items.length > 0)).toEqual([])
+      await orchestrator.disposeAll()
+    })
+
+    it('keeps the order of the prompts sent while the agent still ends the turn', async () => {
+      const { orchestrator, thread, session, confirm, stopping } = await stoppedWhileUnconfirmed()
+      session.turnIds.push('s2-turn', 's3-turn')
+
+      const first = orchestrator.submitTurn(thread.id, 'first')
+      await expect(orchestrator.submitTurn(thread.id, 'second')).resolves.toMatchObject({
         queued: true,
       })
-      expect(session.sent).toEqual(['sent by accident'])
+      confirm()
+      await stopping
+      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+      await expect(first).resolves.toEqual({ queued: false, turnId: 's2-turn' })
+      expect(session.sent).toEqual(['sent by accident', 'first'])
+
+      session.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['sent by accident', 'first', 'second']))
+      await orchestrator.disposeAll()
+    })
+
+    it('takes a prompt back that waits for the agent when the user stops again', async () => {
+      const { orchestrator, thread, session, confirm, stopping } = await stoppedWhileUnconfirmed()
+
+      const sending = orchestrator.submitTurn(thread.id, 'on second thought')
+      const refused = expect(sending).rejects.toThrow('turn cancelled while resuming')
+      await orchestrator.submitTurn(thread.id, 'and this')
+      await orchestrator.interrupt(thread.id)
+      await refused
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('starting')
 
       confirm()
       await stopping
       session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
-      await vi.waitFor(() =>
-        expect(session.sent).toEqual(['sent by accident', 'the real question']),
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(session.sent).toEqual(['sent by accident'])
+      expect(orchestrator.queue(thread.id)).toMatchObject({
+        items: [{ text: 'and this' }],
+        held: true,
+      })
+      await orchestrator.disposeAll()
+    })
+
+    it('sends a prompt that waited to a new process when the agent never ends the turn', async () => {
+      const { orchestrator, thread, session, sessions, confirm, stopping } =
+        await stoppedWhileUnconfirmed(20)
+      const sending = orchestrator.submitTurn(thread.id, 'anyone there?')
+      confirm()
+      await stopping
+
+      await expect(sending).resolves.toMatchObject({ queued: false })
+      expect(session.disposed).toBe(true)
+      expect(session.sent).toEqual(['sent by accident'])
+      expect(sessions[1]!.sent).toEqual(['anyone there?'])
+      await orchestrator.disposeAll()
+    })
+
+    it('lets go of a waiting prompt when the server stops', async () => {
+      const { orchestrator, thread, confirm } = await stoppedWhileUnconfirmed()
+      const refused = expect(orchestrator.submitTurn(thread.id, 'too late')).rejects.toThrow(
+        'turn cancelled by panic stop or shutdown',
       )
+      confirm()
+      await orchestrator.disposeAll()
+      await refused
+    })
+
+    it('gives an agent longer to end a turn beside work the user did not stop', async () => {
+      const { orchestrator, session, confirm, stopping } = await stoppedWhileUnconfirmed(200)
+      session.runInBackground(true)
+      confirm()
+      await stopping
+      await new Promise((resolve) => setTimeout(resolve, 440))
+      expect(session.disposed).toBe(false)
+      await vi.waitFor(() => expect(session.disposed).toBe(true), { timeout: 5_000 })
       await orchestrator.disposeAll()
     })
 

@@ -671,10 +671,13 @@ async function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise
 const PANIC_STOP_TIMEOUT_MS = 5_000
 /**
  * How long a stopped turn's agent may take to report the turn's end before its process
- * is ended. Longer than an adapter's own stop deadline (Claude's is 15 s), which then
+ * is ended. Longer than an adapter's own stop deadline (Claude's is 10 s), which then
  * decides first.
  */
-const STOP_SETTLE_TIMEOUT_MS = 30_000
+const STOP_SETTLE_TIMEOUT_MS = 12_000
+/** So many times longer beside background work: the user did not stop that, and it would end
+    with the process. An adapter's own deadline is longer then, too. */
+const STOP_SETTLE_WITH_BACKGROUND = 2.5
 /** How long after a chat's start its first prompt still counts as the one it was started for. */
 const FIRST_PROMPT_FOLLOWS_MS = 10_000
 const IDLE_RUNTIME_PRUNE_RETRY_MS = 30_000
@@ -895,6 +898,8 @@ export class Orchestrator {
    * are not recorded.
    */
   #settlingStops = new Map<string, SettlingStop>()
+  /** Chats whose next prompt waits for such an agent (`#onceStopped`); what is queued follows it. */
+  #promptsAfterStop = new Set<string>()
   readonly #stopSettleMs: number
   #restoringThreads = new Map<string, Promise<void>>()
   #reviewingDiffs = new Set<string>()
@@ -5244,15 +5249,18 @@ export class Orchestrator {
     // to look; the chat's agent is read when it fails, as a move may have changed it.
     let claim: string | undefined
     const submit = () =>
-      this.#submitTurn(
-        threadId,
-        text,
-        attachments,
-        options,
-        clientSubmissionId,
-        origin,
-        ahead,
-        claim,
+      this.#onceStopped(threadId, claim ? undefined : clientSubmissionId, (stoppedSince) =>
+        this.#submitTurn(
+          threadId,
+          text,
+          attachments,
+          options,
+          clientSubmissionId,
+          origin,
+          ahead,
+          claim,
+          stoppedSince,
+        ),
       ).catch((error: unknown) => {
         const stored = this.#store.thread(threadId)
         throw stored
@@ -5313,6 +5321,62 @@ export class Orchestrator {
     const early = this.#snapshotEarly(this.#repoPath(threadId))
     if (early) this.#earlySnapshots.set(threadId, early)
     return early
+  }
+
+  /**
+   * Hands a prompt on, one sent right after a Stop once the agent has ended what it was told to
+   * stop: put in the queue instead, it stood in the chat as waiting and then jumped out of it.
+   * `send` gets the time it was sent when it waited. One more prompt queues behind it, and a
+   * further Stop takes it back.
+   */
+  async #onceStopped<T>(
+    threadId: string,
+    clientSubmissionId: string | undefined,
+    send: (sentAt?: number) => Promise<T>,
+  ): Promise<T> {
+    const settling = this.#settlingStops.get(threadId)
+    if (
+      !settling ||
+      this.#promptsAfterStop.has(threadId) ||
+      this.#drainingQueues.has(threadId) ||
+      this.#queueEntries(threadId).length > 0
+    )
+      return send()
+    if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
+    const sentAt = Date.now()
+    const panicGeneration = this.#panicGeneration
+    const disposeGeneration = this.#disposeGeneration
+    const claimed = this.#inFlightSubmissionIds.get(threadId) ?? new Set<string>()
+    let cancel!: (error: Error) => void
+    const cancelled = new Promise<never>((_resolve, reject) => (cancel = reject))
+    this.#promptsAfterStop.add(threadId)
+    try {
+      this.#resumeCancels.set(threadId, [...(this.#resumeCancels.get(threadId) ?? []), cancel])
+      if (clientSubmissionId) {
+        claimed.add(clientSubmissionId)
+        this.#inFlightSubmissionIds.set(threadId, claimed)
+      }
+      this.#addSidebarStatus(this.#resumingForPrompt, threadId)
+      try {
+        await Promise.race([settling.ended.done, cancelled])
+      } finally {
+        this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
+        this.#removeResumeCancel(threadId, cancel)
+        if (clientSubmissionId) claimed.delete(clientSubmissionId)
+        if (claimed.size === 0 && this.#inFlightSubmissionIds.get(threadId) === claimed)
+          this.#inFlightSubmissionIds.delete(threadId)
+      }
+      if (
+        panicGeneration !== this.#panicGeneration ||
+        disposeGeneration !== this.#disposeGeneration
+      )
+        throw new Error('turn cancelled by panic stop or shutdown')
+      return await send(sentAt)
+    } finally {
+      this.#promptsAfterStop.delete(threadId)
+      // What came in behind it goes on when its turn ends; without a turn, now.
+      if (this.#hasQueuedTurns(threadId)) void this.#drainQueue(threadId)
+    }
   }
 
   /** Stop can withdraw an older chat's prompt before even starting its provider. */
@@ -5383,6 +5447,8 @@ export class Orchestrator {
     origin: ApprovalClient = 'unknown',
     ahead = false,
     claim?: string,
+    /** When it was sent, for one that waited for a stopped turn to end (`#onceStopped`). */
+    waitedSince?: number,
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
@@ -5433,7 +5499,7 @@ export class Orchestrator {
       // the moment it was sent, not only once the provider session is back.
       // From there, the turn start (or the queue) that follows sets its status.
       resuming = !this.#threads.has(threadId)
-      sentAt = Date.now()
+      sentAt = waitedSince ?? Date.now()
       if (resuming) this.#addSidebarStatus(this.#resumingForPrompt, threadId)
       listenForStop()
       const ensured = this.#subagentCheckout(threadId)
@@ -5515,11 +5581,13 @@ export class Orchestrator {
       }
       return { queued: true as const, queuedTurn: this.#publicQueuedTurn(queuedTurn) }
     }
-    if (underWay || queue.length > 0) return enqueue(first || (ahead && !underWay))
+    const waited = waitedSince !== undefined
+    if (underWay || (queue.length > 0 && !waited))
+      return enqueue(first || waited || (ahead && !underWay))
 
     // Its turn started when it was sent: the chat counted the working time
     // from there, and must not jump back by the resume once the turn starts.
-    if (resuming) this.#resumedPromptSentAt.set(threadId, sentAt)
+    if (resuming || waited) this.#resumedPromptSentAt.set(threadId, sentAt)
     if (origin !== 'desktop') this.#computerUse.withdraw(threadId)
     let turnId: string
     try {
@@ -7307,13 +7375,15 @@ export class Orchestrator {
           ? 'another queued prompt is being sent'
           : this.isTurnRunning(threadId)
             ? 'a turn runs'
-            : // A Stop holds what was queued before it until the user sends again.
-              this.#heldQueues.has(threadId)
-              ? 'held by a Stop'
-              : // The agent is still ending a stopped turn; the queue drains once it has.
-                this.#settlingStops.has(threadId)
-                ? 'the agent still ends a stopped turn'
-                : undefined
+            : this.#promptsAfterStop.has(threadId)
+              ? 'the prompt sent after a Stop goes first'
+              : // A Stop holds what was queued before it until the user sends again.
+                this.#heldQueues.has(threadId)
+                ? 'held by a Stop'
+                : // The agent is still ending a stopped turn; the queue drains once it has.
+                  this.#settlingStops.has(threadId)
+                  ? 'the agent still ends a stopped turn'
+                  : undefined
     if (!entry || skipped) {
       if (skipped && this.#hasQueuedTurns(threadId))
         this.#logQueue(
@@ -8406,6 +8476,15 @@ export class Orchestrator {
           return
         }
         if (incoming.length === 0) return
+      } else if (this.#settlingStops.has(threadId) && this.#promptsAfterStop.has(threadId)) {
+        // The agent still ends what the last Stop was for; this one is for the prompt sent since,
+        // which waits for that and goes nowhere now.
+        this.#resumeStops.invalidate(threadId)
+        this.#holdQueue(threadId, by)
+        this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
+        for (const cancel of this.#resumeCancels.get(threadId) ?? [])
+          cancel(new Error('turn cancelled while resuming'))
+        return
       }
       // Counted only where the Stop can still reach a turn: a chat that is gone, or has
       // nothing to stop, keeps no entry.
@@ -8516,21 +8595,32 @@ export class Orchestrator {
     const turnId = this.#activeTurnIds.get(threadId)
     if (!turnId || this.#settlingStops.has(threadId)) return undefined
     this.#userStoppedTurns.set(threadId, turnId)
-    const stop: SettlingStop = {
-      turnId,
-      entry,
-      timer: setTimeout(
-        () =>
+    const since = Date.now()
+    const wait = (ms: number, lastRead: boolean): ReturnType<typeof setTimeout> => {
+      const timer = setTimeout(() => {
+        const limit = this.hasBackgroundWork(threadId)
+          ? this.#stopSettleMs * STOP_SETTLE_WITH_BACKGROUND
+          : this.#stopSettleMs
+        const left = since + limit - Date.now()
+        // On a busy computer this can run late, before what the agent said meanwhile was read.
+        if (left > 0) stop.timer = wait(left, false)
+        else if (!lastRead) stop.timer = wait(Math.min(limit, 250), true)
+        else
           void this.#endUnconfirmedStop(
             threadId,
             stop,
-            `The agent did not end the stopped turn within ${Math.ceil(this.#stopSettleMs / 1000)} s`,
-          ),
-        this.#stopSettleMs,
-      ),
+            `The agent did not end the stopped turn within ${Math.ceil(limit / 1000)} s`,
+          )
+      }, ms)
+      timer.unref?.()
+      return timer
+    }
+    const stop: SettlingStop = {
+      turnId,
+      entry,
+      timer: wait(this.#stopSettleMs, false),
       ended: untilEnded(),
     }
-    stop.timer.unref?.()
     this.#settlingStops.set(threadId, stop)
     this.#flushDeltas(threadId)
     let open: DomainEvent[] = []
@@ -9326,7 +9416,10 @@ export class Orchestrator {
     this.#turnStartBarriers.clear()
     this.#pendingTurnStarts.clear()
     this.#acceptedTurnStarts.clear()
-    for (const stop of this.#settlingStops.values()) clearTimeout(stop.timer)
+    for (const stop of this.#settlingStops.values()) {
+      clearTimeout(stop.timer)
+      stop.ended.end()
+    }
     this.#settlingStops.clear()
     this.#reviewingDiffs.clear()
     this.#queuedTurns.clear()

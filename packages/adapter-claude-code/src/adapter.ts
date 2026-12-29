@@ -1012,7 +1012,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     | undefined
   /** The names the person knows the session's MCP servers by, by id. */
   #mcpNames = new Map<string, string>()
-  readonly #stopTimeoutMs: number
+  readonly #stopLimits: ClaudeStopLimits
   #workspacePath = ''
   /** The first command of this process: its shell starts in the project, wherever the last one stood. */
   #firstCommand: string | undefined
@@ -1159,7 +1159,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       /** How long a started session waits for its MCP servers (MCP_ACTIVATE_MS). */
       mcpActivateMs?: number
       /** How long a Stop may wait for the stopped run's result before the turn ends without it. */
-      stopTimeoutMs?: number
+      stopTimeoutMs?: number | ClaudeStopLimits
       /**
        * The config folder of the account this adapter runs as. Its sessions,
        * models and plan are that account's. Absent: the default one.
@@ -1180,8 +1180,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#mcpActivateMs = options.mcpActivateMs ?? MCP_ACTIVATE_MS
     if (!Number.isFinite(this.#startupTimeoutMs) || this.#startupTimeoutMs <= 0)
       throw new Error('Claude startup timeout must be a positive number')
-    this.#stopTimeoutMs = options.stopTimeoutMs ?? CLAUDE_STOP_TIMEOUT_MS
-    if (!Number.isFinite(this.#stopTimeoutMs) || this.#stopTimeoutMs <= 0)
+    const stop = options.stopTimeoutMs ?? CLAUDE_STOP_LIMITS
+    this.#stopLimits =
+      typeof stop === 'number' ? { unanswered: stop, ending: stop, background: stop } : stop
+    if (Object.values(this.#stopLimits).some((ms) => !Number.isFinite(ms) || ms <= 0))
       throw new Error('Claude stop timeout must be a positive number')
   }
 
@@ -1552,15 +1554,33 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const ended = new Promise<void>((resolve) => {
       end = resolve
     })
-    const timer = setTimeout(() => {
-      if (this.#stopDeadline?.timer !== timer) return
-      this.#stopDeadline = undefined
-      this.#abandonStoppedTurn(query, turnId)
-      end()
-    }, this.#stopTimeoutMs)
-    timer.unref?.()
+    const since = Date.now()
+    const wait = (ms: number, lastRead: boolean) => {
+      const timer = setTimeout(() => {
+        const deadline = this.#stopDeadline
+        if (deadline?.timer !== timer) return
+        const limit = this.#stopLimit(deadline.accepted === true)
+        const left = since + limit - Date.now()
+        // On a busy machine this can run late, before what Claude said meanwhile was read.
+        if (left > 0 || !lastRead) {
+          deadline.timer = left > 0 ? wait(left, false) : wait(Math.min(limit, 250), true)
+          return
+        }
+        this.#stopDeadline = undefined
+        this.#abandonStoppedTurn(query, turnId, limit)
+        end()
+      }, ms)
+      timer.unref?.()
+      return timer
+    }
+    const timer = wait(this.#stopLimit(false), false)
     this.#stopDeadline = { query, turnId, timer, ended, end, asking: 0 }
     return ended
+  }
+
+  #stopLimit(accepted: boolean): number {
+    if (this.hasBackgroundWork()) return this.#stopLimits.background
+    return accepted ? this.#stopLimits.ending : this.#stopLimits.unanswered
   }
 
   /**
@@ -1581,10 +1601,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * End the turn as stopped and the process with it. The owner starts a new process for
    * the next prompt, which resumes the session.
    */
-  #abandonStoppedTurn(query: ClaudeQueryRuntime, turnId: string): void {
+  #abandonStoppedTurn(query: ClaudeQueryRuntime, turnId: string, limit: number): void {
     if (this.#disposed || this.#query !== query || this.#activeTurnId !== turnId) return
     this.#log(
-      `Claude did not end the stopped turn within ${describeDuration(this.#stopTimeoutMs)}; ending its process`,
+      `Claude did not end the stopped turn within ${describeDuration(limit)}; ending its process`,
     )
     this.#settleHeldApiError(false)
     this.#completeStreamingItems('failed', 'interrupted')
@@ -3789,12 +3809,21 @@ const CLAUDE_STARTUP_TIMEOUT_MS = 180_000
 /** A server id something other than this app holds: a guard, so it still ends the start. */
 const MCP_RESERVATION_FAILURE = /could not reserve MCP server|duplicate MCP server/
 
-/**
- * How long a Stop may take before the turn ends without Claude. A stopped run normally
- * reports its result within a second or two; this leaves room for a busy machine and for
- * the commands the run must end first.
- */
-const CLAUDE_STOP_TIMEOUT_MS = 15_000
+/** How long a Stop may take before the turn ends without Claude, and its process with it. */
+export interface ClaudeStopLimits {
+  /** Claude has not even answered the Stop, which it does at once: it hangs. */
+  unanswered: number
+  /** It has, and normally reports the run's end within a second or two. This leaves room for
+      a busy machine and for the commands the run must end first. */
+  ending: number
+  /** Work the user did not stop runs in the same process, and would end with it. */
+  background: number
+}
+const CLAUDE_STOP_LIMITS: ClaudeStopLimits = {
+  unanswered: 5_000,
+  ending: 10_000,
+  background: 15_000,
+}
 
 /**
  * The SDK's and the CLI runtime's words for a process that ended with an exit code. The SDK
