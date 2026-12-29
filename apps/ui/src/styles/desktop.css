@@ -795,6 +795,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 500 12px / 14px var(--font-ui);
 }
 
+/* What the figures of the accounts under it say, over them. */
+.f-usage-heading {
+  display: flex;
+  justify-content: space-between;
+}
+
 .yl-dd__sep {
   flex: none;
   height: 1px;
