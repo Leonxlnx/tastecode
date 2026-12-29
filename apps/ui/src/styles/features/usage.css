@@ -85,7 +85,7 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
-  max-width: 190px;
+  max-width: 154px;
   padding-left: 7px;
 }
 
@@ -458,7 +458,7 @@
 @container settings (width < 520px) {
   .f-set__body .yl-limit,
   .f-set__body .yl-limit + .yl-limit {
-    grid-template-columns: 92px minmax(0, 1fr) 70px;
+    grid-template-columns: 104px minmax(0, 1fr) 70px;
   }
 
   .f-set__body .yl-limit__resets {
@@ -466,7 +466,7 @@
   }
 
   .f-set__body .f-set__row.f-usage-share {
-    grid-template-columns: 92px minmax(0, 1fr) 80px;
+    grid-template-columns: 104px minmax(0, 1fr) 80px;
   }
 }
 
