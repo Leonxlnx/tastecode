@@ -3,7 +3,7 @@
    box with one edge, as round as every panel, its rows with their icon, a name and a few words under it.
    One set of sizes for every page:
      28  from the page's edges to its boxes
-     14  from a box's edge to its group's name, 16 to a row's icon
+     17  from a box's edge to all that is on the page: its group's name, a row's icon, a row's end
      18  the column every icon, logo and mark stands in the middle of, 11 to the words
      50  a row with an icon and its line; 34 one of a plain list or a form
      26  over a group's name, 8 under it, 12 between two boxes without one */
@@ -22,7 +22,7 @@
   --f-set-fill: rgb(var(--yl-fg) / 6%);
   --f-set-round: var(--yl-r-panel);
   --f-set-edge: 28px;
-  --f-set-in: 14px;
+  --f-set-in: 17px;
   --f-set-pad: 12px;
   /* The column of the icons, and from its start to the words after it: one line on every page. */
   --f-set-slot: 18px;
@@ -439,7 +439,8 @@
   flex: none;
   gap: 2px;
   margin: 0 var(--f-set-edge) 14px;
-  padding-left: 2px;
+  /* Their names start where the page's groups do. */
+  padding-left: calc(var(--f-set-in) - 12px);
 }
 
 .f-set__tab {
@@ -478,10 +479,6 @@
   padding: 0 9px;
   border-radius: calc(var(--yl-r-control) - 2px);
   font-size: 12.5px;
-}
-
-.f-set__body .yl-set__heading > .f-set__choose {
-  margin-right: -8px;
 }
 
 .f-set__tab:focus-visible {
@@ -1839,7 +1836,7 @@
 }
 
 .f-set__body .f-dev-reach > .yl-set__btn {
-  margin: 0 -4px 0 auto;
+  margin-left: auto;
 }
 
 .f-set__body .f-fleet__quiet {
