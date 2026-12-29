@@ -19,6 +19,7 @@ import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { HANDOVER_CONTEXT_NOTICE } from './provider-session.js'
 import { Store } from './store.js'
+import { SubagentBroker } from './subagent-broker.js'
 
 /** Account folders ('default' for the default account) whose sign-in reads say signed out. */
 const signedOut = vi.hoisted(() => new Set<string>())
@@ -47,6 +48,8 @@ type StandIn = AgentSession & {
   finish(answer?: string, status?: 'completed' | 'interrupted' | 'failed'): void
   ask(id: string): void
   helper(running: boolean): void
+  /** The agent begins a turn nobody asked for, as at the report of a helper. */
+  begins(): void
 }
 
 /**
@@ -89,6 +92,12 @@ function computer(
     broken: {} as Record<string, string>,
     /** The agent takes a Stop and goes on for a while; `finish` ends its turn. */
     slowStop: false,
+    /** What an agent still saves while its process ends. */
+    lastWords: undefined as string | undefined,
+    /** Why the agent takes no prompt. */
+    refuses: undefined as string | undefined,
+    /** Held until resolved, to look at the chat while its agent is brought back. */
+    resumeGate: undefined as Promise<void> | undefined,
     /** Held until resolved, to look at the chat while it moves. */
     gate: undefined as Promise<void> | undefined,
   }
@@ -129,6 +138,10 @@ function computer(
       },
       savedThrough: () => newest,
       sendTurn: async (threadId, text) => {
+        if (behaviour.refuses) {
+          await behaviour.gate
+          throw new Error(behaviour.refuses)
+        }
         // Two agents at work in one folder is what must never happen.
         const others = sessions.filter((one) => one !== created && !one.disposed)
         if (others.length > 0) log.push(`BESIDE ${others.map((one) => one.id).join()}`)
@@ -184,8 +197,25 @@ function computer(
         if (running && !behaviour.slowStop)
           setImmediate(() => running && created.finish(undefined, 'interrupted'))
       },
+      begins: () => {
+        running = `turn-${crypto.randomUUID()}`
+        emit({
+          type: 'turn.started',
+          turn: {
+            id: running,
+            threadId: threadIdOfTurn,
+            status: 'running',
+            createdAt: Date.now(),
+          },
+        })
+      },
       respondToApproval: (approvalId) => log.push(`answered ${approvalId} for ${threadIdOfTurn}`),
-      dispose: () => {
+      dispose: async () => {
+        const words = behaviour.lastWords
+        if (words !== undefined && !created.disposed) {
+          await new Promise((resolve) => setTimeout(resolve, 30))
+          save({ id: crypto.randomUUID(), who: 'agent', text: words })
+        }
         created.disposed = true
       },
       on: (event: 'event' | 'log', listener: (value: never) => void) => {
@@ -219,6 +249,7 @@ function computer(
       start: (workspacePath, options) => start(workspacePath, options, []),
       async resume(threadId, workspacePath, options) {
         const id = options.providerSessionId ?? threadId
+        await behaviour.resumeGate
         if (!existsSync(file(home, id))) throw new Error(`No saved session ${id}`)
         return {
           thread: { id: threadId, provider, workspacePath, createdAt: Date.now() },
@@ -698,6 +729,182 @@ describe('switching the account of an open chat', () => {
   })
 })
 
+describe('a chat that is busy with something else than its turn', () => {
+  it('does not wait for the sub-agents the app runs, which go on through the move', async () => {
+    const { id, move, orchestrator, on } = await chatWithATurn()
+    // The agent itself reports none.
+    vi.spyOn(orchestrator, 'hasBackgroundAgents').mockReturnValue(true)
+    await expect(move(id, 'work')).resolves.toBe(false)
+    expect(on(id)).toBe('work')
+  })
+
+  it('sends what waited for the move when the pick is taken back', async () => {
+    const ready = vi.spyOn(SubagentBroker.prototype, 'resultsReady')
+    const { id, move, send, sessions, log, orchestrator, on } = await chatWithATurn()
+    await send(id, 'Now the tests')
+    sessions[0]!.helper(true)
+    await move(id, 'work')
+    sessions[0]!.finish('A helper reads the docs')
+    await settle()
+    await send(id, 'And commit')
+    expect(log).not.toContain('default: And commit')
+    ready.mockClear()
+
+    await expect(move(id, 'default')).resolves.toBe(false)
+
+    await vi.waitFor(() => expect(log).toContain('default: And commit'), PATIENT)
+    expect(orchestrator.queue(id).items).toEqual([])
+    expect(ready).toHaveBeenCalledWith(id)
+    expect(on(id)).toBe('default')
+    ready.mockRestore()
+  })
+
+  it('goes on where it is when the account it moves from is picked and the move fails', async () => {
+    const { id, move, send, sessions, behaviour, on, store, log } = await chatWithATurn()
+    await send(id, 'Now the tests')
+    await send(id, 'Then the docs')
+    await move(id, 'work')
+    let go!: () => void
+    behaviour.gate = new Promise((resolve) => (go = resolve))
+    behaviour.broken['work'] = 'The agent could not start.'
+    sessions[0]!.finish('Tests done')
+    await settle()
+    await move(id, 'default')
+    go()
+    await vi.waitFor(() => expect(log).toContain('default: Then the docs'), PATIENT)
+    expect(on(id)).toBe('default')
+    expect(store.threadSettings(id).nextAccountId).toBeUndefined()
+  })
+
+  it.each(['picked while it was idle', 'picked during its turn'])(
+    'moves after a turn its agent began by itself meanwhile (%s)',
+    async (how) => {
+      const { id, move, send, sessions, behaviour, on, notices, store, log, provider } =
+        await chatWithATurn()
+      let go!: () => void
+      const gate = new Promise<void>((resolve) => (go = resolve))
+      let moved: Promise<boolean> | undefined
+      if (how === 'picked while it was idle') {
+        behaviour.gate = gate
+        moved = move(id, 'work')
+      } else {
+        await send(id, 'Now the tests')
+        await move(id, 'work')
+        behaviour.gate = gate
+        sessions[0]!.finish('Tests done')
+      }
+      await settle()
+      const written = send(id, 'And commit')
+      sessions[0]!.begins()
+      await settle()
+      go()
+
+      if (moved) await expect(moved).resolves.toBe(true)
+      await expect(written).resolves.toMatchObject({ queued: true })
+      expect(on(id)).toBe('default')
+      expect(store.threadSettings(id).nextAccountId).toBe('work')
+      // The copy made for the first try never comes back as a chat of its own.
+      expect(store.leftProviderSessions(provider)).toEqual(['session-2'])
+      sessions[0]!.finish('The helper found it')
+
+      await vi.waitFor(() => expect(log).toContain('work: And commit'), PATIENT)
+      expect(sessions.at(-1)!.knows()).toContain('The helper found it')
+      expect(notices(id)).toEqual(['moved to work'])
+      expect(log.filter((line) => line.includes('And commit'))).toHaveLength(1)
+      expect(sessions.filter(({ disposed }) => !disposed)).toHaveLength(1)
+    },
+  )
+
+  it('takes along what an agent that had to be ended still saved', async () => {
+    const { id, move, send, sessions, behaviour, on } = await chatWithATurn({ stopSettleMs: 40 })
+    behaviour.slowStop = true
+    behaviour.lastWords = 'Half of the tests'
+    await send(id, 'Now the tests')
+    await move(id, 'work', 'stop')
+    await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
+    expect(sessions[1]!.knows()).toContain('Half of the tests')
+  })
+
+  it('does not take a session along that lacks what such an agent last said', async () => {
+    const { id, move, send, sessions, behaviour, on } = await chatWithATurn({ stopSettleMs: 40 })
+    behaviour.slowStop = true
+    await send(id, 'Now the tests')
+    const saved = path.join(sessions[0]!.home, 'sessions', `${sessions[0]!.id}.jsonl`)
+    writeFileSync(
+      saved,
+      `${readFileSync(saved, 'utf8').trimEnd().split('\n').slice(0, -1).join('\n')}\n`,
+    )
+    await move(id, 'work', 'stop')
+    await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
+    await send(id, 'Go on')
+    // As text, from what the app itself keeps.
+    expect(sessions.at(-1)!.knows()).toHaveLength(1)
+    expect(sessions.at(-1)!.knows()[0]).toContain('Now the tests')
+  })
+
+  it('moves once a restore has ended', async () => {
+    const made = computer()
+    open.push(made.orchestrator)
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: made.folder, stdio: 'ignore' })
+    git('init', '--initial-branch=main')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    writeFileSync(path.join(made.folder, 'loader.ts'), 'export const loader = 1\n')
+    git('add', '.')
+    git('commit', '-m', 'initial')
+    const chat = await made.orchestrator.startThread(made.provider, made.folder)
+    await made.say(chat.id, 'Rename the loader', 'Renamed it')
+    const [checkpoint] = made.orchestrator.checkpoints(chat.id)
+
+    const restored = made.orchestrator.restoreCheckpoint(chat.id, checkpoint!.id)
+    await expect(made.move(chat.id, 'work')).resolves.toBe(true)
+    await restored
+
+    await vi.waitFor(() => expect(made.on(chat.id)).toBe('work'), PATIENT)
+  })
+
+  it('moves once a message has failed to start a turn', async () => {
+    const { id, move, orchestrator, behaviour, on } = await chatWithATurn()
+    let go!: () => void
+    behaviour.gate = new Promise((resolve) => (go = resolve))
+    behaviour.refuses = 'The agent takes no prompt.'
+    const sent = orchestrator.submitTurn(id, 'Now the tests', [], {}, crypto.randomUUID())
+    void sent.catch(() => undefined)
+    await settle()
+    await expect(move(id, 'work')).resolves.toBe(true)
+    go()
+    await expect(sent).rejects.toThrow('takes no prompt')
+    await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
+  })
+
+  it('sends a message on the account picked while it brought the agent back', async () => {
+    const database = path.join(mkdtempSync(path.join(root, 'store-')), 'app.db')
+    const before = await chatWithATurn({ store: new Store(database) })
+    await closeAll()
+    before.store.close()
+    const after = computer({ store: new Store(database), homes: before.homes })
+    open.push(after.orchestrator)
+    after.store.recoverInterruptedThreads()
+    let go!: () => void
+    after.behaviour.resumeGate = new Promise((resolve) => (go = resolve))
+
+    const sent = after.send(before.id, 'Go on')
+    await settle()
+    const moved = after.move(before.id, 'work')
+    await settle()
+    go()
+    await sent
+    await moved
+
+    await vi.waitFor(() => expect(after.log).toContain('work: Go on'), PATIENT)
+    expect(after.log.filter((line) => line.includes('Go on'))).toHaveLength(1)
+    expect(after.sessions.filter(({ disposed }) => !disposed)).toHaveLength(1)
+    await closeAll()
+    after.store.close()
+  })
+})
+
 describe('an account that does not take the chat', () => {
   it('leaves an idle chat exactly where it was, and says why', async () => {
     const { id, move, send, sessions, behaviour, on, notices, store } = await chatWithATurn()
@@ -732,6 +939,42 @@ describe('an account that does not take the chat', () => {
     expect(orchestrator.queue(id)).toMatchObject({ held: true, items: [{ text: 'Then the docs' }] })
     expect(log).not.toContain('default: Then the docs')
     expect(log.filter((line) => line.includes('opened'))).toHaveLength(1)
+  })
+
+  it('says so to who asked for it at once when the move failed while the turn ended', async () => {
+    const ready = vi.spyOn(SubagentBroker.prototype, 'resultsReady')
+    const { id, move, send, behaviour, on, orchestrator, notices } = await chatWithATurn()
+    await send(id, 'Now the tests')
+    behaviour.broken['work'] = 'The agent could not start.'
+    const interrupt = orchestrator.interrupt.bind(orchestrator)
+    vi.spyOn(orchestrator, 'interrupt').mockImplementation(async (threadId) => {
+      await interrupt(threadId)
+      await vi.waitFor(() => expect(notices(id)).toHaveLength(1), PATIENT)
+      ready.mockClear()
+    })
+    ready.mockClear()
+
+    await expect(move(id, 'work', 'stop')).rejects.toThrow('The chat stays on its account.')
+
+    expect(on(id)).toBe('default')
+    ready.mockRestore()
+  })
+
+  it('still gives the chat the results of its sub-agents when a move failed', async () => {
+    const ready = vi.spyOn(SubagentBroker.prototype, 'resultsReady')
+    const { id, move, send, sessions, behaviour, notices } = await chatWithATurn()
+    await send(id, 'Now the tests')
+    await move(id, 'work')
+    behaviour.broken['work'] = 'The agent could not start.'
+    const started = Promise.withResolvers<void>()
+    behaviour.gate = started.promise
+    sessions[0]!.finish('Tests done')
+    await settle()
+    ready.mockClear()
+    started.resolve()
+    await vi.waitFor(() => expect(notices(id)).toHaveLength(1), PATIENT)
+    expect(ready).toHaveBeenCalledWith(id)
+    ready.mockRestore()
   })
 
   it('refuses a signed-out account before anything starts, also during a turn', async () => {

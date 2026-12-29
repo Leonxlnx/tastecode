@@ -7207,6 +7207,21 @@ export class Store {
     this.#db.prepare('UPDATE threads SET handover_pending = 0 WHERE id = ?').run(threadId)
   }
 
+  /**
+   * Keeps a session that got a copy of a chat's conversation, but not the chat, out of history
+   * imports. It is entered as its own, for the chat has left nothing.
+   */
+  leaveCopiedSession(provider: ProviderId, sessionId: string): void {
+    this.#db
+      .prepare(
+        `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+         SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM threads WHERE provider = ? AND COALESCE(provider_session_id, id) = ?)
+         ON CONFLICT(provider, session_id) DO NOTHING`,
+      )
+      .run(provider, sessionId, sessionId, Date.now(), provider, sessionId)
+  }
+
   /** The handover did not reach the new session after all; the next prompt carries it again. */
   rearmThreadHandover(threadId: string): void {
     this.#db.prepare('UPDATE threads SET handover_pending = 1 WHERE id = ?').run(threadId)

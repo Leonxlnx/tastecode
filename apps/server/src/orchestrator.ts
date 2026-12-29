@@ -948,7 +948,10 @@ export class Orchestrator {
    * The moves to another account of the same agent under way: why one failed, or undefined. A
    * prompt sent meanwhile waits for it, and the queue goes on after it.
    */
-  #accountMoves = new Map<string, Promise<string | undefined>>()
+  #accountMoves = new Map<
+    string,
+    { to: AccountId | undefined; done: Promise<string | undefined> }
+  >()
   /** Chats that leave without waiting for their agent's helpers: the user said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
@@ -3225,7 +3228,7 @@ export class Orchestrator {
    * conversation (a handover, a continuation or a restore not sent yet) or a
    * turn is still writing to it.
    */
-  #savedSession(threadId: string): SavedSession | undefined {
+  #savedSession(threadId: string, ended?: AgentSession): SavedSession | undefined {
     const stored = this.#store.thread(threadId)
     if (
       !stored ||
@@ -3239,7 +3242,7 @@ export class Orchestrator {
       return undefined
     try {
       const accountHome = threadAccountHome(this.#accounts, stored)
-      const through = this.#threads.get(threadId)?.session.savedThrough?.()
+      const through = (this.#threads.get(threadId)?.session ?? ended)?.savedThrough?.()
       return {
         providerSessionId: stored.providerSessionId ?? stored.id,
         ...(accountHome === undefined ? {} : { accountHome }),
@@ -3343,10 +3346,10 @@ export class Orchestrator {
       return this.#moveThread(threadId, target)
     const queueWaited = this.#queueWaitsForUser(threadId)
     const move = this.#moveThread(threadId, target)
-    this.#accountMoves.set(
-      threadId,
-      move.then(() => undefined, errorMessage),
-    )
+    this.#accountMoves.set(threadId, {
+      to: target.accountId,
+      done: move.then(() => undefined, errorMessage),
+    })
     let thread: Thread
     try {
       thread = await move
@@ -3354,7 +3357,10 @@ export class Orchestrator {
       this.#accountMoves.delete(threadId)
       // Whoever made a pick that failed decides about the queue (see #goToPicked).
       const picked = this.#store.nextAccount(threadId)
-      if (picked === undefined || picked !== target.accountId) void this.#drainQueue(threadId)
+      if (picked === undefined || picked !== target.accountId) {
+        void this.#drainQueue(threadId)
+        this.#subagents.resultsReady(threadId)
+      }
       throw error
     }
     this.#accountMoves.delete(threadId)
@@ -3389,13 +3395,19 @@ export class Orchestrator {
     )
     const moving = this.#accountMoves.has(threadId)
     if (!moving && this.#onAccount(stored, accountId)) {
-      this.#pickAccount(threadId, undefined)
+      this.#staysOnAccount(threadId)
       return false
     }
     if (!moving && !this.#holdsMove(threadId)) {
       this.#pickAccount(threadId, undefined)
-      await this.changeProvider(threadId, target)
-      return false
+      const generations = [this.#panicGeneration, this.#disposeGeneration]
+      try {
+        await this.changeProvider(threadId, target)
+        return false
+      } catch (error) {
+        // Its agent began to work by itself meanwhile: the chat moves after that turn.
+        if (this.#moveCancelled(generations) || !this.#holdsMove(threadId)) throw error
+      }
     }
     // Said now rather than when the turn has ended and nobody looks.
     await this.#assertAccountTakes(stored, accountId, target.model)
@@ -3404,7 +3416,25 @@ export class Orchestrator {
       this.#leavesHelpers.add(threadId)
       await this.interrupt(threadId)
     }
-    return this.#moveToPicked(threadId)
+    const waits = this.#moveToPicked(threadId)
+    const now = this.#store.thread(threadId)
+    // The move failed, or the pick was taken back, while the turn ended.
+    if (!waits && !(now && this.#onAccount(now, accountId)))
+      throw new Error('The chat stays on its account.')
+    return waits
+  }
+
+  /** A pick taken back: what waited for the move goes on where the chat is. */
+  #staysOnAccount(threadId: string): void {
+    if (this.#store.nextAccount(threadId) === undefined) return
+    this.#pickAccount(threadId, undefined)
+    void this.#drainQueue(threadId)
+    this.#subagents.resultsReady(threadId)
+  }
+
+  /** Whether Stop all, or the app's end, came since these were read. */
+  #moveCancelled([panic, dispose]: number[]): boolean {
+    return panic !== this.#panicGeneration || dispose !== this.#disposeGeneration
   }
 
   #pickAccount(threadId: string, accountId: AccountId | undefined, moved = false): void {
@@ -3422,8 +3452,21 @@ export class Orchestrator {
       this.#drainingQueues.has(threadId) ||
       this.#restoringThreads.has(threadId) ||
       this.#reviewingDiffs.has(threadId) ||
-      // The agent's helpers end with its process; their report starts a turn of its own.
-      (this.hasBackgroundAgents(threadId) && !this.#leavesHelpers.has(threadId))
+      this.#resumingForPrompt.has(threadId) ||
+      (this.#ownHelpersWork(threadId) && !this.#leavesHelpers.has(threadId))
+    )
+  }
+
+  /**
+   * Whether helpers inside the agent's own process work, or their report is still to come: they
+   * end with that process. The app's sub-agents have their own, and go on through a move.
+   */
+  #ownHelpersWork(threadId: string): boolean {
+    const session = this.#threads.get(threadId)?.session
+    return (
+      this.#engineSubagents.has(threadId) ||
+      (session?.backgroundAgents?.().length ?? 0) > 0 ||
+      session?.hasPendingBackgroundAgentReport?.() === true
     )
   }
 
@@ -3432,10 +3475,16 @@ export class Orchestrator {
    * holds it any more, so the queue and a new prompt go on there.
    */
   #moveToPicked(threadId: string): boolean {
+    if (this.#disposeGeneration > 0) return false
     const accountId = this.#store.nextAccount(threadId)
     if (accountId === undefined) return false
-    if (!this.#accountMoves.has(threadId) && !this.#holdsMove(threadId))
-      void this.#goToPicked(threadId, accountId, true)
+    if (this.#accountMoves.has(threadId)) return true
+    const stored = this.#store.thread(threadId)
+    if (stored && this.#onAccount(stored, accountId)) {
+      this.#staysOnAccount(threadId)
+      return false
+    }
+    if (!this.#holdsMove(threadId)) void this.#goToPicked(threadId, accountId, true)
     return true
   }
 
@@ -3466,11 +3515,12 @@ export class Orchestrator {
       return undefined
     } catch (error) {
       // Stop all and the app's end cancel the move, not the pick: the next prompt makes it.
-      if (generations[0] !== this.#panicGeneration || generations[1] !== this.#disposeGeneration)
-        return errorMessage(error)
+      if (this.#moveCancelled(generations)) return errorMessage(error)
       // Another account was picked meanwhile, and the chat goes there.
       if (!this.#store.thread(threadId) || this.#store.nextAccount(threadId) !== accountId)
         return errorMessage(error)
+      // Its agent began to work by itself meanwhile: the chat moves after that turn.
+      if (this.#holdsMove(threadId)) return errorMessage(error)
       // What waits was meant for the other account, so it stays for the user to send.
       this.#holdQueue(threadId, 'a move to another account that failed')
       this.#pickAccount(threadId, undefined)
@@ -3486,6 +3536,7 @@ export class Orchestrator {
             createdAt: Date.now(),
           },
         })
+      this.#subagents.resultsReady(threadId)
       return errorMessage(error)
     }
   }
@@ -3493,13 +3544,22 @@ export class Orchestrator {
   /** Lets a prompt wait for the chat's move to another account; undefined when there is none. */
   #movedFirst(threadId: string): Promise<void> | undefined {
     const accountId = this.#store.nextAccount(threadId)
+    const under = this.#accountMoves.get(threadId)
+    const to = under ? under.to : accountId
     const move =
-      this.#accountMoves.get(threadId) ??
+      under?.done ??
       (accountId === undefined || this.#holdsMove(threadId)
         ? undefined
         : this.#goToPicked(threadId, accountId, false))
     return move?.then((failed) => {
-      if (failed !== undefined) throw new Error(failed)
+      if (failed === undefined) return undefined
+      if (this.#panicStopping) throw new Error(failed)
+      // The agent began to work by itself: the prompt waits as during any other turn.
+      if (this.#holdsMove(threadId)) return undefined
+      // Another account was picked meanwhile, and it goes there.
+      const next = this.#store.nextAccount(threadId)
+      if (next !== undefined && next !== to) return this.#movedFirst(threadId)
+      throw new Error(failed)
     })
   }
 
@@ -3580,8 +3640,11 @@ export class Orchestrator {
         this.#assertCanChangeProvider(threadId, accountOnly)
       }
       if (accountOnly) await this.#assertAccountTakes(stored, accountId, target.model)
-      // The agent of a turn stopped just now may still work, and write how the turn ended.
+      // The agent of a turn stopped just now may still work, and write how the turn ended; one
+      // that does not end it is ended itself, and is asked here what it saved.
+      const leaving = this.#threads.get(threadId)?.session
       await this.#settlingStops.get(threadId)?.ended.done
+      await this.#runtimeStops.get(threadId)?.catch(() => undefined)
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       // The next agent is told the whole conversation, also what an earlier move hid.
@@ -3617,7 +3680,7 @@ export class Orchestrator {
         ...this.#contextRuntimeOptions(target.provider, target.agent, accountId),
       }
       // Another account of the same provider can take the session itself.
-      const saved = accountOnly ? this.#savedSession(threadId) : undefined
+      const saved = accountOnly ? this.#savedSession(threadId, leaving) : undefined
       let started
       let carried = false
       try {
@@ -3634,6 +3697,8 @@ export class Orchestrator {
       const nativeId = started.thread.id
       const moved = mapProviderSession(threadId, started)
       const stopStarted = async (reason: string) => {
+        // It holds a copy of the conversation, which is not to come back as a chat of its own.
+        if (carried) this.#store.leaveCopiedSession(target.provider, nativeId)
         await this.#disposeSession(moved.session).catch((error: unknown) =>
           this.#onLog(`Could not stop the session a chat did not move to: ${errorMessage(error)}`),
         )
@@ -5413,6 +5478,7 @@ export class Orchestrator {
         this.#subagents.resultsReady(threadId)
       }
       this.#pruneIdleThreadRuntimes()
+      this.#moveToPicked(threadId)
     }
   }
 
@@ -5612,6 +5678,7 @@ export class Orchestrator {
     }
     let sentAt = 0
     let resuming = false
+    let resumed = false
     try {
       const approvalChange = this.#approvalChanges.get(threadId)
       if (approvalChange) {
@@ -5646,9 +5713,17 @@ export class Orchestrator {
         await (stop.cancelled ? Promise.race([changed, stop.cancelled]) : changed)
         stoppedOnTheWay()
       }
+      resumed = true
     } finally {
       if (resuming) this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
       if (stop.cancel) this.#removeResumeCancel(threadId, stop.cancel)
+      if (!resumed) this.#moveToPicked(threadId)
+    }
+    // An account picked while the agent was brought back: the prompt goes there as well.
+    const movedMeanwhile = this.#movedFirst(threadId)
+    if (movedMeanwhile) {
+      await movedMeanwhile
+      stoppedOnTheWay()
     }
     if (panicGeneration !== this.#panicGeneration || disposeGeneration !== this.#disposeGeneration)
       throw new Error('turn cancelled by panic stop or shutdown')
@@ -7444,6 +7519,7 @@ export class Orchestrator {
       } finally {
         this.#reviewingDiffs.delete(threadId)
         this.#pruneIdleThreadRuntimes()
+        this.#moveToPicked(threadId)
       }
     })()
     this.#trackReview(threadId, run, this.#reviewRuns)
@@ -7665,6 +7741,7 @@ export class Orchestrator {
         this.#drainingQueues.delete(threadId)
         this.#pruneIdleThreadRuntimes()
         if (drainNext) void this.#drainQueue(threadId, again)
+        else this.#moveToPicked(threadId)
       }
       draining.ended.end()
     }
@@ -7899,6 +7976,7 @@ export class Orchestrator {
       this.#restoringThreads.delete(threadId)
       finishRestore()
       this.#pruneIdleThreadRuntimes()
+      this.#moveToPicked(threadId)
     }
   }
 
