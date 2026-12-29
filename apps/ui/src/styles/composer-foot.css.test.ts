@@ -66,6 +66,10 @@ describe("the box's row", () => {
     expect(wordRule).not.toMatch(/transition/)
     // The access mode's word has a width of its own to go at: after the account's.
     expect(modeRule).toMatch(/--yl-fit-mode/)
+    // The gaps go with it: what is left are icons, one group of them, evenly apart.
+    expect(rule(/\n\.yl-chat__row/)).toMatch(
+      /gap: clamp\(2px, \(100cqi - var\(--yl-fit-mode, 0px\)\) \* 1000, 8px\)/,
+    )
   })
 
   it("cuts what an effort says after its mode's name, the name staying whole", () => {
@@ -78,7 +82,7 @@ describe("the box's row", () => {
     expect(rule(/\n\.yl-chat__model > \.yl-chat__part--model/)).toMatch(/flex: 0 100000 auto/)
     expect(rule(/\n\.yl-chat__model > \.nd-effort-trigger/)).toMatch(/flex: 0 1 auto/)
     expect(css).toMatch(
-      /#000 calc\(100% - clamp\(0px, \(var\(--yl-w, 0px\) - 100%\) \* 4, 16px\)\),\s*transparent/,
+      /#000 calc\(100% - clamp\(0px, \(var\(--yl-w, 0px\) - 100% - 1px\) \* 4, 16px\)\),\s*transparent/,
     )
   })
 

@@ -78,6 +78,13 @@ describe('the row as it is measured', () => {
     document.body.innerHTML = ''
   })
 
+  it('takes the gaps between the groups in with the access mode, before any arrow goes', () => {
+    rects()
+    const fit = measureRow(rowOf(true))!
+    // The word, its room beside its icon, and 6px at each of the row's three gaps.
+    expect(fit.mode - fit.tight).toBe(74 + 8 + 3 * 6)
+  })
+
   it('is the same with its words shown and with them gone, so no width flickers between two', () => {
     rects()
     const all = measureRow(rowOf(true))

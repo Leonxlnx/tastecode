@@ -1961,8 +1961,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* The row is one line at every width. Where its buttons do not all fit, what they say gives way in
-   one order: what an effort says after its mode, the account's name, the access mode's, the
-   arrows and the gaps, then the model's name (cut with a fade), last the effort's word. The
+   one order: what an effort says after its mode, the account's name, the access mode's and the
+   gaps, the arrows, then the model's name (cut with a fade), last the effort's word. The
    widths it happens at are the row's own words, kept on it as they change
    (features/composer/row-fit.ts); each is in force at once, in the layout of the resize itself.
    The box is measured as a container (its width never came from what's in it). A name that is
@@ -1972,7 +1972,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: clamp(2px, var(--yl-roomy), 8px);
+  /* With the last name gone only icons are left on the left: evenly apart. */
+  gap: clamp(2px, (100cqi - var(--yl-fit-mode, 0px)) * 1000, 8px);
   padding: 4px 8px 8px;
   cursor: default;
 }
@@ -2085,13 +2086,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* At rest a name reads from its start and is cut at its end, whichever side its last change
    grew from (SwapText keeps `data-anchor='end'`, which lines a word up on the right). What is
-   cut goes out in a fade as deep as there is something behind it: none where it fits. */
+   cut goes out in a fade as deep as there is something behind it: none where it fits, a name
+   that ends between two pixels among them. */
 .yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]),
 .yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
   display: block;
   mask-image: linear-gradient(
     to right,
-    #000 calc(100% - clamp(0px, (var(--yl-w, 0px) - 100%) * 4, 16px)),
+    #000 calc(100% - clamp(0px, (var(--yl-w, 0px) - 100% - 1px) * 4, 16px)),
     transparent
   );
 }

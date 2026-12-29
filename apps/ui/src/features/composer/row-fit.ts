@@ -3,8 +3,8 @@ import { useLayoutEffect, type RefObject } from 'react'
 /**
  * The chat box keeps its buttons on one row at every width. Where they do not all fit, they give
  * way in one order: what an effort says beyond its mode ("Ultracode · Extra high" to "Ultracode"),
- * the account's name, the access mode's name, the arrows and the gaps, then the model's name (cut with
- * a fade), and last the effort's word. Names are of any length, so no fixed width can say when:
+ * the account's name, the access mode's name and with it the gaps, the arrows, then the model's
+ * name (cut with a fade), and last the effort's word. Names are of any length, so no fixed width can say when:
  * the row's words are measured, and only when a word changes. What gives way at which width is
  * then the stylesheet's (desktop.css, `100cqi` against these), in the same layout as the resize:
  * nothing is measured while a panel is dragged, and no width stands between two states.
@@ -14,7 +14,7 @@ import { useLayoutEffect, type RefObject } from 'react'
 export type RowParts = {
   /** What never gives way: the icons, the arrows, the gaps, the effort's first word, send. */
   rest: number
-  /** The access mode's word. */
+  /** The access mode's word, and what the gaps give up with it. */
   mode: number
   /** The account's, and those of what else stands beside it. */
   account: number
@@ -23,7 +23,7 @@ export type RowParts = {
   model: number
 }
 
-/** The box's widths under which each gives way; `tight`: the arrows and the gaps. */
+/** The box's widths under which each gives way; `mode`: the gaps too, `tight`: the arrows. */
 export type RowFit = { effort: number; account: number; mode: number; tight: number }
 
 export function fitOf({ rest, mode, account, tail, model }: RowParts): RowFit {
@@ -38,8 +38,9 @@ export function fitOf({ rest, mode, account, tail, model }: RowParts): RowFit {
 
 /** An arrow and its gap (.nd-chevron in the row), there or not. */
 const ARROW = 17
-/** The row's gap while all of it is there. */
+/** The row's gap while all of it is there, and the one a group's buttons always have. */
 const GAP = 8
+const LEAST_GAP = 2
 
 const wide = (el: Element | null | undefined) => el?.getBoundingClientRect().width ?? 0
 const px = (value: string) => parseFloat(value) || 0
@@ -74,11 +75,11 @@ const sides = (el: Element) => {
 export function measureRow(row: HTMLElement): (RowFit & { short: number; model: number }) | null {
   if (!wide(row)) return null
   const kids = [...row.children]
-  let rest = sides(row) + GAP * (kids.length - 1)
-  let [mode, account] = [0, 0]
+  let rest = sides(row) + LEAST_GAP * (kids.length - 1)
+  let [mode, account] = [(GAP - LEAST_GAP) * (kids.length - 1), 0]
   for (const group of row.querySelectorAll(':scope > .yl-chat__group')) {
     const buttons = [...group.children].filter((one) => wide(one) > 0)
-    rest += 2 * Math.max(0, buttons.length - 1)
+    rest += LEAST_GAP * Math.max(0, buttons.length - 1)
     for (const button of buttons) {
       const { icon, word } = partsOf(button)
       rest += icon
