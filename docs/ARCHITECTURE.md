@@ -557,6 +557,11 @@ and stops an idle runtime after two minutes. An idle Claude Code process holds a
 Viewing a thread refreshes its recency; an evicted thread resumes on its next submission. Running,
 queued, Side chat, provider-operation, and non-resumable runtimes are never evicted.
 
+**A chat's agent is brought back while its next message is written.** `thread.prepare` goes out
+with the first letter and resumes the agent without asking it anything. At most one unused agent
+exists: preparing another chat, two minutes without a letter, or the end of the server ends it. A
+chat with waiting messages starts none.
+
 **Large optional feature engines load only when their feature starts.** The removed Design
 workflow kept only its tiny attachment marker on the normal turn path and deferred its full
 prompts, parsers, and validators until a run started or resumed. An unused optional feature must
@@ -840,9 +845,12 @@ the newest record first. Sending a new turn releases the stack. A single record 
 the original state after a second restore.
 
 The window keeps pending sends in local storage. After a reload, it checks their submission
-IDs against the server's queue and history. It offers unsent work as a draft for the same
-chat. Automatic resend could run a command twice. For an older chat, the server claims a
-queue row before reading the provider's history. A restart returns an unfinished claim to
+IDs against the server's queue and history. A prompt sent while the line was going, or before a
+restart of the server, is sent again under the same name (`once`), and the server does it once:
+`AnswerBook` keeps the answers of the last ten minutes, and after a restart the submission ID is
+looked up in the queue and the turn log. A resend without a name could run a command twice. A
+prompt that waits five minutes for a connection goes back to its box as a draft. For an older
+chat, the server claims a queue row before reading the provider's history. A restart returns an unfinished claim to
 the queue. Only a start that belongs to the prompt can consume the claim.
 
 The server records its owned child processes under `owned-processes` in its data folder.
@@ -1692,3 +1700,5 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-24 | Added paired computers, host-approved checks and agent workflows with a durable record of each run.                                                                                                                                                                                                       |
 | 2026-12-25 | The installed app starts its server from a few bundled files beside the compiled ones instead of more than 300 modules (`apps/desktop/scripts/build-server.js`): half the processor time until it listens. `pnpm dev` runs the compiled files.                                                            |
 | 2026-12-25 | A chat whose agent works in a tab out of sight keeps what it drew (`chat/heldChat.ts`), and the engine tells text of a chat nothing shows once a second: a tenth of the main thread's time for three such chats.                                                                                          |
+| 2026-12-29 | A silent connection is given up only when the server answers on a second one; prompts are sent again by name and done once (`AnswerBook`), and time limits count the time the app really ran.                                                                                                             |
+| 2026-12-29 | Stop ends the turn in the window at once and counts from a prompt's arrival; `thread.prepare` brings a chat's agent back while its next message is written; a chat's account can change during a turn.                                                                                                    |
