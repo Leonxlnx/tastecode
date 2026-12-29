@@ -104,16 +104,16 @@ export class OpenCodeEventMapper {
     }
     if (event.type === 'permission.asked' || event.type.startsWith('question.')) return []
     if (event.type === 'message.part.delta') {
-      const events = this.#partDelta(event.properties)
-      return events.length ? [...this.#clearRetryNotice('completed'), ...events] : []
+      return this.#goesOn(this.#partDelta(event.properties))
     }
     if (event.type === 'message.part.updated') {
       const { part } = event.properties
       if (this.#userMessages.has(part.messageID)) return []
       // The summary is what OpenCode goes on with, not an answer.
-      if (this.#summaries.has(part.messageID) && part.type !== 'step-finish') return []
+      const summary = this.#summaries.has(part.messageID)
+      if (summary && part.type !== 'step-finish') return []
       const events = this.#part(part, event.properties.delta)
-      return events.length ? [...this.#clearRetryNotice('completed'), ...events] : []
+      return summary ? events : this.#goesOn(events)
     }
     if (event.type === 'message.updated') {
       const info = event.properties.info
@@ -303,12 +303,7 @@ export class OpenCodeEventMapper {
   ): DomainEvent[] {
     const events: DomainEvent[] = [
       ...this.#clearRetryNotice(retryStatus),
-      ...[...this.#summaries.values()]
-        .filter((item) => item.status === 'started')
-        .map((item) => ({
-          type: 'item.completed' as const,
-          item: { ...item, status: 'failed' as const },
-        })),
+      ...this.#leaveCompactions(),
       ...[...this.#open.values()]
         .filter((item) => !this.#completed.has(item.id))
         .map((item) => ({
@@ -320,6 +315,22 @@ export class OpenCodeEventMapper {
       if (event.type === 'item.completed') this.#completed.add(event.item.id)
     }
     return events
+  }
+
+  /** The answer goes on: what it waited for is over. */
+  #goesOn(events: DomainEvent[]): DomainEvent[] {
+    if (events.length === 0) return events
+    return [...this.#leaveCompactions(), ...this.#clearRetryNotice('completed'), ...events]
+  }
+
+  /** Those still under way leave no line. OpenCode can say later how one went. */
+  #leaveCompactions(): DomainEvent[] {
+    return [...this.#summaries].flatMap(([id, open]): DomainEvent[] => {
+      if (open.status !== 'started') return []
+      const item: Item = { ...open, status: 'failed' }
+      this.#summaries.set(id, item)
+      return [{ type: 'item.completed', item }]
+    })
   }
 
   /**
