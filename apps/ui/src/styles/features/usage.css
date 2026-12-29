@@ -27,9 +27,12 @@
    as wide as what stands in it. Whose it is has the rest, and is cut before a limit is. */
 
 .f-set__body .f-usage-plans {
+  /* A row only borrows the columns, so what stands before its logo is a part of the first. */
+  --logo: calc(var(--f-set-pad) + var(--f-set-slot));
+
   display: grid;
   grid-template-columns:
-    var(--f-set-slot) minmax(128px, 1fr)
+    var(--logo) minmax(128px, 1fr)
     repeat(var(--limits), auto);
   column-gap: var(--f-set-gap);
 }
@@ -434,7 +437,7 @@
 @container settings (width < 620px) {
   /* Whose it is has a line of its own; the limits stand under it, as many beside each other as fit. */
   .f-set__body .f-usage-plans {
-    grid-template-columns: var(--f-set-slot) minmax(0, 1fr);
+    grid-template-columns: var(--logo) minmax(0, 1fr);
   }
 
   .f-set__body .f-set__row.f-usage-plan {
