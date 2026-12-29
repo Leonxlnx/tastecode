@@ -28,6 +28,8 @@
   --f-set-slot: 18px;
   --f-set-gap: 11px;
   --f-set-lead: calc(var(--f-set-slot) + var(--f-set-gap));
+  /* The row's end: an arrow, a switch, a button. What stands before an arrow ends at `--f-set-act`. */
+  --f-set-act: calc(var(--f-set-pad) + 8px + var(--f-set-gap));
 
   position: fixed;
   /* Under the menus its rows open (60), over the page and its scrim. */
@@ -800,9 +802,7 @@
 /* The column of the icons and the marks. */
 .f-set__sign,
 .f-set__logo,
-.f-set__body
-  :is(.yl-set__agent, .yl-set__row, .yl-set__add, .f-agentset-found, .f-agentset-pick)
-  > .yl-set__icon {
+.f-set__body :is(.yl-set__agent, .yl-set__row, .yl-set__add, .f-agentset-pick) > .yl-set__icon {
   display: grid;
   flex: none;
   place-items: center;
@@ -847,10 +847,8 @@
 }
 
 /* Its end stands where every other control's does. */
-.f-set__body .yl-set__option > .yl-set__btn:last-child:not(.yl-set__pick),
-.f-set__body .yl-set__agent > .yl-set__btn:last-child,
 .f-set__body .yl-set__line > .yl-set__btn:last-child {
-  margin-right: -4px;
+  margin-right: 0;
 }
 
 .f-set .yl-set__btn:not([data-ink]) {
@@ -969,7 +967,6 @@
 /* A row that goes somewhere. */
 .f-set__go > .f-set__go-sign {
   flex: none;
-  margin-right: 1px;
   margin-left: auto;
   color: var(--nd-text-3);
   transition: color 140ms ease;
@@ -980,8 +977,11 @@
 }
 
 .f-set__go > .f-set__go-end {
+  flex: none;
   margin-left: auto;
   color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 .f-set__go > .f-set__go-end + .f-set__go-sign {
@@ -1638,15 +1638,60 @@
   white-space: nowrap;
 }
 
-/* Its Sign in is on the row in the list, before the sign that the row goes somewhere. */
-.f-set-agent[data-signs-in] {
+/* In the list all that is said about an agent is one row: its light and its seam lie under the line
+   about a newer version too, and a press there opens it as well. */
+.f-set__agents > .f-set-agent {
+  --f-set-end: var(--f-set-pad);
+
   position: relative;
+  isolation: isolate;
 }
 
+.f-set__agents > .f-set-agent:has(> .f-set__go) {
+  --f-set-end: var(--f-set-act);
+}
+
+.f-set__agents > .f-set-agent > .f-set__go {
+  position: static;
+  isolation: auto;
+}
+
+.f-set__agents > .f-set-agent > .f-set__go::before {
+  pointer-events: auto;
+}
+
+.f-set__agents .f-agentset-line {
+  pointer-events: none;
+}
+
+.f-set__agents .f-agentset-line__acts {
+  pointer-events: auto;
+}
+
+.f-set__body .f-set__agents .yl-set__about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Its Sign in is on the row in the list, before the sign that the row goes somewhere. */
 .f-set-agent[data-signs-in] > .yl-set__btn {
   position: absolute;
   top: 11px;
-  right: 34px;
+  right: var(--f-set-act);
+}
+
+/* Its words end before it. */
+.f-set-agent[data-signs-in] > .f-set__go > .yl-set__words {
+  margin-right: 76px;
+}
+
+/* A name, and beside it that it is the one in use. */
+.f-set__named {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 /* ---------- About: the app itself, then what there is around it ---------- */

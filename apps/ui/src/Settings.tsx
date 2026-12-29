@@ -3,16 +3,7 @@ import { Fold } from './Fold'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, GitHubStatus } from '@yolren/contracts'
-import {
-  logoFor,
-  nameOf,
-  planName,
-  refreshAgents,
-  signIn,
-  useAgents,
-  useNow,
-  accountOf,
-} from './agents'
+import { logoFor, refreshAgents, signIn, useAgents, useNow } from './agents'
 import {
   notifyLevel,
   setBullets,
@@ -85,7 +76,8 @@ import './styles/features/settings-sheet.css'
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
-import { AgentAccounts, needsSignIn, standingText } from './settings/Accounts'
+import { AgentAccounts } from './settings/Accounts'
+import { agentLine } from './settings/agent-line'
 import { AgentRunRows, InstallAct } from './settings/InstallCard'
 import { ModelsOf } from './settings/Models'
 import { About } from './settings/About'
@@ -381,8 +373,10 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
   )
 }
 
-/** An agent in the list: who it runs as and how that stands. Pressed, its own page opens. One that
-    isn't here is set up in one press, one that nobody is signed in to has its Sign in on the row. */
+/** An agent in the list: who it runs as and how that stands (settings/agent-line.ts), and in a line of
+    its own that there is a newer version. Pressed, its own page opens. One that isn't here is set up in
+    one press, one that nobody is signed in to has its Sign in on the row. Several of these buttons
+    stand under each other, so all of them are quiet: the app's colour is for the agent's own page. */
 function AgentRow({
   agent,
   now,
@@ -394,18 +388,8 @@ function AgentRow({
   onOpen: () => void
   onSetUp: () => void
 }) {
-  const display = useLimitDisplay()
   const missing = agent.installed === false
-  const account = accountOf(agent, agent.active)
-  const name = account ? nameOf(agent, account) : ''
-  const state = account && standingText(account, now, display)
-  const about = missing
-    ? ''
-    : agent.accounts.length > 1
-      ? `${agent.accounts.length} accounts · ${name}`
-      : [name !== agent.name && name, account?.plan && planName(account.plan)]
-          .filter(Boolean)
-          .join(' · ')
+  const { about, state, signsIn } = agentLine(agent, now, useLimitDisplay())
   const words = (
     <>
       <Sign>
@@ -413,16 +397,14 @@ function AgentRow({
       </Sign>
       <span className="yl-set__words">
         <span className="yl-set__label">{agent.name}</span>
-        {!missing && (
-          <span className="yl-set__about">
-            {about || (agent.installed === null ? 'Looking for it' : 'No account yet')}
+        {about && (
+          <span className="yl-set__about" title={about}>
+            {about}
           </span>
         )}
       </span>
     </>
   )
-  const signsIn =
-    !missing && !!account && !!agent.login && needsSignIn(account) && !account.signingIn
   return (
     <div className="f-set-agent" data-signs-in={signsIn || undefined}>
       {missing ? (
@@ -439,7 +421,7 @@ function AgentRow({
           onClick={onOpen}
         >
           {words}
-          {state && !signsIn && (
+          {state && (
             <span className="f-set__go-end" data-high={state.high ? '' : undefined}>
               {state.text}
             </span>
@@ -451,17 +433,16 @@ function AgentRow({
         <button
           type="button"
           className="yl-set__btn"
-          data-ink=""
           aria-label={`Sign in to ${agent.name}`}
           onClick={() => {
-            signIn(agent.id, account.id)
+            signIn(agent.id, agent.active)
             onOpen()
           }}
         >
           Sign in
         </button>
       )}
-      <AgentRunRows agent={agent} />
+      <AgentRunRows agent={agent} brief />
     </div>
   )
 }
@@ -692,14 +673,18 @@ function GitHub() {
                         )}
                       </Sign>
                       <span className="yl-set__words">
-                        <span className="yl-set__name">{one.login}</span>
+                        <span className="f-set__named">
+                          <span className="yl-set__name" title={one.login}>
+                            {one.login}
+                          </span>
+                          {one.active && one.ok && status.accounts.length > 1 && (
+                            <span className="yl-set__tag">In use</span>
+                          )}
+                        </span>
                         {one.active && status.name && (
                           <span className="yl-set__about">{status.name}</span>
                         )}
                       </span>
-                      {one.active && one.ok && status.accounts.length > 1 && (
-                        <span className="yl-set__tag">In use</span>
-                      )}
                       <span className="yl-set__state" data-high={!one.ok || undefined}>
                         {switching === one.login && <RunningIcon kind="chase" />}
                         {one.ok ? 'Signed in' : 'Sign-in expired'}

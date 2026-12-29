@@ -51,7 +51,7 @@ export function PageTop({ title, children }: { title: string; children?: ReactNo
   )
 }
 
-/** A row's own icon on its small ground, as the rows of a pull request have it. */
+/** A row's own icon, or an agent's logo, in the column all of them share. */
 export function Sign({ children }: { children: ReactNode }) {
   return (
     <span className="f-set__sign" aria-hidden>
@@ -63,13 +63,14 @@ export function Sign({ children }: { children: ReactNode }) {
 /** After a choice: it opens the others. */
 export const Arrows = () => <ChevronIcon className="f-set__chevron" />
 
-/** At the end of a row that goes somewhere. */
+/** At the end of a row that goes somewhere. Its stroke fills its box to the end, so that it ends where
+    the switches and the buttons do. */
 export const GoSign = ({ out = false }: { out?: boolean }) => (
   <svg
     className="f-set__go-sign"
-    width="12"
+    width={out ? 12 : 8}
     height="12"
-    viewBox="0 0 12 12"
+    viewBox={out ? '0 0 12 12' : '4 0 8 12'}
     fill="none"
     stroke="currentColor"
     strokeWidth="1.6"
@@ -77,7 +78,7 @@ export const GoSign = ({ out = false }: { out?: boolean }) => (
     strokeLinejoin="round"
     aria-hidden
   >
-    <path d={out ? 'M2 10 9.7 2.3M4 2h6v6' : 'M4.2 1.6 8.6 6l-4.4 4.4'} />
+    <path d={out ? 'M3.2 10 10.9 2.3M5.2 2h6v6' : 'M6.8 1.6 11.2 6l-4.4 4.4'} />
   </svg>
 )
 

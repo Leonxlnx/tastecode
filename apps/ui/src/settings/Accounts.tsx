@@ -210,13 +210,21 @@ function Account({
         <ProviderLogo src={logoFor(agent)} />
       </Sign>
       <span className="yl-set__words">
-        <span className="yl-set__name">{name}</span>
-        {who.length > 0 && <span className="yl-set__about">{who.join(' · ')}</span>}
+        <span className="f-set__named">
+          <span className="yl-set__name" title={name}>
+            {name}
+          </span>
+          {/* With one account there is nothing to tell apart. */}
+          {inUse && !alone && account.signedIn && !signedOut && !externalKeyProblem && (
+            <span className="yl-set__tag">In use</span>
+          )}
+        </span>
+        {who.length > 0 && (
+          <span className="yl-set__about" title={who.join(' · ')}>
+            {who.join(' · ')}
+          </span>
+        )}
       </span>
-      {/* With one account there is nothing to tell apart. */}
-      {inUse && !alone && account.signedIn && !signedOut && !externalKeyProblem && (
-        <span className="yl-set__tag">In use</span>
-      )}
       {said && (
         <span
           className="yl-set__state"
