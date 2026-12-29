@@ -83,6 +83,17 @@ describe("the box's row", () => {
   it("gives up the model's name before the effort's word, cut in a fade", () => {
     expect(rule(/\n\.yl-chat__model > \.yl-chat__part--model/)).toMatch(/flex: 0 100000 auto/)
     expect(rule(/\n\.yl-chat__model > \.nd-effort-trigger/)).toMatch(/flex: 0 1 auto/)
+    // What the two keep at the least lets a box of 320px hold every button at once: the row's
+    // side, four icons (+, mode, account, dictation) and their gaps, the model, the hairline and
+    // its gaps, the effort, then Stop and Send with theirs.
+    const least = (part: RegExp) =>
+      rule(part)
+        ?.match(/min-width: calc\((\d+)px \+ min\((\d+)px/)
+        ?.slice(1)
+        .reduce((sum, one) => sum + Number(one), 0) ?? NaN
+    const model = least(/\n\.yl-chat__model > \.yl-chat__part--model/)
+    const effort = least(/\n\.yl-chat__model > \.nd-effort-trigger/)
+    expect(8 + 4 * 32 + 4 * 2 + model + 9 + effort + 2 * (34 + 5)).toBeLessThanOrEqual(320)
     expect(css).toMatch(
       /#000 calc\(100% - clamp\(0px, \(var\(--yl-w, 0px\) - 100% - 1px\) \* 4, 16px\)\),\s*transparent/,
     )

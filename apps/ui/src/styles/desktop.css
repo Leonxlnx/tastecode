@@ -2054,8 +2054,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
-/* The model's name gives way first, down to about four letters, then the effort's word. The
-   first one's weight is large so the other gives up not even a fraction of a pixel until then. */
+/* The model's name gives way first, down to about four letters, then the effort's word, down to
+   what a box of 320px leaves it with every button in it at once. The first one's weight is large
+   so the other gives up not even a fraction of a pixel until then. */
 .yl-chat__model > .yl-chat__part--model {
   flex: 0 100000 auto;
   min-width: calc(17px + min(40px, var(--yl-w-model, 40px)) + clamp(0px, var(--yl-roomy), 17px));
@@ -2063,7 +2064,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-chat__model > .nd-effort-trigger {
   flex: 0 1 auto;
-  min-width: calc(16px + min(24px, var(--yl-w-effort, 24px)));
+  min-width: calc(16px + min(16px, var(--yl-w-effort, 16px)));
 }
 
 .yl-chat__part--model > :not(.nd-swap),
