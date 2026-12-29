@@ -88,6 +88,8 @@ beforeEach(() => {
   setChatSetup.mockReset()
   onSay.mockReset()
   host = document.createElement('div')
+  // Menus open in the app's own frame.
+  host.className = 'nd'
   document.body.append(host)
   root = createRoot(host)
 })
@@ -125,7 +127,7 @@ describe('LimitCard', () => {
     set([account('default', true, { resets: 2 }), account('work', false)])
     render()
     expect(host.textContent).toContain('2 resets left on this account.')
-    expect(button('Continue on work@example.com')).toBeTruthy()
+    expect(button('Switch account')).toBeTruthy()
     expect(button('Continue at')).toBeTruthy()
     expect(button(RESET_WORDS.use)).toBeTruthy()
     await act(async () => {
@@ -140,18 +142,44 @@ describe('LimitCard', () => {
   it('offers another account only when it is signed in and has room', () => {
     set([account('default', true), account('work', true)])
     render()
-    expect(button('Continue on')).toBeUndefined()
+    expect(button('Switch account')).toBeUndefined()
     set([account('default', true), account('work', false, { signedIn: false, standing: 'off' })])
     render()
-    expect(button('Continue on')).toBeUndefined()
+    expect(button('Switch account')).toBeUndefined()
   })
 
   it('moves this chat to the other account and carries on, only on the click', () => {
     set([account('default', true), account('work', false)])
     render()
-    click('Continue on work@example.com')
+    expect(button('Switch account')!.title).toBe('work@example.com')
+    click('Switch account')
     expect(setChatSetup).toHaveBeenCalledTimes(1)
     expect(setChatSetup).toHaveBeenCalledWith('chat-1', { account: 'work' })
+    expect(onSay).toHaveBeenCalledTimes(1)
+    expect(onSay).toHaveBeenCalledWith(CONTINUE)
+  })
+
+  it('asks which one where there are several, those with room first', () => {
+    set([
+      account('default', true),
+      account('full', true, { plan: 'max' }),
+      account('work', false, { plan: 'max' }),
+      account('team', false),
+      account('away', false, { signedIn: false, standing: 'off' }),
+    ])
+    render()
+    click('Switch account')
+    expect(setChatSetup).not.toHaveBeenCalled()
+    expect(onSay).not.toHaveBeenCalled()
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(rows().map((row) => row.textContent)).toEqual([
+      'workMax · 20% used',
+      'team20% used',
+      'full100% used · Resets in 1 min',
+    ])
+    act(() => rows()[1]!.click())
+    expect(setChatSetup).toHaveBeenCalledTimes(1)
+    expect(setChatSetup).toHaveBeenCalledWith('chat-1', { account: 'team' })
     expect(onSay).toHaveBeenCalledTimes(1)
     expect(onSay).toHaveBeenCalledWith(CONTINUE)
   })
