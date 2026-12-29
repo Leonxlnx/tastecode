@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "composite": false,
+    "types": ["node"]
+  },
+  "include": ["*.mts"]
+}

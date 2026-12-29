@@ -1,0 +1,15 @@
+{
+  "name": "@harness/relay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node main.mts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint .",
+    "test": "node --test relay.test.mts"
+  }
+}
