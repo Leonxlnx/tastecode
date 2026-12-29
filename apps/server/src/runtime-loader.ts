@@ -8,6 +8,7 @@ import type {
   TurnOptions,
 } from './adapters.js'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { leftOverAgentsEnded } from './left-over-agents.js'
 import { retryableLazy } from './retryable-lazy.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
 import { assertProviderOffered, providerOffered } from './provider-edition.js'
@@ -32,9 +33,11 @@ function deferredRuntime(
   supportsFork = false,
 ): ProviderRuntime {
   const resolve = retryableLazy(load)
+  /** For a session: not beside an agent of an earlier server that still holds the chat. */
+  const alone = async () => (await Promise.all([resolve(), leftOverAgentsEnded()]))[0]
   const deferred: ProviderRuntime = {
     async start(workspacePath, options) {
-      return (await resolve()).start(workspacePath, options)
+      return (await alone()).start(workspacePath, options)
     },
     async listModels(agent, read, launch) {
       return (await resolve()).listModels(agent, read, launch)
@@ -42,14 +45,14 @@ function deferredRuntime(
   }
   if (supportsResume) {
     deferred.resume = async (threadId, workspacePath, options) => {
-      const loaded = await resolve()
+      const loaded = await alone()
       if (!loaded.resume) throw new Error('provider runtime cannot resume')
       return loaded.resume(threadId, workspacePath, options)
     }
   }
   if (supportsFork) {
     deferred.fork = async (workspacePath, from, options) => {
-      const loaded = await resolve()
+      const loaded = await alone()
       if (!loaded.fork) throw new Error('provider runtime cannot carry a session on')
       return loaded.fork(workspacePath, from, options)
     }
