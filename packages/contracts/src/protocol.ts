@@ -3170,6 +3170,11 @@ export const methods = {
        * them). False while they go one per turn. Absent: an older server that does not say.
        */
       held: z.boolean().optional(),
+      /**
+       * Prompts on their way to an agent that is still starting, by their `clientSubmissionId`:
+       * neither in the history nor waiting, and not lost either. Absent: none, or an older server.
+       */
+      starting: z.array(z.string()).optional(),
     }),
   },
   'thread.deleteQueuedTurn': {

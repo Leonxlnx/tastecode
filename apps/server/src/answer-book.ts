@@ -43,6 +43,13 @@ export class AnswerBook {
     return answer
   }
 
+  /** What is still being worked on under keys that begin with `prefix`, by the rest of the key. */
+  underWay(prefix: string): string[] {
+    return [...this.#asked].flatMap(([key, { at }]) =>
+      at === undefined && key.startsWith(prefix) ? [key.slice(prefix.length)] : [],
+    )
+  }
+
   #answered(key: string, asked: Asked): void {
     if (this.#asked.get(key) !== asked) return
     const now = Date.now()

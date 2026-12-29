@@ -3163,7 +3163,8 @@ export function startServer(
 
       case 'thread.queue': {
         const p = parseParams(method, params)
-        return orchestrator.queue(p.threadId)
+        const starting = answers.underWay(`prompt ${p.threadId} `)
+        return { ...orchestrator.queue(p.threadId), ...(starting.length > 0 ? { starting } : {}) }
       }
 
       case 'backgroundTasks.list':

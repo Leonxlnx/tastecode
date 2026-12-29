@@ -2263,6 +2263,18 @@ describe('chat history during the first provider scan', () => {
       ask(second.client, '1')
       // A window that was loaded anew knows the prompt by its own id only.
       second.client.send(JSON.stringify({ id: '2', method: 'thread.sendTurn', params }))
+      const queue = async (id: string) => {
+        second.client.send(
+          JSON.stringify({ id, method: 'thread.queue', params: { threadId: 'chat' } }),
+        )
+        return vi.waitFor(() => {
+          const answer = second.messages.find((message) => message.id === id)
+          expect(answer).toBeDefined()
+          return answer!.result
+        })
+      }
+      // And hears that it comes, though neither the history nor the queue has it.
+      await expect(queue('coming')).resolves.toMatchObject({ starting: ['local:1'] })
       await new Promise((resolve) => setTimeout(resolve, 50))
       start()
       for (const id of ['1', '2'])
@@ -2277,6 +2289,7 @@ describe('chat history during the first provider scan', () => {
         }),
       )
       expect(submit).toHaveBeenCalledTimes(1)
+      await expect(queue('gone')).resolves.not.toHaveProperty('starting')
       second.client.terminate()
     } finally {
       submit.mockRestore()
