@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import net from 'node:net'
 import { promisify } from 'node:util'
@@ -56,6 +56,62 @@ test('the dev server trusts the same HTTP origin that Electron loads', () => {
 test('the dev server offers phone access, which other builds leave off', () => {
   assert.equal(serverEnvironment('http://127.0.0.1:5183').HARNESS_PHONE_ACCESS, '1')
 })
+
+function launcherStopChild() {
+  const source = readFileSync(new URL('./dev.js', import.meta.url), 'utf8')
+  const functions = [
+    'stopProcessTree',
+    'processGroupExists',
+    'stopProcessGroup',
+    'waitForProcessGroupToExit',
+    'stopChild',
+  ].map((name) => {
+    const found = source.match(new RegExp(`^(?:async )?function ${name}\\(.*?^}$`, 'ms'))?.[0]
+    assert.ok(found, name)
+    return found
+  })
+  return vm.runInNewContext(`${functions.join('\n')}\nstopChild`, {
+    isWin: false,
+    process,
+    setTimeout,
+  })
+}
+
+test(
+  'stops what a killed child left running in its process group',
+  { skip: process.platform === 'win32' && 'Windows has no process groups' },
+  async () => {
+    const script = `
+      const { spawn } = require('node:child_process')
+      const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+      left.once('spawn', () => console.log('ready'))
+      setInterval(() => {}, 1000)
+    `
+    const child = spawn(process.execPath, ['-e', script], {
+      detached: true,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    const groupExists = () => {
+      try {
+        process.kill(-child.pid, 0)
+        return true
+      } catch (error) {
+        return error?.code !== 'ESRCH'
+      }
+    }
+    try {
+      await new Promise((resolve) => child.stdout.once('data', resolve))
+      const exited = new Promise((resolve) => child.once('exit', resolve))
+      child.kill('SIGTERM')
+      await exited
+      assert.equal(groupExists(), true)
+      await launcherStopChild()(child)
+      assert.equal(groupExists(), false)
+    } finally {
+      if (groupExists()) process.kill(-child.pid, 'SIGKILL')
+    }
+  },
+)
 
 test('refuses unrelated listeners and generic Vite or tsx watchers', () => {
   for (const command of [
