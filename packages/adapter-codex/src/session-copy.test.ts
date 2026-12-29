@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { JsonRpcValue } from '@harness/proc'
 import { CodexAdapter } from './adapter.js'
 import { FakeCodexRpc } from './fake-rpc.test-support.js'
 import { copyCodexThread } from './session-copy.js'
@@ -122,6 +123,31 @@ describe('carrying a Codex thread to another home', () => {
 })
 
 describe('Codex fork of a saved thread', () => {
+  it('waits for a slow fork as long as Codex says something', async () => {
+    const from = home()
+    saveRollout(from, '2026/10/21', CHILD)
+    const answer = Promise.withResolvers<JsonRpcValue>()
+    const rpc = new FakeCodexRpc((method) => (method === 'thread/fork' ? answer.promise : {}))
+    peers.queued.push(rpc)
+    const adapter = new CodexAdapter({ accountHome: home() })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await adapter.start()
+      const thread = adapter.forkThread('/repo', { threadId: CHILD, accountHome: from })
+      while (!rpc.calls.some((call) => call.method === 'thread/fork'))
+        await new Promise((resolve) => setImmediate(resolve))
+      for (let waited = 0; waited < 3; waited += 1) {
+        await vi.advanceTimersByTimeAsync(110_000)
+        rpc.emitStderr('still starting MCP servers\n')
+      }
+      answer.resolve({ thread: { id: 'forked' }, model: 'gpt-6.1-sol' })
+      await expect(thread).resolves.toMatchObject({ id: 'forked' })
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
   it("opens the copied thread's ancestors before it forks it with the new chat's settings", async () => {
     const from = home()
     const accountHome = home()

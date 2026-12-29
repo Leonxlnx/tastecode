@@ -26,6 +26,7 @@ import {
   runCustomHarness,
 } from './custom-harness-launch.js'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { patience, type Patience } from '@harness/proc/patience'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
 import {
@@ -552,22 +553,27 @@ function modelProbeCheck(
       }
 }
 
+/** Someone waits on the check of a harness they are setting up. */
+const CUSTOM_HARNESS_CHECK_MS = 120_000
+/**
+ * The last resort around a chat's start. The adapters notice an agent that ends, and give up on
+ * one that hangs, by themselves; this only has to be longer than what they allow a slow one.
+ */
+const CUSTOM_HARNESS_START_MS = 600_000
+
 function customHarnessDeadline<T>(
   harness: CustomHarness,
   phase: string,
   operation: Promise<T>,
-  timeoutMs = 25_000,
+  timeoutMs = CUSTOM_HARNESS_CHECK_MS,
 ): Promise<T> {
-  let timer: NodeJS.Timeout | undefined
+  let limit: Patience | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${harness.displayName} timed out while trying to ${phase}`)),
-      timeoutMs,
+    limit = patience(timeoutMs, () =>
+      reject(new Error(`${harness.displayName} timed out while trying to ${phase}`)),
     )
   })
-  return Promise.race([operation, timeout]).finally(() => {
-    if (timer) clearTimeout(timer)
-  })
+  return Promise.race([operation, timeout]).finally(() => limit?.end())
 }
 
 async function customHarnessOperation<T>(
@@ -576,7 +582,7 @@ async function customHarnessOperation<T>(
   operation: Promise<T>,
 ): Promise<T> {
   try {
-    return await customHarnessDeadline(harness, phase, operation)
+    return await customHarnessDeadline(harness, phase, operation, CUSTOM_HARNESS_START_MS)
   } catch (cause) {
     const error = actionableLaunchError(harness, cause)
     const told = new Error(`${harness.displayName} could not ${phase}: ${error.message}`, { cause })
@@ -939,30 +945,34 @@ function openCodeRuntime(
       ...(options.readOnly ? { readOnly: true } : {}),
     })
     adapter.on('log', onLog)
-    return startedSession(adapter, async () => {
-      if (harness) {
-        await customHarnessOperation(harness, 'start its server', adapter.start())
-      } else {
-        await adapter.start()
-      }
-      const selection = {
-        ...(options.model ? { model: options.model } : {}),
-        ...(options.effort ? { effort: options.effort } : {}),
-        ...(options.approval ? { approval: options.approval } : {}),
-        ...(options.instructions ? { instructions: options.instructions } : {}),
-      }
-      const opening =
-        threadId === undefined
-          ? adapter.startThread(workspacePath, selection)
-          : adapter.resumeThread(threadId, workspacePath, selection)
-      return harness
-        ? await customHarnessOperation(
-            harness,
-            threadId === undefined ? 'create a session' : 'resume its session',
-            opening,
-          )
-        : await opening
-    })
+    return startedSession(
+      adapter,
+      async () => {
+        if (harness) {
+          await customHarnessOperation(harness, 'start its server', adapter.start())
+        } else {
+          await adapter.start()
+        }
+        const selection = {
+          ...(options.model ? { model: options.model } : {}),
+          ...(options.effort ? { effort: options.effort } : {}),
+          ...(options.approval ? { approval: options.approval } : {}),
+          ...(options.instructions ? { instructions: options.instructions } : {}),
+        }
+        const opening =
+          threadId === undefined
+            ? adapter.startThread(workspacePath, selection)
+            : adapter.resumeThread(threadId, workspacePath, selection)
+        return harness
+          ? await customHarnessOperation(
+              harness,
+              threadId === undefined ? 'create a session' : 'resume its session',
+              opening,
+            )
+          : await opening
+      },
+      options.cancel,
+    )
   }
   return {
     start: open,
@@ -1049,26 +1059,30 @@ function codexRuntime(
         : accountOption(accountHome)),
     })
     adapter.on('log', onLog)
-    return startedSession(adapter, async () => {
-      if (harness) {
-        await customHarnessOperation(harness, 'initialize app-server', adapter.start())
-      } else {
-        await adapter.start()
-      }
-      if (from) {
-        return adapter.forkThread(
-          workspacePath,
-          { threadId: from.providerSessionId, accountHome: from.accountHome },
-          options,
-        )
-      }
-      if (threadId === undefined) return adapter.startThread(workspacePath, options)
-      return adapter.resumeThread(options.providerSessionId ?? threadId, workspacePath, {
-        ...(options.instructions ? { instructions: options.instructions } : {}),
-        ...(options.approval ? { approval: options.approval } : {}),
-        ...(options.context ? { context: options.context } : {}),
-      })
-    })
+    return startedSession(
+      adapter,
+      async () => {
+        if (harness) {
+          await customHarnessOperation(harness, 'initialize app-server', adapter.start())
+        } else {
+          await adapter.start()
+        }
+        if (from) {
+          return adapter.forkThread(
+            workspacePath,
+            { threadId: from.providerSessionId, accountHome: from.accountHome },
+            options,
+          )
+        }
+        if (threadId === undefined) return adapter.startThread(workspacePath, options)
+        return adapter.resumeThread(options.providerSessionId ?? threadId, workspacePath, {
+          ...(options.instructions ? { instructions: options.instructions } : {}),
+          ...(options.approval ? { approval: options.approval } : {}),
+          ...(options.context ? { context: options.context } : {}),
+        })
+      },
+      options.cancel,
+    )
   }
   return {
     start: open,
@@ -1250,21 +1264,24 @@ function claudeRuntime(
   return {
     async start(workspacePath, options) {
       const adapter = await adapterFor(options.agent, workspacePath, options.runtime)
-      return startedSession(sessionFor(adapter, options.agent), () =>
-        adapter.startThread(workspacePath, {
-          model: options.model,
-          effort: options.effort,
-          serviceTier: options.serviceTier,
-          approval: options.approval,
-          instructions: options.instructions,
-          ephemeral: options.ephemeral,
-          toolless: options.toolless,
-          mcpServers: options.mcpServers,
-          mcpCredentials: options.mcpCredentials,
-          context: options.context,
-          plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
-          readOnly: options.readOnly,
-        }),
+      return startedSession(
+        sessionFor(adapter, options.agent),
+        () =>
+          adapter.startThread(workspacePath, {
+            model: options.model,
+            effort: options.effort,
+            serviceTier: options.serviceTier,
+            approval: options.approval,
+            instructions: options.instructions,
+            ephemeral: options.ephemeral,
+            toolless: options.toolless,
+            mcpServers: options.mcpServers,
+            mcpCredentials: options.mcpCredentials,
+            context: options.context,
+            plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
+            readOnly: options.readOnly,
+          }),
+        options.cancel,
       )
     },
     async fork(workspacePath, from, options) {
@@ -1272,41 +1289,47 @@ function claudeRuntime(
       const harness = harnessFor('claude-code', options.agent, resolveHarness)
       if (harness) throw new Error(`${harness.displayName} cannot carry a session on.`)
       const adapter = await adapterFor(undefined, workspacePath, options.runtime)
-      return startedSession(sessionFor(adapter, undefined), () =>
-        adapter.forkThread(
-          workspacePath,
-          { threadId: from.providerSessionId, accountHome: from.accountHome },
-          {
-            model: options.model,
-            effort: options.effort,
-            serviceTier: options.serviceTier,
-            approval: options.approval,
-            instructions: options.instructions,
-            mcpServers: options.mcpServers,
-            mcpCredentials: options.mcpCredentials,
-            context: options.context,
-            plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
-          },
-        ),
+      return startedSession(
+        sessionFor(adapter, undefined),
+        () =>
+          adapter.forkThread(
+            workspacePath,
+            { threadId: from.providerSessionId, accountHome: from.accountHome },
+            {
+              model: options.model,
+              effort: options.effort,
+              serviceTier: options.serviceTier,
+              approval: options.approval,
+              instructions: options.instructions,
+              mcpServers: options.mcpServers,
+              mcpCredentials: options.mcpCredentials,
+              context: options.context,
+              plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
+            },
+          ),
+        options.cancel,
       )
     },
     async resume(threadId, workspacePath, options) {
       const adapter = await adapterFor(options.agent, workspacePath, options.runtime)
       return mapProviderSession(
         threadId,
-        await startedSession(sessionFor(adapter, options.agent), () =>
-          adapter.resumeThread(options.providerSessionId ?? threadId, workspacePath, {
-            model: options.model,
-            effort: options.effort,
-            serviceTier: options.serviceTier,
-            approval: options.approval,
-            instructions: options.instructions,
-            mcpServers: options.mcpServers,
-            mcpCredentials: options.mcpCredentials,
-            context: options.context,
-            plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
-            readOnly: options.readOnly,
-          }),
+        await startedSession(
+          sessionFor(adapter, options.agent),
+          () =>
+            adapter.resumeThread(options.providerSessionId ?? threadId, workspacePath, {
+              model: options.model,
+              effort: options.effort,
+              serviceTier: options.serviceTier,
+              approval: options.approval,
+              instructions: options.instructions,
+              mcpServers: options.mcpServers,
+              mcpCredentials: options.mcpCredentials,
+              context: options.context,
+              plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
+              readOnly: options.readOnly,
+            }),
+          options.cancel,
         ),
       )
     },
@@ -1349,19 +1372,23 @@ function piRuntime(
     async start(workspacePath, options) {
       const harness = harnessFor('pi', options.agent, resolveHarness)
       const adapter = await adapterFor(options.agent, workspacePath)
-      return startedSession(adapter, async () => {
-        const starting = adapter.startThread(workspacePath, {
-          model: options.model,
-          effort: options.effort,
-          approval: options.approval,
-          instructions: options.instructions,
-          mcpServers: options.mcpServers,
-          mcpCredentials: options.mcpCredentials,
-        })
-        return harness
-          ? customHarnessOperation(harness, 'complete the Pi RPC handshake', starting)
-          : starting
-      })
+      return startedSession(
+        adapter,
+        async () => {
+          const starting = adapter.startThread(workspacePath, {
+            model: options.model,
+            effort: options.effort,
+            approval: options.approval,
+            instructions: options.instructions,
+            mcpServers: options.mcpServers,
+            mcpCredentials: options.mcpCredentials,
+          })
+          return harness
+            ? customHarnessOperation(harness, 'complete the Pi RPC handshake', starting)
+            : starting
+        },
+        options.cancel,
+      )
     },
     async listModels(agent) {
       const harness = harnessFor('pi', agent, resolveHarness)

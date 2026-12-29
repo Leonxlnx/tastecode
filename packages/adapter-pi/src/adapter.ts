@@ -21,6 +21,7 @@ import {
   spawnCli,
   type JsonRpcValue,
 } from '@harness/proc'
+import { patience, type Patience } from '@harness/proc/patience'
 import { z } from 'zod'
 import { PI_CAPABILITIES } from './capabilities.js'
 import { preparePiMcpExtension } from './mcp-extension.js'
@@ -125,6 +126,12 @@ const PartialTruncationSchema = z.object({
   details: z.object({ truncation: z.object({ totalBytes: z.number() }).nullish() }).nullish(),
 })
 
+/** How long Pi may take to answer a command. A process that ends is noticed at once. */
+const REQUEST_TIMEOUT_MS = 60_000
+/** The first one also waits for the program itself to start, which takes far longer than usual
+    once the processor is full. */
+const FIRST_REQUEST_TIMEOUT_MS = 180_000
+
 type PiResponse = z.infer<typeof PiResponseSchema>
 type PiMessage = z.infer<typeof PiMessageSchema>
 type PiEvent = z.infer<typeof PiEventSchema>
@@ -159,12 +166,14 @@ export class PiAdapter extends EventEmitter<Events> {
   #turnCounter = 0
   #itemCounter = 0
   #requestCounter = 0
+  /** Whether the process that runs has answered anything yet. */
+  #answered = false
   #pending = new Map<
     string,
     {
       resolve: (value: JsonRpcValue | undefined) => void
       reject: (error: Error) => void
-      timer: NodeJS.Timeout
+      limit: Patience
     }
   >()
   #items = new Map<string, OpenItem>()
@@ -421,6 +430,7 @@ export class PiAdapter extends EventEmitter<Events> {
 
   async #startProcess(cwd: string, ephemeral = false): Promise<void> {
     if (this.#child) return
+    this.#answered = false
     this.#intentionalStop = false
     const mcpExtension = ephemeral
       ? undefined
@@ -478,17 +488,18 @@ export class PiAdapter extends EventEmitter<Events> {
     if (!child) return Promise.reject(new Error(`${this.#displayName} is not running`))
     const id = `harness-${++this.#requestCounter}`
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const ms = this.#answered ? REQUEST_TIMEOUT_MS : FIRST_REQUEST_TIMEOUT_MS
+      const limit = patience(ms, () => {
         this.#pending.delete(id)
         reject(new Error(`${this.#displayName} did not answer ${type}`))
-      }, 20_000)
-      this.#pending.set(id, { resolve, reject, timer })
+      })
+      this.#pending.set(id, { resolve, reject, limit })
       child.stdin.write(`${JSON.stringify({ id, type, ...fields })}\n`, (error) => {
         if (!error) return
         const pending = this.#pending.get(id)
         if (!pending) return
         this.#pending.delete(id)
-        clearTimeout(pending.timer)
+        pending.limit.end()
         pending.reject(error)
       })
     })
@@ -536,7 +547,8 @@ export class PiAdapter extends EventEmitter<Events> {
     const pending = this.#pending.get(response.id)
     if (!pending) return
     this.#pending.delete(response.id)
-    clearTimeout(pending.timer)
+    this.#answered = true
+    pending.limit.end()
     if (response.success) pending.resolve(response.data)
     else pending.reject(new Error(response.error || `${response.command} failed`))
   }
@@ -861,7 +873,7 @@ export class PiAdapter extends EventEmitter<Events> {
 
   #rejectPending(error: Error): void {
     for (const pending of this.#pending.values()) {
-      clearTimeout(pending.timer)
+      pending.limit.end()
       pending.reject(error)
     }
     this.#pending.clear()

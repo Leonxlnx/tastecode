@@ -57,7 +57,7 @@ describe('Codex thread start', () => {
       await adapter.start()
       const thread = adapter.startThread('C:\\test7')
       for (const name of ['docs', 'browser', 'figma', 'repl']) {
-        await vi.advanceTimersByTimeAsync(30_000)
+        await vi.advanceTimersByTimeAsync(110_000)
         mcpStarting(rpc, name)
       }
       answer.resolve(started('thread-1'))
@@ -78,7 +78,7 @@ describe('Codex thread start', () => {
     try {
       await adapter.start()
       const thread = adapter.startThread('C:\\test7', { model: 'gpt-6-astra', effort: 'high' })
-      await vi.advanceTimersByTimeAsync(44_999)
+      await vi.advanceTimersByTimeAsync(119_999)
       expect(stuck.disposals).toBe(0)
       await vi.advanceTimersByTimeAsync(1)
       await expect(thread).resolves.toMatchObject({ id: 'thread-2' })
@@ -87,9 +87,29 @@ describe('Codex thread start', () => {
       expect(fresh.calls.map(({ method }) => method)).toEqual(['initialize', 'thread/start'])
       expect(fresh.calls[1]?.params).toEqual(stuck.calls[1]?.params)
       expect(logs).toEqual([
-        'Codex thread/start had no answer and no output for 45s.',
+        'Codex thread/start had no answer and no output for 120s.',
         'Codex did not start the thread; restarting the local process once.',
       ])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('gives a silent resume up too, and says so plainly', async () => {
+    vi.useFakeTimers()
+    const silent = new Promise<JsonRpcValue>(() => {})
+    peers.queued.push(new FakeCodexRpc((method) => (method === 'thread/resume' ? silent : {})))
+    const { adapter, logs } = adapterWithLog()
+    try {
+      await adapter.start()
+      const failed = expect(adapter.resumeThread('thread-1', 'C:\\test7')).rejects.toThrow(
+        codexThreadStartStalledMessage(false, []),
+      )
+      await vi.advanceTimersByTimeAsync(119_000)
+      expect(logs).toEqual([])
+      await vi.advanceTimersByTimeAsync(1_000)
+      await failed
+      expect(logs).toEqual(['Codex thread/resume had no answer and no output for 120s.'])
     } finally {
       await adapter.dispose()
     }
@@ -105,7 +125,7 @@ describe('Codex thread start', () => {
       await adapter.start()
       const thread = adapter.startThread('C:\\test7')
       const failed = expect(thread).rejects.toThrow(codexThreadStartStalledMessage(true, []))
-      await vi.advanceTimersByTimeAsync(90_000)
+      await vi.advanceTimersByTimeAsync(240_000)
       await failed
       expect([first.disposals, second.disposals]).toEqual([1, 1])
       expect(peers.spawned).toBe(2)
@@ -130,8 +150,8 @@ describe('Codex thread start', () => {
         error: null,
         failureReason: null,
       })
-      for (let elapsed = 0; elapsed < 180_000; elapsed += 20_000) {
-        await vi.advanceTimersByTimeAsync(20_000)
+      for (let elapsed = 0; elapsed < 600_000; elapsed += 100_000) {
+        await vi.advanceTimersByTimeAsync(100_000)
         rpc.emitStderr('still starting MCP servers\n')
       }
     }
@@ -161,7 +181,7 @@ describe('Codex thread start', () => {
     const failed = expect(thread).rejects.toThrow()
     await vi.advanceTimersByTimeAsync(10_000)
     await adapter.dispose()
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(240_000)
     await failed
     expect(peers.spawned).toBe(1)
   })
@@ -179,7 +199,7 @@ describe('Codex thread start', () => {
       await adapter.startThread('C:\\test7')
       const second = adapter.startThread('C:\\test7')
       const failed = expect(second).rejects.toThrow('Codex did not finish starting this chat.')
-      await vi.advanceTimersByTimeAsync(45_000)
+      await vi.advanceTimersByTimeAsync(120_000)
       await failed
       expect(rpc.disposals).toBe(0)
       expect(peers.spawned).toBe(1)

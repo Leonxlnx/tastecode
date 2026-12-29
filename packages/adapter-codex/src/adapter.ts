@@ -21,6 +21,7 @@ import type {
   UserInputRequest,
 } from '@harness/contracts'
 import { UserInputRequestSchema, PRODUCT_NAME } from '@harness/contracts'
+import { patience, type Patience } from '@harness/proc/patience'
 import { mapThreadItem, type CodexThreadItem } from './map-item.js'
 import { codexLineage, orderCodexModels } from './model-order.js'
 import {
@@ -140,8 +141,18 @@ const CLIENT_NAME = 'tastecode'
 /** JSON-RPC "invalid params". */
 const INVALID_PARAMS = -32602
 const CONTROL_READ_TIMEOUT_MS = 10_000
-const INITIALIZE_TIMEOUT_MS = 30_000
-const THREAD_START_TIMEOUT_MS = 30_000
+/**
+ * How long each of the two processes a start may use has for its first answer. A process that
+ * ends is noticed at once; this is only for one that hangs. A healthy one is slow too on a
+ * computer whose processor is full, and stopping it for that means starting again from nothing,
+ * so the second gets longer.
+ */
+const INITIALIZE_TIMEOUTS_MS = [90_000, 180_000]
+/**
+ * Reading the settings a chat or a turn starts with. Without them Codex may refuse the chat, or
+ * the turn runs without the speed config.toml sets.
+ */
+const START_READ_TIMEOUT_MS = 60_000
 /** Codex 0.164+ answers thread/resume this way when it has no saved rollout for the thread. */
 const MISSING_ROLLOUT = /no rollout found for thread id/i
 /** The error code the server reads on a resume whose saved session the provider cannot find. */
@@ -209,13 +220,14 @@ const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
  * How long a new thread may wait without a single frame from Codex.
  * thread/start answers only after Codex set the session up, which includes
  * starting the chat's MCP servers; those report progress while they start, and
- * any frame resets this window. Silence this long means the process is stuck.
+ * any frame resets this window. Silence this long means the process is stuck, also
+ * on a computer whose processor is full.
  */
-const THREAD_START_IDLE_MS = 45_000
+const THREAD_START_IDLE_MS = 120_000
 /** A thread start that keeps reporting progress still gives up here. */
-const THREAD_START_LIMIT_MS = 180_000
+const THREAD_START_LIMIT_MS = 600_000
 /** How long a command whose request answers with nothing waits for its turn to start. */
-const COMMAND_TURN_START_TIMEOUT_MS = 15_000
+const COMMAND_TURN_START_TIMEOUT_MS = 60_000
 /** The id of the next turn a thread starts; undefined when none started in time. */
 type TurnStartWait = { turnId: Promise<string | undefined>; cancel: () => void }
 const ServerRequestResolvedSchema = z.object({
@@ -809,9 +821,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   #restartNeeded = false
   #starting: Promise<void> | undefined
   #startupGeneration = 0
-  /** Thread starts waiting on Codex; while any is, frames from the process count as progress. */
-  #threadStartWaits = 0
-  #lastFrameAt = 0
+  /** The silence each thread that is starting now is allowed; every frame starts it over. */
+  readonly #threadStartSilences = new Set<Patience>()
   #mcpStartup = new Map<string, McpStartupStatus>()
   #mcpInventory = new Map<string, McpServer[]>()
   /** Resolves true once the status list landed, false when it failed or was replaced. */
@@ -934,10 +945,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     const generation = this.#startupGeneration
     this.#starting = (async () => {
       await this.#settleProcessStop()
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (const [attempt, timeoutMs] of INITIALIZE_TIMEOUTS_MS.entries()) {
         if (generation !== this.#startupGeneration) throw new Error('Codex startup was cancelled')
         try {
-          await this.#initialize()
+          await this.#initialize(timeoutMs)
           return
         } catch (error) {
           if (
@@ -961,7 +972,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     return this.#starting
   }
 
-  async #initialize(): Promise<void> {
+  async #initialize(timeoutMs: number): Promise<void> {
     // Structured questions are gated in Codex's default collaboration mode.
     // Enable the native tool at process startup so every advertised user-input
     // capability is real rather than a request the model can never make.
@@ -983,20 +994,20 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     let initializing = true
     let startupStderr = ''
     rpc.onStderr((text) => {
-      if (this.#threadStartWaits > 0 && this.#rpc === rpc) this.#lastFrameAt = Date.now()
+      if (this.#threadStartSilences.size > 0 && this.#rpc === rpc) this.#heardWhileStarting()
       if (initializing) startupStderr = (startupStderr + text).slice(-STARTUP_STDERR_CHARS)
       this.emit('log', text.trimEnd())
     })
     rpc.onNotification((method, params) => {
       if (this.#rpc !== rpc) return
       // One comparison per frame while no thread is starting; deltas pass here.
-      if (this.#threadStartWaits > 0) this.#lastFrameAt = Date.now()
+      if (this.#threadStartSilences.size > 0) this.#heardWhileStarting()
       this.#onNotification(method, params)
     })
 
     rpc.onServerRequest((method, params, respond, rpcId) => {
       if (this.#rpc !== rpc) return
-      if (this.#threadStartWaits > 0) this.#lastFrameAt = Date.now()
+      if (this.#threadStartSilences.size > 0) this.#heardWhileStarting()
       this.#onServerRequest(method, params, respond, rpcId)
     })
 
@@ -1009,7 +1020,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           // thread/resume.excludeTurns requires this protocol capability.
           capabilities: { experimentalApi: true },
         },
-        { timeoutMs: INITIALIZE_TIMEOUT_MS },
+        { timeoutMs },
       )
     } catch (error) {
       this.#processStop = Promise.resolve(rpc.dispose())
@@ -1496,7 +1507,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       const params = this.#newThreadParams(workspacePath, options, mcpServers)
       let response: z.infer<typeof ThreadStartResponseSchema>
       try {
-        response = await this.#requestThreadStart(rpc, params)
+        response = await this.#requestThreadStart(rpc, 'thread/start', params)
       } catch (error) {
         if (!(error instanceof CodexThreadStartStall)) throw error
         if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
@@ -1518,48 +1529,47 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   }
 
   /**
-   * thread/start, given as long as Codex keeps reporting progress. It rejects
-   * with a stall once the process went silent for the idle window, or reached
-   * the overall limit while still busy.
+   * thread/start, thread/fork or thread/resume, given as long as Codex keeps reporting progress.
+   * It rejects with a stall once the process went silent for the idle window, or
+   * reached the overall limit while still busy.
    */
-  async #requestThreadStart(
+  #requestThreadStart(
     rpc: CodexRpc,
+    method: 'thread/start' | 'thread/fork',
     params: object,
   ): Promise<z.infer<typeof ThreadStartResponseSchema>> {
-    const startedAt = Date.now()
-    this.#threadStartWaits += 1
-    this.#lastFrameAt = startedAt
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const request = rpc.request('thread/start', params, { result: ThreadStartResponseSchema })
+    return this.#whileItReports(
+      method,
+      rpc.request(method, params, { result: ThreadStartResponseSchema }),
+    )
+  }
+
+  async #whileItReports<Response>(method: string, request: Promise<Response>): Promise<Response> {
+    let giveUp: (what: string) => void = () => {}
     const stalled = new Promise<never>((_resolve, reject) => {
-      const check = () => {
-        const now = Date.now()
-        const idleEnds = this.#lastFrameAt + THREAD_START_IDLE_MS
-        const limitEnds = startedAt + THREAD_START_LIMIT_MS
-        if (now < idleEnds && now < limitEnds) {
-          timer = setTimeout(check, Math.min(idleEnds, limitEnds) - now)
-          return
-        }
-        const seconds = Math.round((now - startedAt) / 1000)
-        reject(
-          new CodexThreadStartStall(
-            now >= limitEnds
-              ? `Codex thread/start had no answer after ${seconds}s of startup progress.`
-              : `Codex thread/start had no answer and no output for ${seconds}s.`,
-          ),
-        )
-      }
-      timer = setTimeout(check, THREAD_START_IDLE_MS)
+      giveUp = (what) => reject(new CodexThreadStartStall(`Codex ${method} ${what}`))
     })
+    const silence = patience(THREAD_START_IDLE_MS, () =>
+      giveUp(`had no answer and no output for ${THREAD_START_IDLE_MS / 1000}s.`),
+    )
+    const limit = patience(THREAD_START_LIMIT_MS, () =>
+      giveUp(`had no answer after ${THREAD_START_LIMIT_MS / 1000}s of startup progress.`),
+    )
+    this.#threadStartSilences.add(silence)
     // Whichever side loses the race settles later, or never; neither is an error then.
     request.catch(() => undefined)
     stalled.catch(() => undefined)
     try {
       return await Promise.race([request, stalled])
     } finally {
-      clearTimeout(timer)
-      this.#threadStartWaits -= 1
+      this.#threadStartSilences.delete(silence)
+      silence.end()
+      limit.end()
     }
+  }
+
+  #heardWhileStarting(): void {
+    for (const silence of this.#threadStartSilences) silence.refresh()
   }
 
   /** MCP servers Codex reported as starting and never as ready, failed or stopped. */
@@ -1626,12 +1636,11 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     }
     const rpc = await this.#readyRpc()
     const mcpServers = await this.#effectiveMcpServers(rpc, workspacePath)
-    const response = await this.#callParsed(
-      'thread/fork',
-      { ...this.#newThreadParams(workspacePath, options, mcpServers), threadId: from.threadId },
-      ThreadStartResponseSchema,
-      THREAD_START_TIMEOUT_MS,
-    )
+    const response = await this.#requestThreadStart(rpc, 'thread/fork', {
+      ...this.#newThreadParams(workspacePath, options, mcpServers),
+      threadId: from.threadId,
+    })
+    if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
     return this.#adoptNewThread(response, workspacePath, options)
   }
 
@@ -1648,7 +1657,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       const response = await rpc.request(
         'config/read',
         { includeLayers: false, cwd: workspacePath },
-        { result: ConfiguredMcpServersSchema, timeoutMs: CONTROL_READ_TIMEOUT_MS },
+        { result: ConfiguredMcpServersSchema, timeoutMs: START_READ_TIMEOUT_MS },
       )
       if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
       const configured = new Set(Object.keys(response.config.mcp_servers ?? {}))
@@ -1737,24 +1746,31 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     }
     let response: z.infer<typeof ThreadResumeResponseSchema>
     try {
-      response = await this.#callParsed(
+      response = await this.#whileItReports(
         'thread/resume',
-        {
-          threadId,
-          cwd: workspacePath,
-          // We replay our own event log; full provider history can exceed the frame limit.
-          excludeTurns: true,
-          ...(options.instructions
-            ? {
-                developerInstructions: options.instructions,
-              }
-            : {}),
-          ...approval,
-          ...(Object.keys(config).length ? { config } : {}),
-        },
-        ThreadResumeResponseSchema,
+        this.#callParsed(
+          'thread/resume',
+          {
+            threadId,
+            cwd: workspacePath,
+            // We replay our own event log; full provider history can exceed the frame limit.
+            excludeTurns: true,
+            ...(options.instructions
+              ? {
+                  developerInstructions: options.instructions,
+                }
+              : {}),
+            ...approval,
+            ...(Object.keys(config).length ? { config } : {}),
+          },
+          ThreadResumeResponseSchema,
+        ),
       )
     } catch (error) {
+      if (error instanceof CodexThreadStartStall) {
+        this.emit('log', error.message)
+        throw new Error(codexThreadStartStalledMessage(false, this.#startingMcpServers()))
+      }
       // "no rollout found for thread id …" (#2190): Codex has no saved conversation for this
       // thread here. It never completed a turn, or it ran under another account's folder, or its
       // file moved. Only the server knows which, so the error says what happened and it decides.
@@ -1839,7 +1855,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       'config/read',
       { includeLayers: false, ...(cwd ? { cwd } : {}) },
       ConfiguredServiceTierSchema,
-      CONTROL_READ_TIMEOUT_MS,
+      START_READ_TIMEOUT_MS,
     ).then(
       ({ config }) => config.service_tier ?? null,
       () => null,
