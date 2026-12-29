@@ -8102,16 +8102,110 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
-    it('does not send what a restart left waiting', async () => {
+    it('leaves a chat alone whose messages a restart left waiting', async () => {
       const { orchestrator, sessions } = cold('left over')
       await orchestrator.prepareThread('old', read)
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(sessions[0]!.sent).toEqual([])
+      expect(sessions).toHaveLength(0)
       expect(orchestrator.queue('old')).toMatchObject({
         items: [{ text: 'left over' }],
         held: true,
       })
       await orchestrator.disposeAll()
+    })
+
+    it('keeps one unused agent when letters go into ten chats one after the other', async () => {
+      const { orchestrator, store, sessions, resumeBarriers, resumedIds } = cold()
+      for (let i = 0; i < 9; i += 1)
+        store.addThread({ id: `c${i}`, projectPath: '/repo', provider: 'codex', title: 'C' })
+      await orchestrator.prepareThread('old', read)
+      for (let i = 0; i < 8; i += 1) await orchestrator.prepareThread(`c${i}`, read)
+      const alive = () => sessions.filter((one) => !one.disposed)
+      expect(sessions).toHaveLength(9)
+      expect(alive()).toHaveLength(1)
+
+      // One that is still starting ends too, as soon as it is there.
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const slow = orchestrator.prepareThread('c8', read).catch(() => undefined)
+      await vi.waitFor(() => expect(resumedIds).toContain('c8'))
+      expect(alive()).toHaveLength(0)
+      await orchestrator.prepareThread('old', read)
+      ready()
+      await slow
+      await vi.waitFor(() => expect(alive()).toHaveLength(1))
+      expect(orchestrator.isRunning('old')).toBe(true)
+
+      // One that was written to is no longer the unused one.
+      await orchestrator.submitTurn('old', 'hello')
+      await orchestrator.prepareThread('c0', read)
+      expect(orchestrator.isRunning('old')).toBe(true)
+      expect(alive()).toHaveLength(2)
+      await orchestrator.disposeAll()
+    })
+
+    it('ends an unused agent two minutes after the last letter', async () => {
+      vi.useFakeTimers()
+      const { orchestrator, sessions } = cold()
+      try {
+        await orchestrator.prepareThread('old', read)
+        await vi.advanceTimersByTimeAsync(90_000)
+        // Still writing.
+        await orchestrator.prepareThread('old', read)
+        await vi.advanceTimersByTimeAsync(90_000)
+        expect(sessions[0]!.disposed).toBe(false)
+        await vi.advanceTimersByTimeAsync(31_000)
+        expect(sessions[0]!.disposed).toBe(true)
+        expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+        vi.useRealTimers()
+      }
+    })
+
+    it('starts it as the chat is set, and answers with what was picked before Send', async () => {
+      const { orchestrator, store, sessions, resumedOptions } = cold()
+      store.setThreadSettings('old', { model: 'first', effort: 'low' })
+      await orchestrator.prepareThread('old', read)
+      expect(resumedOptions[0]).toMatchObject({ model: 'first', effort: 'low' })
+
+      const send = vi.spyOn(sessions[0]!, 'sendTurn')
+      await orchestrator.setThreadApproval('old', 'full')
+      await orchestrator.submitTurn('old', 'hello', [], { model: 'second', effort: 'high' })
+      expect(send.mock.calls[0]![3]).toMatchObject({ model: 'second', effort: 'high' })
+      expect(sessions[0]!.approvalModes).toEqual(['full'])
+      await orchestrator.disposeAll()
+    })
+
+    it('does not answer through an agent of the account the chat has left', async () => {
+      const { orchestrator, store, sessions, startedOptions } = cold()
+      await orchestrator.prepareThread('old', read)
+      await orchestrator.changeProvider('old', { provider: 'claude-code', model: 'other' })
+      expect(sessions[0]!.disposed).toBe(true)
+      await orchestrator.submitTurn('old', 'hello', [], { model: 'other' })
+      expect(sessions[0]!.sent).toEqual([])
+      expect(sessions.at(-1)!.sent).toHaveLength(1)
+      expect(store.thread('old')?.provider).toBe('claude-code')
+      expect(startedOptions.at(-1)).toMatchObject({ model: 'other' })
+      await orchestrator.disposeAll()
+    })
+
+    it('ends with the server, also one that is still starting', async () => {
+      const { orchestrator, store, sessions, resumeBarriers } = cold()
+      store.addThread({ id: 'c1', projectPath: '/repo', provider: 'codex', title: 'C' })
+      await orchestrator.prepareThread('old', read)
+      await orchestrator.disposeAll()
+      expect(sessions[0]!.disposed).toBe(true)
+
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const starting = orchestrator.prepareThread('c1', read).catch(() => undefined)
+      await Promise.resolve()
+      const closing = orchestrator.disposeAll()
+      ready()
+      await closing
+      await starting
+      await vi.waitFor(() => expect(sessions.every((one) => one.disposed)).toBe(true))
+      expect(orchestrator.isRunning('c1')).toBe(false)
     })
 
     it('starts nothing once the server stops', async () => {

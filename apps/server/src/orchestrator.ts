@@ -882,6 +882,8 @@ export class Orchestrator {
   #turnStartSnapshots = new Map<string, { repoPath: string; commit: string }>()
   /** Restore points begun beside the start of the agent whose turn they are for. */
   #earlySnapshots = new Map<string, EarlySnapshot>()
+  /** The chat whose agent was brought back for a prompt that has not come yet (`prepareThread`). */
+  #preparedThread: string | undefined
   /** The git runs behind those and behind `prepareThread`, which end with the server. */
   #readingAhead = new Set<Promise<void>>()
   #snapshotsAhead = new AbortController()
@@ -5306,6 +5308,8 @@ export class Orchestrator {
           ? agentStartFailure(error, this.#sourceName(stored.provider, stored.agent))
           : error
       })
+    // Written to: from here on its agent is one like any other.
+    if (this.#preparedThread === threadId) this.#preparedThread = undefined
     return this.trackSubmission(threadId, async () => {
       const generation = this.#disposeGeneration
       const panic = this.#panicGeneration
@@ -5354,11 +5358,13 @@ export class Orchestrator {
 
   /**
    * Brings a chat's agent back while its next prompt is being written, so the prompt finds it
-   * there. The agent is asked nothing, so this costs no tokens, and one nobody then writes to
-   * ends as every idle one does. What fails here says so when the prompt itself is sent.
+   * there. The agent is asked nothing, so this costs no tokens. Only one that got no prompt yet
+   * is kept: getting the next chat ready ends it, and so does the time every idle one has, from
+   * the last letter on. What fails here says so when the prompt itself is sent.
    */
   async prepareThread(threadId: string, loadHistory: () => Promise<void>): Promise<void> {
     const stored = this.#store.thread(threadId)
+    if (this.#preparedThread === threadId) this.#touchThreadRuntime(threadId)
     const busy = () =>
       this.#panicStopping ||
       this.#threads.has(threadId) ||
@@ -5370,7 +5376,8 @@ export class Orchestrator {
       this.#restoringThreads.has(threadId)
     // A sub-agent's chat may first need its checkout back, which is more than getting ready.
     if (!stored || stored.closedAt !== undefined || stored.ownerThreadId !== undefined) return
-    if (busy()) return
+    // An agent beside waiting messages never counts as idle, so nothing would end this one.
+    if (busy() || this.#hasQueuedTurns(threadId)) return
     // The first restore point of a folder reads all of it, the next only what changed since.
     const repoPath = this.#repoPath(threadId)
     if (existsSync(repoPath) && this.#checkoutAccess.mark(repoPath) !== undefined) {
@@ -5379,6 +5386,8 @@ export class Orchestrator {
         takeSnapshot(repoPath, { signal: this.#snapshotsAhead.signal }),
       )
     }
+    this.#dropPrepared()
+    this.#preparedThread = threadId
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
     const signIn = this.#launchSignInWait(stored.provider, stored.agent, stored.accountId)
@@ -5387,14 +5396,28 @@ export class Orchestrator {
       panicGeneration !== this.#panicGeneration ||
       disposeGeneration !== this.#disposeGeneration ||
       this.#store.thread(threadId)?.closedAt !== undefined ||
+      this.#preparedThread !== threadId ||
       busy()
     )
       return
-    const queueWaited = this.#queueWaitsForUser(threadId)
-    await this.#ensureThread(threadId)
-    // Prompts a restart left waiting still wait for the user, who has sent nothing yet.
-    if (queueWaited && !this.#incomingSubmissions.has(threadId))
-      this.#holdQueue(threadId, 'a restart')
+    // As the chat is set now. An engine that takes some of it only at its launch would start a
+    // second time with the prompt; a change until then goes with the prompt, as in any chat.
+    const { model, effort, serviceTier } = this.#store.threadSettings(threadId)
+    await this.#ensureThread(threadId, {
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(serviceTier ? { serviceTier } : {}),
+    })
+  }
+
+  /** Ends the agent brought back ahead of a prompt that has not come, or its start. */
+  #dropPrepared(): void {
+    const threadId = this.#preparedThread
+    this.#preparedThread = undefined
+    if (threadId === undefined || this.#incomingSubmissions.has(threadId)) return
+    if (this.#resumingThreads.has(threadId)) this.#runtimeGenerations.invalidate(threadId)
+    else if (this.#canReleaseIdleRuntime(threadId, this.#store.queuedThreadIds()))
+      this.#releaseIdleRuntime(threadId)
   }
 
   /** The restore point of a prompt whose chat has no agent yet, begun as the prompt comes in. */
