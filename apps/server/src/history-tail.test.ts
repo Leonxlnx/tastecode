@@ -432,6 +432,33 @@ describe('a page read from the end of the log', () => {
     store.close()
   })
 
+  it('never cuts between two lines that tell one compaction', async () => {
+    const store = newStore()
+    const item = (id: string, type: Item['type'], text: string): DomainEvent => ({
+      type: 'item.completed',
+      item: { id, turnId: 'big', type, status: 'completed', text, createdAt: 0 },
+    })
+    const steps = 200
+    const events = [prompt('ask', 'big'), started('big')]
+    for (let index = 0; index < steps; index += 1)
+      events.push(
+        item(`step-${index}`, 'command', 'x'.repeat(1_000 + index * 7)),
+        item(`first-${index}`, 'notice', 'Compacted the conversation'),
+        item(`again-${index}`, 'notice', 'Compacted the conversation: 168k tokens are now 21k'),
+      )
+    events.push(completed('big'))
+    store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
+
+    const pages = await allPages(store, 30, { bytes: 30_000 })
+    expect(pages.length).toBeGreaterThan(5)
+    const lines = pages.flatMap((page) =>
+      itemsOf(page.events).flatMap(({ id, type }) => (type === 'notice' ? [id] : [])),
+    )
+    expect(lines.filter((id) => id.startsWith('again-'))).toEqual([])
+    expect(lines).toHaveLength(steps)
+    store.close()
+  })
+
   it('puts a step that goes on over a cut whole on the newer page', async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>

@@ -496,7 +496,12 @@ describe('S119 OpenCode Stop races and rate-limit retry notices', () => {
     })
     expect(resumed[0]).toMatchObject({
       type: 'item.completed',
-      item: { id: 'turn-1-retry', type: 'notice', status: 'completed' },
+      item: {
+        id: 'turn-1-retry',
+        type: 'notice',
+        status: 'completed',
+        text: 'mock rate limit 429. It answered on try 1.',
+      },
     })
 
     // v2 session.retry.scheduled works the same way.

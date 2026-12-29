@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { Item } from '@harness/contracts'
+import { compactedLine, type Item } from '@harness/contracts'
 import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { binaryPlaceholder, jsonWithoutBinary } from './binary-content.js'
 import { object } from './history-values.js'
@@ -344,7 +344,7 @@ export function historyItem(payload: Value, original: Base, root = ''): HistoryI
         },
       ]
     case 'ContextCompaction':
-      return [{ item: { ...base, type: 'tool_call', text: 'Context compacted' } }]
+      return [{ item: { ...base, type: 'notice', text: compactedLine() } }]
     case 'SubAgentActivity':
       return [
         {

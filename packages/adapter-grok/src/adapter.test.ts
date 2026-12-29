@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
-import type { DomainEvent } from '@harness/contracts'
+import type { DomainEvent, Item } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   GROK_CAPABILITIES,
@@ -381,6 +381,51 @@ describe('Grok adapter', () => {
     await learned
     expect(providerSessionIds).toEqual(['native-session', 'current-session'])
     adapter.dispose()
+  })
+
+  // The names of these lines are in the installed grok; none was captured in a run.
+  it('has one line for each time it compacts the conversation', async () => {
+    const child = new FakeChild()
+    const adapter = new GrokAdapter({ spawn: () => child })
+    const items: Item[] = []
+    const thread = await adapter.startThread('C:\\repo')
+    const completed = new Promise<void>((resolve) => {
+      adapter.on('event', (event) => {
+        if (event.type === 'item.started' || event.type === 'item.completed') items.push(event.item)
+        if (event.type === 'turn.completed') resolve()
+      })
+    })
+    await adapter.sendTurn(thread.id, 'Go on')
+    const frames = [
+      { type: 'text', data: 'On it.' },
+      { type: 'auto_compact_started', percentage: 86 },
+      { type: 'auto_compact_started', percentage: 86 },
+      { type: 'auto_compact_completed', tokens_before: 220_000, tokens_after: 20_000 },
+      { type: 'text', data: 'More.' },
+      { type: 'auto_compact_started' },
+      { type: 'auto_compact_failed', error: 'Too long\nmore' },
+      { type: 'auto_compact_started' },
+      { type: 'auto_compact_cancelled', reason: 'user_cancelled' },
+      // One Grok says nothing of before it is over, and one the turn ends in.
+      { type: 'auto_compact_completed' },
+      { type: 'auto_compact_started' },
+      { type: 'text', data: 'Done.' },
+      { type: 'end', stopReason: 'end_turn', sessionId: 'session-1' },
+    ]
+    child.stdout.end(frames.map((frame) => JSON.stringify(frame)).join('\n'))
+    await completed
+    // What a client that keeps the newest state of each item shows.
+    const shown = [...new Map(items.map((item) => [item.id, item])).values()]
+    expect(shown.filter((item) => item.status !== 'failed').map((item) => item.text)).toEqual([
+      'On it.',
+      'Compacted the conversation',
+      'More.',
+      'The conversation could not be compacted: Too long',
+      'Compacted the conversation',
+      'Done.',
+    ])
+    expect(shown.filter((item) => item.status === 'started')).toEqual([])
+    await adapter.dispose()
   })
 
   it('keeps sequential tool and authored-text lifecycles distinct', async () => {

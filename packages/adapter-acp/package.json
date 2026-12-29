@@ -23,6 +23,10 @@
     "./commands": {
       "types": "./dist/commands.d.ts",
       "default": "./dist/commands.js"
+    },
+    "./compactions": {
+      "types": "./dist/compactions.d.ts",
+      "default": "./dist/compactions.js"
     }
   },
   "main": "./dist/index.js",
