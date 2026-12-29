@@ -3,7 +3,7 @@ import type {
   SDKControlInitializeResponse,
   SDKMessage,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { DomainEvent } from '@harness/contracts'
+import { COMPACTING, type DomainEvent, type Item } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { ClaudeCodeAdapter } from './adapter.js'
 import type { ClaudeQueryRuntime } from './sdk-runtime.js'
@@ -132,12 +132,12 @@ describe('what Claude waits for in the middle of a turn', () => {
         compact_metadata: { trigger: 'auto', pre_tokens: 168_300, post_tokens: 21_400 },
       }),
     )
-    expect(lines().slice(1)).toEqual([
-      'completed: Compacted the conversation: 168k tokens are now 21k',
-    ])
-    expect(new Set(notices().map((item) => item.id)).size).toBe(1)
+    const said = 'Compacted the conversation: 168k tokens are now 21k'
+    expect(lines().slice(1)).toEqual([`started: ${said}`])
     // The context reading at the turn's end is the one after it.
     await say(result)
+    expect(lines().slice(2)).toEqual([`completed: ${said}`])
+    expect(new Set(notices().map((item) => item.id)).size).toBe(1)
     const usage = events.flatMap((event) => (event.type === 'usage.updated' ? [event.usage] : []))
     expect(usage.at(-1)).toMatchObject({ totalTokens: 21_400 })
     await adapter.dispose()
@@ -148,6 +148,7 @@ describe('what Claude waits for in the middle of a turn', () => {
     await say(
       system('compact_boundary', { compact_metadata: { trigger: 'manual', pre_tokens: 90_000 } }),
     )
+    await say(answer)
     expect(lines().at(-1)).toBe('completed: Compacted the conversation')
     await adapter.dispose()
   })
@@ -162,10 +163,119 @@ describe('what Claude waits for in the middle of a turn', () => {
         compact_error: 'Not enough messages to compact.\nmore',
       }),
     )
+    await say(answer)
     expect(lines().at(-1)).toBe(
       'completed: The conversation could not be compacted: Not enough messages to compact.',
     )
     await adapter.dispose()
+  })
+
+  describe('one line for one compaction', () => {
+    const compacting = system('status', { status: 'compacting' })
+    const worked = system('status', { status: null, compact_result: 'success' })
+    const failed = system('status', {
+      status: null,
+      compact_result: 'failed',
+      compact_error: 'Prompt is too long',
+    })
+    const boundary = (pre_tokens: number, post_tokens: number, more: object = {}) =>
+      system('compact_boundary', {
+        compact_metadata: { trigger: 'auto', pre_tokens, post_tokens },
+        ...more,
+      })
+    /** What a client that keeps the newest state of each item shows. */
+    const shown = (notices: Item[]) =>
+      [...new Map(notices.map((item) => [item.id, item])).values()]
+        .filter((item) => item.status === 'completed')
+        .map((item) => item.text)
+
+    it('tells one that worked on the second try once, and that the first failed', async () => {
+      const { adapter, say, notices } = await runningTurn()
+      for (const message of [compacting, failed, compacting, worked, boundary(168_300, 21_400)])
+        await say(message)
+      await say(answer)
+      expect(shown(notices())).toEqual([
+        'Compacted the conversation on try 2: 168k tokens are now 21k',
+      ])
+      await adapter.dispose()
+    })
+
+    it('tells several at once as one, and one after an answer on its own', async () => {
+      const { adapter, say, notices } = await runningTurn()
+      await say(compacting)
+      await say(worked)
+      await say(boundary(168_300, 90_000))
+      await say(compacting)
+      expect(notices().at(-1)).toMatchObject({ status: 'started', text: COMPACTING })
+      await say(worked)
+      await say(boundary(90_000, 21_400))
+      await say(answer)
+      const both = 'Compacted the conversation 2 times: 168k tokens are now 21k'
+      expect(shown(notices())).toEqual([both])
+      await say(compacting)
+      await say(worked)
+      await say(boundary(160_000, 20_000))
+      await say(result)
+      expect(shown(notices())).toEqual([
+        both,
+        'Compacted the conversation: 160k tokens are now 20k',
+      ])
+      await adapter.dispose()
+    })
+
+    it('keeps a failed one in sight that follows one that worked', async () => {
+      const { adapter, say, notices } = await runningTurn()
+      for (const message of [compacting, worked, boundary(168_300, 90_000), compacting, failed])
+        await say(message)
+      await say(answer)
+      expect(shown(notices())).toEqual([
+        'Compacted the conversation: 168k tokens are now 90k',
+        'The conversation could not be compacted: Prompt is too long',
+      ])
+      await adapter.dispose()
+    })
+
+    it('takes sizes that come after the answer has begun into the same line', async () => {
+      const { adapter, say, notices } = await runningTurn()
+      await say(compacting)
+      await say(worked)
+      await say(answer)
+      expect(shown(notices())).toEqual(['Compacted the conversation'])
+      await say(boundary(168_300, 21_400))
+      expect(shown(notices())).toEqual(['Compacted the conversation: 168k tokens are now 21k'])
+      await adapter.dispose()
+    })
+
+    it('says nothing in the chat of a helper that compacts its own conversation', async () => {
+      const { adapter, events, say, notices } = await runningTurn()
+      await say({ ...compacting, parent_tool_use_id: 'toolu_1' })
+      await say(boundary(168_300, 21_400, { parent_tool_use_id: 'toolu_1' }))
+      await say(result)
+      expect(notices()).toEqual([])
+      const usage = events.flatMap((event) => (event.type === 'usage.updated' ? [event.usage] : []))
+      expect(usage.some((one) => one.totalTokens === 21_400)).toBe(false)
+      await adapter.dispose()
+    })
+
+    it('does not repeat a /compact in the words of its result', async () => {
+      const { adapter, say, notices } = await runningTurn()
+      await say(compacting)
+      await say(worked)
+      await say(boundary(168_300, 21_400))
+      await say({ ...result, num_turns: 0, result: 'Compacted' })
+      expect(shown(notices())).toEqual(['Compacted the conversation: 168k tokens are now 21k'])
+      await adapter.dispose()
+    })
+
+    it('tells one that Claude Code makes while the chat rests', async () => {
+      const { adapter, say, notices } = await runningTurn()
+      await say(result)
+      await say(compacting)
+      await say(worked)
+      await say(boundary(168_300, 21_400))
+      expect(shown(notices())).toEqual(['Compacted the conversation: 168k tokens are now 21k'])
+      await adapter.dispose()
+    })
   })
 
   it('says that it asks again, which try it is, and that the answer came', async () => {
