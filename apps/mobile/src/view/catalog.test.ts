@@ -37,6 +37,12 @@ describe('model menus', () => {
     expect(desktopChoiceKey({ provider: 'codex', accountId: 'work' }, 'm')).toBe('codex:m')
   })
 
+  it('does not bring retired models back when another model is hidden', () => {
+    const source = { ...claude, models: [model('old', { deprecated: true }), model('active')] }
+    const view = catalogView({ status: 'ready', sources: [source] }, new Set(['other']))
+    expect(view.sources[0]?.models.map((m) => m.id)).toEqual(['active'])
+  })
+
   it('offers what the desktop offers, in one list, once it says what it hides', () => {
     const hidden = new Set(['claude-code:claude-sonnet-5', 'claude-code:claude%2Fx%20y'])
     expect(
@@ -47,11 +53,49 @@ describe('model menus', () => {
       ['opus', false],
       ['sonnet', false],
     ])
-    // Without the desktop's list the curated models come first and the rest wait behind More.
-    expect(
-      catalogView({ status: 'ready', sources: [claude] }).sources[0]?.models.map(
-        (entry) => entry.more,
-      ),
-    ).toEqual([false, true, true, true])
   })
+
+  it('puts the newest of each family first and the ones they replaced under Older Models', () => {
+    const family = (id: string, name: string, patch: Partial<Model> = {}) =>
+      model(id, { family: name, ...patch })
+    const models = [
+      family('opus', 'opus', { isDefault: true }),
+      family('sonnet', 'sonnet'),
+      model('own'),
+      family('opus-old', 'opus'),
+      family('sonnet-old', 'sonnet'),
+    ]
+    const more = (entries: Model[], hidden?: ReadonlySet<string>) =>
+      catalogView(
+        { status: 'ready', sources: [{ ...claude, models: entries }] },
+        hidden,
+      ).sources[0]?.models.map((entry) => [entry.id, entry.more])
+    const expected = [
+      ['opus', false],
+      ['sonnet', false],
+      ['own', false],
+      ['opus-old', true],
+      ['sonnet-old', true],
+    ]
+    expect(more(models)).toEqual(expected)
+    // The same once the desktop says what its picker hides.
+    expect(more(models, new Set(['claude-code:other']))).toEqual(expected)
+    // A source with a short list of its own keeps to it.
+    expect(more([model('a', { recommended: true }), model('b')])).toEqual([
+      ['a', false],
+      ['b', true],
+    ])
+  })
+})
+
+it('keeps hidden aliases out of both menus and shows the limit before a tap', () => {
+  const source = {
+    ...claude,
+    limit: 'At limit',
+    models: [model('Opus-20260812[1m]'), model('new')],
+  }
+  const choice = catalogView({ status: 'ready', sources: [source] }, new Set(['claude-code:opus']))
+    .sources[0]
+  expect(choice?.name).toContain('At limit')
+  expect(choice?.models.map((m) => m.id)).toEqual(['new'])
 })

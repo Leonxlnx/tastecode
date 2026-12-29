@@ -1,10 +1,10 @@
 Pod::Spec.new do |s|
   s.name           = 'TasteLink'
   s.version        = '0.1.0'
-  s.summary        = 'The encrypted link between the TasteCode phone app and its computer'
+  s.summary        = 'The encrypted link between the Syntax phone app and its computer'
   s.description    = 'Noise IK over a WebSocket on the local network or a tailnet.'
   s.license        = 'Apache-2.0'
-  s.author         = 'TasteCode'
+  s.author         = 'Syntax'
   s.homepage       = 'https://github.com/Leonxlnx/tastecode'
   s.platforms      = { :ios => '26.0' }
   s.swift_version  = '5.9'

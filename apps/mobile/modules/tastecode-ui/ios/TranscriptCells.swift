@@ -6,6 +6,11 @@ class TranscriptCell: UICollectionViewCell {
   weak var context: TranscriptContext?
   var key = ""
 
+  override func prepareForReuse() {
+    super.prepareForReuse()
+    contentView.transform = .identity
+  }
+
   func apply(_ layout: RowLayout, animated: Bool) {}
 
   /// Builds what is near the part of the list on screen; rows with long text override it.
@@ -14,6 +19,7 @@ class TranscriptCell: UICollectionViewCell {
 
 final class AssistantCell: TranscriptCell {
   private let document = DocumentView()
+  private var reportButton: UIButton?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -32,8 +38,29 @@ final class AssistantCell: TranscriptCell {
   override func apply(_ layout: RowLayout, animated: Bool) {
     guard case .assistant(let doc) = layout.content else { return }
     document.context = context
-    document.frame = CGRect(x: 0, y: 0, width: doc.width, height: doc.height)
+    document.rowKey = key
+    let inset: CGFloat = layout.check == nil ? 0 : 12
+    document.frame = CGRect(x: inset, y: inset, width: doc.width, height: doc.height)
     document.apply(doc)
+    contentView.backgroundColor = layout.check == nil ? .clear : .secondarySystemBackground
+    contentView.layer.cornerRadius = inset
+    reportButton?.isHidden = true
+    guard let action = layout.check?.action, let chat = context as? TranscriptController else { return }
+    let button = reportButton ?? UIButton(type: .system)
+    if reportButton == nil {
+      reportButton = button
+      contentView.addSubview(button)
+      button.titleLabel?.numberOfLines = 0
+      button.addAction(UIAction { [weak self] _ in
+        guard let self else { return }
+        (self.context as? TranscriptController)?.actOnCheck(self.key)
+      }, for: .touchUpInside)
+    }
+    button.isHidden = false
+    button.titleLabel?.font = chat.style.subheadline
+    button.setTitle(chat.sentChecks.contains(key) ? "Sent to the agent" : action, for: .normal)
+    button.isEnabled = chat.canActOnCheck(key, action)
+    button.frame = CGRect(x: 12, y: doc.height + 18, width: doc.width, height: layout.height - doc.height - 24)
   }
 
   override func reveal(_ visible: CGRect, in list: UIView) {
@@ -46,6 +73,12 @@ final class UserCell: TranscriptCell {
   private let bubble = UIView()
   private let text = DocumentView()
   private var thumbs: [AttachmentThumb] = []
+  private let actions = UIButton(type: .custom)
+  private let caption = UILabel()
+  private let resume = UIButton(type: .system)
+  private let more = UIButton(type: .system)
+  private var firstWaiting: String?
+  private var wasWaiting = false
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -53,7 +86,24 @@ final class UserCell: TranscriptCell {
     bubble.layer.cornerRadius = 20
     bubble.layer.cornerCurve = .continuous
     bubble.addSubview(text)
+    bubble.addSubview(more)
+    more.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      context?.toggle(row: key, part: nil)
+    }, for: .touchUpInside)
     contentView.addSubview(bubble)
+    actions.showsMenuAsPrimaryAction = true
+    actions.isHidden = true
+    caption.textColor = .secondaryLabel
+    caption.numberOfLines = 0
+    caption.textAlignment = .right
+    resume.setTitle("Resume", for: .normal)
+    resume.accessibilityLabel = "Resume queue"
+    resume.addAction(UIAction { [weak self] _ in
+      guard let self, let firstWaiting else { return }
+      (context as? TranscriptController)?.sendWaiting(firstWaiting)
+    }, for: .touchUpInside)
+    [actions, caption, resume].forEach(contentView.addSubview)
   }
 
   @available(*, unavailable)
@@ -62,6 +112,8 @@ final class UserCell: TranscriptCell {
   override func prepareForReuse() {
     super.prepareForReuse()
     text.onScreen = .zero
+    wasWaiting = false
+    bubble.alpha = 1
   }
 
   override func reveal(_ visible: CGRect, in list: UIView) {
@@ -72,8 +124,25 @@ final class UserCell: TranscriptCell {
     guard case .user(let user) = layout.content else { return }
     bubble.setHiddenIfChanged(user.text == nil)
     bubble.frame = user.bubble
-    text.frame = CGRect(origin: .zero, size: user.bubble.size).inset(by: UserLayout.padding)
+    text.frame = CGRect(x: UserLayout.padding.left, y: UserLayout.padding.top, width: user.doc.width, height: user.doc.height)
     text.apply(user.doc)
+    more.setHiddenIfChanged(user.more == nil)
+    if let place = user.more {
+      var look = UIButton.Configuration.plain()
+      look.attributedTitle = AttributedString(user.expanded ? "Show less" : "Show more",
+        attributes: .init([.font: UIFont.app(.subheadline, traits: traitCollection)]))
+      look.image = Tabler.image(user.expanded ? "chevron-up" : "chevron-down", size: 14)
+      look.imagePlacement = .trailing
+      look.imagePadding = 4
+      look.baseForegroundColor = .secondaryLabel
+      look.contentInsets = .init(top: 0, leading: UserLayout.padding.left, bottom: 4, trailing: UserLayout.padding.right)
+      more.contentHorizontalAlignment = .trailing
+      UIView.performWithoutAnimation {
+        more.configuration = look
+        more.frame = place
+        more.layoutIfNeeded()
+      }
+    }
     while thumbs.count < user.attachments.count {
       let thumb = AttachmentThumb()
       thumbs.append(thumb)
@@ -85,7 +154,37 @@ final class UserCell: TranscriptCell {
     for (thumb, attachment) in zip(thumbs, user.attachments) {
       thumb.frame = attachment.frame
       thumb.show(attachment.path, context: context)
+      thumb.alpha = layout.waiting == nil ? 1 : 0.72
     }
+    let pending = layout.waiting
+    if wasWaiting && pending == nil && window != nil && !UIAccessibility.isReduceMotionEnabled {
+      UIView.animate(withDuration: 0.2) { self.bubble.alpha = 1 }
+    } else { bubble.alpha = pending == nil ? 1 : 0.72 }
+    wasWaiting = pending != nil
+    actions.isHidden = pending == nil
+    firstWaiting = pending?.resume
+    resume.isHidden = firstWaiting == nil
+    caption.isHidden = pending?.caption == nil
+    guard let pending else { actions.menu = nil; return }
+    let width = user.bubble.maxX
+    let y = user.bubble.maxY
+    let extra = layout.height - y
+    caption.font = .app(.footnote, traits: traitCollection)
+    let stacked = firstWaiting != nil && caption.font.lineHeight > 22
+    let stackedHeight: CGFloat = stacked ? max(44, ceil(caption.font.lineHeight) + 8) : 0
+    let actionWidth: CGFloat = firstWaiting == nil || stacked ? 0 : 100
+    caption.text = pending.caption
+    caption.frame = CGRect(x: 0, y: y + 3, width: max(0, width - actionWidth), height: max(0, extra - stackedHeight - 3))
+    resume.titleLabel?.font = .app(.footnote, weight: .semibold, traits: traitCollection)
+    let buttonWidth = stacked ? min(width, ceil(resume.intrinsicContentSize.width) + 12) : 88
+    resume.frame = CGRect(x: max(0, width - buttonWidth), y: stacked ? y + extra - stackedHeight : y,
+      width: buttonWidth, height: stacked ? stackedHeight : extra)
+    actions.frame = user.text == nil ? CGRect(x: 0, y: 0, width: width, height: y) : user.bubble
+    actions.accessibilityLabel = pending.text.isEmpty ? "Queued picture" : pending.text
+    actions.accessibilityHint = "Message actions"
+    actions.isEnabled = !pending.busy
+    actions.menu = (context as? TranscriptController)?.waitingMenu(pending.id)
+    contentView.bringSubviewToFront(actions)
   }
 }
 
@@ -143,328 +242,6 @@ final class AttachmentThumb: UIView {
   }
 }
 
-/// The agent's work between messages, folded into one line until you open it.
-final class StepsCell: TranscriptCell {
-  private let header = UIView()
-  private let spinner = UIActivityIndicatorView(style: .medium)
-  private let failed = UIImageView(image: Tabler.image("alert-circle", size: 16))
-  private let summary = UILabel()
-  private let duration = UILabel()
-  private let chevron = UIImageView(image: Tabler.image("chevron-right", size: 13))
-  private let divider = UIView()
-  private var pieces: [String: UIView] = [:]
-  private var shown: StepsLayout?
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    clipsToBounds = true
-    contentView.clipsToBounds = true
-    spinner.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-    spinner.hidesWhenStopped = true
-    failed.tintColor = .systemRed
-    summary.textColor = .secondaryLabel
-    duration.textColor = .tertiaryLabel
-    chevron.tintColor = .tertiaryLabel
-    chevron.contentMode = .center
-    divider.backgroundColor = .separator
-    [spinner, failed, summary, duration, chevron].forEach(header.addSubview)
-    contentView.addSubview(header)
-    contentView.addSubview(divider)
-    header.isAccessibilityElement = true
-    header.accessibilityTraits = .button
-    header.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toggle)))
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func prepareForReuse() {
-    super.prepareForReuse()
-    pieces.values.forEach { $0.removeFromSuperview() }
-    pieces = [:]
-    shown = nil
-  }
-
-  override func apply(_ layout: RowLayout, animated: Bool) {
-    guard case .steps(let steps) = layout.content else { return }
-    let previous = shown
-    shown = steps
-    let width = bounds.width > 0 ? bounds.width : steps.divider?.width ?? 0
-    layoutHeader(steps, width: width, previous: previous, animated: animated)
-    divider.setHiddenIfChanged(steps.divider == nil)
-    if let frame = steps.divider { divider.frame = CGRect(x: 0, y: frame.minY, width: width, height: frame.height) }
-
-    let opening = animated && previous?.expanded == false && steps.expanded
-    let closing = animated && previous?.expanded == true && !steps.expanded
-    guard steps.expanded || closing else {
-      // A shut fold builds nothing: rows scroll past far more often than they open.
-      pieces.values.forEach { $0.removeFromSuperview() }
-      pieces = [:]
-      return
-    }
-    var keep: Set<String> = []
-    for placed in steps.pieces {
-      keep.insert(placed.id)
-      let existing = pieces[placed.id]
-      let view = existing ?? makePiece(placed.piece)
-      if existing == nil {
-        pieces[placed.id] = view
-        contentView.insertSubview(view, belowSubview: header)
-        view.frame = placed.frame
-        view.alpha = 0
-      }
-      configure(view, placed.piece)
-      view.frame = placed.frame
-      if closing {
-        UIView.animate(withDuration: 0.18, animations: { view.alpha = 0 }) { [weak self] _ in
-          // Gone once shut, unless it opened again meanwhile.
-          guard let self, self.shown?.expanded == false, self.pieces[placed.id] === view else { return }
-          view.removeFromSuperview()
-          self.pieces[placed.id] = nil
-        }
-      } else if opening || (animated && existing == nil) {
-        // Each run settles in a beat after the one above it.
-        view.alpha = 0
-        view.transform = CGAffineTransform(translationX: 0, y: -8)
-        UIView.animate(
-          withDuration: 0.34, delay: 0.04 + Double(placed.order) * 0.035, usingSpringWithDamping: 1,
-          initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]
-        ) {
-          view.alpha = 1
-          view.transform = .identity
-        }
-      } else {
-        view.alpha = 1
-        view.transform = .identity
-      }
-    }
-    for (id, view) in pieces where !keep.contains(id) {
-      pieces[id] = nil
-      if animated {
-        UIView.animate(withDuration: 0.16, animations: { view.alpha = 0 }) { _ in view.removeFromSuperview() }
-      } else {
-        view.removeFromSuperview()
-      }
-    }
-  }
-
-  private func layoutHeader(_ steps: StepsLayout, width: CGFloat, previous: StepsLayout?, animated: Bool) {
-    if let style = context?.style {
-      // In the type the rows were laid out in.
-      summary.font = style.subheadline
-      duration.font = style.subheadline.monospacedDigits
-    }
-    header.frame = CGRect(x: 0, y: 0, width: width, height: steps.header)
-    let mid = steps.header / 2
-    var x: CGFloat = 0
-    if steps.live {
-      spinner.setAnimating(true)
-      spinner.center = CGPoint(x: 8, y: mid)
-      x = 24
-    } else {
-      spinner.setAnimating(false)
-    }
-    failed.setHiddenIfChanged(!steps.failed || steps.live)
-    if !failed.isHidden {
-      failed.sizeToFit()
-      failed.center = CGPoint(x: failed.bounds.width / 2, y: mid)
-      x = failed.bounds.width + 8
-    }
-    if summary.text != steps.summary {
-      // The live label moves on to the next step, as the desktop's does.
-      if animated || (previous != nil && steps.live) {
-        UIView.transition(with: summary, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) {
-          self.summary.text = steps.summary
-        }
-      } else {
-        summary.text = steps.summary
-      }
-    }
-    duration.text = steps.duration
-    duration.setHiddenIfChanged(steps.duration == nil)
-    let chevronWidth: CGFloat = 12
-    let durationWidth = duration.isHidden ? 0 : ceil(duration.sizeThatFits(CGSize(width: 200, height: 40)).width) + 8
-    let room = max(0, width - x - durationWidth - chevronWidth - 8)
-    let summaryWidth = min(ceil(summary.sizeThatFits(CGSize(width: room, height: 40)).width), room)
-    summary.frame = CGRect(x: x, y: 0, width: summaryWidth, height: steps.header)
-    x += summaryWidth + 8
-    if !duration.isHidden {
-      duration.frame = CGRect(x: x, y: 0, width: durationWidth - 8, height: steps.header)
-      x += durationWidth
-    }
-    chevron.bounds = CGRect(x: 0, y: 0, width: chevronWidth, height: chevronWidth)
-    chevron.center = CGPoint(x: x + chevronWidth / 2, y: mid)
-    let turn = steps.expanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
-    if animated {
-      UIView.animate(withDuration: 0.3) { self.chevron.transform = turn }
-    } else {
-      chevron.transform = turn
-    }
-    header.accessibilityLabel = [steps.summary, steps.duration].compactMap { $0 }.joined(separator: ", ")
-    header.accessibilityValue = steps.expanded ? "Open" : "Closed"
-  }
-
-  private func makePiece(_ piece: StepsLayout.Piece) -> UIView {
-    switch piece {
-    case .batch, .line: return StepLineView()
-    case .text: return TextBlockView()
-    case .note: return DocumentView()
-    }
-  }
-
-  private func configure(_ view: UIView, _ piece: StepsLayout.Piece) {
-    switch piece {
-    case .batch(let id, let summary, let symbol, let failed, let open):
-      (view as? StepLineView)?.show(
-        title: summary, symbol: symbol, failed: failed, running: false, counts: nil, chevron: .down(open: open),
-        style: context?.style
-      ) { [weak self] in
-        guard let self else { return }
-        self.context?.toggle(row: self.key, part: id)
-      }
-    case .line(let id, let title, let symbol, let failed, let running, let counts, let opens, let open):
-      (view as? StepLineView)?.show(
-        title: title, symbol: symbol, failed: failed, running: running, counts: counts,
-        chevron: opens ? .right(open: open) : nil, style: context?.style
-      ) { [weak self] in
-        guard let self, opens else { return }
-        self.context?.toggle(row: self.key, part: "step:\(id)")
-      }
-    case .text(let text):
-      (view as? TextBlockView)?.text = text
-    case .note(let doc):
-      guard let document = view as? DocumentView else { return }
-      document.context = context
-      document.apply(doc)
-    }
-  }
-
-  @objc private func toggle() {
-    context?.toggle(row: key, part: nil)
-  }
-}
-
-/// One step on one line: its icon, what it did, and at the edge a spinner,
-/// its line counts or a chevron when there is more to open.
-final class StepLineView: UIView {
-  enum Chevron { case down(open: Bool), right(open: Bool) }
-
-  private let icon = UIImageView()
-  private let title = UILabel()
-  private let trailing = UILabel()
-  private let spinner = UIActivityIndicatorView(style: .medium)
-  private let chevron = UIImageView()
-  private var action: (() -> Void)?
-  private var shownStyle: TranscriptStyle?
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    icon.contentMode = .center
-    title.textColor = .secondaryLabel
-    spinner.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-    spinner.hidesWhenStopped = true
-    chevron.tintColor = .tertiaryLabel
-    chevron.contentMode = .center
-    [icon, title, trailing, spinner, chevron].forEach(addSubview)
-    isAccessibilityElement = true
-    addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  func show(
-    title text: String, symbol: String, failed: Bool, running: Bool, counts: (Int, Int)?, chevron kind: Chevron?,
-    style: TranscriptStyle?, action: @escaping () -> Void
-  ) {
-    self.action = action
-    if let style, style !== shownStyle {
-      // In the type the rows were laid out in.
-      shownStyle = style
-      title.font = style.subheadline
-      trailing.font = style.caption.monospacedDigits
-    }
-    icon.image = Tabler.image(symbol, size: 16)
-    icon.tintColor = failed ? .systemRed : .tertiaryLabel
-    title.text = text
-    if running {
-      spinner.setAnimating(true)
-      trailing.setHiddenIfChanged(true)
-    } else {
-      spinner.setAnimating(false)
-      if let (added, removed) = counts {
-        trailing.attributedText = Self.counts(added: added, removed: removed)
-        trailing.setHiddenIfChanged(false)
-      } else {
-        trailing.setHiddenIfChanged(true)
-      }
-    }
-    switch kind {
-    case .down(let open):
-      chevron.setHiddenIfChanged(false)
-      chevron.image = Tabler.image("chevron-down", size: 13)
-      rotate(open ? .pi : 0)
-    case .right(let open):
-      chevron.setHiddenIfChanged(false)
-      chevron.image = Tabler.image("chevron-right", size: 13)
-      rotate(open ? .pi / 2 : 0)
-    case nil:
-      chevron.setHiddenIfChanged(true)
-    }
-    accessibilityLabel = text
-    accessibilityTraits = kind == nil ? .staticText : .button
-    setNeedsLayout()
-  }
-
-  private func rotate(_ angle: CGFloat) {
-    let turn = CGAffineTransform(rotationAngle: angle)
-    guard chevron.transform != turn else { return }
-    if window != nil {
-      UIView.animate(withDuration: 0.25) { self.chevron.transform = turn }
-    } else {
-      chevron.transform = turn
-    }
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    let mid = bounds.height / 2
-    icon.frame = CGRect(x: 0, y: 0, width: 18, height: bounds.height)
-    var right = bounds.width
-    if !chevron.isHidden {
-      chevron.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
-      chevron.center = CGPoint(x: right - 6, y: mid)
-      right -= 12 + 8
-    }
-    if spinner.isAnimating {
-      spinner.center = CGPoint(x: right - 8, y: mid)
-      right -= 16 + 8
-    } else if !trailing.isHidden {
-      let width = ceil(trailing.sizeThatFits(bounds.size).width)
-      trailing.frame = CGRect(x: right - width, y: 0, width: width, height: bounds.height)
-      right -= width + 8
-    }
-    title.frame = CGRect(x: 28, y: 0, width: max(0, right - 28), height: bounds.height)
-  }
-
-  /// "+12 −3", green and red: the one place a change's size is coloured.
-  static func counts(added: Int, removed: Int) -> NSAttributedString {
-    let result = NSMutableAttributedString()
-    if added > 0 || removed == 0 {
-      result.append(NSAttributedString(string: "+\(added)", attributes: [.foregroundColor: UIColor.systemGreen]))
-    }
-    if removed > 0 {
-      if result.length > 0 { result.append(NSAttributedString(string: " ")) }
-      result.append(NSAttributedString(string: "−\(removed)", attributes: [.foregroundColor: UIColor.systemRed]))
-    }
-    return result
-  }
-
-  @objc private func tapped() {
-    action?()
-  }
-}
-
 final class NoticeCell: TranscriptCell {
   private let text = TextBlockView()
 
@@ -504,30 +281,6 @@ final class ErrorCell: TranscriptCell {
     text.frame = frame
     let line = (value.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.lineHeight ?? 18
     icon.frame = CGRect(x: 0, y: 0, width: 18, height: ceil(line))
-  }
-}
-
-final class WorkingCell: TranscriptCell {
-  private let spinner = UIActivityIndicatorView(style: .medium)
-  private let text = TextBlockView()
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    spinner.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-    contentView.addSubview(spinner)
-    contentView.addSubview(text)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func apply(_ layout: RowLayout, animated: Bool) {
-    guard case .working(let value) = layout.content else { return }
-    spinner.setAnimating(true)
-    spinner.center = CGPoint(x: 8, y: layout.height / 2)
-    text.text = value
-    let line = (value.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.lineHeight ?? 18
-    text.frame = CGRect(x: 24, y: (layout.height - ceil(line)) / 2, width: 200, height: ceil(line))
   }
 }
 

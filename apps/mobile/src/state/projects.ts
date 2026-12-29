@@ -10,7 +10,10 @@ export type ProjectsState = {
   error: string | undefined
   projects: readonly Project[]
   /** When this phone last saw something happen in each chat, for ordering by recency. */
+  previews?: ReadonlyMap<string, { kind: string; text: string }>
   activity: Readonly<Record<string, number>>
+  /** `inbox`: the computer also archives chats that went quiet. Unknown counts as `classic`. */
+  sidebar?: ResultOf<'sidebar.settings'>['mode'] | undefined
 }
 
 /** Events after which the server's status for the chat (working, needs you, ready) changed. */
@@ -41,13 +44,46 @@ export class Projects {
   #again = false
 
   constructor(private readonly connection: Connection) {
-    connection.onOpen(() => void this.refresh())
-    connection.onGap(() => this.refreshSoon())
+    connection.onOpen(() => {
+      if (this.state.get().previews?.size)
+        this.state.set((state) => ({ ...state, previews: undefined }))
+      void this.refresh()
+      void connection
+        .request('sidebar.settings', {})
+        .then(({ mode }) => this.#sidebar(mode))
+        // An older computer: it only archives what you archive.
+        .catch(() => undefined)
+    })
+    connection.on('sidebar.settings', ({ mode }) => this.#sidebar(mode))
+    connection.onGap(() => {
+      if (this.state.get().previews?.size)
+        this.state.set((state) => ({ ...state, previews: undefined }))
+      this.refreshSoon()
+    })
     connection.on('projects.changed', () => this.refreshSoon())
     connection.on('providerHistory.changed', () => this.refreshSoon())
     connection.on('thread.lifecycle', () => this.refreshSoon())
     connection.on('thread.event', ({ threadId, event }) => {
-      this.#touch(threadId)
+      if (
+        event.type === 'approval.requested' ||
+        event.type === 'user_input.requested' ||
+        event.type === 'approval.resolved' ||
+        event.type === 'user_input.resolved'
+      ) {
+        const previews = new Map(this.state.get().previews)
+        previews.delete(threadId)
+        if (event.type === 'approval.requested') {
+          const { command, path, reason } = event.request
+          const text = command || path || reason
+          if (text) previews.set(threadId, { kind: 'approval', text: text.slice(0, 300) })
+        } else if (event.type === 'user_input.requested') {
+          const text = event.request.questions[0]?.question
+          if (text) previews.set(threadId, { kind: 'input', text: text.slice(0, 300) })
+        }
+        this.state.set((current) => ({ ...current, previews }))
+      }
+      if (event.type === 'turn.completed' || event.type === 'thread.error') this.touch(threadId)
+      else this.#touch(threadId)
       if (STATUS_EVENTS.has(event.type)) this.refreshSoon()
     })
   }
@@ -86,6 +122,10 @@ export class Projects {
         error: error instanceof Error ? error.message : String(error),
       }))
     }
+  }
+
+  #sidebar(sidebar: ProjectsState['sidebar']): void {
+    if (this.state.get().sidebar !== sidebar) this.state.set((state) => ({ ...state, sidebar }))
   }
 
   #touch(threadId: string): void {
@@ -188,8 +228,13 @@ export function lastActivity(session: Session, activity: Readonly<Record<string,
   )
 }
 
-export function isArchived(session: Session): boolean {
-  return session.lifecycle?.state === 'settled'
+/**
+ * Archived as the desktop's sidebar has it: the chats you archived, and those that went quiet
+ * only when the computer is set to archive them too.
+ */
+export function isArchived(session: Session, sidebar: ProjectsState['sidebar']): boolean {
+  if (session.lifecycle?.state !== 'settled') return false
+  return session.lifecycle.reason === 'manual' || sidebar === 'inbox'
 }
 
 export function needsYou(session: Session): boolean {

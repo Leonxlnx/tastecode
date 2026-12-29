@@ -4,6 +4,7 @@ import UIKit
 /// weight and typeface so the layout queue never has to ask it. Immutable, so
 /// it crosses threads freely.
 final class TranscriptStyle: @unchecked Sendable {
+  let noteStyle: TranscriptStyle?
   let body: UIFont
   let bodyDigits: UIFont
   let title2: UIFont
@@ -24,7 +25,7 @@ final class TranscriptStyle: @unchecked Sendable {
   let blockSpacing: CGFloat = 14
   let sideInset: CGFloat = 20
 
-  init(traits: UITraitCollection) {
+  init(traits: UITraitCollection, note: Bool = false) {
     func font(_ style: UIFont.TextStyle, weight: UIFont.Weight? = nil) -> UIFont {
       .app(style, weight: weight, traits: traits)
     }
@@ -33,7 +34,7 @@ final class TranscriptStyle: @unchecked Sendable {
       UIFont.monospacedSystemFont(
         ofSize: UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize, weight: .regular)
     }
-    body = font(.body)
+    body = font(note ? .subheadline : .body)
     bodyDigits = body.monospacedDigits
     title2 = font(.title2, weight: .bold)
     title3 = font(.title3, weight: .semibold)
@@ -45,7 +46,8 @@ final class TranscriptStyle: @unchecked Sendable {
     footnoteMono = mono(.footnote)
     caption = font(.caption1)
     caption2Bold = font(.caption2, weight: .bold)
-    key = Self.key(traits)
+    key = Self.key(traits) + (note ? "-note" : "")
+    noteStyle = note ? nil : TranscriptStyle(traits: traits, note: true)
   }
 
   static func key(_ traits: UITraitCollection) -> String {
@@ -66,7 +68,27 @@ extension UIFont {
   }
 }
 
+extension NSAttributedString.Key {
+  static let chipPadding = NSAttributedString.Key("SyntaxChipPadding")
+  static let chip = NSAttributedString.Key("SyntaxChip")
+}
+
+extension NSAttributedString {
+  /// Only the gap we added is removed. Real narrow spaces in the source survive.
+  var withoutPadding: NSAttributedString {
+    guard string.contains("\u{202f}") else { return self }
+    let copy = NSMutableAttributedString(attributedString: self)
+    enumerateAttribute(.chipPadding, in: NSRange(location: 0, length: length), options: .reverse) { value, range, _ in
+      if value != nil { copy.deleteCharacters(in: range) }
+    }
+    return copy
+  }
+}
+
 enum InlineText {
+  /// Only the unfinished block still changes with every piece of a reply.
+  @TaskLocal static var streaming = false
+
   private static let options = AttributedString.MarkdownParsingOptions(
     allowsExtendedAttributes: false,
     interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -87,7 +109,8 @@ enum InlineText {
       if intent.contains(.code) {
         // Inline code reads as a word set in another face: a size down, on a faint fill.
         attributes[.font] = code
-        attributes[.backgroundColor] = UIColor.tertiarySystemFill
+        if streaming { attributes[.backgroundColor] = UIColor.tertiarySystemFill }
+        else { attributes[.chip] = true }
       } else {
         var traits: UIFontDescriptor.SymbolicTraits = []
         if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
@@ -103,7 +126,19 @@ enum InlineText {
         attributes[.underlineColor] = UIColor.tertiaryLabel
       }
       if let paragraph { attributes[.paragraphStyle] = paragraph }
-      result.append(NSAttributedString(string: piece, attributes: attributes))
+      if attributes[.chip] != nil && !piece.isEmpty {
+        // Nonbreaking spaces leave room for the corners without separating them from the word.
+        var gap = attributes
+        gap[.chipPadding] = true
+        gap[.font] = font
+        gap[.kern] = 2
+        let space = NSAttributedString(string: "\u{202f}", attributes: gap)
+        result.append(space)
+        result.append(NSAttributedString(string: piece, attributes: attributes))
+        result.append(space)
+      } else {
+        result.append(NSAttributedString(string: piece, attributes: attributes))
+      }
     }
     return result
   }

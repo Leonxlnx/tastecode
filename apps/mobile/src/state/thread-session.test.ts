@@ -222,6 +222,29 @@ describe('thread session', () => {
     session.dispose()
   })
 
+  it('moves straight to a position and honors a later computer push even when paused', async () => {
+    const items = ['a', 'b', 'c'].map((id) => ({ id, text: id, attachments: [], createdAt: 1 }))
+    const fake = fakeConnection(async (method) => {
+      if (method === 'thread.history') return { events: [], running: false }
+      if (method === 'thread.queue')
+        return { items, held: true, canSteer: false, queueUpdates: true }
+      if (method === 'thread.moveQueuedTurn') return {}
+      throw new Error(method)
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    await settle()
+    expect(session.state.get().held).toBe(true)
+    await session.reorderQueued('c', 0)
+    const moves = fake.requests.filter((request) => request.method === 'thread.moveQueuedTurn')
+    expect(moves).toHaveLength(1)
+    expect(moves[0]?.params).toMatchObject({ queuedTurnId: 'c', update: { index: 0 } })
+    fake.push('thread.queue', { threadId: 't', items, canSteer: true, held: false })
+    expect(session.state.get().queue.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(session.state.get().held).toBe(false)
+    session.dispose()
+  })
+
   it('drags a prompt several places in single steps and takes one back to edit', async () => {
     const listed = ['a', 'b', 'c', 'd'].map((id, index) => ({
       id,
@@ -267,10 +290,64 @@ describe('thread session', () => {
     await expect(session.send('hello', [], {})).rejects.toThrow('refused')
     expect(session.state.get().view.items).toEqual([])
     failure = new IndeterminateError('dropped')
-    await expect(session.send('hello again', [], {})).rejects.toThrow('dropped')
+    await expect(session.send('hello again', [], {})).rejects.toThrow('confirm delivery')
     expect(session.state.get().view.items.map((item) => item.text)).toEqual(['hello again'])
     session.dispose()
   })
+  it.each([true, false])('checks a lost reply before retry, received=%s', async (received) => {
+    const ids: string[] = []
+    const fake = fakeConnection(async (method, params) => {
+      if (method === 'thread.history') return { events: [], running: false }
+      if (method === 'thread.queue')
+        return { items: [], canSteer: false, ...(params.checkSubmission ? { received } : {}) }
+      if (method === 'thread.sendTurn') {
+        ids.push(String(params.clientSubmissionId))
+        if (ids.length === 1) throw new IndeterminateError('lost')
+        return { queued: false }
+      }
+      throw Error(method)
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    const first = session.send('hello', [], {})
+    if (received) await first
+    else {
+      await expect(first).rejects.toThrow('Tap Send')
+      expect(ids).toHaveLength(1)
+      await session.send('hello', [], {})
+    }
+    expect(ids).toHaveLength(received ? 1 : 2)
+    expect(new Set(ids).size).toBe(1)
+    expect(fake.requests.some(({ params }) => params.checkSubmission === ids[0])).toBe(true)
+    session.dispose()
+  })
+
+  it('waits for the receipt across reconnect and reads the winning answers', async () => {
+    const check = deferred<{ received: boolean; items: never[] }>()
+    const fake = fakeConnection(async (method, params) => {
+      if (method === 'thread.history') return { events: [], running: false }
+      if (method === 'thread.queue')
+        return params.checkSubmission ? check.promise : { items: [], canSteer: false }
+      if (method === 'thread.sendTurn') throw new IndeterminateError('lost')
+      if (method.startsWith('thread.respondTo')) return { alreadyAnswered: true }
+      throw Error(method)
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    const sent = session.send('hello', [], {})
+    await settle()
+    fake.reopen()
+    check.resolve({ received: true, items: [] })
+    await sent
+    expect(fake.requests.filter((r) => r.method === 'thread.sendTurn')).toHaveLength(1)
+    const count = () => fake.requests.filter((r) => r.method === 'thread.history').length
+    const before = count()
+    await session.respondToApproval('a', 'deny')
+    await session.respondToUserInput('q', {})
+    expect(count()).toBe(before + 2)
+    session.dispose()
+  })
+
   it('asks only for what is new when the computer has more of the chat', async () => {
     const fake = fakeConnection(async (method, params) => {
       if (method !== 'thread.history') return { items: [], canSteer: false }
@@ -440,4 +517,18 @@ describe('thread session', () => {
     expect(session.state.get().view.running).toBe(false)
     session.dispose()
   })
+})
+
+it('does not send a delayed prompt after switching computers disposes the chat', async () => {
+  const fake = fakeConnection(async (method) => {
+    if (method === 'thread.history') return { events: [], running: false }
+    if (method === 'thread.queue') return { items: [], canSteer: false }
+    return { queued: false }
+  })
+  const sessions = new ThreadSessions(fake.connection)
+  const old = sessions.acquire('same-id')
+  await old.load()
+  sessions.clear()
+  await expect(old.send('private', [], {})).rejects.toThrow()
+  expect(fake.requests.some(({ method }) => method === 'thread.sendTurn')).toBe(false)
 })

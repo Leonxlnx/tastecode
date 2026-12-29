@@ -25,6 +25,7 @@ struct DocLayout: @unchecked Sendable {
     /// A paragraph, a heading or a whole list, drawn as one run of text.
     case text(NSAttributedString)
     case quote(NSAttributedString, text: CGRect)
+    case visual(VisualLayout)
     case code(CodeLayout)
     case table(TableLayout)
     case rule
@@ -98,10 +99,12 @@ enum DocumentBuilder {
   /// Lays a reply out at a width. Pure and thread-safe.
   static func layout(
     _ markdown: String, width: CGFloat, style: TranscriptStyle, images: ImageSizes, scale: CGFloat,
-    color: UIColor = .label
+    color: UIColor = .label, streaming: Bool = false, visuals: Bool = false, selections: Set<String> = []
   ) -> DocLayout {
-    let parsed = MarkdownBlock.parse(markdown)
+    let parsed = MarkdownBlock.parse(markdown, visuals: visuals)
+    let metrics = "|\(width)|\(style.key)|\(color.hash)"
     var blocks: [DocLayout.Block] = []
+    blocks.reserveCapacity(parsed.count)
     var shown: Set<String> = []
     var y: CGFloat = 0
     for (index, block) in parsed.enumerated() {
@@ -116,9 +119,31 @@ enum DocumentBuilder {
         y += height
         continue
       }
-      let cacheKey = "\(cacheTag(block.kind))|\(width)|\(style.key)|\(color.hash)"
+      if case .visual(let data) = block.kind {
+        let prefix = "visual:\(blocks.count):"
+        let selection = selections.first { $0.hasPrefix(prefix) }.flatMap { Int($0.dropFirst(prefix.count)) }
+        let measured = BlockCache.shared.value(cacheTag(block.kind) + metrics + "|\(selection ?? -1)") {
+          guard let visual = VisualLayout(data, width: width, style: style, scale: scale, selection: selection) else {
+            return pieces(.code(language: "visual", code: data), width: width, style: style, scale: scale, color: color)
+          }
+          let frame = CGRect(x: 0, y: 0, width: width, height: visual.height)
+          return ([DocLayout.Block(frame: frame, content: .visual(visual))], visual.height)
+        }
+        for piece in measured.pieces {
+          blocks.append(DocLayout.Block(frame: piece.frame.offsetBy(dx: 0, dy: y), content: piece.content))
+        }
+        y += measured.height
+        continue
+      }
+      let growing = streaming && index == parsed.count - 1
+      let cacheKey = cacheTag(block.kind) + metrics + (growing ? "|live" : "")
       let measured = BlockCache.shared.value(cacheKey) {
-        pieces(block.kind, width: width, style: style, scale: scale, color: color)
+        if growing {
+          return InlineText.$streaming.withValue(true) {
+            pieces(block.kind, width: width, style: style, scale: scale, color: color)
+          }
+        }
+        return pieces(block.kind, width: width, style: style, scale: scale, color: color)
       }
       // A long paragraph or list comes in pieces, each its own block, so only the
       // pieces near the screen are drawn.
@@ -137,6 +162,7 @@ enum DocumentBuilder {
     case .list(let items):
       return "l" + items.map { "\($0.depth)\($0.marker)\($0.checked.map { $0 ? "x" : "o" } ?? "-")\($0.text)" }.joined(separator: "\u{1}")
     case .quote(let text): return "q\(text)"
+    case .visual(let data): return "v" + data
     case .code(let language, let code): return "c\(language)\u{1}\(code)"
     case .table(let header, let rows):
       return "t" + ([header] + rows).map { $0.joined(separator: "\u{2}") }.joined(separator: "\u{1}")
@@ -201,7 +227,7 @@ enum DocumentBuilder {
       return (.table(layout), layout.content.height)
     case .rule:
       return (.rule, 8.5)
-    case .image:
+    case .image, .visual:
       return (.rule, 0)
     }
   }
@@ -210,9 +236,10 @@ enum DocumentBuilder {
   /// aligned in its own column, with wrapped lines hanging under the text.
   private static func list(_ items: [MarkdownBlock.ListItem], style: TranscriptStyle, color: UIColor) -> NSAttributedString {
     let result = NSMutableAttributedString()
+    let numbers = numberColumn(items, style: style)
     for (index, item) in items.enumerated() {
       let indent = CGFloat(item.depth) * 18
-      let markerColumn: CGFloat = item.checked == nil ? 14 : 18
+      let markerColumn: CGFloat = item.checked == nil ? numbers : 18
       let textStart = indent + markerColumn + 8
       let paragraph = InlineText.paragraph(lineSpacing: 3, spacingAfter: index == items.count - 1 ? 0 : 6)
       paragraph.firstLineHeadIndent = indent
@@ -251,6 +278,31 @@ enum DocumentBuilder {
     return result
   }
 
+  /// The marker column: 14 points, or as wide as the widest number once a list
+  /// reaches 10. A number wider than its column pushes the item's text onto
+  /// lines of its own, and string drawing then measures the list too short, so
+  /// the items from 10 on were cut off.
+  private static func numberColumn(_ items: [MarkdownBlock.ListItem], style: TranscriptStyle) -> CGFloat {
+    let widest = items.lazy
+      .filter { $0.checked == nil && $0.marker != "•" }
+      .map { ceil(($0.marker as NSString).size(withAttributes: [.font: style.bodyDigits]).width) }
+      .max()
+    return max(14, widest ?? 0)
+  }
+
+  /// A line of code as it is drawn: a very long one goes on below. Copying takes the code itself.
+  private static func folded(_ line: String) -> [String] {
+    let limit = 200
+    guard line.utf16.count > limit else { return [line] }
+    var parts: [String] = []
+    var rest = Substring(line)
+    while !rest.isEmpty {
+      parts.append(String(rest.prefix(limit)))
+      rest = rest.dropFirst(limit)
+    }
+    return parts
+  }
+
   private static func codeLayout(language: String, code: String, style: TranscriptStyle, scale: CGFloat) -> CodeLayout {
     let paragraph = InlineText.paragraph(lineSpacing: 3)
     paragraph.lineBreakMode = .byClipping
@@ -267,7 +319,8 @@ enum DocumentBuilder {
       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
     ).height
     let step = two - one
-    let lines = code.components(separatedBy: "\n")
+    // A line of thousands of points is wider than the screen can draw, and came out blank.
+    let lines = code.components(separatedBy: "\n").flatMap(folded)
     let perChunk = 60
     var chunks: [(NSAttributedString, CGRect)] = []
     var widest: CGFloat = 0

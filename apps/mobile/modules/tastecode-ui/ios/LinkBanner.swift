@@ -1,15 +1,12 @@
 import UIKit
 
-/// The link's trouble on a small piece of glass under the top bar, over every
-/// screen: it appears once the computer has been out of reach for a moment,
-/// counts down to the next attempt, and a tap tries again at once. When the
-/// link comes back it says so briefly and goes.
+/// Brief drops stay quiet. A longer one opens the same checks as Settings.
 final class LinkBanner: UIView {
   private enum Mood: Equatable { case hidden, connecting, waiting, refused, connected }
 
   /// How long the link may be down before the banner shows, so a drop that
   /// heals by itself never flashes it.
-  private static let grace: TimeInterval = 1.2
+  private static let grace: TimeInterval = 3
   /// How long "Connected" stays before the banner goes.
   private static let linger: TimeInterval = 1.4
 
@@ -21,21 +18,25 @@ final class LinkBanner: UIView {
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let title = UILabel()
   private let detail = UILabel()
-  private let retry = UIImageView(image: Tabler.image("refresh", size: 16))
+  private let disclosure = UIImageView(image: Tabler.image("chevron-right", size: 16))
 
+  /// The height the list under it should give up, in step with the banner's own move.
+  var makeRoom: (CGFloat) -> Void = { _ in }
+
+  var chatVisible = false {
+    didSet { if oldValue != chatVisible { follow(model.link) } }
+  }
   private var mood = Mood.hidden
-  /// Whether the link has been open since launch: the first attempt of a cold
-  /// start is not trouble yet, the chats show it loading.
-  private var everOpen = false
+
   private var troubleSince: Date?
   private var showTimer: Timer?
   private var hideTimer: Timer?
-  private var clock: Timer?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     isHidden = true
-    glass.cornerConfiguration = .capsule()
+    glass.layer.cornerRadius = 24
+    glass.layer.cornerCurve = .continuous
     glass.clipsToBounds = true
     addPinned(glass)
 
@@ -54,22 +55,16 @@ final class LinkBanner: UIView {
       lead.widthAnchor.constraint(equalToConstant: 20), lead.heightAnchor.constraint(equalToConstant: 20),
     ])
     title.textColor = .label
-    detail.textColor = .secondaryLabel
-    retry.tintColor = .secondaryLabel
-    retry.contentMode = .center
-    for label in [title, detail] {
-      label.numberOfLines = 1
-      label.setContentCompressionResistancePriority(.required, for: .horizontal)
-    }
-    detail.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+    disclosure.tintColor = .secondaryLabel
+    disclosure.contentMode = .center
+    title.numberOfLines = 0
 
     row.axis = .horizontal
     row.alignment = .center
     row.spacing = 8
     row.setCustomSpacing(6, after: title)
-    row.setCustomSpacing(10, after: detail)
-    for view in [lead, title, detail, retry] { row.addArrangedSubview(view) }
-    glass.contentView.addPinned(row, insets: UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 16))
+    for view in [lead, title, disclosure] { row.addArrangedSubview(view) }
+    glass.contentView.addPinned(row, insets: UIEdgeInsets(top: 12, left: 14, bottom: 12, right: 16))
 
     addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
     isAccessibilityElement = true
@@ -99,13 +94,13 @@ final class LinkBanner: UIView {
   // MARK: Following the link
 
   private func follow(_ link: LinkView?) {
-    guard let link, link.paired else {
+    guard !chatVisible, let link, link.paired, link.revoked != true else {
       reset()
       return
     }
     switch link.phase {
     case .open:
-      everOpen = true
+
       troubleSince = nil
       showTimer?.invalidate()
       showTimer = nil
@@ -113,17 +108,16 @@ final class LinkBanner: UIView {
     case .waiting: trouble(.waiting)
     case .refused: trouble(.refused)
     case .connecting, .idle:
-      // Before the first open the chats show their own loading; a tap on the
-      // banner keeps it, showing the attempt.
-      if everOpen || mood != .hidden { trouble(.connecting) }
+      trouble(.connecting)
     }
   }
 
   /// Shows trouble at once when the banner is already up, otherwise once it has lasted the grace.
   private func trouble(_ next: Mood) {
+    if mood == .connected { settle(.hidden) }
     hideTimer?.invalidate()
     hideTimer = nil
-    if mood != .hidden && mood != .connected {
+    if mood != .hidden {
       settle(next)
       return
     }
@@ -145,12 +139,11 @@ final class LinkBanner: UIView {
   }
 
   private func reset() {
-    everOpen = false
+
     troubleSince = nil
-    for timer in [showTimer, hideTimer, clock] { timer?.invalidate() }
+    for timer in [showTimer, hideTimer] { timer?.invalidate() }
     showTimer = nil
     hideTimer = nil
-    clock = nil
     if mood != .hidden { settle(.hidden) }
   }
 
@@ -159,13 +152,6 @@ final class LinkBanner: UIView {
   private func settle(_ next: Mood) {
     let was = mood
     mood = next
-    clock?.invalidate()
-    clock = nil
-    if next == .waiting {
-      clock = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-        MainActor.assumeIsolated { self?.fill(animated: true) }
-      }
-    }
     if next == .connected {
       hideTimer?.invalidate()
       hideTimer = Timer.scheduledTimer(withTimeInterval: Self.linger, repeats: false) { [weak self] _ in
@@ -191,8 +177,7 @@ final class LinkBanner: UIView {
     var icon: String?
     var spinning = false
     var title: String
-    var detail: String?
-    var retry = false
+    var disclosure = false
   }
 
   private var shown: Content?
@@ -200,17 +185,12 @@ final class LinkBanner: UIView {
   private func content() -> Content? {
     switch mood {
     case .hidden: return nil
-    case .connecting: return Content(spinning: true, title: "Connecting…")
+    case .connecting, .waiting: return Content(spinning: true, title: "Reconnecting…", disclosure: true)
     case .connected: return Content(icon: "check", title: "Connected")
-    case .refused: return Content(icon: "alert-circle", title: "Not paired", detail: "Pair again in Settings")
-    case .waiting:
-      let left = (model.link?.retryAt).map { $0 / 1000 - Date().timeIntervalSince1970 } ?? 0
-      // Once the countdown runs out an attempt is under way until it opens or fails again.
-      guard left > 0.05 else {
-        return Content(spinning: true, title: "Not connected", detail: "Retrying…")
-      }
+    case .refused:
       return Content(
-        icon: "wifi-off", title: "Not connected", detail: "Retrying in \(Int(left.rounded(.up)))s", retry: true)
+        icon: mood == .refused ? "alert-circle" : "wifi-off",
+        title: model.link?.issue?.title ?? "Couldn’t connect", disclosure: true)
     }
   }
 
@@ -224,15 +204,13 @@ final class LinkBanner: UIView {
       self.icon.alpha = next.spinning ? 0 : 1
       self.spinner.setAnimating(next.spinning)
       self.title.text = next.title
-      self.detail.text = next.detail
     }
-    let reshape = previous?.title != next.title || (previous?.detail == nil) != (next.detail == nil)
-      || previous?.retry != next.retry || previous?.spinning != next.spinning
-    guard animated, window != nil, reshape else {
-      // A countdown step changes only digits of one width; nothing moves.
+    let reshape = previous?.title != next.title
+      || previous?.disclosure != next.disclosure || previous?.spinning != next.spinning
+    guard animated, window != nil, reshape, !UIAccessibility.isReduceMotionEnabled else {
+      disclosure.alpha = next.disclosure ? 1 : 0
       apply()
-      detail.setHiddenIfChanged(next.detail == nil)
-      retry.setHiddenIfChanged(!next.retry)
+      disclosure.setHiddenIfChanged(!next.disclosure)
       accessibility()
       return
     }
@@ -240,17 +218,16 @@ final class LinkBanner: UIView {
       apply()
     }
     UIView.animate(springDuration: 0.4, bounce: 0.15, options: [.allowUserInteraction, .beginFromCurrentState]) {
-      self.detail.setHiddenIfChanged(next.detail == nil)
-      self.retry.setHiddenIfChanged(!next.retry)
-      self.retry.alpha = next.retry ? 1 : 0
+      self.disclosure.setHiddenIfChanged(!next.disclosure)
+      self.disclosure.alpha = next.disclosure ? 1 : 0
       self.superview?.layoutIfNeeded()
     }
     accessibility()
   }
 
   private func accessibility() {
-    accessibilityLabel = [title.text, detail.text].compactMap { $0 }.joined(separator: ", ")
-    accessibilityHint = mood == .waiting ? "Tries to connect again now." : nil
+    accessibilityLabel = title.text
+    accessibilityHint = mood == .connected ? "Dismisses this message." : "Opens Check Connection."
   }
 
   /// The glass condenses in place, the way iOS brings in its own.
@@ -268,6 +245,7 @@ final class LinkBanner: UIView {
       self.glass.effect = Self.material()
       self.row.alpha = 1
       self.transform = .identity
+      self.makeRoom(self.bounds.height + 6)
     }
   }
 
@@ -278,6 +256,7 @@ final class LinkBanner: UIView {
     UIView.animate(springDuration: 0.34, bounce: 0, options: [.beginFromCurrentState]) {
       self.glass.effect = nil
       self.row.alpha = 0
+      self.makeRoom(0)
       if !still { self.transform = CGAffineTransform(translationX: 0, y: -10).scaledBy(x: 0.94, y: 0.94) }
     } completion: { _ in
       guard self.mood == .hidden else { return }
@@ -294,18 +273,12 @@ final class LinkBanner: UIView {
 
   private func applyFonts() {
     title.font = .app(.subheadline, weight: .semibold, traits: traitCollection)
-    detail.font = UIFont.app(.subheadline, traits: traitCollection).monospacedDigits
   }
 
   @objc private func tapped() {
-    switch mood {
-    case .waiting:
-      UIImpactFeedbackGenerator(style: .light).impactOccurred()
-      model.send(["type": "reconnect"])
-    case .connected:
-      settle(.hidden)
-    case .hidden, .connecting, .refused:
-      break
-    }
+    guard mood != .hidden else { return }
+    if mood == .connected { settle(.hidden); return }
+    guard let presenter = window?.rootViewController, presenter.presentedViewController == nil else { return }
+    presenter.presentSheet(UINavigationController(rootViewController: ConnectionHelp()))
   }
 }

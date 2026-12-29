@@ -19,8 +19,6 @@ final class TranscriptLayout: UICollectionViewLayout {
 
   private var frames: [UICollectionViewLayoutAttributes] = []
   private var height: CGFloat = 0
-  private var inserted: Set<IndexPath> = []
-  private var deleted: Set<IndexPath> = []
   /// The frames were worked out when the layout was invalidated, ahead of `prepare`.
   private var placed = false
 
@@ -36,9 +34,9 @@ final class TranscriptLayout: UICollectionViewLayout {
   /// Rows that changed in place move only themselves and the rows below them;
   /// the list is told how much taller it got, since it does not ask again.
   override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
-    if !context.invalidateEverything, !context.invalidateDataSourceCounts, context.invalidatedItemIndexPaths != nil {
+    if !context.invalidateEverything, !context.invalidateDataSourceCounts, let paths = context.invalidatedItemIndexPaths, let first = paths.map(\.item).min() {
       let old = height
-      place()
+      place(from: first)
       placed = true
       context.contentSizeAdjustment = CGSize(width: 0, height: height - old)
     } else {
@@ -47,16 +45,19 @@ final class TranscriptLayout: UICollectionViewLayout {
     super.invalidateLayout(with: context)
   }
 
-  private func place() {
-    frames.removeAll(keepingCapacity: true)
+  private func place(from first: Int = 0) {
     guard let collectionView, let source, collectionView.numberOfSections > 0 else {
+      frames.removeAll(keepingCapacity: true)
       height = 0
       return
     }
     let count = collectionView.numberOfItems(inSection: 0)
     let width = max(0, collectionView.bounds.width - Self.side * 2)
-    var y = Self.top
-    for index in 0..<count {
+    let start = first < count && count == frames.count && frames.first?.frame.width == width ? first : 0
+    var y = start == 0 ? Self.top : frames[start].frame.minY
+    if start == 0 { frames.removeAll(keepingCapacity: true) }
+    else { frames.removeSubrange(start...) }
+    for index in start..<count {
       let row = source.row(at: index)
       let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
       attributes.frame = CGRect(x: Self.side, y: y, width: width, height: row.height)
@@ -76,16 +77,24 @@ final class TranscriptLayout: UICollectionViewLayout {
     CGSize(width: collectionView?.bounds.width ?? 0, height: height)
   }
 
-  override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-    // The rows are in order down the column: find the first one in the rect, then walk.
+  private func firstIndex(at y: CGFloat) -> Int {
     var low = 0
     var high = frames.count
     while low < high {
       let mid = (low + high) / 2
-      if frames[mid].frame.maxY < rect.minY { low = mid + 1 } else { high = mid }
+      if frames[mid].frame.maxY < y { low = mid + 1 } else { high = mid }
     }
+    return low
+  }
+
+  func firstRow(at y: CGFloat) -> UICollectionViewLayoutAttributes? {
+    let index = firstIndex(at: y.nextUp)
+    return index < frames.count ? frames[index] : nil
+  }
+
+  override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
     var result: [UICollectionViewLayoutAttributes] = []
-    var index = low
+    var index = firstIndex(at: rect.minY)
     while index < frames.count, frames[index].frame.minY <= rect.maxY {
       result.append(frames[index])
       index += 1
@@ -100,36 +109,6 @@ final class TranscriptLayout: UICollectionViewLayout {
   override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
     newBounds.width != collectionView?.bounds.width
   }
-
-  override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
-    super.prepare(forCollectionViewUpdates: updateItems)
-    inserted = Set(updateItems.compactMap { $0.updateAction == .insert ? $0.indexPathAfterUpdate : nil })
-    deleted = Set(updateItems.compactMap { $0.updateAction == .delete ? $0.indexPathBeforeUpdate : nil })
-  }
-
-  override func finalizeCollectionViewUpdates() {
-    super.finalizeCollectionViewUpdates()
-    inserted = []
-    deleted = []
-  }
-
-  override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-    guard let attributes = layoutAttributesForItem(at: itemIndexPath)?.copy() as? UICollectionViewLayoutAttributes
-    else { return nil }
-    if inserted.contains(itemIndexPath) {
-      attributes.alpha = 0
-      attributes.transform = CGAffineTransform(translationX: 0, y: 8)
-    }
-    return attributes
-  }
-
-  override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-    guard let attributes = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)?.copy()
-      as? UICollectionViewLayoutAttributes
-    else { return nil }
-    if deleted.contains(itemIndexPath) { attributes.alpha = 0 }
-    return attributes
-  }
 }
 
 /// The conversation, newest at the bottom: rows are laid out off the main
@@ -138,8 +117,34 @@ final class TranscriptLayout: UICollectionViewLayout {
 /// still while you read further up, and pins what you just sent to the top.
 @MainActor
 final class TranscriptController: UIViewController, UICollectionViewDelegate, TranscriptLayoutSource,
-  TranscriptContext
+  TranscriptContext, UIGestureRecognizerDelegate
 {
+  var onDraft: ((String) -> Void)?
+  var firstPage: (() -> Void)?
+  private var waiting: [WaitingBubble] = []
+  private let visuals = VisualReplies()
+
+  func selectVisual(_ key: String, index: Int, selection: Int?) {
+    guard let row = store.rows[key] else { return }
+    let prefix = "visual:\(index):"
+    row.openRuns = row.openRuns.filter { !$0.hasPrefix(prefix) }
+    if let selection { row.openRuns.insert(prefix + String(selection)) }
+    moveFold(key)
+  }
+
+  func visualContext(_ key: String, index: Int, layout: VisualLayout) -> VisualContext {
+    visuals.context(key, index: index, layout: layout, store: store, controller: self)
+  }
+  private var displayedQueue: [QueuedView] = []
+  private var changing = Set<String>()
+  var onQuote: ((String) -> Void)?
+  var onImageReply: ((UIImage, String?) -> Void)?
+  private lazy var replyPan = UIPanGestureRecognizer(target: self, action: #selector(replyDragged))
+  private var replyText: String?
+  private var replyKey: String?
+  private let newDot = UIView()
+  private var lastSeen: Double?
+
   private enum Special {
     static let older = "§older"
     static let working = "§working"
@@ -151,6 +156,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     let key: String?
     let offset: CGFloat
     let bottom: Bool
+    var progress: CGFloat?
   }
 
   private let model: AppModel
@@ -174,7 +180,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   private var metaDirty = true
   private var folding = false
 
-  /// The first rows arrive after the screen appears; they open at the newest message.
+  /// The first live rows open at the unread boundary when this phone has one.
   private var placed = false
   private var atBottom = true
   /// After sending, the new message is held at the top with its reply below, as on the desktop.
@@ -193,6 +199,8 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   init(model: AppModel, store: ThreadStore, jumpToken: Int) {
     self.model = model
     self.store = store
+    lastSeen = model.chats.chats.first(where: { $0.id == store.id })?.unread == true
+      ? model.seenChats[store.id] : nil
     self.jumpToken = jumpToken
     style = TranscriptStyle(traits: UITraitCollection.current)
     super.init(nibName: nil, bundle: nil)
@@ -203,6 +211,8 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    waiting = WaitingBubble.rows(store)
+    NotificationCenter.default.addObserver(self, selector: #selector(waitingChanged), name: PhoneQueue.changed, object: nil)
     flow.source = self
     collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: flow)
     collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -214,7 +224,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     // The title bar fades the messages under it rather than cutting them off.
     collectionView.topEdgeEffect.isHidden = true
     for type in [
-      AssistantCell.self, UserCell.self, StepsCell.self, NoticeCell.self, ErrorCell.self, WorkingCell.self,
+      AssistantCell.self, UserCell.self, StepsCell.self, FilesCell.self, NoticeCell.self, ErrorCell.self,
       PlanCell.self, OlderCell.self, PlaceholderCell.self,
     ] as [TranscriptCell.Type] {
       collectionView.register(type, forCellWithReuseIdentifier: String(describing: type))
@@ -230,6 +240,11 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
       return cell
     }
     view.addSubview(collectionView)
+    replyPan.delegate = self
+    replyPan.maximumNumberOfTouches = 1
+    collectionView.addGestureRecognizer(replyPan)
+    collectionView.panGestureRecognizer.require(toFail: replyPan)
+    if let edge = navigationController?.interactivePopGestureRecognizer { replyPan.require(toFail: edge) }
     view.addSubview(topFade)
     view.addSubview(bottomFade)
 
@@ -241,7 +256,14 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     jumpButton.addTarget(self, action: #selector(jumpToBottom), for: .touchUpInside)
     jumpButton.alpha = 0
     jumpButton.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+    jumpButton.isPointerInteractionEnabled = true
     view.addSubview(jumpButton)
+    newDot.backgroundColor = .label
+    newDot.layer.cornerRadius = 5
+    newDot.frame = CGRect(x: 33, y: 1, width: 10, height: 10)
+    newDot.isUserInteractionEnabled = false
+    newDot.isHidden = true
+    jumpButton.addSubview(newDot)
 
     store.onChange = { [weak self] change in self?.storeChanged(change) }
     registerForTraitChanges([
@@ -259,7 +281,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     // From a little above the composer down to the screen's edge.
     let bottom = collectionView.adjustedContentInset.bottom + 20
     bottomFade.frame = CGRect(x: 0, y: view.bounds.height - bottom, width: view.bounds.width, height: bottom)
-    jumpButton.bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
+    jumpButton.bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
     jumpButton.center = CGPoint(
       x: view.bounds.midX, y: view.bounds.height - collectionView.adjustedContentInset.bottom - 30)
     scale = max(traitCollection.displayScale, 1)
@@ -281,9 +303,9 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     case .assistant: return "AssistantCell"
     case .user: return "UserCell"
     case .steps: return "StepsCell"
+    case .files: return "FilesCell"
     case .notice: return "NoticeCell"
     case .error: return "ErrorCell"
-    case .working: return "WorkingCell"
     case .plan: return "PlanCell"
     case .older: return "OlderCell"
     case .placeholder: return "PlaceholderCell"
@@ -305,7 +327,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
 
   func bottomBar(_ height: CGFloat) {
     guard isViewLoaded, collectionView.contentInset.bottom != height else { return }
-    let follow = !placed || isAtBottom
+    let follow = !placed || atBottom
     collectionView.contentInset.bottom = height
     collectionView.verticalScrollIndicatorInsets.bottom = height
     view.setNeedsLayout()
@@ -319,13 +341,27 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     pinned = nil
     flow.invalidateLayout()
     collectionView.layoutIfNeeded()
-    collectionView.setContentOffset(CGPoint(x: 0, y: maxOffset), animated: true)
+    collectionView.setContentOffset(CGPoint(x: 0, y: maxOffset), animated: !UIAccessibility.isReduceMotionEnabled)
   }
 
   // MARK: Layout pipeline
 
   private func storeChanged(_ change: ThreadChange) {
     dirty.formUnion(change.rows)
+    if change.metaChanged || change.reset { refreshWorkControls() }
+    if change.orderChanged || change.reset {
+      bodies = bodies.filter { store.rows[$0.key] != nil }
+    }
+    if change.metaChanged, lastRunning != store.meta?.running || lastAction != store.meta?.turnAction {
+      lastAction = store.meta?.turnAction
+      lastRunning = store.meta?.running
+      for key in store.order where store.rows[key]?.row.kind == .files { dirty.insert(key) }
+    }
+    if change.reset || change.orderChanged || (change.metaChanged && (store.meta?.queue ?? []) != displayedQueue) {
+      displayedQueue = store.meta?.queue ?? []
+      let next = WaitingBubble.rows(store)
+      if waiting != next { waiting = next; metaDirty = true }
+    }
     if change.reset { dirtyAll = true }
     if change.orderChanged || change.metaChanged { metaDirty = true }
     if change.folding { folding = true }
@@ -338,23 +374,30 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     // Held while a context menu has a row lifted; the batch runs once it is back.
     guard isViewLoaded, width > 0, !laying, !menuShown else { return }
     guard dirtyAll || !dirty.isEmpty || metaDirty else { return }
-    var keys = dirtyAll ? Set(store.order) : dirty.intersection(store.order)
-    for key in store.order where layouts[key] == nil { keys.insert(key) }
+    let keys = dirtyAll ? Set(store.order) : dirty
+    let rowsOnly = !dirtyAll && !metaDirty
     let everything = dirtyAll
     dirty.removeAll()
     dirtyAll = false
     metaDirty = false
     let animate = folding
     folding = false
-    let order = store.order
+    // The global connection banner already describes the saved copy.
+    let order = store.order.last == "§saved" ? Array(store.order.dropLast()) : store.order
     let meta = store.meta
     var inputs: [(String, RowView, RowUI)] = []
     for key in keys {
       guard let row = store.rows[key] else { continue }
-      inputs.append((key, row.row, RowUI(expanded: row.expanded, openRuns: row.openRuns)))
+      inputs.append((key, row.row, RowUI(bodies: bodies[key] ?? [:], expanded: row.expanded, openRuns: row.openRuns)))
+    }
+    let pending = waiting
+    if !rowsOnly {
+      for bubble in pending where everything || layouts[bubble.id]?.waiting != bubble || keys.contains(bubble.id) {
+        inputs.append((bubble.id, RowView(key: bubble.id, kind: .user, text: bubble.text, attachments: bubble.paths), RowUI(whole: true)))
+      }
     }
     guard !inputs.isEmpty else {
-      finish([:], inputs: [], order: order, meta: meta, animate: animate, everything: everything)
+      finish([:], inputs: [], order: order, meta: meta, animate: animate, everything: everything, rowsOnly: rowsOnly)
       return
     }
     laying = true
@@ -365,16 +408,34 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     queue.async { [weak self] in
       var made: [String: RowLayout] = [:]
       made.reserveCapacity(inputs.count)
+      let queued = Dictionary(uniqueKeysWithValues: pending.map { ($0.id, $0) })
       for (key, row, ui) in inputs {
-        made[key] = RowLayouts.make(row, ui: ui, width: width, style: style, images: images, scale: scale)
+        var layout = RowLayouts.make(row, ui: ui, width: width, style: style, images: images, scale: scale)
+        if let bubble = queued[key] {
+          layout.waiting = bubble
+          layout.after = -10
+          if let caption = bubble.caption {
+            let stacked = bubble.resume != nil && style.footnote.lineHeight > 22
+            let available = max(40, width - (bubble.resume == nil || stacked ? 0 : 100))
+            let rect = (caption as NSString).boundingRect(with: CGSize(width: available, height: .greatestFiniteMagnitude),
+              options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: style.footnote], context: nil)
+            layout.height += stacked ? ceil(rect.height) + 10 + max(44, ceil(style.footnote.lineHeight) + 8)
+              : max(bubble.resume == nil ? 0 : 44, ceil(rect.height) + 10)
+          }
+        }
+        made[key] = layout
       }
       DispatchQueue.main.async {
         guard let self else { return }
         self.laying = false
-        if width != self.width || style !== self.style {
+        if pending != self.waiting {
+          self.dirty.formUnion(keys)
+          self.metaDirty = true
+          self.dirtyAll = self.dirtyAll || everything
+        } else if width != self.width || style !== self.style {
           self.dirtyAll = true
         } else {
-          self.finish(made, inputs: inputs, order: order, meta: meta, animate: animate, everything: everything)
+          self.finish(made, inputs: inputs, order: order, meta: meta, animate: animate, everything: everything, rowsOnly: rowsOnly)
         }
         self.schedule()
       }
@@ -383,88 +444,109 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
 
   private func finish(
     _ made: [String: RowLayout], inputs: [(String, RowView, RowUI)], order: [String], meta: ThreadMetaView?,
-    animate: Bool, everything: Bool
+    animate: Bool, everything: Bool, rowsOnly: Bool
   ) {
     var changed: Set<String> = []
-    for (key, _, ui) in inputs {
-      guard let layout = made[key] else { continue }
-      // A fold opened or shut while this was laid out: its own layout is newer.
-      if let row = store.rows[key], RowUI(expanded: row.expanded, openRuns: row.openRuns) != ui {
-        dirty.insert(key)
-        continue
+    var resized: Set<String> = []
+    var delivered: (key: String, top: CGFloat)?
+    func put(_ layout: RowLayout, at key: String) {
+      if layouts[key]?.waiting != nil, layout.waiting == nil, let old = frame(of: key),
+        old.intersects(collectionView.bounds) {
+        delivered = (key, old.minY - collectionView.contentOffset.y)
       }
+      if layouts[key]?.height != layout.height || layouts[key]?.after != layout.after { resized.insert(key) }
       layouts[key] = layout
       changed.insert(key)
     }
+    for (key, _, ui) in inputs {
+      guard let layout = made[key] else { continue }
+      // A fold opened or shut while this was laid out: its own layout is newer.
+      if let row = store.rows[key], RowUI(bodies: bodies[key] ?? [:], expanded: row.expanded, openRuns: row.openRuns) != ui {
+        dirty.insert(key)
+        continue
+      }
+      put(layout, at: key)
+    }
 
-    var next: [String] = []
+    var next: [String] = rowsOnly ? items : []
     /// Builds an extra row again only when what it shows changed, so it does
     /// not count as a changed row, and move the list, on every update.
     func extra(_ key: String, _ meta: ThreadMetaView, same: (ThreadMetaView) -> Bool, make: () -> RowLayout) {
       next.append(key)
       if !everything, layouts[key] != nil, let previous = extras[key], same(previous) { return }
-      layouts[key] = make()
+      put(make(), at: key)
       extras[key] = meta
-      changed.insert(key)
     }
-    if let meta {
-      if meta.hasOlder {
-        extra(Special.older, meta, same: { $0.loadingOlder == meta.loadingOlder }) {
-          RowLayouts.older(loading: meta.loadingOlder)
-        }
-        if !meta.loadingOlder && order != items.filter({ !$0.hasPrefix("§") }) { askedForOlder = false }
-      }
-    }
-    next.append(contentsOf: order)
-    if let meta {
-      if meta.waiting {
-        extra(Special.working, meta, same: { _ in true }) { RowLayouts.working("Working", style: style, scale: scale) }
-      }
-      if !meta.plan.isEmpty {
-        extra(Special.plan, meta, same: { $0.plan == meta.plan }) {
-          RowLayouts.plan(meta.plan, width: width, style: style, scale: scale)
+    if !rowsOnly {
+      if let meta {
+        if meta.hasOlder {
+          extra(Special.older, meta, same: { $0.loadingOlder == meta.loadingOlder }) {
+            RowLayouts.older(loading: meta.loadingOlder)
+          }
+          if !meta.loadingOlder && order != items.filter({ !$0.hasPrefix("§") }) { askedForOlder = false }
         }
       }
-      if order.isEmpty && meta.status != .ready {
-        extra(Special.placeholder, meta, same: { $0 == meta }) {
-          RowLayouts.placeholder(meta, width: width, style: style, scale: scale)
+      next.append(contentsOf: order)
+      // Only before the first item arrives. The turn itself owns the line from then on.
+      if let meta, meta.running, let now = meta.now, now.after == nil,
+        !order.reversed().contains(where: { store.rows[$0]?.row.live == true }) {
+        extra(Special.working, meta, same: { $0.now == now }) {
+          let row = RowView(key: Special.working, kind: .steps, stepStartedAt: now.since, live: true,
+            summary: now.words, waiting: meta.waiting)
+          return RowLayouts.make(row, ui: RowUI(), width: width, style: style, images: ImageSizes(), scale: scale)
         }
       }
-    }
+      if let meta {
+        if !meta.plan.isEmpty {
+          extra(Special.plan, meta, same: { $0.plan == meta.plan }) {
+            RowLayouts.plan(meta.plan, width: width, style: style, scale: scale)
+          }
+        }
+        if order.isEmpty && waiting.isEmpty && meta.status != .ready {
+          extra(Special.placeholder, meta, same: { $0 == meta }) {
+            RowLayouts.placeholder(meta, width: width, style: style, scale: scale)
+          }
+        }
+      }
 
-    let lastUser = order.last { store.rows[$0]?.row.kind == .user }
-    if awaitingPin, let lastUser, lastUser != pinned, !items.contains(lastUser) {
-      awaitingPin = false
-      pinned = lastUser
-      pinScroll = true
-    } else if let current = pinned, !order.contains(current) {
-      // The sent message came back from the computer under its own id.
-      pinned = lastUser
-    }
+      next.append(contentsOf: waiting.map(\.id))
+      if everything || next != items || !waiting.isEmpty {
+        changed.formUnion(visuals.update(store, waiting: waiting.first?.text))
+      }
+      let lastUser = order.last { store.rows[$0]?.row.kind == .user }
+      if awaitingPin, let lastUser, lastUser != pinned, !items.contains(lastUser) {
+        awaitingPin = false
+        pinned = lastUser
+        pinScroll = true
+      } else if let current = pinned, !order.contains(current) {
+        // The sent message came back from the computer under its own id.
+        pinned = lastUser
+      }
 
-    let anchor = captureAnchor()
-    if next != items {
+    }
+    let anchor = captureAnchor(reflow: everything)
+    if placed, !atBottom, newDot.isHidden, !everything, !animate, let last = order.last,
+      changed.contains(last), !pinScroll
+    {
+      setNewBelow(true)
+    }
+    if !rowsOnly && next != items {
       let before = items
       var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
       snapshot.appendSections([0])
       snapshot.appendItems(next)
       let existing = Set(before)
       snapshot.reconfigureItems(changed.filter { existing.contains($0) && next.contains($0) })
-      let prepended = Self.prepends(before, next)
       items = next
-      let animated = placed && !before.isEmpty && !prepended && !everything && UIView.areAnimationsEnabled
-      if animated && animate {
-        UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) {
-          self.dataSource.apply(snapshot, animatingDifferences: true)
-        }
-      } else {
-        dataSource.apply(snapshot, animatingDifferences: animated)
-      }
+      // The queue push, turn end and next turn can arrive in separate frames.
+      // A diff animation keeps deleted cells over their replacements until it
+      // finishes. Swap them together and animate only the net movement below.
+      dataSource.apply(snapshot, animatingDifferences: false)
     } else {
       var first = Int.max
       for key in changed {
         guard let indexPath = dataSource.indexPath(for: key) else { continue }
-        first = min(first, indexPath.item)
+        if resized.contains(key) { first = min(first, indexPath.item) }
         guard let cell = collectionView.cellForItem(at: indexPath) as? TranscriptCell, let layout = layouts[key]
         else { continue }
         if cell.reuseIdentifier == Self.reuse(layout) {
@@ -485,20 +567,31 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     }
     collectionView.layoutIfNeeded()
     restore(anchor)
+    if let delivered, anchor.bottom, !everything, !collectionView.isTracking, !collectionView.isDecelerating,
+      UIView.areAnimationsEnabled, !UIAccessibility.isReduceMotionEnabled, let current = frame(of: delivered.key) {
+      let shift = delivered.top - (current.minY - collectionView.contentOffset.y)
+      if abs(shift) > 0.5 && abs(shift) < collectionView.bounds.height {
+        let slide = CABasicAnimation(keyPath: "position.y")
+        slide.isAdditive = true
+        slide.fromValue = shift
+        slide.toValue = 0
+        slide.duration = 0.2
+        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        collectionView.layer.add(slide, forKey: "queueDelivery")
+      }
+    }
+    atBottom = isAtBottom
     revealVisible()
     prefetchText()
-    let kept = Set(items)
-    if layouts.count > kept.count + 8 {
+    if layouts.count > items.count + 8 {
+      let kept = Set(items)
       layouts = layouts.filter { kept.contains($0.key) }
     }
     updateJumpButton()
-  }
-
-  /// Whether rows arrived above the ones already shown: older history loading in.
-  private static func prepends(_ before: [String], _ after: [String]) -> Bool {
-    guard let first = before.first(where: { !$0.hasPrefix("§") }) else { return false }
-    let old = Set(before)
-    return after.prefix { $0 != first }.contains { !$0.hasPrefix("§") && !old.contains($0) }
+    if let ready = firstPage, !order.isEmpty || meta?.status == .ready || meta?.status == .error {
+      firstPage = nil
+      DispatchQueue.main.async(execute: ready)
+    }
   }
 
   // MARK: Where the reader is
@@ -511,8 +604,11 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   private var isAtBottom: Bool {
     // The bottom of what is readable: the visible rect less the composer over it.
     let inset = collectionView.adjustedContentInset
+    // A pinned message rests a little under the top (`restore`), short of the end by as much:
+    // only the room kept free under its turn is below, nothing to scroll to.
+    let slack: CGFloat = pinned == nil ? 1 : 9
     return collectionView.contentOffset.y + collectionView.bounds.height - inset.bottom
-      >= flow.collectionViewContentSize.height - 48
+      >= flow.collectionViewContentSize.height - slack
   }
 
   var viewport: CGFloat {
@@ -536,52 +632,79 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     return flow.layoutAttributesForItem(at: indexPath)?.frame
   }
 
-  private func captureAnchor() -> Anchor {
-    let bottom = placed && isAtBottom
+  private func captureAnchor(reflow: Bool = false) -> Anchor {
+    let bottom = placed && atBottom
     let offset = collectionView.contentOffset.y
     if let pinned, let frame = frame(of: pinned) {
-      return Anchor(key: pinned, offset: frame.minY - offset, bottom: false)
+      return Anchor(key: pinned, offset: frame.minY - offset, bottom: bottom)
     }
     let top = offset + collectionView.adjustedContentInset.top
-    for (index, key) in items.enumerated() {
-      guard let frame = flow.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { continue }
-      if frame.maxY > top { return Anchor(key: key, offset: frame.minY - offset, bottom: bottom) }
+    if let row = flow.firstRow(at: top), items.indices.contains(row.indexPath.item) {
+      // A long paragraph can span several screens after the window narrows.
+      let progress = reflow && top > row.frame.minY && row.frame.height > 0
+        ? (top - row.frame.minY) / row.frame.height : nil
+      return Anchor(key: items[row.indexPath.item], offset: row.frame.minY - offset, bottom: bottom, progress: progress)
     }
     return Anchor(key: nil, offset: 0, bottom: bottom)
   }
 
   private func restore(_ anchor: Anchor) {
     guard !items.isEmpty else { return }
-    if !placed {
+    if !placed || (lastSeen != nil && !store.showingSavedRows) {
       guard !store.order.isEmpty else { return }
       placed = true
-      collectionView.contentOffset.y = maxOffset
+      let boundary = store.showingSavedRows ? nil : lastSeen
+      if !store.showingSavedRows { lastSeen = nil }
+      if let lastSeen = boundary, let first = store.order.first(where: { (store.rows[$0]?.row.createdAt ?? 0) > lastSeen }),
+        let row = frame(of: first)
+      {
+        let inset = collectionView.adjustedContentInset.top
+        collectionView.contentOffset.y = min(maxOffset, max(-inset, row.minY - inset - 8))
+        atBottom = isAtBottom
+        setNewBelow(!atBottom)
+      } else {
+        collectionView.contentOffset.y = maxOffset
+        atBottom = true
+      }
       return
     }
     if pinScroll, let pinned, let frame = frame(of: pinned) {
       pinScroll = false
-      scrollingToPin = true
       let target = min(frame.minY - collectionView.adjustedContentInset.top - 8, maxOffset)
-      collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: true)
+      scrollingToPin = !UIAccessibility.isReduceMotionEnabled && abs(target - collectionView.contentOffset.y) > 0.5
+      collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: scrollingToPin)
       return
     }
     // A finger on the list or a scroll to a pinned message wins over following.
-    guard !collectionView.isTracking, !scrollingToPin else { return }
+    guard !collectionView.isTracking, !collectionView.isDecelerating, !scrollingToPin else { return }
+    // A sent message has blank space below it until its reply fills the viewport.
+    // From that point the end follows the stream. Dragging has already cleared the pin.
+    if anchor.bottom, let pinned, let row = frame(of: pinned),
+      maxOffset > row.minY - collectionView.adjustedContentInset.top {
+      self.pinned = nil
+    }
     if anchor.bottom && pinned == nil {
       collectionView.contentOffset.y = maxOffset
     } else if let key = anchor.key, let frame = frame(of: key) {
-      let target = frame.minY - anchor.offset
+      let target = anchor.progress.map { frame.minY + frame.height * $0 - collectionView.adjustedContentInset.top }
+        ?? (frame.minY - anchor.offset)
       if abs(target - collectionView.contentOffset.y) > 0.5 {
-        collectionView.contentOffset.y = min(max(target, -collectionView.adjustedContentInset.top), max(maxOffset, target))
+        collectionView.contentOffset.y = min(max(target, -collectionView.adjustedContentInset.top), maxOffset)
       }
     }
   }
 
+  private func setNewBelow(_ new: Bool) {
+    newDot.isHidden = !new
+    jumpButton.accessibilityLabel = new ? "New messages below. Scroll to newest" : "Scroll to the newest message"
+  }
+
   private func updateJumpButton() {
-    let hidden = atBottom || items.allSatisfy { $0.hasPrefix("§") }
+    if atBottom && !newDot.isHidden { setNewBelow(false) }
+    let hidden = atBottom || store.order.isEmpty
     let visible = jumpButton.alpha > 0.5
     guard hidden == visible else { return }
-    UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
+    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
       self.jumpButton.alpha = hidden ? 0 : 1
       self.jumpButton.transform = hidden ? CGAffineTransform(scaleX: 0.6, y: 0.6) : .identity
     }
@@ -644,6 +767,11 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
 
   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
     scrollingToPin = false
+    lastSeen = nil
+    if pinned != nil {
+      pinned = nil
+      flow.invalidateLayout()
+    }
   }
 
   func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -659,6 +787,83 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
 
   func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool { false }
 
+  var workThread: String { store.id }
+  var liveWork: Bool { model.link?.phase == .open && !store.showingSavedRows && store.meta?.status == .ready }
+
+  private var lastLive = false
+  private var lastBusy = false
+
+  func refreshWorkControls() {
+    let live = liveWork
+    let busy = store.meta?.running == true
+    guard isViewLoaded, live != lastLive || busy != lastBusy else { return }
+    let connectionChanged = live != lastLive
+    lastLive = live
+    lastBusy = busy
+    // A cached row can be identical to its live replacement. Its buttons still
+    // need to follow the connection, even if the body did not change.
+    for case let cell as TranscriptCell in collectionView.visibleCells {
+      guard let layout = layouts[cell.key],
+        layout.check != nil || (connectionChanged && (cell is StepsCell || cell is FilesCell)) else { continue }
+      cell.apply(layout, animated: false)
+    }
+  }
+
+  private(set) var sentChecks = Set<String>()
+  private var pendingChecks = Set<String>()
+
+  func canActOnCheck(_ key: String, _ action: String) -> Bool {
+    liveWork && !pendingChecks.contains(key) && !sentChecks.contains(key)
+      && (action == "Stop" || action == "Show full report" || store.meta?.running != true)
+  }
+
+  func actOnCheck(_ key: String) {
+    guard let check = store.rows[key]?.row.check, let action = check.action,
+      canActOnCheck(key, action), let owner = model.link?.cacheOwner else { return }
+    var request = ["threadId": store.id, "owner": owner]
+    switch action {
+    case "Stop":
+      request["type"] = "automation.stopCheck"
+      request["itemId"] = key
+    case "Check again":
+      request["type"] = "automation.check"
+      request["choice"] = check.choice
+      request["turnId"] = check.turnId
+    case "Show full report":
+      request["type"] = "thread.step"
+      request["row"] = key
+      request["part"] = "check"
+    case "Send to the agent":
+      request["type"] = "thread.sendCheck"
+      request["row"] = key
+    default: return
+    }
+    pendingChecks.insert(key)
+    dirty.insert(key)
+    schedule()
+    Task {
+      do {
+        _ = try await model.request(request)
+        if action == "Send to the agent" { sentChecks.insert(key) }
+      } catch { showProblem(error.localizedDescription) }
+      pendingChecks.remove(key)
+      dirty.insert(key)
+      schedule()
+    }
+  }
+
+  func showHelper(_ id: String) {
+    guard liveWork else { return }
+    presentSheet(SubagentsScreen(threadId: store.id, subagentId: id))
+  }
+
+  func reviewWork(startingAt path: String?) {
+    guard liveWork else { return }
+    let bar = parent?.view.subviews.compactMap { $0 as? ChatBarView }.first
+    presentSheet(ChangesSheet(threadId: store.id, startingAt: path, onComment: { [weak bar] in bar?.insert($0) }))
+  }
+
+
   // MARK: Context
 
   func image(for key: String) -> UIImage? {
@@ -673,6 +878,15 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     let key = image.key
     guard !loadingImages.contains(key), self.image(for: key) == nil, !imageMissing(key) else { return }
     loadingImages.insert(key)
+    if let picture = PhoneQueue.shared.items.lazy.flatMap(\.pictures).first(where: { $0.upload.uuidString == key }) {
+      Task { [weak self] in
+        let image = await Task.detached { UIImage(data: picture.bytes) }.value
+        guard let self else { return }
+        self.model.images[key] = image
+        self.imageArrived(key)
+      }
+      return
+    }
     if let url = URL(string: key), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
       RemoteImages.shared.load(url) { [weak self] in self?.imageArrived(key) }
     } else {
@@ -685,6 +899,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
 
   private func imageArrived(_ key: String) {
     loadingImages.remove(key)
+    if waiting.contains(where: { $0.paths.contains(key) }) { metaDirty = true }
     for (row, layout) in layouts where layout.images.contains(key) {
       dirty.insert(row)
     }
@@ -700,7 +915,32 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   }
 
   func openImage(_ image: UIImage) {
-    present(ImageViewer(image: image), animated: true)
+    // Only the visible message can have opened the viewer. A set of image keys loses page order.
+    func pictures(_ doc: DocLayout) -> [UIImage] {
+      doc.blocks.compactMap {
+        guard case .image(let picture) = $0.content else { return nil }
+        return self.image(for: picture.key)
+      }
+    }
+    for case let cell as TranscriptCell in collectionView.visibleCells {
+      guard let layout = layouts[cell.key] else { continue }
+      let pages: [UIImage]
+      switch layout.content {
+      case .user(let user): pages = user.attachments.compactMap { self.image(for: $0.path) }
+      case .assistant(let doc): pages = pictures(doc)
+      case .steps(let steps):
+        pages = steps.pieces.compactMap { piece -> [UIImage]? in
+          guard case .note(let doc) = piece.piece else { return nil }
+          return pictures(doc)
+        }.first { $0.contains { $0 === image } } ?? []
+      default: continue
+      }
+      if pages.contains(where: { $0 === image }) {
+        present(ImageViewer(image: image, images: pages, onReply: onImageReply), animated: true)
+        return
+      }
+    }
+    present(ImageViewer(image: image, onReply: onImageReply), animated: true)
   }
 
   func openLink(_ url: URL) {
@@ -709,43 +949,167 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   }
 
   func retryOpen() {
-    model.send(["type": "thread.open", "threadId": store.id])
+    model.send(["type": "thread.open", "threadId": store.id, "opening": store.delivery.id])
   }
 
-  /// Opens or shuts a fold where it is: the row keeps its place and the rows
-  /// below move with it.
+  var turnAction: TurnAction? { store.meta?.turnAction }
+  private var lastAction: TurnAction?
+  private var lastRunning: Bool?
+  private var bodies: [String: [String: StepBody]] = [:]
+  private var reading: Set<String> = []
+
   func toggle(row key: String, part: String?) {
     guard let row = store.rows[key] else { return }
     if let part {
-      if row.openRuns.contains(part) { row.openRuns.remove(part) } else { row.openRuns.insert(part) }
+      if row.openRuns.remove(part) == nil || bodies[key]?[part] == nil {
+        readStep(key, part, first: true)
+        return
+      }
+      bodies[key]?[part] = nil
     } else {
       row.expanded.toggle()
-    }
-    let opening = part == nil ? row.expanded : row.openRuns.contains(part!)
-    if opening, let part {
-      // Of a long step the row has only a part; the rest comes as a change of the row.
-      model.send(["type": "thread.openPart", "threadId": store.id, "row": key, "part": part])
-    }
-    let layout = RowLayouts.make(
-      row.row, ui: RowUI(expanded: row.expanded, openRuns: row.openRuns), width: width, style: style,
-      images: imageSizes(), scale: scale)
-    layouts[key] = layout
-    let cell = dataSource.indexPath(for: key).flatMap { collectionView.cellForItem(at: $0) as? TranscriptCell }
-    let anchor = captureAnchor()
-    UIView.animate(
-      withDuration: opening ? 0.38 : 0.26, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
-      options: [.allowUserInteraction, .beginFromCurrentState]
-    ) {
-      // The collection view's own animated relayout moves every row in step with the fold.
-      self.collectionView.performBatchUpdates(nil)
-      cell?.apply(layout, animated: true)
-      if self.collectionView.contentOffset.y > self.maxOffset {
-        self.collectionView.contentOffset.y = self.maxOffset
-      } else if anchor.key != key, let anchored = anchor.key, let frame = self.frame(of: anchored), !anchor.bottom {
-        self.collectionView.contentOffset.y = frame.minY - anchor.offset
+      if !row.expanded && row.row.kind == .steps {
+        row.openRuns.removeAll()
+        bodies[key] = nil
       }
     }
-    revealVisible()
+    moveFold(key)
+  }
+
+  /// Read the body only on demand. A running command refreshes at most twice a second,
+  /// including one final read when it ends. No refresh runs on the stream's delta path.
+  private func readStep(_ key: String, _ part: String, first: Bool) {
+    guard liveWork, let row = store.rows[key], first || row.openRuns.contains(part),
+      reading.insert(part).inserted else { return }
+    let running = row.row.runs?.contains { $0.steps.contains { "step:" + $0.id == part && $0.running } } == true
+    let action = ["type": "thread.step", "threadId": store.id, "row": key, "part": part]
+    Task { [weak self, weak row, model] in
+      defer { self?.reading.remove(part) }
+      do {
+        let data = try await model.request(action)
+        let body = try await Task.detached(priority: .userInitiated) {
+          try JSONDecoder().decode(StepBody?.self, from: data)
+        }.value
+        guard let self, let body, let row, store.rows[key] === row, first || row.openRuns.contains(part) else { return }
+        row.openRuns.insert(part)
+        bodies[key, default: [:]][part] = body
+        if first { moveFold(key) } else { dirty.insert(key); schedule() }
+        if running {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in self?.readStep(key, part, first: false) }
+        }
+      } catch {
+        if first { self?.showProblem(error.localizedDescription) }
+      }
+    }
+  }
+
+  private func moveFold(_ key: String) {
+    guard let row = store.rows[key] else { return }
+    let ui = RowUI(bodies: bodies[key] ?? [:], expanded: row.expanded, openRuns: row.openRuns)
+    let value = row.row
+    let images = imageSizes()
+    queue.async { [weak self, width, style, scale] in
+      let layout = RowLayouts.make(value, ui: ui, width: width, style: style, images: images, scale: scale)
+      DispatchQueue.main.async {
+        guard let self, let current = self.store.rows[key], current.row == value,
+          width == self.width, style === self.style, current.expanded == ui.expanded, current.openRuns == ui.openRuns else { return }
+        let revealWork = value.kind == .steps && self.atBottom && !self.collectionView.isTracking
+          && layout.height > (self.layouts[key]?.height ?? 0)
+        self.layouts[key] = layout
+        let cell = self.dataSource.indexPath(for: key).flatMap { self.collectionView.cellForItem(at: $0) as? TranscriptCell }
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.28, delay: 0,
+          options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseInOut]) {
+          self.collectionView.performBatchUpdates(nil)
+          cell?.apply(layout, animated: true)
+          // A low disclosure should not open entirely behind the composer. For long
+          // logs, stop at the heading so the first steps and the way back stay visible.
+          if revealWork, let frame = self.frame(of: key) {
+            let top = frame.minY - self.collectionView.adjustedContentInset.top
+            let target = min(top, self.maxOffset)
+            if target > self.collectionView.contentOffset.y { self.collectionView.contentOffset.y = target }
+          }
+          if self.collectionView.contentOffset.y > self.maxOffset { self.collectionView.contentOffset.y = self.maxOffset }
+          // A long message folded from its end would leave the reader far below it.
+          if value.kind == .user, !ui.expanded, let path = self.dataSource.indexPath(for: key),
+            let frame = self.flow.layoutAttributesForItem(at: path)?.frame {
+            let top = self.collectionView.contentOffset.y + self.collectionView.adjustedContentInset.top
+            if frame.minY < top { self.collectionView.contentOffset.y -= top - frame.minY + 8 }
+          }
+        }
+        self.revealVisible()
+      }
+    }
+  }
+
+  // MARK: Replying
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard gestureRecognizer === replyPan, touch.location(in: view).x > 32 else { return false }
+    var hit = touch.view
+    while let child = hit, child !== collectionView {
+      if child is UIScrollView || child is UIControl { return false }
+      // Keep the horizontal pan ahead of full-screen navigation while the chart
+      // tracks a value. No message is dragged or quoted. The edge still goes back.
+      if child is ChartView {
+        replyKey = nil
+        replyText = nil
+        return true
+      }
+      if let cell = child as? TranscriptCell, let row = store.rows[cell.key]?.row,
+        let text = messageText(row, at: touch.location(in: cell)), !text.isEmpty {
+        replyText = text
+        replyKey = cell.key
+        return true
+      }
+      hit = child.superview
+    }
+    return false
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    let v = replyPan.velocity(in: view)
+    return !menuShown && v.x > 1.5 * abs(v.y)
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+  ) -> Bool {
+    other === navigationController?.interactiveContentPopGestureRecognizer
+  }
+
+  @objc private func replyDragged() {
+    guard let key = replyKey, let path = dataSource.indexPath(for: key),
+      let cell = collectionView.cellForItem(at: path) else { return }
+    let distance = max(0, replyPan.translation(in: view).x)
+    if replyPan.state == .changed || replyPan.state == .began {
+      if !UIAccessibility.isReduceMotionEnabled {
+        cell.contentView.transform = CGAffineTransform(translationX: min(distance * 0.5, 40), y: 0)
+      }
+      return
+    }
+    replyKey = nil
+    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2) { cell.contentView.transform = .identity }
+    if replyPan.state == .ended, distance >= 64, let text = replyText {
+      UISelectionFeedbackGenerator().selectionChanged()
+      onQuote?(text)
+    }
+  }
+
+  private func messageText(_ row: RowView, at point: CGPoint) -> String? {
+    if row.kind == .assistant, var text = row.text, text.contains("```visual"),
+      case .assistant(let doc) = layouts[row.key]?.content {
+      for block in doc.blocks {
+        if case .visual(let layout) = block.content,
+          let range = text.range(of: "```visual\n" + layout.source + "\n```") {
+          text.replaceSubrange(range, with: layout.copy.string)
+        }
+      }
+      return text
+    }
+    if row.kind == .user || row.kind == .assistant { return row.text }
+    guard case .steps(let layout) = layouts[row.key]?.content,
+      let note = layout.pieces.first(where: { $0.id.hasPrefix("n:") && $0.frame.contains(point) }) else { return nil }
+    return row.runs?.lazy.flatMap(\.steps).first { $0.id == note.id.dropFirst(2) }?.title
   }
 
   // MARK: Copying and selecting
@@ -777,26 +1141,41 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   func collectionView(
     _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
   ) -> UIContextMenuConfiguration? {
+    if let path = indexPaths.first, let id = dataSource.itemIdentifier(for: path), let menu = waitingMenu(id) {
+      return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { _ in menu }
+    }
     guard let indexPath = indexPaths.first, let key = dataSource.itemIdentifier(for: indexPath),
-      let row = store.rows[key]?.row, let text = row.text, !text.isEmpty
+      let row = store.rows[key]?.row, let cell = collectionView.cellForItem(at: indexPath),
+      let text = messageText(row, at: cell.convert(point, from: collectionView)) ?? row.text, !text.isEmpty
     else { return nil }
-    guard [.assistant, .user, .error, .notice].contains(row.kind) else { return nil }
     return UIContextMenuConfiguration(identifier: key as NSString, previewProvider: nil) { [weak self] _ in
       UIMenu(children: [
         UIAction(title: "Copy", image: Tabler.image("copy")) { _ in
           UIPasteboard.general.string = text
         },
+        UIAction(title: "Copy as Markdown", image: Tabler.image("markdown")) { _ in
+          UIPasteboard.general.setItems([["net.daringfireball.markdown": Data(text.utf8), "public.utf8-plain-text": text]])
+        },
+        UIAction(title: "Quote in Reply", image: Tabler.image("quote")) { _ in self?.onQuote?(text) },
+        UIAction(title: "Share…", image: Tabler.image("share-2")) { _ in
+          guard let self else { return }
+          let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+          share.popoverPresentationController?.sourceView = self.collectionView
+          share.popoverPresentationController?.sourceRect = CGRect(origin: point, size: CGSize(width: 1, height: 1))
+          self.present(share, animated: true)
+        },
         UIAction(title: "Select Text", image: Tabler.image("cursor-text")) { _ in
-          self?.selectText(key)
+          self?.selectText(key, note: text)
         },
       ])
     }
   }
 
-  private func selectText(_ key: String) {
+  private func selectText(_ key: String, note: String) {
     guard let layout = layouts[key] else { return }
     let text: NSAttributedString
     switch layout.content {
+    case .steps: text = NSAttributedString(string: note, attributes: [.font: style.subheadline])
     case .assistant(let doc): text = DocumentView.selectable(doc)
     case .user(let user): text = user.text ?? NSAttributedString()
     case .notice(let value), .error(let value, _): text = value
@@ -931,5 +1310,136 @@ final class RemoteImages {
       let callbacks = waiting.removeValue(forKey: key) ?? []
       callbacks.forEach { $0() }
     }
+  }
+}
+
+struct WaitingBubble: Equatable, Sendable {
+  let id: String
+  let text: String
+  let paths: [String]
+  let local: Bool
+  let position: Int
+  let count: Int
+  var caption: String?
+  var resume: String?
+  var busy = false
+  var canSteer = false
+
+  @MainActor static func rows(_ store: ThreadStore) -> [Self] {
+    let model = AppModel.shared
+    let phone = PhoneQueue.shared
+    let queue = store.meta?.queue ?? []
+    let remote = queue.isEmpty ? nil : QueueOverview.queues[store.id]
+    let name = model.link?.computerName ?? "computer"
+    let held = queue.first?.held == true || remote?.held == true
+    let steer = store.meta?.canSteer == true || held
+    let ready = model.link?.phase == .open
+    var rows = queue.enumerated().map { index, item in
+      WaitingBubble(id: item.id, text: item.text, paths: item.paths ?? [], local: false,
+        position: index, count: queue.count, busy: item.pending || !ready, canSteer: steer)
+    }
+    if let last = rows.indices.last {
+      let scheduled = remote?.scheduled == true
+      rows[last].caption = QueueOverview.caption(name: name, held: held, at: scheduled ? remote?.resetAt : nil)
+      if held && ready && !scheduled { rows[last].resume = rows.first?.id }
+    }
+    let ids = Set(rows.map(\.id))
+    let local = phone.items.filter { $0.group == store.id && !ids.contains($0.id) }
+    for (index, item) in local.enumerated() {
+      let busy = phone.active == item.id
+      let line = item.problem.map { "Could not send. " + $0 + " Tap to retry." } ??
+        (busy ? "Sending" : index == local.count - 1 ? (ready ? "On this phone · Waiting to send" : "On this phone · Goes when you’re connected") : nil)
+      let paths = item.pictures.map { $0.path ?? $0.upload.uuidString }
+      rows.append(Self(id: item.id, text: item.text, paths: paths, local: true, position: index,
+        count: local.count, caption: line, busy: busy, canSteer: true))
+    }
+    return rows.filter { store.rows[$0.id] == nil }
+  }
+}
+
+extension TranscriptController {
+  @objc private func waitingChanged() {
+    guard isViewLoaded else { return }
+    let next = WaitingBubble.rows(store)
+    if next == waiting { return }
+    waiting = next
+    metaDirty = true
+    schedule()
+  }
+
+  func followQueue() {
+    pinned = nil
+    atBottom = true
+    jumpToBottom()
+  }
+
+  func waitingMenu(_ id: String) -> UIMenu? {
+    guard let item = waiting.first(where: { $0.id == id }), !item.busy else { return nil }
+    var actions = [UIAction(title: "Edit", image: Tabler.image("pencil")) { [weak self] _ in self?.editWaiting(item) }]
+    if item.canSteer {
+      actions.append(UIAction(title: "Send Now", image: Tabler.image("circle-arrow-up")) { [weak self] _ in
+        self?.sendWaiting(id)
+      })
+    }
+    for (delta, title) in [(-1, "Move Up"), (1, "Move Down")] {
+      let to = item.position + delta
+      guard (0..<item.count).contains(to) else { continue }
+      actions.append(UIAction(title: title) { [weak self] _ in
+        self?.changeWaiting(item, .move(to), action: "thread.reorderQueued", index: to)
+      })
+    }
+    actions.append(UIAction(title: "Remove", image: Tabler.image("trash"), attributes: .destructive) { [weak self] _ in
+      self?.changeWaiting(item, .remove, action: "thread.unqueue")
+    })
+    return UIMenu(children: actions)
+  }
+
+  func sendWaiting(_ id: String) {
+    guard let item = waiting.first(where: { $0.id == id }), !item.busy else { return }
+    changeWaiting(item, .retry, action: "thread.steer")
+  }
+
+  private func changeWaiting(_ item: WaitingBubble, _ edit: PhoneQueue.Edit, action: String, index: Int = 0) {
+    guard let owner = Drafts.shared.computer, !changing.contains(item.id) else { return }
+    changing.insert(item.id)
+    Task {
+      defer { changing.remove(item.id) }
+      do {
+        if item.local {
+          try await PhoneQueue.shared.edit(item.id, edit)
+          if case .retry = edit, model.link?.phase != .open { model.send(["type": "reconnect"]) }
+          if case .remove = edit, store.id.hasPrefix("local:"), PhoneQueue.shared.newChat(store.id) == nil {
+            parent?.navigationController?.popViewController(animated: true)
+          }
+        } else {
+          _ = try await model.request(["type": action, "threadId": store.id, "queuedId": item.id,
+            "owner": owner, "index": index])
+        }
+      } catch { showProblem(error.localizedDescription) }
+    }
+  }
+
+  private func editWaiting(_ item: WaitingBubble) {
+    guard let owner = Drafts.shared.computer else { return }
+    let alert = UIAlertController(title: "Edit Queued Message", message: nil, preferredStyle: .alert)
+    alert.addTextField { $0.text = item.text }
+    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak alert] _ in
+      guard let self, let text = alert?.textFields?.first?.text, !text.isEmpty else { return }
+      Task { [self] in
+        do {
+          if item.local { try await PhoneQueue.shared.edit(item.id, .replace(text)) }
+          else {
+            _ = try await self.model.request(["type": "outbox.edit", "owner": owner,
+              "threadId": self.store.id, "id": item.id, "text": text])
+          }
+        } catch {
+          guard Drafts.shared.computer == owner else { return }
+          self.onDraft?(text)
+          self.showProblem(error.localizedDescription + " Your edit is in the draft.")
+        }
+      }
+    })
+    present(alert, animated: true)
   }
 }

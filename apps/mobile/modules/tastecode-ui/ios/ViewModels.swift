@@ -6,27 +6,46 @@ import Foundation
 struct LinkView: Decodable, Equatable {
   enum Phase: String, Decodable { case idle, connecting, open, waiting, refused }
 
+  struct Computer: Decodable, Equatable {
+    let key: String
+    let name: String
+  }
+  var computers: [Computer]?
+  var since: Double?
+  var path: String?
+  var quality: String?
   var paired: Bool
   var pairing: Bool
   var computerName: String?
   var defaultName: String?
   var phase: Phase
   var host: String?
+  var hosts: [String]?
+  var port: UInt16?
+  var issue: LinkIssue?
   var error: String?
   /// When the next attempt starts on its own (epoch ms), while waiting.
   var retryAt: Double?
   var computerKey: String?
+  /// The computer removed this phone: nothing of it may stay here.
+  var revoked: Bool?
+  var cacheOwner: String?
   var phoneKey: String
 }
 
-enum ChatState: String, Decodable {
+enum ChatState: String, Codable {
   case idle, starting, working, queued, approval, input, failed
 
   var waitsForYou: Bool { self == .approval || self == .input }
   var isWorking: Bool { self == .starting || self == .working || self == .queued }
 }
 
-struct ChatView: Decodable, Equatable, Identifiable {
+struct ChatView: Codable, Equatable, Identifiable {
+  var waitingCount: Int?
+  var waitingHere: Bool?
+  var queuePaused: Bool?
+  /// The computer set it aside after days without activity.
+  var quiet: Bool?
   var id: String
   var title: String
   var projectPath: String
@@ -35,6 +54,8 @@ struct ChatView: Decodable, Equatable, Identifiable {
   var unread: Bool
   var pinned: Bool
   var archived: Bool
+  var wakeAt: Double?
+  var requestPreview: String?
   var at: Double
   var branch: String?
   var sourceName: String
@@ -45,7 +66,7 @@ struct ChatView: Decodable, Equatable, Identifiable {
   var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
-struct ProjectView: Decodable, Equatable, Identifiable {
+struct ProjectView: Codable, Equatable, Identifiable {
   var path: String
   var name: String
   var pinned: Bool
@@ -54,8 +75,8 @@ struct ProjectView: Decodable, Equatable, Identifiable {
   var id: String { path }
 }
 
-struct ChatsView: Decodable, Equatable {
-  enum Status: String, Decodable { case idle, loading, ready, error }
+struct ChatsView: Codable, Equatable {
+  enum Status: String, Codable { case idle, loading, ready, error }
 
   var status: Status
   var error: String?
@@ -136,11 +157,20 @@ struct SetupView: Decodable, Equatable {
     tier: nil, tierName: nil, access: "ask", accessTitle: "Ask first", images: true, switchable: true)
 }
 
-struct StepView: Decodable, Equatable, Identifiable {
-  enum Kind: String, Decodable { case command, file, read, tool, agent, thinking, plan, note, other }
+struct StepView: Codable, Equatable, Identifiable {
+  enum Kind: String, Codable { case command, file, read, tool, agent, thinking, plan, note, other, run, edit, search, web }
 
   var id: String
-  var kind: Kind
+  var kind: Kind?
+  var icon: Kind?
+  var mark: Kind { icon ?? kind ?? .other }
+  var helperId: String?
+  var mono: Bool?
+  var note: String?
+  var time: String?
+  var since: Double?
+  var opens: Bool?
+  var hasBody: Bool?
   var title: String
   var detail: String?
   var added: Int?
@@ -149,11 +179,19 @@ struct StepView: Decodable, Equatable, Identifiable {
   var failed: Bool
 }
 
-struct RowView: Decodable, Equatable, Identifiable {
-  enum Kind: String, Decodable { case user, assistant, steps, notice, error }
+struct CheckReport: Codable, Equatable {
+  let action: String?
+  let turnId: String
+  let choice: String?
+}
+
+struct RowView: Codable, Equatable, Identifiable {
+  enum Kind: String, Codable { case user, assistant, steps, notice, error, files }
 
   var key: String
   var kind: Kind
+  var createdAt: Double?
+  var stepStartedAt: Double?
   var text: String?
   var attachments: [String]?
   var streaming: Bool?
@@ -164,21 +202,29 @@ struct RowView: Decodable, Equatable, Identifiable {
   var failed: Bool?
   var steps: [StepView]?
   var runs: [StepRunView]?
+  var waiting: Bool?
+  var files: [WorkFile]?
+  var turnId: String?
+  var check: CheckReport?
 
   var id: String { key }
 }
 
 /// A settled group's steps in one run: a note, one call, or calls under a summary.
-struct StepRunView: Decodable, Equatable, Identifiable {
+struct StepRunView: Codable, Equatable, Identifiable {
   var id: String
   var summary: String?
   var steps: [StepView]
 }
 
 struct ApprovalView: Decodable, Equatable, Identifiable {
+  var kind: String?
+  var path: String?
+  var folder: String?
   var id: String
   var title: String
   var subject: String?
+  var preview: String?
   var reason: String?
   var `where`: String?
 }
@@ -204,6 +250,8 @@ struct QuestionsView: Decodable, Equatable, Identifiable {
 }
 
 struct QueuedView: Decodable, Equatable, Identifiable {
+  var paths: [String]?
+  var held: Bool?
   var id: String
   var text: String
   var images: Int
@@ -233,9 +281,11 @@ struct ThreadMetaView: Decodable, Equatable {
   var status: Status
   var error: String?
   var running: Bool
-  /// The app the running turn runs in outside TasteCode; only it can stop the turn.
+  /// The app the running turn runs in outside Syntax; only it can stop the turn.
   var elsewhere: String?
   var waiting: Bool
+  var turnAction: TurnAction?
+  var now: WorkNow?
   var hasOlder: Bool
   var loadingOlder: Bool
   var setup: SetupView
@@ -247,11 +297,105 @@ struct ThreadMetaView: Decodable, Equatable {
   var changes: ChangesView?
 }
 
+struct TurnAction: Decodable, Equatable {
+  let turnId: String
+  let undone: Bool
+  let putBack: Bool
+  let busy: Bool
+}
+
+struct WorkFile: Codable, Equatable {
+  /// Old caches can predate the project list. They must open without JavaScript or a link.
+  static func savedFolder(_ folder: String, root: String) -> String {
+    guard !root.isEmpty else { return folder }
+    let windows = root.hasPrefix("\\\\") || root.hasPrefix("//")
+      || root.range(of: #"^[a-zA-Z]:[\\/]"#, options: .regularExpression) != nil
+    func plain(_ value: String) -> String {
+      if value.hasPrefix("/private/tmp/") || value.hasPrefix("/private/var/") || value == "/private/tmp" || value == "/private/var" {
+        return String(value.dropFirst(8))
+      }
+      return value
+    }
+    func key(_ value: String) -> String {
+      windows ? value.replacingOccurrences(of: "\\", with: "/").lowercased() : value
+    }
+    var base = key(plain(root))
+    while base.hasSuffix("/") { base.removeLast() }
+    let original = plain(folder)
+    let target = key(original)
+    if target == base { return "" }
+    return target.hasPrefix(base + "/") ? String(original.dropFirst(base.count + 1)) : folder
+  }
+
+  let path: String
+  let name: String
+  let folder: String
+  let added: Int
+  let removed: Int
+  let created: Bool
+  let opens: Bool?
+}
+
+struct WorkNow: Decodable, Equatable {
+  let words: String
+  let since: Double
+  let steps: Int
+  let countText: String?
+  // A ticking clock stays local. The shared duration examples also exercise steps.ts.
+  static func duration(milliseconds: Double) -> String {
+    let seconds = max(1, Int((milliseconds / 1000).rounded()))
+    if seconds < 60 { return "\(seconds)s" }
+    if seconds < 3600 { return "\(seconds / 60)m \(seconds % 60)s" }
+    return "\(seconds / 3600)h \(seconds / 60 % 60)m"
+  }
+  let after: String?
+}
+
+struct ThreadDelivery {
+  let id = UUID().uuidString
+  private var retried = false
+  func accepts(_ opening: String?) -> Bool { opening == id }
+  mutating func needsRefresh(_ damaged: Bool) -> Bool {
+    guard damaged, !retried else { return false }
+    retried = true
+    return true
+  }
+}
+
 struct ThreadPatch: Decodable {
+  var opening: String?
+  var damaged = false
   var meta: ThreadMetaView
   var rows: [RowView]
   var order: [String]?
   var reset: Bool
+}
+
+extension ThreadPatch {
+  private enum Keys: String, CodingKey { case opening, meta, rows, order, reset, key }
+
+  init(from decoder: Decoder) throws {
+    let patch = try decoder.container(keyedBy: Keys.self)
+    opening = try patch.decodeIfPresent(String.self, forKey: .opening)
+    meta = try patch.decode(ThreadMetaView.self, forKey: .meta)
+    order = try patch.decodeIfPresent([String].self, forKey: .order)
+    reset = try patch.decode(Bool.self, forKey: .reset)
+    var list = try patch.nestedUnkeyedContainer(forKey: .rows)
+    rows = []
+    while !list.isAtEnd {
+      let index = list.currentIndex
+      let entry = try list.superDecoder()
+      do { rows.append(try RowView(from: entry)) }
+      catch {
+        damaged = true
+        // Only a full snapshot has a one-to-one order for a row missing its key.
+        let key = try? entry.container(keyedBy: Keys.self).decode(String.self, forKey: .key)
+        if let key = key ?? (reset && order?.indices.contains(index) == true ? order?[index] : nil) {
+          rows.append(RowView(key: key, kind: .notice, text: "This step can't be shown"))
+        }
+      }
+    }
+  }
 }
 
 struct NewChatView: Decodable, Equatable {
@@ -295,12 +439,16 @@ struct BrowseResult: Decodable, Equatable {
   var truncated: Bool
 }
 
-struct DiffLine: Decodable, Equatable {
+struct DiffLine: Codable, Equatable {
+  var oldLine: Int?
+  var newLine: Int?
+  var noNewlineAtEnd: Bool?
   var kind: String
   var text: String
 }
 
 struct DiffHunk: Decodable, Equatable, Identifiable {
+  var decision: String?
   var id: String
   var header: String?
   var oldStart: Int
@@ -309,6 +457,7 @@ struct DiffHunk: Decodable, Equatable, Identifiable {
 }
 
 struct DiffFile: Decodable, Equatable, Identifiable {
+  var decision: String?
   var path: String
   var previousPath: String?
   var status: String
@@ -318,10 +467,6 @@ struct DiffFile: Decodable, Equatable, Identifiable {
   var id: String { path }
   var added: Int { hunks.reduce(0) { $0 + $1.lines.filter { $0.kind == "addition" }.count } }
   var removed: Int { hunks.reduce(0) { $0 + $1.lines.filter { $0.kind == "deletion" }.count } }
-}
-
-struct SessionDiff: Decodable, Equatable {
-  var files: [DiffFile]
 }
 
 /// A queued prompt taken back to edit: its words and the pictures' paths.

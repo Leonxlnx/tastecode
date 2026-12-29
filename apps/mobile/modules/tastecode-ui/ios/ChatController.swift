@@ -4,16 +4,25 @@ import UIKit
 /// for) over its bottom edge, and the title's menu to rename, pin or archive it.
 final class ChatController: UIViewController {
   private let model = AppModel.shared
-  private let threadId: String
+  let threadId: String
   private let store: ThreadStore
   private let transcript: TranscriptController
+  private let localChat: Bool
   private var bar: ChatBarView!
+  func setReviewDocked(_ docked: Bool) { bar?.reviewDocked = docked }
   private var jumpToken = 0
+  private let menuTitle = ChatMenuTitle()
+  private lazy var actions = UIMenu(children: [
+    UIDeferredMenuElement.uncached { [weak self] complete in
+      complete(self?.titleMenu()?.children ?? [])
+    }
+  ])
   private let changes = UIButton(type: .system)
   private lazy var changesItem = UIBarButtonItem(customView: changes)
 
   init(threadId: String) {
     self.threadId = threadId
+    localChat = PhoneQueue.shared.newChat(threadId) != nil
     store = AppModel.shared.thread(threadId)
     transcript = TranscriptController(model: AppModel.shared, store: store, jumpToken: 0)
     super.init(nibName: nil, bundle: nil)
@@ -29,24 +38,37 @@ final class ChatController: UIViewController {
     // The title sits by the back button, with room for its menu and the changes.
     navigationItem.style = .editor
 
+    if localChat {
+      NotificationCenter.default.addObserver(self, selector: #selector(connectedChat(_:)), name: PhoneQueue.started, object: nil)
+    }
     addChild(transcript)
-    transcript.view.frame = view.bounds
-    transcript.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    transcript.view.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(transcript.view)
     transcript.didMove(toParent: self)
 
     bar = ChatBarView(store: store) { [weak self] in self?.sent() }
     bar.host = self
+    transcript.onDraft = { [weak self] text in self?.bar.insert(text) }
+    transcript.onQuote = { [weak self] in self?.bar.quote($0) }
+    changes.isPointerInteractionEnabled = true
     bar.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(bar)
+    let column = view.chatColumn()
+    // Let long drafts scroll before they cover the last few lines of the chat.
+    let room = bar.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: 144)
+    room.priority = .init(999)
     NSLayoutConstraint.activate([
-      bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      room,
+      transcript.view.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+      transcript.view.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+      transcript.view.topAnchor.constraint(equalTo: view.topAnchor),
+      transcript.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      bar.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+      bar.trailingAnchor.constraint(equalTo: column.trailingAnchor),
       // Above the keyboard when it is up, above the home indicator when not.
       bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
     ])
 
-    navigationItem.titleMenuProvider = { [weak self] _ in self?.titleMenu() }
     registerForTraitChanges([
       UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self, FontDesignTrait.self,
     ]) { (chat: ChatController, _: UITraitCollection) in
@@ -56,25 +78,62 @@ final class ChatController: UIViewController {
     }
     changes.addAction(UIAction { [weak self] _ in
       guard let self else { return }
-      self.present(ChangesSheet(threadId: self.threadId), animated: true)
+      self.presentSheet(ChangesSheet(threadId: self.threadId, onComment: self.bar.insert))
     }, for: .touchUpInside)
+  }
+
+  private var opened = false
+  private var appeared = false
+
+  func prepare(in bounds: CGRect, ready: @escaping () -> Void) {
+    transcript.firstPage = ready
+    view.frame = bounds
+    view.layoutIfNeeded()
+    opened = true
+    model.openThread(threadId)
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    (navigationController?.parent as? RootController)?.chatVisible(true)
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    if isMovingFromParent || navigationController?.topViewController !== self {
+      (navigationController?.parent as? RootController)?.chatVisible(false)
+    }
   }
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    appeared = true
     navigationController?.setToolbarHidden(true, animated: animated)
-    if isMovingToParent {
+    (navigationController as? AppNavigation)?.updateSelection()
+    if !opened && !localChat {
+      opened = true
       model.openThread(threadId)
-      model.markSeen(threadId)
     }
+    if opened { model.markSeen(threadId) }
   }
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     // Only when the chat is left: a panel over it does not close it.
-    guard isMovingFromParent else { return }
+    if isMovingFromParent { leave() }
+  }
+
+  /// Taken out of the stack from under another screen, it disappeared long before it was left.
+  override func didMove(toParent parent: UIViewController?) {
+    super.didMove(toParent: parent)
+    if parent == nil { leave() }
+  }
+
+  func leave() {
+    guard opened else { return }
+    opened = false
     // Whatever happened while it was open was seen too.
-    model.markSeen(threadId)
+    if appeared { model.markSeen(threadId) }
     model.closeThread(threadId)
   }
 
@@ -86,7 +145,7 @@ final class ChatController: UIViewController {
   }
 
   /// What the bars were last drawn from.
-  private var applied: (meta: ThreadMetaView?, open: Bool)?
+  private var applied: (meta: ThreadMetaView?, open: Bool, removed: Bool)?
 
   /// UIKit runs this again whenever the chat's setup or the link changes, and
   /// on its own passes: the bars change only when those did.
@@ -94,11 +153,50 @@ final class ChatController: UIViewController {
     super.updateProperties()
     let meta = store.meta
     let open = model.link?.phase == .open
-    if let applied, applied.meta == meta, applied.open == open { return }
-    applied = (meta, open)
-    title = meta?.title ?? ""
-    navigationItem.subtitle = open ? meta?.projectName ?? "" : "Reconnecting…"
-    if let counts = meta?.changes {
+    let removed = traitCollection.userInterfaceIdiom == .phone && model.link?.revoked == true
+    if let applied, applied.meta == meta, applied.open == open, applied.removed == removed { return }
+    defer { applied = (meta, open, removed) }
+    if removed {
+      var empty = UIContentUnavailableConfiguration.empty()
+      empty.text = "Your chats are on your computer"
+      empty.secondaryText = "This phone is no longer paired. In Syntax on your computer, open Settings › Phone and choose Pair a phone."
+      var scan = UIButton.Configuration.glass()
+      scan.title = "Scan New Code"
+      empty.button = scan
+      empty.buttonProperties.primaryAction = UIAction { [weak self] _ in
+        guard let self, model.link?.revoked == true else { return }
+        presentSheet(PairingController(rescan: true))
+      }
+      contentUnavailableConfiguration = empty
+    } else if applied?.removed == true {
+      contentUnavailableConfiguration = nil
+    }
+    // A first message on its way knows its project before the chat is there.
+    let queued = localChat ? PhoneQueue.shared.newChat(threadId) : nil
+    title = meta?.title ?? queued?.shortTitle ?? (open ? "" : "Chat")
+    let project = meta?.projectName ?? queued?.projectName
+    let path = meta?.projectPath ?? queued?.project
+    let ownFolder = path.map { model.area("changes.folders", as: [String].self)?.contains($0) == true } ?? false
+    menuTitle.show(title, subtitle: ownFolder || project?.isEmpty == true ? nil : project,
+      menu: open ? actions : nil, in: navigationItem, traits: traitCollection)
+    if applied?.open != open { transcript.refreshWorkControls() }
+    if let old = applied?.meta?.approval, old.id != meta?.approval?.id, open, meta?.status == .ready,
+      old.id != localDecision, view.window != nil
+    {
+      showAnswered()
+    }
+    transcript.onImageReply = nil
+    if open, meta?.setup.images == true, meta?.approval == nil, meta?.questions == nil {
+      transcript.onImageReply = { [weak self] image, notes in
+        // A request may have come up while the person was drawing; the draft waits behind it.
+        guard let self else { return }
+        self.bar.attach(image)
+        if let notes, !notes.isEmpty { self.bar.insert(notes) }
+      }
+    }
+    if open, meta?.approval != nil || meta?.questions != nil,
+      let counts = meta?.changes
+    {
       let font = UIFont.app(.subheadline, weight: .medium, traits: traitCollection)
       let text = NSMutableAttributedString(
         string: "+\(counts.added)", attributes: [.font: font, .foregroundColor: UIColor.systemGreen])
@@ -116,15 +214,89 @@ final class ChatController: UIViewController {
     }
   }
 
+  var localDecision: String?
+
+  private func showAnswered() {
+    UIAccessibility.post(notification: .announcement, argument: "Answered on the computer")
+  }
+
+  @objc private func connectedChat(_ note: Notification) {
+    guard note.userInfo?["id"] as? String == threadId, let real = note.userInfo?["thread"] as? String,
+      let nav = navigationController, let index = nav.viewControllers.firstIndex(of: self) else { return }
+    var screens = nav.viewControllers
+    screens[index] = ChatController(threadId: real)
+    nav.setViewControllers(screens, animated: false)
+    (nav as? AppNavigation)?.updateSelection()
+  }
+
+  func sendDraft() { bar?.send() }
+
+  func stopTurn() {
+    guard let meta = store.meta, meta.running, meta.elsewhere == nil, model.link?.phase == .open else { return }
+    perform(["type": "thread.stop", "threadId": threadId])
+  }
+
   private func sent() {
     jumpToken += 1
-    transcript.jump(jumpToken)
+    showQueue()
+  }
+
+  func showQueue() {
+    guard isViewLoaded else { return }
+    transcript.followQueue()
   }
 
   private func titleMenu() -> UIMenu? {
     guard let meta = store.meta else { return nil }
     let id = threadId
-    return UIMenu(children: [
+    var links: [UIMenuElement] = []
+    if !store.showingSavedRows, meta.status == .ready, model.link?.phase == .open {
+      links.append(ChatLife.tools(self, threadId: id))
+      var work: [UIMenuElement] = [
+        UIAction(title: "Background Tasks", image: Tabler.image("list-check")) { [weak self] _ in
+          let page = BackgroundWork()
+          page.threadId = id
+          page.insert = { [weak self] in self?.bar.insert($0) }
+          self?.presentSheet(UINavigationController(rootViewController: page))
+        },
+        UIAction(title: "Saved Prompts", image: Tabler.image("quote")) { [weak self] _ in
+          let page = SavedPrompts()
+          page.insert = { [weak self] in self?.bar.insert($0) }
+          self?.presentSheet(UINavigationController(rootViewController: page))
+        },
+      ]
+      if let path = meta.projectPath {
+        work.append(UIAction(title: "Parallel Runs", image: Tabler.image("columns-2")) { [weak self] _ in
+          let page = RunGroups()
+          page.path = path
+          page.threadId = id
+          self?.presentSheet(UINavigationController(rootViewController: page))
+        })
+      }
+      links.append(UIMenu(title: "Automation", image: Tabler.image("bolt"), children: work))
+      if let path = meta.projectPath {
+        links.append(UIAction(title: "Terminal", image: Tabler.image("terminal")) { [weak self] _ in
+          self?.presentSheet(TerminalScreen(threadId: id, projectPath: path))
+        })
+      }
+    }
+    if !store.showingSavedRows, meta.status == .ready, meta.projectPath != nil, model.link?.phase == .open {
+      links.append(UIMenu(title: "Git", image: Tabler.image("git-branch"), children: [
+        UIAction(title: "Commit…", image: Tabler.image("git-commit")) { [weak self] _ in self?.presentSheet(CommitScreen(threadId: id)) },
+        UIAction(title: "Branch…", image: Tabler.image("git-branch")) { [weak self] _ in
+          self?.presentSheet(UINavigationController(rootViewController: BranchPicker(threadId: id)))
+        },
+        UIAction(title: "Pull Request…", image: Tabler.image("git-pull-request")) { [weak self] _ in
+          self?.presentSheet(UINavigationController(rootViewController: PullRequestScreen(threadId: id)))
+        },
+      ]))
+    }
+    if id.range(of: #"^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,255}\z"#, options: .regularExpression) != nil {
+      links.append(UIAction(title: "Copy Chat Link", image: Tabler.image("copy")) { _ in
+        UIPasteboard.general.string = "tastecode://chat/\(id)"
+      })
+    }
+    return UIMenu(children: links + [
       UIAction(title: "Rename…", image: Tabler.image("pencil")) { [weak self] _ in self?.rename(meta.title) },
       UIAction(title: meta.pinned ? "Unpin" : "Pin", image: Tabler.image(meta.pinned ? "pinned-off" : "pin")) {
         [weak self] _ in self?.perform(["type": "thread.pin", "threadId": id, "pinned": !meta.pinned])
@@ -176,7 +348,11 @@ final class NewChatController: UIViewController {
   }
   private var applied: (chat: NewChatView, projects: [ProjectView], link: LinkView?, pending: String?)?
 
-  init(project: String?) {
+  private var appliedProject = false
+  private var initialText: String?
+
+  init(project: String?, text: String? = nil) {
+    initialText = text
     self.project = project
     super.init(nibName: nil, bundle: nil)
   }
@@ -193,7 +369,7 @@ final class NewChatController: UIViewController {
 
     let model = model
     composer = ComposerView(
-      draftKey: "new:\(model.newChat.projectPath ?? "")",
+      draftKey: "new:\(project ?? model.newChat.projectPath ?? "")",
       state: ComposerState(placeholder: "Message", setup: model.newChat.setup),
       actions: SetupActions(
         model: { source, picked in model.send(["type": "newChat.set", "sourceKey": source, "model": picked]) },
@@ -201,17 +377,7 @@ final class NewChatController: UIViewController {
         tier: { tier in model.send(["type": "newChat.set", "tier": tier.map { $0 as Any } ?? NSNull()]) },
         access: { mode in model.send(["type": "newChat.set", "access": mode]) }
       ),
-      onSend: { [weak self] text, attachments in
-        self?.pending = text
-        do {
-          let chat = try await model.request(
-            StartedChat.self, ["type": "newChat.start", "text": text, "attachments": attachments])
-          self?.started(chat.threadId)
-        } catch {
-          self?.pending = nil
-          throw error
-        }
-      })
+      onSend: { [weak self] send in self?.started(send.threadId.isEmpty ? send.id : send.threadId) })
     composer.host = self
     composer.liveSetup = { model.newChat.setup }
     bar.show(composer, animated: false)
@@ -224,9 +390,10 @@ final class NewChatController: UIViewController {
       part.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(part)
     }
+    let column = view.chatColumn()
     NSLayoutConstraint.activate([
-      bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
-      bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
+      bar.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 10),
+      bar.trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: -10),
       bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -6),
       picker.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
       picker.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
@@ -234,8 +401,8 @@ final class NewChatController: UIViewController {
       room.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
       room.bottomAnchor.constraint(equalTo: bar.topAnchor),
       picker.centerYAnchor.constraint(equalTo: room.centerYAnchor),
-      sent.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      sent.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      sent.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+      sent.trailingAnchor.constraint(equalTo: column.trailingAnchor),
       sent.topAnchor.constraint(equalTo: view.topAnchor),
       sent.bottomAnchor.constraint(equalTo: bar.topAnchor),
     ])
@@ -246,11 +413,30 @@ final class NewChatController: UIViewController {
     navigationController?.setToolbarHidden(true, animated: animated)
   }
 
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    if let initialText {
+      self.initialText = nil
+      composer.insert(initialText)
+    }
+  }
+
   /// UIKit runs this again whenever the new chat's setup, the projects or the link change.
   override func updateProperties() {
     super.updateProperties()
-    let chat = model.newChat
-    let projects = model.chats.projects
+    var chat = model.newChat
+    let folders = Set(model.area("changes.folders", as: [String].self) ?? [])
+    let ownFolder = chat.projectPath.map(folders.contains) == true
+    // Keep the new chat's path for delivery. Its generated name is not a project
+    // to choose again, nor are the private folders of other chats.
+    if ownFolder { chat.projectName = "No project" }
+    let projects = model.chats.projects.compactMap { project -> ProjectView? in
+      guard folders.contains(project.path) else { return project }
+      guard project.path == chat.projectPath else { return nil }
+      var choice = project
+      choice.name = "No project"
+      return choice
+    }
     let link = model.link
     if let applied, applied.chat == chat, applied.projects == projects, applied.link == link,
       applied.pending == pending
@@ -258,17 +444,22 @@ final class NewChatController: UIViewController {
       return
     }
     applied = (chat, projects, link, pending)
-    composer.draftKey = "new:\(chat.projectPath ?? "")"
+    if pending == nil, let path = chat.projectPath, project == nil || path == project || appliedProject {
+      composer.draftKey = "new:\(path)"
+      appliedProject = true
+    }
     composer.show(
       ComposerState(
-        placeholder: chat.projectName.map { "Ask anything in \($0)" } ?? "Message",
+        placeholder: ownFolder ? "Message" : chat.projectName.map { "Ask anything in \($0)" } ?? "Message",
         setup: chat.setup,
-        enabled: link?.phase == .open && pending == nil && chat.projectPath != nil))
+        enabled: link?.phase == .open && pending == nil && chat.projectPath != nil && appliedProject))
     picker.show(chat, projects: projects, computer: link?.computerName ?? "your computer")
     picker.setHiddenIfChanged(pending != nil)
     sent.setHiddenIfChanged(pending == nil)
     if let pending { sent.show(pending) }
   }
+
+  func sendDraft() { composer?.send() }
 
   private func addProject() {
     weak var presented: UIViewController?
@@ -286,6 +477,7 @@ final class NewChatController: UIViewController {
     guard let index = stack.firstIndex(of: self) else { return }
     stack[index] = ChatController(threadId: threadId)
     navigation.setViewControllers(stack, animated: false)
+    (navigation as? AppNavigation)?.updateSelection()
   }
 }
 
@@ -378,8 +570,9 @@ private final class ProjectPicker: UIView {
 
   private func menu() -> [UIMenuElement] {
     let model = model
+    let hints = projectHints(projects.map { (name: $0.name, path: $0.path) })
     let picks = projects.map { project in
-      UIAction(title: project.name, state: project.path == chat.projectPath ? .on : .off) { _ in
+      UIAction(title: project.name, subtitle: hints[project.path], state: project.path == chat.projectPath ? .on : .off) { _ in
         model.send(["type": "newChat.set", "projectPath": project.path])
       }
     }
@@ -464,5 +657,23 @@ private final class SentMessage: UIScrollView {
       ])
     bubble.setHiddenIfChanged(message.isEmpty)
     starting.font = .app(.subheadline, traits: traitCollection)
+  }
+}
+
+private extension UIView {
+  func chatColumn() -> UILayoutGuide {
+    let column = UILayoutGuide()
+    addLayoutGuide(column)
+    let fill = column.widthAnchor.constraint(equalTo: widthAnchor)
+    fill.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      column.centerXAnchor.constraint(equalTo: centerXAnchor),
+      column.topAnchor.constraint(equalTo: topAnchor),
+      column.bottomAnchor.constraint(equalTo: bottomAnchor),
+      column.widthAnchor.constraint(lessThanOrEqualToConstant: 760),
+      column.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+      fill,
+    ])
+    return column
   }
 }

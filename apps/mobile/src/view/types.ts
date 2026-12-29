@@ -9,6 +9,10 @@ import type { ApprovalDecision, ApprovalMode } from '@harness/contracts'
 export type LinkPhase = 'idle' | 'connecting' | 'open' | 'waiting' | 'refused'
 
 export type LinkView = {
+  computers?: { key: string; name: string }[]
+  since?: number | null
+  quality?: string | null
+  path?: string | null
   /** A computer is paired and has answered at least once. */
   paired: boolean
   /** A pairing code was read and its first handshake is still under way. */
@@ -19,11 +23,17 @@ export type LinkView = {
   defaultName: string | null
   phase: LinkPhase
   host: string | null
+  hosts: string[]
+  port: number | null
+  issue: import('../link/errors').LinkIssue | null
   error: string | null
   /** When the next attempt starts on its own (epoch ms), while waiting. */
   retryAt: number | null
   /** Groups of four characters, for comparing keys aloud. */
   computerKey: string | null
+  /** The computer removed this phone: nothing of it may stay here. */
+  revoked?: boolean
+  cacheOwner?: string | null
   phoneKey: string
 }
 
@@ -38,6 +48,10 @@ export type ChatView = {
   unread: boolean
   pinned: boolean
   archived: boolean
+  /** The computer set it aside after days without activity; it still counts as an open chat. */
+  quiet: boolean
+  wakeAt: number | null
+  requestPreview: string | null
   /** Last activity, epoch milliseconds. */
   at: number
   /** The private checkout's branch, when the chat has one. */
@@ -65,7 +79,7 @@ export type EffortView = { id: string; label: string }
 export type ModelView = {
   id: string
   name: string
-  /** Listed under "More Models" rather than with the source's curated set. */
+  /** Listed under "Older Models" rather than with the source's curated set. */
   more: boolean
   efforts: EffortView[]
   /** Faster routings the provider offers for this model, such as Fast. */
@@ -110,57 +124,116 @@ export type SetupView = {
   switchable: boolean
 }
 
-export type StepKind =
-  'command' | 'file' | 'read' | 'tool' | 'agent' | 'thinking' | 'plan' | 'note' | 'other'
+/** Which mark a step's row carries: what kind of tool it was, a thought, or the agent's own words. */
+export type StepIcon =
+  'read' | 'edit' | 'run' | 'search' | 'web' | 'agent' | 'other' | 'thinking' | 'note'
 
+/** One line of the agent's work: a verb and what it is on, as the desktop's step rows. */
 export type StepView = {
   id: string
-  kind: StepKind
+  helperId?: string
+  icon: StepIcon
+  /** The verb: "Read", "Edit", "Run". A note's whole text. */
   title: string
+  /** What it is on: a file's name, a command's first words. */
   detail: string | null
+  /** Whether `detail` is code. */
+  mono: boolean
   added: number | null
   removed: number | null
+  /** How it went, in a word: "Failed", "Passed", "Not allowed". */
+  note: string | null
+  /** How long it took, from two seconds on. */
+  time: string | null
+  /** Since when it runs (epoch ms). */
+  since: number | null
   running: boolean
   failed: boolean
+  /** There is more to read in it (`thread.step`). */
+  opens: boolean
+  hasBody?: boolean
 }
 
-export type StepRunView = {
-  id: string
-  /** "Ran 3 commands" for a batch; null for a note or a single call. */
-  summary: string | null
-  steps: StepView[]
+/** What an opened step shows under its line. */
+export type StepBody = {
+  /** The whole command, path or query, when its line had to cut it. */
+  whole: string | null
+  abbreviated?: boolean
+  mono: boolean
+  /** Anything else it was given, one field per line. */
+  more: string | null
+  /** A file as it was read, its line numbers apart. */
+  lines: { n: string; text: string }[] | null
+  output: string | null
+  /** `output` or `lines` is only a part. */
+  cut: boolean
+  patch:
+    | {
+        n: string
+        kind: 'added' | 'removed' | 'same' | 'gap'
+        text: string
+        marks?: readonly (readonly [number, number])[]
+      }[]
+    | null
+  /** What the agent thought, as Markdown. */
+  thought: string | null
+  exit: number | null
 }
 
-export type RowView =
+/** Steps the agent took between two of its own notes, or one such note alone. */
+export type StepRunView = { id: string; steps: StepView[] }
+
+export type FileView = {
+  opens: boolean
+  path: string
+  name: string
+  folder: string
+  added: number
+  removed: number
+  created: boolean
+}
+
+export type RowView = { createdAt?: number; stepStartedAt?: number } & (
   | { key: string; kind: 'user'; text: string; attachments: string[] }
-  | { key: string; kind: 'assistant'; text: string; streaming: boolean }
+  | { key: string; kind: 'assistant'; text: string; streaming: boolean; check?: CheckView }
   | {
       key: string
       kind: 'steps'
       live: boolean
+      waiting: boolean
       /** A settled turn's whole work, folded above its answer as "Worked for …". */
       settled: boolean
       summary: string
-      /** How long the turn took, once it ended. */
-      duration: string | null
       failed: boolean
-      steps: StepView[]
-      /**
-       * A settled group's steps in runs: a note alone, one call alone, and two
-       * or more calls in a row under one summary, as the desktop batches them.
-       */
-      runs: StepRunView[] | null
+      runs: StepRunView[]
     }
+  | { key: string; kind: 'files'; files: FileView[]; turnId: string }
   | { key: string; kind: 'notice'; text: string }
   | { key: string; kind: 'error'; text: string }
+)
+
+export type CheckView = {
+  title: string
+  action?: 'Stop' | 'Check again' | 'Send to the agent' | 'Show full report'
+  turnId: string
+  choice?: string
+  name: string
+}
 
 export type ApprovalView = {
+  kind?: 'command' | 'file_change' | 'permissions'
+  folder?: string | null
+  path?: string | null
   id: string
   title: string
   subject: string | null
+  preview?: string | null
   reason: string | null
   where: string | null
 }
+
+/** What an approval allows, as read by the person who answers it. */
+export type ApprovalSeen = Pick<ApprovalView, 'subject' | 'path' | 'folder' | 'reason' | 'preview'>
 
 export type OptionView = { label: string; detail: string }
 
@@ -177,6 +250,8 @@ export type QuestionView = {
 export type QuestionsView = { id: string; questions: QuestionView[] }
 
 export type QueuedView = {
+  paths?: string[]
+  held?: boolean
   id: string
   text: string
   /** Pictures sent with it. */
@@ -190,6 +265,14 @@ export type PlanView = { text: string; status: 'pending' | 'running' | 'done' }
 export type ChangesView = { files: number; added: number; removed: number }
 
 export type ThreadMetaView = {
+  turnAction: { turnId: string; undone: boolean; putBack: boolean; busy: boolean } | null
+  now: {
+    words: string
+    since: number
+    steps: number
+    countText: string
+    after: string | null
+  } | null
   id: string
   title: string
   projectName: string | null
@@ -200,8 +283,8 @@ export type ThreadMetaView = {
   error: string | null
   running: boolean
   /**
-   * The app the running turn runs in, outside TasteCode (the provider's CLI or own
-   * app); only it can stop the turn. Null when TasteCode runs it, or nothing runs.
+   * The app the running turn runs in, outside Syntax (the provider's CLI or own
+   * app); only it can stop the turn. Null when Syntax runs it, or nothing runs.
    */
   elsewhere: string | null
   /** The agent works but nothing streams yet: show that it is busy. */
@@ -238,20 +321,47 @@ export type NewChatView = {
 
 /** What the native screens ask for. Requests carry an id and expect `resolve`. */
 export type Action =
-  | { type: 'pair'; link: string }
-  | { type: 'forget' }
+  | { type: 'alerts.pause' | 'alerts.resume' | 'alerts.refresh' }
+  | {
+      type: 'commands.list'
+      sourceKey: string
+      projectPath: string
+      threadId?: string
+      before: string
+    }
+  | { type: 'search'; query: string; projectPath?: string; more: boolean }
+  | { type: 'pair'; link: string; confirmed?: boolean; name?: string }
+  | { type: 'computer.switch'; key: string }
+  | { type: 'pair.cancel' }
+  | { type: 'forget'; owner: string }
   | { type: 'reconnect' }
   | { type: 'attachment.read'; threadId: string; path: string }
   | { type: 'computer.rename'; name: string }
   | { type: 'refresh' }
-  | { type: 'thread.open'; threadId: string }
-  | { type: 'thread.close'; threadId: string }
+  | { type: 'thread.open' | 'thread.resend' | 'thread.close'; threadId: string; opening: string }
   | { type: 'thread.loadOlder'; threadId: string }
+  | { type: 'thread.sendCheck'; threadId: string; row: string; owner: string }
   /** A step or a run of steps in a row was opened (`step:<id>`, or the run's id). */
-  | { type: 'thread.openPart'; threadId: string; row: string; part: string }
-  | { type: 'thread.send'; threadId: string; text: string; attachments: string[] }
-  | { type: 'thread.stop'; threadId: string }
-  | { type: 'thread.decide'; threadId: string; approvalId: string; decision: ApprovalDecision }
+  | { type: 'thread.step'; threadId: string; row: string; part: string }
+  | {
+      type: 'thread.send'
+      threadId: string
+      text: string
+      attachments: string[]
+      submissionId?: string
+      owner?: string
+    }
+  | { type: 'delivery.check'; threadId: string; submissionId: string; owner: string }
+  | { type: 'newChat.prepare'; projectPath: string; owner: string }
+  | { type: 'thread.stop'; threadId: string; requestId?: string }
+  /** `seen` is what the panel showed; an engine may ask something else under the same id. */
+  | {
+      type: 'thread.decide'
+      threadId: string
+      approvalId: string
+      seen: ApprovalSeen
+      decision: ApprovalDecision
+    }
   | {
       type: 'thread.answer'
       threadId: string
@@ -282,7 +392,13 @@ export type Action =
       tier?: string | null
       access?: ApprovalMode
     }
-  | { type: 'newChat.start'; text: string; attachments: string[] }
+  | {
+      type: 'newChat.start'
+      text: string
+      attachments: string[]
+      owner?: string
+      prepared?: { projectPath: string; threadId: string; submissionId: string }
+    }
   | { type: 'project.browse'; path: string | null }
   | { type: 'project.add'; path: string }
   | { type: 'attach'; mimeType: string; data: string }

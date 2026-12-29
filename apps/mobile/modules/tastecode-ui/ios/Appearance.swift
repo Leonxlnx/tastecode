@@ -100,6 +100,18 @@ extension FontChoice {
   }
 }
 
+@MainActor enum PhoneTheme {
+  static let key = "appearance.theme"
+  static let choices = ["System", "Light", "Dark"]
+  static var selected: Int { min(2, max(0, UserDefaults.standard.integer(forKey: key))) }
+  static func apply() {
+    let style = [UIUserInterfaceStyle.unspecified, .light, .dark][selected]
+    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+      for window in scene.windows where window.isKeyWindow { window.overrideUserInterfaceStyle = style }
+    }
+  }
+}
+
 /// Settings › Appearance: a live sample of a chat, then text size, typeface and weight.
 final class AppearanceController: FormController {
   private let defaults = UserDefaults.standard
@@ -122,8 +134,6 @@ final class AppearanceController: FormController {
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "Appearance"
-    // The page keeps its own size steady, so the slider does not move under the finger.
-    traitOverrides.preferredContentSizeCategory = .large
     follow.onTintColor = .systemGreen
     follow.addAction(UIAction { [weak self] _ in self?.setFollows() }, for: .valueChanged)
     bold.onTintColor = .systemGreen
@@ -164,6 +174,13 @@ final class AppearanceController: FormController {
       }, animated: view.window != nil)
   }
 
+  override func viewIsAppearing(_ animated: Bool) {
+    super.viewIsAppearing(animated)
+    // The window is attached now. Follow iOS here so the slider stays still while previewing another size.
+    traitOverrides.preferredContentSizeCategory = systemSize
+    reload(force: true)
+  }
+
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
     // Its sample and controls need the whole height.
@@ -181,7 +198,7 @@ final class AppearanceController: FormController {
 
   override func sections() -> [Section] {
     let follows = followsSystem
-    var size = [toggleRow("follow", "Same as iPhone", toggle: follow)]
+    var size = [toggleRow("follow", deviceCopy("Same as iPhone"), toggle: follow)]
     if !follows {
       size.append(viewRow("slider", slider, insets: NSDirectionalEdgeInsets(top: 13.5, leading: 16, bottom: 13.5, trailing: 16)))
     }
@@ -191,9 +208,24 @@ final class AppearanceController: FormController {
           "sample", sample, insets: NSDirectionalEdgeInsets(top: 18, leading: 16, bottom: 18, trailing: 16),
           version: "\(follows ? systemSize.rawValue : "\(step)")|\(font)|\(isBold)")
       ]),
+      Section(id: "theme", rows: [
+        row("theme", "Light or dark", value: PhoneTheme.choices[PhoneTheme.selected], disclosure: true) { [weak self] in
+          let picker = UIAlertController(title: "Light or Dark", message: nil, preferredStyle: .alert)
+          for (index, label) in PhoneTheme.choices.enumerated() {
+            picker.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+              UserDefaults.standard.set(index, forKey: PhoneTheme.key)
+              PhoneTheme.apply()
+              self?.reload()
+            })
+          }
+          picker.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+          self?.present(picker, animated: true)
+        },
+        noteRow("wallpaper", "Change the desktop background, motion and effects on your computer."),
+      ]),
       Section(
         id: "size", header: "Text Size",
-        footer: follows ? "Follows Settings › Display & Brightness › Text Size." : "Only TasteCode uses this size.",
+        footer: follows ? "Follows Settings › Display & Brightness › Text Size." : "Only Syntax uses this size.",
         rows: size),
       Section(id: "font", header: "Font", rows: [
         viewRow("fonts", fonts, insets: NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)),

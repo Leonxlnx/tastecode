@@ -176,16 +176,45 @@ final class TextRenderer: @unchecked Sendable {
     context.clear(CGRect(x: 0, y: 0, width: width, height: height))
     context.translateBy(x: 0, y: CGFloat(height))
     context.scaleBy(x: key.scale, y: -key.scale)
-    let text = resolved(key.text, traits: key.traits)
     UIGraphicsPushContext(context)
     key.traits.performAsCurrent {
-      text.draw(
-        with: CGRect(x: 0, y: 0, width: key.size.width, height: .greatestFiniteMagnitude),
-        options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      if !Self.drawChips(key.text, width: key.size.width) {
+        resolved(key.text, traits: key.traits).draw(
+          with: CGRect(x: 0, y: 0, width: key.size.width, height: .greatestFiniteMagnitude),
+          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      }
     }
     UIGraphicsPopContext()
     context.flush()
     return surface
+  }
+
+  /// Reuse one TextKit layout for the corners and the glyphs. No text system is
+  /// constructed for ordinary blocks, including the streaming tail of a code fence.
+  static func drawChips(_ text: NSAttributedString, width: CGFloat) -> Bool {
+    guard text.string.contains("\u{202f}") else { return false }
+    let all = NSRange(location: 0, length: text.length)
+    let storage = NSTextStorage(attributedString: text)
+    let layout = NSLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    layout.addTextContainer(container)
+    storage.addLayoutManager(layout)
+    let glyphs = layout.glyphRange(for: container)
+    layout.drawBackground(forGlyphRange: glyphs, at: .zero)
+    UIColor.label.withAlphaComponent(0.065).setFill()
+    text.enumerateAttribute(.chip, in: all) { value, range, _ in
+      guard value != nil else { return }
+      let run = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+      layout.enumerateLineFragments(forGlyphRange: run) { _, _, _, line, _ in
+        let part = NSIntersectionRange(run, line)
+        let bounds = layout.boundingRect(forGlyphRange: part, in: container)
+        let rect = bounds.insetBy(dx: 0, dy: 0.5)
+        UIBezierPath(roundedRect: rect, cornerRadius: 5).fill()
+      }
+    }
+    layout.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+    return true
   }
 
   /// The text with its system colours fixed for one appearance, since drawing

@@ -1,5 +1,7 @@
 import type { PhonePairingPayload } from '@harness/contracts'
 import { TasteLink } from '../../modules/tastecode-link'
+import type { Store } from '../store'
+import type { Connection } from './connection'
 
 /** The computer this phone is paired with, as kept in the Keychain. */
 export type Pairing = {
@@ -74,17 +76,18 @@ export class PairingLinkError extends Error {
 export function parsePairingLink(text: string, now = Date.now()): Pairing {
   const match = /tastecode:\/\/pair\?(?:[^\s&]*&)*p=([A-Za-z0-9_-]+)/.exec(text)
   if (!match?.[1] || match[1].length > 4096)
-    throw new PairingLinkError('That is not a TasteCode pairing code.')
+    throw new PairingLinkError('That is not a Syntax pairing code.')
   let payload: Partial<PhonePairingPayload>
   try {
     payload = JSON.parse(decodeBase64Url(match[1])) as Partial<PhonePairingPayload>
   } catch {
-    throw new PairingLinkError(
-      'The pairing code could not be read. Show a new one on the computer.',
-    )
+    throw new PairingLinkError('This pairing code is unreadable.')
   }
-  if (payload?.v !== 1) {
-    throw new PairingLinkError('This pairing code is from a newer TasteCode. Update the app.')
+  if (!Number.isSafeInteger(payload?.v) || !payload?.v || payload.v < 1) {
+    throw new PairingLinkError('That is not a Syntax pairing code.')
+  }
+  if (payload.v !== 1) {
+    throw new PairingLinkError('Update the app to read this newer pairing code.')
   }
   const { secret, expiresAt } = payload
   if (
@@ -94,30 +97,72 @@ export function parsePairingLink(text: string, now = Date.now()): Pairing {
     typeof expiresAt !== 'number' ||
     !Number.isSafeInteger(expiresAt)
   ) {
-    throw new PairingLinkError('The pairing code is incomplete. Show a new one on the computer.')
+    throw new PairingLinkError('This pairing code is incomplete.')
   }
   if (expiresAt <= now) {
-    throw new PairingLinkError('This pairing code has expired. Show a new one on the computer.')
+    throw new PairingLinkError('This code has expired. Show a new code in Settings › Phone.')
   }
   const { name, key, port, hosts } = payload
   return { name, key, port, hosts, secret }
 }
 
-export function loadPairing(): Pairing | undefined {
-  const stored = TasteLink.readPairing()
-  if (!stored) return undefined
+/** The active pin stays at the top level so older single-computer records need no rewrite. */
+export function readComputers(): Pairing[] | undefined {
   try {
-    const pairing = JSON.parse(stored) as Pairing
-    // Discard an unfinished pairing saved by earlier builds. Its code may have expired.
-    return validAddress(pairing) && pairing.secret === undefined ? pairing : undefined
+    const stored = TasteLink.readPairing?.()
+    if (stored == null) return []
+    const { others, ...active } = JSON.parse(stored)
+    if (others !== undefined && !Array.isArray(others)) return
+    const computers = new Map<string, Pairing>()
+    for (const item of [active, ...(Array.isArray(others) ? others : [])]) {
+      if (!item || !validAddress(item) || item.secret !== undefined) return
+      if (computers.has(item.key)) continue
+      const { name, key, port, hosts, label, deviceId, pairedAt, lastHost } = item
+      computers.set(key, { name, key, port, hosts, label, deviceId, pairedAt, lastHost })
+    }
+    return [...computers.values()]
   } catch {
     return undefined
   }
 }
 
+export function savedComputers(): Pairing[] {
+  return readComputers() ?? []
+}
+
+export function loadPairing(): Pairing | undefined {
+  return savedComputers()[0]
+}
+
+export function removePairing(key: string): Pairing | undefined {
+  const saved = savedComputers()
+  if (!saved.some((item) => item.key === key)) {
+    throw new PairingLinkError('Unlock this device and try forgetting the computer again.')
+  }
+  const [active, ...others] = saved.filter((item) => item.key !== key)
+  if (active) TasteLink.writePairing(JSON.stringify({ ...active, others }))
+  else TasteLink.forgetPairing()
+  return active
+}
+
+/** Cancel only an unfinished attempt. Never delete a pin or rotate the device key. */
+export function cancelPairing(
+  pairing: Store<Pairing | undefined>,
+  connection: Pick<Connection, 'start' | 'stop'>,
+): void {
+  if (!pairing.get()?.secret) return
+  const saved = loadPairing()
+  connection.stop()
+  pairing.set(saved)
+  if (saved) connection.start(saved)
+}
+
 export function savePairing(pairing: Pairing): void {
   if (pairing.secret !== undefined) return
-  TasteLink.writePairing(JSON.stringify(pairing))
+  const saved = readComputers()
+  if (!saved) throw new PairingLinkError('Could not read the saved computers. Try again.')
+  const others = saved.filter((item) => item.key !== pairing.key)
+  TasteLink.writePairing(JSON.stringify({ ...pairing, others }))
 }
 
 /** The last address that worked first, then the rest in the computer's order. */

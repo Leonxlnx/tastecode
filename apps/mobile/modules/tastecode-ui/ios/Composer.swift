@@ -1,3 +1,17 @@
+import Foundation
+
+enum ComposerSwipe {
+  static func isDown(_ movement: CGPoint) -> Bool {
+    movement.y > abs(movement.x)
+  }
+
+  static func dismisses(translation: CGPoint, velocity: CGPoint) -> Bool {
+    guard isDown(translation), velocity.y >= 0 else { return false }
+    return translation.y >= 36 || (isDown(velocity) && velocity.y > 450)
+  }
+}
+
+#if canImport(UIKit)
 import PhotosUI
 import UIKit
 
@@ -13,9 +27,12 @@ struct SetupActions {
 /// A picture on its way to the computer, shown in the composer until it is sent.
 struct PendingImage: Identifiable {
   let id = UUID()
-  let image: UIImage
+  var image: UIImage
   var path: String?
   var failed = false
+  var jpeg: Data?
+  /// An icon in the picture's place until the computer sends the real one.
+  var standIn = false
 }
 
 /// What the composer shows, as a chat or the new chat hands it over.
@@ -24,6 +41,7 @@ struct ComposerState: Equatable {
   var setup: SetupView
   var running = false
   var enabled = false
+  var draftOnly = false
   var queue: [QueuedView] = []
   var canSteer = false
 }
@@ -31,6 +49,22 @@ struct ComposerState: Equatable {
 /// Multiline input where Return on a physical keyboard sends the message,
 /// while Shift+Return (and the on-screen touch keyboard) inserts a newline.
 private final class ComposerTextView: UITextView {
+  var pasteImage: ((UIImage) -> Void)?
+  var acceptsPictures = false
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(paste(_:)), acceptsPictures, UIPasteboard.general.hasImages { return true }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func paste(_ sender: Any?) {
+    if acceptsPictures, let images = UIPasteboard.general.images, !images.isEmpty {
+      images.forEach { pasteImage?($0) }
+    } else {
+      super.paste(sender)
+    }
+  }
+
   var onHardwareReturn: (() -> Void)?
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -57,21 +91,32 @@ private final class ComposerTextView: UITextView {
 /// The input: what you type, what you attach, where it goes (the model and its
 /// reasoning in one chip, access) and the button that sends or stops. It sits
 /// on the bar's glass.
-final class ComposerView: UIView, UITextViewDelegate {
+final class ComposerView: UIView, UITextViewDelegate, UIGestureRecognizerDelegate {
   private let model = AppModel.shared
   /// Where what is typed is kept while it is not sent.
-  var draftKey: String
-  private let actions: SetupActions
-  /// Sends text and the saved pictures' paths; throws to give the text back.
-  private let onSend: (String, [String]) async throws -> Void
-  var onStop: () -> Void = {}
-  var onSteer: (String) -> Void = { _ in }
-  var onUnqueue: (String) -> Void = { _ in }
-  var onReorder: (String, _ index: Int) -> Void = { _, _ in }
-  /// Takes a queued prompt out of the queue, for the composer to hold again.
-  var onEdit: ((String) async throws -> TakenPrompt)? {
-    didSet { queueView.canEdit = onEdit != nil }
+  var draftKey: String {
+    didSet {
+      guard oldValue != draftKey else { return }
+      Drafts.shared.flush(oldValue)
+      mic.stop()
+      commands.close()
+      lease = Drafts.shared.claim(savedKey)
+      inFlight = nil
+      retry = nil
+      checking = false
+      querying = false
+      restoring = true
+      field.text = ""
+      images = []
+      imagesChanged()
+      textChanged()
+      restore()
+    }
   }
+  private let saveWarning = UILabel()
+  private let actions: SetupActions
+  private let onSend: (DraftSubmission) -> Void
+  var onStop: () -> Void = {}
   /// The screen it sits on, to present pickers, the setup panel and problems from.
   weak var host: UIViewController?
   /// The setup as it is now, for the panel to follow while it is open.
@@ -79,36 +124,48 @@ final class ComposerView: UIView, UITextViewDelegate {
 
   private var state: ComposerState
   private var images: [PendingImage] = []
-  private var sending = false
+  private var inFlight: Drafts.Snapshot?
+  private var retry: DraftSubmission?
+  private var checking = false
+  private var querying = false
+  private var sending: Bool { inFlight != nil }
+  private var restoring = true
+  /// Whose turn it is to keep this draft; another composer on the same one takes it over.
+  private var lease: UUID
+  private var savedKey: String { draftKey }
+  private let commands = CommandPicker()
+  private weak var setupRow: UIView?
+  private weak var attachmentHolder: UIView?
+  private lazy var mic = Dictation(field: field)
 
-  private let queueView = QueueView()
-  private let queueBox = UIView()
-  /// What shows and hides with the queue: the box, or its own glass in the floating layouts.
-  private lazy var queueHolder: UIView = queueBox
-  /// What shows and hides with the send button.
   private lazy var sendHolder: UIView = sendButton
   private let strip = ImageStripView()
   private let stripBox = UIView()
   private let field = ComposerTextView()
+  private lazy var dismissPan = UIPanGestureRecognizer(target: self, action: #selector(pulledDown))
+  private var panStart = CGPoint.zero
   private let placeholder = UILabel()
   private let attach = UIButton(type: .system)
   private let chip = SetupChip()
   private let access = UIButton(type: .system)
   private let sendButton = PressableButton(type: .custom)
   private var fieldHeight: NSLayoutConstraint!
+  private var minimumFieldHeight: NSLayoutConstraint!
+  private var fittedHeight: CGFloat = 0
   private lazy var photos = PhotoSource(composer: self)
 
   init(
     draftKey: String, state: ComposerState, actions: SetupActions,
-    onSend: @escaping (String, [String]) async throws -> Void
+    onSend: @escaping (DraftSubmission) -> Void
   ) {
     self.draftKey = draftKey
+    lease = Drafts.shared.claim(draftKey)
     self.state = state
     self.actions = actions
     self.onSend = onSend
     super.init(frame: .zero)
     build()
-    field.text = model.drafts[draftKey] ?? ""
+    restore()
     show(state, force: true)
     textChanged()
     registerForTraitChanges([
@@ -123,6 +180,41 @@ final class ComposerView: UIView, UITextViewDelegate {
     }
   }
 
+  /// Puts the saved draft in the field, under anything typed before it was read.
+  private func restore() {
+    restoring = true
+    let mine = lease
+    Drafts.shared.read(savedKey) { [weak self] draft in
+      guard let self, mine == self.lease, Drafts.shared.owns(self.savedKey, mine) else { return }
+      var draft = draft
+      self.inFlight = nil
+      self.retry = nil
+      self.checking = false
+      if let send = draft.submission {
+        if send.checking {
+          self.inFlight = .init(text: send.text, images: Array(draft.images.prefix(send.stagedPhotos)), submission: send)
+          draft.images = Array(draft.images.dropFirst(send.stagedPhotos))
+          self.checking = true
+        } else {
+          self.retry = send
+        }
+      }
+      let extra = self.field.text ?? ""
+      let edited = !extra.isEmpty || !self.images.isEmpty
+      if !draft.text.isEmpty {
+        self.field.text = [draft.text, extra].filter { !$0.isEmpty }.joined(separator: "\n\n")
+      }
+      self.images = draft.images + self.images
+      self.textChanged()
+      self.imagesChanged()
+      self.restoring = false
+      if draft.uncertain { self.problem(UnconfirmedDelivery.message) }
+      if edited || draft.uncertain { self.saveDraft() }
+      self.checkDelivery()
+      self.refreshSend()
+    }
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
@@ -130,21 +222,37 @@ final class ComposerView: UIView, UITextViewDelegate {
   static let control: CGFloat = 34
 
   private var trimmed: String { field.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var uploading: Bool { images.contains { $0.path == nil && !$0.failed } }
+  private var uploading: Bool { arriving > 0 || images.contains { $0.path == nil && $0.jpeg == nil && !$0.failed } }
+  /// Pictures picked that the library has not handed over yet; one in iCloud can take a while.
+  fileprivate var arriving = 0 {
+    didSet { refreshSend() }
+  }
   private var canSend: Bool {
-    state.enabled && !sending && !uploading && (!trimmed.isEmpty || images.contains { $0.path != nil })
+    (state.enabled || state.draftOnly || (draftKey.hasPrefix("new:") && draftKey != "new:" && model.link?.phase != .open))
+      && model.link?.paired == true && !restoring && !sending && !uploading
+      && (images.isEmpty || state.setup.images && images.allSatisfy { $0.path != nil || $0.jpeg != nil })
+      && (!trimmed.isEmpty || !images.isEmpty)
   }
   private var showsStop: Bool { state.running && trimmed.isEmpty && images.isEmpty }
 
   // MARK: Building
 
   private func build() {
-    queueView.onSteer = { [weak self] in self?.onSteer($0) }
-    queueView.onUnqueue = { [weak self] in self?.onUnqueue($0) }
-    queueView.onReorder = { [weak self] in self?.onReorder($0, $1) }
-    queueView.onEdit = { [weak self] in self?.edit($0) }
-    queueBox.addPinned(queueView, insets: UIEdgeInsets(top: 14, left: 16, bottom: 0, right: 16))
-
+    strip.onRetry = { [weak self] id in self?.upload(id) }
+    strip.onMarkup = { [weak self] id in self?.markUp(id) }
+    field.pasteImage = { [weak self] in self?.attach($0) }
+    mic.problem = { [weak self] in self?.problem($0) }
+    mic.availabilityChanged = { [weak self] in self?.refreshSend() }
+    mic.changed = { [weak self] in
+      self?.textChanged()
+      self?.saveDraft()
+    }
+    commands.choose = { [weak self] range, text in
+      guard let self, NSMaxRange(range) <= self.field.textStorage.length else { return }
+      self.field.textStorage.replaceCharacters(in: range, with: text)
+      self.field.selectedRange = NSRange(location: range.location + text.utf16.count, length: 0)
+      self.textViewDidChange(self.field)
+    }
     strip.onRemove = { [weak self] id in
       self?.images.removeAll { $0.id == id }
       self?.imagesChanged()
@@ -167,7 +275,10 @@ final class ComposerView: UIView, UITextViewDelegate {
     fieldBox.addSubview(placeholder)
     placeholder.translatesAutoresizingMaskIntoConstraints = false
     fieldHeight = field.heightAnchor.constraint(equalToConstant: 22)
+    fieldHeight.priority = .init(997)
+    minimumFieldHeight = field.heightAnchor.constraint(greaterThanOrEqualToConstant: 22)
     NSLayoutConstraint.activate([
+      minimumFieldHeight,
       fieldHeight,
       placeholder.leadingAnchor.constraint(equalTo: field.leadingAnchor),
       placeholder.trailingAnchor.constraint(lessThanOrEqualTo: field.trailingAnchor),
@@ -194,10 +305,46 @@ final class ComposerView: UIView, UITextViewDelegate {
     let column = buildPieces(fieldBox)
     column.axis = .vertical
     addPinned(column)
-    queueHolder.setHiddenIfChanged(true)
+    // The transcript's interactive dismissal cannot see touches on this bar.
+    dismissPan.maximumNumberOfTouches = 1
+    dismissPan.delegate = self
+    field.panGestureRecognizer.require(toFail: dismissPan)
     stripBox.setHiddenIfChanged(true)
     applyFonts()
     paint()
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard field.isFirstResponder, let screen = host?.view,
+      screen.keyboardLayoutGuide.layoutFrame.minY < screen.safeAreaLayoutGuide.layoutFrame.maxY,
+      let hit = touch.view, !hit.isDescendant(of: commands)
+    else { return false }
+    // Decide at touch-down so a scroll that reaches the top stays a scroll.
+    if hit.isDescendant(of: field), field.isScrollEnabled,
+      field.contentOffset.y > -field.adjustedContentInset.top + 0.5 { return false }
+    panStart = touch.location(in: nil)
+    return true
+  }
+
+  // UIKit can recognize a quick flick in a single move, before it has a
+  // velocity and after the finger has already travelled most of the way.
+  private var panDistance: CGPoint {
+    let point = dismissPan.location(in: nil)
+    return CGPoint(x: point.x - panStart.x, y: point.y - panStart.y)
+  }
+
+  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard gestureRecognizer === dismissPan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+    return ComposerSwipe.isDown(panDistance)
+  }
+
+  @objc private func pulledDown() {
+    // Wait for release so the finger can turn back. The keyboard layout guide
+    // takes the bar down with the keyboard in the same animation.
+    guard dismissPan.state == .ended,
+      ComposerSwipe.dismisses(translation: panDistance, velocity: dismissPan.velocity(in: nil))
+    else { return }
+    field.resignFirstResponder()
   }
 
   private func square(_ view: UIView, _ side: CGFloat) {
@@ -222,13 +369,9 @@ final class ComposerView: UIView, UITextViewDelegate {
     sendButton.layer.cornerRadius = 16
     square(sendButton, 32)
 
-    let queueGlass = glass(radius: 22, interactive: false)
-    queueGlass.contentView.addPinned(queueBox, insets: UIEdgeInsets(top: 0, left: 0, bottom: 12, right: 0))
-    queueHolder = queueGlass
-
     let chipGlass = glass(radius: nil, interactive: true)
     chipGlass.contentView.addPinned(chip)
-    chip.heightAnchor.constraint(equalToConstant: Self.control).isActive = true
+    chip.controlHeight.isActive = true
     let accessGlass = glass(radius: nil, interactive: true)
     accessGlass.contentView.addPinned(access)
     square(access, Self.control)
@@ -243,20 +386,25 @@ final class ComposerView: UIView, UITextViewDelegate {
     let text = UIStackView(arrangedSubviews: [stripBox, fieldBox])
     text.axis = .vertical
     let sendBox = UIView()
+    sendButton.hitInset = 6
     sendButton.translatesAutoresizingMaskIntoConstraints = false
     sendBox.addSubview(sendButton)
     // Held by its right edge: as the box folds away, the button fades where it
     // stands instead of sliding out past the glass.
-    let lead = sendButton.leadingAnchor.constraint(equalTo: sendBox.leadingAnchor)
+    let lead = sendButton.leadingAnchor.constraint(equalTo: sendBox.leadingAnchor, constant: 6)
     lead.priority = .required - 1
     NSLayoutConstraint.activate([
       lead,
-      sendButton.topAnchor.constraint(equalTo: sendBox.topAnchor),
+      sendButton.topAnchor.constraint(equalTo: sendBox.topAnchor, constant: 6),
       sendButton.trailingAnchor.constraint(equalTo: sendBox.trailingAnchor, constant: -6),
       sendButton.bottomAnchor.constraint(equalTo: sendBox.bottomAnchor, constant: -6),
     ])
     sendHolder = sendBox
-    let inside = UIStackView(arrangedSubviews: [text, sendBox])
+    let width = mic.widthAnchor.constraint(equalToConstant: 44)
+    width.priority = .required - 1
+    width.isActive = true
+    mic.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    let inside = UIStackView(arrangedSubviews: [text, mic, sendBox])
     inside.axis = .horizontal
     inside.alignment = .bottom
     let fieldGlass = glass(radius: 22, interactive: false)
@@ -267,7 +415,14 @@ final class ComposerView: UIView, UITextViewDelegate {
     bottom.alignment = .bottom
     bottom.spacing = 8
 
-    let column = UIStackView(arrangedSubviews: [queueGlass, top, bottom])
+    setupRow = top
+    attachmentHolder = attachGlass
+    saveWarning.font = .preferredFont(forTextStyle: .footnote)
+    saveWarning.adjustsFontForContentSizeCategory = true
+    saveWarning.textColor = .systemRed
+    saveWarning.numberOfLines = 0
+    saveWarning.isHidden = true
+    let column = UIStackView(arrangedSubviews: [saveWarning, commands, top, bottom])
     column.spacing = 8
     return column
   }
@@ -289,7 +444,6 @@ final class ComposerView: UIView, UITextViewDelegate {
     field.textColor = .label
     placeholder.font = font
     chip.applyFonts(traitCollection)
-    queueView.applyFonts(traitCollection)
     textChanged()
   }
 
@@ -298,29 +452,24 @@ final class ComposerView: UIView, UITextViewDelegate {
   /// Takes what the chat or new chat says now.
   func show(_ next: ComposerState, force: Bool = false) {
     guard force || next != state else { return }
-    let queueChanged = next.queue != state.queue || next.canSteer != state.canSteer
     state = next
     placeholder.text = next.placeholder
-    attach.setHiddenIfChanged(!next.setup.images)
-    refreshChip()
-    refreshAccess()
-    if queueChanged || force {
-      let animate = window != nil && !force
-      queueView.show(next.queue, canSteer: next.canSteer, animated: animate)
-      let hidden = next.queue.isEmpty
-      if queueHolder.isHidden != hidden {
-        if animate {
-          queueHolder.alpha = hidden ? 1 : 0
-          UIView.animate(springDuration: 0.32, bounce: 0) {
-            self.queueHolder.setHiddenIfChanged(hidden)
-            self.queueHolder.alpha = hidden ? 0 : 1
-            self.window?.layoutIfNeeded()
-          }
-        } else {
-          queueHolder.setHiddenIfChanged(hidden)
-        }
+    // While the chat cannot take a change (its link is down, or its first message is on the way)
+    // the row stays as it was and rests: taken away and put back, it moved the whole bar.
+    setupRow?.setHiddenIfChanged(next.draftOnly && next.setup.model == nil && next.setup.sourceName == nil)
+    if let setupRow, setupRow.isUserInteractionEnabled == next.draftOnly {
+      setupRow.isUserInteractionEnabled = !next.draftOnly
+      let resting = next.draftOnly && !next.enabled
+      UIView.animate(withDuration: 0.25, delay: resting ? 1 : 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        setupRow.alpha = resting ? 0.4 : 1
       }
     }
+    attachmentHolder?.setHiddenIfChanged(false)
+    field.acceptsPictures = next.setup.images
+    attach.setHiddenIfChanged(!next.setup.images)
+    updateCommands()
+    refreshChip()
+    refreshAccess()
     refreshSend()
   }
 
@@ -329,6 +478,16 @@ final class ComposerView: UIView, UITextViewDelegate {
   override func updateProperties() {
     super.updateProperties()
     _ = model.catalog
+    let failures = Drafts.shared.failures
+    let notesFailed = failures.contains("review:" + savedKey)
+    saveWarning.text = (notesFailed ? "Review notes not saved." : "Draft not saved.")
+      + " Keep Syntax open and check available storage."
+    saveWarning.setHiddenIfChanged(!notesFailed && !failures.contains(savedKey))
+    _ = model.commandRevision
+    _ = model.link
+    checkDelivery()
+    updateCommands()
+    refreshSend()
     refreshChip()
   }
 
@@ -359,31 +518,52 @@ final class ComposerView: UIView, UITextViewDelegate {
     access.accessibilityLabel = "Access: \(state.setup.accessTitle)"
   }
 
-  private var sendShown: (stop: Bool, active: Bool)?
+  private var sendShown: (stop: Bool, active: Bool, offline: Bool)?
 
   private func refreshSend() {
-    let stop = showsStop
+    mic.setHiddenIfChanged(state.draftOnly || restoring || !mic.available || !(field.text.isEmpty || field.isFirstResponder || mic.active))
+    let offline = model.link?.phase != .open && showsStop
+    let stop = showsStop && !offline
     let active = stop || canSend
-    // Not disabled, which would dim it: it simply takes no touch until it can act.
-    sendButton.isUserInteractionEnabled = active
-    sendButton.accessibilityTraits = active ? .button : [.button, .notEnabled]
-    sendButton.accessibilityLabel = stop ? "Stop" : "Send"
-    guard sendShown?.stop != stop || sendShown?.active != active else { return }
+    var options: [UIMenuElement] = []
+    if state.running && canSend {
+      options.append(UIAction(title: "Add to Queue") { [weak self] _ in self?.sendImmediately = false; self?.send() })
+      if state.canSteer {
+        options.append(UIAction(title: "Send Now") { [weak self] _ in
+          guard let self, canSend, model.link?.phase == .open else { return }
+          sendImmediately = true
+          send()
+        })
+      }
+    }
+    if canSend, let source = state.setup.sourceKey, model.area("queuePlans", as: [String].self)?.contains(source) == true {
+      options.append(UIAction(title: "Plan First") { [weak self] _ in
+        guard let self, canSend else { return }
+        planFirst = true
+        send()
+      })
+    }
+    sendButton.menu = options.isEmpty ? nil : UIMenu(children: options)
+    // The offline glyph is tappable so it can explain how to send this draft.
+    sendButton.isUserInteractionEnabled = active || offline
+    sendButton.accessibilityTraits = active || offline ? .button : [.button, .notEnabled]
+    sendButton.accessibilityLabel = offline ? "Computer offline. Reconnect to send." : stop ? "Stop" : "Send"
+    guard sendShown?.stop != stop || sendShown?.active != active || sendShown?.offline != offline else { return }
     let first = sendShown == nil
-    sendShown = (stop, active)
+    sendShown = (stop, active, offline)
     // Fixed colours, the glyph drawn in its own: on the glass, tinted ones turn into muted vibrancy.
     let traits = traitCollection
-    let glyph = Tabler.image(stop ? "player-stop-filled" : "arrow-up", size: stop ? 14 : 19)
+    let glyph = Tabler.image(offline ? "wifi-off" : stop ? "player-stop-filled" : "arrow-up", size: stop ? 14 : 19)
       .withTintColor(UIColor.systemBackground.resolvedColor(with: traits), renderingMode: .alwaysOriginal)
     let apply = {
       self.sendButton.setImage(glyph, for: .normal)
-      self.sendButton.backgroundColor = .label
+      self.sendButton.backgroundColor = offline ? .secondaryLabel : .label
       // It shows only when there is something to send or stop.
-      self.sendHolder.setHiddenIfChanged(!active)
-      self.sendHolder.alpha = active ? 1 : 0
+      self.sendHolder.setHiddenIfChanged(!active && !offline)
+      self.sendHolder.alpha = active || offline ? 1 : 0
       self.window?.layoutIfNeeded()
     }
-    if first || window == nil {
+    if first || window == nil || UIAccessibility.isReduceMotionEnabled {
       apply()
     } else {
       UIView.animate(springDuration: 0.22, bounce: 0.15, animations: apply)
@@ -393,8 +573,113 @@ final class ComposerView: UIView, UITextViewDelegate {
   // MARK: Typing
 
   func textViewDidChange(_ textView: UITextView) {
-    model.drafts[draftKey] = field.text
+    mic.userEdited()
+    saveDraft()
     textChanged()
+  }
+
+  private func saveDraft() {
+    guard !restoring, Drafts.shared.owns(savedKey, lease) else { return }
+    Drafts.shared.save(savedKey, snapshot())
+  }
+
+  private func snapshot() -> Drafts.Snapshot {
+    return .init(text: field.text ?? "", images: (inFlight?.images ?? []) + images,
+      submission: inFlight?.submission ?? (inFlight == nil && retry?.matches(trimmed, images.compactMap(\.path)) == true ? retry : nil))
+  }
+
+  private enum UnconfirmedDelivery {
+    static let message = "Check the chat on your computer. Syntax could not confirm delivery."
+  }
+
+  private func checkDelivery() {
+    guard checking, !querying, model.link?.phase == .open, let send = inFlight?.submission,
+      Drafts.shared.owns(savedKey, lease) else { return }
+    querying = true
+    let mine = lease
+    Task {
+      defer { if lease == mine { querying = false } }
+      do {
+        guard lease == mine, Drafts.shared.owns(savedKey, mine) else { return }
+        let received = try await Drafts.shared.check(send)
+        guard lease == mine, Drafts.shared.owns(savedKey, mine), inFlight?.submission == send else { return }
+        checking = false
+        finish(received)
+        if received == nil { problem(UnconfirmedDelivery.message) }
+      } catch {
+        // A dropped read is safe to repeat when the link opens again.
+        if model.link?.phase == .open, lease == mine { problem(error.localizedDescription) }
+      }
+    }
+  }
+
+  private func finish(_ received: Bool?) {
+    guard let sent = inFlight else { return }
+    inFlight = nil
+    retry = nil
+    if received != true {
+      if received == false {
+        retry = sent.submission
+        retry?.checking = false
+      }
+      images = sent.images + images
+      setText([sent.text, field.text ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+      imagesChanged()
+    }
+    saveDraft()
+    Drafts.shared.flush(savedKey)
+    refreshSend()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      dismissPan.view?.removeGestureRecognizer(dismissPan)
+      mic.stop()
+      commands.close()
+      Drafts.shared.flush(savedKey)
+    } else {
+      // Include the Review chip and its gap in a chat. New Chat has just
+      // the composer. A decision replacing it keeps its own gestures.
+      let bar: UIView = superview(of: ChatBarView.self) ?? self
+      bar.addGestureRecognizer(dismissPan)
+      mic.check()
+      // Back on screen after another composer kept this draft: take up what that one left.
+      if !Drafts.shared.owns(savedKey, lease) {
+        lease = Drafts.shared.claim(savedKey)
+        images = []
+        field.text = ""
+        restore()
+      }
+    }
+  }
+
+  func textViewDidBeginEditing(_ textView: UITextView) {
+    textView.accessibilityCustomActions = [
+      UIAccessibilityCustomAction(name: "Hide Keyboard") { [weak textView] _ in
+        textView?.resignFirstResponder() ?? false
+      }
+    ]
+    mic.check()
+    refreshSend()
+    updateCommands()
+  }
+
+  func textViewDidEndEditing(_ textView: UITextView) {
+    textView.accessibilityCustomActions = nil
+    mic.stop()
+    commands.close()
+    refreshSend()
+  }
+
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    mic.selectionChanged()
+    updateCommands()
+  }
+
+  private func updateCommands() {
+    if state.draftOnly || mic.active { commands.close(); return }
+    commands.update(field, source: state.setup.sourceKey, key: draftKey)
   }
 
   private var laidOutWidth: CGFloat = 0
@@ -405,11 +690,14 @@ final class ComposerView: UIView, UITextViewDelegate {
       laidOutWidth = field.bounds.width
       textChanged()
     }
+    let scroll = fittedHeight > field.bounds.height + 0.5
+    if field.isScrollEnabled != scroll { field.isScrollEnabled = scroll }
   }
 
   /// One to seven lines tall; past seven it scrolls.
   private func textChanged() {
     placeholder.setHiddenIfChanged(!field.text.isEmpty)
+    updateCommands()
     refreshSend()
     guard let font = field.font else { return }
     let width = field.bounds.width > 0 ? field.bounds.width : 300
@@ -417,13 +705,30 @@ final class ComposerView: UIView, UITextViewDelegate {
     let line = ceil(font.lineHeight)
     let most = ceil(font.lineHeight * 7)
     let height = min(max(fits, line), most)
-    field.isScrollEnabled = fits > most
+    fittedHeight = fits
+    minimumFieldHeight.constant = line
+    setNeedsLayout()
     if fieldHeight.constant != height {
       fieldHeight.constant = height
-      if window != nil {
+      if window != nil && !UIAccessibility.isReduceMotionEnabled {
         UIView.animate(withDuration: 0.15) { self.window?.layoutIfNeeded() }
       }
     }
+  }
+
+  func insert(_ text: String) {
+    guard !text.isEmpty else { return }
+    let current = field.text ?? ""
+    let gap = current.isEmpty || current.hasSuffix("\n\n") ? "" : current.hasSuffix("\n") ? "\n" : "\n\n"
+    setText(current + gap + text)
+    field.selectedRange = NSRange(location: field.text.utf16.count, length: 0)
+    focus()
+    field.scrollRangeToVisible(field.selectedRange)
+  }
+
+  func quote(_ text: String) {
+    insert(text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+      .map { "> " + $0 }.joined(separator: "\n") + "\n\n")
   }
 
   func focus() {
@@ -433,7 +738,12 @@ final class ComposerView: UIView, UITextViewDelegate {
   // MARK: Sending
 
   private func sendOrStop() {
+    guard !showsStop || model.link?.phase == .open else {
+      problem("Reconnect to stop this turn.")
+      return
+    }
     if showsStop {
+      mic.stop()
       UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
       onStop()
     } else {
@@ -441,59 +751,75 @@ final class ComposerView: UIView, UITextViewDelegate {
     }
   }
 
-  private func send() {
+  private var sendImmediately: Bool?
+  private var planFirst = false
+
+  func send() {
     guard canSend else { return }
+    mic.stop()
+    Drafts.shared.flush(savedKey)
     let value = trimmed
     let kept = images
     let paths = kept.compactMap(\.path)
     for image in kept {
       if let path = image.path { model.images[path] = image.image }
     }
-    sending = true
-    setText("")
+    let key = savedKey
+    let mine = lease
+    guard let owner = Drafts.shared.computer, Drafts.shared.owns(key, mine) else { return }
+    let previous = retry.flatMap { $0.matches(value, paths) ? $0 : nil }
+    let send = DraftSubmission(id: previous?.id ?? "local:" + UUID().uuidString,
+      threadId: previous?.threadId ?? (key.hasPrefix("new:") ? "" : key),
+      key: key, text: value, paths: paths, photoCount: kept.count)
+    let setup = state.setup
+    let parent = PhoneQueue.shared.newChat(key)
+    let prompt = WaitingPrompt(id: send.id, key: parent?.key ?? key, threadId: parent == nil ? send.threadId : "", text: value,
+      pictures: kept.map { .init(upload: UUID(), bytes: $0.jpeg ?? Data(), path: $0.path) },
+      source: setup.sourceKey ?? "", model: setup.model ?? "", effort: setup.effort ?? "",
+      tier: setup.tier ?? "", access: setup.access, isolate: parent?.isolate ?? model.newChat.isolate, plan: planFirst,
+      chatTitle: model.chats.chats.first(where: { $0.id == key })?.title,
+      conversation: parent?.group ?? (send.threadId.isEmpty ? send.id : nil), created: Date.now.timeIntervalSince1970 * 1000,
+      sourceName: setup.sourceName, modelName: setup.modelName, mark: setup.mark)
+    for (picture, image) in zip(prompt.pictures, kept) {
+      model.images[picture.path ?? picture.upload.uuidString] = image.image
+    }
+    let steer = state.running && state.canSteer &&
+      (sendImmediately ?? (model.area("whileWorking", as: String.self) == "now"))
+    sendImmediately = nil
+    planFirst = false
+    inFlight = .init(text: field.text, images: kept, submission: send)
     images = []
+    setText("")
     imagesChanged()
     UIImpactFeedbackGenerator(style: .light).impactOccurred()
     Task {
+      defer { Drafts.shared.finishedSending(key) }
       do {
-        try await onSend(value, paths)
+        guard lease == mine, Drafts.shared.owns(key, mine) else { return }
+        try await Drafts.shared.stage(key, snapshot(), lease: mine)
+        try await PhoneQueue.shared.append(prompt, owner: owner, steer: steer)
+        guard lease == mine, Drafts.shared.owns(key, mine) else { return }
+        finish(true)
+        onSend(send)
       } catch {
-        // Nothing is lost: the prompt goes back into the field.
-        setText(value)
-        images = kept
-        imagesChanged()
+        guard lease == mine, Drafts.shared.owns(key, mine) else { return }
+        if (error as? ActionError)?.message == "submission_unconfirmed" {
+          checking = true
+          checkDelivery()
+          return
+        }
+        finish(false)
         problem(error.localizedDescription)
         UINotificationFeedbackGenerator().notificationOccurred(.error)
       }
-      sending = false
-      refreshSend()
     }
   }
 
   private func setText(_ text: String) {
+    mic.stop()
     field.text = text
-    model.drafts[draftKey] = text
+    saveDraft()
     textChanged()
-  }
-
-  /// Brings a queued prompt back into the input, ahead of anything typed since.
-  private func edit(_ id: String) {
-    guard let onEdit else { return }
-    Task {
-      do {
-        let taken = try await onEdit(id)
-        let typed = trimmed
-        setText(typed.isEmpty ? taken.text : "\(taken.text)\n\n\(field.text ?? "")")
-        let placeholder = Tabler.image("photo")
-        for path in taken.attachments where !images.contains(where: { $0.path == path }) {
-          images.append(PendingImage(image: model.images[path] ?? placeholder, path: path))
-        }
-        imagesChanged()
-        focus()
-      } catch {
-        problem(error.localizedDescription)
-      }
-    }
   }
 
   private func problem(_ message: String) {
@@ -512,26 +838,42 @@ final class ComposerView: UIView, UITextViewDelegate {
     return items
   }
 
-  fileprivate func add(_ image: UIImage) {
+  func attach(_ image: UIImage) {
+    guard state.setup.images else { return problem("Choose a model that accepts pictures.") }
+    guard images.count < 8 else { return problem("Attach up to eight pictures at once.") }
     let pending = PendingImage(image: image)
     images.append(pending)
+    upload(pending.id)
+  }
+
+  private func markUp(_ id: UUID) {
+    guard let pending = images.first(where: { $0.id == id }) else { return }
+    guard !pending.standIn else { return problem("This picture is still on your computer. Try again in a moment.") }
+    let editor = MarkupController(image: pending.image) { [weak self] image, notes in
+      guard let self, let index = self.images.firstIndex(where: { $0.id == id }) else { return }
+      let replacement = PendingImage(image: image)
+      self.images[index] = replacement
+      self.upload(replacement.id)
+      if let notes { self.insert(notes) }
+    }
+    editor.modalPresentationStyle = .fullScreen
+    host?.present(editor, animated: true)
+  }
+
+  private func upload(_ id: UUID) {
+    guard let index = images.firstIndex(where: { $0.id == id }) else { return }
+    images[index].failed = false
+    let pending = images[index]
     imagesChanged()
-    Task {
-      do {
-        guard let data = image.scaledForUpload().jpegData(compressionQuality: 0.8) else {
-          throw ActionError(message: "That picture could not be prepared.")
-        }
-        let saved = try await model.request(
-          SavedImage.self,
-          ["type": "attach", "mimeType": "image/jpeg", "data": data.base64EncodedString()]
-        )
-        if let index = images.firstIndex(where: { $0.id == pending.id }) {
-          images[index].path = saved.path
-        }
-      } catch {
-        images.removeAll { $0.id == pending.id }
-        problem(error.localizedDescription)
-      }
+    Task { [weak self] in
+      let data = await Task.detached(priority: .userInitiated) {
+        pending.jpeg ?? pending.image.scaledForUpload().jpegData(compressionQuality: 0.8)
+      }.value
+      guard let self, Drafts.shared.owns(savedKey, lease),
+        let index = images.firstIndex(where: { $0.id == id }) else { return }
+      images[index].jpeg = data
+      if let data, let scaled = UIImage(data: data) { images[index].image = scaled }
+      images[index].failed = data == nil
       imagesChanged()
     }
   }
@@ -541,6 +883,7 @@ final class ComposerView: UIView, UITextViewDelegate {
   }
 
   private func imagesChanged() {
+    saveDraft()
     strip.show(images)
     let hidden = images.isEmpty
     if stripBox.isHidden != hidden {
@@ -558,7 +901,13 @@ final class ComposerView: UIView, UITextViewDelegate {
     UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
     // The keyboard goes away before the panel covers it.
     endEditing(true)
-    host?.present(SetupPanelController(setup: liveSetup, actions: actions), animated: false)
+    let panel = SetupPanelController(setup: liveSetup, actions: actions)
+    if traitCollection.userInterfaceIdiom == .pad, traitCollection.horizontalSizeClass == .regular {
+      panel.modalPresentationStyle = .popover
+      panel.popoverPresentationController?.sourceView = chip
+      panel.popoverPresentationController?.sourceRect = chip.bounds
+    }
+    host?.present(panel, animated: panel.modalPresentationStyle == .popover)
   }
 
   private func accessMenu() -> [UIMenuElement] {
@@ -579,6 +928,7 @@ final class ComposerView: UIView, UITextViewDelegate {
 /// bolt for a faster tier, the reasoning level and a chevron. It opens the
 /// panel that changes them.
 private final class SetupChip: UIControl {
+  lazy var controlHeight = heightAnchor.constraint(equalToConstant: ComposerView.control)
   private let mark = ProviderMarkView()
   private let name = UILabel()
   private let fast = UIImageView()
@@ -623,6 +973,7 @@ private final class SetupChip: UIControl {
     let font = UIFont.app(.subheadline, weight: .medium, traits: traits)
     name.font = font
     effort.font = font
+    controlHeight.constant = max(ComposerView.control, ceil(font.lineHeight) + 8)
   }
 
   func paint(_ traits: UITraitCollection) {
@@ -671,6 +1022,13 @@ extension UIColor {
 
 /// A button that gives a little under the finger, as iOS's own buttons do.
 final class PressableButton: UIButton {
+  var hitInset: CGFloat = 0
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    guard hitInset > 0 else { return super.point(inside: point, with: event) }
+    return bounds.insetBy(dx: -hitInset, dy: -hitInset).contains(point)
+  }
+
   override var isHighlighted: Bool {
     didSet {
       UIView.animate(springDuration: 0.18, bounce: 0) {
@@ -693,7 +1051,8 @@ private final class PhotoSource: NSObject, PHPickerViewControllerDelegate, UIIma
 
   func pickFromLibrary() {
     var configuration = PHPickerConfiguration()
-    configuration.selectionLimit = 4
+    configuration.selectionLimit = 8
+    configuration.selection = .ordered
     configuration.filter = .images
     let picker = PHPickerViewController(configuration: configuration)
     picker.delegate = self
@@ -710,18 +1069,22 @@ private final class PhotoSource: NSObject, PHPickerViewControllerDelegate, UIIma
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
-    for result in results {
-      let provider = result.itemProvider
-      guard provider.canLoadObject(ofClass: UIImage.self) else {
-        composer?.couldNotRead()
-        continue
-      }
-      provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-        let image = object as? UIImage
-        Task { @MainActor in
-          guard let composer = self?.composer else { return }
-          if let image { composer.add(image) } else { composer.couldNotRead() }
+    // Keep the order the user picked, even if a photo has to come from iCloud.
+    composer?.arriving += results.count
+    Task { @MainActor [weak composer] in
+      for result in results {
+        defer { composer?.arriving -= 1 }
+        let provider = result.itemProvider
+        guard provider.canLoadObject(ofClass: UIImage.self) else {
+          composer?.couldNotRead()
+          continue
         }
+        let image: UIImage? = await withCheckedContinuation { continuation in
+          provider.loadObject(ofClass: UIImage.self) { object, _ in
+            continuation.resume(returning: object as? UIImage)
+          }
+        }
+        if let image { composer?.attach(image) } else { composer?.couldNotRead() }
       }
     }
   }
@@ -729,7 +1092,7 @@ private final class PhotoSource: NSObject, PHPickerViewControllerDelegate, UIIma
   func imagePickerController(
     _ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
   ) {
-    if let image = info[.originalImage] as? UIImage { composer?.add(image) }
+    if let image = info[.originalImage] as? UIImage { composer?.attach(image) }
     picker.dismiss(animated: true)
   }
 
@@ -738,442 +1101,10 @@ private final class PhotoSource: NSObject, PHPickerViewControllerDelegate, UIIma
   }
 }
 
-/// What waits behind the running turn, in the order it will run. Drag a
-/// prompt by its handle to reorder, tap it to edit, hold it for the rest.
-private final class QueueView: UIView, UIContextMenuInteractionDelegate {
-  var canSteer = false
-  var canEdit = false
-  var onSteer: (String) -> Void = { _ in }
-  var onUnqueue: (String) -> Void = { _ in }
-  var onReorder: (String, _ index: Int) -> Void = { _, _ in }
-  var onEdit: (String) -> Void = { _ in }
-
-  private let header = UILabel()
-  private let list = UIStackView()
-  private let divider = UIView()
-  private var items: [QueuedView] = []
-  private var rows: [String: QueueRow] = [:]
-  /// The order a drop chose, shown until the queue itself arrives in it.
-  private var dropped: [String]?
-  private var dragging: String?
-  private var dragOffset: CGFloat = 0
-  private var traits = UITraitCollection.current
-  private let spacing: CGFloat = 2
-  /// A context menu lifts a row out and puts it back when it closes; a row moved or
-  /// removed before then came back still dressed as the lifted preview. The queue
-  /// and the menu's own actions wait for it.
-  private var menuShown = false
-  private var shownAfterMenu: (items: [QueuedView], canSteer: Bool)?
-  private var afterMenu: [() -> Void] = []
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    header.textColor = .secondaryLabel
-    list.axis = .vertical
-    list.spacing = spacing
-    divider.backgroundColor = .separator
-    let column = UIStackView(arrangedSubviews: [header, list, divider])
-    column.axis = .vertical
-    column.setCustomSpacing(6, after: header)
-    column.setCustomSpacing(10, after: list)
-    divider.heightAnchor.constraint(equalToConstant: 1 / max(1, traitCollection.displayScale)).isActive = true
-    addPinned(column)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  /// `traits` come from the composer, whose trait change reaches this view later.
-  func applyFonts(_ traits: UITraitCollection) {
-    self.traits = traits
-    header.font = .app(.caption1, weight: .semibold, traits: traits)
-    for row in rows.values { row.applyFonts(traits) }
-  }
-
-  private var shown: [QueuedView] {
-    guard let dropped else { return items }
-    let byId = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-    let ordered = dropped.compactMap { byId[$0] }
-    return ordered.count == items.count ? ordered : items
-  }
-
-  func show(_ next: [QueuedView], canSteer: Bool, animated: Bool) {
-    if menuShown {
-      shownAfterMenu = (next, canSteer)
-      return
-    }
-    if next.map(\.id) != items.map(\.id) { dropped = nil }
-    items = next
-    self.canSteer = canSteer
-    let order = shown
-    header.text = order.count == 1 ? "Up next" : "Up next · \(order.count)"
-    let keep = Set(order.map(\.id))
-    for (id, row) in rows where !keep.contains(id) {
-      rows[id] = nil
-      guard animated else {
-        row.removeFromSuperview()
-        continue
-      }
-      UIView.animate(springDuration: 0.32, bounce: 0) {
-        row.alpha = 0
-        row.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
-        row.setHiddenIfChanged(true)
-      } completion: { _ in
-        row.removeFromSuperview()
-      }
-    }
-    var inserted: [QueueRow] = []
-    for item in order {
-      let row = rows[item.id] ?? makeRow(item.id, inserted: &inserted, animated: animated)
-      row.show(
-        item, canSteer: canSteer && !item.pending, canEdit: canEdit && !item.pending,
-        canDrag: !item.pending && order.count > 1)
-    }
-    // The rows in the queue's order, after any still fading out.
-    let live = order.compactMap { rows[$0.id] }
-    if list.arrangedSubviews.compactMap({ $0 as? QueueRow }).filter(live.contains) != live {
-      for row in live {
-        list.removeArrangedSubview(row)
-        list.addArrangedSubview(row)
-      }
-    }
-    guard animated, !inserted.isEmpty else { return }
-    for row in inserted {
-      row.alpha = 0
-      row.transform = CGAffineTransform(translationX: 0, y: 10)
-    }
-    UIView.animate(springDuration: 0.32, bounce: 0) {
-      for row in inserted {
-        row.setHiddenIfChanged(false)
-        row.alpha = 1
-        row.transform = .identity
-      }
-      self.window?.layoutIfNeeded()
-    }
-  }
-
-  private func makeRow(_ id: String, inserted: inout [QueueRow], animated: Bool) -> QueueRow {
-    let row = QueueRow()
-    row.applyFonts(traits)
-    row.onEdit = { [weak self] in self?.onEdit(id) }
-    row.onSteer = { [weak self] in self?.onSteer(id) }
-    row.onRemove = { [weak self] in self?.onUnqueue(id) }
-    row.handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
-    row.addInteraction(UIContextMenuInteraction(delegate: self))
-    row.queueId = id
-    rows[id] = row
-    if animated {
-      row.setHiddenIfChanged(true)
-      inserted.append(row)
-    }
-    return row
-  }
-
-  // MARK: Dragging
-
-  @objc private func dragged(_ pan: UIPanGestureRecognizer) {
-    guard let row = pan.view?.superview(of: QueueRow.self), let id = row.queueId else { return }
-    let order = shown
-    switch pan.state {
-    case .began:
-      dragging = id
-      dragOffset = 0
-      list.bringSubviewToFront(row)
-      UIImpactFeedbackGenerator(style: .light).impactOccurred()
-      UIView.animate(springDuration: 0.2, bounce: 0) { row.lifted = true }
-    case .changed:
-      let before = target(of: id, in: order)
-      dragOffset = pan.translation(in: self).y
-      row.transform = CGAffineTransform(translationX: 0, y: dragOffset).scaledBy(x: 1.02, y: 1.02)
-      let after = target(of: id, in: order)
-      if after != before {
-        UISelectionFeedbackGenerator().selectionChanged()
-        UIView.animate(springDuration: 0.25, bounce: 0) { self.stepAside(order) }
-      }
-    case .ended, .cancelled, .failed:
-      let to = target(of: id, in: order)
-      let from = order.firstIndex { $0.id == id }
-      UIView.animate(springDuration: 0.28, bounce: 0) {
-        if to != from { self.reorder(id, to: to, in: order) }
-        self.dragging = nil
-        self.dragOffset = 0
-        for other in self.rows.values { other.transform = .identity }
-        row.lifted = false
-        self.layoutIfNeeded()
-      }
-    default:
-      break
-    }
-  }
-
-  private func reorder(_ id: String, to index: Int, in order: [QueuedView]) {
-    var ids = order.map(\.id)
-    guard let from = ids.firstIndex(of: id) else { return }
-    ids.remove(at: from)
-    ids.insert(id, at: min(index, ids.count))
-    dropped = ids
-    for (position, each) in ids.enumerated() {
-      guard let row = rows[each] else { continue }
-      list.removeArrangedSubview(row)
-      list.insertArrangedSubview(row, at: position)
-    }
-    onReorder(id, index)
-  }
-
-  private func height(_ id: String) -> CGFloat {
-    (rows[id]?.bounds.height ?? 40) + spacing
-  }
-
-  /// Where the dragged prompt would land: past every neighbour it has moved halfway over.
-  private func target(of id: String, in order: [QueuedView]) -> Int {
-    guard let from = order.firstIndex(where: { $0.id == id }) else { return 0 }
-    var index = from
-    var left = dragOffset
-    if left > 0 {
-      while index + 1 < order.count {
-        let next = height(order[index + 1].id)
-        guard left > next / 2 else { break }
-        left -= next
-        index += 1
-      }
-    } else {
-      while index > 0 {
-        let previous = height(order[index - 1].id)
-        guard -left > previous / 2 else { break }
-        left += previous
-        index -= 1
-      }
-    }
-    return index
-  }
-
-  /// The prompts the dragged one passes step aside for it.
-  private func stepAside(_ order: [QueuedView]) {
-    guard let dragging, let from = order.firstIndex(where: { $0.id == dragging }) else { return }
-    let to = target(of: dragging, in: order)
-    let gap = height(dragging)
-    for (index, item) in order.enumerated() where item.id != dragging {
-      let shift: CGFloat = from < index && index <= to ? -gap : to <= index && index < from ? gap : 0
-      rows[item.id]?.transform = CGAffineTransform(translationX: 0, y: shift)
-    }
-  }
-
-  // MARK: Menu
-
-  func contextMenuInteraction(
-    _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
-    animator: (any UIContextMenuInteractionAnimating)?
-  ) {
-    menuShown = true
-  }
-
-  func contextMenuInteraction(
-    _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
-    animator: (any UIContextMenuInteractionAnimating)?
-  ) {
-    let settle = { [weak self] in
-      guard let self else { return }
-      self.menuShown = false
-      if let next = self.shownAfterMenu {
-        self.shownAfterMenu = nil
-        self.show(next.items, canSteer: next.canSteer, animated: self.window != nil)
-      }
-      let work = self.afterMenu
-      self.afterMenu = []
-      for run in work { run() }
-    }
-    if let animator { animator.addCompletion(settle) } else { settle() }
-  }
-
-  /// Runs `work` now, or once a menu that holds a row has closed.
-  private func afterMenuCloses(_ work: @escaping () -> Void) {
-    if menuShown { afterMenu.append(work) } else { work() }
-  }
-
-  func contextMenuInteraction(
-    _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
-  ) -> UIContextMenuConfiguration? {
-    guard dragging == nil, let row = interaction.view as? QueueRow, let id = row.queueId,
-      let item = items.first(where: { $0.id == id })
-    else { return nil }
-    let order = shown
-    let position = (order.firstIndex { $0.id == id } ?? 0) + 1
-    let count = order.count
-    let traits = traits
-    return UIContextMenuConfiguration(identifier: id as NSString) {
-      QueuePreview(
-        title: "Queued \(position) of \(count)", text: item.text.isEmpty ? "Pictures only" : item.text, traits: traits)
-    } actionProvider: { [weak self] _ in
-      guard let self else { return nil }
-      var actions: [UIMenuElement] = []
-      if self.canEdit && !item.pending {
-        actions.append(UIAction(title: "Edit", image: Tabler.image("pencil")) { _ in
-          self.afterMenuCloses { self.onEdit(id) }
-        })
-      }
-      if self.canSteer && !item.pending {
-        actions.append(UIAction(title: "Send Now", image: Tabler.image("circle-arrow-up")) { _ in
-          self.afterMenuCloses { self.onSteer(id) }
-        })
-      }
-      if id != order.first?.id && !item.pending {
-        actions.append(
-          UIAction(title: "Move to Top", image: Tabler.image("arrow-bar-to-up")) { _ in
-            self.afterMenuCloses {
-              UIView.animate(springDuration: 0.28, bounce: 0) {
-                self.reorder(id, to: 0, in: self.shown)
-                self.layoutIfNeeded()
-              }
-            }
-          })
-      }
-      actions.append(
-        UIAction(
-          title: "Remove", image: Tabler.image("trash"), attributes: item.pending ? [.destructive, .disabled] : .destructive
-        ) { _ in self.afterMenuCloses { self.onUnqueue(id) } })
-      return UIMenu(children: actions)
-    }
-  }
-}
-
-/// One queued prompt: the handle to drag it by, its words, and its buttons.
-private final class QueueRow: UIView {
-  var queueId: String?
-  var onEdit: () -> Void = {}
-  var onSteer: () -> Void = {}
-  var onRemove: () -> Void = {}
-  let handle = UIImageView(image: Tabler.image("grip-horizontal", size: 17))
-  private let text = UILabel()
-  private let pictures = UILabel()
-  private let body = UIControl()
-  private let steer = UIButton(type: .system)
-  private let remove = UIButton(type: .system)
-  private let ground = UIView()
-
-  /// Picked up and following the finger, on its own ground.
-  var lifted = false {
-    didSet { ground.alpha = lifted ? 1 : 0 }
-  }
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    ground.backgroundColor = .systemBackground
-    ground.layer.cornerRadius = 12
-    ground.layer.cornerCurve = .continuous
-    ground.layer.shadowColor = UIColor.black.cgColor
-    ground.layer.shadowOpacity = 0.12
-    ground.layer.shadowRadius = 10
-    ground.layer.shadowOffset = CGSize(width: 0, height: 4)
-    ground.alpha = 0
-    addPinned(ground)
-
-    handle.tintColor = .tertiaryLabel
-    handle.contentMode = .center
-    handle.isUserInteractionEnabled = true
-    handle.accessibilityLabel = "Reorder"
-    text.textColor = .label
-    text.numberOfLines = 2
-    pictures.textColor = .secondaryLabel
-    let words = UIStackView(arrangedSubviews: [text, pictures])
-    words.axis = .vertical
-    words.spacing = 3
-    words.alignment = .leading
-    words.isUserInteractionEnabled = false
-    body.addPinned(words)
-    body.addAction(UIAction { [weak self] _ in self?.onEdit() }, for: .touchUpInside)
-    body.accessibilityHint = "Edit"
-    steer.setImage(Tabler.image("circle-arrow-up", size: 21), for: .normal)
-    steer.tintColor = .secondaryLabel
-    steer.accessibilityLabel = "Send now"
-    steer.addAction(UIAction { [weak self] _ in self?.onSteer() }, for: .touchUpInside)
-    remove.setImage(Tabler.image("x", size: 15), for: .normal)
-    remove.tintColor = .tertiaryLabel
-    remove.accessibilityLabel = "Remove from the queue"
-    remove.addAction(UIAction { [weak self] _ in self?.onRemove() }, for: .touchUpInside)
-
-    let row = UIStackView(arrangedSubviews: [handle, body, steer, remove])
-    row.axis = .horizontal
-    row.alignment = .center
-    row.spacing = 6
-    addPinned(row, insets: UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 4))
-    NSLayoutConstraint.activate([
-      handle.widthAnchor.constraint(equalToConstant: 28),
-      handle.heightAnchor.constraint(equalToConstant: 36),
-      steer.widthAnchor.constraint(equalToConstant: 30),
-      steer.heightAnchor.constraint(equalToConstant: 30),
-      remove.widthAnchor.constraint(equalToConstant: 30),
-      remove.heightAnchor.constraint(equalToConstant: 30),
-    ])
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  func applyFonts(_ traits: UITraitCollection) {
-    text.font = .app(.subheadline, traits: traits)
-    pictures.font = .app(.caption1, traits: traits)
-  }
-
-  func show(_ item: QueuedView, canSteer: Bool, canEdit: Bool, canDrag: Bool) {
-    text.text = item.text
-    text.setHiddenIfChanged(item.text.isEmpty)
-    if item.images > 0 {
-      let line = NSMutableAttributedString(attachment: NSTextAttachment(image: Tabler.image("photo", size: 13)))
-      line.append(NSAttributedString(string: item.images == 1 ? " 1 picture" : " \(item.images) pictures"))
-      pictures.attributedText = line
-      pictures.setHiddenIfChanged(false)
-    } else {
-      pictures.setHiddenIfChanged(true)
-    }
-    steer.setHiddenIfChanged(!canSteer)
-    body.isEnabled = canEdit
-    remove.isEnabled = !item.pending
-    handle.gestureRecognizers?.forEach { $0.isEnabled = canDrag }
-    alpha = item.pending ? 0.5 : 1
-  }
-}
-
-/// A queued prompt held up on its own, since the row lives on the composer's glass.
-private final class QueuePreview: UIViewController {
-  private let heading: String
-  private let text: String
-  /// The chat's, as a preview is drawn outside it.
-  private let traits: UITraitCollection
-
-  init(title: String, text: String, traits: UITraitCollection) {
-    heading = title
-    self.text = text
-    self.traits = traits
-    super.init(nibName: nil, bundle: nil)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    view.backgroundColor = .systemBackground
-    let title = UILabel()
-    title.text = heading
-    title.font = .app(.caption1, weight: .semibold, traits: traits)
-    title.textColor = .secondaryLabel
-    let body = UILabel()
-    body.text = text
-    body.font = .app(.subheadline, traits: traits)
-    body.numberOfLines = 0
-    let column = UIStackView(arrangedSubviews: [title, body])
-    column.axis = .vertical
-    column.spacing = 4
-    view.addPinned(column, insets: UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16))
-    let size = view.systemLayoutSizeFitting(
-      CGSize(width: 300, height: UIView.layoutFittingCompressedSize.height),
-      withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-    preferredContentSize = CGSize(width: 300, height: size.height)
-  }
-}
-
 /// The pictures waiting to go with the message, each with a way to take it back.
 private final class ImageStripView: UIScrollView {
+  var onRetry: (UUID) -> Void = { _ in }
+  var onMarkup: (UUID) -> Void = { _ in }
   var onRemove: (UUID) -> Void = { _ in }
   private let row = UIStackView()
   private var thumbs: [UUID: ImageThumb] = [:]
@@ -1208,7 +1139,9 @@ private final class ImageStripView: UIScrollView {
     for (index, pending) in images.enumerated() {
       let thumb = thumbs[pending.id] ?? {
         let made = ImageThumb()
-        made.onRemove = { [weak self] in self?.onRemove(pending.id) }
+        made.onRetry = { [weak self, id = pending.id] in self?.onRetry(id) }
+        made.onMarkup = { [weak self, id = pending.id] in self?.onMarkup(id) }
+        made.onRemove = { [weak self, id = pending.id] in self?.onRemove(id) }
         thumbs[pending.id] = made
         return made
       }()
@@ -1222,6 +1155,8 @@ private final class ImageStripView: UIScrollView {
 }
 
 private final class ImageThumb: UIView {
+  var onRetry: () -> Void = {}
+  var onMarkup: () -> Void = {}
   var onRemove: () -> Void = {}
   private let picture = UIImageView()
   private let veil = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
@@ -1241,22 +1176,11 @@ private final class ImageThumb: UIView {
     addPinned(veil)
     spinner.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
     veil.contentView.addPinned(spinner)
-    remove.setImage(Tabler.image("x", size: 13, fixed: true), for: .normal)
-    remove.tintColor = .white
-    remove.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-    remove.layer.cornerRadius = 10
-    remove.accessibilityLabel = "Remove picture"
-    remove.addAction(UIAction { [weak self] _ in self?.onRemove() }, for: .touchUpInside)
-    remove.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(remove)
-    NSLayoutConstraint.activate([
-      widthAnchor.constraint(equalToConstant: 58),
-      heightAnchor.constraint(equalToConstant: 58),
-      remove.widthAnchor.constraint(equalToConstant: 20),
-      remove.heightAnchor.constraint(equalToConstant: 20),
-      remove.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -5),
-      remove.centerYAnchor.constraint(equalTo: topAnchor, constant: 5),
-    ])
+    remove.showsMenuAsPrimaryAction = true
+    remove.tintColor = .label
+    addPinned(remove)
+    widthAnchor.constraint(equalToConstant: 58).isActive = true
+    heightAnchor.constraint(equalToConstant: 58).isActive = true
   }
 
   @available(*, unavailable)
@@ -1264,17 +1188,27 @@ private final class ImageThumb: UIView {
 
   func show(_ pending: PendingImage) {
     picture.image = pending.image
-    let uploading = pending.path == nil
+    let uploading = pending.path == nil && pending.jpeg == nil
     veil.setHiddenIfChanged(!uploading)
-    spinner.setAnimating(uploading)
+    spinner.setAnimating(uploading && !pending.failed)
+    remove.setImage(pending.failed ? Tabler.image("refresh", size: 22) : nil, for: .normal)
+    remove.accessibilityLabel = pending.failed ? "Upload failed. Picture options" :
+      uploading ? "Uploading picture" : "Picture options"
+    var actions: [UIMenuElement] = []
+    if pending.failed {
+      actions.append(UIAction(title: "Retry Upload") { [weak self] _ in self?.onRetry() })
+    }
+    actions.append(UIAction(title: "Mark Up") { [weak self] _ in self?.onMarkup() })
+    actions.append(UIAction(title: "Remove", attributes: .destructive) { [weak self] _ in self?.onRemove() })
+    remove.menu = UIMenu(children: actions)
   }
 }
 
 extension UIImage {
-  /// At most 2048 points on the long side: plenty for an agent to read, quick to send.
+  /// At most 2048 pixels on the long side: plenty for an agent to read, quick to send.
   func scaledForUpload(maxSide: CGFloat = 2048) -> UIImage {
     let longest = max(size.width, size.height)
-    guard longest > maxSide else { return self }
+    guard longest * self.scale > maxSide else { return self }
     let scale = maxSide / longest
     let target = CGSize(width: size.width * scale, height: size.height * scale)
     let format = UIGraphicsImageRendererFormat()
@@ -1308,3 +1242,160 @@ extension UIView {
     return nil
   }
 }
+
+final class QueueOverview: FormController {
+  struct Remote: Decodable {
+    struct Prompt: Decodable { let id, text: String }
+    let items: [Prompt]
+    let canSteer: Bool?
+    let held: Bool?
+    let resetAt: Double?
+    let scheduled: Bool?
+  }
+  static func caption(name: String, held: Bool, at: Double?) -> String {
+    if let at {
+      let time = Date(timeIntervalSince1970: at / 1000).formatted(date: .omitted, time: .shortened)
+      return "On " + name + " · Continues at " + time
+    }
+    return "On " + name + (held ? " · Paused" : " · Goes when this turn ends")
+  }
+
+  static var queues: [String: Remote] {
+    AppModel.shared.area("queues", as: [String: Remote].self) ?? [:]
+  }
+  static var count: Int {
+    Set(queues.values.flatMap { $0.items.map(\.id) } + PhoneQueue.shared.items.map(\.id)).count
+      + PhoneQueue.shared.inactive.values.reduce(0) { $0 + $1.count }
+  }
+
+  override func viewDidLoad() {
+    title = "Queue"
+    super.viewDidLoad()
+    navigationItem.leftBarButtonItem = UIBarButtonItem(
+      systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+    NotificationCenter.default.addObserver(self, selector: #selector(refreshQueue), name: PhoneQueue.changed, object: nil)
+  }
+  @objc private func refreshQueue() { reload() }
+
+  override func sections() -> [Section] {
+    let remote = Self.queues
+    let phone = PhoneQueue.shared
+    let name = model.link?.computerName ?? "computer"
+    let local = Dictionary(grouping: phone.items, by: \.group)
+    let groups = Set(remote.keys).union(local.keys)
+    var other: [Section] = []
+    for computer in model.link?.computers ?? [] {
+      guard let prompts = phone.inactive[computer.key] else { continue }
+      let conversations = Dictionary(grouping: prompts, by: \.group)
+      for key in conversations.keys.sorted() {
+        guard let group = conversations[key], let first = group.first else { continue }
+        let rows = group.map { prompt in
+          row(computer.key + prompt.id, prompt.text.isEmpty ? "Picture" : prompt.text, disclosure: true) { [weak self] in
+            self?.dismiss(animated: true) { AppModel.shared.send(["type": "computer.switch", "key": computer.key]) }
+          }
+        }
+        let title = first.chatTitle ?? String(first.text.prefix(50))
+        other.append(Section(id: "computer:" + computer.key + key, header: title + " · " + String(group.count),
+          footer: "On this phone · Switch to " + computer.name + " to send", rows: rows))
+      }
+    }
+    if groups.isEmpty && other.isEmpty {
+      if !phone.ready {
+        return [Section(id: "unavailable", rows: [noteRow("unavailable", "Waiting messages are not available yet.")])]
+      }
+      return [Section(id: "empty", rows: [noteRow("nothing", model.link?.phase == .open ?
+        "No messages waiting." : "No messages on this phone. Reconnect to check the computer.")])]
+    }
+    return other + groups.sorted().map { key in
+      let chat = model.chats.chats.first { $0.id == key }
+      let queue = remote[key]
+      let saved = local[key] ?? []
+      let title = chat?.title ?? saved.first?.shortTitle ?? "Chat"
+      var rows = (queue?.items ?? []).map { item in
+        row(key + item.id, item.text.isEmpty ? "Picture" : item.text, disclosure: true) { [weak self] in
+          // A sheet over the iPad sidebar can already have this chat open beside it.
+          guard let navigation = AppNavigation.current else { return }
+          let computer = AppModel.shared.link?.computerKey
+          self?.dismiss(animated: true) { [weak navigation] in
+            guard let navigation, navigation === AppNavigation.current,
+              AppModel.shared.link?.computerKey == computer else { return }
+            navigation.open(.chat(key), showQueue: true)
+          }
+        }
+      }
+      var states: [String] = []
+      if let queue, !queue.items.isEmpty {
+        states.append(Self.caption(name: name, held: queue.held == true, at: queue.scheduled == true ? queue.resetAt : nil))
+      }
+      let pending = saved.filter { item in queue?.items.contains(where: { $0.id == item.id }) != true }
+      for item in pending {
+        let detail = item.problem.map { "Could not send. " + $0 } ?? (phone.active == item.id ? "Sending" : nil)
+        let text = item.text.isEmpty ? "Picture" : item.text
+        let inspect: () -> Void = { [weak self] in self?.inspect(item) }
+        rows.append(detail.map { subtitleRow("local:" + item.id, text, detail: $0, action: inspect) }
+          ?? row("local:" + item.id, text, disclosure: true, action: inspect))
+      }
+      let count = rows.count
+      if !pending.isEmpty {
+        states.append("On this phone · Goes when you’re connected")
+        if let first = pending.first, phone.active != first.id {
+          rows.append(buttonRow("retry:" + key, "Send Now") { [weak self] in
+            Task { [weak self] in
+              do {
+                try await PhoneQueue.shared.edit(first.id, .retry)
+                if AppModel.shared.link?.phase != .open { AppModel.shared.send(["type": "reconnect"]) }
+              } catch { self?.showProblem(error.localizedDescription) }
+            }
+          })
+        }
+      }
+      if let first = queue?.items.first, model.link?.phase == .open,
+        queue?.canSteer == true || queue?.held == true {
+        rows.append(buttonRow("send:" + key, queue?.held == true ? "Resume Queue" : "Send Now") { [weak self] in
+          guard let self, let owner = Drafts.shared.computer else { return }
+          model.perform(["type": "outbox.steer", "owner": owner, "threadId": key, "id": first.id]) {
+            [weak self] error in self?.showProblem(error)
+          }
+        })
+      }
+      if let at = queue?.resetAt, let first = queue?.items.first, let owner = Drafts.shared.computer,
+        model.link?.phase == .open, at > Date.now.timeIntervalSince1970 * 1000 {
+        let scheduled = queue?.scheduled == true
+        let when = Date(timeIntervalSince1970: at / 1000).formatted(date: .omitted, time: .shortened)
+        rows.append(buttonRow("resume:" + key, scheduled ? "Cancel Continue at " + when : "Continue at " + when) { [weak self] in
+          Task { [weak self] in
+            do {
+              _ = try await AppModel.shared.request(["type": "outbox.continue", "owner": owner,
+                "threadId": key, "id": first.id, "at": scheduled ? 0 : at])
+            } catch { self?.showProblem(error.localizedDescription) }
+          }
+        })
+      }
+      return Section(id: key, header: title + " · " + String(count), footer: states.joined(separator: "\n"), rows: rows)
+    }
+  }
+
+  private func inspect(_ item: WaitingPrompt) {
+    let alert = UIAlertController(title: "On This Phone", message: item.problem ?? item.text, preferredStyle: .alert)
+    func change(_ edit: PhoneQueue.Edit) {
+      Task { [weak self] in
+        do { try await PhoneQueue.shared.edit(item.id, edit) }
+        catch { self?.showProblem(error.localizedDescription) }
+      }
+    }
+    if PhoneQueue.shared.active != item.id {
+      if !item.attempted {
+        alert.addTextField { $0.text = item.text }
+        alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak alert] _ in
+          if let text = alert?.textFields?.first?.text, !text.isEmpty { change(.replace(text)) }
+        })
+        alert.addAction(UIAlertAction(title: "Move to Top", style: .default) { _ in change(.move(0)) })
+        alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in change(.remove) })
+      }
+      alert.addAction(UIAlertAction(title: "Retry", style: .default) { _ in change(.retry) })
+    }
+    alert.addAction(UIAlertAction(title: "Close", style: .cancel))
+    present(alert, animated: true)
+  }
+}
+#endif

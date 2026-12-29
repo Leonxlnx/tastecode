@@ -17,6 +17,25 @@ const item = (patch: Partial<Item> & Pick<Item, 'id'>): Item => ({
 })
 
 describe('thread model', () => {
+  it('keeps an undo from history after a page load and scopes it to its original turn', () => {
+    const older = new ThreadModel()
+    older.apply(turn('old'))
+    older.apply({ type: 'turn.completed', turnId: 'old', status: 'completed' })
+    const model = new ThreadModel()
+    model.apply(turn('current'))
+    model.apply({ type: 'turn.completed', turnId: 'current', status: 'completed' })
+    model.apply({ type: 'diff.updated', turnId: 'current', diff: '' })
+    model.prepend(older)
+    expect(model.view()).toMatchObject({
+      latestTurn: 'current',
+      lastDiff: { turnId: 'current', changed: false },
+    })
+    model.apply({ type: 'diff.updated', turnId: 'current', diff: '+line' })
+    expect(model.view().lastDiff?.changed).toBe(true)
+    model.apply(turn('next'))
+    expect(model.view().latestTurn).toBe('next')
+  })
+
   it('replaces the prompt shown at once with the computer’s copy under the same id', () => {
     const model = new ThreadModel()
     model.addLocalMessage('local:1', 'Fix the tests', [])
@@ -26,6 +45,8 @@ describe('thread model', () => {
       type: 'item.completed',
       item: item({ id: 'local:1', role: 'user', status: 'completed', text: 'Fix the tests' }),
     })
+    // The queued reply can arrive after the live event that started this prompt.
+    model.removeLocalMessage('local:1')
     expect(model.view().items).toEqual([
       expect.objectContaining({ id: 'local:1', turnId: 'turn-1', role: 'user' }),
     ])

@@ -7,7 +7,14 @@ import type {
 } from '@harness/contracts'
 import { catalog, connection, projects, sessions } from '../state/app'
 import { effortFor, sourceKey, type Source } from '../state/catalog'
-import { findSession } from '../state/projects'
+import { listedModel } from '../state/model-names'
+import { shareChoice } from '../state/last-choice'
+import { sideChats } from './side-chats'
+import { approvalPreview } from './approval-preview'
+import { followTurn, turnAction } from './turn-undo'
+import { findSession, isArchived } from '../state/projects'
+import { stepsSaid } from '../../../ui/src/chat/words'
+import { threadParts, type ThreadView } from '../state/thread-model'
 import type { ThreadSession } from '../state/thread-session'
 import { resolveModel, setupView, unlistedModel } from '../view/catalog'
 import {
@@ -17,9 +24,11 @@ import {
   questionsView,
   rowView,
   sameRow,
+  stepItem,
   type Row,
 } from '../view/thread'
-import type { ChangesView, RowView, ThreadMetaView, ThreadPatch } from '../view/types'
+import { doingNow, stepBody, fileBody, toolSteps } from '../view/steps'
+import type { ApprovalSeen, ChangesView, RowView, ThreadMetaView, ThreadPatch } from '../view/types'
 
 type Setup = Pick<ThreadSettings, 'model' | 'effort' | 'serviceTier'>
 
@@ -27,7 +36,13 @@ type Setup = Pick<ThreadSettings, 'model' | 'effort' | 'serviceTier'>
 type ResolvedSetup = { model: Model | undefined; setup: Setup }
 
 /** Where chats this phone just started run, until the computer's list names them. */
-export const startedSources = new Map<string, string>()
+export const startedSources = new Map<string, { source: string; project: string; title?: string }>()
+let sourceOwner: string | undefined
+export function reconcileStartedSources(owner: string | undefined, listed: readonly string[] = []) {
+  if (owner !== sourceOwner) startedSources.clear()
+  sourceOwner = owner
+  if (startedSources.size) for (const id of listed) startedSources.delete(id)
+}
 
 /** The tier to keep when the model changes: only one the new model offers. */
 function tierFor(model: Model | undefined, chosen: string | undefined): string | undefined {
@@ -40,8 +55,11 @@ function tierFor(model: Model | undefined, chosen: string | undefined): string |
  */
 export class OpenThread {
   readonly session: ThreadSession
-  #rows = new Map<string, { row: Row; view: RowView }>()
+  #rows = new Map<string, { row: Row; view: RowView; count: number }>()
   #order: string[] = []
+  #after: string | null = null
+  #stepCount = 0
+  #cwd = ''
   #sent = false
   /** The chat's setup as the computer keeps it, shared with every other client. */
   #settings: ThreadSettings = {}
@@ -52,14 +70,22 @@ export class OpenThread {
   /** That move until it is done, so a turn or a setup change waits for it. */
   #move: Promise<void> | undefined
   #unsubscribe: Array<() => void>
-  #scheduled = false
+  #scheduled?: ReturnType<typeof setTimeout>
+  #closed = false
+  #previous?: ThreadView
+  #prefix = 0
 
   constructor(
     readonly threadId: string,
     private readonly push: (patch: ThreadPatch) => void,
+    readonly opening = '',
   ) {
     this.session = sessions.acquire(threadId)
     this.#unsubscribe = [
+      followTurn(threadId, () => {
+        this.schedule()
+        if (!turnAction(threadId, this.session.state.get().view)?.busy) void this.readChanges()
+      }),
       this.session.state.subscribe(() => this.flush()),
       projects.state.subscribe(() => this.schedule()),
       catalog.state.subscribe(() => this.schedule()),
@@ -74,15 +100,21 @@ export class OpenThread {
     void this.readChanges()
   }
 
+  #settingsRevision = 0
+
   async readSettings(): Promise<void> {
+    if (this.#closed) return
+    const revision = ++this.#settingsRevision
     try {
-      this.#adopt(await connection.request('thread.settings', { threadId: this.threadId }))
+      const settings = await connection.request('thread.settings', { threadId: this.threadId })
+      if (revision === this.#settingsRevision) this.#adopt(settings)
     } catch {
       // The next reconnect reads it again; until then the chat shows its defaults.
     }
   }
 
   #adopt(settings: ThreadSettings): void {
+    this.#settingsRevision++
     if (JSON.stringify(settings) === JSON.stringify(this.#settings)) return
     this.#settings = settings
     this.flush()
@@ -94,12 +126,15 @@ export class OpenThread {
     const previous = this.#settings
     const next = { ...setup, ...(previous.approval ? { approval: previous.approval } : {}) }
     this.#adopt(next)
+    const revision = this.#settingsRevision
     try {
-      this.#adopt(
-        await connection.request('thread.setSettings', { threadId: this.threadId, ...setup }),
-      )
+      const settings = await connection.request('thread.setSettings', {
+        threadId: this.threadId,
+        ...setup,
+      })
+      if (revision === this.#settingsRevision) this.#adopt(settings)
     } catch (error) {
-      this.#adopt(previous)
+      if (revision === this.#settingsRevision) this.#adopt(previous)
       throw error
     }
   }
@@ -107,6 +142,7 @@ export class OpenThread {
   /** Waits for a move under way, whether or not it worked. */
   async #settled(): Promise<void> {
     await this.#move?.catch(() => undefined)
+    if (this.#closed) throw Error('This chat is no longer open.')
   }
 
   #current(): ResolvedSetup {
@@ -116,7 +152,7 @@ export class OpenThread {
     // A model the source does not list, such as one the desktop added by hand,
     // stays the chat's model; falling back would send the next turn elsewhere.
     const model =
-      (wanted ? source?.models.find((entry) => entry.id === wanted) : undefined) ??
+      (wanted && source ? listedModel(source.models, wanted) : undefined) ??
       (wanted ? unlistedModel(wanted, this.#settings.effort) : undefined) ??
       resolveModel(source, undefined, this.session.state.get().view.model)
     const effort = effortFor(model, this.#settings.effort)
@@ -132,6 +168,9 @@ export class OpenThread {
   }
 
   close(): void {
+    if (this.#closed) return
+    this.#closed = true
+    clearTimeout(this.#scheduled)
     for (const unsubscribe of this.#unsubscribe) unsubscribe()
     this.#unsubscribe = []
     sessions.release(this.threadId)
@@ -139,33 +178,105 @@ export class OpenThread {
 
   /** Coalesces list and catalog changes, which arrive in bursts, into one update. */
   schedule(): void {
-    if (this.#scheduled) return
-    this.#scheduled = true
-    setTimeout(() => {
-      this.#scheduled = false
+    if (this.#closed || this.#scheduled !== undefined) return
+    this.#scheduled = setTimeout(() => {
+      this.#scheduled = undefined
       this.flush()
     }, 0)
   }
 
+  resend(): void {
+    this.#sent = false
+    this.#previous = undefined
+    this.#rows.clear()
+    this.flush()
+  }
+
   flush(): void {
+    if (this.#closed) return
     const screen = this.session.state.get()
-    const rows = buildRows(screen.view)
+    const found = findSession(projects.state.get().projects, this.threadId)
+    const cwd = found?.session.worktreePath ?? found?.project.path ?? ''
+    if (this.#cwd !== cwd) {
+      this.#rows.clear()
+      this.#previous = undefined
+    }
+    this.#cwd = cwd
+    if (this.#previous === screen.view) {
+      this.push({ meta: this.meta(), rows: [], order: null, reset: false })
+      return
+    }
+    const split = threadParts(screen.view)
+    const reuse = split && this.#previous && threadParts(this.#previous)?.history === split.history
+    const offset = reuse ? this.#prefix : 0
+    let rows = split ? buildRows(screen.view, split.active) : buildRows(screen.view)
+    if (!reuse) {
+      const prefix = split ? buildRows(screen.view, split.history) : []
+      this.#prefix = prefix.length
+      if (prefix.length) rows = prefix.concat(rows)
+    }
+    this.#previous = screen.view
     const changed: RowView[] = []
     const order: string[] = []
     const seen = new Set<string>()
+    this.#stepCount = 0
+    this.#after = null
+    let opening = true
     for (const row of rows) {
+      // Like chat/rows.lineAfter, leave the first reply over the line once work follows.
+      if (
+        opening &&
+        screen.view.running &&
+        ('item' in row ? row.item.turnId : row.turnId) === screen.view.activeTurnId
+      ) {
+        if (row.kind === 'user') this.#after = row.key
+        else if (row.kind === 'assistant') {
+          if (row !== rows.at(-1)) this.#after = row.key
+          opening = false
+        } else if (
+          row.kind !== 'notice' &&
+          !(row.kind === 'steps' && row.items.every((i) => i.type === 'reasoning'))
+        )
+          opening = false
+      }
       order.push(row.key)
       seen.add(row.key)
-      const cached = this.#rows.get(row.key)
-      if (cached && sameRow(cached.row, row) && !this.#timingChanged(cached.view, row)) continue
-      const view = rowView(row, screen.view)
-      this.#rows.set(row.key, { row, view })
-      changed.push(view)
+      let entry = this.#rows.get(row.key)
+      if (!entry || !sameRow(entry.row, row)) {
+        const view = rowView(
+          row,
+          screen.view,
+          cwd,
+          row.kind === 'assistant' && row.item.subagent?.check
+            ? catalog.state.get().sources
+            : undefined,
+        )
+        const count =
+          view.kind === 'steps' && !view.settled
+            ? view.runs.reduce(
+                (n, run) =>
+                  run.steps.reduce(
+                    (sum, step) => sum + Number(step.icon !== 'thinking' && step.icon !== 'note'),
+                    n,
+                  ),
+                0,
+              )
+            : 0
+        entry = { row, view, count }
+        this.#rows.set(row.key, entry)
+        changed.push(view)
+      }
+      if (row.kind === 'steps' && row.turnId === screen.view.activeTurnId)
+        this.#stepCount += entry.count
     }
-    for (const key of this.#rows.keys()) if (!seen.has(key)) this.#rows.delete(key)
+    for (let i = offset; i < this.#order.length; i++) {
+      const key = this.#order[i]!
+      if (!seen.has(key)) this.#rows.delete(key)
+    }
     const orderChanged =
-      order.length !== this.#order.length || order.some((key, index) => key !== this.#order[index])
-    this.#order = order
+      order.length + offset !== this.#order.length ||
+      order.some((key, i) => this.#order[i + offset] !== key)
+    if (orderChanged) this.#order = offset ? this.#order.slice(0, offset).concat(order) : order
 
     if (this.#wasRunning && !screen.view.running) void this.readChanges()
     this.#wasRunning = screen.view.running
@@ -175,7 +286,7 @@ export class OpenThread {
     this.push({
       meta: this.meta(),
       rows: changed,
-      order: orderChanged || reset ? order : null,
+      order: orderChanged || reset ? this.#order : null,
       reset,
     })
   }
@@ -183,15 +294,56 @@ export class OpenThread {
   /** A fold in a row was opened: a long step in it is shown whole once the computer sent it. */
   async openPart(key: string, part: string): Promise<void> {
     const row = this.#rows.get(key)?.row
-    const step = row && partlyShown(row, part)
+    const step = row && partlyShown(row, part, this.#cwd)
     if (step) await this.session.readWhole(step)
   }
 
-  /** A turn's duration is known only once it ends, after its steps were last worded. */
-  #timingChanged(view: RowView, row: Row): boolean {
-    if (view.kind !== 'steps' || row.kind !== 'steps' || view.duration !== null) return false
-    const { turnStarted, turnEnded } = this.session.state.get().view
-    return turnStarted[row.turnId] !== undefined && turnEnded[row.turnId] !== undefined
+  async step(key: string, part: string) {
+    if (this.#closed) return null
+    if (part === 'check') {
+      const row = this.#rows.get(key)?.row
+      if (row?.kind === 'assistant' && row.item.subagent?.check)
+        await this.session.readWhole(row.item.id)
+      return null
+    }
+    if (part.startsWith('file:')) {
+      const path = part.slice(5)
+      const row = this.#rows.get(key)?.row
+      if (row?.kind !== 'files') return null
+      for (const item of row.items) {
+        if (item.shortened && toolSteps([item], this.#cwd).some((step) => step.file?.path === path))
+          await this.session.readWhole(item.id)
+      }
+      if (this.#closed) return null
+      const fresh = this.#rows.get(key)?.row
+      return fresh?.kind === 'files' ? fileBody(fresh.items, path, this.#cwd) : null
+    }
+    if (!part.startsWith('step:')) return null
+    await this.openPart(key, part)
+    if (this.#closed) return null
+    // The turn may have folded while the request was in flight.
+    const row = this.#rows.get(key)?.row
+    const id = part.slice(5)
+    const item = row && stepItem(row, id, this.#cwd)
+    return item ? stepBody(item, id, this.#cwd) : null
+  }
+
+  #now(view: ThreadView): ThreadMetaView['now'] {
+    if (!view.running || !view.activeTurnId) return null
+    const id = view.activeTurnId
+    const tail = threadParts(view)?.active ?? view.items
+    const items = tail.at(-1)?.turnId === id ? tail : []
+    const words =
+      view.approvals.length || view.userInputs.length
+        ? 'Waiting for you'
+        : view.doing || doingNow(items, this.#cwd)
+    return {
+      words,
+      since: view.turnStarted[id] ?? items.at(-1)?.createdAt ?? Date.now(),
+      steps: this.#stepCount,
+      countText: this.#stepCount ? ' · ' + stepsSaid(this.#stepCount) : '',
+      after: this.#after,
+    }
   }
 
   source(): Source | undefined {
@@ -199,6 +351,7 @@ export class OpenThread {
     const found = findSession(projects.state.get().projects, this.threadId)
     const sources = catalog.state.get().sources
     if (found) {
+      startedSources.delete(this.threadId)
       const { session } = found
       const ref = {
         provider: session.provider,
@@ -211,7 +364,7 @@ export class OpenThread {
       if (known) return known
       return catalog.state.get().status === 'ready' ? catalog.ensure(ref) : undefined
     }
-    return sources.find((entry) => entry.key === startedSources.get(this.threadId))
+    return sources.find((entry) => entry.key === startedSources.get(this.threadId)?.source)
   }
 
   meta(): ThreadMetaView {
@@ -225,17 +378,28 @@ export class OpenThread {
     const streaming = last?.kind === 'assistant' && last.streaming
     const approval = view.approvals[0]
     const question = view.userInputs[0]
-    const projectPath = found?.project.path ?? null
+    // Started here a moment ago, the chat is not in the computer's list yet.
+    const started = startedSources.get(this.threadId)
+    const project =
+      found?.project ??
+      projects.state.get().projects.find((entry) => entry.path === started?.project)
+    const projectPath = project?.path ?? null
     return {
       id: this.threadId,
-      title: found?.session.title.trim() || 'New chat',
-      projectName: found?.project.name ?? null,
+      title: found?.session.title.trim() || started?.title || 'New chat',
+      projectName: project?.name ?? null,
       projectPath,
       pinned: found?.session.pinned ?? false,
-      archived: found?.session.lifecycle?.state === 'settled',
+      archived: found ? isArchived(found.session, projects.state.get().sidebar) : false,
       status: screen.status,
-      error: screen.error ?? null,
+      // The agent's own file is gone and nothing was read from it before: some agents delete
+      // chats after a few weeks. The computer's words for it are for a log.
+      error: screen.error?.startsWith('Saved provider chat is unavailable')
+        ? 'This chat is no longer on your computer. Some agents delete their old chats after a few weeks.'
+        : (screen.error ?? null),
       running: view.running,
+      turnAction: turnAction(this.threadId, view),
+      now: this.#now(view),
       elsewhere: view.running && screen.elsewhere ? (source?.name ?? 'another app') : null,
       waiting: view.running && !streaming && last?.kind !== 'steps' && !approval && !question,
       hasOlder: screen.olderCursor !== undefined,
@@ -247,12 +411,16 @@ export class OpenThread {
         this.#settings.approval ?? screen.approval,
         !view.running && screen.queue.length === 0,
       ),
-      approval: approval ? approvalView(approval, projectPath) : null,
+      approval: approval
+        ? { ...approvalView(approval, projectPath), preview: approvalPreview(approval, view) }
+        : null,
       questions: question ? questionsView(question) : null,
       queue: screen.queue.map((entry) => ({
         id: entry.id,
         text: entry.text.trim(),
         images: entry.attachments.length,
+        paths: entry.attachments,
+        held: screen.held ?? false,
         pending: screen.unconfirmed.has(entry.id),
       })),
       canSteer: screen.canSteer,
@@ -261,36 +429,72 @@ export class OpenThread {
     }
   }
 
-  async send(text: string, attachments: string[]): Promise<void> {
+  async sendCheck(key: string) {
+    const entry = this.#rows.get(key)
+    const check = entry?.view.kind === 'assistant' && entry.view.check
+    const report = entry?.row.kind === 'assistant' && entry.row.item.subagent?.summary?.trim()
+    if (!check || !report || check.action !== 'Send to the agent' || !this.session.caughtUp)
+      throw new Error('Wait for the full check before sending it.')
+    if (this.session.state.get().view.running) throw new Error('Wait for the turn to finish.')
+    await this.send(
+      `${check.name} checked your changes and found this. Look into each point and fix the ones that hold.\n\n${report}`,
+      [],
+    )
+  }
+
+  async send(text: string, attachments: string[], submissionId?: string): Promise<void> {
     projects.touch(this.threadId)
     // A move under way finishes first, so the turn goes where the chat now is.
     if (this.#move) await this.#move
-    await this.session.send(text, attachments, this.#current().setup)
+    await this.session.send(text, attachments, this.#current().setup, submissionId)
   }
 
-  decide(approvalId: string, decision: ApprovalDecision): Promise<void> {
-    return this.session.respondToApproval(approvalId, decision)
+  /**
+   * Answers the request the person read. After a reconnect the panel can still show an old one,
+   * and an engine may have asked something else under the same id since.
+   */
+  async decide(approvalId: string, seen: ApprovalSeen, decision: ApprovalDecision): Promise<void> {
+    if (!this.session.caughtUp) throw new Error('Wait for the chat to catch up, then answer.')
+    const asked = this.meta().approval
+    const same =
+      asked?.id === approvalId &&
+      (asked.subject ?? null) === seen.subject &&
+      (asked.path ?? null) === seen.path &&
+      (asked.folder ?? null) === seen.folder &&
+      (asked.reason ?? null) === seen.reason &&
+      (asked.preview ?? null) === (seen.preview ?? null)
+    if (!same) throw new Error('The request changed. Read the new one before you answer.')
+    await this.session.respondToApproval(approvalId, decision)
   }
 
   async setAccess(access: ApprovalMode): Promise<void> {
     const previous = this.#settings
     this.#adopt({ ...previous, approval: access })
+    const revision = this.#settingsRevision
     try {
       await this.session.setApproval(access)
     } catch (error) {
-      this.#adopt(previous)
+      if (revision === this.#settingsRevision) this.#adopt(previous)
       throw error
     }
+    this.#share({ approval: access })
   }
 
-  setEffort(effort: string): Promise<void> {
-    return this.#write({ ...this.#current().setup, effort })
+  /** A pick in any chat is what the next new one starts on; a side chat's is its own. */
+  #share(change: Parameters<typeof shareChoice>[0]): void {
+    if (!sideChats.has(this.threadId)) shareChoice(change)
+  }
+
+  async setEffort(effort: string): Promise<void> {
+    await this.#write({ ...this.#current().setup, effort })
+    this.#share({ effort })
   }
 
   /** A provider's faster routing, such as Codex's Fast tier; absent is the standard one. */
-  setTier(tier: string | null): Promise<void> {
+  async setTier(tier: string | null): Promise<void> {
     const { serviceTier: _previous, ...rest } = this.#current().setup
-    return this.#write(tier ? { ...rest, serviceTier: tier } : rest)
+    await this.#write(tier ? { ...rest, serviceTier: tier } : rest)
+    this.#share({ serviceTier: tier })
   }
 
   /**
@@ -313,6 +517,7 @@ export class OpenThread {
         ...(effort ? { effort } : {}),
         ...(serviceTier ? { serviceTier } : {}),
       })
+      this.#share({ source: target, model: picked.id, serviceTier: serviceTier ?? null })
       return
     }
     const screen = this.session.state.get()
@@ -331,6 +536,7 @@ export class OpenThread {
     this.#move = move
     try {
       await move
+      this.#share({ source: target, model: picked.id })
     } finally {
       if (this.#move === move) this.#move = undefined
     }

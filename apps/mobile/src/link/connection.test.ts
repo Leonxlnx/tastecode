@@ -151,10 +151,46 @@ describe('changing networks and sessions', () => {
     connection.stop()
   })
 
-  it('never sends a queued action to another computer', async () => {
+  it.each([
+    'thread.respondToApproval',
+    'thread.respondToUserInput',
+    'thread.restore',
+    'future.write',
+  ])('drops %s when native send fails', async (method) => {
     const connection = new Connection()
     connection.start(pairing)
-    const queued = connection.request('thread.pin', { threadId: 'old', pinned: true })
+    open()
+    native.send.mockReturnValueOnce(false)
+    const result = connection.request(method as 'system.info', {})
+    refuse()
+    connection.reconnectNow()
+    open()
+    connection.stop()
+    await expect(result).rejects.toThrow('Nothing was sent')
+    expect(native.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('never replays a write when the native bridge throws', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    open()
+    native.send.mockImplementationOnce(() => {
+      throw Error('closed')
+    })
+    await expect(connection.request('thread.pin', { threadId: 't', pinned: true })).rejects.toThrow(
+      'Check your computer',
+    )
+    refuse()
+    connection.reconnectNow()
+    open()
+    expect(native.send).toHaveBeenCalledTimes(1)
+    connection.stop()
+  })
+
+  it('never sends a queued read to another computer', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    const queued = connection.request('thread.queue', { threadId: 'old' })
     connection.start({ ...pairing, key: 'other' })
     await expect(queued).rejects.toThrow(/Disconnected/)
     open()
@@ -286,4 +322,204 @@ describe('a name chosen for the computer', () => {
     expect(saved.at(-1)).not.toHaveProperty('label')
     connection.stop()
   })
+})
+
+describe('negotiated link', () => {
+  const ready = {
+    state: 'open',
+    host: '192.168.1.2',
+    deviceId: 'd',
+    serverName: 'Mac',
+    rtt: 800,
+    token: 'epoch',
+    sequence: 0,
+  }
+  it('keeps a partial frame alive, learns addresses, and cancels abandoned reads', async () => {
+    const c = new Connection()
+    c.start(pairing)
+    native.emit('onLinkState', { ...ready, attempt: 1, hosts: ['100.64.1.2'] })
+    expect(c.pairing?.hosts).toEqual(['192.168.1.2', '100.64.1.2'])
+    expect(c.lowData).toBe(true)
+    native.emit('change', 'background')
+    native.emit('change', 'active')
+    await vi.advanceTimersByTimeAsync(8000)
+    native.emit('onLinkFrames', { attempt: 1, frames: [] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(native.attempts).toHaveLength(1)
+    const controller = new AbortController()
+    const result = c.request('projects.list', {}, 60000, controller.signal)
+    controller.abort()
+    await expect(result).rejects.toThrow('Read cancelled')
+    c.stop()
+  })
+
+  it('keeps the original route until an account change is confirmed', async () => {
+    const { TasteLink } = await import('../../modules/tastecode-link')
+    const retire = vi.fn()
+    Object.assign(TasteLink, { prepareRoute: () => 2, useRoute: () => true, retireRoute: retire })
+    const c = new Connection()
+    vi.doMock('../state/app', () => ({ connection: c }))
+    try {
+      const { write } = await import('../bridge/accounts')
+      c.start(pairing)
+      native.emit('onLinkState', { ...ready, attempt: 1 })
+      const result = write('auth.signOut', { provider: 'codex' })
+      native.emit('onPathChange', { satisfied: true, wifi: true, expensive: false })
+      native.emit('onPathChange', { satisfied: true, wifi: false, expensive: true })
+      native.emit('onLinkState', { ...ready, attempt: 2, resumed: true })
+      expect(retire).not.toHaveBeenCalled()
+      answer('1', 1)
+      await expect(result).resolves.toEqual({})
+      expect(retire).toHaveBeenCalledWith(1)
+      expect(native.send).toHaveBeenCalledOnce()
+    } finally {
+      vi.doUnmock('../state/app')
+      c.stop()
+      for (const key of ['prepareRoute', 'useRoute', 'retireRoute'])
+        Reflect.deleteProperty(TasteLink, key)
+    }
+  })
+
+  it('drains a write on the old route and filters replayed pushes without going offline', async () => {
+    const { TasteLink } = await import('../../modules/tastecode-link')
+    const retire = vi.fn()
+    const prepare = vi.fn(() => 2)
+    Object.assign(TasteLink, { prepareRoute: prepare, useRoute: () => true, retireRoute: retire })
+    const c = new Connection()
+    try {
+      c.start(pairing)
+      native.emit('onLinkState', { ...ready, attempt: 1 })
+      const phases = watch(c)
+      const push = vi.fn()
+      c.on('projects.changed', push)
+      const frame = (sequence: number) =>
+        JSON.stringify({ channel: 'projects.changed', sequence, data: {} })
+      native.emit('onLinkFrames', { attempt: 1, frames: [frame(1)] })
+      const pending = c.request('thread.pin', { threadId: 't', pinned: true })
+      native.emit('onPathChange', { satisfied: true, wifi: true, expensive: false })
+      native.emit('onPathChange', { satisfied: true, wifi: false, expensive: true })
+      expect(prepare).toHaveBeenCalledWith(
+        expect.objectContaining({ hello: expect.stringContaining('"sequence":1') }),
+      )
+      native.emit('onLinkFrames', { attempt: 1, frames: [frame(2)] })
+      native.emit('onLinkState', { ...ready, attempt: 2, resumed: true, sequence: 1 })
+      native.emit('onLinkFrames', { attempt: 2, frames: [frame(2), frame(3)] })
+      expect(push).toHaveBeenCalledTimes(3)
+      expect(retire).not.toHaveBeenCalled()
+      answer('1', 1)
+      await expect(pending).resolves.toEqual({})
+      expect(retire).toHaveBeenCalledWith(1)
+      expect(native.send).toHaveBeenCalledOnce()
+      expect(phases).toEqual(['open'])
+    } finally {
+      c.stop()
+      for (const key of ['prepareRoute', 'useRoute', 'retireRoute'])
+        Reflect.deleteProperty(TasteLink, key)
+    }
+  })
+})
+
+it('resumes a warm chat without history and falls back to its event cursor on a new epoch', async () => {
+  const { ThreadSession } = await import('../state/thread-session')
+  const c = new Connection()
+  const welcome = (attempt: number, token: string, resumed: boolean) => {
+    native.emit('onLinkState', {
+      state: 'open',
+      attempt,
+      token,
+      resumed,
+      sequence: 0,
+      rtt: 320,
+      host: '192.168.1.2',
+      deviceId: 'd',
+      serverName: 'Mac',
+    })
+  }
+  c.start(pairing)
+  welcome(1, 'a', false)
+  const session = new ThreadSession('chat', c)
+  const history = () =>
+    native.send.mock.calls
+      .map(([raw]) => JSON.parse(raw))
+      .filter((x) => x.method === 'thread.history')
+  expect(history()[0].params.page.turnLimit).toBe(2)
+  native.emit('onLinkFrames', {
+    attempt: 1,
+    frames: [
+      JSON.stringify({
+        id: history()[0].id,
+        result: { events: [], running: false, page: { snapshotSeq: 72, olderCursor: null } },
+      }),
+    ],
+  })
+  await session.load()
+  c.reconnectNow()
+  welcome(2, 'a', true)
+  expect(history()).toHaveLength(1)
+  c.reconnectNow()
+  welcome(3, 'b', false)
+  expect(history()[1].params).toEqual({ threadId: 'chat', afterSeq: 72 })
+  session.dispose()
+  c.stop()
+})
+
+it('opens the project list first and shares duplicate reads before releasing secondary data', async () => {
+  const c = new Connection()
+  c.start(pairing)
+  native.emit('onLinkState', {
+    state: 'open',
+    attempt: 1,
+    host: '192.168.1.2',
+    deviceId: 'd',
+    serverName: 'Lab',
+    token: 'a',
+    batch: true,
+    deflate: true,
+    rtt: 350,
+  })
+  const projects = c.request('projects.list', {})
+  const again = c.request('projects.list', {})
+  expect(again).toBe(projects)
+  const provider = c.request('providers.list', {})
+  const hidden = c.request('models.hidden', {})
+  await vi.advanceTimersByTimeAsync(0)
+  expect(native.send).toHaveBeenCalledOnce()
+  expect(JSON.parse(native.send.mock.calls[0]![0]).method).toBe('projects.list')
+  native.emit('onLinkFrames', {
+    attempt: 1,
+    frames: [JSON.stringify({ channel: 'server.welcome', data: {} })],
+  })
+  answer('1')
+  await projects
+  expect(c.request('projects.list', {})).toBe(projects)
+  await vi.advanceTimersByTimeAsync(351)
+  expect(
+    JSON.parse(native.send.mock.calls[1]![0]).map((x: { method: string }) => x.method),
+  ).toEqual(['providers.list', 'models.hidden'])
+  answer('2')
+  answer('3')
+  await Promise.all([provider, hidden])
+  c.stop()
+})
+
+it('keeps oversized messages and attachment lists off the wire', async () => {
+  const connection = new Connection()
+  connection.start(pairing)
+  open()
+  try {
+    await expect(
+      connection.request('thread.sendTurn', { threadId: 't', text: '🌊'.repeat(1024 * 1024) }),
+    ).rejects.toThrow('smaller')
+    await expect(
+      connection.request('thread.sendTurn', {
+        threadId: 't',
+        text: 'hi',
+        attachments: Array(33).fill('image'),
+      }),
+    ).rejects.toThrow('32')
+    expect(connection.modelConnections).toBeUndefined()
+    expect(native.send).not.toHaveBeenCalled()
+  } finally {
+    connection.stop()
+  }
 })

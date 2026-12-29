@@ -5,7 +5,8 @@
     "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true,
     "paths": {
-      "@harness/contracts": ["../../packages/contracts/src/index.ts"]
+      "@harness/contracts": ["../../packages/contracts/src/index.ts"],
+      "@yolren/contracts": ["../../packages/host-contracts/src/index.ts"]
     }
   },
   "include": ["**/*.ts", "**/*.tsx"],

@@ -14,6 +14,7 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
   private let closeButton = UIButton(type: .system)
   private let column = UIStackView()
   private let modelTitle = ModelTitle()
+  private let owner = AppModel.shared.link?.cacheOwner
   private let slider = EffortSlider()
   private let levelName = SlidingLabel()
   private let noLevels = UILabel()
@@ -46,7 +47,10 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
     view.addGestureRecognizer(swipe)
 
     modelTitle.menuItems = { [weak self] in self?.menu() ?? [] }
-    slider.onPick = { [weak self] in self?.actions.effort($0) }
+    slider.onPick = { [weak self] effort in
+      guard let self, self.live else {return}
+      self.actions.effort(effort)
+    }
     slider.onLevel = { [weak self] in
       guard let self else { return }
       self.levelName.set($0, animated: self.view.window != nil)
@@ -80,7 +84,10 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
     closeButton.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(closeButton)
     NSLayoutConstraint.activate([
-      closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      // The iPad's window controls cover the top left corner in a resized window.
+      traitCollection.userInterfaceIdiom == .pad
+        ? closeButton.rightAnchor.constraint(equalTo: view.safeAreaLayoutGuide.rightAnchor, constant: -16)
+        : closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
       closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
       closeButton.widthAnchor.constraint(equalToConstant: 44),
       closeButton.heightAnchor.constraint(equalToConstant: 44),
@@ -91,6 +98,14 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
       UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self, FontDesignTrait.self,
     ]) { (panel: SetupPanelController, _: UITraitCollection) in
       panel.applyFonts()
+    }
+    if modalPresentationStyle == .popover {
+      blur.isHidden = true
+      closeButton.isHidden = traitCollection.horizontalSizeClass == .regular
+      registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (panel: SetupPanelController, _) in
+        panel.closeButton.isHidden = panel.traitCollection.horizontalSizeClass == .regular
+      }
+      return
     }
     // Where the entrance starts from.
     column.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
@@ -107,6 +122,7 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    guard modalPresentationStyle != .popover else { return }
     // One frame on screen first, so the entrance animates from its start.
     DispatchQueue.main.async { self.enter() }
   }
@@ -117,18 +133,24 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
     super.updateProperties()
     let setup = setup()
     let catalog = model.catalog
+    for control in [modelTitle, slider] as [UIView] { control.isUserInteractionEnabled = live }
     if let applied, applied.setup == setup, applied.catalog == catalog { return }
     applied = (setup, catalog)
     let current = catalog.source(setup.sourceKey)?.models.first { $0.id == setup.model }
     let efforts = current?.efforts ?? []
     modelTitle.show(
       name: setup.modelName ?? "Choose a Model",
-      detail: [setup.sourceName, setup.tierName].compactMap { $0 }.joined(separator: " · "),
+      detail: [catalog.source(setup.sourceKey)?.name ?? setup.sourceName, setup.tierName].compactMap { $0 }.joined(separator: " · "),
       animated: view.window != nil)
     slider.update(efforts: efforts, selected: setup.effort)
     slider.setHiddenIfChanged(efforts.isEmpty)
     levelName.setHiddenIfChanged(efforts.isEmpty)
     noLevels.setHiddenIfChanged(!efforts.isEmpty)
+    if modalPresentationStyle == .popover {
+      let size = column.systemLayoutSizeFitting(CGSize(width: 336, height: 0),
+        withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+      preferredContentSize = CGSize(width: 400, height: max(180, size.height + 56))
+    }
   }
 
   // MARK: Coming and going
@@ -168,6 +190,9 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
   private func close() {
     guard !closing else { return }
     closing = true
+    // What is under it can be used at once.
+    view.isUserInteractionEnabled = false
+    presentationController?.containerView?.isUserInteractionEnabled = false
     UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
       self.blur.effect = nil
     }
@@ -199,61 +224,64 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
     return ![modelTitle, slider, closeButton].contains { touched.isDescendant(of: $0) }
   }
 
-  // MARK: Menu
-
-  /// The provider's models, the model's speeds, and the other providers.
-  private func menu() -> [UIMenuElement] {
-    let setup = setup()
-    let catalog = model.catalog
-    let actions = actions
-    let source = catalog.source(setup.sourceKey)
-    let tiers = source?.models.first { $0.id == setup.model }?.tiers ?? []
-    let others = catalog.sources.filter { $0.key != setup.sourceKey && !$0.models.isEmpty }
-    var items: [UIMenuElement] = []
-    if let source {
-      items.append(Self.models(source, selected: setup.model, actions: actions))
-    }
-    if !tiers.isEmpty {
-      let options = [("Standard", String?.none)] + tiers.map { ($0.name, Optional($0.id)) }
-      let speed = UIMenu(
-        title: "Speed", image: Tabler.image("bolt"), options: .singleSelection,
-        children: options.map { option in
-          UIAction(title: option.0, state: setup.tier == option.1 ? .on : .off) { _ in actions.tier(option.1) }
-        })
-      speed.subtitle = setup.tierName ?? "Standard"
-      items.append(speed)
-    }
-    if setup.switchable && !others.isEmpty {
-      items.append(
-        UIMenu(
-          title: "Other Providers", options: .displayInline,
-          children: others.map { other in
-            UIMenu(title: other.name, children: [Self.models(other, selected: nil, actions: actions)])
-          }))
-    }
-    return items
+  private var live:Bool { owner != nil && owner == model.link?.cacheOwner && model.link?.phase == .open }
+  private var available:[SourceView] {
+    let current=setup()
+    return model.catalog.sources.filter {current.switchable || $0.key == current.sourceKey}
   }
-
-  /// One provider's models under its name, the rarely used ones in a submenu.
-  private static func models(_ source: SourceView, selected: String?, actions: SetupActions) -> UIMenu {
-    func pick(_ models: [ModelView]) -> [UIMenuElement] {
-      models.map { entry in
-        UIAction(title: entry.name, state: selected == entry.id ? .on : .off) { _ in
-          actions.model(source.key, entry.id)
-        }
+  private func choose(_ source:String,_ id:String) {
+    guard live,let owner,available.contains(where:{$0.key == source && $0.models.contains(where:{$0.id == id})}) else{return}
+    ModelHistory.remember(owner,source,id)
+    actions.model(source,id)
+  }
+  private func menu() -> [UIMenuElement] {
+    guard live,let owner else{return []}
+    let current=setup()
+    let sources=available
+    let selected=sources.first{$0.key == current.sourceKey}
+    let choice=selected?.models.first{$0.id == current.model}
+    var items:[UIMenuElement]=[]
+    func action(_ source:SourceView,_ entry:ModelView,_ detail:Bool=false)->UIAction {
+      let button=UIAction(title:entry.name,state:source.key==current.sourceKey && entry.id==current.model ? .on:.off){ [weak self] _ in self?.choose(source.key,entry.id) }
+      if detail {button.subtitle=source.name}
+      return button
+    }
+    if let selected,let choice {
+      let pinned=ModelHistory.isPinned(owner,selected.key,choice.id)
+      items.append(UIAction(title:pinned ? "Unpin Model":"Pin Model",image:Tabler.image("pin")){ [weak self] _ in
+        guard self?.live == true else{return}
+        ModelHistory.toggle(owner,selected.key,choice.id)
+      })
+      if !choice.tiers.isEmpty {
+        let options=[("Standard",String?.none)]+choice.tiers.map{($0.name,Optional($0.id))}
+        let speed=UIMenu(title:"Speed",image:Tabler.image("bolt"),options:.singleSelection,children:options.map{ option in
+          UIAction(title:option.0,state:current.tier==option.1 ? .on:.off){ [weak self] _ in
+            guard let self,self.live else{return}
+            self.actions.tier(option.1)
+          }
+        })
+        speed.subtitle=current.tierName ?? "Standard"
+        items.append(speed)
       }
     }
-    var children: [UIMenuElement] = []
-    if source.models.isEmpty {
-      children.append(
-        UIAction(title: source.status == .loading ? "Loading models…" : "No models", attributes: .disabled) { _ in })
+    let sections=ModelHistory.groups(owner,sources)
+    for group in sections {
+      let choices=group.entries.map{action($0.0,$0.1,true)}
+      if !choices.isEmpty {items.append(UIMenu(title:group.title,options:.displayInline,children:choices))}
     }
-    children += pick(source.models.filter { !$0.more })
-    let more = source.models.filter(\.more)
-    if !more.isEmpty {
-      children.append(UIMenu(title: "More Models", children: pick(more)))
+    let top=Set(sections.flatMap{$0.entries}.map{ModelHistory.key($0.0.key,$0.1.id)})
+    for source in sources.sorted(by:{$0.key == current.sourceKey && $1.key != current.sourceKey}) {
+      let here=source.key == current.sourceKey
+      let models=source.models.filter{!top.contains(ModelHistory.key(source.key,$0.id))}
+      var children:[UIMenuElement]=models.filter{!$0.more}.map{action(source,$0)}
+      let more=models.filter{$0.more}.map{action(source,$0)}
+      if !more.isEmpty {children.append(UIMenu(title:"Older Models",children:more))}
+      if children.isEmpty && here && source.models.isEmpty {
+        children.append(UIAction(title:source.status == .loading ? "Loading models…":"No models",attributes:.disabled){_ in})
+      }
+      if !children.isEmpty {items.append(UIMenu(title:source.name,options:here ? .displayInline:[],children:children))}
     }
-    return UIMenu(title: source.name, options: .displayInline, children: children)
+    return items
   }
 }
 
@@ -272,7 +300,9 @@ private final class ModelTitle: UIButton {
     selector.setContentHuggingPriority(.required, for: .horizontal)
     selector.setContentCompressionResistancePriority(.required, for: .horizontal)
     detail.textColor = .secondaryLabel
-    detail.lineBreakMode = .byTruncatingTail
+    detail.numberOfLines = 3
+    detail.textAlignment = .center
+    detail.lineBreakMode = .byTruncatingMiddle
     let line = UIStackView(arrangedSubviews: [name, selector])
     line.axis = .horizontal
     line.alignment = .center

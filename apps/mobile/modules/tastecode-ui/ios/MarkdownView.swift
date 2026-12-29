@@ -8,6 +8,7 @@ struct MarkdownBlock: Identifiable {
     case heading(level: Int, text: String)
     case list(items: [ListItem])
     case quote(String)
+    case visual(String)
     case code(language: String, code: String)
     case table(header: [String], rows: [[String]])
     case rule
@@ -24,7 +25,7 @@ struct MarkdownBlock: Identifiable {
   let id: Int
   let kind: Kind
 
-  static func parse(_ markdown: String) -> [MarkdownBlock] {
+  static func parse(_ markdown: String, visuals: Bool = false) -> [MarkdownBlock] {
     var blocks: [Kind] = []
     var paragraph: [String] = []
     var list: [ListItem] = []
@@ -59,7 +60,8 @@ struct MarkdownBlock: Identifiable {
 
       if var open = fence {
         if trimmed.hasPrefix(open.marker) && trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "`~")).isEmpty {
-          blocks.append(.code(language: open.language, code: open.lines.joined(separator: "\n")))
+          let code = open.lines.joined(separator: "\n")
+          blocks.append(visuals && open.language == "visual" ? .visual(code) : .code(language: open.language, code: code))
           fence = nil
         } else {
           open.lines.append(line)

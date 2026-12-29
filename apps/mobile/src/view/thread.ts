@@ -1,6 +1,17 @@
+import { withoutT3Marks } from '../../../ui/src/engine/chat/t3-text'
+import { checkOf } from '../../../ui/src/engine/chat/checks'
+import { selectionId } from '../state/schedules'
+import type { Source } from '../state/catalog'
+import { modelNameOf } from '../state/model-names'
+import { providerLook } from './provider-mark'
+import { relative } from './paths'
+export { relative } from './paths'
 import type { ApprovalRequest, Item, ProviderId, UserInputRequest } from '@harness/contracts'
 import type { ThreadView } from '../state/thread-model'
-import type { ApprovalView, QuestionsView, RowView, StepKind, StepRunView, StepView } from './types'
+import type { ApprovalView, QuestionsView, RowView, StepRunView } from './types'
+
+import { changedFiles, didWhat, doingNow, stepViews, took, toolSteps } from './steps'
+import { replyText } from './visuals'
 
 /**
  * A transcript row before wording: messages alone, steps of work together.
@@ -8,20 +19,31 @@ import type { ApprovalView, QuestionsView, RowView, StepKind, StepRunView, StepV
  */
 export type Row =
   | { key: string; kind: 'user' | 'assistant' | 'notice' | 'error'; item: Item }
-  | { key: string; kind: 'steps'; items: Item[]; live: boolean; settled: boolean; turnId: string }
+  | { key: string; kind: 'files'; items: Item[]; turnId: string }
+  | {
+      key: string
+      kind: 'steps'
+      items: Item[]
+      asking?: ReadonlySet<string>
+      activity?: string
+      waiting?: boolean
+      since?: number
+      live: boolean
+      settled: boolean
+      turnId: string
+    }
 
 const STEP_TYPES = new Set<Item['type']>([
   'command',
   'file_change',
   'tool_call',
   'reasoning',
-  'plan',
   'unknown',
 ])
 
 function messageRow(item: Item): Row {
   const kind =
-    item.type === 'message'
+    item.type === 'message' || item.type === 'plan'
       ? item.role === 'user'
         ? 'user'
         : 'assistant'
@@ -31,23 +53,8 @@ function messageRow(item: Item): Row {
   return { key: item.id, kind, item }
 }
 
-const isAnswer = (item: Item) =>
-  item.type === 'message' && item.role === 'assistant' && item.status === 'completed'
-
-/**
- * The reply a settled turn ends on, as the desktop picks it: the last one
- * marked as the final answer, else the last one with no phase at all.
- */
-function finalAnswer(items: readonly Item[]): Item | undefined {
-  const answers = items.filter(isAnswer)
-  return (
-    answers.findLast((item) => item.phase === 'final_answer') ??
-    answers.findLast((item) => item.phase === undefined)
-  )
-}
-
-/** A turn while it works: its steps in batches between the messages, as they come. */
-function liveRows(items: readonly Item[], live: boolean): Row[] {
+/** Older history without turn boundaries has no clock or turn summary. */
+function historyRows(items: readonly Item[]): Row[] {
   const rows: Row[] = []
   let steps: Item[] = []
   const flush = () => {
@@ -72,44 +79,88 @@ function liveRows(items: readonly Item[], live: boolean): Row[] {
     }
   }
   flush()
-  const last = rows.at(-1)
-  if (live && last?.kind === 'steps') rows[rows.length - 1] = { ...last, live: true }
   return rows
 }
 
-/**
- * A settled turn the desktop way: the prompt, then one group holding every
- * step and every note the agent wrote on the way, then the answer it ended on.
- */
-function settledRows(items: readonly Item[]): Row[] {
-  const answer = finalAnswer(items)
-  const work = items.filter(
-    (item) =>
-      item !== answer &&
-      // Reasoning with nothing written has nothing to read; the desktop leaves it out too.
-      !(item.type === 'reasoning' && !item.text?.trim()) &&
-      (STEP_TYPES.has(item.type) || (item.type === 'message' && item.role === 'assistant')),
-  )
-  // Without an answer the turn has nothing to end on; the desktop leaves its batches in place too.
-  if (!answer || !work.some((item) => STEP_TYPES.has(item.type))) return liveRows(items, false)
-  const rows: Row[] = []
-  let placed = false
-  for (const item of items) {
-    if (STEP_TYPES.has(item.type) && !work.includes(item)) continue
-    if (item === answer || !work.includes(item)) {
-      rows.push(messageRow(item))
-    } else if (!placed) {
-      placed = true
-      rows.push({
-        key: `work:${item.turnId}`,
-        kind: 'steps',
-        items: work,
-        live: false,
-        settled: true,
-        turnId: item.turnId,
-      })
-    }
+// Keep the opening reply and the final words out of the fold, as in chat/rows.ts.
+// A prompt sent while the turn worked keeps the agent's reply beside it.
+function turnRows(items: readonly Item[], view: ThreadView, live: boolean): Row[] {
+  const turnId = items[0]!.turnId
+  const says = (item: Item) => item.type === 'message' && item.role === 'assistant'
+  let start = 0
+  while (start < items.length && (items[start]!.role === 'user' || items[start]!.type === 'notice'))
+    start++
+  let end = items.length
+  while (end > start && says(items[end - 1]!)) end--
+  const rows = items.slice(0, start).map(messageRow)
+  const inner = items.slice(start, end)
+  const first = inner.find((item) => item.type !== 'reasoning' && item.type !== 'notice')
+  const reply = start > 0 && first && says(first) ? first : undefined
+  if (reply) rows.push(messageRow(reply))
+  const last = end === items.length ? inner.findLast(says) : undefined
+  const work: Item[] = []
+  const kept: Row[] = []
+  let asked = false
+  for (const item of inner) {
+    if (item === reply) continue
+    if (item.role === 'user') asked = true
+    if (STEP_TYPES.has(item.type) || (says(item) && !asked && item !== last)) work.push(item)
+    else kept.push(messageRow(item))
+    if (says(item)) asked = false
   }
+  const timed = view.turnStarted[turnId] !== undefined && view.turnEnded[turnId] !== undefined
+  // An answer without a prompt or steps (partial history) still uses the metadata line.
+  if (work.length || (live ? start > 0 : timed || view.turnStatus[turnId] !== 'completed')) {
+    const tail = items.at(-1)!
+    const waiting = live && (view.approvals.length > 0 || view.userInputs.length > 0)
+    // Keep the row and its open parts in place through the last delta, Stop and completion.
+    // Only the activity, not the streaming answer's text, can invalidate its layout.
+    rows.push({
+      key: 'work:' + turnId,
+      kind: 'steps',
+      items: work,
+      asking: live ? view.waitingSteps : undefined,
+      waiting,
+      activity: !live
+        ? undefined
+        : view.doing || (says(tail) && tail.status === 'started' ? 'Writing' : undefined),
+      since: live ? (view.turnStarted[turnId] ?? items[0]!.createdAt) : undefined,
+      live,
+      settled: !live,
+      turnId,
+    })
+  }
+  rows.push(...kept, ...items.slice(end).map(messageRow))
+  if (live) return rows
+  const files = items.filter(
+    (item) =>
+      item.type === 'file_change' && item.status === 'completed' && (item.path || item.text),
+  )
+  if (files.length) rows.push({ key: 'files:' + turnId, kind: 'files', turnId, items: files })
+  return rows
+}
+
+const finished = new WeakMap<
+  Item,
+  { items: Item[]; rows: Row[]; start?: number; end?: number; status?: string }
+>()
+function finishedRows(items: Item[], view: ThreadView) {
+  const first = items[0]!
+  const start = view.turnStarted[first.turnId],
+    end = view.turnEnded[first.turnId],
+    status = view.turnStatus[first.turnId]
+  const old = finished.get(first)
+  if (
+    old &&
+    old.start === start &&
+    old.end === end &&
+    old.status === status &&
+    old.items.length === items.length &&
+    old.items.every((item, i) => item === items[i])
+  )
+    return old.rows
+  const rows = turnRows(items, view, false)
+  finished.set(first, { items, rows, start, end, status })
   return rows
 }
 
@@ -123,31 +174,74 @@ function waitIsOver(item: Item, view: ThreadView): boolean {
   return item.status === 'failed' || !view.running || item.turnId !== view.activeTurnId
 }
 
-export function buildRows(view: ThreadView): Row[] {
+export function buildRows(view: ThreadView, items = view.items): Row[] {
   const rows: Row[] = []
   let turn: Item[] = []
+  let checks: Map<string, Map<string, Item>> | undefined
   const flush = () => {
     const first = turn[0]
     if (!first) return
     const working = view.running && first.turnId === view.activeTurnId
-    const settled = !working && view.turnEnded[first.turnId] !== undefined
-    rows.push(...(settled ? settledRows(turn) : liveRows(turn, working)))
+    const settled = !working && view.turnStatus[first.turnId] !== undefined
+    rows.push(
+      ...(settled
+        ? finishedRows(turn, view)
+        : working
+          ? turnRows(turn, view, true)
+          : historyRows(turn)),
+    )
     turn = []
   }
-  for (const item of view.items) {
+  for (const item of items) {
+    if (item.subagent?.check) {
+      checks ??= new Map()
+      const group = checks.get(item.turnId) ?? new Map<string, Item>()
+      const source = checkOf(item, item.subagent, '').agent
+      group.delete(source)
+      group.set(source, item)
+      checks.set(item.turnId, group)
+      continue
+    }
+    if (item.type === 'plan' && item.status !== 'started' && !item.text?.trim()) continue
+    if (item.type === 'reasoning' && !item.text?.trim()) continue
     if (waitIsOver(item, view)) continue
     if (turn[0] && turn[0].turnId !== item.turnId) flush()
     turn.push(item)
   }
   flush()
+  if (checks) {
+    // A late report follows the checked answer and files, even across pages.
+    for (let i = rows.length - 1; i >= 0 && checks.size; i--) {
+      const row = rows[i]!
+      const id = 'item' in row ? row.item.turnId : row.turnId
+      const group = checks.get(id)
+      if (!group) continue
+      checks.delete(id)
+      rows.splice(
+        i + 1,
+        0,
+        ...Array.from(group.values(), (item): Row => ({
+          key: item.id,
+          kind: 'assistant',
+          item,
+        })),
+      )
+    }
+  }
   return rows
 }
 
 /** Whether a row's wording can still be reused: the same items, the same liveness. */
 export function sameRow(left: Row, right: Row): boolean {
+  if (left === right) return true
   if (left.kind !== right.kind || left.key !== right.key) return false
   if (left.kind === 'steps' && right.kind === 'steps') {
+    if (left.settled || right.settled) return false
     return (
+      left.asking === right.asking &&
+      left.activity === right.activity &&
+      left.waiting === right.waiting &&
+      left.since === right.since &&
       left.live === right.live &&
       left.settled === right.settled &&
       left.items.length === right.items.length &&
@@ -157,400 +251,191 @@ export function sameRow(left: Row, right: Row): boolean {
   return 'item' in left && 'item' in right && left.item === right.item
 }
 
-export function rowView(row: Row, view: ThreadView): RowView {
+// Keep the wording and actions of chat/Check.tsx. The report is Markdown.
+function checkRow(item: Item, cwd: string, sources: readonly Source[]): RowView {
+  const agent = item.subagent!
+  const { state, queued, report = '', changed, ms } = checkOf(item, agent, cwd)
+  const source = sources.find((s) => s.provider === agent.provider && s.agent === agent.agent)
+  const name =
+    source?.name ??
+    (agent.provider ? providerLook(agent.provider, agent.agent).label : agent.name || 'Agent')
+  const model = agent.model && modelNameOf(source?.models ?? [], agent.model)
+  const clean = state === 'done' && /^\W*no problems found\W*$/i.test(report)
+  const found = state === 'done' && !clean && !!report
+  const failed = state === 'failed' || (state === 'done' && !report)
+  const title =
+    state === 'running'
+      ? `${name} ${queued ? 'will check' : 'is checking'} the changes`
+      : state === 'stopped'
+        ? `${name} was stopped checking the changes`
+        : clean
+          ? `${name} found no problems`
+          : found
+            ? `${name} checked the changes`
+            : `${name} could not finish the check`
+  const facts = [model, queued ? 'Waiting its turn' : ms && ms >= 1000 ? took(ms) : ''].filter(
+    Boolean,
+  )
+  const extra =
+    changed &&
+    `It also changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}.`
+  const action =
+    state === 'running'
+      ? 'Stop'
+      : item.shortened?.summary
+        ? 'Show full report'
+        : failed && agent.provider
+          ? 'Check again'
+          : found
+            ? 'Send to the agent'
+            : undefined
+  return {
+    key: item.id,
+    kind: 'assistant',
+    streaming: false,
+    text: [
+      `**${title}**`,
+      facts.join(' · '),
+      found || failed ? report || 'It gave no answer.' : '',
+      extra,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    check: {
+      title,
+      action,
+      name,
+      turnId: item.turnId,
+      choice: agent.provider
+        ? selectionId({ provider: agent.provider, agent: agent.agent, model: agent.model })
+        : undefined,
+    },
+  }
+}
+
+export function rowView(
+  row: Row,
+  view: ThreadView,
+  cwd = '',
+  sources: readonly Source[] = [],
+): RowView {
+  if (row.kind === 'files')
+    return { key: row.key, kind: 'files', turnId: row.turnId, files: changedFiles(row.items, cwd) }
   if (row.kind === 'steps') {
     const from = view.turnStarted[row.turnId]
     const to = view.turnEnded[row.turnId]
+    const status = view.turnStatus[row.turnId]
+    const prefix =
+      status === 'interrupted'
+        ? 'Stopped early after'
+        : status === 'failed'
+          ? 'Failed after'
+          : 'Worked for'
+    const ended =
+      from !== undefined && to !== undefined
+        ? prefix + ' ' + took(to - from)
+        : status === 'interrupted'
+          ? 'Stopped'
+          : status === 'failed'
+            ? 'Failed'
+            : ''
+    const runs = stepRuns(row.items, cwd)
+    if (row.asking?.size) {
+      for (const run of runs) {
+        run.steps = run.steps.map((step) =>
+          row.asking!.has(step.id)
+            ? {
+                ...step,
+                running: false,
+                since: null,
+                added: null,
+                removed: null,
+                note: 'Needs you',
+              }
+            : step,
+        )
+      }
+    }
+    const summary = row.live
+      ? row.waiting
+        ? 'Waiting for you'
+        : doingNow(row.items, cwd, row.activity)
+      : row.settled
+        ? [ended, didWhat(toolSteps(row.items, cwd))].filter(Boolean).join(' · ')
+        : ''
     return {
       key: row.key,
       kind: 'steps',
+      createdAt: row.items[0]?.createdAt,
+      stepStartedAt: row.since,
       live: row.live,
+      waiting: row.waiting === true,
       settled: row.settled,
-      summary: row.settled
-        ? `Worked for ${workedFor(row.items, from, to)}`
-        : row.live
-          ? liveSummary(row.items)
-          : summarize(row.items),
-      duration:
-        !row.settled && !row.live && from !== undefined && to !== undefined && to > from
-          ? duration(to - from)
-          : null,
-      failed: row.items.some(failed),
-      steps: row.items.map(stepView),
-      runs: row.settled ? stepRuns(row.items) : null,
+      summary: summary || (row.settled && runs.length ? 'Show work' : ''),
+      failed: status === 'failed',
+      runs,
     }
   }
   const { item } = row
+  if (item.subagent?.check) return checkRow(item, cwd, sources)
   switch (row.kind) {
     case 'user':
       return {
         key: row.key,
+        createdAt: item.createdAt,
         kind: 'user',
-        text: item.text ?? '',
+        text: withoutT3Marks(item.text ?? ''),
         attachments: item.attachments ?? [],
       }
     case 'assistant':
       return {
         key: row.key,
+        createdAt: item.createdAt,
         kind: 'assistant',
-        text: item.text ?? '',
+        text: replyText(item.text ?? '', item.status === 'started'),
         streaming: item.status === 'started',
       }
     case 'notice':
-      return { key: row.key, kind: 'notice', text: noticeText(item) }
+      return { key: row.key, createdAt: item.createdAt, kind: 'notice', text: noticeText(item) }
     case 'error':
-      return { key: row.key, kind: 'error', text: item.text ?? 'Something went wrong.' }
+      return {
+        key: row.key,
+        createdAt: item.createdAt,
+        kind: 'error',
+        text: item.text ?? 'Something went wrong.',
+      }
   }
 }
 
-function failed(item: Item): boolean {
-  return (
-    item.status === 'failed' ||
-    (item.type === 'command' && item.exitCode !== undefined && item.exitCode !== 0)
-  )
-}
-
-function stepKind(item: Item): StepKind {
-  switch (item.type) {
-    case 'command':
-      return 'command'
-    case 'file_change':
-      return 'file'
-    case 'tool_call':
-      return item.subagent ? 'agent' : isRead(item.text) ? 'read' : 'tool'
-    case 'reasoning':
-      return 'thinking'
-    case 'plan':
-      return 'plan'
-    default:
-      return 'other'
-  }
-}
-
-/**
- * A settled group's steps in runs: each note stands alone, and everything the
- * agent did between two notes, thoughts included, folds under one summary.
- */
-export function stepRuns(items: readonly Item[]): StepRunView[] {
+export function stepRuns(items: readonly Item[], cwd = ''): StepRunView[] {
   const runs: StepRunView[] = []
-  let calls: Item[] = []
-  const flush = () => {
-    const first = calls[0]
-    if (first) {
-      const acted = calls.filter((item) => item.type !== 'reasoning')
-      runs.push({
-        id: `run:${first.id}`,
-        summary:
-          acted.length > 0
-            ? summarize(acted)
-            : calls.length === 1
-              ? thoughtLabel(first)
-              : 'Thought',
-        steps: calls.map(stepView),
-      })
-    }
-    calls = []
-  }
+  let run: StepRunView | undefined
   for (const item of items) {
-    if (item.type === 'message') {
-      flush()
-      runs.push({ id: `run:${item.id}`, summary: null, steps: [stepView(item)] })
-    } else {
-      calls.push(item)
+    const steps = stepViews(item, cwd)
+    if (!steps.length) continue
+    if (!run || item.type === 'message') {
+      run = { id: 'run:' + item.id, steps: [] }
+      runs.push(run)
     }
+    run.steps.push(...steps)
+    if (item.type === 'message') run = undefined
   }
-  flush()
   return runs
 }
 
-/**
- * The step whose own words a fold of a row shows, if history sent only a part of them.
- * `part` names the fold as the screens do: `step:<id>`, or a run's id. Only a thought that
- * is a run of its own is read by opening its run; another run opens to one line per step.
- */
-export function partlyShown(row: Row, part: string): string | undefined {
-  if (row.kind !== 'steps') return undefined
-  const alone = part.startsWith('step:')
-    ? undefined
-    : stepRuns(row.items).find((run) => run.id === part)?.steps
-  const id = part.startsWith('step:')
-    ? part.slice('step:'.length)
-    : alone?.length === 1 && alone[0]!.kind === 'thinking'
-      ? alone[0]!.id
-      : undefined
-  const item = row.items.find((entry) => entry.id === id)
-  const cut = item?.shortened
-  if (!item || !cut) return undefined
-  switch (stepKind(item)) {
-    case 'command':
-      return (item.command ? cut.command : cut.text) === undefined ? undefined : id
-    case 'thinking':
-      return cut.text === undefined ? undefined : id
-    case 'agent':
-      return cut.description === undefined && cut.summary === undefined ? undefined : id
-    default:
-      // The phone shows no more of these than their name.
-      return undefined
-  }
-}
-
-/** "Thought", or "Thought for 12s" once it took a second or more, as on the desktop. */
-function thoughtLabel(item: Item): string {
-  if (item.durationMs === undefined || item.durationMs < 1000) return 'Thought'
-  return `Thought for ${duration(item.durationMs)}`
-}
-
-/** A turn's length as the desktop writes it: "3m 18s", "1h 2m 5s". */
-function workedFor(
-  items: readonly Item[],
-  from: number | undefined,
-  to: number | undefined,
-): string {
-  const ms =
-    from !== undefined && to !== undefined
-      ? to - from
-      : Math.max(...items.map((item) => item.createdAt)) -
-        Math.min(...items.map((item) => item.createdAt))
-  let remaining = Math.max(1, Math.round(ms / 1000))
-  const parts: string[] = []
-  for (const [unit, seconds] of [
-    ['d', 86_400],
-    ['h', 3_600],
-    ['m', 60],
-    ['s', 1],
-  ] as const) {
-    const value = Math.floor(remaining / seconds)
-    remaining %= seconds
-    if (value > 0) parts.push(`${value}${unit}`)
-  }
-  return parts.join(' ')
-}
-
-export function stepView(item: Item): StepView {
-  if (item.type === 'message') {
-    // A note the agent wrote on the way, kept with the work it explains.
-    return {
-      id: item.id,
-      kind: 'note',
-      title: item.text?.trim() ?? '',
-      detail: null,
-      added: null,
-      removed: null,
-      running: false,
-      failed: false,
-    }
-  }
-  const kind = stepKind(item)
-  let title: string
-  let detail: string | null = null
-  switch (kind) {
-    case 'command':
-      // One line until the step opens; then the whole command.
-      title = item.command ? commandTitle(item.command) : (item.text ?? 'Command').trim()
-      if (item.durationMs !== undefined) {
-        detail = `${item.exitCode === undefined || item.exitCode === 0 ? 'Ran' : `Exit ${item.exitCode}`} in ${duration(item.durationMs)}`
-      }
-      break
-    case 'file':
-      title = item.path ? basename(item.path) : 'A file'
-      break
-    case 'agent':
-      title = item.subagent?.name ?? item.subagent?.description ?? 'Subagent'
-      detail = item.subagent?.summary?.trim() || null
-      break
-    case 'thinking':
-      // Named by its first line, as the desktop names a thought among calls.
-      title = thoughtHeadline(item.text) || 'Thinking'
-      detail = item.text?.trim() || null
-      break
-    case 'plan':
-      title = 'Updated the plan'
-      break
-    default:
-      title = toolTitle(item.text) ?? 'Tool'
-  }
-  return {
-    id: item.id,
-    kind,
-    title,
-    detail,
-    added: kind === 'file' ? (item.linesAdded ?? null) : null,
-    removed: kind === 'file' ? (item.linesRemoved ?? null) : null,
-    running: item.status === 'started',
-    failed: failed(item),
-  }
-}
-
-const LOGIN_SHELL = /^(?:\S*[\\/])?(?:ba|z)?sh(?:\.exe)? -l?c (['"])([\s\S]*)\1$/
-const POWERSHELL =
-  /^(?:"[^"]*[\\/](?:pwsh|powershell)(?:\.exe)?"|(?:[^\s"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?)(?:\s+-(?:NoProfile|NoLogo|NonInteractive))*\s+-(?:Command|c) (['"])([\s\S]*)\1$/i
-const LEADING_ABSOLUTE_CD =
-  /^cd(?:\s+\/d)?\s+(?:"(?:[a-z]:|[\\/~])[^"]*"|'(?:[a-z]:|[\\/~])[^']*'|(?:[a-z]:|[\\/~])[^\s;&|]*)\s*(?:&&|;)\s*/i
-
-/**
- * The command that ran, as the desktop's transcript named it (`commandLabel` in the
- * classic client's Thread.tsx). Codex wraps every command in a login shell, or in
- * PowerShell on Windows, and Claude Code starts many with `cd "<project path>" &&`;
- * on a phone row that prefix took the whole line.
- */
-export function commandTitle(command: string): string {
-  const text = command.trim()
-  const wrapped = LOGIN_SHELL.exec(text) ?? POWERSHELL.exec(text)
-  const inner = (wrapped && unquotedPayload(wrapped[1], wrapped[2])) || text
-  return inner.replace(LEADING_ABSOLUTE_CD, '') || inner
-}
-
-/**
- * The line is joined POSIX-style whatever the shell: a double-quoted payload escapes `"`,
- * `\`, `$` and backticks with a backslash; a single-quoted one closes, quotes and reopens
- * around each `'` it contains.
- */
-function unquotedPayload(quote: string | undefined, payload = ''): string | undefined {
-  const inner =
-    quote === '"' ? payload.replace(/\\(["\\$`])/g, '$1') : payload.replace(/'"'"'|'\\''/g, "'")
-  return inner.trim() || undefined
-}
-
-/** What finished work did, in one sentence: "Edited 2 files and ran 3 commands". */
-export function summarize(items: readonly Item[]): string {
-  const files = new Set<string>()
-  const read = new Set<string>()
-  let commands = 0
-  let tools = 0
-  let thoughts = 0
-  for (const item of items) {
-    if (item.type === 'command') commands += 1
-    else if (item.type === 'file_change') files.add(item.path ?? item.id)
-    else if (item.type === 'tool_call' && isRead(item.text))
-      read.add(toolTitle(item.text) ?? item.id)
-    else if (item.type === 'tool_call') tools += 1
-    else if (item.type === 'reasoning') thoughts += 1
-  }
-  const parts = [
-    files.size ? `edited ${count(files.size, 'file')}` : '',
-    commands ? `ran ${count(commands, 'command')}` : '',
-    read.size ? `read ${count(read.size, 'file')}` : '',
-    tools ? `used ${count(tools, 'tool')}` : '',
-  ].filter(Boolean)
-  if (parts.length === 0) return thoughts ? 'Thought it through' : count(items.length, 'step')
-  const last = parts.pop()
-  const sentence = parts.length > 0 ? `${parts.join(', ')} and ${last}` : (last ?? '')
-  return sentence.charAt(0).toUpperCase() + sentence.slice(1)
-}
-
-/** A thought's first line as plain text, its Markdown marks dropped. */
-function thoughtHeadline(text: string | undefined): string {
-  const line = text?.split('\n').find((entry) => entry.trim()) ?? ''
-  return line
-    .replace(/^#+\s*/, '')
-    .replace(/[*_`]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/** A tool that reads one file: `Read`, `read_file`, `view_file`. */
-function isRead(text: string | undefined): boolean {
-  const head = text?.trim().split('\n', 1)[0]?.trim() ?? ''
-  return /^(?:read|read[_ ]?file|view[_ ]?file)$/i.test(head)
-}
-
-/** Work under way names its latest step: "Running npm test", "Editing App.tsx". */
-function liveSummary(items: readonly Item[]): string {
-  const latest = items.at(-1)
-  if (!latest) return 'Working'
-  switch (latest.type) {
-    case 'command':
-      return `Running ${firstLine(latest.command ?? latest.text ?? 'a command')}`
-    case 'file_change':
-      return `Editing ${latest.path ? basename(latest.path) : 'a file'}`
-    case 'reasoning':
-      return 'Thinking'
-    case 'tool_call':
-      return latest.subagent
-        ? `Working with ${latest.subagent.name ?? 'a subagent'}`
-        : (toolTitle(latest.text) ?? 'Using a tool')
-    default:
-      return 'Working'
-  }
-}
-
-/**
- * A tool call's text is its name on the first line, then optionally its
- * arguments as one JSON value, then its output (every adapter writes it that
- * way). The title is the name and the thing it acted on: "Read README.md".
- */
-export function toolTitle(text: string | undefined): string | undefined {
-  const source = text?.trim()
-  if (!source) return undefined
-  const newline = source.indexOf('\n')
-  const head = (newline === -1 ? source : source.slice(0, newline)).trim()
-  const inline = head.search(/\s[[{]/)
-  const name = toolName(inline > 0 ? head.slice(0, inline) : head)
-  const target = inline > 0 ? undefined : argumentTarget(source.slice(newline + 1))
-  return target ? `${name} ${target}` : name
-}
-
-const TARGET_KEYS = ['file_path', 'path', 'query', 'pattern', 'url', 'command', 'description']
-
-function argumentTarget(rest: string): string | undefined {
-  const start = rest.search(/\S/)
-  if (start === -1 || rest[start] !== '{') return undefined
-  const end = jsonEnd(rest, start)
-  if (end === undefined) return undefined
-  let args: unknown
-  try {
-    args = JSON.parse(rest.slice(start, end))
-  } catch {
-    return undefined
-  }
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
-  const record = args as Record<string, unknown>
-  const value = TARGET_KEYS.map((key) => record[key]).find(
-    (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0,
+export function stepItem(row: Row, id: string, cwd: string) {
+  if (row.kind !== 'steps') return
+  return row.items.find(
+    (item) =>
+      item.type !== 'message' &&
+      (item.id === id || stepViews(item, cwd).some((step) => step.id === id)),
   )
-  if (!value) return undefined
-  const line = value.replace(/\s+/g, ' ').trim()
-  // A path reads as the file it names; the folders are in the approval and the diff.
-  const shown = /^[^\s]*[\\/][^\s]*$/.test(line) ? basename(line) : line
-  return shown.length > 60 ? `${cutText(shown, 59).trimEnd()}…` : shown
 }
 
-/** Where the JSON object opening at `start` closes, minding strings. */
-function jsonEnd(text: string, start: number): number | undefined {
-  let depth = 0
-  let quoted = false
-  for (let index = start; index < text.length; index += 1) {
-    const char = text[index]
-    if (quoted) {
-      if (char === '\\') index += 1
-      else if (char === '"') quoted = false
-    } else if (char === '"') quoted = true
-    else if (char === '{' || char === '[') depth += 1
-    else if (char === '}' || char === ']') {
-      depth -= 1
-      if (depth === 0) return index + 1
-    }
-  }
-  return undefined
-}
-
-/**
- * A tool reported by its identifier reads as words: `AskUserQuestion` and
- * `web_search` become "Ask user question" and "Web search". Anything already
- * written as a phrase is left alone.
- */
-export function toolName(text: string): string {
-  if (!/^[A-Za-z][A-Za-z0-9]*(?:[_-]+[A-Za-z0-9]+)*$/.test(text)) return text
-  const words = text
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .split(/[\s_-]+/)
-    .map((word) => (/^[A-Z0-9]+$/.test(word) && word.length > 1 ? word : word.toLowerCase()))
-  const sentence = words.join(' ')
-  return sentence.charAt(0).toUpperCase() + sentence.slice(1)
-}
-
-function count(value: number, noun: string): string {
-  return `${value} ${noun}${value === 1 ? '' : 's'}`
+export function partlyShown(row: Row, part: string, cwd = ''): string | undefined {
+  if (!part.startsWith('step:')) return
+  const item = stepItem(row, part.slice(5), cwd)
+  return item?.shortened ? item.id : undefined
 }
 
 const PROVIDER_NAMES = new Map<ProviderId, string>([
@@ -572,6 +457,23 @@ function noticeText(item: Item): string {
   return `Continued with ${name}${notice.model ? ` · ${notice.model}` : ''}`
 }
 
+// Control, zero-width and direction-changing characters: they draw as nothing, or reorder the text
+// around them, so a command could read as another one. Line breaks and tabs stay.
+const HIDDEN =
+  // eslint-disable-next-line no-misleading-character-class -- each is meant on its own
+  /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu
+
+/** What is about to be allowed, with every character that would hide in it written out. */
+export function plainly(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(HIDDEN, (character) =>
+      character === '\n' || character === '\t'
+        ? character
+        : `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`,
+    )
+}
+
 export function approvalView(request: ApprovalRequest, projectPath: string | null): ApprovalView {
   const title =
     request.kind === 'command'
@@ -580,51 +482,46 @@ export function approvalView(request: ApprovalRequest, projectPath: string | nul
         ? 'Change this file?'
         : 'Allow this access?'
   const subject =
-    request.kind === 'file_change' && request.path
-      ? relative(request.path, projectPath)
-      : (request.command ?? request.path ?? null)
+    request.kind === 'command'
+      ? (request.command ?? null)
+      : request.kind === 'file_change' && request.path
+        ? relative(request.path, projectPath)
+        : (request.command ?? request.path ?? null)
   const cwd = request.cwd ? relative(request.cwd, projectPath) : null
   const reason = request.reason?.trim()
   return {
     id: request.id,
+    kind: request.kind,
+    path: request.path ? plainly(request.path) : null,
+    folder: request.cwd ? plainly(request.cwd) : null,
     title,
-    subject,
+    subject: subject === null ? null : plainly(subject),
     // Some engines give the file's name as the reason; it says nothing the subject does not.
-    reason: reason && reason !== subject && !subject?.endsWith(reason) ? reason : null,
-    where: cwd && cwd !== '.' ? cwd : null,
+    reason: reason && reason !== subject ? plainly(reason) : null,
+    where: cwd && cwd !== '.' ? plainly(cwd) : null,
   }
 }
 
 export function questionsView(request: UserInputRequest): QuestionsView {
   return {
     id: request.id,
-    questions: request.questions.map((question) => ({
-      id: question.id,
-      header: question.header,
-      question: question.question,
-      options: (question.options ?? []).map((option) => ({
-        label: option.label,
-        detail: option.description,
+    // Answers go back by question id, so a repeated one could not be answered on its own; shown,
+    // it would also open with what was typed for the first, a secret included.
+    questions: request.questions
+      .filter((question, index, all) => all.findIndex((one) => one.id === question.id) === index)
+      .map((question) => ({
+        id: question.id,
+        header: question.header,
+        question: question.question,
+        options: (question.options ?? []).map((option) => ({
+          label: option.label,
+          detail: option.description,
+        })),
+        multiple: question.multiSelect ?? false,
+        other: question.allowOther || !question.options?.length,
+        secret: question.secret,
       })),
-      multiple: question.multiSelect ?? false,
-      other: question.allowOther || !question.options?.length,
-      secret: question.secret,
-    })),
   }
-}
-
-/** A path inside the project, written from the project's folder; anything else stays whole. */
-export function relative(path: string, root: string | null): string {
-  if (!root) return path
-  // macOS reports /tmp and /var through their /private targets.
-  const plain = (value: string) => value.replace(/^\/private(?=\/(?:tmp|var)\/)/, '')
-  const target = plain(path)
-  const base = plain(root).replace(/[\\/]+$/, '')
-  if (target === base) return '.'
-  for (const separator of ['/', '\\']) {
-    if (target.startsWith(base + separator)) return target.slice(base.length + 1)
-  }
-  return path
 }
 
 export function basename(path: string): string {
@@ -640,13 +537,4 @@ export function firstLine(text: string): string {
 function cutText(text: string, limit: number): string {
   const cut = text.slice(0, limit)
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
-}
-
-export function duration(ms: number): string {
-  const seconds = Math.max(1, Math.round(ms / 1000))
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  const rest = seconds % 60
-  if (minutes < 60) return rest ? `${minutes}m ${rest}s` : `${minutes}m`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
