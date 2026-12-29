@@ -77,7 +77,7 @@
 
 .f-agentset-line__acts > button {
   position: relative;
-  color: var(--nd-text-2);
+  color: var(--nd-text);
   font: 500 12.5px / 18px var(--font-ui);
   transition: color 120ms ease;
 }
@@ -90,7 +90,7 @@
 }
 
 .f-agentset-line__acts > button:hover {
-  color: var(--nd-text);
+  color: var(--nd-text-2);
 }
 
 .f-agentset-line__acts > button:focus-visible {

@@ -674,6 +674,11 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
+/* As close to the name it explains as to the box under it. */
+.f-set__body .yl-set__heading + .yl-set__hint {
+  margin-top: -5px;
+}
+
 .f-set__body .yl-set__hint--after {
   margin: 10px 0 0;
 }
@@ -1057,6 +1062,31 @@
 
 .f-set__body .yl-set__name {
   font-weight: 400;
+}
+
+/* The rows of a list stand close: one that is open ends with a seam, as the higher rows do, unless it
+   is the last thing in its box. */
+.f-set__body .yl-set__account:has(> .yl-set__line:not([data-big])) {
+  position: relative;
+}
+
+.f-set__body .yl-set__account:has(> .yl-set__line:not([data-big]))::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: var(--f-set-seam);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.f-set__body
+  .yl-set__account[data-open]:not(
+    .yl-set__card:last-child > :last-child,
+    .yl-set__card:last-child > .yl-room:last-child > .yl-acc__inner > *
+  )::after {
+  opacity: 1;
 }
 
 /* What unfolds starts under the row's words. */

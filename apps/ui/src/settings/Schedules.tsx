@@ -804,7 +804,7 @@ function ScheduleForm({
         <span className="yl-set__about">
           {repeat === 'webhook'
             ? 'Once added, it has an address a program can call.'
-            : 'If Syntax is closed then, it starts when you open it.'}
+            : 'If Syntax is closed then, it starts when you open it, up to 12 hours later.'}
         </span>
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
           {saving && <RunningIcon kind="chase" />}
