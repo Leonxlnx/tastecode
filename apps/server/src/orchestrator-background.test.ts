@@ -153,9 +153,10 @@ class TitleSession implements AgentSession {
   }
 }
 
-/** A chat's own session: it takes prompts and never answers. */
+/** A chat's own session: it takes prompts and says nothing until told to. */
 class ChatSession implements AgentSession {
   readonly capabilities = { ...CAPABILITIES, images: true }
+  #events = new EventEmitter()
   readonly sent: string[] = []
   /** Holds the next prompt on its way to the provider until released. */
   hold: Promise<void> | undefined
@@ -169,7 +170,22 @@ class ChatSession implements AgentSession {
   async interrupt(): Promise<void> {}
   respondToApproval(): void {}
   dispose(): void {}
-  on(): void {}
+  on(event: 'event' | 'log', listener: (value: never) => void): void {
+    this.#events.on(event, listener)
+  }
+  /** The first word of its answer. */
+  answer(): void {
+    const item = {
+      id: `answer-${this.sent.length}`,
+      turnId: `chat-turn-${this.sent.length}`,
+      type: 'message',
+      role: 'assistant',
+      status: 'started',
+      text: 'On it',
+      createdAt: 0,
+    } as const
+    this.#events.emit('event', { type: 'item.started', item } satisfies DomainEvent)
+  }
 }
 
 const roots: string[] = []
@@ -728,7 +744,9 @@ describe('a new chat whose provider would name it', () => {
   ) {
     if (!onItsWay) {
       await orchestrator.submitTurn(threadId, request, attachments)
-      return orchestrator.generateBackgroundTitle(threadId, request, standIn)
+      const titling = orchestrator.generateBackgroundTitle(threadId, request, standIn)
+      chat.answer()
+      return titling
     }
     let release!: () => void
     chat.hold = new Promise<void>((resolve) => (release = resolve))
@@ -737,8 +755,23 @@ describe('a new chat whose provider would name it', () => {
     await vi.waitFor(() => expect(chat.sent).toHaveLength(1))
     release()
     await sending
+    chat.answer()
     return titling
   }
+
+  it('starts no other agent for the title before the chat’s own has said something', async () => {
+    const setup = await newChat('codex')
+    const { orchestrator, threadId, chat, started } = setup
+    const sending = orchestrator.submitTurn(threadId, request)
+    const titling = orchestrator.generateBackgroundTitle(threadId, request, standIn)
+    await sending
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(started).toEqual([])
+
+    chat.answer()
+    await expect(titling).resolves.toEqual({ title: 'Generated title', applied: true })
+    expect(started).toHaveLength(1)
+  })
 
   /** A project with a Design brief: every prompt goes out behind the follow-up notice. */
   function addDesignBrief(root: string) {

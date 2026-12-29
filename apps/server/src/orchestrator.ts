@@ -419,6 +419,14 @@ function fitTaskDescription(text: string): string {
   if (last >= 0xd800 && last <= 0xdbff) end -= 1
   return `${text.slice(0, end)}…`
 }
+/** Whether an agent has begun to answer, or will not in this turn. */
+const saysSomething = (event: DomainEvent): boolean =>
+  event.type === 'item.delta' ||
+  event.type === 'turn.completed' ||
+  event.type === 'thread.error' ||
+  event.type === 'approval.requested' ||
+  event.type === 'user_input.requested' ||
+  ((event.type === 'item.started' || event.type === 'item.completed') && event.item.role !== 'user')
 /** Who asked a Stop, for the queue's log lines: client is a client's thread.interrupt (the
     window's Stop, or any other client). */
 type StopCause = string
@@ -680,6 +688,8 @@ const STOP_SETTLE_TIMEOUT_MS = 12_000
 const STOP_SETTLE_WITH_BACKGROUND = 2.5
 /** How long after a chat's start its first prompt still counts as the one it was started for. */
 const FIRST_PROMPT_FOLLOWS_MS = 10_000
+/** How long a new chat's title waits for its agent to say something. */
+const TITLE_WAITS_MS = 30_000
 const IDLE_RUNTIME_PRUNE_RETRY_MS = 30_000
 /** How long after hearing that the disk is full the user hears it again. */
 const DISK_FULL_AGAIN_MS = 10 * 60_000
@@ -935,6 +945,8 @@ export class Orchestrator {
   #resumeGenerations = new Map<string, OperationGeneration>()
   /** Prompts waiting on a resume, rejected at once by a Stop. */
   #resumeCancels = new Map<string, Array<(error: Error) => void>>()
+  /** What waits for a chat's agent to say something (`#untilAnswering`). */
+  #untilAnswered = new Map<string, Set<() => void>>()
   /** In-flight prompts and held queues that a Stop while resuming must cancel. */
   #resumeStops = new OperationGenerations()
   /** The Stops a prompt on its way had seen when it was sent. */
@@ -1772,12 +1784,34 @@ export class Orchestrator {
       }
     }
 
+    await this.#untilAnswering(threadId)
     const output = await this.#runBackgroundTask(titlePrompt(request), before)
     const title = cleanGeneratedTitle(output, expectedTitle)
     const current = this.#store.thread(threadId)
     const applied = current?.title === expectedTitle
     if (applied) this.#store.renameThread(threadId, title)
     return { title: applied ? title : (current?.title ?? expectedTitle), applied }
+  }
+
+  /**
+   * Waits for the first sign of the chat's agent when a prompt is on its way to it. A title is
+   * written by another process, whose start took the computer from the agent the user waits for.
+   */
+  async #untilAnswering(threadId: string): Promise<void> {
+    if (!this.#incomingSubmissions.has(threadId) && !this.isTurnRunning(threadId)) return
+    const answered = untilEnded()
+    const waiting = this.#untilAnswered.get(threadId) ?? new Set()
+    this.#untilAnswered.set(threadId, waiting.add(answered.end))
+    const timer = setTimeout(answered.end, TITLE_WAITS_MS)
+    timer.unref?.()
+    try {
+      await answered.done
+    } finally {
+      clearTimeout(timer)
+      waiting.delete(answered.end)
+      if (waiting.size === 0 && this.#untilAnswered.get(threadId) === waiting)
+        this.#untilAnswered.delete(threadId)
+    }
   }
 
   /** Whether a chat still has the stand-in title it got while its provider was to name it. */
@@ -9869,6 +9903,9 @@ export class Orchestrator {
 
   #handleSessionEvent(threadId: string, given: DomainEvent): void {
     let event = given
+    // Every delta comes by here, so it costs one look at a size unless a title waits.
+    if (this.#untilAnswered.size > 0 && saysSomething(event))
+      for (const answered of this.#untilAnswered.get(threadId) ?? []) answered()
     this.#watchHandoverTurn(threadId, event)
     // A further Browser step of a turn whose first Browser step the user allowed, on the same
     // site: answered here, without a card (browser-turn-grant.ts says what still asks).
