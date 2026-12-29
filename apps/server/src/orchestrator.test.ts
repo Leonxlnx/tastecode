@@ -5311,6 +5311,36 @@ describe('durable user submissions', () => {
     }
   })
 
+  it('waits for a prompt of before a restart that is on its way to the agent already', async () => {
+    const first = harness()
+    const thread = await first.orchestrator.startThread('codex', '/repo')
+    await first.orchestrator.submitTurn(thread.id, 'One.', [], {}, 'first')
+    await first.orchestrator.submitTurn(thread.id, 'Two.', [], {}, 'second')
+    await first.orchestrator.disposeAll()
+
+    const restarted = harness(undefined, first.store)
+    const { orchestrator, sessions } = restarted
+    const started = Promise.withResolvers<void>()
+    const send = vi.spyOn(FakeSession.prototype, 'sendTurn').mockImplementationOnce(async () => {
+      await started.promise
+      return 'turn-second'
+    })
+    try {
+      // Another window writes first, and what waited goes before it.
+      await orchestrator.submitTurn(thread.id, 'Three.', [], {}, 'third')
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+      expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual(['third'])
+      const again = orchestrator.sentBefore(thread.id, 'second')
+      started.resolve()
+      await expect(again).resolves.toEqual({ queued: false, turnId: 'turn-second' })
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(sessions).toHaveLength(1)
+    } finally {
+      send.mockRestore()
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('keeps no prompt in the queue whose agent does not come back: its words are returned', async () => {
     const first = harness()
     const thread = await first.orchestrator.startThread('codex', '/repo')

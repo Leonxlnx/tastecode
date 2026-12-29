@@ -5290,7 +5290,14 @@ export class Orchestrator {
     const item = this.#queueEntries(threadId).find(
       (turn) => turn.clientSubmissionId === clientSubmissionId,
     )
-    if (!item) return undefined
+    if (!item) {
+      // Claimed from the queue, it is on its way to the agent: that has to end first.
+      const draining = this.#drainingQueues.get(threadId)
+      if (!draining || !this.#store.hasQueuedSubmission(threadId, clientSubmissionId))
+        return undefined
+      await draining.ended.done
+      return this.sentBefore(threadId, clientSubmissionId)
+    }
     const disposed = this.#disposeGeneration
     try {
       await this.trackSubmission(threadId, async () => {
