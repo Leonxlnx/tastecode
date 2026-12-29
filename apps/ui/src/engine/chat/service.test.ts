@@ -4057,10 +4057,12 @@ describe('a message on its way before its turn starts', () => {
 
   it('shows the turn running again when the kept Stop is refused', async () => {
     let take: () => void = () => {}
+    let refuse: () => void = () => {}
     const { service, of, transport } = engine({
       'thread.sendTurn': () =>
         new Promise((resolve) => (take = () => resolve({ queued: false, turnId: 't1' }))),
-      'thread.interrupt': () => Promise.reject(new Error('the agent refused')),
+      'thread.interrupt': () =>
+        new Promise((_, reject) => (refuse = () => reject(new Error('the agent refused')))),
     })
     service.handle({ type: 'chat.watch' })
     await wait()
@@ -4072,6 +4074,7 @@ describe('a message on its way before its turn starts', () => {
     transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
     await wait()
     expect(stateOf(of, 'th-1')).toBe('idle')
+    refuse()
     take()
     await wait(FLUSH_MS)
     expect(stateOf(of, 'th-1')).toBe('running')

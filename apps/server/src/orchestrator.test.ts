@@ -6955,8 +6955,12 @@ describe('several sessions at once', () => {
     await expect(stopping).resolves.toBeUndefined()
     expect(sessions[0]!.interrupted).toBe(true)
 
+    // It starts once the agent has ended what it was told to stop.
     prepared()
-    await expect(later).resolves.toMatchObject({ queued: true })
+    sessions[0]!.turnIds.push('s2-turn')
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+    await expect(later).resolves.toEqual({ queued: false, turnId: 's2-turn' })
+    expect(sessions[0]!.sent).toEqual(['running', 'later'])
   })
 
   it('leaves alone a turn that a prompt sent after the Stop started', async () => {
@@ -7930,20 +7934,103 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
-    it('holds a prompt sent meanwhile until the agent has ended the turn', async () => {
-      const { orchestrator, thread, session, confirm, stopping } = await stoppedWhileUnconfirmed()
+    it('starts a prompt sent meanwhile once the agent has ended the turn, without queueing it', async () => {
+      const { orchestrator, thread, session, confirm, stopping, queueStates } =
+        await stoppedWhileUnconfirmed()
+      session.turnIds.push('s2-turn')
+      const queues = queueStates.length
 
-      await expect(orchestrator.submitTurn(thread.id, 'the real question')).resolves.toMatchObject({
+      const sending = orchestrator.submitTurn(thread.id, 'the real question', [], {}, 'second')
+      // The chat works on it from the moment it was sent.
+      expect(orchestrator.inboxStatus(thread.id)).toBe('starting')
+      await expect(
+        orchestrator.submitTurn(thread.id, 'the real question', [], {}, 'second'),
+      ).rejects.toThrow('already used')
+      confirm()
+      await stopping
+      expect(session.sent).toEqual(['sent by accident'])
+      expect(orchestrator.queue(thread.id)).toMatchObject({ items: [], held: false })
+
+      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+      await expect(sending).resolves.toEqual({ queued: false, turnId: 's2-turn' })
+      expect(session.sent).toEqual(['sent by accident', 'the real question'])
+      expect(queueStates.slice(queues).filter((state) => state.items.length > 0)).toEqual([])
+      await orchestrator.disposeAll()
+    })
+
+    it('keeps the order of the prompts sent while the agent still ends the turn', async () => {
+      const { orchestrator, thread, session, confirm, stopping } = await stoppedWhileUnconfirmed()
+      session.turnIds.push('s2-turn', 's3-turn')
+
+      const first = orchestrator.submitTurn(thread.id, 'first')
+      await expect(orchestrator.submitTurn(thread.id, 'second')).resolves.toMatchObject({
         queued: true,
       })
-      expect(session.sent).toEqual(['sent by accident'])
+      confirm()
+      await stopping
+      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+      await expect(first).resolves.toEqual({ queued: false, turnId: 's2-turn' })
+      expect(session.sent).toEqual(['sent by accident', 'first'])
+
+      session.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['sent by accident', 'first', 'second']))
+      await orchestrator.disposeAll()
+    })
+
+    it('takes a prompt back that waits for the agent when the user stops again', async () => {
+      const { orchestrator, thread, session, confirm, stopping } = await stoppedWhileUnconfirmed()
+
+      const sending = orchestrator.submitTurn(thread.id, 'on second thought')
+      const refused = expect(sending).rejects.toThrow('turn cancelled while resuming')
+      await orchestrator.submitTurn(thread.id, 'and this')
+      await orchestrator.interrupt(thread.id)
+      await refused
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('starting')
 
       confirm()
       await stopping
       session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
-      await vi.waitFor(() =>
-        expect(session.sent).toEqual(['sent by accident', 'the real question']),
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(session.sent).toEqual(['sent by accident'])
+      expect(orchestrator.queue(thread.id)).toMatchObject({
+        items: [{ text: 'and this' }],
+        held: true,
+      })
+      await orchestrator.disposeAll()
+    })
+
+    it('sends a prompt that waited to a new process when the agent never ends the turn', async () => {
+      const { orchestrator, thread, session, sessions, confirm, stopping } =
+        await stoppedWhileUnconfirmed(20)
+      const sending = orchestrator.submitTurn(thread.id, 'anyone there?')
+      confirm()
+      await stopping
+
+      await expect(sending).resolves.toMatchObject({ queued: false })
+      expect(session.disposed).toBe(true)
+      expect(session.sent).toEqual(['sent by accident'])
+      expect(sessions[1]!.sent).toEqual(['anyone there?'])
+      await orchestrator.disposeAll()
+    })
+
+    it('lets go of a waiting prompt when the server stops', async () => {
+      const { orchestrator, thread, confirm } = await stoppedWhileUnconfirmed()
+      const refused = expect(orchestrator.submitTurn(thread.id, 'too late')).rejects.toThrow(
+        'turn cancelled by panic stop or shutdown',
       )
+      confirm()
+      await orchestrator.disposeAll()
+      await refused
+    })
+
+    it('gives an agent longer to end a turn beside work the user did not stop', async () => {
+      const { orchestrator, session, confirm, stopping } = await stoppedWhileUnconfirmed(200)
+      session.runInBackground(true)
+      confirm()
+      await stopping
+      await new Promise((resolve) => setTimeout(resolve, 440))
+      expect(session.disposed).toBe(false)
+      await vi.waitFor(() => expect(session.disposed).toBe(true), { timeout: 5_000 })
       await orchestrator.disposeAll()
     })
 
@@ -8056,6 +8143,220 @@ describe('several sessions at once', () => {
       expect(logs).toContainEqual(expect.stringMatching(/refused Stop \(Stop failed\).*ending/))
       expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
       await orchestrator.disposeAll()
+    })
+  })
+
+  describe('getting a chat ready while its prompt is written', () => {
+    const read = () => Promise.resolve()
+
+    /** A chat whose agent is not attached, as after a restart. */
+    function cold(queued?: string) {
+      const store = new Store(':memory:')
+      store.addThread({ id: 'old', projectPath: '/repo', provider: 'codex', title: 'Old' })
+      if (queued)
+        store.enqueueQueuedTurn({
+          threadId: 'old',
+          id: queued,
+          clientSubmissionId: queued,
+          text: queued,
+          attachments: [],
+          options: {},
+          createdAt: 1,
+          channel: 'main',
+        })
+      return harness(undefined, store)
+    }
+
+    it('brings the agent back, asks it nothing, and the prompt uses that one', async () => {
+      const { orchestrator, sessions, received } = cold()
+      await orchestrator.prepareThread('old', read)
+      expect(orchestrator.isRunning('old')).toBe(true)
+      expect(sessions[0]!.sent).toEqual([])
+      expect(received).toEqual([])
+      expect(orchestrator.inboxStatus('old')).toBe('idle')
+
+      await orchestrator.submitTurn('old', 'hello')
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]!.sent).toEqual(['hello'])
+      await orchestrator.disposeAll()
+    })
+
+    it('shares its start with a prompt that comes before it is done', async () => {
+      const { orchestrator, sessions, resumeBarriers } = cold()
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const preparing = orchestrator.prepareThread('old', read)
+      const sending = orchestrator.submitTurn('old', 'hello')
+      ready()
+      await preparing
+      await sending
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]!.sent).toEqual(['hello'])
+      await orchestrator.disposeAll()
+    })
+
+    it('leaves a chat alone whose messages a restart left waiting', async () => {
+      const { orchestrator, sessions } = cold('left over')
+      await orchestrator.prepareThread('old', read)
+      expect(sessions).toHaveLength(0)
+      expect(orchestrator.queue('old')).toMatchObject({
+        items: [{ text: 'left over' }],
+        held: true,
+      })
+      await orchestrator.disposeAll()
+    })
+
+    it('keeps one unused agent when letters go into ten chats one after the other', async () => {
+      const { orchestrator, store, sessions, resumeBarriers, resumedIds } = cold()
+      for (let i = 0; i < 9; i += 1)
+        store.addThread({ id: `c${i}`, projectPath: '/repo', provider: 'codex', title: 'C' })
+      await orchestrator.prepareThread('old', read)
+      for (let i = 0; i < 8; i += 1) await orchestrator.prepareThread(`c${i}`, read)
+      const alive = () => sessions.filter((one) => !one.disposed)
+      expect(sessions).toHaveLength(9)
+      expect(alive()).toHaveLength(1)
+
+      // One that is still starting ends too, as soon as it is there.
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const slow = orchestrator.prepareThread('c8', read).catch(() => undefined)
+      await vi.waitFor(() => expect(resumedIds).toContain('c8'))
+      expect(alive()).toHaveLength(0)
+      await orchestrator.prepareThread('old', read)
+      ready()
+      await slow
+      await vi.waitFor(() => expect(alive()).toHaveLength(1))
+      expect(orchestrator.isRunning('old')).toBe(true)
+
+      // One that was written to is no longer the unused one.
+      await orchestrator.submitTurn('old', 'hello')
+      await orchestrator.prepareThread('c0', read)
+      expect(orchestrator.isRunning('old')).toBe(true)
+      expect(alive()).toHaveLength(2)
+      await orchestrator.disposeAll()
+    })
+
+    it('ends an unused agent two minutes after the last letter', async () => {
+      vi.useFakeTimers()
+      const { orchestrator, sessions } = cold()
+      try {
+        await orchestrator.prepareThread('old', read)
+        await vi.advanceTimersByTimeAsync(90_000)
+        // Still writing.
+        await orchestrator.prepareThread('old', read)
+        await vi.advanceTimersByTimeAsync(90_000)
+        expect(sessions[0]!.disposed).toBe(false)
+        await vi.advanceTimersByTimeAsync(31_000)
+        expect(sessions[0]!.disposed).toBe(true)
+        expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+        vi.useRealTimers()
+      }
+    })
+
+    it('starts it as the chat is set, and answers with what was picked before Send', async () => {
+      const { orchestrator, store, sessions, resumedOptions } = cold()
+      store.setThreadSettings('old', { model: 'first', effort: 'low' })
+      await orchestrator.prepareThread('old', read)
+      expect(resumedOptions[0]).toMatchObject({ model: 'first', effort: 'low' })
+
+      const send = vi.spyOn(sessions[0]!, 'sendTurn')
+      await orchestrator.setThreadApproval('old', 'full')
+      await orchestrator.submitTurn('old', 'hello', [], { model: 'second', effort: 'high' })
+      expect(send.mock.calls[0]![3]).toMatchObject({ model: 'second', effort: 'high' })
+      expect(sessions[0]!.approvalModes).toEqual(['full'])
+      await orchestrator.disposeAll()
+    })
+
+    it('does not answer through an agent of the account the chat has left', async () => {
+      const { orchestrator, store, sessions, startedOptions } = cold()
+      await orchestrator.prepareThread('old', read)
+      await orchestrator.changeProvider('old', { provider: 'claude-code', model: 'other' })
+      expect(sessions[0]!.disposed).toBe(true)
+      await orchestrator.submitTurn('old', 'hello', [], { model: 'other' })
+      expect(sessions[0]!.sent).toEqual([])
+      expect(sessions.at(-1)!.sent).toHaveLength(1)
+      expect(store.thread('old')?.provider).toBe('claude-code')
+      expect(startedOptions.at(-1)).toMatchObject({ model: 'other' })
+      await orchestrator.disposeAll()
+    })
+
+    it('does not hold up a move for an agent that is still coming back', async () => {
+      const { orchestrator, sessions, resumeBarriers, resumedOptions } = cold()
+      // It ends only when it is called off, as a real start does (adapters.ts).
+      let end!: (error: Error) => void
+      resumeBarriers.push(new Promise<void>((_, reject) => (end = reject)))
+      const preparing = orchestrator.prepareThread('old', read).catch(() => undefined)
+      await vi.waitFor(() => expect(resumedOptions).toHaveLength(1))
+      resumedOptions[0]!.cancel!.addEventListener('abort', () => end(new Error('called off')))
+      let moved = false
+      const moving = orchestrator
+        .changeProvider('old', { provider: 'claude-code', model: 'other' })
+        .then(() => (moved = true))
+      await vi.waitFor(() => expect(moved).toBe(true))
+      await Promise.all([preparing, moving])
+      await orchestrator.submitTurn('old', 'hello', [], { model: 'other' })
+      expect(sessions.filter((one) => !one.disposed)).toHaveLength(1)
+      expect(sessions.find((one) => !one.disposed)!.sent).toHaveLength(1)
+      await orchestrator.disposeAll()
+    })
+
+    it('lets a chat change its access mode while another one is written in', async () => {
+      vi.useFakeTimers()
+      const { orchestrator, store, sessions, resumeBarriers, resumedIds } = cold()
+      store.addThread({ id: 'c1', projectPath: '/repo', provider: 'codex', title: 'C' })
+      try {
+        await orchestrator.prepareThread('old', read)
+        await vi.advanceTimersByTimeAsync(121_000)
+        expect(sessions[0]!.disposed).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const changing = orchestrator.setThreadApproval('old', 'full')
+      const refused = vi.fn()
+      changing.catch(refused)
+      await vi.waitFor(() => expect(resumedIds.filter((id) => id === 'old')).toHaveLength(2))
+      const other = orchestrator.prepareThread('c1', read)
+      ready()
+      await Promise.all([changing.catch(() => undefined), other])
+      expect(refused).not.toHaveBeenCalled()
+      expect(store.threadApproval('old')).toBe('full')
+      await orchestrator.disposeAll()
+    })
+
+    it('ends with the server, also one that is still starting', async () => {
+      const { orchestrator, store, sessions, resumeBarriers } = cold()
+      store.addThread({ id: 'c1', projectPath: '/repo', provider: 'codex', title: 'C' })
+      await orchestrator.prepareThread('old', read)
+      await orchestrator.disposeAll()
+      expect(sessions[0]!.disposed).toBe(true)
+
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const starting = orchestrator.prepareThread('c1', read).catch(() => undefined)
+      await Promise.resolve()
+      const closing = orchestrator.disposeAll()
+      ready()
+      await closing
+      await starting
+      await vi.waitFor(() => expect(sessions.every((one) => one.disposed)).toBe(true))
+      expect(orchestrator.isRunning('c1')).toBe(false)
+    })
+
+    it('starts nothing once the server stops', async () => {
+      const { orchestrator, sessions } = cold()
+      let known!: () => void
+      const preparing = orchestrator.prepareThread(
+        'old',
+        () => new Promise<void>((resolve) => (known = resolve)),
+      )
+      await orchestrator.disposeAll()
+      known()
+      await preparing
+      expect(sessions).toHaveLength(0)
     })
   })
 
@@ -11783,6 +12084,137 @@ describe('rolling a session back', () => {
     const checkpoints = orchestrator.checkpoints(thread.id)
     expect(checkpoints).toHaveLength(1)
     expect(checkpoints[0]?.label).toBe('change the file')
+  })
+
+  describe('beside the start of the agent', () => {
+    const show = (commit: string, file: string) =>
+      execFileSync('git', ['show', `${commit}:${file}`], {
+        cwd: repo,
+        windowsHide: true,
+      }).toString()
+    /** From here on: an earlier test may have left its own watch on it. */
+    const watched = () => vi.spyOn(checkpoint, 'takeSnapshot').mockClear()
+    function saved(store: Store) {
+      store.addProject(repo)
+      store.addThread({ id: 'saved', projectPath: repo, provider: 'codex', title: 'Saved' })
+    }
+
+    it('is taken while a saved chat’s agent comes back, once, as the folder was sent', async () => {
+      const { orchestrator, store, sessions, resumeBarriers } = harness()
+      let comeBack!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (comeBack = resolve)))
+      const take = watched()
+      try {
+        saved(store)
+        writeFileSync(path.join(repo, 'file.txt'), 'as it was sent\n')
+        const sending = orchestrator.submitTurn('saved', 'change the file')
+        // Nothing of the agent is there yet.
+        await vi.waitFor(() => expect(take).toHaveBeenCalledOnce())
+        await take.mock.results[0]!.value
+        expect(sessions).toHaveLength(0)
+        comeBack()
+        await expect(sending).resolves.toMatchObject({ queued: false })
+
+        expect(take).toHaveBeenCalledOnce()
+        const [point] = orchestrator.checkpoints('saved')
+        expect(show(point!.commit, 'file.txt')).toBe('as it was sent\n')
+      } finally {
+        take.mockRestore()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('leaves no git at work in the folder once the server has stopped', async () => {
+      const { orchestrator, store } = harness()
+      const take = watched()
+      try {
+        writeFileSync(path.join(repo, 'file.txt'), 'nobody will send this\n')
+        await orchestrator.startThread('codex', repo)
+        let over = false
+        const taken = take.mock.results[0]!.value as Promise<unknown>
+        void taken.then(
+          () => (over = true),
+          () => (over = true),
+        )
+        await orchestrator.disposeAll()
+        expect(over).toBe(true)
+      } finally {
+        take.mockRestore()
+        store.close()
+      }
+    })
+
+    it('ends the agents without waiting for that git, and is done once both are', async () => {
+      const { orchestrator, store, sessions } = harness()
+      const take = watched()
+      let ended!: () => void
+      take.mockImplementationOnce(
+        () => new Promise((_, reject) => (ended = () => reject(new Error('called off')))),
+      )
+      try {
+        await orchestrator.startThread('codex', repo)
+        let closed = false
+        const closing = orchestrator.disposeAll().then(() => (closed = true))
+        await vi.waitFor(() => expect(sessions[0]!.disposed).toBe(true))
+        expect(closed).toBe(false)
+        ended()
+        await closing
+      } finally {
+        take.mockRestore()
+        store.close()
+      }
+    })
+
+    it('is taken with a new chat’s start, and again for its next message', async () => {
+      const { orchestrator, store, sessions } = harness()
+      const take = watched()
+      try {
+        const thread = await orchestrator.startThread('codex', repo)
+        expect(take).toHaveBeenCalledOnce()
+        await orchestrator.submitTurn(thread.id, 'first')
+        expect(take).toHaveBeenCalledOnce()
+        expect(orchestrator.checkpoints(thread.id)).toHaveLength(1)
+
+        const [turn] = sessions[0]!.sent
+        expect(turn).toBeDefined()
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
+        writeFileSync(path.join(repo, 'file.txt'), 'after the first\n')
+        await orchestrator.submitTurn(thread.id, 'second')
+        expect(sessions[0]!.sent).toHaveLength(2)
+        const last = orchestrator.checkpoints(thread.id).find((one) => one.label === 'second')
+        expect(show(last!.commit, 'file.txt')).toBe('after the first\n')
+      } finally {
+        take.mockRestore()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('is looked at again when another chat worked in the folder meanwhile', async () => {
+      const { orchestrator, store, resumeBarriers } = harness()
+      let comeBack!: () => void
+      const take = watched()
+      try {
+        const other = await orchestrator.startThread('codex', repo)
+        saved(store)
+        resumeBarriers.push(new Promise<void>((resolve) => (comeBack = resolve)))
+        const sending = orchestrator.submitTurn('saved', 'change the file')
+        await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(2))
+        await take.mock.results[1]!.value
+        await orchestrator.submitTurn(other.id, 'work beside it')
+        writeFileSync(path.join(repo, 'file.txt'), 'by the other chat\n')
+        comeBack()
+        await sending
+        const [point] = orchestrator.checkpoints('saved')
+        expect(show(point!.commit, 'file.txt')).toBe('by the other chat\n')
+      } finally {
+        take.mockRestore()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
   })
 
   it('stores a checkpoint label that stops before an emoji split at 60 code units', async () => {

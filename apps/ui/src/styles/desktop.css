@@ -795,6 +795,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 500 12px / 14px var(--font-ui);
 }
 
+/* What the figures of the accounts under it say, over them. */
+.f-usage-heading {
+  display: flex;
+  justify-content: space-between;
+}
+
 .yl-dd__sep {
   flex: none;
   height: 1px;
@@ -1954,18 +1960,22 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   visibility: hidden;
 }
 
-/* In a narrow box (a chat beside the open right panel in a small window) the row's buttons
-   never run into each other: what doesn't fit goes to a second line, the model and its effort
-   at the right as on the first. Only the model's line keeps clear of send's pocket, so the
-   first line can use the box's width once the model has gone below it. As wide as they fit,
-   everything stays where it was. The box is measured as a container (its width never came
-   from what's in it). */
+/* The row is one line at every width. Where its buttons do not all fit, what they say gives way in
+   one order: what an effort says after its mode, the account's name, the access mode's and the
+   gaps, the arrows, then the model's name (cut with a fade), last the effort's word. The
+   widths it happens at are the row's own words, kept on it as they change
+   (features/composer/row-fit.ts); each is in force at once, in the layout of the resize itself.
+   The box is measured as a container (its width never came from what's in it). A name that is
+   gone stays the button's label and tooltip.
+   A second button beside Send takes `--yl-aside` of the box, the room for it included. */
 .yl-chat__row {
+  --yl-row: 100cqi - var(--yl-aside, 0px);
+  --yl-roomy: calc((var(--yl-row) - var(--yl-fit-tight, 0px)) * 1000);
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 2px 8px;
+  /* With the last name gone only icons are left on the left: evenly apart. */
+  gap: clamp(2px, (var(--yl-row) - var(--yl-fit-mode, 0px)) * 1000, 8px);
   padding: 4px 8px 8px;
   cursor: default;
 }
@@ -1974,18 +1984,21 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   container: yl-chat / inline-size;
 }
 
-/* Narrower still, the permissions show their mode's icon only (its name stays the button's
-   label for a screen reader, and the menu says it). */
-@container yl-chat (width < 400px) {
-  .yl-chat__row .yl-chat__btn--mode {
-    justify-content: center;
-    width: 32px;
-    padding: 0;
-  }
+.yl-chat__row > .yl-chat__group {
+  flex: none;
+}
 
-  .yl-chat__row .yl-chat__btn--mode > .nd-swap {
-    display: none;
-  }
+/* A button's word: there whole, or not at all, its icon then in the middle of its button. */
+.yl-chat__row > .yl-chat__group > button > :is(.nd-swap, .yl-chat__word) {
+  --yl-room: calc((var(--yl-row) - var(--yl-fit-account, 0px)) * 1000);
+  max-width: clamp(0px, var(--yl-room), 100cqi);
+  margin-left: clamp(-6px, var(--yl-room), 0px);
+  overflow-x: clip;
+}
+
+.yl-chat__row > .yl-chat__group > .yl-chat__btn--mode > .nd-swap {
+  --yl-room: calc((var(--yl-row) - var(--yl-fit-mode, 0px)) * 1000);
+  margin-right: clamp(-2px, var(--yl-room), 0px);
 }
 
 .yl-chat__group {
@@ -2026,93 +2039,85 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
+/* The model's name, then its effort, clear of send's column. */
 .yl-chat__model {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
-  margin-right: calc(var(--yl-send) + var(--yl-send-gap) - 2px);
-  margin-left: auto;
-}
-
-/* However narrow the box, the model and its effort stay out of send's column: the model's
-   name gives way (cut with an ellipsis; its button's label and its menu name it whole). */
-.yl-chat__model {
   min-width: 0;
-  max-width: calc(100% - var(--yl-send) - var(--yl-send-gap) + 2px);
+  margin-right: calc(var(--yl-send) + var(--yl-send-gap) + var(--yl-aside, 0px) - 2px);
+  margin-left: auto;
 }
 
 .yl-chat__model > * {
   flex: none;
 }
 
+/* The model's name gives way first, down to about four letters, then the effort's word, down to
+   what a box of 320px leaves it with every button in it at once. The first one's weight is large
+   so the other gives up not even a fraction of a pixel until then. */
 .yl-chat__model > .yl-chat__part--model {
+  flex: 0 100000 auto;
+  min-width: calc(17px + min(40px, var(--yl-w-model, 40px)) + clamp(0px, var(--yl-roomy), 17px));
+}
+
+.yl-chat__model > .nd-effort-trigger {
   flex: 0 1 auto;
-  min-width: 31px;
+  min-width: calc(16px + min(16px, var(--yl-w-effort, 16px)));
 }
 
-.yl-chat__part--model > .nd-swap {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* At rest the name reads from its start and is cut at its end, whichever side its last change
-   grew from (SwapText keeps `data-anchor='end'`, which lines a word up on the right). */
-.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]) {
-  display: block;
-}
-
-.yl-chat__part--model > .nd-swap:not([data-easing]) > .nd-swap__word {
-  display: inline;
-}
-
-.yl-chat__part--model > :not(.nd-swap) {
+.yl-chat__part--model > :not(.nd-swap),
+.yl-chat__model .nd-effort-trigger > :not(.nd-swap) {
   flex: none;
 }
 
-/* In a narrow box the model's line sits on its own line, above the band Send stands on, so it
-   takes the row's whole width. The effort's word is always whole; the model's name gives way to
-   it, cut with an ellipsis. A name with less room than about four letters and the ellipsis wraps
-   onto a second line the button's height cuts off, leaving the chevron (the name stays in the
-   button's label and title). The chevron is first in the flow and drawn last (row-reverse), so
-   it is the one that stays. */
-@container yl-chat (width < 300px) {
-  .yl-chat__model {
-    max-width: 100%;
-    margin-right: 0;
-  }
-
-  /* Three pixels more under the row, so the model's line ends above Send's top. */
-  .yl-chat__row {
-    padding-bottom: 11px;
-  }
+.yl-chat__model .yl-chat__part--model > .nd-swap,
+.yl-chat__model .nd-effort-trigger > .nd-swap {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: clip;
 }
 
-.yl-chat__model .yl-chat__part--model,
-.yl-chat__model .nd-effort-trigger {
-  flex-direction: row-reverse;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  align-content: flex-start;
-  row-gap: 20px;
-  padding-block: 9px;
-  overflow: hidden;
+/* Under a mode's name the level after it goes whole (`--yl-w-effort`: the width of the name). */
+.yl-chat__model .nd-effort-trigger > .nd-swap {
+  max-width: max(
+    var(--yl-w-effort, 100cqi),
+    clamp(0px, (var(--yl-row) - var(--yl-fit-effort, 0px)) * 1000, 100cqi)
+  );
 }
 
-.yl-chat__model .yl-chat__part--model > :not(.nd-swap),
-.yl-chat__model .nd-effort-trigger > :not(.nd-swap) {
-  order: -1;
-}
-
+/* At rest a name reads from its start and is cut at its end, whichever side its last change
+   grew from (SwapText keeps `data-anchor='end'`, which lines a word up on the right). What is
+   cut goes out in a fade as deep as there is something behind it: none where it fits, a name
+   that ends between two pixels among them. */
 .yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]),
 .yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
   display: block;
-  flex: 1 1 3.8em;
-  min-width: 0;
-  max-width: max-content;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - clamp(0px, (var(--yl-w, 0px) - 100% - 1px) * 4, 16px)),
+    transparent
+  );
+}
+
+.yl-chat__part--model > .nd-swap {
+  --yl-w: var(--yl-w-model, 0px);
+}
+
+.yl-chat__model .nd-effort-trigger > .nd-swap {
+  --yl-w: var(--yl-w-effort, 0px);
+}
+
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]) > .nd-swap__word,
+.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) > .nd-swap__word {
+  display: inline;
+}
+
+/* The arrows go before a name is cut. */
+.yl-chat__model .nd-chevron {
+  width: clamp(0px, var(--yl-roomy), 14px);
+  margin-left: clamp(-3px, var(--yl-roomy), 0px);
 }
 
 /* The line is only as high as the letters' size: room for what hangs below it ("High", a folder
@@ -2122,14 +2127,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
   padding-bottom: 3px;
   margin-bottom: -3px;
-}
-
-.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) > .nd-swap__word {
-  display: inline;
-}
-
-.yl-chat__model > .nd-effort-trigger {
-  flex: none;
 }
 
 .yl-chat__part,
@@ -2154,8 +2151,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat__model .nd-effort-trigger {
-  row-gap: 20px;
-  padding: 9px 7px 9px 9px;
+  padding: 0 7px 0 9px;
   color: var(--nd-text-3);
   font-weight: 450;
 }
@@ -2586,57 +2582,35 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   bottom: 5px;
 }
 
-/* Send stands on the last line here, so a narrow box's model line keeps clear of its column. */
-@container yl-chat (width < 300px) {
-  .yl-chat[data-docked] .yl-chat__model {
-    max-width: calc(100% - var(--yl-send) - var(--yl-send-gap) + 2px);
-    margin-right: calc(var(--yl-send) + var(--yl-send-gap) - 2px);
-  }
-
-  .yl-chat[data-docked] .yl-chat__row {
-    padding-bottom: 6px;
-  }
-
-  /* Beside send the effort keeps its word (a bare chevron read as unfinished, 19 Dec at 903 px
-     with a panel open): when the model and its effort do not fit, the effort goes under the
-     model, right-aligned beside send. */
-  .yl-chat[data-docked] .yl-chat__model {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 2px;
-  }
-
-  .yl-chat[data-docked] .yl-chat__model > .nd-effort-trigger {
-    flex: none;
-  }
+/* While the agent works and something is written, Send has its place back and Stop stands beside
+   it, quietly. The model makes room at the same pace, so nothing jumps. */
+.yl-chat[data-docked] {
+  --yl-aside: 0px;
 }
 
-/* Narrower still: no hairline left at a line's end, and the two buttons hold their words more
-   closely, so a short pair (Opus 5.5, High) still shares one line beside send. */
-@container yl-chat (width < 256px) {
-  .yl-chat[data-docked] .yl-chat__model {
-    column-gap: 2px;
-  }
-
-  .yl-chat[data-docked] .yl-chat__model > .yl-chat__sep {
-    display: none;
-  }
-
-  .yl-chat[data-docked] .yl-chat__model .yl-chat__part--model,
-  .yl-chat[data-docked] .yl-chat__model .nd-effort-trigger {
-    padding-inline: 6px 4px;
-  }
+.yl-chat[data-docked] .yl-chat__card[data-aside] {
+  --yl-aside: calc(var(--yl-send) + var(--yl-send-gap));
 }
 
-@container yl-chat (width < 460px) {
-  .yl-chat[data-docked] .yl-chat__row .yl-chat__btn--mode {
-    justify-content: center;
-    width: 32px;
-    padding: 0;
-  }
+.yl-chat[data-docked] .yl-chat__send[data-stop] {
+  right: calc(var(--yl-send-gap) + var(--yl-aside));
+  transition:
+    right 320ms var(--nd-glide),
+    color 180ms ease;
+}
 
-  .yl-chat[data-docked] .yl-chat__row .yl-chat__btn--mode > .nd-swap {
-    display: none;
+.yl-chat[data-docked] .yl-chat__card[data-aside] > .yl-chat__send[data-stop] {
+  --yl-send-fill: var(--yl-chat-hover);
+  color: var(--nd-text);
+}
+
+.yl-chat[data-docked] .yl-chat__model {
+  transition: margin-right 320ms var(--nd-glide);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-chat[data-docked] :is(.yl-chat__send[data-stop], .yl-chat__model) {
+    transition: none;
   }
 }
 
@@ -5114,7 +5088,13 @@ html[data-away] .yl-working {
   visibility: hidden;
 }
 
+/* No room beside the sheet in the chat's column (SlashMenu sets the mark, and the width). */
+.yl-slash__side[data-no-room] {
+  display: none;
+}
+
 .yl-slash__side-in {
+  container: yl-slash-side / inline-size;
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: var(--yl-menu-tray);
@@ -5206,6 +5186,12 @@ html[data-away] .yl-working {
 .yl-slash__about-whose {
   margin-left: auto;
   color: var(--nd-text-3);
+}
+
+@container yl-slash-side (width < 230px) {
+  .yl-slash__about-whose {
+    display: none;
+  }
 }
 
 .yl-slash__none {
@@ -6146,6 +6132,21 @@ html[data-away] .yl-working {
 
 @container prs (width < 560px) {
   .yl-pr__repo {
+    display: none;
+  }
+
+  /* On Waiting it is the chat that asks: its name stays longer than its folder. */
+  .yl-waiting__item .yl-pr__repo {
+    display: block;
+  }
+
+  .yl-waiting__item .yl-pr__repo > span {
+    display: none;
+  }
+}
+
+@container prs (width < 400px) {
+  .yl-waiting__item .yl-pr__repo {
     display: none;
   }
 }
@@ -7549,7 +7550,9 @@ html[data-away] .yl-working {
 }
 
 .yl-side__thread > .yl-edge {
-  margin: -6px -18px calc(-1 * var(--yl-edge-h) - 12px);
+  /* At the right only as far as its padding: over the scrollbar's place it made the list scroll
+     sideways. */
+  margin: -6px -9px calc(-1 * var(--yl-edge-h) - 12px) -18px;
 }
 
 :root[data-tab-press] * {

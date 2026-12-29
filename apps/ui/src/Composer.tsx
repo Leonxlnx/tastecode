@@ -61,6 +61,7 @@ import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
+import { useRowFit } from './features/composer/row-fit'
 import { useSlowFiles } from './features/composer/slowFiles'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
@@ -85,6 +86,7 @@ import {
   renameChat,
   sendMessage,
   setChatSetup,
+  prepareChat,
   stopChat,
   takeDraft,
   useBullets,
@@ -600,6 +602,8 @@ export function Composer({
   const steering = useRef(false)
   const field = useRef<HTMLDivElement>(null)
   const plus = useRef<HTMLButtonElement>(null)
+  const row = useRef<HTMLDivElement>(null)
+  useRowFit(row)
   const fileInput = useRef<HTMLInputElement>(null)
   const caret = useRef<Range | null>(null)
   const shown = useRef(new Set<number>())
@@ -1626,7 +1630,7 @@ export function Composer({
         </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
-      <div className="yl-chat__card">
+      <div className="yl-chat__card" data-aside={(chat && working && written) || undefined}>
         <span className="yl-chat__paper" aria-hidden />
         <div className="yl-chat__input">
           <div
@@ -1648,6 +1652,8 @@ export function Composer({
               if (isInserting(e.currentTarget)) return
               // Typed in: from here on the words are your own, not one put back.
               recalled.current = null
+              // Not for a draft that only came back with its chat: nobody may send that.
+              if (chat && !working) prepareChat(chat.id)
               const typed = e.nativeEvent as InputEvent
               if (
                 bullets &&
@@ -1846,7 +1852,7 @@ export function Composer({
             </span>
           </div>
         </div>
-        <div className="yl-chat__row">
+        <div className="yl-chat__row" ref={row}>
           <div className="yl-chat__group">
             <button
               ref={plus}
@@ -1868,6 +1874,7 @@ export function Composer({
               className="yl-chat__btn yl-chat__btn--mode"
               data-mode={mode.id}
               aria-label={`Permissions: ${mode.label}`}
+              title={mode.label}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'permission' || undefined}
               onClick={openTray('permission')}
@@ -1929,8 +1936,11 @@ export function Composer({
             )}
           </div>
         </div>
-        {chat && working && !written ? (
+        {/* Stop stands in Send's place. Something written brings Send back there, and Stop steps
+            aside instead of going: it's in reach as long as the agent works. */}
+        {chat && working && (
           <button
+            key="stop"
             type="button"
             className="yl-chat__send"
             data-stop=""
@@ -1942,8 +1952,10 @@ export function Composer({
           >
             <StopIcon />
           </button>
-        ) : (
+        )}
+        {(!(chat && working) || written) && (
           <button
+            key="send"
             type="submit"
             className="yl-chat__send"
             data-tint={wornBy(inUse.id, tint)}
@@ -2146,7 +2158,7 @@ export function Composer({
         anchor={permissionButton}
         label="Mode"
         numbered
-        width={288}
+        width={304}
         choices={modes.map((one) => ({
           id: one.id,
           label: one.label,

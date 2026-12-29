@@ -388,8 +388,10 @@ export function Waiting({
                     <span className="yl-pr__word">{WAITING_WORDS[item.kind]}</span>
                     <span className="yl-pr__repo">
                       {chat.title}
-                      {' · '}
-                      <span>{chat.cwd ? baseName(chat.cwd) : WAITING_WORDS.noProject}</span>
+                      <span>
+                        {' · '}
+                        {chat.cwd ? baseName(chat.cwd) : WAITING_WORDS.noProject}
+                      </span>
                     </span>
                     <span className="yl-pr__time">{ago(item.since, now)}</span>
                   </button>

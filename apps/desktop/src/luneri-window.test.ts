@@ -63,13 +63,28 @@ describe('restoredBounds', () => {
   })
 
   it('never goes under the minimum size or over the work area', () => {
-    const small = { x: 10, y: 10, width: 800, height: 500 }
+    const small = { x: 10, y: 10, width: 540, height: 460 }
     const bounds = restoredBounds(small)
-    expect(bounds.width).toBe(800)
-    expect(bounds.height).toBe(500)
-    const medium = { x: 0, y: 0, width: 1000, height: 600 }
+    expect(bounds.width).toBe(540)
+    expect(bounds.height).toBe(460)
+    const medium = { x: 0, y: 0, width: 600, height: 500 }
     expect(restoredBounds(medium).width).toBe(LUNERI_MIN_SIZE.width)
     expect(restoredBounds(medium).height).toBe(LUNERI_MIN_SIZE.height)
+  })
+})
+
+describe('the smallest window', () => {
+  it('fits where Windows snaps one: half of a small laptop, a third of a full HD screen', () => {
+    // The work area is the screen less its taskbar.
+    for (const [width, height] of [
+      [1366 / 2, 768 - 48],
+      [1536 / 2, 864 - 48],
+      [1920 / 3, 1080 - 48],
+      [1920 / 2, (1080 - 48) / 2],
+    ] as const) {
+      expect(LUNERI_MIN_SIZE.width).toBeLessThanOrEqual(width)
+      expect(LUNERI_MIN_SIZE.height).toBeLessThanOrEqual(height)
+    }
   })
 })
 
@@ -93,7 +108,7 @@ describe('luneriInitialState', () => {
   it('restores a saved window, clamped to the interface minimum size', () => {
     const saved = {
       version: 1 as const,
-      bounds: { x: 100, y: 100, width: 700, height: 400 },
+      bounds: { x: 100, y: 100, width: 500, height: 400 },
       fullScreen: false,
       maximized: false,
     }

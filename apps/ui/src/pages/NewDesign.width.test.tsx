@@ -215,8 +215,8 @@ describe('a window with no room for a chat beside the panel', () => {
   it('lets the panel cover the chat, and gives it back once there is room', async () => {
     await open()
     expect(shell().hasAttribute('data-chat')).toBe(false)
-    // 900 px at 125 %.
-    await size(720)
+    // Half of a 1366 px screen.
+    await size(683)
     expect(shell().getAttribute('data-chat')).toBe('hidden')
     expect(shell().hasAttribute('data-wide')).toBe(true)
     // From where it stood, not at once.
@@ -225,7 +225,6 @@ describe('a window with no room for a chat beside the panel', () => {
     expect(slides()).toBe(false)
     // Never kept as the user's own Hide chat.
     expect(localStorage.getItem('yolren.tabs')).not.toContain('"wide":true')
-    // The smallest window at 100 % holds both, as before.
     await size(900)
     expect(shell().hasAttribute('data-chat')).toBe(false)
     expect(slides()).toBe(true)
@@ -237,23 +236,24 @@ describe('a window with no room for a chat beside the panel', () => {
 
   it('ends where the panel stands, also when the window went on getting wider meanwhile', async () => {
     await open()
-    await size(720)
+    await size(640)
     await slid()
+    // At 900 the panel leaves the chat 452 px, the sidebar folded; at 1400 the sidebar is back.
     await size(900)
-    await size(1100)
+    await size(1400)
     let last = 0
     const read = setInterval(() => {
       last = parseFloat(shell().style.getPropertyValue('--yl-main-now')) || last
     }, 4)
     await slid()
     clearInterval(read)
-    // What the first of the two widths would have left for the chat.
-    expect(last).toBeGreaterThan(900 - 240 - PANEL_WIDTH.min)
+    // Neither the first width's end, nor the second's with the sidebar still counted as folded.
+    expect(Math.abs(last - (1400 - 240 - PANEL_WIDTH.start - 8))).toBeLessThan(3)
   })
 
   it('puts the panel away when the chat is asked for', async () => {
     await open()
-    await size(720)
+    await size(640)
     await act(async () => host.querySelector<HTMLElement>('[aria-label="Show chat"]')!.click())
     expect(shell().getAttribute('data-panel')).toBe('closed')
     expect(shell().hasAttribute('data-chat')).toBe(false)
@@ -271,7 +271,7 @@ describe('a window with no room for a chat beside the panel', () => {
         on: 0,
       }),
     )
-    await size(720)
+    await size(640)
     await act(async () => root.render(<NewDesign />))
     expect(shell().getAttribute('data-chat')).toBe('hidden')
     await act(async () => host.querySelector<HTMLElement>('[data-choose="b"]')!.click())
@@ -279,6 +279,199 @@ describe('a window with no room for a chat beside the panel', () => {
     expect(shell().hasAttribute('data-chat')).toBe(false)
     expect(host.querySelector('.nd-main')!.hasAttribute('inert')).toBe(false)
     expect(shell().getAttribute('data-panel')).toBe('closed')
+  })
+})
+
+describe('a window with no room for the sidebar', () => {
+  const was = window.innerWidth
+  const size = (width: number) =>
+    act(async () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      window.dispatchEvent(new Event('resize'))
+    })
+  afterEach(() => size(was))
+  const shell = () => host.querySelector<HTMLElement>('.nd')!
+  const rail = () => shell().getAttribute('data-rail')
+  const over = () => shell().hasAttribute('data-peek')
+  const button = (label: string) => host.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
+  const press = (label: string) => act(async () => button(label)!.click())
+  const slid = () => act(async () => new Promise((done) => setTimeout(done, 600)))
+  const start = async (width: number, panel?: { open: boolean }) => {
+    const shut = { open: false, tabs: [], pane: null, wide: false }
+    const pages = [{ page: 'chat:a', panel: { ...shut, ...panel } }, { page: 'chat:b' }]
+    localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: pages, on: 0 }))
+    await size(width)
+    await act(async () => root.render(<NewDesign />))
+  }
+
+  it('folds it, and gives it back once there is room', async () => {
+    await start(1280)
+    expect(rail()).toBe('open')
+    await size(640)
+    expect(rail()).toBe('closed')
+    await slid()
+    await size(1280)
+    expect(rail()).toBe('open')
+  })
+
+  it('starts without it, with no slide', async () => {
+    await start(640)
+    expect(rail()).toBe('closed')
+    expect(shell().style.getPropertyValue('--nd-rail-now')).toBe('0px')
+  })
+
+  it('leaves it closed for someone who closed it', async () => {
+    await start(1280)
+    await press('Close sidebar')
+    await slid()
+    await size(640)
+    await size(1280)
+    await slid()
+    expect(rail()).toBe('closed')
+  })
+
+  it('brings it over the page by its button, until something in it is chosen', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    // It is no choice for the window as it is with room.
+    expect(rail()).toBe('closed')
+    expect(button('Close sidebar')).not.toBeNull()
+    await act(async () => host.querySelector<HTMLElement>('[data-choose="b"]')!.click())
+    await slid()
+    expect(over()).toBe(false)
+    expect(page('b')!.hasAttribute('data-on')).toBe(true)
+  })
+
+  it('puts it away with its button, and with a press beside it', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await press('Close sidebar')
+    await slid()
+    expect(over()).toBe(false)
+    await press('Open sidebar')
+    await slid()
+    await act(async () => {
+      host
+        .querySelector('.nd-main')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it('takes its place again from over the page as the window grows', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await size(1280)
+    await slid()
+    expect(over()).toBe(false)
+    expect(rail()).toBe('open')
+  })
+
+  it('is not left over the page when the room is gone again on its way into its place', async () => {
+    await start(900, { open: true })
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    // The panel goes, the sidebar is on its way in, and the panel is back.
+    await press('Right panel')
+    await press('Right panel')
+    await slid()
+    expect(over()).toBe(false)
+    expect(rail()).toBe('closed')
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    await press('Close sidebar')
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it('goes from over the page as the window grows, for someone who has it closed', async () => {
+    await start(1280)
+    await press('Close sidebar')
+    await slid()
+    await size(640)
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    await size(1280)
+    await slid()
+    expect(over()).toBe(false)
+    expect(rail()).toBe('closed')
+    await press('Open sidebar')
+    await slid()
+    expect(rail()).toBe('open')
+  })
+
+  it("comes up with another tab at once, as that tab's panel does", async () => {
+    await start(900, { open: true })
+    expect(rail()).toBe('closed')
+    await toTab(2)
+    expect(rail()).toBe('open')
+    // Nothing on its way: it stands where the stylesheet has it.
+    expect(shell().style.getPropertyValue('--nd-rail-now')).toBe('')
+    await toTab(1)
+    expect(rail()).toBe('closed')
+    expect(shell().style.getPropertyValue('--nd-rail-now')).toBe('0px')
+  })
+
+  it('makes way for a tab brought up by its key', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await toTab(2)
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it("goes with a press in the Browser's page, which only the window's focus tells of", async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await act(async () => void window.dispatchEvent(new Event('blur')))
+    await slid()
+    // The window alone lost the focus, to another app.
+    expect(over()).toBe(true)
+    const guest = document.createElement('webview')
+    guest.tabIndex = 0
+    host.append(guest)
+    guest.focus()
+    await act(async () => void window.dispatchEvent(new Event('blur')))
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it('hands the focus to its button when Escape puts it away', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    const row = host.querySelector<HTMLElement>('[data-choose="b"]')!
+    row.focus()
+    await act(async () => {
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    })
+    await slid()
+    expect(over()).toBe(false)
+    expect(document.activeElement).toBe(button('Open sidebar'))
+  })
+
+  it('folds it for the right panel before that covers the chat', async () => {
+    await start(900)
+    expect(rail()).toBe('open')
+    await press('Right panel')
+    await slid()
+    expect(rail()).toBe('closed')
+    expect(shell().hasAttribute('data-chat')).toBe(false)
+    await press('Right panel')
+    await slid()
+    expect(rail()).toBe('open')
   })
 })
 

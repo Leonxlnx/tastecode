@@ -2954,6 +2954,58 @@ describe('Claude Agent SDK session', () => {
     },
   )
 
+  it('gives a Claude that answers a Stop longer to end its run than one that does not', async () => {
+    const stopTimeoutMs = { unanswered: 40, ending: 400, background: 5_000 }
+    const stopped = async (answers: boolean) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery, stopTimeoutMs })
+      const thread = await adapter.startThread('/repo')
+      const query = fake.queries[0]!
+      await adapter.sendTurn(thread.id, 'Run tests')
+      if (!answers) vi.spyOn(query, 'interrupt').mockReturnValueOnce(new Promise(() => {}))
+      const at = Date.now()
+      void adapter.interrupt()
+      return { adapter, query, at }
+    }
+    const hangs = await stopped(false)
+    await vi.waitFor(() => expect(hangs.query.closed).toBe(true), { interval: 5 })
+    const works = await stopped(true)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(works.query.closed).toBe(false)
+    await vi.waitFor(() => expect(works.query.closed).toBe(true), { timeout: 5_000 })
+    expect(Date.now() - works.at).toBeGreaterThanOrEqual(400)
+    await hangs.adapter.dispose()
+    await works.adapter.dispose()
+  })
+
+  it('waits longer for a stopped run beside background work, which ends with the process', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: fake.createQuery,
+      stopTimeoutMs: { unanswered: 20, ending: 20, background: 400 },
+    })
+    try {
+      const thread = await adapter.startThread('/repo')
+      const query = fake.queries[0]!
+      await adapter.sendTurn(thread.id, 'Start the dev server, then run the tests')
+      query.emitMessage({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'pnpm dev' }],
+        uuid: '00000000-0000-4000-8000-000000000077',
+        session_id: thread.id,
+      } as unknown as SDKMessage)
+      await tick()
+      expect(adapter.hasBackgroundWork()).toBe(true)
+      await adapter.interrupt()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(query.closed).toBe(false)
+      await vi.waitFor(() => expect(query.closed).toBe(true), { timeout: 5_000 })
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('lets a stopped run end on its own within the stop deadline', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery, stopTimeoutMs: 30 })
