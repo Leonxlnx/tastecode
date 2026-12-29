@@ -1074,6 +1074,22 @@
   margin-left: auto;
 }
 
+/* What it is for goes under its name where the two don't fit beside each other. */
+@container settings (width < 520px) {
+  .f-set__body .yl-set__add:has(> .yl-set__end) {
+    flex-wrap: wrap;
+    row-gap: 1px;
+    padding-block: 7px;
+  }
+
+  .f-set__body .yl-set__add > .yl-set__end {
+    flex-basis: 100%;
+    margin-left: var(--f-set-lead);
+    font-size: 12px;
+    line-height: 16px;
+  }
+}
+
 .f-set__body .yl-set__loading .yl-run {
   flex: none;
   width: 16px;
@@ -1250,10 +1266,10 @@
 }
 
 .f-set__words {
-  width: calc(100% - 12px);
-  margin: 4px 6px 6px;
-  /* Its words start where the rows' do. */
-  padding-left: calc(var(--f-set-pad) + var(--f-set-lead) - 6px);
+  /* From where the rows' icons start to where the rows end; its words start where theirs do. */
+  width: calc(100% - 2 * var(--f-set-pad));
+  margin: 4px var(--f-set-pad) 6px;
+  padding-left: var(--f-set-lead);
 }
 
 .f-set__body .yl-set__form .yl-np__field:has(> textarea) {
@@ -1280,7 +1296,7 @@
   align-items: center;
   gap: 6px;
   min-height: 38px;
-  padding: 5px 6px 5px calc(var(--f-set-pad) + var(--f-set-lead));
+  padding: 5px var(--f-set-pad) 5px calc(var(--f-set-pad) + var(--f-set-lead));
 }
 
 .f-set__body .yl-set__form-row--foot > .yl-set__btn {
@@ -1541,6 +1557,11 @@
   height: 28px;
   margin: 0 -2px 0 0;
   color: var(--nd-text-2);
+}
+
+/* Without an arrow after it, its dots end where the rows do. */
+.yl-set__line:not([data-arrow-free], :has(> .yl-set__row > .yl-dd__chevron)) > .f-acc-more-button {
+  margin-right: -8px;
 }
 
 .f-acc-more-button:is(:hover, [aria-expanded='true']) {
