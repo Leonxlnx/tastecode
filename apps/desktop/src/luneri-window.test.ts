@@ -63,10 +63,10 @@ describe('restoredBounds', () => {
   })
 
   it('never goes under the minimum size or over the work area', () => {
-    const small = { x: 10, y: 10, width: 800, height: 500 }
+    const small = { x: 10, y: 10, width: 540, height: 460 }
     const bounds = restoredBounds(small)
-    expect(bounds.width).toBe(800)
-    expect(bounds.height).toBe(500)
+    expect(bounds.width).toBe(540)
+    expect(bounds.height).toBe(460)
     const medium = { x: 0, y: 0, width: 600, height: 500 }
     expect(restoredBounds(medium).width).toBe(LUNERI_MIN_SIZE.width)
     expect(restoredBounds(medium).height).toBe(LUNERI_MIN_SIZE.height)
