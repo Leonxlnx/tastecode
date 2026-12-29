@@ -8190,17 +8190,18 @@ describe('several sessions at once', () => {
     })
 
     it('does not hold up a move for an agent that is still coming back', async () => {
-      const { orchestrator, sessions, resumeBarriers, resumedIds } = cold()
-      let ready!: () => void
-      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const { orchestrator, sessions, resumeBarriers, resumedOptions } = cold()
+      // It ends only when it is called off, as a real start does (adapters.ts).
+      let end!: (error: Error) => void
+      resumeBarriers.push(new Promise<void>((_, reject) => (end = reject)))
       const preparing = orchestrator.prepareThread('old', read).catch(() => undefined)
-      await vi.waitFor(() => expect(resumedIds).toContain('old'))
+      await vi.waitFor(() => expect(resumedOptions).toHaveLength(1))
+      resumedOptions[0]!.cancel!.addEventListener('abort', () => end(new Error('called off')))
       let moved = false
       const moving = orchestrator
         .changeProvider('old', { provider: 'claude-code', model: 'other' })
         .then(() => (moved = true))
       await vi.waitFor(() => expect(moved).toBe(true))
-      ready()
       await Promise.all([preparing, moving])
       await orchestrator.submitTurn('old', 'hello', [], { model: 'other' })
       expect(sessions.filter((one) => !one.disposed)).toHaveLength(1)
