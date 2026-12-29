@@ -841,7 +841,7 @@
 
 /* With a line under its name a row is as high on every page. */
 .f-set__body
-  :is(.yl-set__option, .yl-set__toggle, .yl-set__line, .yl-set__agent, .f-set__go):has(
+  :is(.yl-set__option, .yl-set__toggle, .yl-set__line, .f-agentset-found, .f-set__go):has(
     .yl-set__about:not(:empty)
   ) {
   padding-block: 9px;
