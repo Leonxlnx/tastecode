@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { atRest } from './glide'
-import { preventImageSelection, useImageMenu } from './ImageMenu'
+import { useImageMenu } from './ImageMenu'
+import { PictureViewer, readyPicture, useOpened } from './PictureViewer'
 
 const DELAY_MS = 220
 const EXIT_MS = 100
-const VIEW_EXIT_MS = 160
 const GAP = 8
 
 type Peek = { src: string; at: DOMRect }
@@ -16,16 +16,18 @@ const peekOf = (target: EventTarget | null) => {
   return target.closest<HTMLElement>('[data-peek]:not(.nd)')
 }
 
+/** What the viewer calls it, and Download saves it as. */
+const nameOf = (el: HTMLElement) => el.dataset['peekName'] || el.title || 'Image'
+
 export function ImagePeek() {
   const [peek, setPeek] = useState<Peek | null>(null)
   const [leaving, setLeaving] = useState(false)
-  const [view, setView] = useState<string | null>(null)
-  const [viewLeaving, setViewLeaving] = useState(false)
+  const [view, setView] = useState<{ src: string; name: string } | null>(null)
+  const opened = useOpened()
   const [place, setPlace] = useState<{ left: number; top: number; below: boolean } | null>(null)
   const card = useRef<HTMLDivElement>(null)
   const over = useRef<HTMLElement | null>(null)
   const timer = useRef(0)
-  const viewTimer = useRef(0)
   const imageMenu = useImageMenu()
 
   useEffect(() => {
@@ -47,6 +49,8 @@ export function ImagePeek() {
       }
       clearTimeout(timer.current)
       over.current = el
+      // It is pressed next, more often than not.
+      void readyPicture(el.dataset['peek']!)
       const show = () => {
         if (over.current !== el || !el.isConnected) return
         setLeaving(false)
@@ -58,19 +62,23 @@ export function ImagePeek() {
     }
     const press = (e: MouseEvent) => {
       const el = peekOf(e.target)
-      if (!el || e.button !== 0) return
-      e.preventDefault()
+      if (!el || e.button !== 0 || e.ctrlKey) return
+      // Prevented as it goes down, the mousedown that `down` waits for would never come.
+      if (e.type === 'click') e.preventDefault()
       clearTimeout(timer.current)
-      // One that is closing doesn't take this one along.
-      clearTimeout(viewTimer.current)
       over.current = null
       setPeek(null)
-      setViewLeaving(false)
-      setView(el.dataset['peek']!)
+      setView({ src: el.dataset['peek']!, name: nameOf(el) })
+      opened.open()
     }
-    // Composer chips are plain DOM nodes in the editable field.
+    // A mouse opens it as it goes down (`opensOnPress`); the click is for everything else.
+    const pressed = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') press(e)
+    }
+    // Composer chips are plain DOM nodes in the editable field: the caret stays where it is, and
+    // macOS doesn't select the picture.
     const down = (e: MouseEvent) => {
-      if (peekOf(e.target)) preventImageSelection(e)
+      if (peekOf(e.target)) e.preventDefault()
     }
     const showMenu = (e: MouseEvent) => {
       const el = peekOf(e.target)
@@ -78,12 +86,14 @@ export function ImagePeek() {
       hide()
       imageMenu.show(e, el, el.dataset['peek']!)
     }
+    document.addEventListener('pointerdown', pressed, true)
     document.addEventListener('mousedown', down, true)
     document.addEventListener('contextmenu', showMenu, true)
     document.addEventListener('pointerover', enter)
     document.addEventListener('click', press, true)
     addEventListener('blur', hide)
     return () => {
+      document.removeEventListener('pointerdown', pressed, true)
       document.removeEventListener('mousedown', down, true)
       document.removeEventListener('contextmenu', showMenu, true)
       document.removeEventListener('pointerover', enter)
@@ -92,13 +102,7 @@ export function ImagePeek() {
     }
   })
 
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current)
-      clearTimeout(viewTimer.current)
-    },
-    [],
-  )
+  useEffect(() => () => clearTimeout(timer.current), [])
 
   useLayoutEffect(() => {
     if (!peek || place || !card.current) return
@@ -112,27 +116,6 @@ export function ImagePeek() {
     const above = peek.at.top - GAP - box.height
     const below = above < 8
     setPlace({ left, top: Math.round(below ? peek.at.bottom + GAP : above), below })
-  })
-
-  const close = () => {
-    setViewLeaving(true)
-    clearTimeout(viewTimer.current)
-    viewTimer.current = window.setTimeout(() => {
-      setView(null)
-      setViewLeaving(false)
-    }, VIEW_EXIT_MS)
-  }
-
-  useEffect(() => {
-    if (!view || imageMenu.open) return
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopPropagation()
-      close()
-    }
-    addEventListener('keydown', key, true)
-    return () => removeEventListener('keydown', key, true)
   })
 
   const root = document.querySelector('.nd') ?? document.body
@@ -158,21 +141,9 @@ export function ImagePeek() {
           </div>,
           root,
         )}
-      {view &&
-        createPortal(
-          <div
-            className="yl-view"
-            role="dialog"
-            aria-label="Image"
-            data-closing={viewLeaving || undefined}
-            onClick={() => {
-              if (!imageMenu.open) close()
-            }}
-          >
-            <img src={view} alt="" draggable={false} {...imageMenu.menuOn(view)} />
-          </div>,
-          root,
-        )}
+      {view && opened.at > 0 && (
+        <PictureViewer key={opened.at} src={view.src} name={view.name} onClose={opened.close} />
+      )}
       {imageMenu.menu}
     </>
   )

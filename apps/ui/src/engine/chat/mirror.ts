@@ -314,6 +314,7 @@ export class ChatMirror {
   private readonly waiting = new Set<string>()
   /** Those of them the server's own list had, the last time it said. */
   private listed = new Set<string>()
+  private queuedText = new Map<string, string>()
   /** The server's item behind a tool's row. */
   private readonly steps = new Map<string, string>()
   /** What each line of a compaction or a retry tells: two of a kind with nothing to see between
@@ -1781,12 +1782,16 @@ export class ChatMirror {
         // each was saved, so Edit can put them back in the box (chat/Queued.tsx).
         const row = this.rowAt(turn.id)
         if (row?.kind === 'user') {
-          const parts = withPaths(row.parts, turn)
+          // A phone can change the text in place while the same id waits.
+          // Preserve local image previews until the computer sees a text edit.
+          const edited = this.queuedText.has(turn.id) && this.queuedText.get(turn.id) !== turn.text
+          const parts = edited ? userParts(turn) : withPaths(row.parts, turn)
           if (parts.some((part, at) => part !== row.parts[at])) this.put({ ...row, parts })
         }
       }
     }
     const left = [...this.listed].filter((id) => !listed.has(id) && this.waiting.has(id))
+    this.queuedText = new Map(queue.map((turn) => [turn.id, turn.text]))
     this.listed = listed
     return left
   }

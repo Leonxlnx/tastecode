@@ -136,6 +136,7 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
     !(checkout.reason && NO_GITHUB.has(checkout.reason))
   return {
     branch,
+    ...(checkout.headOid ? { headOid: checkout.headOid } : {}),
     ...(push ? { push } : {}),
     ...(canCreate ? { create: { branch, ...(base ? { base } : {}) } } : {}),
     ...(target ? { into: { repo: target.repository, ...(base ? { base } : {}) } } : {}),
@@ -293,7 +294,10 @@ export function createRepoService(deps: {
   async function push(message: Extract<RepoClientMessage, { type: 'repo.push' }>) {
     try {
       const place = await placeOf(message.path, message.inChat)
-      const done = await connection.request('workspace.push', place)
+      const done = await connection.request('workspace.push', {
+        ...place,
+        ...(message.expectedCheckout ? { expectedCheckout: message.expectedCheckout } : {}),
+      })
       answer({ type: 'repo.pushed', id: message.id, branch: done.branch, remote: done.remote })
     } catch (error) {
       answer({ type: 'repo.pushed', id: message.id, error: said(error, REPO_WORDS.push) })

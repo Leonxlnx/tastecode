@@ -1,3 +1,4 @@
+import { savePreference } from '../engine/preferences'
 import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ChatCommand,
@@ -17,6 +18,7 @@ import { draftGoes, settleDraft, settleDrafts } from '../features/drafts/kept'
 import { isMuted, setMuted } from '../features/sidebar/muted'
 import { clearNote } from '../features/sidechat/left'
 import { isTalk } from '../features/subagents/talk'
+import { fileMark, titleWithout } from '../engine/chat/voice-messages'
 import { NOT_READ } from '../engine/chat/words'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
@@ -124,8 +126,16 @@ export function notifyLevel(): NotifyLevel {
   const saved = localStorage.getItem(NOTIFY_KEY)
   return saved === 'needs-you' || saved === 'off' ? saved : 'all'
 }
+const notifyListeners = new Set<() => void>()
+export const useNotifyLevel = () =>
+  useSyncExternalStore((listener) => {
+    notifyListeners.add(listener)
+    return () => void notifyListeners.delete(listener)
+  }, notifyLevel)
 export function setNotifyLevel(level: NotifyLevel) {
   localStorage.setItem(NOTIFY_KEY, level)
+  savePreference({ notify: level })
+  for (const listener of notifyListeners) listener()
 }
 
 const FORMAT_KEY = 'yolren.chat.bullets'
@@ -142,9 +152,12 @@ export const useBullets = () =>
 export function setBullets(on: boolean) {
   formatting = on
   localStorage.setItem(FORMAT_KEY, on ? 'on' : 'off')
+  savePreference({ bullets: on })
   for (const listener of formatListeners) listener()
 }
 addEventListener('storage', (e) => {
+  if (e.key === NOTIFY_KEY) for (const listener of notifyListeners) listener()
+  if (e.key === WHILE_KEY) for (const listener of whileListeners) listener()
   if (e.key !== FORMAT_KEY) return
   formatting = e.newValue !== 'off'
   for (const listener of formatListeners) listener()
@@ -162,6 +175,7 @@ export const useWhileWorking = () =>
   }, whileWorking)
 export function setWhileWorking(how: WhileWorking) {
   localStorage.setItem(WHILE_KEY, how)
+  savePreference({ whileWorking: how })
   for (const listener of whileListeners) listener()
 }
 
@@ -773,7 +787,7 @@ export function sendMessage(
     pending.add(id)
     const now = Date.now()
     const words = parts.map((part) => ('text' in part ? part.text : '')).join(' ')
-    const title = words.replace(/\s+/g, ' ').trim().slice(0, 64) || 'New chat'
+    const title = words.replace(/\s+/g, ' ').trim().slice(0, 64) || titleWithout(parts)
     set({
       chats: [
         {
@@ -822,7 +836,7 @@ export function wordsOf(item: Said) {
   let images = 0
   return item.parts
     .map((part) =>
-      'text' in part ? part.text : 'image' in part ? `[Image ${++images}]` : `[File: ${part.file}]`,
+      'text' in part ? part.text : 'image' in part ? `[Image ${++images}]` : fileMark(part.file),
     )
     .join('')
 }

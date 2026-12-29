@@ -28,11 +28,7 @@ vi.mock('../host', () => ({
     return { type: 'chat.image', id: 'ask-1', url: server.url }
   },
 }))
-vi.mock('../icons', () => ({
-  DuplicateIcon: () => null,
-  PlusIcon: () => null,
-  RunningIcon: () => null,
-}))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 describe('pictures in a reply', () => {
@@ -293,9 +289,7 @@ describe('ReplyPictures', () => {
       savedHref = this.getAttribute('href')
       savedName = this.getAttribute('download')
     })
-    const download = [...dialog.querySelectorAll('button')].find(
-      (btn) => btn.textContent === 'Download',
-    )!
+    const download = dialog.querySelector<HTMLButtonElement>('[aria-label="Download"]')!
     await act(async () => download.click())
     clickSpy.mockRestore()
     expect(savedHref).toBe('data:image/png;base64,SHOT_V2')

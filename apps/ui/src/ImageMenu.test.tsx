@@ -43,13 +43,13 @@ describe('Copy image', () => {
     )
     const chip = screen.getByRole('button')
     expect(fireEvent.mouseDown(chip, { button: 0, ctrlKey: true })).toBe(false)
-    expect(fireEvent.mouseDown(chip, { button: 0 })).toBe(true)
+    expect(fireEvent.mouseDown(chip, { button: 0 })).toBe(false)
     const choice = rightClick(chip.querySelector('img')!)
     await act(async () => {
       fireEvent.click(choice)
     })
     expect(copyImage).toHaveBeenCalledExactlyOnceWith(full)
-    expect(document.querySelector('.f-code-lb')).toBeNull()
+    expect(document.querySelector('.f-viewer')).toBeNull()
   })
 
   it('keeps the lightbox open and restores zoom keys when the menu closes', async () => {
@@ -86,7 +86,7 @@ describe('Copy image', () => {
     expect(img.getAttribute('draggable')).toBe('false')
     fireEvent.click(rightClick(img))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Couldn’t copy image')
-    expect(document.querySelector('.f-code-lb')).toBeNull()
+    expect(document.querySelector('.f-viewer')).toBeNull()
   })
 
   it('handles the composer preview and leaves text context menus alone', async () => {

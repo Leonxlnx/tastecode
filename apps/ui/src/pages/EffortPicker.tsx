@@ -11,6 +11,7 @@ import '../styles/effort.css'
 import { bezier, reducedMotion } from './motion'
 import { ChevronIcon } from './NavIcons'
 import { SwapText } from './SwapText'
+import { useShortcutCloses } from '../menuKeys'
 import { ModeButton, ModeSeat, seatWidth } from '../features/agentset/ModeButton'
 import { useModeOf, type Mode } from '../features/agentset/modes'
 import { useTint, wornBy } from '../features/agentset/tint'
@@ -654,6 +655,7 @@ function EffortPopup(
       window.removeEventListener('blur', away)
     }
   }, [anchor])
+  useShortcutCloses(true, panel, { current: anchor }, () => closeRef.current(false))
 
   const choose = (i: number) => {
     if ((i === latest.current && !empty) || closing.current) return
@@ -725,6 +727,7 @@ function EffortPopup(
     }
     if (!(e.key in keys)) return
     e.preventDefault()
+    e.stopPropagation()
     // The first arrow in an empty slider brings its level back.
     const next = empty && e.key !== 'Home' && e.key !== 'End' ? now : clamp(keys[e.key]!, 0, last)
     choose(next)

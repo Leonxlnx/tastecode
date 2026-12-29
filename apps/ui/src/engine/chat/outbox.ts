@@ -7,12 +7,16 @@ import type { DomainEvent, QueuedTurn } from '../core/dev'
 import type { Kept, SourceId } from '../core/types'
 import { isRecord, isString } from '../lib/fast-validation'
 import { parseSavedStart, type SavedStart } from './failed-starts'
+import { fileMark } from './voice-messages'
 
 export const OUTBOX_KEY = 'tastecode.ui.outbox'
 /** Maximum persisted unsent submissions kept across restarts (newest stay). */
 const MOST = 100
 /** Largest inline base64 image kept verbatim in outbox storage before compacting. */
 const INLINE_IMAGE_MAX = 256 * 1024
+/** Largest recording kept (base64, about 23 seconds): more than a picture's, as it is nowhere
+    else until the server has it. */
+const INLINE_VOICE_MAX = 1_500_000
 /** Largest pasted text file kept verbatim in outbox storage (matches service.ts PASTED_MAX). */
 const PASTED_STORAGE_MAX = 200_000
 /** Aggressive pasted text cap when storage quota is tight. */
@@ -28,6 +32,9 @@ export const NOT_SENT_BEFORE_CLOSE =
 /** Notice shown when a message waiting to move agents did not go out before the window closed. */
 export const NOT_SENT_BEFORE_CLOSE_MOVE =
   'That message wasn’t sent before the app closed (it was waiting to switch agents). Send it again when you’re ready.'
+
+/** Stands beside a recording too long to keep, in a message that comes back after a restart. */
+const VOICE_NOT_KEPT = '(this recording was too long to keep)'
 
 /** Start options for a new chat that has not been created on the server yet. */
 export type OutboxStart = SavedStart
@@ -71,12 +78,13 @@ function parsePart(value: unknown): ChatPart | undefined {
     }
   }
   if (isRecord(file) && isString(file.name)) {
-    const { name, path, text } = file
+    const { name, path, text, voice } = file
     return {
       file: {
         name,
         ...(isString(path) && path ? { path } : {}),
         ...(isString(text) ? { text } : {}),
+        ...(isString(voice) && voice ? { voice } : {}),
       },
     }
   }
@@ -130,12 +138,16 @@ export function compactPartsForStorage(parts: readonly ChatPart[], aggressive = 
         ? { image: { name, mime, data, ...(path ? { path } : {}) } }
         : { file: { name, ...(path ? { path } : {}) } }
     }
-    const { name, path, text } = part.file
+    const { name, path, text, voice } = part.file
+    // Its name alone would come back as a recording with nothing in it.
+    if (voice && !path && (aggressive || voice.length > INLINE_VOICE_MAX))
+      return { text: ` ${fileMark(name)} ${VOICE_NOT_KEPT} ` }
     return {
       file: {
         name,
         ...(path ? { path } : {}),
         ...(text !== undefined ? { text: text.slice(0, cap) } : {}),
+        ...(voice && !path ? { voice } : {}),
       },
     }
   })

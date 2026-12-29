@@ -68,6 +68,34 @@ describe('where pictures were saved', () => {
     ])
   })
 
+  it('knows a voice message by its name, and puts it back where it stood', () => {
+    const [first, second] = ['/a/1b-voice-message-3200ms.wav', '/a/2c-voice-message-65400ms.wav']
+    const words = 'as in [Voice message 0:03] but like [Voice message 1:05]'
+    const parts = userParts({ text: words, attachments: [first, second] })
+    expect(parts).toEqual([
+      { text: 'as in ' },
+      { file: '1b-voice-message-3200ms.wav', path: first },
+      { text: ' but like ' },
+      { file: '2c-voice-message-65400ms.wav', path: second },
+    ])
+    expect(sentWords(parts)).toBe(words)
+    // Shown as it was sent: each takes the path it was saved at, a file keeps its own.
+    expect(
+      withPaths(
+        [
+          { file: 'voice-message-3200ms.wav' },
+          { file: 'a.ts', path: '/w/a.ts' },
+          { image: 'x.png' },
+        ],
+        { attachments: ['/a/x.png', '/w/a.ts', first] },
+      ),
+    ).toEqual([
+      { file: 'voice-message-3200ms.wav', path: first },
+      { file: 'a.ts', path: '/w/a.ts' },
+      { image: 'x.png', path: '/a/x.png' },
+    ])
+  })
+
   it('names nothing in the words when all of it comes before them, or after', () => {
     const [image, file, text] = [{ image: 'a.png' }, { file: 'b.ts' }, { text: 'look ' }]
     expect(sentWords([image, file, text])).toBe('look ')

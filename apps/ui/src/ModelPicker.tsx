@@ -27,6 +27,7 @@ import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { ProviderLogo } from './ProviderLogo'
 import { light } from './menu'
+import { useShortcutCloses } from './menuKeys'
 import { atRest, glideHeight, heightOf } from './glide'
 import { EDGE_RIGHT } from './menuPlace'
 import { askSettings } from './settingsAsk'
@@ -425,6 +426,7 @@ export function ModelPicker({
       window.removeEventListener('resize', dismiss)
     }
   }, [open, anchor, onClose])
+  useShortcutCloses(open, sheet, anchor, () => onClose(false))
 
   useEffect(() => {
     const box = view.current
@@ -788,7 +790,7 @@ export function ModelPicker({
         setQuery('')
         setActive(null)
       } else onClose(true)
-    } else if (e.key === 'Tab') onClose(true)
+    } else if (e.key === 'Tab' && !e.ctrlKey) onClose(true)
     else handled = false
     if (handled) {
       e.preventDefault()

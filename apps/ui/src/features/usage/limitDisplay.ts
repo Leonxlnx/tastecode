@@ -1,3 +1,4 @@
+import { savePreference } from '../../engine/preferences'
 import { useSyncExternalStore } from 'react'
 import type { AgentLimit } from '@yolren/contracts'
 
@@ -41,6 +42,7 @@ export function setLimitDisplay(next: LimitDisplay) {
   try {
     localStorage.setItem(KEY, next)
   } catch {}
+  savePreference({ limitDisplay: next })
   update(next)
 }
 

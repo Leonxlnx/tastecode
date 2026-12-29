@@ -1,9 +1,8 @@
 /**
- * Helpers: the agents the chat on the card has its agent start for part of the work
- * (sub-agents). Running ones first, then the rest, newest first in each: each a row with its
- * mark, its name and its work, what it was asked to do, and how it stands at the end (its
- * time while it runs, "Needs you" while it waits for you, "Waiting its turn" while others
- * have to finish first, how it ended and when).
+ * Subagents: the agents the chat on the card has its agent start for part of the work.
+ * Running ones first, then the rest, newest first in each: each a row with its mark, its name
+ * and what it was asked to do, the logo, name and model of the agent it runs on, its work, and how it stands at the end (its time while it runs, "Needs you" while it waits
+ * for you, "Waiting its turn" while others have to finish first, how it ended and when).
  *
  * Pressing one opens it: what it was asked and its conversation, drawn as the side chat
  * draws one (its steps, what it wrote, what it asks, which can be answered here), kept
@@ -25,6 +24,7 @@ import {
 import type { ChatHelper } from '@yolren/contracts'
 import { runningLook } from '../chats'
 import { Markdown } from '../chat/Markdown'
+import { Compacting } from '../chat/Compacting'
 import { followEnd, type Follower } from '../chat/follow'
 import { Notice, Question, Steps } from '../chat/items'
 import { rowsOf } from '../chat/rows'
@@ -33,6 +33,7 @@ import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
 import { ArrowIcon, FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
 import { CheckIcon } from '../pages/NavIcons'
+import { AgentMark } from '../WorkingMark'
 import type { PaneProps } from '../RightPanel'
 import { Flipping } from '../Flipping'
 import { Empty, PaneHead, Tool } from './parts'
@@ -83,11 +84,11 @@ export function HelpersPane({ active }: PaneProps) {
     <>
       <div className="yl-pane__body">
         {!current ? (
-          <Empty title="No chat open" detail="Open a chat to see the helpers its agent starts." />
+          <Empty title="No chat open" detail="Open a chat to see its subagents." />
         ) : helpers === null ? null : helpers.length === 0 ? (
           <Empty
-            title="No helpers yet"
-            detail="When the agent hands part of the work to a helper, it shows up here."
+            title="No subagents yet"
+            detail="When the agent starts a subagent, you can follow its work here."
           />
         ) : (
           <Flipping
@@ -173,8 +174,7 @@ function HelperRow({
   now: number
   onOpen: (item: string) => void
 }) {
-  const about = [helper.on, helper.task].filter(Boolean).join(' · ')
-  const work = workOf(helper).join(' · ')
+  const about = [helper.on, ...workOf(helper)].filter(Boolean).join(' · ')
   // A failed one's row says the first line of why under its task; the whole of it on hover.
   const failure = failureOf(helper)
   return (
@@ -191,12 +191,15 @@ function HelperRow({
       <span className="f-subagents-text">
         <span className="f-subagents-head">
           <span className="f-subagents-name">{nameOf(helper)}</span>
-          {work && <span className="f-subagents-work">{work}</span>}
-        </span>
-        <span className="f-subagents-line">
-          <span className="f-subagents-task">{about}</span>
+          <span className="f-subagents-task">{helper.task}</span>
           <When helper={helper} now={now} />
         </span>
+        {about && (
+          <span className="f-subagents-line f-subagents-source">
+            {helper.agent && <AgentMark agent={helper.agent} />}
+            <span className="f-subagents-about">{about}</span>
+          </span>
+        )}
         {failure && <span className="f-subagents-line f-subagents-why">{failure.line}</span>}
       </span>
     </button>
@@ -220,6 +223,7 @@ function Status({ helper }: { helper: ChatHelper }) {
   )
   return (
     <p className="f-subagents-status">
+      {helper.agent && <AgentMark agent={helper.agent} />}
       {helper.background && <span className="yl-set__tag">Background</span>}
       {running && helper.needs && <span className="f-subagents-needs">Needs you</span>}
       <span>
@@ -265,10 +269,10 @@ function HelperView({
   return (
     <>
       <PaneHead
-        title="Helpers"
+        title="Subagents"
         detail={
           <span className="yl-side__crumb">
-            <Tool label="All helpers" onClick={onBack}>
+            <Tool label="All subagents" onClick={onBack}>
               <ArrowIcon />
             </Tool>
             <span className="f-subagents-crumb">{nameOf(helper)}</span>
@@ -303,7 +307,7 @@ function HelperView({
 function Known({ helper, missing }: { helper: ChatHelper; missing: boolean }) {
   const running = helper.state === 'running'
   const note =
-    helper.on !== undefined
+    helper.source !== undefined
       ? running && !helper.transcript
         ? 'Its conversation shows here once it starts.'
         : null
@@ -311,7 +315,7 @@ function Known({ helper, missing }: { helper: ChatHelper; missing: boolean }) {
         ? running
           ? null
           : 'Its conversation wasn’t saved.'
-        : 'This agent doesn’t keep its helpers’ conversations.'
+        : 'This agent doesn’t save subagent conversations.'
   return (
     <>
       {helper.task && (
@@ -371,7 +375,7 @@ function Talk({
   helper: ChatHelper
   children?: ReactNode
 }) {
-  const { rows } = rowsOf(items)
+  const { rows } = rowsOf(items, running)
   const last = items.at(-1)
   const writing = last?.kind === 'text' && last.live
   const thoughts = useThoughtsShown()
@@ -413,6 +417,15 @@ function Talk({
             )
           case 'notice':
             return <Notice key={item.id} item={item} />
+          case 'compact':
+            return (
+              <Compacting
+                key={item.id}
+                chat={as}
+                item={item}
+                live={running && item.state === 'running'}
+              />
+            )
           case 'turn': {
             // The chat's error is the line just above already: it isn't said twice.
             const above = rows[i - 1]

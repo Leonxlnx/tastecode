@@ -49,6 +49,18 @@ describe('placeSheet', () => {
     const place = placeSheet({ top: 400, bottom: 426 }, 0, 400, 60, VIEW)
     expect(place).toEqual({ left: 0, top: 432, side: 'below', cap: VIEW - EDGE - 432 - 60 })
   })
+
+  it('stays below for a shorter list where the menu asks for that', () => {
+    // New chat's folder menu in the first window (776 px): above, it would lie over what is typed.
+    const at = { top: 497, bottom: 525 }
+    expect(placeSheet(at, 0, 348, 113, 776).side).toBe('above')
+    expect(placeSheet(at, 0, 348, 113, 776, false, 110)).toEqual({
+      left: 0,
+      top: 531,
+      side: 'below',
+      cap: 776 - EDGE - 531 - 113,
+    })
+  })
 })
 
 describe('keepInside', () => {

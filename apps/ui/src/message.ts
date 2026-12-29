@@ -1,3 +1,5 @@
+import { voiceMessageMs } from '@harness/contracts/voice-message'
+import { clockOf, fileMark, VOICE_MESSAGE } from './engine/chat/voice-messages'
 import { reducedMotion } from './pages/motion'
 import { baseName } from './paths'
 
@@ -49,14 +51,32 @@ const PAGE =
   'M4.75 1.5h4.6c.4 0 .78.16 1.06.44l2.65 2.65c.28.28.44.66.44 1.06v7.1c0 .97-.78 1.75-1.75 1.75h-7a1.75 1.75 0 0 1-1.75-1.75v-9.5c0-.97.78-1.75 1.75-1.75Z'
 const FOLD = 'M9.4 1.6v2.6c0 .55.45 1 1 1H13'
 
+const FILE_MARK = [
+  [PAGE, 'yl-inline__page'],
+  [FOLD, 'yl-inline__fold'],
+] as const
+/** The microphone of a voice message (TasteCode's), as MicIcon draws it. */
+const VOICE_MARK = [
+  [
+    'M8 1.25A2.75 2.75 0 0 1 10.75 4v3.25a2.75 2.75 0 0 1-5.5 0V4A2.75 2.75 0 0 1 8 1.25Z',
+    'yl-inline__page',
+  ],
+  ['M3.25 7.25a4.75 4.75 0 0 0 9.5 0M8 12v2.5', 'yl-inline__stand'],
+] as const
+
 export function chipFor(item: Attachment) {
   const chip = document.createElement('span')
   chip.className = 'yl-inline'
   chip.contentEditable = 'false'
   chip.dataset['id'] = String(item.id)
   chip.dataset['kind'] = item.kind
-  chip.title = item.kind === 'mention' ? item.name : `${item.name} · ${item.size}`
-  if (item.preview) chip.dataset['peek'] = item.preview
+  const voice = item.kind === 'file' ? voiceMessageMs(item.name) : undefined
+  const label = voice === undefined ? item.name : `${VOICE_MESSAGE} ${clockOf(voice)}`
+  chip.title = item.kind === 'mention' || voice !== undefined ? label : `${label} · ${item.size}`
+  if (item.preview) {
+    chip.dataset['peek'] = item.preview
+    chip.dataset['peekName'] = item.name
+  }
   if (item.kind === 'mention') {
     chip.dataset['file'] = item.path
     // What it is in the words, for a draft kept after the window goes (features/drafts).
@@ -76,10 +96,7 @@ export function chipFor(item: Attachment) {
     icon.setAttribute('class', 'yl-inline__icon')
     icon.setAttribute('viewBox', '0 0 16 16')
     icon.setAttribute('aria-hidden', 'true')
-    for (const [d, className] of [
-      [PAGE, 'yl-inline__page'],
-      [FOLD, 'yl-inline__fold'],
-    ] as const) {
+    for (const [d, className] of voice === undefined ? FILE_MARK : VOICE_MARK) {
       const path = document.createElementNS(SVG, 'path')
       path.setAttribute('d', d)
       path.setAttribute('class', className)
@@ -90,12 +107,12 @@ export function chipFor(item: Attachment) {
   const remove = document.createElement('span')
   remove.className = 'yl-inline__remove'
   remove.setAttribute('role', 'button')
-  remove.setAttribute('aria-label', `Remove ${item.name}`)
+  remove.setAttribute('aria-label', `Remove ${label}`)
   lead.append(remove)
 
   const name = document.createElement('span')
   name.className = 'yl-inline__name'
-  if (item.kind === 'file') name.textContent = item.name
+  if (item.kind === 'file') name.textContent = label
   else if (item.kind === 'mention') name.textContent = baseName(item.name)
   chip.append(lead, name)
   return chip
@@ -134,7 +151,7 @@ export function textOf(parts: Part[], attachments: ReadonlyMap<number, Attachmen
       const item = attachments.get(part.attachment)
       if (!item) return ''
       if (item.kind === 'mention') return item.name
-      return item.kind === 'image' ? `[Image ${++images}]` : `[File: ${item.name}]`
+      return item.kind === 'image' ? `[Image ${++images}]` : fileMark(item.name)
     })
     .join('')
 }

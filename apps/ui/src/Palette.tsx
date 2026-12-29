@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { SearchIcon } from './icons'
 import { light } from './menu'
 import { glideHeight } from './glide'
+import { usePhoneActions } from './features/phone/palette'
 
 export type PaletteItem = {
   id: string
@@ -71,7 +72,7 @@ export function Palette({
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
-  const items = itemsOf()
+  const items = [...itemsOf(), ...usePhoneActions()]
   const [messages, setMessages] = useState<{ query: string; items: PaletteItem[] }>({
     query: '',
     items: [],

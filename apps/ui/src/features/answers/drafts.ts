@@ -6,6 +6,7 @@
  * composer. The side chat (panel/SideChat.tsx) and the editor's ask (panel/CodeEditor.tsx)
  * take their own back.
  */
+import { VOICE_MESSAGE_MIME } from '@harness/contracts/voice-message'
 import type { ChatDraftMessage, ChatPart } from '@yolren/contracts'
 import { host } from '../../host'
 import { withoutCreatify } from '../composer/creatify'
@@ -213,18 +214,23 @@ export function onHandedBack(listener: () => void): () => void {
   return () => void listeners.delete(listener)
 }
 
-/** A part of a message as the file the box holds: an image from its bytes, a file by its path,
-    a pasted one from its text. */
+const bytesOf = (data: string) => {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at)
+  return bytes
+}
+
+/** A part of a message as the file the box holds: an image or a recording from its bytes, a file
+    by its path, a pasted one from its text. */
 export function fileOf(part: Exclude<ChatPart, { text: string }>): File {
   if ('image' in part) {
-    const binary = atob(part.image.data)
-    const bytes = new Uint8Array(binary.length)
-    for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at)
-    const image = new File([bytes], part.image.name, { type: part.image.mime })
+    const image = new File([bytesOf(part.image.data)], part.image.name, { type: part.image.mime })
     if (part.image.path) keepPath(image, part.image.path)
     return image
   }
-  const { name, path, text } = part.file
+  const { name, path, text, voice } = part.file
+  if (voice && !path) return new File([bytesOf(voice)], name, { type: VOICE_MESSAGE_MIME })
   const file = new File(text === undefined ? [] : [text], name, {
     type: text === undefined ? '' : 'text/plain',
   })

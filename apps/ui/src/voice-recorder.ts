@@ -1,7 +1,7 @@
 /**
- * The microphone, for dictation (Voice.tsx): records one clip at a time, reports how loud it
- * is as it goes (for the bar's waveform), and gives the clip as the server takes it: mono
- * 16-bit WAV at 24 kHz, base64, at most two minutes.
+ * The microphone, for voice messages and dictation (Voice.tsx): records one clip at a time,
+ * reports how loud it is as it goes (for the bar's waveform), and gives the clip as the server
+ * takes it: mono 16-bit WAV at 24 kHz, at most two minutes.
  *
  * Moved from the classic client (apps/web `voice-recorder.ts`, `voice-capability.ts`) with its
  * behaviour and its guards, and without React: a recorder is an object the control holds. A
@@ -17,8 +17,8 @@ const BUFFER_SIZE = 1_024
 /** How often the loudness is told, at most. */
 const LEVEL_EVERY_MS = 45
 
-/** A clip as the server takes it: the WAV's bytes in base64, and how long it is. */
-export type Recording = { audio: string; durationMs: number }
+/** A clip as the server takes it: the WAV's bytes, and how long it is. */
+export type Recording = { wav: ArrayBuffer; durationMs: number }
 
 export type Recorder = {
   /** Opens the microphone (asking for it the first time) and starts recording. */
@@ -156,9 +156,9 @@ export function createRecorder(onLevel: (level: number) => void): Recorder {
         ),
       )
       const samples = resample(kept, current.context.sampleRate, SAMPLE_RATE)
-      if (samples.length === 0) return undefined
+      if (!samples.some(isSound)) return undefined
       return {
-        audio: base64(wav(samples, SAMPLE_RATE)),
+        wav: wav(samples, SAMPLE_RATE),
         durationMs: Math.max(1, Math.round((samples.length / SAMPLE_RATE) * 1_000)),
       }
     },
@@ -209,6 +209,10 @@ function mixDown(input: AudioBuffer): Float32Array {
   for (let at = 0; at < mono.length; at += 1) mono[at] = (mono[at] ?? 0) / channels
   return mono
 }
+
+/** A muted microphone, or one the system keeps from the app, gives samples that are all zero:
+    a real one is never that still. */
+const isSound = (sample: number) => Math.abs(sample) > 1 / 0x8000
 
 /** How loud a stretch is, 0 to 1 (its RMS, lifted so speech reaches the top). */
 export function levelOf(samples: Float32Array): number {
@@ -269,7 +273,7 @@ export function wav(samples: Float32Array, rate: number): ArrayBuffer {
   return view.buffer
 }
 
-function base64(buffer: ArrayBuffer): string {
+export function base64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer)
   let binary = ''
   for (let at = 0; at < bytes.length; at += 0x8000)

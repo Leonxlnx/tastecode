@@ -194,14 +194,28 @@ describe('the phone half of the engine', () => {
     t.tick(30_000)
     t.transport.emit('phone.changed', {
       ...ON,
-      devices: [{ id: 'd1', name: 'Karol’s iPhone', pairedAt: T0 + 30_000, connected: true }],
+      devices: [
+        {
+          id: 'd1',
+          name: 'Work iPhone',
+          pairedAt: T0 + 30_000,
+          connected: true,
+          path: 'tailscale',
+        },
+      ],
     })
     await settle()
     expect(t.last().pairing).toBeUndefined()
-    expect(t.last().paired).toBe('Karol’s iPhone')
+    expect(t.last().paired).toBe('Work iPhone')
     expect(t.last().expired).toBeUndefined()
     expect(t.last().devices).toEqual([
-      { id: 'd1', name: 'Karol’s iPhone', pairedAt: T0 + 30_000, connected: true },
+      {
+        id: 'd1',
+        name: 'Work iPhone',
+        pairedAt: T0 + 30_000,
+        connected: true,
+        path: 'tailscale',
+      },
     ])
   })
 
@@ -363,7 +377,13 @@ describe('the phone half of the engine', () => {
       ...ON,
       devices: [
         { id: 'd1', name: 'iPhone', pairedAt: 1, lastSeenAt: T0 - 60_000, connected: false },
-        { id: 'd2', name: 'Work iPhone', pairedAt: 2, connected: true },
+        {
+          id: 'd2',
+          name: 'Work iPhone',
+          pairedAt: 2,
+          connected: true,
+          removalNote: 'This pauses its schedules.',
+        },
       ],
     }
     let release!: () => void
@@ -379,6 +399,7 @@ describe('the phone half of the engine', () => {
     t.phone.handle({ type: 'phone.watch' })
     await settle()
     expect(t.last().devices.map((device) => device.id)).toEqual(['d1', 'd2'])
+    expect(t.last().devices[1]?.removalNote).toBe('This pauses its schedules.')
     expect(t.last().devices[0]).toEqual({
       id: 'd1',
       name: 'iPhone',
@@ -399,6 +420,17 @@ describe('the phone half of the engine', () => {
       method: 'phone.removeDevice',
       params: { deviceId: 'd1' },
     })
+  })
+
+  it('keeps a cleanup warning visible after the phone is gone', async () => {
+    const removalWarning = 'Phone removed. Could not confirm that Shell 1 stopped.'
+    const t = setup((method) => (method === 'phone.removeDevice' ? { ...ON, removalWarning } : ON))
+    t.phone.handle({ type: 'phone.watch' })
+    await settle()
+    t.phone.handle({ type: 'phone.remove', device: 'd1' })
+    await settle()
+    expect(t.last().devices).toEqual([])
+    expect(t.last().failed).toEqual({ action: 'remove', error: removalWarning })
   })
 
   it('says why a phone could not be removed', async () => {

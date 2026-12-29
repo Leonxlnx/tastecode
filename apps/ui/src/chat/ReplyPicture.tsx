@@ -19,6 +19,7 @@ import {
 } from 'react'
 import { host } from '../host'
 import { useImageMenu } from '../ImageMenu'
+import { opensOnPress, readyPicture, useOpened } from '../PictureViewer'
 import { Glide } from './glide'
 import { whenSeen } from './highlight'
 import { Lightbox, pictureNow, pictureOf, pictureScope } from './Lightbox'
@@ -121,7 +122,7 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
   const [url, setUrl] = useState<string | null | undefined>(() =>
     itemContext ? pictureNow(chat, path, itemContext) : undefined,
   )
-  const [open, setOpen] = useState(false)
+  const opened = useOpened()
   // Its name stood there first: the picture fades in where that was.
   const [came, setCame] = useState(false)
   const imageMenu = useImageMenu()
@@ -166,7 +167,9 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
         {...(url && imageMenu.menuOn(url))}
         data-state={url === undefined ? 'wait' : url ? undefined : 'failed'}
         data-came={came || undefined}
-        onClick={() => setOpen(true)}
+        onPointerEnter={() => url && void readyPicture(url)}
+        onFocus={() => url && void readyPicture(url)}
+        {...(url && opensOnPress(opened.open))}
       >
         {url ? (
           <img
@@ -185,8 +188,14 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
         )}
       </button>
       {imageMenu.menu}
-      {open && url && (
-        <Lightbox file={fileOf(path)} name={name} src={url} onClose={() => setOpen(false)} />
+      {opened.at > 0 && url && (
+        <Lightbox
+          key={opened.at}
+          file={fileOf(path)}
+          name={name}
+          src={url}
+          onClose={opened.close}
+        />
       )}
     </>
   )

@@ -1,0 +1,156 @@
+/* ---------- A picture, large (PictureViewer.tsx) ----------
+   A sheet over the window: the menus' tray and edge, so a white picture stands out on it too. On
+   it, centred as one piece: the row with the picture's name and its buttons, as wide as the
+   picture, and the picture under it. Everything is there in one frame; only leaving is drawn. */
+.f-viewer__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 79;
+  background: light-dark(rgb(18 18 22 / 46%), rgb(0 0 0 / 72%));
+  -webkit-app-region: no-drag;
+}
+
+.yl-dd.f-viewer {
+  z-index: 80;
+  align-items: center;
+  justify-content: center;
+  /* PAD in PictureViewer.tsx. */
+  padding-bottom: 20px;
+  box-shadow:
+    var(--yl-menu-shadow),
+    0 24px 56px -20px rgb(0 0 0 / 20%);
+  animation: none;
+}
+
+.f-viewer__scrim[data-closing],
+.yl-dd.f-viewer[data-closing] {
+  pointer-events: none;
+  animation: f-viewer-out 100ms ease-out both;
+}
+
+@keyframes f-viewer-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.f-viewer__frame {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+}
+
+/* A small picture's own sheet: the row on top, the picture in the middle of what is left. */
+.yl-dd.f-viewer[data-own] {
+  margin: auto;
+}
+
+.f-viewer[data-own] .f-viewer__frame {
+  height: 100%;
+}
+
+.f-viewer[data-own] .f-viewer__view {
+  margin-block: auto;
+}
+
+/* Its size isn't known yet: nothing stands where it won't stay. */
+.f-viewer__frame[data-wait] {
+  visibility: hidden;
+}
+
+/* HEAD in PictureViewer.tsx. The last button's cross, not its box, ends at the picture's edge. */
+.f-viewer__head {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  align-items: center;
+  gap: 2px;
+  height: 48px;
+  margin-right: -4px;
+  padding-left: 2px;
+}
+
+.f-viewer__name {
+  flex: 1;
+  min-width: 0;
+  margin-right: 12px;
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-viewer__zoom {
+  position: relative;
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--dur-fast) ease;
+}
+
+.f-viewer__zoom:hover {
+  color: var(--nd-text);
+}
+
+.f-viewer__mark {
+  display: grid;
+  place-items: center;
+}
+
+.f-viewer__view {
+  flex: none;
+  box-sizing: content-box;
+  overflow: auto;
+  border: 0.5px solid rgb(var(--yl-fg) / 14%);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  overscroll-behavior: contain;
+}
+
+/* Dragged or scrolled, not steered by bars, which cut into its corners. */
+.f-viewer__view::-webkit-scrollbar {
+  display: none;
+}
+
+/* The checks are the picture's own ground, so they show through a transparent one and never
+   before it. */
+.f-viewer__view img {
+  display: block;
+  max-width: none;
+  background: repeating-conic-gradient(var(--yl-menu-hover) 0 25%, var(--yl-paper) 0 50%) 0 0 / 16px
+    16px;
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.f-viewer__view[data-zoomed] img {
+  cursor: grab;
+}
+
+.f-viewer__view[data-zoomed] img:active {
+  cursor: grabbing;
+}
+
+.f-viewer__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 40px 48px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-viewer__note[data-over] {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+}

@@ -64,6 +64,36 @@ describe('the words around a recording', () => {
 })
 
 describe('the recorder', () => {
+  it('gives what was recorded, and nothing when only silence came through', async () => {
+    const processor = { connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null as unknown }
+    const node = { connect: vi.fn(), disconnect: vi.fn(), gain: { value: 1 } }
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia: vi.fn(async () => stream().stream) },
+    })
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        sampleRate = 24_000
+        resume = async () => {}
+        close = async () => {}
+        createMediaStreamSource = () => node
+        createScriptProcessor = () => processor
+        createGain = () => node
+      },
+    )
+    const recorded = async (sample: number) => {
+      const recorder = createRecorder(() => undefined)
+      await recorder.start()
+      const samples = new Float32Array(2_400).fill(sample)
+      const inputBuffer = { length: 2_400, numberOfChannels: 1, getChannelData: () => samples }
+      ;(processor.onaudioprocess as (event: unknown) => void)({ inputBuffer })
+      return recorder.stop()
+    }
+    expect(await recorded(0.2)).toMatchObject({ durationMs: 100 })
+    // A muted microphone, or one the system keeps from the app.
+    expect(await recorded(0)).toBeUndefined()
+  })
+
   it('lets go of a microphone the prompt gives after a cancel', async () => {
     const permission = deferred<ReturnType<typeof stream>['stream']>()
     const AudioContext = vi.fn()

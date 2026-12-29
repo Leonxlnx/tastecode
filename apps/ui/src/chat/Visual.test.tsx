@@ -441,6 +441,23 @@ describe('choices', () => {
     expect(first!.hasAttribute('data-on')).toBe(true)
   })
 
+  it('does not mark the wrong duplicate after another device answered', async () => {
+    const source = JSON.stringify({
+      type: 'choices',
+      items: [
+        ['Bay', 'North'],
+        ['Bay', 'South'],
+      ],
+    })
+    await draw(
+      <VisualAnswer value="Bay">
+        <Visual source={source} open={false} />
+      </VisualAnswer>,
+    )
+    expect(page.querySelectorAll('.yl-vis__choice:disabled')).toHaveLength(2)
+    expect(page.querySelector('.yl-vis__choice[data-on]')).toBeNull()
+  })
+
   it('is closed once you said something after it, and marks what you chose', async () => {
     await draw(
       <VisualAnswer value="Leave it">

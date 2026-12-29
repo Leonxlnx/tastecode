@@ -59,6 +59,7 @@ describe('the "Connect your agents" card', () => {
     expect(await card([agent('codex', { signedIn: false }), agent('claude-code', {}, false)])).toBe(
       'Connect your agents',
     )
+    expect(host.querySelector('[aria-label="Dismiss"]')).toBeNull()
   })
 
   it('hides when a source whose sign-in its tool could not tell can run', async () => {
@@ -127,5 +128,62 @@ describe('a word before the limit', () => {
     const [limit] = used(95)
     await card([claude({ limits: [{ ...limit!, kind: 'model' }, ...used(99, 500, 'old')] })])
     expect(open()).toBe(false)
+  })
+
+  describe('at the limit', () => {
+    const cross = () => host.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')
+    const out = (until: number | undefined, id = 'default'): Agent => {
+      const one = claude({ id, label: 'Work', standing: 'spent', limits: used(100, until), until })
+      return { ...one, active: id }
+    }
+
+    it('stays closed until the limit starts over, over a restart too', async () => {
+      expect(await card([out(48 * HOUR)])).toBe('Claude is at its limit')
+      act(() => cross()!.click())
+      expect(open()).toBe(false)
+      act(() => root.unmount())
+      root = createRoot(host)
+      clock = 47 * HOUR
+      await card([out(48 * HOUR + 4_000)])
+      expect(open()).toBe(false)
+      // Reached again, the week after.
+      clock = 100 * HOUR
+      await card([out(216 * HOUR)])
+      expect(open()).toBe(true)
+    })
+
+    it('comes back for a longer hold and for another account', async () => {
+      await card([out(5 * HOUR)])
+      act(() => cross()!.click())
+      await card([out(90 * HOUR)])
+      expect(open()).toBe(true)
+      act(() => cross()!.click())
+      expect(open()).toBe(false)
+      await card([out(90 * HOUR, 'second')])
+      expect(open()).toBe(true)
+    })
+
+    it('closes for a day when the agent does not say when it is back', async () => {
+      await card([out(undefined)])
+      act(() => cross()!.click())
+      await card([out(undefined)])
+      expect(open()).toBe(false)
+      clock = 25 * HOUR
+      await card([out(undefined)])
+      expect(open()).toBe(true)
+    })
+
+    it('says the next agent at its limit once the first is closed', async () => {
+      const both = [out(9 * HOUR), { ...out(9 * HOUR), id: 'codex', name: 'Codex' }]
+      await card(both)
+      act(() => cross()!.click())
+      expect(await card(both)).toBe('Codex is at its limit')
+    })
+
+    it('keeps the card when Accounts is pressed', async () => {
+      await card([out(9 * HOUR)])
+      ok()
+      expect(open()).toBe(true)
+    })
   })
 })

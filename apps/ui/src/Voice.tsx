@@ -1,6 +1,12 @@
 /**
- * Dictation in the chat box: a microphone by the model, offered when TasteCode's server says
- * the agent the message goes to can dictate (Codex, signed in: features/composer/voice.ts).
+ * The microphone in the chat box, by the model. Where the model picked hears audio (`hears`) it
+ * records a voice message: what you said goes as the recording itself. Stop puts it in the box
+ * where you were typing, to send with words or take out again; sending while it records sends
+ * it at once. It is there while the agent works too: the message waits its turn as typed words
+ * do. Elsewhere it dictates, in a build that offers that (DICTATION_IN_BUILD) and when
+ * TasteCode's server says the agent can (Codex, signed in: features/composer/voice.ts), and all
+ * of the following is about both but for the text.
+ *
  * Pressing it records (the first time, the system asks for the microphone); while it
  * records, the microphone's place holds a bar: Discard, the sound's level as a row of thin
  * bars, the time, and Stop. Stop turns what was said into text, put in where you were
@@ -15,6 +21,7 @@
  * `ComposerVoiceRecorderBar.tsx`); the recorder is voice-recorder.ts. While the agent works
  * the microphone stands back (send is Stop then), as it did there.
  */
+import { VOICE_MESSAGE_MIME, voiceMessageName } from '@harness/contracts/voice-message'
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { RunningIcon, StopIcon } from './icons'
 import { caretAt, textAround } from './message'
@@ -23,10 +30,13 @@ import { CrossIcon, MicIcon } from './features/composer/icons'
 import {
   cancelTranscription,
   checkVoice,
+  DICTATION_IN_BUILD,
   transcribe,
   useVoiceAvailable,
 } from './features/composer/voice'
 import {
+  base64,
+  canRecord,
   clock,
   createRecorder,
   MAX_RECORDING_MS,
@@ -47,9 +57,23 @@ export function Voice({
   field,
   form,
   place,
+  hears,
+  attach,
+  onRecording,
+  error,
+  onError: setError,
 }: {
   /** The agent the message goes to; null: none can take it. */
   agent: string | null
+  /** The model hears audio and voice messages are on: what is recorded goes as it is. */
+  hears: boolean
+  /** Sets a file in the box where you were typing. */
+  attach: (files: Iterable<File>) => void
+  /** Told as a recording that can be sent starts and ends. */
+  onRecording: (recording: boolean) => void
+  /** What went wrong, which the box says where it says its other notes. */
+  error: string | null
+  onError: (error: string | null) => void
   /** The agent is working: no new recording starts. */
   busy?: boolean
   field: RefObject<HTMLDivElement | null>
@@ -57,9 +81,11 @@ export function Voice({
   /** Where you were last typing in the box. */
   place: () => Range
 }) {
-  const available = useVoiceAvailable(agent)
+  const dictates = useVoiceAvailable(agent) && DICTATION_IN_BUILD
+  // Whether what is being recorded is a voice message, as it was when it began.
+  const asMessage = useRef(false)
+  const [message, setMessage] = useState(false)
   const [state, setState] = useState<State>('idle')
-  const [error, setError] = useState<string | null>(null)
   const [levels, setLevels] = useState<number[]>([])
   const [elapsed, setElapsed] = useState(0)
   // What async steps check: the state as it is now, which recording is the current one (a
@@ -91,9 +117,16 @@ export function Voice({
   // Asked whether the agent can dictate as the box comes to it; another agent, or the box
   // going, ends what was under way.
   useEffect(() => {
-    if (agent) checkVoice(agent)
+    if (agent && DICTATION_IN_BUILD) checkVoice(agent)
     return cancel
   }, [agent])
+
+  const sendable = state === 'recording' || state === 'transcribing'
+  useEffect(() => {
+    if (!sendable) return
+    onRecording(true)
+    return () => onRecording(false)
+  }, [sendable, onRecording])
 
   const start = async () => {
     if (now.current !== 'idle') return
@@ -101,6 +134,10 @@ export function Voice({
     setLevels([])
     setElapsed(0)
     to('starting')
+    asMessage.current = hears
+    setMessage(hears)
+    // Enter sends what is being recorded, and Stop puts it where you were typing.
+    field.current?.focus({ preventScroll: true })
     const mine = ++run.current
     const made = createRecorder((level) =>
       setLevels((all) => (all.length < BARS ? [...all, level] : [...all.slice(1), level])),
@@ -140,7 +177,10 @@ export function Voice({
     const made = recorder.current
     recorder.current = null
     sendAfter.current = send
-    to('transcribing')
+    // A voice message is there in a moment: the bar stays, and a second Enter or Stop is not
+    // another recording's.
+    if (asMessage.current) now.current = 'transcribing'
+    else to('transcribing')
     const clip = await made?.stop()
     if (run.current !== mine) return
     if (!clip) {
@@ -148,7 +188,16 @@ export function Voice({
       setError(NOTHING_HEARD)
       return
     }
-    const { id, text } = transcribe(clip.audio, clip.durationMs)
+    if (asMessage.current) {
+      to('idle')
+      const name = voiceMessageName(clip.durationMs)
+      attach([new File([clip.wav], name, { type: VOICE_MESSAGE_MIME })])
+      // Once the box has read back what was set in it.
+      if (sendAfter.current) setTimeout(() => form.current?.requestSubmit(), 0)
+      sendAfter.current = false
+      return
+    }
+    const { id, text } = transcribe(base64(clip.wav), clip.durationMs)
     asked.current = id
     try {
       const words = await text
@@ -193,6 +242,9 @@ export function Voice({
     const box = form.current
     if (state === 'idle' || !box) return
     const onSubmit = (e: SubmitEvent) => {
+      // Nothing is recorded, not yet or not any more (this may still listen for a moment after
+      // the last one ended): what is in the box goes.
+      if (now.current === 'starting' || now.current === 'idle') return
       e.preventDefault()
       e.stopPropagation()
       if (now.current === 'recording') void finish(true)
@@ -211,27 +263,21 @@ export function Voice({
     }
   }, [state])
 
-  const note = error && (
-    <p className="yl-chat__note f-composer-note" role="alert">
-      {error}
-    </p>
-  )
-
   if (state === 'idle' || state === 'starting') {
-    if (!available || (busy && state === 'idle'))
-      return <div className="f-composer-voice">{note}</div>
+    const offered = hears ? canRecord() : dictates && !busy
+    const label = hears ? 'Record a voice message' : 'Dictate'
+    if (!offered && state === 'idle') return <div className="f-composer-voice" />
     return (
       <div className="f-composer-voice">
-        {note}
         <button
           type="button"
           className="yl-chat__btn yl-chat__btn--icon yl-tipped"
-          aria-label="Dictate"
+          aria-label={label}
           disabled={state === 'starting'}
           onClick={() => void start()}
         >
           {state === 'starting' ? <RunningIcon kind="chase" /> : <MicIcon />}
-          <Tip label="Dictate" above />
+          <Tip label={label} above />
         </button>
       </div>
     )
@@ -286,7 +332,7 @@ export function Voice({
       <button
         type="button"
         className="yl-chat__btn yl-chat__btn--icon yl-tipped"
-        aria-label="Stop and transcribe"
+        aria-label={message ? 'Stop recording' : 'Stop and transcribe'}
         onClick={() => void finish(false)}
       >
         <StopIcon />

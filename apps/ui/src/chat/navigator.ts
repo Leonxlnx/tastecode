@@ -8,6 +8,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { ChatItem } from '@yolren/contracts'
+import { withCompactions } from './compaction'
 
 const MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')
 
@@ -40,11 +41,12 @@ export function firstLine(text: string) {
   return line.length > LINE ? `${line.slice(0, LINE - 1)}…` : line
 }
 
-/** Your messages in the chat, in order (not the ones still queued), each with its answer. */
+/** Your messages in the chat, in order (not the ones still queued, nor a `/compact`), each with its
+    answer. */
 export function marksOf(items: readonly ChatItem[], working: boolean): Mark[] {
   const marks: Mark[] = []
   let open: Mark | null = null
-  for (const item of items) {
+  for (const item of withCompactions(items, working)) {
     if (item.kind === 'user') {
       if (item.queued) continue
       const text = item.parts.map((part) => ('text' in part ? part.text : '')).join('')

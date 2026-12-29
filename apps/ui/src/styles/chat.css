@@ -2178,6 +2178,40 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--yl-warn);
 }
 
+/* A compaction (Compacting.tsx): a notice with a mark. It keeps its line from the moment it runs
+   until it says how it went; the words come in where the others stood. */
+.yl-compact {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+}
+
+.yl-compact__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.yl-compact__words {
+  min-width: 0;
+}
+
+.yl-compact .yl-now__time {
+  color: inherit;
+}
+
+.yl-compact[data-seen] {
+  animation: yl-step-in 220ms ease-out backwards;
+}
+
+.yl-compact[data-seen]:not([data-live]) :is(.yl-compact__words, .yl-compact__mark > svg) {
+  animation: yl-fade 200ms ease-out backwards;
+}
+
 .yl-thread :is(button, a):focus-visible {
   outline: 2px solid var(--nd-accent);
   outline-offset: -2px;

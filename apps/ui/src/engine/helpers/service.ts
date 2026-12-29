@@ -123,15 +123,6 @@ export function createHelpersService(deps: {
 
   /* ---------- The list ---------- */
 
-  /** Where a helper TasteCode started runs, named as the roster names it, with its model,
-      and the account it runs as where that isn't plain (see `accountOf`). */
-  function onOf(agent: Subagent, watch: Watch): string | undefined {
-    if (!agent.provider) return undefined
-    const ref = { provider: agent.provider, agent: agent.agent }
-    const name = roster.source(sourceId(ref))?.name ?? agent.agent ?? agent.provider
-    return [name, agent.model, accountOf(agent, watch)].filter(Boolean).join(' · ')
-  }
-
   /** The name of the account a helper runs as (its address, else its name here): on its
       chat's own agent only when that isn't the chat's account, on another agent whenever that
       agent has several. An ACP agent or a harness signs in by itself, so it has none. */
@@ -147,23 +138,14 @@ export function createHelpersService(deps: {
     return account ? (account.email ?? account.label) : undefined
   }
 
-  function listed(item: string, run: Run, watch: Watch): ChatHelper {
+  function listed(item: string, run: Run): ChatHelper {
     const { subagent } = run
     const report = clip(subagent.summary).output
-    const on = onOf(subagent, watch)
     return {
       ...helperOf({ id: item, createdAt: run.at }, subagent),
       ...(report ? { report } : {}),
-      ...(on ? { on } : {}),
       ...(subagent.threadId ? { transcript: 'live' as const } : {}),
     }
-  }
-
-  /** Whether the chat's agent keeps its helpers' conversations, for reading. */
-  function keepsTalks(watch: Watch): boolean {
-    const entry = watch.thread ? projects.session(watch.thread) : undefined
-    if (!entry) return false
-    return roster.source(sourceId(entry.session))?.capabilities?.subagentTranscript === true
   }
 
   function tell(watch: Watch) {
@@ -171,15 +153,33 @@ export function createHelpersService(deps: {
     watch.timer = undefined
     // Not watched any more (or watched anew, by another).
     if (watches.get(watch.ui) !== watch) return
-    const saved = keepsTalks(watch)
+    const chat = watch.thread ? projects.session(watch.thread)?.session : undefined
+    const home = chat && sourceId(chat)
     const helpers = helperList(
       rowsOf.get(watch.ui)?.values() ?? [],
-      [...watch.runs].map(([item, run]) => listed(item, run, watch)),
+      [...watch.runs].map(([item, run]) => listed(item, run)),
       (helper) => {
-        if (helper.transcript) return helper
-        // One TasteCode started has its chat once it starts; an agent's own may be saved.
-        const theirs = watch.runs.get(helper.item)?.subagent.provider === undefined
-        return saved && theirs ? { ...helper, transcript: 'saved' } : helper
+        // A native subagent can use a different model from its chat. Never guess from the
+        // chat's selection, which can also change after this particular run has finished.
+        const id = helper.source ?? home
+        const source = id ? roster.source(id) : undefined
+        const agent = watch.runs.get(helper.item)?.subagent
+        const name = source?.name ?? agent?.agent ?? id ?? 'Unknown provider'
+        const model =
+          source?.models.find((m) => m.id === helper.model)?.displayName ??
+          helper.model ??
+          (helper.source ? 'Provider default' : 'Model not reported')
+        const account = agent && accountOf(agent, watch)
+        const on = [name, model, account].filter(Boolean).join(' · ')
+        const saved =
+          !helper.source && !helper.transcript && source?.capabilities?.subagentTranscript
+        return {
+          ...helper,
+          // Its logo comes with the roster: one that isn't there would show nothing.
+          ...(source ? { agent: source.id } : {}),
+          on,
+          ...(saved ? { transcript: 'saved' as const } : {}),
+        }
       },
     )
     watch.list = helpers
@@ -229,6 +229,10 @@ export function createHelpersService(deps: {
   // The tool can be up before the projects are, as when the app starts with it open.
   projects.subscribe(() => {
     for (const watch of watches.values()) findThread(watch)
+  })
+  // Models can arrive after history. Only refresh panels someone is looking at.
+  roster.subscribe(() => {
+    for (const watch of watches.values()) later(watch)
   })
 
   function watch(ui: string, on: boolean) {
@@ -528,11 +532,15 @@ export function createHelpersService(deps: {
         threadId,
         approvalId,
         decision: !allow ? 'deny' : message.always === true ? 'approve-session' : 'approve',
-      }).catch((error: unknown) => {
-        // Not answered after all: it asks again.
-        talk.mirror.settleApproval(row, null)
-        note(talk, notAnswered(why(error)))
       })
+        .then((result) => {
+          if (result?.alreadyAnswered) return readLive(talk)
+        })
+        .catch((error: unknown) => {
+          // Not answered after all: it asks again.
+          talk.mirror.settleApproval(row, null)
+          note(talk, notAnswered(why(error)))
+        })
       return
     }
     const asked = talk.mirror.questionOf(row)
@@ -559,12 +567,14 @@ export function createHelpersService(deps: {
     const skipped = Object.keys(answers).length === 0
     talk.mirror.settleQuestion(row, skipped ? null : shown)
     schedule(talk)
-    request('thread.respondToUserInput', { threadId, requestId: asked.id, answers }).catch(
-      (error: unknown) => {
+    request('thread.respondToUserInput', { threadId, requestId: asked.id, answers })
+      .then((result) => {
+        if (result?.alreadyAnswered) return readLive(talk)
+      })
+      .catch((error: unknown) => {
         talk.mirror.settleQuestion(row, undefined)
         note(talk, notAnswered(why(error)))
-      },
-    )
+      })
   }
 
   return {

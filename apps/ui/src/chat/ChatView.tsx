@@ -25,7 +25,9 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { isVoiceMessage } from '@harness/contracts/voice-message'
 import type { ChatFile, ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
+import { VoiceChip } from '../features/voice/VoiceMessage'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
 import { GoalCard, keepGoal, useGoal } from '../OverCards'
@@ -62,6 +64,7 @@ import { FindLeaves, whenFindLeft } from './folds'
 import { warmCode } from './highlight'
 import { useLast } from './last'
 import { followEnd, PUT, type Follower } from './follow'
+import { Compacting } from './Compacting'
 import { Counts } from './Counts'
 import {
   Folds,
@@ -600,7 +603,7 @@ const ChatRow = memo(function ChatRow({
   again: (turn: string) => void
   fork: (at: { before: string } | { after: string }) => void
   onChanges: () => void
-  /** A run of steps: the one the agent is in now. */
+  /** A run of steps: the one the agent is in now. A compaction: it runs, and this chat is up. */
   live: boolean
   /** A message of yours: one the agent can go back to before. */
   back: boolean
@@ -666,6 +669,12 @@ const ChatRow = memo(function ChatRow({
       return <Question chat={id} item={item} />
     case 'notice':
       return <Notice item={item} />
+    case 'compact':
+      return (
+        <Compacting chat={id} item={item} live={live}>
+          {info?.since ? <Clock since={info.since} /> : null}
+        </Compacting>
+      )
     case 'turn':
       return (
         <Turn
@@ -798,6 +807,7 @@ export function ChatView({
     data.items.filter((item) =>
       item.kind === 'user' ? !item.queued : thoughts || item.kind !== 'thinking',
     ),
+    working,
   )
   const column = useRef<HTMLDivElement>(null)
   const newest = starts.at(-1) ?? 0
@@ -1366,7 +1376,10 @@ export function ChatView({
         again={again}
         fork={fork}
         onChanges={onChanges}
-        live={row.kind === 'steps' && working && row === lastWork}
+        live={
+          (row.kind === 'steps' && working && row === lastWork) ||
+          (item?.kind === 'compact' && item.state === 'running' && working && moves)
+        }
         // Where the agent can go back to before it: sent again in other words (not
         // while it works), or forked from.
         back={item?.kind === 'user' && !item.queued && rewindable(data.items, placeOf(item))}
@@ -1402,7 +1415,9 @@ export function ChatView({
     // leaves the rows it moves past as they are.
     const own: ReactNode[] = [drawn]
     if (item?.kind === 'user' || item?.kind === 'turn') own.push(flow.card(item.id))
-    if (item && item.id === nowAfter) own.push(nowLine)
+    // A compaction under way is its own line.
+    if (item && item.id === nowAfter && !(item.kind === 'compact' && item.state === 'running'))
+      own.push(nowLine)
     return own
   }
   // The drawn turns (window.ts), each in a box of its own that lays out as if it weren't there.
@@ -1644,6 +1659,8 @@ export function ChatView({
                                     {part.thumb && <img src={part.thumb} alt="" />}
                                     Image {imageNumber(item.parts, i)}
                                   </span>
+                                ) : isVoiceMessage(part.file) ? (
+                                  <VoiceChip key={i} file={part.file} />
                                 ) : (
                                   <span key={i} className="yl-msg__chip" title={part.file}>
                                     <span className="yl-msg__name">{part.file}</span>

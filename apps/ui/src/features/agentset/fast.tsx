@@ -45,6 +45,14 @@ export function setFast(on: boolean) {
 /** Flips it: the picker's tray row, by pointer or keys. */
 export const toggleFast = () => setFast(!fast)
 
+export const isFast = () => fast
+
+/** Told when it's flipped, here or in another window. */
+export function onFast(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
 export const useFast = () =>
   useSyncExternalStore(
     (listener) => {

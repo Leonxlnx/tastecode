@@ -24,5 +24,5 @@ export function qrPath(text: string): QrPath {
   return { d, size: count + QR_MARGIN * 2 }
 }
 
-/** Pixels a module, whole so every module is the same: about 200px across, never under 2. */
-export const modulePixels = (size: number) => Math.max(2, Math.round(200 / size))
+/** Pixels a module, whole so every module is the same: about 320px across, never under 2. */
+export const modulePixels = (size: number) => Math.max(2, Math.round(320 / size))

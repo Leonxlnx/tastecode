@@ -20,7 +20,8 @@ export type Place = {
 /** Below the anchor if the sheet fits there, else below with its list capped, else above (the
     same two ways), else as far down as the window allows. `frame` is the sheet's height without
     its scrolling list. With `whole` (a menu of actions: nothing says that its rows scroll) a
-    sheet that fits above goes there before its list is capped. */
+    sheet that fits above goes there before its list is capped. `least` is the shortest list
+    worth showing on a side. */
 export function placeSheet(
   at: { top: number; bottom: number },
   left: number,
@@ -28,6 +29,7 @@ export function placeSheet(
   frame: number,
   viewHeight: number,
   whole = false,
+  least = LIST_MIN,
 ): Place {
   const below = Math.round(at.bottom + GAP)
   const roomBelow = viewHeight - EDGE - below
@@ -35,11 +37,11 @@ export function placeSheet(
   const bottom = Math.round(viewHeight - at.top + GAP)
   if (height <= roomBelow) return { left, top: below, side: 'below' }
   if (whole && height <= roomAbove) return { left, bottom, side: 'above' }
-  if (roomBelow - frame >= LIST_MIN) {
+  if (roomBelow - frame >= least) {
     return { left, top: below, side: 'below', cap: Math.floor(roomBelow - frame) }
   }
   if (height <= roomAbove) return { left, bottom, side: 'above' }
-  if (roomAbove - frame >= LIST_MIN) {
+  if (roomAbove - frame >= least) {
     return { left, bottom, side: 'above', cap: Math.floor(roomAbove - frame) }
   }
   const top = Math.max(EDGE, Math.min(below, viewHeight - EDGE - height))

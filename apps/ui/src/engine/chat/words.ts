@@ -16,7 +16,8 @@ export const TOOL = {
   run: 'Run',
   edit: 'Edit',
   write: 'Write',
-  agent: 'Helper',
+  agent: 'Subagent',
+  startThread: 'Start a new chat',
   read: 'Read',
   search: 'Search',
   fetch: 'Fetch',
@@ -70,7 +71,8 @@ const DOING: Record<string, string | ((on: string) => string)> = {
   [TOOL.fetch]: 'Fetching',
   [TOOL.webSearch]: 'Searching the web for',
   [TOOL.skill]: 'Using the skill',
-  [TOOL.agent]: 'Helper:',
+  [TOOL.agent]: 'Subagent:',
+  [TOOL.startThread]: (on) => `Starting a new chat · ${on}`,
   [TOOL.browserOpen]: (on) => `Opening ${on} in the Browser`,
   [TOOL.browserClick]: (on) => `Clicking ${on} in the Browser`,
   [TOOL.browserType]: (on) => `Typing into ${on} in the Browser`,
@@ -95,7 +97,8 @@ const UNNAMED: Record<string, { row?: string; doing: string }> = {
   [TOOL.fetch]: { row: 'Fetch a page', doing: 'Fetching a page' },
   [TOOL.webSearch]: { row: 'Search the web', doing: 'Searching the web' },
   [TOOL.skill]: { row: 'Use a skill', doing: 'Using a skill' },
-  [TOOL.agent]: { row: 'Start a helper', doing: 'Starting a helper' },
+  [TOOL.agent]: { row: 'Start a subagent', doing: 'Starting a subagent' },
+  [TOOL.startThread]: { doing: 'Starting a new chat' },
   [TOOL.question]: { doing: 'Asking you a question' },
   [TOOL.plan]: { doing: 'Writing the plan' },
   [TOOL.planFile]: { doing: 'Writing the plan' },
@@ -145,7 +148,7 @@ export function doingOf(step: {
 }
 
 /** Several helpers at work at once: how many, not the newest one's name. New. */
-export const runningHelpers = (count: number) => `Running ${count} helpers`
+export const runningHelpers = (count: number) => `Running ${count} subagents`
 
 /** How risky the automatic reviewer found a step, over its reasons. New. */
 export const risk = (level: string) => `Risk: ${level}`

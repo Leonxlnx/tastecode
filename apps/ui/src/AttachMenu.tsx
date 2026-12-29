@@ -26,6 +26,7 @@ import {
 import { createPortal } from 'react-dom'
 import { PaperclipIcon, PlugIcon, SlashIcon, ToolIcon } from './icons'
 import { light } from './menu'
+import { useShortcutCloses } from './menuKeys'
 
 type Action = 'files' | 'slash' | 'skills' | 'servers'
 
@@ -134,6 +135,7 @@ export function AttachMenu({
       window.removeEventListener('resize', dismiss)
     }
   }, [open, anchor, onClose])
+  useShortcutCloses(open, sheet, anchor, () => onClose(false))
 
   useLayoutEffect(() => {
     light(
@@ -160,7 +162,7 @@ export function AttachMenu({
     else if (e.key === 'End') go(actions.length - 1)
     else if ((e.key === 'Enter' || e.key === ' ') && active !== null) pick(active)
     else if (keyed && !e.metaKey && !e.ctrlKey && !e.altKey) pick(keyed.id)
-    else if (e.key === 'Escape' || e.key === 'Tab') onClose(true)
+    else if (e.key === 'Escape' || (e.key === 'Tab' && !e.ctrlKey)) onClose(true)
     else handled = false
     if (handled) {
       e.preventDefault()

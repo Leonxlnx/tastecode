@@ -257,6 +257,28 @@ describe('what waits for you, in the chat list', () => {
     ])
   })
 
+  it('reads the current list when another device already answered', async () => {
+    const { service, transport, out, asked } = engine(
+      PROJECT([session({ id: 'th-1', status: 'idle' })]),
+      {
+        'thread.respondToApproval': () => ({ alreadyAnswered: true }),
+        'thread.history': () => ({ events: [], running: false }),
+      },
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: ask('a1'), seq: 1 })
+    await wait()
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: '', ask: 'a1', allow: true })
+    await wait()
+    expect(asked('thread.history')).toContainEqual({
+      threadId: 'th-1',
+      peek: true,
+      page: { turnLimit: 1 },
+    })
+    expect(out.filter((one) => one.type === 'engine.notice')).toEqual([])
+  })
+
   it('says so when that answer does not go through', async () => {
     const { service, transport, out } = engine(PROJECT([session({ id: 'th-1', status: 'idle' })]), {
       'thread.respondToApproval': () => {

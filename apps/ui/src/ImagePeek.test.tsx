@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ImagePeek } from './ImagePeek'
 
+vi.mock('./running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./Tip', () => ({ Tip: () => null }))
+
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -26,13 +29,18 @@ afterEach(async () => {
 
 const open = (at: number) =>
   act(async () => document.querySelectorAll<HTMLElement>('i[data-peek]')[at]!.click())
-const seen = () => document.querySelector('.yl-view img')?.getAttribute('src')
+const seen = () => document.querySelector('.f-viewer img')?.getAttribute('src')
 
 describe('a picture opened large', () => {
   it('stays when it was opened while the one before was still closing', async () => {
     await open(0)
     expect(seen()).toBe('one.png')
-    await act(async () => document.querySelector<HTMLElement>('.yl-view')!.click())
+    await act(async () =>
+      document
+        .querySelector('.f-viewer__scrim')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })),
+    )
+    expect(document.querySelector('.f-viewer')!.hasAttribute('data-closing')).toBe(true)
     await act(async () => void vi.advanceTimersByTime(60))
     await open(1)
     await act(async () => void vi.advanceTimersByTime(1_000))

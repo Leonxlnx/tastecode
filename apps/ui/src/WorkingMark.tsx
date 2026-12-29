@@ -12,6 +12,12 @@ export function useAgentName(agent: AgentId | undefined): string {
   return agents.find((one) => one.id === agent)?.name ?? agent ?? ''
 }
 
+/** An agent's own mark, by its id. */
+export function AgentMark({ agent }: { agent: AgentId }) {
+  const { agents } = useAgents()
+  return <ProviderLogo src={logoFor(agents.find((one) => one.id === agent) ?? { id: agent })} />
+}
+
 /**
  * Which agent is working on a chat right now: its own mark, breathing slowly (one CSS
  * animation on opacity, nothing per streamed piece). Drawn only while a turn runs, so it is
@@ -19,13 +25,11 @@ export function useAgentName(agent: AgentId | undefined): string {
  * text, so the memo keeps it out of a streaming answer's renders.
  */
 export const WorkingMark = memo(function WorkingMark({ agent }: { agent: AgentId }) {
-  const { agents } = useAgents()
-  const found = agents.find((one) => one.id === agent)
   // Every working mark breathes in step with the others, wherever it came in.
   const [delay] = useState(() => `${-(performance.now() % BREATH_MS)}ms`)
   return (
     <span className="yl-working" style={{ animationDelay: delay }} aria-hidden>
-      <ProviderLogo src={logoFor(found ?? { id: agent })} />
+      <AgentMark agent={agent} />
     </span>
   )
 })

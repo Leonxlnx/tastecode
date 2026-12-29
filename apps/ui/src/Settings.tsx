@@ -5,17 +5,18 @@ import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, GitHubStatus } from '@yolren/contracts'
 import { logoFor, refreshAgents, signIn, useAgents, useNow } from './agents'
 import {
-  notifyLevel,
+  useNotifyLevel,
   setBullets,
   setNotifyLevel,
   setWhileWorking,
   testNotification,
   useBullets,
-  whileWorking,
+  useWhileWorking,
   type NotifyLevel,
   type WhileWorking,
 } from './chat/store'
 import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
+import { setVoiceMessages, useVoiceMessages } from './features/voice/setting'
 import { Avatar } from './Avatar'
 import { OPEN_MENU } from './chat/escape'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
@@ -27,6 +28,7 @@ import {
   useGitHubAccount,
   useGitHubPrefs,
 } from './connect'
+import { MicIcon } from './features/composer/icons'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { WAITING_WORDS } from './features/waiting/items'
 import { WAITING_PAGE_KEYS } from './features/waiting/keys'
@@ -231,12 +233,13 @@ const CLOSE_SIDES: { id: CloseSide; label: string }[] = [
 ]
 
 function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
-  const [level, setLevel] = useState(notifyLevel)
+  const level = useNotifyLevel()
   const closeSide = useCloseSide()
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
   const thoughts = useThoughtsShown()
-  const [busy, setBusy] = useState(whileWorking)
+  const voice = useVoiceMessages()
+  const busy = useWhileWorking()
   return (
     <>
       <Heading title="Notifications" />
@@ -252,7 +255,6 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
             width={230}
             options={NOTIFY}
             onChange={(next) => {
-              setLevel(next)
               setNotifyLevel(next)
               setTested(null)
             }}
@@ -305,7 +307,6 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
             width={180}
             options={WHILE}
             onChange={(next) => {
-              setBusy(next)
               setWhileWorking(next)
             }}
           />
@@ -316,6 +317,13 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
           info="Start a line with a dash"
           on={bullets}
           onChange={setBullets}
+        />
+        <Toggle
+          icon={<MicIcon />}
+          label="Voice messages"
+          info="A microphone in the chat box for models that can listen"
+          on={voice}
+          onChange={setVoiceMessages}
         />
         <Toggle
           icon={<ThoughtIcon />}

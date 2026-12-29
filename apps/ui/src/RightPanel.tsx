@@ -152,7 +152,7 @@ const PANES = [
   },
   {
     id: 'helpers',
-    label: 'Helpers',
+    label: 'Subagents',
     icon: HelpersIcon,
     pane: HelpersPane,
     keys: { key: 'h', shift: true },

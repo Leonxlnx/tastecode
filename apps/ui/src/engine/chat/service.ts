@@ -49,6 +49,7 @@ import type {
   SourceId,
 } from '../core/types'
 import { readImage } from './images'
+import { readVoice, titleWithout, VOICE_MESSAGE } from './voice-messages'
 import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
@@ -363,6 +364,8 @@ type Open = {
   cutting?: boolean
   /** This window asked for the end of the turn under way, by Stop or by Send now. */
   endsTurn?: boolean
+  /** Called after the voice message it began with, until an answer names it (`nameFromAnswer`). */
+  unnamed?: boolean
   /** That request, until a turn starts or ends: a message sent on it waits for this one. */
   ending?: Promise<unknown> | undefined
   /** How often a Stop was heard, here or from elsewhere: one calls off what was picked before. */
@@ -1183,6 +1186,7 @@ export function createChatService(deps: {
         // Stopped from the phone, another window or before an update: what waits here stays too.
         turnEnded(chat, event)
         rested(chat)
+        nameFromAnswer(chat, threadId)
       }
       schedule(chat)
     }
@@ -1997,7 +2001,7 @@ export function createChatService(deps: {
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, TITLE_MAX) || NEW_CHAT
+      .slice(0, TITLE_MAX) || titleWithout(parts)
 
   /** The most of a picture the server takes: 25 MB, as base64 (protocol, attachments.saveImage). */
   const IMAGE_MOST = 34_952_536
@@ -2033,6 +2037,9 @@ export function createChatService(deps: {
         })
         attachments.push(path)
       } else if (part.file.path) attachments.push(part.file.path)
+      else if (part.file.voice)
+        // Kept by the server as a picture is, and its path says that it is a recording.
+        attachments.push((await request('attachments.saveVoice', { data: part.file.voice })).path)
       else if (part.file.text)
         pasted.push(
           `- ${part.file.name}, its text:\n${fenced(part.file.text.slice(0, PASTED_MAX))}`,
@@ -2200,6 +2207,7 @@ export function createChatService(deps: {
       .map((part) => ('text' in part ? part.text : ''))
       .join(' ')
       .trim()
+    chat.unnamed = !prompt && title === VOICE_MESSAGE
     void request('thread.rename', { threadId, title })
       .then(() =>
         prompt
@@ -2438,6 +2446,21 @@ export function createChatService(deps: {
   function rested(chat: Open, gone = false) {
     if (chat.atRest.length === 0 || (!gone && (chat.mirror.running || draining(chat)))) return
     for (const go of chat.atRest.splice(0)) go()
+  }
+
+  /** A chat that began with a voice message has no words to be named from (`start`): it is named
+      from the first thing its agent answers, or every one of them would be called the same. */
+  function nameFromAnswer(chat: Open, threadId: string) {
+    const said = endings.of(threadId)?.said
+    if (!chat.unnamed || !said) return
+    chat.unnamed = false
+    void request('backgroundModel.generateTitle', {
+      threadId,
+      prompt: said,
+      expectedTitle: VOICE_MESSAGE,
+    })
+      .catch(() => undefined)
+      .then(() => projects.refresh())
   }
 
   /** A turn ended. Stopped from the phone or another window, what waits here stays too. */
@@ -3354,7 +3377,11 @@ export function createChatService(deps: {
       threadId,
       approvalId,
       decision: allow ? 'approve' : 'deny',
-    }).catch((error: unknown) => emit({ type: 'engine.notice', text: notAnswered(why(error)) }))
+    })
+      .then((result) => {
+        if (result?.alreadyAnswered) readWaiting(threadId)
+      })
+      .catch((error: unknown) => emit({ type: 'engine.notice', text: notAnswered(why(error)) }))
   }
 
   function answer(message: Extract<ChatClientMessage, { type: 'chat.answer' }>) {
@@ -3374,11 +3401,15 @@ export function createChatService(deps: {
         threadId,
         approvalId,
         decision: !allow ? 'deny' : message.always === true ? 'approve-session' : 'approve',
-      }).catch((error: unknown) => {
-        // Not answered after all: it asks again.
-        chat.mirror.settleApproval(row, null)
-        note(chat, notAnswered(why(error)))
       })
+        .then((result) => {
+          if (result?.alreadyAnswered) return reread(chat)
+        })
+        .catch((error: unknown) => {
+          // Not answered after all: it asks again.
+          chat.mirror.settleApproval(row, null)
+          note(chat, notAnswered(why(error)))
+        })
       return
     }
     const asked = chat.mirror.questionOf(row)
@@ -3407,12 +3438,14 @@ export function createChatService(deps: {
     const skipped = Object.keys(answers).length === 0
     chat.mirror.settleQuestion(row, skipped ? null : shown)
     schedule(chat)
-    request('thread.respondToUserInput', { threadId, requestId: asked.id, answers }).catch(
-      (error: unknown) => {
+    request('thread.respondToUserInput', { threadId, requestId: asked.id, answers })
+      .then((result) => {
+        if (result?.alreadyAnswered) return reread(chat)
+      })
+      .catch((error: unknown) => {
         chat.mirror.settleQuestion(row, undefined)
         note(chat, notAnswered(why(error)))
-      },
-    )
+      })
   }
 
   /** How much longer an open question may stand unanswered (`chat.questionWait`). */
@@ -4125,6 +4158,8 @@ export function createChatService(deps: {
         return void search(String(message.id), message.query)
       case 'chat.image':
         return void readImage(request, threadOf(message.chat), message).then(emit)
+      case 'chat.voice':
+        return void readVoice(request, threadOf(message.chat), message).then(emit)
       case 'chat.unqueue':
         if (cancelLocalPending(String(message.id), message.chat, String(message.item))) return
         return waitList.handle(message)

@@ -12,6 +12,7 @@ import {
 import { createPortal } from 'react-dom'
 import { PlusIcon, RunningIcon, SearchIcon } from './icons'
 import { light } from './menu'
+import { useShortcutCloses } from './menuKeys'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight, heightOf } from './glide'
@@ -119,6 +120,7 @@ export function ChoiceMenu({
   open,
   fromKeys,
   anchor,
+  listMin,
   label,
   width,
   choices: choicesIn,
@@ -142,6 +144,8 @@ export function ChoiceMenu({
   open: boolean
   fromKeys: boolean
   anchor: RefObject<HTMLElement | null>
+  /** The shortest list worth opening below the button for, before the menu goes above it. */
+  listMin?: number
   label: string
   width: number
   choices: Choice[]
@@ -290,7 +294,7 @@ export function ChoiceMenu({
     )
     const height = box.offsetHeight
     const frame = height - list.offsetHeight
-    setPlace(placeSheet(at, left, height, frame, innerHeight, !search))
+    setPlace(placeSheet(at, left, height, frame, innerHeight, !search, listMin))
   })
 
   // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it
@@ -357,6 +361,7 @@ export function ChoiceMenu({
       window.removeEventListener('resize', dismiss)
     }
   }, [open, anchor, atPointer, onClose])
+  useShortcutCloses(open, sheet, anchor, () => onClose(false))
 
   useEffect(() => {
     const box = view.current
@@ -516,7 +521,7 @@ export function ChoiceMenu({
         '.yl-acc[data-open] .yl-cm__btn:not(:disabled)',
       )
       buttons?.[e.shiftKey ? buttons.length - 1 : 0]?.focus({ preventScroll: true })
-    } else if (e.key === 'Tab') onClose(true)
+    } else if (e.key === 'Tab' && !e.ctrlKey) onClose(true)
     else handled = false
     if (handled) {
       e.preventDefault()

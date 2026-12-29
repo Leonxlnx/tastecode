@@ -92,8 +92,8 @@ describe('Find in chat', () => {
     expect(went).toHaveLength(2)
   })
 
-  // Latest, the rail's marks, the steps to your messages and a message that is sent: none of them
-  // is pressed inside the view that scrolls (ChatView.navigator.test.tsx has them say so).
+  // Latest, the steps to your messages and a message that is sent: none of them is pressed
+  // inside the view that scrolls (ChatView.navigator.test.tsx has them say so).
   it.each([
     ['takes it', () => scroller.dispatchEvent(new Event('wheel'))],
     ['presses Latest', () => scroller.dispatchEvent(new Event(PUT))],

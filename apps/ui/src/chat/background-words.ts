@@ -8,18 +8,18 @@ const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? 
 export const helpersAsking = (chat: Pick<ChatSummary, 'waiting'>): number =>
   chat.waiting?.reduce((count, one) => count + (one.helper === undefined ? 0 : 1), 0) ?? 0
 
-/** "1 helper needs you", "2 helpers need you": before what else goes on, which can wait. */
+/** "1 subagent needs you", "2 subagents need you": before what else goes on, which can wait. */
 export const asksWords = (count: number) =>
-  `${counted(count, 'helper')} ${count === 1 ? 'needs' : 'need'} you`
+  `${counted(count, 'subagent')} ${count === 1 ? 'needs' : 'need'} you`
 
-/** Stop has something to end: the chat's turn, or the helpers of its agent, which can go on
+/** Stop has something to end: the chat's turn, or the subagents of its agent, which can go on
     after it. A command left running is no such thing: it is stopped on its own (Background tasks). */
 export const canStop = (chat: Pick<ChatSummary, 'state' | 'background'> | null | undefined) =>
   chat?.state === 'running' || chat?.state === 'waiting' || (chat?.background?.agents ?? 0) > 0
 
-/** "2 helpers working", "1 background task running", "2 helpers and 1 background task running". */
+/** "2 subagents working", "1 background task running", "2 subagents and 1 background task running". */
 export function goesOnWords({ agents, commands }: Pick<ChatBackground, 'agents' | 'commands'>) {
-  const helpers = counted(agents, 'helper')
+  const helpers = counted(agents, 'subagent')
   const tasks = counted(commands, 'background task')
   if (agents && commands) return `${helpers} and ${tasks} running`
   return agents ? `${helpers} working` : `${tasks} running`

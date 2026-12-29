@@ -23,11 +23,7 @@ vi.mock('../host', () => ({
     return { type: 'chat.image', id: 'ask-1', ...(server.url ? { url: server.url } : {}) }
   },
 }))
-vi.mock('../icons', () => ({
-  DuplicateIcon: () => null,
-  PlusIcon: () => null,
-  RunningIcon: () => null,
-}))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 let page: HTMLDivElement
@@ -75,19 +71,82 @@ describe('PictureChip', () => {
     const sheet = dialog()!
     expect(sheet.getAttribute('aria-label')).toBe('shot.png')
     expect(sheet.querySelector('img')!.getAttribute('src')).toBe(thumb)
-    expect(sheet.querySelector('output')!.textContent).toBe('100%')
+    // How large it is shown is said once that isn't as large as fits.
+    expect(sheet.querySelector('output')).toBeNull()
     await key(sheet, '+')
     await key(sheet, '+')
     expect(sheet.querySelector('output')!.textContent).toBe('150%')
     await key(sheet, '-')
     expect(sheet.querySelector('output')!.textContent).toBe('125%')
     await key(sheet, '0')
-    expect(sheet.querySelector('output')!.textContent).toBe('100%')
+    expect(sheet.querySelector('output')).toBeNull()
+    await key(sheet, '-')
+    expect(sheet.querySelector('output')).toBeNull()
     vi.useFakeTimers()
     await key(sheet, 'Escape')
     expect(sheet.hasAttribute('data-closing')).toBe(true)
     await act(() => vi.advanceTimersByTimeAsync(120))
     expect(dialog()).toBeNull()
+  })
+
+  it('opens as the mouse goes down, and leaves the focus where it was', async () => {
+    const box = document.createElement('input')
+    page.before(box)
+    box.focus()
+    const thumb = 'data:image/jpeg;base64,THUMB'
+    await draw(<PictureChip chat="c" picture={{ image: 'shot.png', thumb }} n={2} />)
+    const chip = page.querySelector('button')!
+    const press = (type: string, init: PointerEventInit) =>
+      act(async () => {
+        chip.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            pointerType: 'mouse',
+            ...init,
+          }),
+        )
+      })
+    // For the menu, not for the picture.
+    await press('pointerdown', { button: 2 })
+    await press('pointerdown', { button: 0, ctrlKey: true })
+    expect(dialog()).toBeNull()
+    await press('pointerdown', { button: 0 })
+    expect(document.activeElement).toBe(dialog())
+    vi.useFakeTimers()
+    await key(dialog()!, 'Escape')
+    // Pressed again while it still leaves, it stays.
+    await press('pointerdown', { button: 0 })
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(dialog()!.hasAttribute('data-closing')).toBe(false)
+    await key(dialog()!, 'Escape')
+    await act(() => vi.advanceTimersByTimeAsync(120))
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(box)
+    box.remove()
+  })
+
+  it('draws nothing of a picture until its size is known', async () => {
+    const thumb = 'data:image/jpeg;base64,THUMB'
+    await draw(<PictureChip chat="c" picture={{ image: 'shot.png', thumb }} n={1} />)
+    await act(async () => page.querySelector('button')!.click())
+    const frame = dialog()!.querySelector<HTMLElement>('.f-viewer__frame')!
+    const img = frame.querySelector('img')!
+    expect(frame.hasAttribute('data-wait')).toBe(true)
+    expect(img.style.visibility).toBe('hidden')
+    Object.defineProperties(img, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } })
+    await act(async () => void img.dispatchEvent(new Event('load')))
+    expect(frame.hasAttribute('data-wait')).toBe(false)
+    expect(img.style.visibility).toBe('')
+    expect([img.style.width, img.style.height]).toEqual(['400px', '300px'])
+  })
+
+  it('names a picture that was saved under a number by its place in the message', async () => {
+    const image = 'bf251245-f6c9-4f98-b73e-88a1cded9acf-029cb999.jpg'
+    const thumb = 'data:image/jpeg;base64,THUMB'
+    await draw(<PictureChip chat="c" picture={{ image, thumb }} n={3} />)
+    await act(async () => page.querySelector('button')!.click())
+    expect(dialog()!.getAttribute('aria-label')).toBe('Image 3')
   })
 
   it("reads a picture from before the window opened from the chat's server", async () => {

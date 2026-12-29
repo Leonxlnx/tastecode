@@ -120,7 +120,7 @@ describe('chatMarkdown', () => {
           '**Steps** (5, 1 min 12 s)',
           '',
           '- Ran `pnpm test …` (failed)',
-          '- Started a helper: Find the token refresh',
+          '- Started a subagent: Find the token refresh',
           '- Changed `src/login.ts`: +3 −1',
           '- Created `src/new.ts`: +10',
           '- Also read 2 files',

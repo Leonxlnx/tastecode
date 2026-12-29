@@ -11,6 +11,7 @@ import type { HostMessage } from '@yolren/contracts'
 import type { Item } from '../core/dev'
 import type { Connection } from '../core/types'
 import { IMAGE, type ShownPart } from './items'
+import { withRecordings } from './voice-messages'
 
 type Asked = { id: string; chat: string; path: string }
 
@@ -35,8 +36,10 @@ export async function readImage(
   }
 }
 
-/** A message's parts as shown when it was sent, each picture with where it was saved. */
-export function withPaths(parts: ShownPart[], item: Pick<Item, 'attachments'>): ShownPart[] {
+/** A message's parts as shown when it was sent, each picture and recording with where it was
+    saved. */
+export function withPaths(shown: ShownPart[], item: Pick<Item, 'attachments'>): ShownPart[] {
+  const parts = withRecordings(shown, item)
   const saved = (item.attachments ?? []).filter((path) => IMAGE.test(path))
   if (saved.length === 0) return parts
   let next = 0

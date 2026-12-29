@@ -112,6 +112,14 @@
   animation: f-composer-in 160ms ease 80ms backwards;
 }
 
+/* The chat box's chip for one: the stand under its solid microphone (message.ts). */
+.yl-inline__stand {
+  fill: none;
+  stroke: var(--nd-text-2);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
 /* What went wrong with a recording: the box's note, as error text. */
 .f-composer-note {
   color: var(--yl-error);

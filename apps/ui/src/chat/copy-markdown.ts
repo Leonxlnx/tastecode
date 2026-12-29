@@ -7,8 +7,11 @@
  * notes, and under each turn a short list of its steps: commands it ran, files it changed with
  * their line counts, helpers it started, the rest counted. Thinking, tool output and ids stay out.
  */
+import { isVoiceMessage } from '@harness/contracts/voice-message'
 import type { ChatFile, ChatItem } from '@yolren/contracts'
+import { fileMark } from '../engine/chat/voice-messages'
 import { letGoWords } from '../features/questions/wait'
+import { compactionOf, compactionWords, withCompactions } from './compaction'
 import { visualsAsMarkdown } from './visualSpec'
 
 export type MarkdownChat = {
@@ -89,7 +92,7 @@ function stepsBlock(tools: Tool[], turn: Turn | undefined, cwd: string): string 
         `- Ran ${inlineCode(commandLine(tool.full ?? tool.detail ?? tool.title))}${OUTCOME[tool.state]}`,
       )
     else if (tool.tool === 'agent')
-      lines.push(`- Started a helper: ${tool.helper?.task ?? tool.title}${OUTCOME[tool.state]}`)
+      lines.push(`- Started a subagent: ${tool.helper?.task ?? tool.title}${OUTCOME[tool.state]}`)
     else if (tool.tool === 'edit') {
       if (tool.file && !edited.some((file) => file.path === tool.file!.path)) edited.push(tool.file)
     } else if (tool.tool === 'read') read += 1
@@ -135,7 +138,9 @@ function saidText(item: Extract<ChatItem, { kind: 'user' }>): string {
           ? part.text
           : 'image' in part
             ? `[image: ${part.image}]`
-            : `[file: ${part.file}]`,
+            : isVoiceMessage(part.file)
+              ? fileMark(part.file)
+              : `[file: ${part.file}]`,
       )
       .join(''),
   )
@@ -165,7 +170,7 @@ export function chatMarkdown(chat: MarkdownChat, items: readonly ChatItem[]): st
       out.push(`*The turn failed${turn.error ? `: ${turn.error.trim()}` : '.'}*`)
     else if (turn?.state === 'stopped') out.push('*Stopped.*')
   }
-  for (const item of items) {
+  for (const item of withCompactions(items)) {
     switch (item.kind) {
       case 'user': {
         // A message still waiting for the turn under way comes after it.
@@ -198,8 +203,14 @@ export function chatMarkdown(chat: MarkdownChat, items: readonly ChatItem[]): st
         }
         break
       }
-      case 'notice':
-        out.push(`> ${item.tone === 'warn' ? 'Warning' : 'Note'}: ${item.text.trim()}`)
+      case 'notice': {
+        const compacted = compactionOf(item)
+        const words = compacted ? compactionWords(compacted, duration) : item.text.trim()
+        out.push(`> ${item.tone === 'warn' ? 'Warning' : 'Note'}: ${words}`)
+        break
+      }
+      case 'compact':
+        out.push(`> Note: ${compactionWords(item, duration)}`)
         break
       case 'wrap': {
         const recap = body(item.recap)

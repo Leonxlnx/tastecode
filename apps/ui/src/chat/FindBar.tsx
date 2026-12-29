@@ -558,7 +558,7 @@ export function FindBar({
 
   /** A match can move while the view glides to it (earlier turns come in above it), and what keeps
       a turn in its place then ends the glide: as it ends, the view goes there if it isn't yet. A
-      reader who takes the view meanwhile, or goes elsewhere with Latest or the rail, has it. */
+      reader who takes the view meanwhile, or goes elsewhere with Latest, has it. */
   const arrive = (scroll: HTMLElement) => {
     const { signal } = (glide.current = new AbortController())
     const until = performance.now() + GLIDED_MS

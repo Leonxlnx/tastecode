@@ -77,6 +77,11 @@ export const cantAsk = (agent: string) => `${agent} can’t ask first. It runs w
 export const noPictures = (agent: string) =>
   `${agent} takes no pictures here. It gets only their names.`
 
+/** Said while a voice message is in the chat box of a model that hears none (another was picked
+    since it was recorded): the agent gets the recording as a file, as any other. New. */
+export const noVoice = (model: string) =>
+  `${model} can’t listen to voice messages. It gets the recording as a file.`
+
 /** Why the chat box can't send when no agent can take a chat at all (none installed, or none
     signed in) and none is named for the model; a button beside it opens Settings › Agents. New (QA round 10, bug 2). */
 export const NO_AGENT = 'No agent is set up yet.'

@@ -336,6 +336,34 @@ describe('where the working line stands', () => {
     })
   })
 
+  it('is a compaction’s own line while one runs, and that line says how it went', async () => {
+    const text = () => page.querySelector('.yl-compact')?.textContent
+    await history(
+      [asked('u1', 'Go'), said('x1', 'Done'), ended('turn:t1'), asked('c', '/compact')],
+      {
+        since: Date.now() - 12_000,
+      },
+    )
+    await draw()
+    const line = page.querySelector('.yl-compact')
+    expect(text()).toBe('Compacting context12s')
+    expect(page.querySelector('.yl-thread__now')).toBeNull()
+    expect(page.textContent).not.toContain('/compact')
+    // Between the end of it and the end of its turn nothing else is said.
+    const notice = 'Compacted the conversation: 168k tokens are now 21k'
+    await event({ item: { id: 'n', kind: 'notice', text: notice } })
+    expect(text()).toBe('Compacting context12s')
+    await event({ item: said('x2', 'Compacted') }, { item: { ...ended('turn:t2'), ms: 44_000 } })
+    await state('idle')
+    expect(page.querySelector('.yl-compact')).toBe(line)
+    expect(text()).toBe('Context compacted in 44s · 168k tokens are now 21k')
+    expect(line!.parentElement!.querySelector('.yl-turn, .yl-msg, .yl-work, button')).toBeNull()
+    // Your next message has its own line under it, and the compaction stays over it.
+    await event({ item: asked('u2', 'On') })
+    await state('running')
+    expect(rows()).toEqual(['c', 'u2', 'line'])
+  })
+
   it('calls out a command past its time limit once it prints nothing either', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
