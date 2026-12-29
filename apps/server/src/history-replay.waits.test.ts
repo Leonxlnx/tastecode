@@ -281,6 +281,10 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     const expected = ['user', 'worked, 0 steps', `  ${DONE}`, answered, DONE, 'Ok.', 'turn']
     expectSame([begin, prompt, c[0]!, r[0]!, c[1]!, r[1]!, ...tail], expected)
     expectSame([begin, prompt, c[0]!, r[0]!, r[1]!, c[1]!, ...tail], expected)
+    // Also where nothing is drawn before them, and where the second lasts longer than a third.
+    const alone = ['worked, 0 steps', ...expected.slice(2)]
+    expectSame([begin, c[0]!, r[0]!, r[1]!, c[1]!, ...tail], alone)
+    expectSame([begin, prompt, ...c, r[0]!, ...tail.slice(0, 2), r[1]!, ...tail.slice(2)], expected)
   })
 
   it('takes one apart again that turns out to have failed, or to have been stopped', () => {
@@ -316,6 +320,49 @@ describe('one line for what an agent did by itself, live, saved and after a reco
         finish,
       ],
       ['user', 'worked, 0 steps', `${DONE}: 168k tokens are now 21k`, 'Ok.', 'turn'],
+    )
+  })
+
+  it('is one for two that worked and a try between them that did not', () => {
+    const failed = 'The conversation could not be compacted: Too long.'
+    const first = line('c1', `${DONE}: 168k tokens are now 90k`)
+    const expected = [
+      'user',
+      'worked, 0 steps',
+      `${DONE} 2 times in 3 tries: 168k tokens are now 21k`,
+      'Ok.',
+      'turn',
+    ]
+    const events = (rest: DomainEvent[]) => [
+      begin,
+      prompt,
+      ...first,
+      ...rest,
+      ...says('m', 'Ok.'),
+      finish,
+    ]
+    // Each told by an item of its own.
+    const third = line('c3', `${DONE}: 90k tokens are now 21k`)
+    expectSame(events([...line('c2', failed), ...third]), expected)
+    // The try that worked told by the item of the one that did not.
+    const mended = over(item('c2', 'notice', `${DONE} on try 2: 90k tokens are now 21k`))
+    expectSame(events([...line('c2', failed), began(item('c3', 'notice', '')), mended]), expected)
+  })
+
+  it('goes on without the first of several that was taken back', () => {
+    const back = over(item('c1', 'notice', COMPACTING, { status: 'failed' }))
+    expectSame(
+      [
+        begin,
+        prompt,
+        ...line('c1', DONE),
+        ...line('c2', `${DONE}: 168k tokens are now 90k`),
+        ...line('c3', `${DONE}: 90k tokens are now 21k`),
+        back,
+        ...says('m', 'Ok.'),
+        finish,
+      ],
+      ['user', 'worked, 0 steps', `${DONE} 2 times: 168k tokens are now 21k`, 'Ok.', 'turn'],
     )
   })
 
@@ -425,6 +472,29 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     expect(lines[0]).toMatchObject({ id: 'c1', text: `${DONE}: 168k tokens are now 21k` })
     expect(replay.at(-1)?.seq).toBe(log.at(-1)?.seq)
     // A replay that is saved and gone on from says the same.
+    expect(compactHistoryReplay(replay)).toEqual(replay)
+  })
+
+  it('gives such a client one line for two that worked and a failed try between them', () => {
+    const replay = compactHistoryReplay(
+      logged([
+        begin,
+        prompt,
+        ...line('c1', `${DONE}: 168k tokens are now 90k`),
+        usage,
+        ...line('c2', 'The conversation could not be compacted: Too long.'),
+        ...line('c3', `${DONE}: 90k tokens are now 21k`),
+        ...says('m', 'Ok.'),
+        finish,
+      ]),
+    )
+    const lines = replay.flatMap(({ event }) =>
+      event.type === 'item.completed' && event.item.type === 'notice'
+        ? [[event.item.id, event.item.text]]
+        : [],
+    )
+    expect(lines).toEqual([['c1', `${DONE} 2 times in 3 tries: 168k tokens are now 21k`]])
+    expect(replay.filter(({ event }) => event.type === 'usage.updated')).toHaveLength(1)
     expect(compactHistoryReplay(replay)).toEqual(replay)
   })
 

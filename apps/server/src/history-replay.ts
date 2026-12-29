@@ -114,8 +114,8 @@ export function compactOrderedReplay(
  */
 function joinLines(entries: readonly HistoryEntry[], running: string | undefined): HistoryEntry[] {
   const joined: HistoryEntry[] = []
-  /** The last such line, while nothing to see came after it. */
-  let last: { at: number; item: Item } | undefined
+  /** The last such lines, while nothing to see came after them. */
+  let lines: Array<{ at: number; item: Item }> = []
   let error: string | undefined
   for (const entry of entries) {
     const { event } = entry
@@ -130,18 +130,22 @@ function joinLines(entries: readonly HistoryEntry[], running: string | undefined
     if (event.type === 'thread.error' && event.message === error) continue
     if (isSeen(event)) error = event.type === 'thread.error' ? event.message : undefined
     if (!item || !canJoin(item)) {
-      if (isSeen(event)) last = undefined
+      if (isSeen(event)) lines = []
       joined.push(entry)
       continue
     }
-    const both = last && item.turnId !== running && joinedLine(last.item, item)
-    if (last && both) {
-      last.item = both
-      joined[last.at] = { ...joined[last.at]!, event: { type: 'item.completed', item: both } }
-    } else {
-      last = { at: joined.length, item }
-      joined.push(entry)
+    let line = { at: joined.length, item }
+    joined.push(entry)
+    // Once it is one with the line before it, that can be one with the line before that.
+    for (let above = lines.at(-1); above && item.turnId !== running; above = lines.at(-1)) {
+      const both = joinedLine(above.item, line.item)
+      if (!both) break
+      joined[above.at] = { ...joined[above.at]!, event: { type: 'item.completed', item: both } }
+      joined.splice(line.at, 1)
+      line = { at: above.at, item: both }
+      lines.pop()
     }
+    lines.push(line)
   }
   return joined
 }
