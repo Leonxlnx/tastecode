@@ -54,7 +54,7 @@ describe('Codex initialization recovery', () => {
       await Promise.all(requests)
       expect(peers.spawned).toBe(2)
       expect(recovered.calls).toEqual([
-        expect.objectContaining({ method: 'initialize', timeoutMs: 30_000 }),
+        expect.objectContaining({ method: 'initialize', timeoutMs: 180_000 }),
       ])
       await adapter.start()
       expect(peers.spawned).toBe(2)
@@ -64,19 +64,19 @@ describe('Codex initialization recovery', () => {
     }
   })
 
-  it('allows a cold initialization to take longer than an account read', async () => {
+  it('allows a start on a busy computer to take a minute', async () => {
     vi.useFakeTimers()
     const peer = new FakeCodexRpc(
-      () => new Promise((resolve) => setTimeout(() => resolve({}), 15_000)),
+      () => new Promise((resolve) => setTimeout(() => resolve({}), 60_000)),
     )
     peers.queued.push(peer)
     const adapter = new CodexAdapter()
     try {
       const ready = adapter.start()
-      await vi.advanceTimersByTimeAsync(15_000)
+      await vi.advanceTimersByTimeAsync(60_000)
       await ready
       expect(peers.spawned).toBe(1)
-      expect(peer.calls[0]?.timeoutMs).toBeGreaterThan(15_000)
+      expect(peer.calls[0]?.timeoutMs).toBeGreaterThan(60_000)
     } finally {
       await adapter.dispose()
     }
