@@ -44,6 +44,10 @@ export function waitKind(text: string | undefined): WaitKind | undefined {
   return readLine(text) ? 'compaction' : undefined
 }
 
+/** Whether a line says that the conversation could not be compacted. */
+export const saysNotCompacted = (text: string | undefined): boolean =>
+  text !== undefined && FAILED.test(text)
+
 /**
  * The one line for two of the same kind that follow each other with nothing to see between them;
  * undefined when both have to stay. A compaction that failed is still told once a later one
@@ -58,10 +62,12 @@ export function joinedWaits(
   if (kind === 'retry') return later
   const [was, now] = [readLine(earlier)!, readLine(later)!]
   if (was.worked > 0 && now.worked === 0) return undefined
-  // The same compaction told twice: first only that it is over, or word for word.
-  if (was.worked > 0 && now.sizes && (!was.sizes || earlier === later)) return later
+  // The same compaction told twice: word for word, or first only that it is over. The tries
+  // before it still count.
+  if (was.worked > 0 && now.sizes && earlier === later) return later
+  const again = was.worked > 0 && now.sizes && !was.sizes
   return lineOf({
-    worked: was.worked + now.worked,
+    worked: again ? Math.max(was.worked, now.worked) : was.worked + now.worked,
     failed: was.failed + now.failed,
     sizes: now.sizes && { from: (was.sizes ?? now.sizes).from, to: now.sizes.to },
     why: now.why,
