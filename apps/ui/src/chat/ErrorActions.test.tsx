@@ -23,9 +23,11 @@ vi.mock('../host', () => ({
   request: vi.fn(),
 }))
 const sendMessage = vi.hoisted(() => vi.fn(() => 'new-chat'))
+const setChatSetup = vi.hoisted(() => vi.fn())
 vi.mock('./store', async (actual) => ({
   ...(await actual<typeof import('./store')>()),
   sendMessage,
+  setChatSetup,
 }))
 vi.mock('../models', async (actual) => ({
   ...(await actual<typeof import('../models')>()),
@@ -50,12 +52,16 @@ vi.mock('../ChoiceMenu', () => ({
 }))
 
 const { ContinueRow, failedAsk } = await import('./ErrorActions')
+const { CONTINUE } = await import('./resume')
 const { setFast } = await import('../features/agentset/fast')
 const { setMode } = await import('../features/agentset/modes')
 
 let root: Root | undefined
+const onSay = vi.fn()
 beforeEach(() => {
   sendMessage.mockClear()
+  setChatSetup.mockClear()
+  onSay.mockClear()
   agentList.current = []
   setFast(false)
   setMode('ultracode', false)
@@ -91,6 +97,7 @@ describe('carrying a failed chat on in another agent', () => {
           chat={chat as unknown as ChatSummary}
           info={info as unknown as ChatInfo}
           items={items}
+          onSay={onSay}
           onOpen={onOpen}
         />,
       ),
@@ -109,7 +116,7 @@ describe('carrying a failed chat on in another agent', () => {
     expect(onOpen).toHaveBeenCalledWith('new-chat')
   })
 
-  it('keeps a worktree chat isolated on its branch for both other agents and another account (S031)', async () => {
+  it('keeps a worktree chat isolated on its branch, and moves it to another account itself (S031)', async () => {
     const box = document.createElement('div')
     document.body.append(box)
     root = createRoot(box)
@@ -170,6 +177,7 @@ describe('carrying a failed chat on in another agent', () => {
           chat={chat as unknown as ChatSummary}
           info={info as unknown as ChatInfo}
           items={items}
+          onSay={onSay}
           onOpen={onOpen}
         />,
       ),
@@ -180,22 +188,20 @@ describe('carrying a failed chat on in another agent', () => {
       box.querySelector<HTMLButtonElement>('[data-pick="claude-code"]')!.click()
       await new Promise((done) => setTimeout(done, 0))
     })
-    let sent = sendMessage.mock.lastCall as unknown as unknown[]
+    const sent = sendMessage.mock.lastCall as unknown as unknown[]
     expect(sent[3]).toBe('E:/repo')
     expect(sent[6]).toEqual({ isolate: true, base: 'tastecode/wt-1' })
     expect(sent[8]).toBe('c-wt')
 
-    // Continue on another account (also checks S065 tier preservation)
+    // Another account of the same agent: this chat itself goes on there.
+    const before = sendMessage.mock.calls.length
     await act(async () => {
       box.querySelector<HTMLButtonElement>('[data-pick=":account"]')!.click()
       await new Promise((done) => setTimeout(done, 0))
     })
-    sent = sendMessage.mock.lastCall as unknown as unknown[]
-    expect(sent[2]).toMatchObject({ agent: 'codex', model: 'gpt-5', tier: 'priority' })
-    expect(sent[3]).toBe('E:/repo')
-    expect(sent[6]).toEqual({ isolate: true, base: 'tastecode/wt-1' })
-    expect(sent[8]).toBe('c-wt')
-    expect(sent[9]).toBe('work')
+    expect(sendMessage).toHaveBeenCalledTimes(before)
+    expect(setChatSetup).toHaveBeenCalledExactlyOnceWith('c-wt', { account: 'work' })
+    expect(onSay).toHaveBeenCalledExactlyOnceWith(CONTINUE)
   })
 
   it('keeps a projectless chat in its work folder instead of creating a new empty one (S031)', async () => {
@@ -220,6 +226,7 @@ describe('carrying a failed chat on in another agent', () => {
           chat={chat as unknown as ChatSummary}
           info={info as unknown as ChatInfo}
           items={items}
+          onSay={onSay}
           onOpen={vi.fn()}
         />,
       ),
@@ -250,6 +257,7 @@ describe('carrying a failed chat on in another agent', () => {
           chat={chat as unknown as ChatSummary}
           info={info as unknown as ChatInfo}
           items={items}
+          onSay={onSay}
           onOpen={vi.fn()}
         />,
       ),
@@ -281,6 +289,7 @@ describe('carrying a failed chat on in another agent', () => {
           chat={chat as unknown as ChatSummary}
           info={info as unknown as ChatInfo}
           items={items}
+          onSay={onSay}
           onOpen={vi.fn()}
         />,
       ),
