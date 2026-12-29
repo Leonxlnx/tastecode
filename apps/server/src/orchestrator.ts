@@ -5750,6 +5750,10 @@ export class Orchestrator {
       this.#queueEntries(threadId).length > 0
     )
       return send()
+    // A further Stop that came while the chat's history was read: it was for this prompt.
+    const sent = this.#submissionStops.getStore()
+    if (sent?.threadId === threadId && sent.stopRequests !== sent.stops.revision)
+      throw new Error('turn cancelled while resuming')
     if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
     const sentAt = Date.now()
     const panicGeneration = this.#panicGeneration
@@ -5791,18 +5795,21 @@ export class Orchestrator {
 
   /**
    * The answer to a prompt this server has already, for a client that sends it again because the
-   * line went before it heard: its turn, or its place in the queue. Undefined for a new one.
+   * line went before it heard: its turn, or its place in the queue. Undefined for a new one, and
+   * at once, not as a promise: a Stop read together with a new prompt has to find it on its way.
    * After a restart the queue waits for the user (see #queueWaitsForUser), and sending is what
    * it waits for: it goes on in its order, as with a new prompt.
    */
-  async sentBefore(
+  sentBefore(
     threadId: string,
     clientSubmissionId: string,
-  ): Promise<
-    { queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn } | undefined
-  > {
+  ):
+    | Promise<
+        { queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn } | undefined
+      >
+    | undefined {
     const turnId = this.#store.userSubmissionTurn(threadId, clientSubmissionId)
-    if (turnId !== undefined) return { queued: false, turnId }
+    if (turnId !== undefined) return Promise.resolve({ queued: false, turnId })
     const item = this.#queueEntries(threadId).find(
       (turn) => turn.clientSubmissionId === clientSubmissionId,
     )
@@ -5811,14 +5818,27 @@ export class Orchestrator {
       const draining = this.#drainingQueues.get(threadId)
       if (!draining || !this.#store.hasQueuedSubmission(threadId, clientSubmissionId))
         return undefined
-      await draining.ended.done
-      return this.sentBefore(threadId, clientSubmissionId)
+      return draining.ended.done.then(() => this.sentBefore(threadId, clientSubmissionId))
     }
+    return this.#sendQueuedAgain(threadId, item)
+  }
+
+  /** The queue goes on for one of its prompts that was sent again. A Stop ends the start of the
+      agent for it, and the prompt goes back to its client as a new one does. */
+  async #sendQueuedAgain(
+    threadId: string,
+    item: QueuedTurnEntry,
+  ): Promise<{ queued: true; queuedTurn: QueuedTurn }> {
     const disposed = this.#disposeGeneration
     try {
       await this.trackSubmission(threadId, async () => {
-        await this.#movedFirst(threadId)
-        await this.#ensureThread(threadId)
+        const stops = this.#submissionStops.getStore()?.stops
+        const goOn = async () => {
+          if (!stops?.cancelled) await this.#movedFirst(threadId)
+          if (stops?.cancelled) throw new Error('turn cancelled while resuming')
+          await this.#ensureThread(threadId)
+        }
+        await (this.#threads.has(threadId) ? goOn() : this.#readBeforeResume(threadId, goOn))
         // Goes nowhere while a turn runs or a Stop holds the queue.
         void this.#drainQueue(threadId)
       })
@@ -5830,7 +5850,7 @@ export class Orchestrator {
     return { queued: true, queuedTurn: this.#publicQueuedTurn(item) }
   }
 
-  /** Stop can withdraw an older chat's prompt before even starting its provider. */
+  /** Stop can withdraw an older chat's prompt before even starting its provider, or during it. */
   async #readBeforeResume(threadId: string, read: () => Promise<void>): Promise<void> {
     let cancel!: (error: Error) => void
     const cancelled = new Promise<never>((_, reject) => {

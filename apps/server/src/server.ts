@@ -3170,16 +3170,20 @@ export function startServer(
               await loadProviderHistory(p.threadId)
             },
           )
-        // The same prompt again: its client did not hear what became of it.
+        // The same prompt again: its client did not hear what became of it. It counts as on its
+        // way before anything is awaited: a Stop can be read right behind it.
         const { clientSubmissionId } = p
+        const sendOnce = (id: string) =>
+          orchestrator.trackSubmission(p.threadId, async () => {
+            const before = orchestrator.sentBefore(p.threadId, id)
+            return (before && (await before)) ?? (await submit())
+          })
         const result =
           clientSubmissionId === undefined
             ? await submit()
             : await answers.once(
                 `prompt ${p.threadId} ${clientSubmissionId}`,
-                async () =>
-                  (await orchestrator.sentBefore(p.threadId, clientSubmissionId)) ??
-                  (await submit()),
+                () => sendOnce(clientSubmissionId),
                 { failures: false },
               )
         // A client that names its model sent with that setup; the others follow it.

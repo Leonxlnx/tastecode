@@ -391,7 +391,7 @@ vi.mock('./orchestrator.js', () => ({
     invalidateImportedHistory(threadId: string) {
       state.invalidated.push(threadId)
     }
-    async sentBefore() {
+    sentBefore() {
       return undefined
     }
     async submitTurn(...args: unknown[]) {
@@ -2304,8 +2304,10 @@ describe('chat history during the first provider scan', () => {
     // The chat's log outlives the server: it knows the prompt by its own id.
     const before = vi
       .spyOn(Orchestrator.prototype, 'sentBefore')
-      .mockImplementation(async () =>
-        submit.mock.calls.length > 0 ? { queued: false, turnId: 'turn' } : undefined,
+      .mockImplementation(() =>
+        submit.mock.calls.length > 0
+          ? Promise.resolve({ queued: false, turnId: 'turn' })
+          : undefined,
       )
     state.threads.set('chat', { projectPath: '/work', provider: 'codex' })
     const params = { threadId: 'chat', text: 'hi', clientSubmissionId: 'local:1' }
