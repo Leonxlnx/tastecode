@@ -165,7 +165,7 @@ export function Nothing({
 }) {
   return (
     <div className="f-set__empty">
-      <PageIcon of={of} size={44} />
+      <PageIcon of={of} size={32} />
       <b>{title}</b>
       {about && <span>{about}</span>}
       {children}

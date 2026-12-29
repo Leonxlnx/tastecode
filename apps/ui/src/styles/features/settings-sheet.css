@@ -234,6 +234,16 @@
   text-align: left;
 }
 
+/* Quiet beside its page's name; the page that is up has both in the same ink. */
+.f-set__page > .f-pi,
+.f-set__hit > .f-pi {
+  color: var(--nd-text-2);
+}
+
+.f-set__page[aria-selected='true'] > .f-pi {
+  color: var(--nd-text);
+}
+
 /* The menus' light: under what the pointer is on, in the sidebar and on every page. */
 .f-set__page::before,
 .f-set__body
@@ -1402,7 +1412,8 @@
 }
 
 .f-set__empty > .f-pi {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+  color: var(--nd-text-3);
 }
 
 .f-set__empty > b {
@@ -1868,6 +1879,8 @@
 
   .f-set__page {
     width: 42px;
+    /* Its icon in the middle. */
+    padding: 0 12px;
   }
 
   /* Its field needs its words: the sidebar gives them room while one is typed. */
