@@ -17,7 +17,7 @@ import {
   turnStarted,
   type Answers,
 } from './chat.test-support'
-import { FLUSH_MS } from './service'
+import { FLUSH_MS, STOP_CHECK_MS } from './service'
 
 const roster = makeRoster(
   [makeSource('codex', 'Codex', {}, [makeModel('gpt-5.5', 'GPT-5.5', true)])],
@@ -303,5 +303,433 @@ describe('Stop', () => {
     expect(h.state()).toBe('idle')
     expect(h.since(pressed).some((event) => 'add' in event)).toBe(false)
     expect(h.latestInfo().since).toBe(0)
+  })
+
+  it('stops a turn again that the server runs on with, and never lists it as working', async () => {
+    let running = true
+    let stops = 0
+    const taken = deferred()
+    const h = await working({
+      'thread.history': () => runningHistory('t1', { running }),
+      // The first one found nothing to stop, as it was read before its message counted.
+      'thread.interrupt': () => {
+        if (++stops > 1) {
+          running = false
+          h.push(turnCompleted('t2', 'interrupted'))
+        }
+        return {}
+      },
+      'thread.sendTurn': () => taken.promise,
+    })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.send('go on')
+    await wait()
+    h.stop()
+    await wait()
+    expect(stops).toBe(1)
+    h.push(turnStarted('t2'))
+    taken.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(h.state()).toBe('idle')
+    await wait(STOP_CHECK_MS)
+    expect(stops).toBe(2)
+    expect(h.state()).toBe('idle')
+    // What you send then runs as ever, and nothing asks for a further Stop.
+    await wait(STOP_CHECK_MS * 5)
+    expect(stops).toBe(2)
+  })
+
+  it('sends no further Stop for a message that you sent since', async () => {
+    const h = await working({ 'thread.interrupt': () => ({}) })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.send('go on')
+    await wait()
+    h.stop()
+    await wait()
+    // Its turn starts though the Stop was answered, and you write again.
+    h.push(turnStarted('t2'))
+    h.send('no, this')
+    await wait(STOP_CHECK_MS * 3)
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+  })
+
+  it('shows the turn that runs on, and does not stop it, once you have written again', async () => {
+    const h = await working({
+      'thread.interrupt': () => ({}),
+      // The server still has the turn: a Stop now would hold this message too.
+      'thread.sendTurn': ({ clientSubmissionId }: { clientSubmissionId: string }) => ({
+        queued: true,
+        queuedTurn: { id: clientSubmissionId, text: 'now this', attachments: [], createdAt: 5 },
+      }),
+    })
+    h.stop()
+    await wait()
+    h.send('now this')
+    await wait(STOP_CHECK_MS * 3)
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    expect(h.state()).toBe('running')
+    expect(h.asked('thread.sendTurn')).toHaveLength(1)
+  })
+
+  it('shows a turn running that no Stop ends', async () => {
+    const h = await working({ 'thread.interrupt': () => ({}) })
+    h.stop()
+    await wait()
+    expect(h.state()).toBe('idle')
+    await wait(STOP_CHECK_MS * 6)
+    expect(h.state()).toBe('running')
+    expect(h.asked('thread.interrupt')).toHaveLength(4)
+    const from = h.out.length
+    h.push(itemStarted({ id: 'm3', type: 'message', role: 'assistant' }))
+    h.push({ type: 'item.delta', turnId: 't1', itemId: 'm3', textDelta: 'Still here' })
+    await wait()
+    expect(h.since(from).some((event) => 'add' in event)).toBe(true)
+  })
+
+  it('tells an account picked while the agent starts for a message at once', async () => {
+    const taken = deferred()
+    const h = await working({
+      'thread.changeProvider': () => ({ waiting: true }),
+      'thread.sendTurn': () => taken.promise,
+    })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.send('go on')
+    await wait()
+    h.service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(h.asked('thread.changeProvider')).toMatchObject([
+      { accountId: 'work', when: 'afterTurn' },
+    ])
+    h.service.handle({
+      type: 'chat.setup',
+      chat: 'th-1',
+      setup: { account: 'work', accountWhen: 'now' },
+    })
+    await wait()
+    expect(h.asked('thread.changeProvider').at(-1)).toMatchObject({
+      accountId: 'work',
+      when: 'stop',
+    })
+    // The message is with the server, which sends it on there: nothing comes back or goes twice.
+    taken.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(h.asked('thread.sendTurn')).toHaveLength(1)
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('ends the start of the next account’s agent that a message waits for', async () => {
+    const moved = deferred()
+    const h = await working({
+      'thread.changeProvider': () => moved.promise,
+      'thread.interrupt': () => ({}),
+    })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    h.send('go on')
+    await wait()
+    expect(h.asked('thread.changeProvider')).toHaveLength(1)
+    h.stop()
+    await Promise.resolve()
+    expect(h.state()).toBe('idle')
+    expect(h.asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+    moved.reject(new Error('The move was stopped.'))
+    await wait()
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.of('chat.draft')).toMatchObject([{ chat: 'th-1', parts: [{ text: 'go on' }] }])
+  })
+})
+
+describe('Stop in a new chat, before the server has it', () => {
+  /** A chat whose agent is being started. */
+  async function starting(answers: Answers = {}) {
+    const start = deferred()
+    const starts = [start.promise]
+    const h = await working({
+      'thread.start': () => starts.shift() ?? { threadId: 'th-new' },
+      'thread.interrupt': () => ({}),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't9' }),
+      ...answers,
+    })
+    h.send('go', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait()
+    expect(h.state('new-1')).toBe('running')
+    return { ...h, start }
+  }
+  const drafts = (h: Awaited<ReturnType<typeof starting>>) =>
+    h.of('chat.draft').map(({ chat, parts }) => ({ chat, parts }))
+
+  it('has it at rest from the press, with the words in its box, and calls its start off', async () => {
+    const h = await starting()
+    h.stop('new-1')
+    await Promise.resolve()
+    expect(h.state('new-1')).toBe('idle')
+    expect(drafts(h)).toEqual([{ chat: 'new-1', parts: [{ text: 'go' }] }])
+    expect(h.asked('thread.interrupt')).toEqual([{ threadId: 'new-1' }])
+    h.start.reject(new Error('turn cancelled while resuming'))
+    await wait()
+    expect(h.state('new-1')).toBe('idle')
+    expect(drafts(h)).toHaveLength(1)
+    expect(h.asked('thread.sendTurn')).toEqual([])
+
+    h.send('go on', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait()
+    expect(h.asked('thread.start')).toHaveLength(2)
+    expect(h.asked('thread.sendTurn')).toMatchObject([{ threadId: 'th-new', text: 'go on' }])
+    expect(h.state('new-1')).toBe('running')
+  })
+
+  it('sends nothing of it when its agent was up before the Stop got there', async () => {
+    const h = await starting()
+    h.stop('new-1')
+    h.send('better this', { chat: 'new-1', cwd: 'E:/work/app' })
+    h.start.resolve({ threadId: 'th-made' })
+    await wait()
+    expect(h.asked('thread.start')).toHaveLength(1)
+    expect(h.asked('thread.sendTurn')).toMatchObject([{ threadId: 'th-made', text: 'better this' }])
+  })
+
+  it('does not start it at all when its folder was still being made', async () => {
+    const made = deferred()
+    const h = await working({
+      'projects.createChatFolder': () => made.promise,
+      'projects.remove': () => ({}),
+      'thread.start': () => ({ threadId: 'th-new' }),
+    })
+    h.send('go', { chat: 'new-1', cwd: '' })
+    await wait()
+    h.stop('new-1')
+    made.resolve({ path: 'E:/chats/1', name: '1', pinned: false, createdAt: 1, chat: true })
+    await wait()
+    expect(h.state('new-1')).toBe('idle')
+    expect(h.asked('thread.start')).toEqual([])
+    expect(h.asked('thread.interrupt')).toEqual([])
+    expect(h.asked('projects.remove')).toEqual([{ path: 'E:/chats/1' }])
+  })
+})
+
+describe('Stop while the connection is away', () => {
+  const lost = () => Object.assign(new Error('gone'), { name: 'IndeterminateRequestError' })
+  const LONG = STOP_CHECK_MS * 8
+  /** What the server was asked to do in the chat, in this order. */
+  const told = (h: Awaited<ReturnType<typeof working>>) =>
+    h.transport.requests
+      .filter(({ method }) =>
+        ['thread.start', 'thread.interrupt', 'thread.changeProvider', 'thread.sendTurn'].includes(
+          method,
+        ),
+      )
+      .map(({ method }) => method.slice('thread.'.length))
+  /** At rest, on a server that takes everything. */
+  async function quiet(answers: Answers = {}) {
+    let running = true
+    const h = await working({
+      'thread.history': () => runningHistory('t1', { running }),
+      'projects.list': () => ({
+        projects: [
+          makeProject([
+            makeSession({ id: 'th-1', running, status: running ? 'working' : 'ready' }),
+          ]),
+        ],
+      }),
+      'thread.interrupt': () => ({}),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
+      'thread.start': () => ({ threadId: 'th-new' }),
+      ...answers,
+    })
+    const runs = (on: boolean) => (running = on)
+    h.push(turnCompleted('t1'))
+    runs(false)
+    await wait()
+    return { ...h, runs }
+  }
+
+  it('holds the message of a new chat, however often it is pressed', async () => {
+    const h = await quiet()
+    h.transport.emitState('reconnecting')
+    h.send('go', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait()
+    h.stop('new-1')
+    h.stop('new-1')
+    await Promise.resolve()
+    expect(h.state('new-1')).toBe('idle')
+    h.transport.emitState('open')
+    h.stop('new-1')
+    await wait(LONG)
+    expect(h.state('new-1')).toBe('idle')
+    expect(told(h)).toEqual([])
+    // It stands in its chat still, and goes once with the next one.
+    expect(h.of('chat.draft')).toEqual([])
+    h.send('now go', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait(LONG)
+    expect(told(h)).toEqual(['start', 'sendTurn', 'sendTurn'])
+    expect(h.asked('thread.sendTurn')).toMatchObject([{ text: 'go' }, { text: 'now go' }])
+    expect(h.state('new-1')).toBe('running')
+  })
+
+  it('calls the start off that the server was asked for, also when that ran out before', async () => {
+    const start = deferred()
+    const off = deferred()
+    const offs = [off.promise]
+    const h = await quiet({
+      'thread.start': () => start.promise,
+      'thread.interrupt': () => offs.shift() ?? {},
+    })
+    h.send('go', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait()
+    h.transport.emitState('reconnecting')
+    await wait()
+    h.stop('new-1')
+    await Promise.resolve()
+    expect(h.state('new-1')).toBe('idle')
+    expect(h.of('chat.draft')).toMatchObject([{ chat: 'new-1', parts: [{ text: 'go' }] }])
+    off.reject(new Error('The request expired before it could be sent.'))
+    await wait(60_000)
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    // The start goes again now, and the Stop right behind it.
+    h.transport.emitState('open')
+    await wait()
+    expect(h.asked('thread.interrupt')).toEqual([{ threadId: 'new-1' }, { threadId: 'new-1' }])
+    start.reject(new Error('turn cancelled while resuming'))
+    await wait(LONG)
+    expect(told(h)).toEqual(['start', 'interrupt', 'interrupt'])
+    expect(h.state('new-1')).toBe('idle')
+    expect(h.of('chat.draft')).toHaveLength(1)
+  })
+
+  it('goes before what you wrote after it, once the chat is read again', async () => {
+    const h = await quiet()
+    h.push(turnStarted('t3'))
+    h.runs(true)
+    await wait()
+    const answers = [deferred(), deferred()]
+    const [first, second] = answers
+    h.answers['thread.interrupt'] = () => answers.shift()!.promise
+    h.stop()
+    h.transport.emitState('reconnecting')
+    h.send('do this instead')
+    await wait()
+    // Its time ran out: whether the server had it is not known.
+    first!.reject(lost())
+    await wait(60_000)
+    expect(told(h)).toEqual(['interrupt'])
+
+    const read = deferred()
+    h.answers['thread.history'] = () => read.promise
+    h.transport.emitState('open')
+    await wait()
+    expect(told(h)).toEqual(['interrupt'])
+    read.resolve(runningHistory('t3', { running: true, events: [] }))
+    await wait()
+    expect(told(h)).toEqual(['interrupt', 'interrupt', 'sendTurn'])
+    h.push(turnCompleted('t3', 'interrupted'))
+    second!.resolve({})
+    h.push(turnStarted('t4'))
+    await wait(LONG)
+    expect(told(h)).toHaveLength(3)
+    expect(h.state()).toBe('running')
+  })
+
+  it('is over for a message that you sent once the connection was back', async () => {
+    const h = await quiet()
+    h.push(turnStarted('t3'))
+    h.runs(true)
+    await wait()
+    const answer = deferred()
+    h.answers['thread.interrupt'] = () => answer.promise
+    h.stop()
+    h.transport.emitState('reconnecting')
+    await wait()
+    answer.reject(lost())
+    await wait(60_000)
+    // The turn has ended meanwhile, and the list comes late.
+    h.runs(false)
+    const list = deferred()
+    h.answers['projects.list'] = () => list.promise
+    h.transport.emitState('open')
+    await wait()
+    h.send('now this')
+    await wait()
+    h.push(turnStarted('t4'))
+    h.runs(true)
+    await wait()
+    list.resolve({
+      projects: [makeProject([makeSession({ id: 'th-1', running: true, status: 'working' })])],
+    })
+    await wait(LONG)
+    expect(told(h)).toEqual(['interrupt', 'sendTurn'])
+    expect(h.state()).toBe('running')
+  })
+
+  it('ends nothing that was started elsewhere since', async () => {
+    const h = await quiet()
+    const sent = deferred()
+    h.answers['thread.sendTurn'] = () => sent.promise
+    h.send('go on')
+    await wait()
+    h.stop()
+    await wait()
+    sent.reject(new Error('turn cancelled while resuming'))
+    await wait()
+    h.transport.emitState('reconnecting')
+    await wait(60_000)
+    h.runs(true)
+    h.transport.emitState('open')
+    await wait(LONG)
+    expect(told(h)).toEqual(['sendTurn', 'interrupt'])
+    expect(h.state()).toBe('running')
+  })
+
+  it('ends the move that was asked for, and holds its message', async () => {
+    const moved = deferred()
+    const h = await quiet({ 'thread.changeProvider': () => moved.promise })
+    h.service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    h.send('go on')
+    await wait()
+    h.transport.emitState('reconnecting')
+    await wait()
+    h.stop()
+    await wait()
+    expect(told(h)).toEqual(['changeProvider', 'interrupt'])
+    expect(h.state()).toBe('idle')
+    h.transport.emitState('open')
+    moved.reject(new Error('The move was stopped.'))
+    await wait(LONG)
+    expect(told(h)).toEqual(['changeProvider', 'interrupt'])
+    expect(h.state()).toBe('idle')
+  })
+
+  it.each([
+    ['', {}, 'afterTurn'],
+    [' and at once', { accountWhen: 'now' as const }, 'stop'],
+  ])('sends a waiting message once, with the account picked meanwhile%s', async (_, when, how) => {
+    const h = await quiet({ 'thread.changeProvider': () => ({}) })
+    h.transport.emitState('reconnecting')
+    h.send('go on')
+    await wait(5000)
+    h.service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work', ...when } })
+    await wait(5000)
+    expect(told(h)).toEqual([])
+    h.transport.emitState('open')
+    await wait(LONG)
+    expect(told(h)).toEqual(['changeProvider', 'sendTurn'])
+    expect(h.asked('thread.changeProvider')).toMatchObject([{ accountId: 'work', when: how }])
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('starts a new chat that waits with the account picked meanwhile', async () => {
+    const h = await quiet()
+    h.transport.emitState('reconnecting')
+    h.send('go', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait()
+    h.service.handle({ type: 'chat.setup', chat: 'new-1', setup: { account: 'work' } })
+    await wait()
+    h.transport.emitState('open')
+    await wait(LONG)
+    expect(told(h)).toEqual(['start', 'sendTurn'])
+    expect(h.asked('thread.start')).toMatchObject([{ accountId: 'work' }])
   })
 })

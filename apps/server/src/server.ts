@@ -224,6 +224,20 @@ export function sideReclaimScope(requestId: string): string | undefined {
   const view = /^side-reclaim:([\w-]+)\/\d+$/.exec(requestId)?.[1]
   return view ? `side-view:${view}` : undefined
 }
+/** The name a window gave the chat it starts, by which a Stop calls the start off: the chat has
+    no id of the server's yet. */
+export function startedChat(requestId: string): string | undefined {
+  return /^(.+)\/\d+$/.exec(requestId)?.[1]
+}
+
+/** What `start` gives, or a refusal as soon as it is called off; what it began then ends itself. */
+function unlessCalledOff<Started>(start: Promise<Started>, off: AbortSignal): Promise<Started> {
+  return new Promise((resolve, reject) => {
+    const stopped = () => reject(new Error('turn cancelled while resuming'))
+    off.addEventListener('abort', stopped, { once: true })
+    start.then(resolve, reject).finally(() => off.removeEventListener('abort', stopped))
+  })
+}
 export { DEFAULT_PORT } from './server-config.js'
 
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
@@ -1701,6 +1715,9 @@ export function startServer(
     )
   }
 
+  /** The chats being started, by the name their window gave them (`startedChat`). */
+  const chatStarts = new Map<string, AbortController>()
+
   /** What was asked for and may be asked for again (`once`), and every prompt by its own id. */
   const answers = new AnswerBook()
 
@@ -2989,7 +3006,10 @@ export function startServer(
 
       case 'thread.start': {
         const p = parseParams(method, params)
-        const thread = await orchestrator.startThread(p.provider, p.workspacePath, {
+        const name = startedChat(requestId)
+        const off = new AbortController()
+        if (name) chatStarts.set(name, off)
+        const start = orchestrator.startThread(p.provider, p.workspacePath, {
           baseRef: p.baseRef,
           model: p.model,
           serviceTier: p.serviceTier,
@@ -2999,6 +3019,10 @@ export function startServer(
           accountId: p.accountId,
           continueFrom: p.continueFrom,
           isolate: p.isolate,
+          ...(name ? { cancel: off.signal } : {}),
+        })
+        const thread = await unlessCalledOff(start, off.signal).finally(() => {
+          if (name && chatStarts.get(name) === off) chatStarts.delete(name)
         })
         store.markThreadThisRun(thread.id, 'started')
         store.setThreadSettings(thread.id, p)
@@ -3170,16 +3194,20 @@ export function startServer(
               await loadProviderHistory(p.threadId)
             },
           )
-        // The same prompt again: its client did not hear what became of it.
+        // The same prompt again: its client did not hear what became of it. It counts as on its
+        // way before anything is awaited: a Stop can be read right behind it.
         const { clientSubmissionId } = p
+        const sendOnce = (id: string) =>
+          orchestrator.trackSubmission(p.threadId, async () => {
+            const before = orchestrator.sentBefore(p.threadId, id)
+            return (before && (await before)) ?? (await submit())
+          })
         const result =
           clientSubmissionId === undefined
             ? await submit()
             : await answers.once(
                 `prompt ${p.threadId} ${clientSubmissionId}`,
-                async () =>
-                  (await orchestrator.sentBefore(p.threadId, clientSubmissionId)) ??
-                  (await submit()),
+                () => sendOnce(clientSubmissionId),
                 { failures: false },
               )
         // A client that names its model sent with that setup; the others follow it.
@@ -3235,6 +3263,11 @@ export function startServer(
 
       case 'thread.interrupt': {
         const p = parseParams(method, params)
+        const start = chatStarts.get(p.threadId)
+        if (start) {
+          start.abort()
+          return {}
+        }
         if (providerHistoryReady?.runningElsewhere(p.threadId))
           throw new Error(`This turn runs in ${elsewhereName(p.threadId)}. Stop it there.`)
         await orchestrator.interrupt(p.threadId)

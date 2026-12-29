@@ -1,6 +1,7 @@
 // What was sent stays where it belongs: the agent and the speed picked for it, its chat, its turn.
 import type { ChatSetup } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PRODUCT_NAME } from '../../product'
 import type { Kept } from '../core/types'
 import {
   createChatHarness,
@@ -999,7 +1000,7 @@ describe('what was not sent yet', () => {
     h.transport.emitState('reconnecting')
     h.send('not this')
     h.send('but this')
-    await wait(30 * 60_000)
+    await wait(4 * 60_000)
     const [first, second] = outboxOf(h.kept) as [{ id: string }, { id: string }]
     h.service.handle({ type: 'chat.unqueue', id: 'x', chat: 'th-1', item: first.id })
     await wait()
@@ -1113,6 +1114,110 @@ describe('what was not sent yet', () => {
     h.transport.emitState('open')
     await wait(1000)
     expect(h.asked('thread.start')).toEqual([])
+  })
+
+  const newRow = (h: Awaited<ReturnType<typeof openChat>>) =>
+    h
+      .of('chat.list')
+      .at(-1)!
+      .chats.find(({ id }) => id === 'new:1')?.state
+  const LOOK = [
+    { text: 'look ' },
+    { image: { name: 'shot.png', mime: 'image/png', data: 'AAAA' } },
+    { file: { name: 'notes.txt', path: 'E:/work/app/notes.txt' } },
+  ]
+
+  it('makes its new chat once when the connection is back, with its picture and file', async () => {
+    const h = await openChat({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
+    })
+    h.transport.emitState('reconnecting')
+    h.send(LOOK, { chat: 'new:1', cwd: 'E:/work/app' })
+    h.service.handle({ type: 'chat.open', chat: 'new:1' })
+    await wait(4100)
+    expect(newRow(h)).toBe('running')
+    const shown = h.of('chat.history').findLast(({ chat }) => chat === 'new:1')!
+    expect(shown.items).toEqual([expect.objectContaining({ kind: 'user' })])
+    expect(h.latestInfo('new:1').doing).toBe('Waiting for the connection')
+    expect(h.asked('thread.start')).toEqual([])
+
+    h.transport.emitState('open')
+    await wait(1000)
+    expect(h.asked('thread.start')).toHaveLength(1)
+    expect(h.asked('thread.sendTurn')).toEqual([
+      expect.objectContaining({
+        threadId: 'th-new',
+        attachments: [expect.anything(), expect.anything()],
+      }),
+    ])
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('is back in its box, whole and in order, when the connection stays away', async () => {
+    const h = await openChat()
+    h.transport.emitState('reconnecting')
+    h.send(LOOK)
+    await wait(60_000)
+    h.send('and this')
+    await wait(3 * 60_000)
+    expect(h.of('chat.draft')).toEqual([])
+    await wait(61_000)
+    const why = `That message wasn’t sent: ${PRODUCT_NAME} isn’t connected to its server.`
+    expect(h.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'th-1', parts: LOOK, why }),
+      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'and this' }], why }),
+    ])
+    expect(outboxOf(h.kept)).toEqual([])
+    expect(h.latestInfo().doing).toBe('')
+    expect(h.of('chat.list').at(-1)!.chats[0]!.state).not.toBe('running')
+
+    // Long after it was written nothing goes by itself; sent again, it waits anew.
+    h.send('once more')
+    await wait(60_000)
+    expect(h.of('chat.draft')).toHaveLength(2)
+    h.transport.emitState('open')
+    await wait(1000)
+    expect(went(h)).toEqual(['once more'])
+  })
+
+  it('is back in the box of its new chat too, which starts once it is sent again', async () => {
+    const h = await openChat({ 'thread.start': () => ({ threadId: 'th-new' }) })
+    h.transport.emitState('reconnecting')
+    h.send('hello', { chat: 'new:1', cwd: 'E:/work/app' })
+    await wait(5 * 60_000 + 1000)
+    expect(newRow(h)).toBe('failed')
+    expect(h.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'new:1', parts: [{ text: 'hello' }] }),
+    ])
+    h.transport.emitState('open')
+    await wait(1000)
+    expect(h.asked('thread.start')).toEqual([])
+    h.send('hello', { chat: 'new:1', cwd: 'E:/work/app' })
+    await wait(1000)
+    expect(h.asked('thread.start')).toHaveLength(1)
+    expect(went(h)).toEqual(['hello'])
+  })
+
+  it('is held by a Stop in a new chat as well, until you send again or send it now', async () => {
+    const h = await openChat({ 'thread.start': () => ({ threadId: 'th-new' }) })
+    h.transport.emitState('reconnecting')
+    h.send('hello', { chat: 'new:1', cwd: 'E:/work/app' })
+    await wait(5000)
+    h.service.handle({ type: 'chat.stop', chat: 'new:1' })
+    await wait()
+    expect(newRow(h)).toBe('idle')
+    h.transport.emitState('open')
+    await wait(10 * 60_000)
+    expect(h.asked('thread.start')).toEqual([])
+    expect(h.of('chat.draft')).toEqual([])
+
+    const [{ id: item }] = outboxOf(h.kept) as [{ id: string }]
+    h.service.handle({ type: 'chat.queued', chat: 'new:1', item })
+    await wait()
+    expect(h.asked('thread.start')).toHaveLength(1)
+    expect(went(h)).toEqual(['hello'])
+    expect(h.asked('thread.interrupt')).toEqual([])
   })
 
   it('is not handed back while the server says that its agent is starting', async () => {

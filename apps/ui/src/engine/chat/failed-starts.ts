@@ -98,9 +98,12 @@ export function keptFailedStarts(kept: Kept) {
   }
 
   return {
-    /** Every one kept, the oldest first, each `state: 'failed'`. */
+    /** Every one kept, the oldest first, each `state: 'failed'`, or `idle` where it was stopped. */
     all(): FailedStart[] {
-      return read().map((one) => ({ ...one, summary: { ...one.summary, state: 'failed' } }))
+      return read().map((one) => {
+        const state = one.summary.state === 'idle' ? 'idle' : 'failed'
+        return { ...one, summary: { ...one.summary, state } }
+      })
     },
     keep(one: FailedStart) {
       const normalized = parseFailedStart(one)

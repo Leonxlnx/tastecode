@@ -1973,18 +1973,16 @@ describe('a chat being started', () => {
     chat: true as const,
   })
 
-  it('starts with the setup chosen meanwhile, and stops as soon as the server has it', async () => {
+  it('starts with the setup chosen meanwhile', async () => {
     let made: (value: unknown) => void = () => {}
     const { service, asked } = engine({
       'projects.createChatFolder': () => new Promise((resolve) => (made = resolve)),
       'thread.start': () => ({ threadId: 'th-new' }),
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
-      'thread.interrupt': () => ({}),
     })
     await wait()
     service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
     service.handle({ type: 'chat.setup', chat: 'ui-1', setup: { mode: 'full' } })
-    service.handle({ type: 'chat.stop', chat: 'ui-1' })
     await wait()
     expect(asked('thread.start')).toEqual([])
     made(folder())
@@ -1993,7 +1991,6 @@ describe('a chat being started', () => {
       { provider: 'codex', workspacePath: 'E:/data/chats/new', approval: 'full' },
     ])
     expect(asked('thread.sendTurn')).toHaveLength(1)
-    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-new' }])
   })
 
   /** What the window knows about a chat beside its items: its history's, then every change. */
@@ -4027,7 +4024,7 @@ describe('a message on its way before its turn starts', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
   })
 
-  it('keeps a Stop until the message has gone out, so it cannot overtake it', async () => {
+  it('sends a Stop for the move at once, and again behind a message that goes all the same', async () => {
     let made: () => void = () => {}
     const { service, asked, transport } = engine({
       'thread.changeProvider': () => new Promise((resolve) => (made = () => resolve({}))),
@@ -4045,14 +4042,15 @@ describe('a message on its way before its turn starts', () => {
     service.handle({ type: 'chat.stop', chat: 'th-1' })
     await wait()
     expect(asked('thread.changeProvider')).toHaveLength(1)
-    expect(asked('thread.interrupt')).toEqual([])
+    expect(asked('thread.interrupt')).toHaveLength(1)
 
+    // The next agent was up before the Stop got there.
     made()
     await wait()
     const order = transport.requests
       .map((request) => request.method)
       .filter((method) => method === 'thread.sendTurn' || method === 'thread.interrupt')
-    expect(order).toEqual(['thread.sendTurn', 'thread.interrupt'])
+    expect(order).toEqual(['thread.interrupt', 'thread.sendTurn', 'thread.interrupt'])
   })
 
   it('shows the turn running again when the kept Stop is refused', async () => {

@@ -7488,7 +7488,7 @@ describe('several sessions at once', () => {
     // Stop all also clears every queue.
     it.each([
       ['a Stop', 'turn cancelled while resuming', ['sent by accident']],
-      ['Stop all', 'turn cancelled by panic stop or shutdown', []],
+      ['Stop all', 'turn cancelled by panic stop', []],
     ] as const)(
       'do not go out when %s comes while the one the user picks waits for an access mode change',
       async (stop, message, left) => {

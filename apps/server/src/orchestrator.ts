@@ -482,6 +482,9 @@ type OperationGeneration = {
   stop: AbortController
 }
 
+/** Why a chat stays where it is after a Stop while its next agent started. */
+const MOVE_STOPPED = 'The move was stopped.'
+
 /** A cancelled operation keeps its token, even if another starts for the same key. */
 class OperationGenerations {
   #current = new Map<string, OperationGeneration & { readers: number }>()
@@ -981,6 +984,8 @@ export class Orchestrator {
   #stopCounts = new Map<string, number>()
   /** Chats whose provider session is being replaced; nothing may start a turn meanwhile. */
   #changingProvider = new Set<string>()
+  /** Those of them whose next agent may still be starting, for a Stop to call that off. */
+  #moveStarts = new Map<string, AbortController>()
   /**
    * The moves to another account of the same agent under way: why one failed, or undefined. A
    * prompt sent meanwhile waits for it, and the queue goes on after it.
@@ -989,7 +994,8 @@ export class Orchestrator {
     string,
     { to: AccountId | undefined; done: Promise<string | undefined> }
   >()
-  /** Chats that leave without waiting for their agent's helpers: the user said now. */
+  /** Chats that leave without waiting for their agent's helpers, or for its start: the user
+      said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
   /**
@@ -3478,6 +3484,8 @@ export class Orchestrator {
       // After a Stop there is nothing more to stop: what was written since goes along.
       if (this.isTurnRunning(threadId) || this.#drainingQueues.has(threadId))
         await this.interrupt(threadId)
+      // Its agent is only being brought back: that ends, and the prompt it is for goes along.
+      else if (this.#resumingThreads.has(threadId)) this.#runtimeGenerations.invalidate(threadId)
     }
     const waits = this.#moveToPicked(threadId)
     const now = this.#store.thread(threadId)
@@ -3690,6 +3698,8 @@ export class Orchestrator {
     // Taken before the first wait: a second move that came in meanwhile passed the check
     // above, then stopped this one's new session and took the chat.
     this.#changingProvider.add(threadId)
+    const off = new AbortController()
+    this.#moveStarts.set(threadId, off)
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
     try {
@@ -3743,21 +3753,25 @@ export class Orchestrator {
             ).options
           : this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId)),
         ...this.#contextRuntimeOptions(target.provider, target.agent, accountId),
+        cancel: off.signal,
       }
       // Another account of the same provider can take the session itself.
       const saved = accountOnly ? this.#savedSession(threadId, leaving) : undefined
       let started
       let carried = false
       try {
+        if (off.signal.aborted) throw new Error(MOVE_STOPPED)
         started = await this.#carryOn(runtime, workspacePath, saved, startOptions)
         carried = started !== undefined
+        if (!started && off.signal.aborted) throw new Error(MOVE_STOPPED)
         started ??= await runtime.start(workspacePath, startOptions)
       } catch (error) {
-        if (!(error instanceof StartupCleanupError)) throw error
+        const why = off.signal.aborted ? new Error(MOVE_STOPPED) : undefined
+        if (!(error instanceof StartupCleanupError)) throw why ?? error
         void this.#stopFailedStartup(threadId, workspacePath, error).catch((stopError: unknown) =>
           this.#onLog(`[startup] agent still not stopped: ${errorMessage(stopError)}`),
         )
-        throw error.startError
+        throw why ?? error.startError
       }
       const nativeId = started.thread.id
       const moved = mapProviderSession(threadId, started)
@@ -3772,6 +3786,7 @@ export class Orchestrator {
       if (panicGeneration !== this.#panicGeneration || this.#panicStopping) {
         return await stopStarted('The move was cancelled by panic stop.')
       }
+      if (off.signal.aborted) return await stopStarted(MOVE_STOPPED)
       const current = this.#store.thread(threadId)
       if (
         disposeGeneration !== this.#disposeGeneration ||
@@ -3850,6 +3865,7 @@ export class Orchestrator {
       return thread
     } finally {
       this.#changingProvider.delete(threadId)
+      if (this.#moveStarts.get(threadId) === off) this.#moveStarts.delete(threadId)
     }
   }
 
@@ -3987,7 +4003,8 @@ export class Orchestrator {
     const cancelled = () =>
       generation.dispose !== this.#disposeGeneration ||
       generation.panic !== this.#panicGeneration ||
-      generation.project.cancelled
+      generation.project.cancelled ||
+      options.cancel?.aborted === true
     if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
     const accountId = this.#awayFromSignedOut(
       provider,
@@ -5750,6 +5767,10 @@ export class Orchestrator {
       this.#queueEntries(threadId).length > 0
     )
       return send()
+    // A further Stop that came while the chat's history was read: it was for this prompt.
+    const sent = this.#submissionStops.getStore()
+    if (sent?.threadId === threadId && sent.stopRequests !== sent.stops.revision)
+      throw new Error('turn cancelled while resuming')
     if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
     const sentAt = Date.now()
     const panicGeneration = this.#panicGeneration
@@ -5791,18 +5812,21 @@ export class Orchestrator {
 
   /**
    * The answer to a prompt this server has already, for a client that sends it again because the
-   * line went before it heard: its turn, or its place in the queue. Undefined for a new one.
+   * line went before it heard: its turn, or its place in the queue. Undefined for a new one, and
+   * at once, not as a promise: a Stop read together with a new prompt has to find it on its way.
    * After a restart the queue waits for the user (see #queueWaitsForUser), and sending is what
    * it waits for: it goes on in its order, as with a new prompt.
    */
-  async sentBefore(
+  sentBefore(
     threadId: string,
     clientSubmissionId: string,
-  ): Promise<
-    { queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn } | undefined
-  > {
+  ):
+    | Promise<
+        { queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn } | undefined
+      >
+    | undefined {
     const turnId = this.#store.userSubmissionTurn(threadId, clientSubmissionId)
-    if (turnId !== undefined) return { queued: false, turnId }
+    if (turnId !== undefined) return Promise.resolve({ queued: false, turnId })
     const item = this.#queueEntries(threadId).find(
       (turn) => turn.clientSubmissionId === clientSubmissionId,
     )
@@ -5811,14 +5835,27 @@ export class Orchestrator {
       const draining = this.#drainingQueues.get(threadId)
       if (!draining || !this.#store.hasQueuedSubmission(threadId, clientSubmissionId))
         return undefined
-      await draining.ended.done
-      return this.sentBefore(threadId, clientSubmissionId)
+      return draining.ended.done.then(() => this.sentBefore(threadId, clientSubmissionId))
     }
+    return this.#sendQueuedAgain(threadId, item)
+  }
+
+  /** The queue goes on for one of its prompts that was sent again. A Stop ends the start of the
+      agent for it, and the prompt goes back to its client as a new one does. */
+  async #sendQueuedAgain(
+    threadId: string,
+    item: QueuedTurnEntry,
+  ): Promise<{ queued: true; queuedTurn: QueuedTurn }> {
     const disposed = this.#disposeGeneration
     try {
       await this.trackSubmission(threadId, async () => {
-        await this.#movedFirst(threadId)
-        await this.#ensureThread(threadId)
+        const stops = this.#submissionStops.getStore()?.stops
+        const goOn = async () => {
+          if (!stops?.cancelled) await this.#movedFirst(threadId)
+          if (stops?.cancelled) throw new Error('turn cancelled while resuming')
+          await this.#ensureThread(threadId)
+        }
+        await (this.#threads.has(threadId) ? goOn() : this.#readBeforeResume(threadId, goOn))
         // Goes nowhere while a turn runs or a Stop holds the queue.
         void this.#drainQueue(threadId)
       })
@@ -5830,7 +5867,7 @@ export class Orchestrator {
     return { queued: true, queuedTurn: this.#publicQueuedTurn(item) }
   }
 
-  /** Stop can withdraw an older chat's prompt before even starting its provider. */
+  /** Stop can withdraw an older chat's prompt before even starting its provider, or during it. */
   async #readBeforeResume(threadId: string, read: () => Promise<void>): Promise<void> {
     let cancel!: (error: Error) => void
     const cancelled = new Promise<never>((_, reject) => {
@@ -5963,7 +6000,12 @@ export class Orchestrator {
       const ensured = this.#subagentCheckout(threadId)
         ? this.#reopenSubagentCheckout(threadId).then(() => this.#ensureThread(threadId, options))
         : this.#ensureThread(threadId, options)
-      await (stop.cancelled ? Promise.race([ensured, stop.cancelled]) : ensured)
+      await (stop.cancelled ? Promise.race([ensured, stop.cancelled]) : ensured).catch(
+        (error: unknown) => {
+          // The chat leaves that agent now (`switchAccount`): the prompt goes on with the next.
+          if (!this.#leavesHelpers.has(threadId)) throw error
+        },
+      )
       stoppedOnTheWay()
       // An access mode change that came while the chat resumed. sendTurn would
       // wait for it after the queue check below, and a prompt sent meanwhile
@@ -6262,14 +6304,18 @@ export class Orchestrator {
             throw new Error('turn cancelled by panic stop or shutdown')
           if (stops.cancelled) throw new Error('turn cancelled while resuming')
         }
-        // An access mode change resumes the chat itself, in its new mode.
-        const approvalChange = this.#approvalChanges.get(threadId)
-        if (approvalChange) await approvalChange.catch(() => undefined)
-        stoppedMeanwhile()
-        // It goes to the account picked for the chat, as a new prompt does.
-        await this.#movedFirst(threadId)
-        stoppedMeanwhile()
-        await this.#ensureThread(threadId)
+        const ready = async () => {
+          // An access mode change resumes the chat itself, in its new mode.
+          const approvalChange = this.#approvalChanges.get(threadId)
+          if (approvalChange) await approvalChange.catch(() => undefined)
+          stoppedMeanwhile()
+          // It goes to the account picked for the chat, as a new prompt does.
+          await this.#movedFirst(threadId)
+          stoppedMeanwhile()
+          await this.#ensureThread(threadId)
+        }
+        // Before anything is awaited: a Stop can be read right behind it.
+        await this.#readBeforeResume(threadId, ready)
         stoppedMeanwhile()
         return this.#sendHeldQueuedTurn(threadId, queuedTurnId)
       })
@@ -8951,6 +8997,8 @@ export class Orchestrator {
     // Every Stop of the chat ends its computer use, "Always" included.
     this.#computerUse.stopped(threadId)
     this.#appAsks.withdrawAll(threadId)
+    // The chat stays where it is, and what waited for its next agent goes back to who sent it.
+    this.#moveStarts.get(threadId)?.abort()
     // A chat's sub-agents stop with it, a background one included. A chat
     // without any keeps the exact timing it had.
     const children = this.#subagents.stopFor(threadId)
@@ -8980,9 +9028,12 @@ export class Orchestrator {
           return
         }
         if (incoming.length === 0) return
-      } else if (this.#settlingStops.has(threadId) && this.#promptsAfterStop.has(threadId)) {
+      } else if (
+        (this.#settlingStops.has(threadId) && this.#promptsAfterStop.has(threadId)) ||
+        (this.#resumeCancels.has(threadId) && !this.isTurnRunning(threadId))
+      ) {
         // The agent still ends what the last Stop was for; this one is for the prompt sent since,
-        // which waits for that and goes nowhere now.
+        // which waits for that and goes nowhere now. So does a held one picked to go now.
         this.#resumeStops.invalidate(threadId)
         this.#holdQueue(threadId, by)
         this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
