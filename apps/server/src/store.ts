@@ -5468,8 +5468,9 @@ export class Store {
     if (this.#deleting(threadId)) return undefined
     const row = sqliteRow<PayloadRow>(this.#userSubmissionEvent, threadId, itemId)
     if (!row) return undefined
-    const event = JSON.parse(row.payload) as { turnId?: unknown }
-    return typeof event.turnId === 'string' ? event.turnId : undefined
+    const event = JSON.parse(row.payload) as { item?: { turnId?: unknown } }
+    const turnId = event.item?.turnId
+    return typeof turnId === 'string' ? turnId : undefined
   }
 
   /**
