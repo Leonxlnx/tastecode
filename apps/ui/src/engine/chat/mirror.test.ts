@@ -1176,6 +1176,17 @@ describe('asks', () => {
     expect(other.history().items.some((item) => item.kind === 'notice')).toBe(false)
   })
 
+  it('does not say again, as a note, the error a turn just ended on', () => {
+    const error: DomainEvent = { type: 'thread.error', threadId: 'th', message: 'Overloaded' }
+    const events = [started(), error, completed('t1', 'failed'), error]
+    const read = mirror()
+    read.replay(log(events))
+    for (const chat of [run(events), read])
+      expect(chat.history().items).toEqual([
+        expect.objectContaining({ kind: 'turn', state: 'failed', error: 'Overloaded' }),
+      ])
+  })
+
   it('says once that the mode allowed all that waited for a yes', () => {
     const asks = ['a1', 'a2', 'a3'].map((id): DomainEvent => ({
       type: 'approval.requested',

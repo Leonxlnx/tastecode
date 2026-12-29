@@ -615,16 +615,22 @@ export class ChatMirror {
         return
       }
       if (!notice) return
-      const fresh = !this.at.has(item.id)
-      this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
-      this.notices.add(item.id)
+      // Moved on at once: one line, of where the chat is now.
+      const before = this.lineBefore(this.unsentFrom(this.items.length))
+      const earlier = before && this.devs.get(before.id)?.item.notice
+      const joins = before && earlier && earlier.reason === notice.reason
+      const row = was?.row ?? (joins ? before.id : item.id)
+      const fresh = !this.at.has(row)
+      const dev: Dev = { row, item, seen: was?.seen ?? this.now() }
+      this.devs.set(row, dev).set(item.id, dev)
+      this.notices.add(row)
       this.put({
-        id: item.id,
+        id: row,
         kind: 'notice',
         text: this.noticeText(notice),
         ...(notice.reason === 'session_missing' ? { tone: 'warn' as const } : {}),
       })
-      if (fresh) this.aboveUnsent(item.id)
+      if (fresh) this.aboveUnsent(row)
       // The server's line takes the place of the one shown while the move ran.
       for (const move of this.moves) this.endMove(move)
       return
@@ -672,6 +678,8 @@ export class ChatMirror {
   private lineBefore(place: number): NoticeRow | undefined {
     for (let index = place - 1; index >= 0; index -= 1) {
       const row = this.items[index]!
+      // The line of a move under way goes when the move is over.
+      if (this.moves.has(row.id)) continue
       if (row.kind === 'notice') return row
       if ((row.kind !== 'thinking' && row.kind !== 'text') || row.live || row.text?.trim()) break
     }
@@ -1207,7 +1215,12 @@ export class ChatMirror {
       under way says it on its own line (endTurn); with none, a note does. */
   private failed(message: string): void {
     const underWay = this.turn !== undefined && !this.at.has(`turn:${this.turn.id}`)
-    if (!underWay)
+    // Said right above already, as a note or as how the turn ended: once is enough.
+    const last = this.items.at(-1)
+    const told =
+      this.lineBefore(this.items.length)?.text === message ||
+      (last?.kind === 'turn' && last.error === message)
+    if (!underWay && !told)
       this.put({ id: `error:${++this.errors}`, kind: 'notice', text: message, tone: 'warn' })
     for (const [id, question] of this.questions) {
       const item = question.row ? this.rowAt(question.row) : undefined
@@ -1654,16 +1667,22 @@ export class ChatMirror {
   private aboveUnsent(id: string): void {
     const index = this.at.get(id)
     if (index === undefined) return
-    let start = index
+    const start = this.unsentFrom(index)
+    if (start === index) return
+    this.items.splice(start, 0, ...this.items.splice(index, 1))
+    this.reindex()
+    this.resetOwed = true
+  }
+
+  /** Where the messages that end at `end` begin which are shown but not said by the server yet. */
+  private unsentFrom(end: number): number {
+    let start = end
     while (start > 0) {
       const before = this.items[start - 1]!
       if (!this.sent.has(before.id) || this.waiting.has(before.id)) break
       start -= 1
     }
-    if (start === index) return
-    this.items.splice(start, 0, ...this.items.splice(index, 1))
-    this.reindex()
-    this.resetOwed = true
+    return start
   }
 
   private toEnd(id: string): void {
