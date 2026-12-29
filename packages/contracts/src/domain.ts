@@ -620,6 +620,11 @@ export const ModelSchema = z.object({
    */
   images: z.boolean().optional(),
   /**
+   * Whether this model hears a voice message (voice-message.ts): the adapter hands it the
+   * recording itself. Absent or false: a recording reaches it only as a file.
+   */
+  audio: z.boolean().optional(),
+  /**
    * Display name of the model's creator, such as "DeepSeek" or "Anthropic".
    * Groups rows inside one source; a routing provider is not a lab.
    */

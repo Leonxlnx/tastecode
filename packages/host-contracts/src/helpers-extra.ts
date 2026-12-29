@@ -1,14 +1,14 @@
 /**
  * A chat's helpers: the agents a chat's agent starts for part of the work (sub-agents), each
  * on the call that started it. TasteCode's server says what each is doing; the window lists
- * them (the right panel's Helpers) and opens one to read its conversation.
+ * them (the right panel's Subagents) and opens one to read its conversation.
  *
  * A helper's conversation travels as an ordinary chat under an id the window names (`as`):
  * `chat.history` and then `chat.events` for it, `chat.answer` for what it asks, `chat.stop` to
  * stop it. Only `chat.helpers` and `chat.helper` are new.
  */
 
-/** A helper as its row in the chat and the Helpers tool show it. */
+/** A subagent as its row in the chat and the Subagents tool show it. */
 export type ChatHelper = {
   /** The chat's row that started it (the agent's call): the helper's id in the chat. */
   item: string
@@ -40,7 +40,14 @@ export type ChatHelper = {
   queued?: true
   /** The branch its work is on, when it worked in a checkout of its own. */
   branch?: string
-  /** Where it runs when that isn't the chat's own agent: the agent's name and the model. */
+  /** Source id for an app launch. Native subagents belong to their chat's provider. */
+  source?: string
+  /** Source id of the agent it runs on, for its logo: `source`, else its chat's own. Left out
+      while the roster doesn't list that agent (removed since, or not read yet). */
+  agent?: string
+  /** The subagent's own model id, when reported. */
+  model?: string
+  /** The provider, model and, when needed, account as displayed in Subagents. */
   on?: string
   /**
    * Its conversation can be read (`chat.helper`). `live`: a chat of its own, followed as it

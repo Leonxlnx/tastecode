@@ -17,6 +17,7 @@ import type {
   ChatTextExtras,
 } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
+import type { VoiceMessageClientMessage, VoiceMessageHostMessage } from './voice-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
 import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
@@ -64,6 +65,7 @@ export * from './changes-extra'
 export * from './chat-extra'
 export * from './computer-extra'
 export * from './image-extra'
+export * from './voice-extra'
 export * from './imports-extra'
 export * from './phone-extra'
 export * from './git-extra'
@@ -268,6 +270,7 @@ export type ClientMessage =
   /** Calls off the project being made or cloned under that id: git ends and its folder goes. */
   | { type: 'project.cancel'; id: string }
   | ImageClientMessage
+  | VoiceMessageClientMessage
   | PhoneClientMessage
   | RepoClientMessage
   | McpExtraClientMessage
@@ -438,6 +441,7 @@ export type HostMessage =
       noPlace?: boolean
     }
   | ImageHostMessage
+  | VoiceMessageHostMessage
   | PhoneHostMessage
   | RepoHostMessage
   | McpExtraHostMessage
@@ -557,7 +561,8 @@ export type ChatPart =
   | { text: string; passedOn?: true; formReply?: true }
   /** `path`: where it is on disk, if it is a file there. */
   | { image: { name: string; mime: string; data: string; thumb?: string; path?: string } }
-  | { file: { name: string; path?: string; text?: string } }
+  /** `voice`: a recording made in the chat box, a WAV in base64 (TasteCode's, voice-extra.ts). */
+  | { file: { name: string; path?: string; text?: string; voice?: string } }
 
 export type ChatCommand = {
   name: string

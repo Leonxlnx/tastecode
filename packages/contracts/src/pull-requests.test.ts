@@ -275,6 +275,15 @@ describe('checkout pull-request contracts', () => {
     const checkout = methods['pullRequests.checkout']
     const params = { path: 'D:\\project', repository: 'owner/app', number: 7 }
     expect(checkout.params.parse(params)).toEqual(params)
+    const confirmed = {
+      ...params,
+      expectedHeadOid: 'a'.repeat(40),
+      expectedCheckout: { branch: 'main', headOid: 'b'.repeat(40), version: 'shown' },
+    }
+    expect(checkout.params.parse(confirmed)).toEqual(confirmed)
+    expect(checkout.params.safeParse({ ...confirmed, expectedHeadOid: 'short' }).success).toBe(
+      false,
+    )
     for (const bad of [
       { path: '' },
       { repository: '../app' },

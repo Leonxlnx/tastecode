@@ -20,6 +20,10 @@
       "types": "./dist/product.d.ts",
       "default": "./dist/product.js"
     },
+    "./voice-message": {
+      "types": "./dist/voice-message.d.ts",
+      "default": "./dist/voice-message.js"
+    },
     "./waits": {
       "types": "./dist/waits.d.ts",
       "default": "./dist/waits.js"
