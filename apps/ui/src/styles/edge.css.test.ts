@@ -18,3 +18,11 @@ it('keeps the edge clear where nothing scrolls, and drawn once something is scro
   const frames = /@keyframes yl-edge-fade \{([\s\S]*?)\n\}/.exec(css)?.[1]
   expect(frames).toMatch(/to \{\s*opacity: 1;/)
 })
+
+it('ends at the side chat’s own padding, so its list does not scroll sideways', () => {
+  const list = /\n\.yl-side__thread\.yl-side__thread \{([^}]*)\}/.exec(css)?.[1]
+  const edge = /\n\.yl-side__thread > \.yl-edge \{([^}]*)\}/.exec(css)?.[1]
+  const right = /padding-right: (\d+px)/.exec(list ?? '')?.[1]
+  expect(right).toBeDefined()
+  expect(edge).toMatch(new RegExp(`margin: \\S+ -${right} calc\\(.*\\) -18px;`))
+})

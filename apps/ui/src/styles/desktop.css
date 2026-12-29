@@ -7498,7 +7498,9 @@ html[data-away] .yl-working {
 }
 
 .yl-side__thread > .yl-edge {
-  margin: -6px -18px calc(-1 * var(--yl-edge-h) - 12px);
+  /* At the right only as far as its padding: over the scrollbar's place it made the list scroll
+     sideways. */
+  margin: -6px -9px calc(-1 * var(--yl-edge-h) - 12px) -18px;
 }
 
 :root[data-tab-press] * {
