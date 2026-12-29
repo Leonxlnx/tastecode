@@ -1154,6 +1154,7 @@ export class Store {
   #deleteThreadInboxEvents: StatementSync
   #insertUserSubmission: StatementSync
   #hasUserSubmission: StatementSync
+  #userSubmissionEvent: StatementSync
   #itemSnapshot: StatementSync
   #insertTurnDiffEvent: StatementSync
   #readTurnDiff: StatementSync
@@ -1375,6 +1376,10 @@ export class Store {
     )
     this.#hasUserSubmission = this.#db.prepare(
       `SELECT 1 FROM user_submission_items WHERE thread_id = ? AND item_id = ?`,
+    )
+    this.#userSubmissionEvent = this.#db.prepare(
+      `SELECT e.payload FROM user_submission_items s JOIN events e ON e.seq = s.event_seq
+       WHERE s.thread_id = ? AND s.item_id = ?`,
     )
     // Rows from the item's first one on (`seq >= ?`), and only those whose text holds its
     // JSON-quoted id (`instr`), are parsed as JSON at all.
@@ -5456,6 +5461,15 @@ export class Store {
   hasUserSubmission(threadId: string, itemId: string): boolean {
     if (this.#deleting(threadId)) return false
     return this.#hasUserSubmission.get(threadId, itemId) !== undefined
+  }
+
+  /** The turn a message of the user went to its agent with; undefined for one that did not. */
+  userSubmissionTurn(threadId: string, itemId: string): string | undefined {
+    if (this.#deleting(threadId)) return undefined
+    const row = sqliteRow<PayloadRow>(this.#userSubmissionEvent, threadId, itemId)
+    if (!row) return undefined
+    const event = JSON.parse(row.payload) as { turnId?: unknown }
+    return typeof event.turnId === 'string' ? event.turnId : undefined
   }
 
   /**

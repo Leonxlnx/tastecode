@@ -391,6 +391,9 @@ vi.mock('./orchestrator.js', () => ({
     invalidateImportedHistory(threadId: string) {
       state.invalidated.push(threadId)
     }
+    async sentBefore() {
+      return undefined
+    }
     async submitTurn(...args: unknown[]) {
       const readHistory = args[7]
       if (typeof readHistory === 'function')
@@ -2235,6 +2238,49 @@ describe('chat history during the first provider scan', () => {
       expect(state.historyLoads).toEqual(expect.arrayContaining(['local', 'external:codex:s']))
     } finally {
       viewer.client.terminate()
+    }
+  })
+
+  it('hands a prompt over once, however often its window sends it, and answers each time', async () => {
+    let start!: () => void
+    const starting = new Promise<void>((resolve) => (start = resolve))
+    const submit = vi.spyOn(Orchestrator.prototype, 'submitTurn').mockImplementation(async () => {
+      await starting
+      return { queued: false, turnId: 'turn' }
+    })
+    state.threads.set('chat', { projectPath: '/work', provider: 'codex' })
+    const { port } = await listen()
+    const params = { threadId: 'chat', text: 'hi', clientSubmissionId: 'local:1' }
+    const ask = (client: WebSocket, id: string) =>
+      client.send(JSON.stringify({ id, method: 'thread.sendTurn', params, once: 'a' }))
+    const first = await connect(port)
+    try {
+      ask(first.client, '1')
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+      // The line goes while the agent starts, and the window dials again.
+      first.client.terminate()
+      const second = await connect(port)
+      ask(second.client, '1')
+      // A window that was loaded anew knows the prompt by its own id only.
+      second.client.send(JSON.stringify({ id: '2', method: 'thread.sendTurn', params }))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      start()
+      for (const id of ['1', '2'])
+        await vi.waitFor(() =>
+          expect(second.messages).toContainEqual({ id, result: { queued: false, turnId: 'turn' } }),
+        )
+      ask(second.client, '3')
+      await vi.waitFor(() =>
+        expect(second.messages).toContainEqual({
+          id: '3',
+          result: { queued: false, turnId: 'turn' },
+        }),
+      )
+      expect(submit).toHaveBeenCalledTimes(1)
+      second.client.terminate()
+    } finally {
+      submit.mockRestore()
+      first.client.terminate()
     }
   })
 

@@ -5267,6 +5267,69 @@ describe('durable user submissions', () => {
       await orchestrator.disposeAll()
     }
   })
+  it('knows a prompt that is sent again: by its turn, and by its place in the queue', async () => {
+    const { orchestrator, sessions } = harness()
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      expect(await orchestrator.sentBefore(thread.id, 'first')).toBeUndefined()
+      sessions[0]!.turnIds.push('turn-first')
+      await orchestrator.submitTurn(thread.id, 'One.', [], {}, 'first')
+      const queued = await orchestrator.submitTurn(thread.id, 'Two.', [], {}, 'second')
+      expect(await orchestrator.sentBefore(thread.id, 'first')).toEqual({
+        queued: false,
+        turnId: 'turn-first',
+      })
+      expect(await orchestrator.sentBefore(thread.id, 'second')).toEqual(queued)
+      expect(sessions[0]!.sent).toEqual(['One.'])
+      expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual(['second'])
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('sends a prompt of before a restart once it is sent again, and once only', async () => {
+    const first = harness()
+    const thread = await first.orchestrator.startThread('codex', '/repo')
+    await first.orchestrator.submitTurn(thread.id, 'One.', [], {}, 'first')
+    await first.orchestrator.submitTurn(thread.id, 'Two.', [], {}, 'second')
+    await first.orchestrator.disposeAll()
+
+    const restarted = harness(undefined, first.store)
+    try {
+      expect(await restarted.orchestrator.sentBefore(thread.id, 'second')).toMatchObject({
+        queued: true,
+        queuedTurn: { id: 'second', text: 'Two.' },
+      })
+      await vi.waitFor(() => expect(restarted.sessions[0]?.sent).toEqual(['Two.']))
+      expect(await restarted.orchestrator.sentBefore(thread.id, 'second')).toMatchObject({
+        queued: false,
+      })
+      expect(restarted.sessions[0]?.sent).toEqual(['Two.'])
+      expect(restarted.orchestrator.queue(thread.id).items).toEqual([])
+    } finally {
+      await restarted.orchestrator.disposeAll()
+    }
+  })
+
+  it('keeps no prompt in the queue whose agent does not come back: its words are returned', async () => {
+    const first = harness()
+    const thread = await first.orchestrator.startThread('codex', '/repo')
+    await first.orchestrator.submitTurn(thread.id, 'One.', [], {}, 'first')
+    await first.orchestrator.submitTurn(thread.id, 'Two.', [], {}, 'second')
+    await first.orchestrator.disposeAll()
+
+    const restarted = harness(undefined, first.store)
+    restarted.resumeBarriers.push(Promise.reject(new Error('no such program')))
+    try {
+      await expect(restarted.orchestrator.sentBefore(thread.id, 'second')).rejects.toThrow(
+        'no such program',
+      )
+      expect(restarted.orchestrator.queue(thread.id).items).toEqual([])
+    } finally {
+      await restarted.orchestrator.disposeAll()
+    }
+  })
+
   it('releases rejected identities but rejects a durable reuse', async () => {
     const { orchestrator, sessions } = harness()
     try {
