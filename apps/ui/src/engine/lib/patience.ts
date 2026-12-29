@@ -1,5 +1,5 @@
 /** The longest stretch counted at once. */
-const STEP_MS = 5_000
+const STEP_MS = 15_000
 /** A timer this much over its time says that the window stood still, or had no turn on the processor. */
 const LATE_MS = 500
 /** How long is waited once more then: what has arrived meanwhile is read in that time. */

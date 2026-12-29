@@ -149,6 +149,8 @@ type Pending = {
   sent: boolean
   /** The whole request, for one that is sent again when the line went before its answer came. */
   again?: string
+  /** Its time runs on while the line is down (`FOR_NOW`). */
+  forNow?: boolean
   validating?: boolean
   validationBytes?: number
 }
@@ -232,14 +234,16 @@ export const HEALTHY_TRAFFIC_MS = 5_000
  */
 export const HEALTH_CHECK_TIMEOUT_MS = 10_000
 /** How long the silent socket has once the server has answered the second one: what was asked on
-    it lay there first, so a live one speaks about now. */
-export const PROVEN_SILENCE_MS = 5_000
+    it lay there first, so a live one speaks about now, unless a long answer is still coming in. */
+export const PROVEN_SILENCE_MS = 10_000
 
 /** The simulator's first setup may install for ten minutes, and a device then boot for three. */
 const DEVICE_TIMEOUT_MS = 15 * 60_000
 /** An agent may take a quarter of an hour to start on a busy computer before the server says that
     it did not. The chat says meanwhile that it is starting, and Stop ends the wait. */
 const AGENT_START_TIMEOUT_MS = 20 * 60_000
+/** A little over what an agent's program gets to start and to answer a question. */
+const PROGRAM_ASK_TIMEOUT_MS = 6 * 60_000
 
 /**
  * Requests that do something for the person and that the server does once however often they are
@@ -262,6 +266,10 @@ const SENT_AGAIN: ReadonlySet<MethodName> = new Set<MethodName>([
   'attachments.saveImage',
 ])
 
+/** Of those, the ones that mean this moment: a Stop that could not go for `requestTimeoutMs` would
+    end whatever runs once the line is back. Their time counts from when they were asked. */
+const FOR_NOW: ReadonlySet<MethodName> = new Set<MethodName>(['thread.interrupt'])
+
 const THIS_COMPUTER = /^wss?:\/\/(127\.|localhost\b|\[::1\])/i
 
 type SlowRequests = { readonly [Method in MethodName]?: number }
@@ -271,6 +279,14 @@ const SLOW_REQUEST_MS: SlowRequests = {
   'thread.start': AGENT_START_TIMEOUT_MS,
   'thread.sendTurn': AGENT_START_TIMEOUT_MS,
   'thread.changeProvider': AGENT_START_TIMEOUT_MS,
+  // The chat's agent may have to come back first.
+  'thread.steerQueuedTurn': AGENT_START_TIMEOUT_MS,
+  'thread.setApproval': AGENT_START_TIMEOUT_MS,
+  // They start the agent's program to ask it, and say which one did not answer.
+  'auth.status': PROGRAM_ASK_TIMEOUT_MS,
+  'models.list': PROGRAM_ASK_TIMEOUT_MS,
+  'usage.summary': PROGRAM_ASK_TIMEOUT_MS,
+  'skills.list': PROGRAM_ASK_TIMEOUT_MS,
   // Git with the person's hooks and network (COMMIT_TIMEOUT_MS and PUSH_TIMEOUT_MS in the
   // server's workspace-git.ts).
   'workspace.commit': TRANSPORT_LIMITS.checkoutTimeoutMs,
@@ -655,7 +671,7 @@ class WebSocketTransport implements Transport {
           reject(sent ? new IndeterminateRequestError(message) : new Error(message))
           if (sent && !this.#closedByUs) void this.#afterLostAnswer()
         },
-        ...(again ? { again: payload } : {}),
+        ...(again ? { again: payload, forNow: FOR_NOW.has(method) } : {}),
         resolve: (value) => {
           if (method === 'projects.list') reportStartupMilestone('projects-frame-parsed')
           const startupResult = parseStartupMethodResult(method, value)
@@ -687,7 +703,8 @@ class WebSocketTransport implements Transport {
         reject: fail,
       }
       // One that is sent again counts from when it is on the line.
-      if (!again) pending.stopWaiting = patience(pending.waitMs, pending.giveUp)
+      if (!again || FOR_NOW.has(method))
+        pending.stopWaiting = patience(pending.waitMs, pending.giveUp)
       this.#pending.set(id, pending)
     })
     if (this.#pending.size === 1) reportStartupMilestone('requests-busy')
@@ -732,7 +749,7 @@ class WebSocketTransport implements Transport {
         const pending = this.#pending.get(id)
         if (pending) {
           pending.sent = true
-          if (pending.again) pending.stopWaiting = patience(pending.waitMs, pending.giveUp)
+          pending.stopWaiting ??= patience(pending.waitMs, pending.giveUp)
         }
       }
       return
@@ -871,8 +888,10 @@ class WebSocketTransport implements Transport {
       if (!error && call.again) {
         // Its answer is here and waits for the validators only.
         if (call.validating) continue
-        call.stopWaiting?.()
-        call.stopWaiting = undefined
+        if (!call.forNow) {
+          call.stopWaiting?.()
+          call.stopWaiting = undefined
+        }
         call.sent = false
         again.push({ id, payload: call.again })
         this.#queuedBytes += call.again.length * 2

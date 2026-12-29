@@ -841,6 +841,44 @@ describe('a message goes on the tier it was sent with', () => {
   })
 })
 
+describe('what the server left out while a chat was read', () => {
+  it('is read once that read is done, though later events have come since', async () => {
+    const older = deferred()
+    const log = [
+      { seq: 10, event: turnStarted('t1') },
+      { seq: 11, event: itemCompleted({ id: 'c1', type: 'command', command: 'ls' }) },
+    ]
+    let running = true
+    const read = (params: { page?: { before?: string }; afterSeq?: number }) => {
+      // Its newest page holds only steps: the one before it is asked for as well.
+      if (params.page?.before) return older.promise
+      const events = log.filter(({ seq }) => seq > (params.afterSeq ?? 0))
+      const page = { olderCursor: null, snapshotSeq: log.at(-1)!.seq }
+      return {
+        events,
+        running,
+        page:
+          params.afterSeq === undefined && log.length === 2 ? { ...page, olderCursor: 'x' } : page,
+      }
+    }
+    const h = await openChat({ 'thread.history': read })
+    // Left out for a window that reads slowly, and told by a gap in the numbers.
+    const answer = itemCompleted({ id: 'a1', type: 'message', role: 'assistant', text: 'Done.' })
+    log.push({ seq: 12, event: answer })
+    h.transport.emitSequenceGap(5, 9)
+    await wait()
+    const end = { seq: 13, event: turnCompleted('t1') }
+    log.push(end)
+    running = false
+    h.pushEvent(end.event, end.seq)
+    older.resolve({ events: [], running: true, page: { olderCursor: null, snapshotSeq: 11 } })
+    await wait(1000)
+    const shown = h.of('chat.history').at(-1)!
+    expect(shown.items.map((item) => item.id)).toContain('a1')
+    expect(h.latestInfo().since).toBe(0)
+  })
+})
+
 describe('what was not sent yet', () => {
   it('stays with the window that sends it when a side window opens', async () => {
     const h = await openChat(running)
@@ -954,6 +992,50 @@ describe('what was not sent yet', () => {
     expect(h.latestInfo().doing).toBe('')
     expect(h.asked('thread.sendTurn')).toHaveLength(1)
     expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('can be taken back while the connection is down, and goes by itself otherwise', async () => {
+    const h = await openChat()
+    h.transport.emitState('reconnecting')
+    h.send('not this')
+    h.send('but this')
+    await wait(30 * 60_000)
+    const [first, second] = outboxOf(h.kept) as [{ id: string }, { id: string }]
+    h.service.handle({ type: 'chat.unqueue', id: 'x', chat: 'th-1', item: first.id })
+    await wait()
+    expect(h.of('chat.unqueued')).toEqual([{ type: 'chat.unqueued', id: 'x', ok: true }])
+    expect(outboxOf(h.kept)).toEqual([second])
+    expect(h.asked('thread.sendTurn')).toEqual([])
+
+    h.transport.emitState('open')
+    await wait()
+    expect(h.asked('thread.sendTurn')).toEqual([expect.objectContaining({ text: 'but this' })])
+    expect(outboxOf(h.kept)).toEqual([])
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('is not handed back while the server says that its agent is starting', async () => {
+    const sent = deferred()
+    let starting: string[] = []
+    const h = await openChat({
+      'thread.sendTurn': () => sent.promise,
+      'thread.queue': () => ({ items: [], canSteer: false, held: false, starting }),
+    })
+    h.send('long start')
+    await wait()
+    starting = [(outboxOf(h.kept)[0] as { id: string }).id]
+    const noReply = new Error('The server did not reply.')
+    sent.reject(Object.assign(noReply, { name: 'IndeterminateRequestError' }))
+    await wait(5 * 60_000)
+    expect(h.of('chat.draft')).toEqual([])
+    expect(outboxOf(h.kept)).toHaveLength(1)
+    // It did not start after all: then the words come back.
+    starting = []
+    await wait(15_000)
+    expect(h.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'long start' }] }),
+    ])
+    expect(outboxOf(h.kept)).toEqual([])
   })
 
   it('is handed back in the end when it never arrived, though another turn runs on', async () => {

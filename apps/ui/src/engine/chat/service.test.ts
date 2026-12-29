@@ -3604,11 +3604,26 @@ describe('a message on its way when the connection goes', () => {
   const parts = [{ text: 'fix the header ' }, { image }]
   const saved = () => ({ path: 'E:/data/att/1.png' })
   async function sendLost(answers: Answers) {
-    const made = engine({ 'attachments.saveImage': saved, ...answers })
+    /** The line goes with what the server is being asked. */
+    const goes = (method: 'thread.sendTurn' | 'attachments.saveImage'): Answers => {
+      const answer = answers[method]
+      if (!answer) return {}
+      return {
+        [method]: (params: never) => {
+          made.transport.emitState('reconnecting')
+          return answer(params)
+        },
+      }
+    }
+    const made = engine({
+      'attachments.saveImage': saved,
+      ...answers,
+      ...goes('thread.sendTurn'),
+      ...goes('attachments.saveImage'),
+    })
     await wait()
     made.service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
-    made.transport.emitState('reconnecting')
     made.service.handle({ type: 'chat.send', chat: 'th-1', parts, setup })
     await wait(FLUSH_MS)
     return made

@@ -1056,6 +1056,7 @@ describe('Transport', () => {
     expect(await read).toBeInstanceOf(IndeterminateRequestError)
     // Longer than any answer is waited for: there was nobody to answer.
     const later = transport.request('thread.sendTurn', { threadId: 'thread', text: 'Then' })
+    const tooLate = expect(stopped).rejects.toThrow('expired before it could be sent')
     for (let minutes = 0; minutes < 60; minutes += 1) {
       await vi.advanceTimersByTimeAsync(60_000)
       FakeSocket.instances.at(-1)!.close()
@@ -1064,24 +1065,22 @@ describe('Transport', () => {
     const second = FakeSocket.instances.at(-1)!
     second.open()
     const frames = userFrames(second).map((frame) => JSON.parse(frame))
+    // The Stop was for what ran then: an hour later it would end something else.
     expect(frames.map(({ method, params }) => [method, params.text])).toEqual([
       ['thread.sendTurn', 'Go'],
-      ['thread.interrupt', undefined],
       ['thread.sendTurn', 'Then'],
     ])
+    await tooLate
     const before = userFrames(first).map((frame) => JSON.parse(frame))
-    expect(frames.slice(0, 2)).toEqual(before.slice(0, 2))
-    const names = new Set(frames.map(({ once }) => once))
-    expect(names.size).toBe(3)
+    expect(frames[0]).toEqual(before[0])
+    expect(frames[1].once).not.toBe(frames[0].once)
     expect(before[2]).not.toHaveProperty('once')
-    for (const { id } of [frames[0], frames[2]])
+    for (const { id } of frames)
       second.onmessage?.({
         data: JSON.stringify({ id, result: { queued: false, turnId: `turn-${id}` } }),
       })
-    answer(second, 'thread.interrupt', {})
     await expect(sent).resolves.toEqual({ queued: false, turnId: `turn-${frames[0].id}` })
-    await expect(later).resolves.toEqual({ queued: false, turnId: `turn-${frames[2].id}` })
-    await expect(stopped).resolves.toEqual({})
+    await expect(later).resolves.toEqual({ queued: false, turnId: `turn-${frames[1].id}` })
     // Answered: a later line does not see it again.
     second.close()
     await vi.advanceTimersByTimeAsync(1_000)
@@ -1112,6 +1111,26 @@ describe('Transport', () => {
     expect(JSON.parse(userFrames(socket)[0]!)).toMatchObject({ method: 'system.info' })
     transport.close()
     await checking
+  })
+
+  it('repeats a Stop on the next line right behind its prompt while it is still meant', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const first = FakeSocket.instances[0]!
+    first.open()
+    const sent = transport.request('thread.sendTurn', { threadId: 'thread', text: 'Go' })
+    const stopped = transport.request('thread.interrupt', { threadId: 'thread' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    first.close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const second = FakeSocket.instances.at(-1)!
+    second.open()
+    expect(userFrames(second)).toEqual(userFrames(first))
+    answer(second, 'thread.sendTurn', { queued: false, turnId: 'turn' })
+    answer(second, 'thread.interrupt', {})
+    await expect(sent).resolves.toEqual({ queued: false, turnId: 'turn' })
+    await expect(stopped).resolves.toEqual({})
+    transport.close()
   })
 
   it('keeps a busy server and its requests in flight while the probe waits', async () => {

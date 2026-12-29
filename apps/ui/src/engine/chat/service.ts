@@ -1156,7 +1156,9 @@ export function createChatService(deps: {
   function newestQueue(chat: Open, read: Heard | undefined): Heard | undefined {
     const heard = chat.queueWhileRead
     chat.queueWhileRead = undefined
-    return heard && (!read || heard.heard > read.heard) ? heard : read
+    if (!heard || (read && heard.heard < read.heard)) return read
+    // What an agent is started for is said to a question only.
+    return read?.starting ? { ...heard, starting: read.starting } : heard
   }
 
   /** How many settings snapshots the window has heard (`HeardSettings`). */
@@ -1226,7 +1228,12 @@ export function createChatService(deps: {
     readWaitingAll()
     // At rest in the list from before the line went says nothing: the next one is asked.
     for (const [id, read] of helpersRead) if (read === null) helpersRead.delete(id)
-    for (const chat of chats.values()) if (chat.thread) void recover(chat)
+    for (const chat of chats.values()) {
+      if (!chat.thread) continue
+      // The read under way may be past what was missed, and shows only its end: once more, whole.
+      if (chat.loading) chat.stale = 'whole'
+      void recover(chat)
+    }
     reconcileOutbox()
   })
 
@@ -1514,6 +1521,7 @@ export function createChatService(deps: {
     confirm(
       chat,
       queue?.items.map((item) => item.id),
+      queue?.starting,
     )
     if (!recovering) chat.loading = false
     showComing(chat)
@@ -1762,10 +1770,17 @@ export function createChatService(deps: {
 
   /** Messages sent as the connection went: there by now, or not sent after all, and then what
       was written goes back to its box. `waiting`: the server's queue, if it could be read. */
-  function confirm(chat: Open, waiting: string[] | undefined) {
+  function confirm(chat: Open, waiting: string[] | undefined, starting: string[] = []) {
     arrived(chat, waiting)
     for (const [id, parts] of chat.unsure) {
       const there = chat.mirror.confirmed(id) || waiting?.includes(id)
+      // Its agent is still being started: what comes of that is asked for a little later.
+      if (!there && starting.includes(id)) {
+        setTimeout(() => {
+          if (chats.get(chat.ui) === chat && chat.unsure.has(id)) void recover(chat)
+        }, STARTED_MS)
+        continue
+      }
       // The connection went again before the queue was read: the next read says.
       if (!there && !waiting && connection.state !== 'open') continue
       chat.unsure.delete(id)
@@ -2437,6 +2452,24 @@ export function createChatService(deps: {
       })
   }
 
+  /**
+   * Waits for the connection while it is down. Until then the message can be taken back, changed
+   * or moved like any other that waits here; false when that happened.
+   */
+  async function lineIsUp(item: PendingItem<PendingSendData>): Promise<boolean> {
+    if (connection.state === 'open') return true
+    await new Promise<void>((resolve) => {
+      const go = () => {
+        stop()
+        item.wake = undefined
+        resolve()
+      }
+      const stop = connection.onState((state) => state === 'open' && go())
+      item.wake = go
+    })
+    return !item.cancelled && !item.yielded
+  }
+
   async function deliver(chat: Open, item: PendingItem<PendingSendData>) {
     const { id } = item
     const { parts, setup, number, steer, ahead, waitAccount, waitMode } = item.data
@@ -2456,7 +2489,10 @@ export function createChatService(deps: {
       stays(chat)
       waitList.refreshLocal(chat)
     }
+    /** Taken back while it waited for the line, or another one goes before it. */
+    const stepsBack = () => (item.cancelled ? finishPending() : pending.yieldActive(chat.ui, id))
     try {
+      if (!(await lineIsUp(item))) return stepsBack()
       const begun = chat.thread ? { threadId: chat.thread, setup } : await start(chat, setup, parts)
       if (!begun || item.cancelled) return finishPending()
       const { threadId, setup: sendSetup } = begun
@@ -2533,6 +2569,7 @@ export function createChatService(deps: {
       await chat.approvalChain
       const { text, attachments } = await outgoing(chat, parts)
       if (item.cancelled) return finishPending()
+      if (!(await lineIsUp(item))) return stepsBack()
       pending.markDispatched(chat.ui, id)
       outbox.markAsked(id)
       waitList.refreshLocal(chat)
