@@ -587,8 +587,12 @@
   border: 0 solid;
   border-color: color-mix(in oklab, var(--f-home-ink), var(--f-home-ink-to)) var(--f-home-ink-to)
     transparent var(--f-home-ink);
-  /* Each step of a change of colour ends one of these, and the canvas is painted again. */
-  transition: border-color 1ms linear;
+}
+
+/* Each step of a change of colour ends one of these, and the canvas is painted again. So it also
+   runs while a look is swapped (desktop.css) and without motion (tokens.css). */
+:root .f-dots {
+  transition: border-color 1ms linear !important;
 }
 
 /* ---------- One an agent drew ---------- */
