@@ -292,6 +292,13 @@ function childEnvironment(options: {
 }
 
 /**
+ * How long a short question to a CLI may take. `codex login status` took up to 11 s and a
+ * `--version` up to 7 s on a busy computer: given up after 5, they were asked again and again,
+ * and a sign-in that is there read as unknown, which starts a whole agent to find out.
+ */
+const SHORT_COMMAND_TIMEOUT_MS = 30_000
+
+/**
  * A CLI's own version string, or undefined if it will not say.
  *
  * Every vendor formats this differently and some print startup noise first, so
@@ -301,7 +308,7 @@ function childEnvironment(options: {
  */
 export async function commandVersion(
   command: string,
-  timeoutMs = 5000,
+  timeoutMs = SHORT_COMMAND_TIMEOUT_MS,
 ): Promise<string | undefined> {
   if (process.platform !== 'win32' && !commandOverride(command)) {
     const executable = resolveExecutable(command)
@@ -348,7 +355,7 @@ async function spawnCommandVersion(
 export function runCli(
   command: string,
   args: string[],
-  timeoutMs = 5000,
+  timeoutMs = SHORT_COMMAND_TIMEOUT_MS,
   options: { env?: NodeJS.ProcessEnv; cwd?: string } = {},
 ): Promise<{ code: number | null; stdout: string; stderr?: string | undefined }> {
   const child = spawnCli(command, args, options)
@@ -374,7 +381,7 @@ function endStdin(child: ChildProcessWithoutNullStreams): void {
  */
 export function captureCli(
   child: ChildProcessWithoutNullStreams,
-  timeoutMs = 5000,
+  timeoutMs = SHORT_COMMAND_TIMEOUT_MS,
   maxBytes = 1024 * 1024,
   /** The command's name for the timeout message, such as `cursor-agent`. */
   label?: string,
