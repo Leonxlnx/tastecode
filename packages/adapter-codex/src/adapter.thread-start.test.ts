@@ -95,6 +95,26 @@ describe('Codex thread start', () => {
     }
   })
 
+  it('gives a silent resume up too, and says so plainly', async () => {
+    vi.useFakeTimers()
+    const silent = new Promise<JsonRpcValue>(() => {})
+    peers.queued.push(new FakeCodexRpc((method) => (method === 'thread/resume' ? silent : {})))
+    const { adapter, logs } = adapterWithLog()
+    try {
+      await adapter.start()
+      const failed = expect(adapter.resumeThread('thread-1', 'C:\\test7')).rejects.toThrow(
+        codexThreadStartStalledMessage(false, []),
+      )
+      await vi.advanceTimersByTimeAsync(119_000)
+      expect(logs).toEqual([])
+      await vi.advanceTimersByTimeAsync(1_000)
+      await failed
+      expect(logs).toEqual(['Codex thread/resume had no answer and no output for 120s.'])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('stops both processes after a second stall and says so plainly', async () => {
     vi.useFakeTimers()
     const first = peer()

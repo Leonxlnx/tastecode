@@ -191,6 +191,24 @@ describe('Pi adapter', () => {
     }
   })
 
+  it('waits a minute, not three, once Pi has answered', async () => {
+    const child = new FakeChild()
+    attachRpc(child)
+    const adapter = new PiAdapter({ spawn: () => child })
+    const thread = await adapter.startThread('/repo')
+    // It hangs from here on: a Stop waits for this answer.
+    child.stdin.removeAllListeners('data')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const failed = expect(adapter.sendTurn(thread.id, 'Go')).rejects.toThrow('did not answer')
+      await vi.advanceTimersByTimeAsync(60_000)
+      await failed
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
   it('says at once that Pi ended while it was starting', async () => {
     const child = new FakeChild()
     const adapter = new PiAdapter({ spawn: () => child })

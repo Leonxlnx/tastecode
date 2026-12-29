@@ -653,10 +653,18 @@ describe('resumable provider setup', () => {
     ['grok', {}, 'acp-grok-session'],
     ['acp', { agent: 'gemini' }, 'acp-gemini-session'],
     ['antigravity', {}, 'acp-antigravity-session'],
+    ['codex', {}, 'codex-session'],
+    ['claude-code', {}, 'claude-session'],
   ] as const)(
     'ends a %s agent that never answers its resume when the resume is cancelled',
     async (provider, options, threadId) => {
-      const adapter = provider === 'antigravity' ? FakeAntigravityAdapter : FakeAcpAdapter
+      const adapter = {
+        antigravity: FakeAntigravityAdapter,
+        codex: FakeCodexAdapter,
+        'claude-code': FakeClaudeCodeAdapter,
+        grok: FakeAcpAdapter,
+        acp: FakeAcpAdapter,
+      }[provider]
       const resume = vi
         .spyOn(adapter.prototype, 'resumeThread')
         .mockImplementation(() => new Promise(() => {}))

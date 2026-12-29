@@ -1529,16 +1529,22 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   }
 
   /**
-   * thread/start or thread/fork, given as long as Codex keeps reporting progress.
+   * thread/start, thread/fork or thread/resume, given as long as Codex keeps reporting progress.
    * It rejects with a stall once the process went silent for the idle window, or
    * reached the overall limit while still busy.
    */
-  async #requestThreadStart(
+  #requestThreadStart(
     rpc: CodexRpc,
     method: 'thread/start' | 'thread/fork',
     params: object,
   ): Promise<z.infer<typeof ThreadStartResponseSchema>> {
-    const request = rpc.request(method, params, { result: ThreadStartResponseSchema })
+    return this.#whileItReports(
+      method,
+      rpc.request(method, params, { result: ThreadStartResponseSchema }),
+    )
+  }
+
+  async #whileItReports<Response>(method: string, request: Promise<Response>): Promise<Response> {
     let giveUp: (what: string) => void = () => {}
     const stalled = new Promise<never>((_resolve, reject) => {
       giveUp = (what) => reject(new CodexThreadStartStall(`Codex ${method} ${what}`))
@@ -1740,24 +1746,31 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     }
     let response: z.infer<typeof ThreadResumeResponseSchema>
     try {
-      response = await this.#callParsed(
+      response = await this.#whileItReports(
         'thread/resume',
-        {
-          threadId,
-          cwd: workspacePath,
-          // We replay our own event log; full provider history can exceed the frame limit.
-          excludeTurns: true,
-          ...(options.instructions
-            ? {
-                developerInstructions: options.instructions,
-              }
-            : {}),
-          ...approval,
-          ...(Object.keys(config).length ? { config } : {}),
-        },
-        ThreadResumeResponseSchema,
+        this.#callParsed(
+          'thread/resume',
+          {
+            threadId,
+            cwd: workspacePath,
+            // We replay our own event log; full provider history can exceed the frame limit.
+            excludeTurns: true,
+            ...(options.instructions
+              ? {
+                  developerInstructions: options.instructions,
+                }
+              : {}),
+            ...approval,
+            ...(Object.keys(config).length ? { config } : {}),
+          },
+          ThreadResumeResponseSchema,
+        ),
       )
     } catch (error) {
+      if (error instanceof CodexThreadStartStall) {
+        this.emit('log', error.message)
+        throw new Error(codexThreadStartStalledMessage(false, this.#startingMcpServers()))
+      }
       // "no rollout found for thread id …" (#2190): Codex has no saved conversation for this
       // thread here. It never completed a turn, or it ran under another account's folder, or its
       // file moved. Only the server knows which, so the error says what happened and it decides.
