@@ -507,7 +507,10 @@ function EffortPopup(
     flushSync(props.onLeaving)
     const done = () => {
       for (const item of row) item.style.transition = ''
-      props.onClose(focusBack)
+      // It takes a moment to close: a click into the chat box meanwhile keeps the focus there.
+      const at = document.activeElement
+      const here = !at || at === document.body || panel.current?.contains(at) === true
+      props.onClose(focusBack && here)
     }
     const box = panel.current
     if (!box || reducedMotion()) return done()

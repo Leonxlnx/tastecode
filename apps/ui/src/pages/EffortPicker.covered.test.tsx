@@ -10,7 +10,7 @@ import { EffortPicker } from './EffortPicker'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // happy-dom has no Web Animations.
-const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+const proto = Element.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
 proto['animate'] ??= () => ({
   finished: Promise.resolve(),
@@ -49,6 +49,33 @@ describe('the effort picker over the model row', () => {
     await act(async () => root.unmount())
     expect(row.hasAttribute('data-effort-covered')).toBe(false)
     root = createRoot(row)
+  })
+
+  it('gives the focus back after Escape, unless it has gone elsewhere while the slider closed', async () => {
+    const box = document.createElement('textarea')
+    document.body.append(box)
+    await act(async () =>
+      root.render(
+        <EffortPicker levels={['Low', 'High']} value={1} onChange={() => {}} version="" />,
+      ),
+    )
+    const trigger = row.querySelector<HTMLButtonElement>('.nd-effort-trigger')!
+    const escape = () =>
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    await act(async () => trigger.click())
+    expect(document.activeElement).not.toBe(trigger)
+    await act(async () => escape())
+    expect(document.activeElement).toBe(trigger)
+
+    await act(async () => trigger.click())
+    await act(async () => {
+      escape()
+      box.focus()
+    })
+    expect(row.hasAttribute('data-effort-covered')).toBe(false)
+    expect(document.activeElement).toBe(box)
   })
 
   it('fades the row by that mark, not by a :has() rule (one made every insertion on a long page cost ~90 ms)', () => {
