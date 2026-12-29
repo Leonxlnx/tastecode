@@ -12,7 +12,12 @@ import {
  * Windows and Linux get no native buttons at all, the page draws its own and asks main for
  * each action.
  */
-export const LUNERI_MIN_SIZE = { width: 900, height: 560 }
+/**
+ * The least the page is laid out for (its sidebar and right panel make room by themselves,
+ * apps/ui `pages/room.ts`). Under a third of a 1920 px screen and half of a 1366 px one, so
+ * Windows offers those places for it.
+ */
+export const LUNERI_MIN_SIZE = { width: 560, height: 480 }
 /** The sidebar's colour in each look under a theme of the person's own; the app's where none is. */
 export type LuneriGrounds = { dark?: string; light?: string }
 

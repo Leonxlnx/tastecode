@@ -33,6 +33,8 @@ describe("the chat's head in a narrow column", () => {
     expect(chip).toMatch(/overflow:\s*hidden/)
     expect(chip).toMatch(/row-gap:\s*20px/)
     expect(rules('.yl-thread__chip > .yl-thread__name')).toMatch(/flex:\s*1 1 3\.8em/)
+    // Both kinds of icon: the changes' stood 2px over the others once its words were gone.
+    expect(rules('.yl-thread__chip > :is(.nd-icon, .nd-hicon)')).toMatch(/margin-block:\s*2px/)
   })
 
   // Two of its children have no width, and the head's gap beside each kept 20px from the names.
