@@ -113,6 +113,12 @@ export const RequestSchema = z.object({
   id: z.string(),
   method: z.string(),
   params: z.unknown(),
+  /**
+   * Names what is asked for across connections: a client whose line went before the answer came
+   * sends the request again with the same words here, and the server does it once and answers
+   * both. Absent: every request is one of its own.
+   */
+  once: z.string().min(1).max(256).optional(),
 })
 export type Request = z.infer<typeof RequestSchema>
 
@@ -3164,6 +3170,11 @@ export const methods = {
        * them). False while they go one per turn. Absent: an older server that does not say.
        */
       held: z.boolean().optional(),
+      /**
+       * Prompts on their way to an agent that is still starting, by their `clientSubmissionId`:
+       * neither in the history nor waiting, and not lost either. Absent: none, or an older server.
+       */
+      starting: z.array(z.string()).optional(),
     }),
   },
   'thread.deleteQueuedTurn': {
