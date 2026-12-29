@@ -538,6 +538,51 @@ describe('switching the account of an open chat', () => {
     expect(log.filter((line) => line.startsWith('BESIDE'))).toEqual([])
   })
 
+  it.each(['now', 'after its turn'])(
+    'does not bring an ended agent back for what was written after the Stop (%s)',
+    async (when) => {
+      const { id, move, send, sessions, behaviour, log, orchestrator, on } = await chatWithATurn({
+        stopSettleMs: 40,
+      })
+      behaviour.slowStop = true
+      await send(id, 'Now the tests')
+      await orchestrator.interrupt(id)
+      const written = send(id, 'Only the unit tests')
+      await move(id, 'work', when === 'now' ? 'stop' : 'afterTurn')
+      await written
+
+      await vi.waitFor(() => expect(log).toContain('work: Only the unit tests'), PATIENT)
+      expect(on(id)).toBe('work')
+      expect(log.filter((line) => line.includes('opened'))).toEqual([
+        'default opened',
+        'work opened with opus',
+      ])
+      expect(sessions.map(({ disposed }) => disposed)).toEqual([true, false])
+    },
+  )
+
+  it('sends a held message where the chat moves to when the user picks it out', async () => {
+    const database = path.join(mkdtempSync(path.join(root, 'store-')), 'app.db')
+    const before = await chatWithATurn({ store: new Store(database) })
+    await before.send(before.id, 'Now the tests')
+    await before.send(before.id, 'Then the docs')
+    await before.move(before.id, 'work')
+    await closeAll()
+    before.store.close()
+
+    const after = computer({ store: new Store(database), homes: before.homes })
+    open.push(after.orchestrator)
+    after.store.recoverInterruptedThreads()
+    const [waiting] = after.orchestrator.queue(before.id).items
+    await after.orchestrator.steerQueuedTurn(before.id, waiting!.id)
+
+    await vi.waitFor(() => expect(after.log).toContain('work: Then the docs'), PATIENT)
+    // The account it leaves starts no agent for that.
+    expect(after.log.filter((line) => line.startsWith('default'))).toEqual([])
+    await closeAll()
+    after.store.close()
+  })
+
   it('leaves an open permission card answerable until the turn has ended', async () => {
     const { id, move, send, sessions, log, orchestrator, on } = await chatWithATurn()
     await send(id, 'Now the tests')

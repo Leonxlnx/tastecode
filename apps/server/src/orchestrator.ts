@@ -5998,6 +5998,9 @@ export class Orchestrator {
         const approvalChange = this.#approvalChanges.get(threadId)
         if (approvalChange) await approvalChange.catch(() => undefined)
         stoppedMeanwhile()
+        // It goes to the account picked for the chat, as a new prompt does.
+        await this.#movedFirst(threadId)
+        stoppedMeanwhile()
         await this.#ensureThread(threadId)
         stoppedMeanwhile()
         return this.#sendHeldQueuedTurn(threadId, queuedTurnId)
@@ -10550,7 +10553,10 @@ export class Orchestrator {
         // A Stop held them, so they wait for the user; no process is started for them.
         this.#heldQueues.has(threadId) ||
         !this.#store.thread(threadId) ||
-        this.#store.thread(threadId)?.closedAt !== undefined
+        this.#store.thread(threadId)?.closedAt !== undefined ||
+        // They go on where the chat moves to, and its agent must not come back here meanwhile.
+        this.#moveToPicked(threadId) ||
+        this.#changingProvider.has(threadId)
       )
         return
       await this.#resumeStops.run(threadId, async (generation) => {
