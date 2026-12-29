@@ -282,6 +282,8 @@ export function createChatHarness(options: {
     projects,
     kept,
     out,
+    /** What the server answers, which may change on the way. */
+    answers: handlers,
     asked,
     of,
     latestInfo,

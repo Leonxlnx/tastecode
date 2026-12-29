@@ -323,7 +323,7 @@ type Open = {
       running: the Stop goes right behind the message. One written after it isn't stopped. */
   stopTo: number
   /** The server was asked to start the chat and hasn't answered yet. */
-  starting?: boolean
+  starting?: Promise<unknown> | undefined
   /** The server was asked to move the chat and hasn't answered yet. */
   changing?: boolean
   /** The server was asked to take a message and hasn't answered yet. */
@@ -2118,7 +2118,6 @@ export function createChatService(deps: {
       merged.questions === false || merged.wait
         ? { ask: merged.questions !== false, waitMinutes: merged.wait ?? null }
         : undefined
-    chat.starting = true
     const asked = request(
       'thread.start',
       {
@@ -2136,7 +2135,8 @@ export function createChatService(deps: {
       // By this name a Stop calls the start off (callOff).
       chat.ui,
     )
-    const { threadId, earlierChanges } = await asked.finally(() => (chat.starting = false))
+    chat.starting = asked
+    const { threadId, earlierChanges } = await asked.finally(() => (chat.starting = undefined))
     chat.later.splice(0, appliedCount)
     if (chat.later.length === 0) chat.laterMode = chat.laterAccount = undefined
     if (chat.removed) {
@@ -2892,13 +2892,26 @@ export function createChatService(deps: {
     chat.folder = ''
   }
 
+  /** Ends a start on the server. The start is sent again when the connection went, however long
+      that takes, and a Stop only for a moment: one that ran out meanwhile goes right behind it. */
+  function endStart(chat: Open, start: Promise<unknown>) {
+    request('thread.interrupt', { threadId: chat.ui }).catch(() => {
+      if (connection.state === 'open') return
+      const heard = connection.onState((state) => {
+        if (state !== 'open') return
+        heard()
+        if (chat.starting === start) endStart(chat, start)
+      })
+    })
+  }
+
   /** Stop before the server has the chat: from the press on it is at rest, with what was written
       back in its box, and its start is called off there. What is sent next starts it anew. */
   function callOff(chat: Open) {
     const items = pending.cancelAll(chat.ui)
     chat.onTheWay = Math.max(0, chat.onTheWay - items.length)
     // One that was not asked for yet is not made (`start`).
-    if (chat.starting) void request('thread.interrupt', { threadId: chat.ui }).catch(() => {})
+    if (chat.starting) endStart(chat, chat.starting)
     for (const { id, data } of items) {
       outbox.forget(id)
       const setup = foldSetupChanges(data.setup, chat.later, sourceOf)
