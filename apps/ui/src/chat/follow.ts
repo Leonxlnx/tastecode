@@ -1,5 +1,5 @@
 import { reducedMotion } from '../pages/motion'
-import { awayFrom, placeAt, placeStands, type Place } from './place'
+import { awayFrom, placeAt, placeStands, REWRAPPED, type Place } from './place'
 import { AFTER_STALL_MS, STALL_MS, stalls } from './reveal-clock'
 
 /** Sent to the end (Latest, a message sent), it eases there. */
@@ -75,11 +75,8 @@ export function readFrom(el: Element): boolean {
     message sent): a glide of Find's that is still under way gives way to that (FindBar.tsx). */
 export const PUT = 'yl-put'
 
-/** The column was laid out for another width and the view is where it was in it: the turn window
-    draws what is on the screen now (window.ts). */
-export const REWRAPPED = 'yl-rewrapped'
-/** For this long after that, what stood at the view's top is kept there while the rest settles
-    (turns come back into the page, code is painted). */
+/** For this long after the column was laid out for another width, what stood at the view's top is
+    kept there while the rest settles (turns come back into the page, code is painted). */
 const REWRAP_MS = 2000
 /** For this long after the window or the column changed its width, a scroll nobody asked for is the
     browser's: laid out wider for a moment (the shell measures where the panel and the sidebar go),

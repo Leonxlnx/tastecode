@@ -14,6 +14,10 @@ type Step = {
   below: number
 }
 
+/** The column was laid out for another width and the view is where it was in it: the turn window
+    draws what is on the screen now (window.ts). */
+export const REWRAPPED = 'yl-rewrapped'
+
 export type Place = { turn: string | null; steps: Step[] }
 
 /** A paragraph this far under the view's top still says better where that is than the reply it

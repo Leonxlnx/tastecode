@@ -28,7 +28,7 @@ import {
   type RefObject,
 } from 'react'
 import { flushSync } from 'react-dom'
-import { REWRAPPED } from './follow'
+import { REWRAPPED } from './place'
 
 /** Turns drawn when a long chat opens: more than the newest turns it comes with from the
     server (NEWEST_TURNS, 30), so it opens as before. */

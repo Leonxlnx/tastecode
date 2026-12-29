@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { followEnd, GREW, keepViews, MEASURED, REWRAPPED, walks } from './follow'
+import { followEnd, GREW, keepViews, MEASURED, walks } from './follow'
+import { REWRAPPED } from './place'
 import { stalls } from './reveal-clock'
 
 /** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
