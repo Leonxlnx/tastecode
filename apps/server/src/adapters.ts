@@ -213,6 +213,12 @@ export interface AgentSession {
   stopBackgroundTask?(taskId: string): Promise<void>
   /** The session cannot accept more work; its terminal events have already been emitted. */
   onDisconnected?(listener: () => void): () => void
+  /**
+   * Names the newest part of the conversation this session has to have saved, for whoever copies
+   * its saved session (`SavedSession.through`): an agent writes its file a little after it says
+   * that a turn ended. Opaque; absent where the agent has no such mark, or nothing to save yet.
+   */
+  savedThrough?(): string | undefined
   /** Provider reported or rotated the opaque identity needed after a restart. */
   onProviderSessionId?(listener: (providerSessionId: string) => void): void
   /**
@@ -245,6 +251,8 @@ export type SavedSession = {
   providerSessionId: string
   /** That account's folder; absent for the default account. */
   accountHome?: string | undefined
+  /** What the saved session has to hold before it is copied (`AgentSession.savedThrough`). */
+  through?: string | undefined
 }
 
 export type ProviderRuntime = {
@@ -1058,7 +1066,11 @@ function codexRuntime(
       if (from) {
         return adapter.forkThread(
           workspacePath,
-          { threadId: from.providerSessionId, accountHome: from.accountHome },
+          {
+            threadId: from.providerSessionId,
+            accountHome: from.accountHome,
+            through: from.through,
+          },
           options,
         )
       }
@@ -1227,6 +1239,7 @@ function claudeRuntime(
       return () => adapter.off('commandsChanged', listener)
     },
     hasBackgroundWork: () => adapter.hasBackgroundWork(),
+    savedThrough: () => adapter.savedThrough(),
     onBackgroundTasksLost: (listener) => adapter.on('backgroundTasksLost', listener),
     onBackgroundWorkChanged: (listener) => {
       adapter.on('backgroundWorkChanged', listener)
@@ -1275,7 +1288,11 @@ function claudeRuntime(
       return startedSession(sessionFor(adapter, undefined), () =>
         adapter.forkThread(
           workspacePath,
-          { threadId: from.providerSessionId, accountHome: from.accountHome },
+          {
+            threadId: from.providerSessionId,
+            accountHome: from.accountHome,
+            through: from.through,
+          },
           {
             model: options.model,
             effort: options.effort,

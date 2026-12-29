@@ -3212,9 +3212,11 @@ export class Orchestrator {
       return undefined
     try {
       const accountHome = threadAccountHome(this.#accounts, stored)
+      const through = this.#threads.get(threadId)?.session.savedThrough?.()
       return {
         providerSessionId: stored.providerSessionId ?? stored.id,
         ...(accountHome === undefined ? {} : { accountHome }),
+        ...(through === undefined ? {} : { through }),
       }
     } catch {
       // Its account was removed: nothing is left to carry on.
