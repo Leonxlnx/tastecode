@@ -325,6 +325,8 @@ type Open = {
   stopAsked?: Promise<void> | undefined
   /** The last Stop the server was asked for, until it answers. */
   stopSent?: Promise<unknown> | undefined
+  /** A moment after a Stop: whether the chat, shown stopped, still runs on the server. */
+  stopCheck?: ReturnType<typeof setTimeout> | undefined
   /** How many messages to it are on their way: sent from the window, not yet answered by the
       server. */
   onTheWay: number
@@ -378,6 +380,11 @@ type PendingSendData = {
   /** Written before the server had the chat. */
   early: boolean
 }
+
+/** How long after a Stop the window makes sure that the server runs nothing in the chat. */
+export const STOP_CHECK_MS = 4_000
+/** How often it asks again for a turn that runs on, before the chat shows it running. */
+const STOP_AGAIN = 3
 
 /** How long a message left over for a chat that isn't listed is kept in case the chat comes back. */
 export const HIDDEN_KEPT_MS = 90 * 24 * 60 * 60 * 1_000
@@ -1160,6 +1167,7 @@ export function createChatService(deps: {
       // Stop was pressed for the message this turn is for: it ends here as it starts.
       if (event.type === 'turn.started' && lives.get(threadId)?.stopping) cut(chat)
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
+        clearTimeout(chat.stopCheck)
         // Read again once somebody looks at it anew: nothing is added under the eye.
         if (chat.mirror.short) chat.stale = 'whole'
         chat.elsewhere = false
@@ -2436,9 +2444,50 @@ export function createChatService(deps: {
     else if (last) turnEnded(chat, last.event)
   }
 
+  /** Shown stopped here, with nothing on its way that would start a turn. */
+  function showsStopped(chat: Open): boolean {
+    if (chat.removed || chat.elsewhere || chat.loading || chats.get(chat.ui) !== chat) return false
+    const live = lives.get(chat.thread ?? '')
+    return chat.mirror.cutting !== undefined || !(live && (live.running || live.starting))
+  }
+
+  /** A Stop can be lost: the chat then said that it had stopped, over an agent that worked on and
+      whose words were hidden here. A moment later the server is asked, and told again. */
+  function checkStop(chat: Open, again = 0) {
+    clearTimeout(chat.stopCheck)
+    chat.stopCheck = setTimeout(() => void madeSure(chat, again), STOP_CHECK_MS)
+  }
+
+  async function madeSure(chat: Open, again: number): Promise<void> {
+    const threadId = chat.thread
+    if (!threadId || !showsStopped(chat)) return
+    // The server is still at that Stop, or cannot be asked now.
+    if (chat.stopSent || connection.state !== 'open') return checkStop(chat, again)
+    const now = await request('thread.history', {
+      threadId,
+      afterSeq: Number.MAX_SAFE_INTEGER,
+      peek: true,
+    }).catch(() => undefined)
+    if (!showsStopped(chat)) return
+    if (!now || chat.stopSent) return checkStop(chat, again)
+    if (!now.running) return cutDone(chat)
+    if (again < STOP_AGAIN) {
+      chat.stopAsked = undefined
+      void askStop(chat, threadId)
+      return checkStop(chat, again + 1)
+    }
+    // It cannot be stopped: the chat shows what runs in it, and Stop can be pressed again.
+    restsNow(threadId)
+    stopOver(threadId, true)
+    chat.cutting = false
+    chat.mirror.cutOver()
+    await reread(chat)
+  }
+
   function sendStop(chat: Open, threadId: string): Promise<unknown> {
     const sent = request('thread.interrupt', { threadId })
     chat.stopSent = sent
+    checkStop(chat)
     const answered = () => {
       if (chat.stopSent === sent) chat.stopSent = undefined
     }
@@ -2467,6 +2516,7 @@ export function createChatService(deps: {
     const runs = chat.mirror.cutTurn() || lives.get(chat.thread)?.running === true
     if (!runs) return
     chat.cutting = true
+    checkStop(chat)
     restsNow(chat.thread)
     flush(chat)
   }
@@ -2717,8 +2767,10 @@ export function createChatService(deps: {
         // The server ends the stopped turn before it answers (Stopped by you); refused, the
         // chat shows its turn running again and says why.
         await askStop(chat, threadId)
-        // Stopped too, the next one keeps the chat at rest.
-        if (number === chat.stopTo && stopping(lives, threadId, false)) tellList()
+        // Stopped too, the next one keeps the chat at rest. So does its turn, until the server has
+        // ended it: the list would say that a chat works that is shown stopped.
+        const ended = number === chat.stopTo && chat.mirror.cutting === undefined
+        if (ended && stopping(lives, threadId, false)) tellList()
       }
       schedule(chat)
     } catch (error) {

@@ -17,7 +17,7 @@ import {
   turnStarted,
   type Answers,
 } from './chat.test-support'
-import { FLUSH_MS } from './service'
+import { FLUSH_MS, STOP_CHECK_MS } from './service'
 
 const roster = makeRoster(
   [makeSource('codex', 'Codex', {}, [makeModel('gpt-5.5', 'GPT-5.5', true)])],
@@ -303,5 +303,55 @@ describe('Stop', () => {
     expect(h.state()).toBe('idle')
     expect(h.since(pressed).some((event) => 'add' in event)).toBe(false)
     expect(h.latestInfo().since).toBe(0)
+  })
+
+  it('stops a turn again that the server runs on with, and never lists it as working', async () => {
+    let running = true
+    let stops = 0
+    const taken = deferred()
+    const h = await working({
+      'thread.history': () => runningHistory('t1', { running }),
+      // The first one found nothing to stop, as it was read before its message counted.
+      'thread.interrupt': () => {
+        if (++stops > 1) {
+          running = false
+          h.push(turnCompleted('t2', 'interrupted'))
+        }
+        return {}
+      },
+      'thread.sendTurn': () => taken.promise,
+    })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.send('go on')
+    await wait()
+    h.stop()
+    await wait()
+    expect(stops).toBe(1)
+    h.push(turnStarted('t2'))
+    taken.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(h.state()).toBe('idle')
+    await wait(STOP_CHECK_MS)
+    expect(stops).toBe(2)
+    expect(h.state()).toBe('idle')
+    // What you send then runs as ever, and nothing asks for a further Stop.
+    await wait(STOP_CHECK_MS * 5)
+    expect(stops).toBe(2)
+  })
+
+  it('shows a turn running that no Stop ends', async () => {
+    const h = await working({ 'thread.interrupt': () => ({}) })
+    h.stop()
+    await wait()
+    expect(h.state()).toBe('idle')
+    await wait(STOP_CHECK_MS * 6)
+    expect(h.state()).toBe('running')
+    expect(h.asked('thread.interrupt')).toHaveLength(4)
+    const from = h.out.length
+    h.push(itemStarted({ id: 'm3', type: 'message', role: 'assistant' }))
+    h.push({ type: 'item.delta', turnId: 't1', itemId: 'm3', textDelta: 'Still here' })
+    await wait()
+    expect(h.since(from).some((event) => 'add' in event)).toBe(true)
   })
 })
