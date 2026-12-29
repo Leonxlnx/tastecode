@@ -213,7 +213,7 @@ import {
   switchProject,
   useWorkspace,
 } from './workspace'
-import { openFeedback } from './features/feedback/feedback'
+import { FEEDBACK_OFF, openFeedback, useCanSendFeedback } from './features/feedback/feedback'
 import { workUntil } from './chat/Until'
 import {
   NEEDS_FOLDER,
@@ -587,6 +587,7 @@ export function Composer({
   const put = useRef<string | null>(null)
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
+    feedback: useCanSendFeedback(),
     ...(info?.can?.fork === false ? { fork: false } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: effortLevels(inUse) } : {}),
@@ -887,8 +888,12 @@ export function Composer({
         return 'kept'
       }
     } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
-    else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
-    else if (name === 'status') setStatusOpen(true)
+    else if (name === 'feedback') {
+      if (!openFeedback('slash_command', { message: rest, chat: chat?.id })) {
+        stay(FEEDBACK_OFF)
+        return 'kept'
+      }
+    } else if (name === 'status') setStatusOpen(true)
     else if (name === 'parallel') {
       const cwd = chat ? chat.cwd : folder
       if (!agent || !cwd) {
@@ -1179,6 +1184,8 @@ export function Composer({
       : ''
     // Words after one that takes none are still yours: sent, or left in the box they're for.
     const lead = now[0] && 'text' in now[0] ? now[0].text : ''
+    // Never let a typed feedback draft fall through to the chat when the inbox is absent.
+    if (!context.feedback && /^\s*\/feedback(?:\s|$)/.test(lead)) return stay(FEEDBACK_OFF)
     const own = lead.trimStart().startsWith('/')
       ? ownCommand(lead, !!chat, context)?.name
       : undefined

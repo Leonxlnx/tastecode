@@ -35,6 +35,12 @@ vi.mock('./host', async (original) => ({
 }))
 /** The folder whose files take a while to list. */
 const slow = vi.hoisted(() => ({ read: Promise.resolve() }))
+const feedback = vi.hoisted(() => ({ enabled: false, open: vi.fn(() => true) }))
+vi.mock('./features/feedback/feedback', async (original) => ({
+  ...(await original<typeof import('./features/feedback/feedback')>()),
+  useCanSendFeedback: () => feedback.enabled,
+  openFeedback: feedback.open,
+}))
 /** Whether the server has groups of runs, and how a start of one goes. */
 const runs = vi.hoisted(() => ({ on: false, starts: true }))
 vi.mock('./features/parallel/parallel', async (original) => ({
@@ -122,6 +128,8 @@ const tell = (message: unknown) =>
 beforeEach(() => {
   made += 1
   sent.length = 0
+  feedback.enabled = false
+  feedback.open.mockClear()
   runs.on = false
   runs.starts = true
   localStorage.clear()
@@ -248,6 +256,37 @@ describe('before the agents are known', () => {
 })
 
 describe('a command picked from the menu', () => {
+  it('hides /feedback without an inbox and keeps a typed draft out of chat', async () => {
+    await draw()
+    await tell({
+      type: 'chat.commands',
+      cwd: 'E:/p',
+      commands: [{ name: 'feedback', description: 'Send feedback' }],
+    })
+    await type('/feedback')
+    expect(document.querySelector('.yl-slash:not([data-closing])')).toBeNull()
+    await type('/feedback The menu disappeared')
+    await press('Enter')
+    expect(field.textContent).toBe('/feedback The menu disappeared')
+    expect(feedback.open).not.toHaveBeenCalled()
+    expect(said()).toEqual([])
+  })
+
+  it('offers /feedback with an inbox and opens the sheet with the typed draft', async () => {
+    feedback.enabled = true
+    await draw()
+    await type('/feed')
+    expect(document.querySelector('.yl-slash')?.textContent).toContain('feedback')
+    await type('/feedback The menu disappeared')
+    await press('Enter')
+    expect(feedback.open).toHaveBeenCalledWith('slash_command', {
+      message: 'The menu disappeared',
+      chat: chatOf().id,
+    })
+    expect(said()).toEqual([])
+    expect(field.textContent).toBe('')
+  })
+
   it('runs with Enter, though only its first letters were typed', async () => {
     const ran: string[] = []
     await draw({}, { onCommand: (name) => void ran.push(name) })

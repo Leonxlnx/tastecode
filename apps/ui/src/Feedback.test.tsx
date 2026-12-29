@@ -16,8 +16,10 @@ vi.mock('./host', () => ({
   },
 }))
 vi.mock('./running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./settings/Usage', () => ({ usageAvailable: false }))
 
 const { FeedbackSheet } = await import('./Feedback')
+const { paletteActions, profilePick } = await import('./features/entries')
 const { FEEDBACK_MAX, keepFeedback, keptFeedback, openFeedback, NOT_SENT } =
   await import('./features/feedback/feedback')
 const { useNotice, doneNotice } = await import('./features/sidebar/store')
@@ -72,6 +74,24 @@ afterEach(() => {
 })
 
 describe('Send feedback', () => {
+  it('only opens from Help, search or /feedback while the inbox is available', async () => {
+    const action = () => paletteActions().find((item) => item.id === 'feedback')
+    const previous = action()!
+    await hear({ type: 'feedback.status', status: { known: true, enabled: false } })
+    expect(action()).toBeUndefined()
+    expect(profilePick('help-1')).toBe(false)
+    expect(openFeedback('slash_command')).toBe(false)
+    act(() => previous.run())
+    expect(field()).toBeNull()
+    expect(fake.sent).not.toContainEqual({ type: 'feedback.check' })
+
+    await hear({ type: 'feedback.status', status: { known: true, enabled: true } })
+    expect(action()?.label).toBe('Send feedback…')
+    act(() => void profilePick('help-1'))
+    expect(field()).not.toBeNull()
+    await close()
+  })
+
   it('has a text that was not sent again when it opens', async () => {
     await open()
     await type('The diff jumps when I scroll.')

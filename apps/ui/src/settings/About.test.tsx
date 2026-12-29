@@ -8,17 +8,22 @@ import { About } from './About'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../chat/store', () => ({ openLink: vi.fn() }))
+const feedback = vi.hoisted(() => ({ enabled: false, open: vi.fn() }))
+vi.mock('../features/feedback/feedback', () => ({
+  useCanSendFeedback: () => feedback.enabled,
+  openFeedback: feedback.open,
+}))
 vi.mock('../host', () => ({ host: { engine: true, on: () => () => {}, send: () => {} } }))
 const signals = vi.hoisted(() => ({
   update: { status: 'current', currentVersion: '1.2.3' } as UpdateState,
   install: { phase: 'idle' } as InstallState,
   check: vi.fn(async () => undefined),
+  source: vi.fn(async () => ({ localCommit: '123456789', upToDate: true })),
   requestInstall: vi.fn(async () => {}),
 }))
 vi.mock('../signals', () => ({
   updates: {
     check: signals.check,
-  source: vi.fn(async () => ({ localCommit: '123456789', upToDate: true })),
     source: signals.source,
     requestInstall: signals.requestInstall,
   },
@@ -155,24 +160,19 @@ describe('Settings › About › open-source licences', () => {
 })
 
 describe("Settings › About's updates", () => {
-  const draw = (update: UpdateState) => {
-    signals.update = update
-    act(() => root.render(<About />))
-    return [...host.querySelectorAll('button')].find((button) =>
-      /^(Update now|Try again|Check for updates)/.test(button.getAttribute('aria-label') ?? ''),
   beforeEach(() => {
     signals.check.mockClear()
     signals.source.mockClear()
   })
 
+  const draw = (update: UpdateState) => {
+    signals.update = update
+    act(() => root.render(<About />))
+    return [...host.querySelectorAll('button')].find((button) =>
+      /^(Update now|Try again|Check for updates)/.test(button.getAttribute('aria-label') ?? ''),
     )!
   }
 
-  it('is one button from the check to the update, and says which version', async () => {
-    const first = draw({ status: 'idle', currentVersion: '1.2.3' })
-    expect(first.getAttribute('aria-label')).toBe('Check for updates')
-    signals.update = {
-      status: 'downloading',
   it('shows only the version of a packaged test build even with a server', async () => {
     Object.assign(shell!, { testBuild: true })
     const currentVersion = '0.6.0-test.2986+8ae3709'
@@ -199,6 +199,11 @@ describe("Settings › About's updates", () => {
     expect(signals.source).not.toHaveBeenCalled()
   })
 
+  it('is one button from the check to the update, and says which version', async () => {
+    const first = draw({ status: 'idle', currentVersion: '1.2.3' })
+    expect(first.getAttribute('aria-label')).toBe('Check for updates')
+    signals.update = {
+      status: 'downloading',
       currentVersion: '1.2.3',
       version: '1.3.0',
       progress: 40,
@@ -262,12 +267,29 @@ describe("Settings › About's updates", () => {
 })
 
 describe('Settings › About › its links', () => {
+  afterEach(() => {
+    feedback.enabled = false
+  })
+
+  it('opens the feedback sheet in the app only with an inbox', async () => {
+    const { openLink } = await import('../chat/store')
+    vi.mocked(openLink).mockClear()
+    feedback.enabled = true
+    await act(async () => root.render(<About />))
+    const rows = [...host.querySelectorAll<HTMLButtonElement>('.f-set__go')]
+    const labels = rows.map((row) => row.querySelector('.yl-set__label')?.textContent)
+    expect(labels.slice(0, 3)).toEqual(['Documentation', 'Send feedback', 'What’s new'])
+    act(() => rows[1]!.click())
+    expect(feedback.open).toHaveBeenCalledWith('account_menu')
+    expect(openLink).not.toHaveBeenCalled()
+  })
+
   it('opens the help pages and the source in the browser', async () => {
     const { openLink } = await import('../chat/store')
     act(() => root.render(<About />))
+    expect(host.textContent).not.toContain('Send feedback')
     for (const [name, url] of [
       ['Documentation', /#readme$/],
-      ['Send feedback', /issues\/new$/],
       ['What’s new', /releases$/],
     ] as const) {
       const row = [...host.querySelectorAll('button')].find((one) =>

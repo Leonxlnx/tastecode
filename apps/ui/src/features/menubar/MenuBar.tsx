@@ -17,7 +17,7 @@ import { useScripts } from '../../panel/scripts'
 import { revealEntry } from '../../host'
 import { allProjects, useWorkspace } from '../../workspace'
 import { useEditors } from '../editors/editors'
-import { openFeedback } from '../feedback/feedback'
+import { openFeedback, useCanSendFeedback } from '../feedback/feedback'
 import { useKeys } from '../shortcuts/keys'
 import { waitingOf } from '../waiting/items'
 import { hasMenuBar, useMenuBar } from './bar'
@@ -103,6 +103,7 @@ function Rows({
   }, [])
   const keys = useKeys()
   const update = useUpdate()
+  const feedback = useCanSendFeedback()
   const look = useThemeChoice()
   const { level } = useZoom()
   const [editor] = useEditors(later)
@@ -144,6 +145,7 @@ function Rows({
         look,
         zoom: { level, in: canZoomIn(level), out: canZoomOut(level) },
         usage: usageAvailable,
+        feedback,
         closable: settingsOpen || pages.tabs.length > 1 || (panel.open && panel.pane !== null),
       },
       {
@@ -164,9 +166,7 @@ function Rows({
           if (at === 'idle' || at === 'current' || at === 'error') void updates.check()
         },
         help: (link) => helpLink(link === 'docs' ? 'Documentation' : 'What’s new'),
-        feedback: () => {
-          if (!openFeedback('account_menu')) helpLink('Send feedback')
-        },
+        feedback: () => openFeedback('account_menu'),
       },
     )
   })
