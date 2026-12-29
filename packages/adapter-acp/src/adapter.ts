@@ -1331,6 +1331,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       case 'turn_completed':
         this.#onXaiTurnCompleted(data)
         return
+      default:
+        for (const event of this.#streamer?.compaction(data.sessionUpdate, data.error) ?? [])
+          this.emit('event', event)
+        return
     }
     this.#emitBackgroundState()
   }

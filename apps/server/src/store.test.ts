@@ -2535,8 +2535,11 @@ describe('events', () => {
     }
   })
 
-  it("drops replay snapshots saved before replays kept each turn's token counts, once", () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-tokens-'))
+  it.each([
+    ["kept each turn's token counts", 'token_count_replay_snapshots_v1'],
+    ['joined a compaction told twice', 'joined_waits_replay_snapshots_v1'],
+  ])('drops replay snapshots saved before replays %s, once', (_what, version) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-version-'))
     const file = path.join(dir, 'replay.db')
     try {
       const seeded = new Store(file)
@@ -2546,9 +2549,7 @@ describe('events', () => {
       seeded.saveReplaySnapshot('t1', seq, [{ seq, event: message('without counts') }])
       seeded.close()
       const raw = new DatabaseSync(file)
-      raw
-        .prepare('DELETE FROM schema_migrations WHERE name = ?')
-        .run('token_count_replay_snapshots_v1')
+      raw.prepare('DELETE FROM schema_migrations WHERE name = ?').run(version)
       raw.close()
 
       const migrated = new Store(file)

@@ -5,7 +5,7 @@
  * with each, completed once the answer goes on. One the turn ended in is completed as failed:
  * the turn says itself how it ended.
  */
-import type { DomainEvent, Item } from '@harness/contracts'
+import { answeredLine, type DomainEvent, type Item } from '@harness/contracts'
 import type { ErrorNotification } from './schemas.js'
 
 /** What of a turn only comes once the service answers again. */
@@ -50,7 +50,7 @@ export class CodexRetries {
     for (const { item, was, attempt } of this.#open.values())
       this.#emit({
         type: 'item.completed',
-        item: { ...item, status: 'completed', text: `${was}. It answered on try ${attempt}.` },
+        item: { ...item, status: 'completed', text: answeredLine(was, attempt) },
       })
     this.#open.clear()
   }

@@ -199,6 +199,17 @@ describe('a Codex turn that ends while its work still runs', () => {
     expect(lifecycle(events)).toEqual(['exec-server started', 'turn interrupted'])
   })
 
+  it('does not call a compaction done that the turn ended in', async () => {
+    const { events, started, endTurn } = await runningTurn()
+    started({ type: 'contextCompaction', id: 'compaction-1' }, 1_000)
+    endTurn('completed')
+    expect(lifecycle(events)).toEqual([
+      'compaction-1 started',
+      'compaction-1 failed',
+      'turn completed',
+    ])
+  })
+
   it('says that it asks again, and that the answer goes on', async () => {
     const { rpc, events, started, endTurn } = await runningTurn()
     const retry = (message: string, codexErrorInfo: JsonRpcValue = 'other') =>

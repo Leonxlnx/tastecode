@@ -3,12 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import type {
-  DomainEvent,
-  Item,
-  ProviderHistorySession,
-  ProviderHistorySource,
-  ProviderLiveSession,
+import {
+  compactedLine,
+  notCompactedLine,
+  type DomainEvent,
+  type Item,
+  type ProviderHistorySession,
+  type ProviderHistorySource,
+  type ProviderLiveSession,
 } from '@harness/contracts'
 import { callText, exitCode, toolKind } from './events.js'
 
@@ -21,7 +23,7 @@ import { callText, exitCode, toolKind } from './events.js'
 const DATABASE = 'opencode.db'
 
 /** Counted up when this reader reads more of a session, so chats read before are read again. */
-const READER = 3
+const READER = 4
 
 const SYSTEM_INSTRUCTIONS_OPEN = '<system-instructions>\n'
 const SYSTEM_INSTRUCTIONS_CLOSE = '\n</system-instructions>\n\n'
@@ -261,6 +263,9 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
     if (owner) byMessage.set(owner, [...(byMessage.get(owner) ?? []), part])
   }
   const turns: Turn[] = []
+  /** The words of the last prompt, and how far a compaction is that it no longer fitted in. */
+  let asked = ''
+  let tooLarge: 'compacting' | 'compacted' | undefined
   for (const row of messages) {
     const id = text(row['id'])
     const data = parsed(row['data'])
@@ -272,10 +277,19 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
         const value = parsed(part['data'])
         return value && !addedByOpenCode(value) ? [value] : []
       })
+      const compaction = sent.find((part) => part['type'] === 'compaction')
+      if (compaction) {
+        tooLarge = compaction['overflow'] === true ? 'compacting' : undefined
+        continue
+      }
       const words = sent.flatMap((part): string[] =>
         part['type'] === 'text' && text(part['text']) ? [text(part['text'])!] : [],
       )
       const files = sent.filter((part) => part['type'] === 'file')
+      const again = tooLarge === 'compacted' && withoutAttachedNames(words) === asked
+      tooLarge = undefined
+      if (again) continue
+      asked = withoutAttachedNames(words)
       // One OpenCode wrote itself (what a sub-agent's end is told with) starts no turn: the
       // reply to it goes on with the one before.
       const prompt = promptItem(id, words.join('\n'), files, createdAt)
@@ -285,6 +299,13 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
     const turn = turns.at(-1)
     if (!turn) continue
     turn.open = replyUnfinished(data)
+    // The reply that sums a chat up is what OpenCode goes on with, not an answer.
+    if (data['summary'] === true) {
+      const line = compactionItem(`${id}-compaction`, turn, data, createdAt)
+      if (line) turn.items.push(line)
+      if (tooLarge) tooLarge = line?.text === compactedLine() ? 'compacted' : undefined
+      continue
+    }
     for (const part of owned) {
       const partId = text(part['id'])
       const value = parsed(part['data'])
@@ -316,6 +337,33 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
     }
   }
   return turns.filter((turn) => turn.items.length)
+}
+
+/** The line of a compaction by its summary; none for one that was stopped or never ended. */
+function compactionItem(id: string, turn: Turn, data: Row, createdAt: number): Item | undefined {
+  const line = (value: string): Item => ({
+    id,
+    turnId: turn.id,
+    type: 'notice',
+    status: 'completed',
+    text: value,
+    createdAt,
+  })
+  const error = data['error'] as Row | null | undefined
+  if (error?.['name'] === 'MessageAbortedError') turn.open = true
+  else if (error) {
+    turn.failed = true
+    return line(notCompactedLine(errorMessage(error)?.split('\n', 1)[0]))
+  }
+  return turn.open ? undefined : line(compactedLine())
+}
+
+/**
+ * A prompt's words as they were typed. One that no longer fitted is put below the summary once
+ * more by OpenCode itself, with `[Attached image/png: a.png]` where a picture was.
+ */
+function withoutAttachedNames(words: readonly string[]): string {
+  return words.filter((one) => !/^\[Attached [^\s:]+: .*\]$/u.test(one)).join('\n')
 }
 
 /**

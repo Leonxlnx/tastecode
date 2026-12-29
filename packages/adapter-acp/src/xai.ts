@@ -6,6 +6,7 @@ import type {
   UserInputQuestion,
 } from '@harness/contracts'
 import { z } from 'zod'
+import { GROK_COMPACTION } from './compactions.js'
 import { asRecord, nonEmptyString } from './errors.js'
 import type { SessionUpdate } from './protocol.js'
 
@@ -173,6 +174,10 @@ export const XaiSessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
     duration_ms: optNum,
     output: optStr,
     will_wake: z.boolean().optional(),
+  }),
+  z.object({
+    sessionUpdate: z.enum(GROK_COMPACTION),
+    error: z.unknown().optional(),
   }),
   z.object({
     sessionUpdate: z.literal('turn_completed'),

@@ -45,7 +45,7 @@ import { leadOf } from './lead'
 import { withPaths } from './images'
 import { endedWithTurn, yetToStart } from './helpers'
 import { checkOf, withCheck } from './checks'
-import { parseToolCall } from '../core/dev'
+import { joinedWaits, parseToolCall, saysNotCompacted, waitKind } from '../core/dev'
 import {
   askedTool,
   askedWith,
@@ -159,6 +159,10 @@ type Dev = {
   counted?: boolean
   /** The page a command serves, as its output said it. */
   page?: string | undefined
+  /** For a line that is drawn once it is over: the last row there was when it began, and which
+      of such lines it was. */
+  after?: string | undefined
+  nth?: number
 }
 
 /** How the server names a turn it read from a chat another app saved (provider-history.ts). */
@@ -211,6 +215,17 @@ type Ask = {
 }
 
 type Question = { request: UserInputRequest; row?: string }
+
+type NoticeRow = Extract<ChatItem, { kind: 'notice' }>
+
+/** What one item says of a line that several tell together. */
+type WaitPart = { item: string; text: string }
+
+/** Which of the lines a long turn can have many of the words are. */
+function kindOf(text: string): Pick<NoticeRow, 'of'> {
+  const of = saysNotCompacted(text) ? 'failed' : waitKind(text)
+  return of ? { of } : {}
+}
 
 /** How a question ended that nobody answered (`user_input.resolved`). */
 function letGoOf(
@@ -295,6 +310,10 @@ export class ChatMirror {
   private listed = new Set<string>()
   /** The server's item behind a tool's row. */
   private readonly steps = new Map<string, string>()
+  /** What each line of a compaction or a retry tells: two of a kind with nothing to see between
+      them are one row, and either can be told again. */
+  private readonly waits = new Map<string, WaitPart[]>()
+  private lines = 0
   private errors = 0
   /** The row of a turn that ended on a stop just now: the server's restart notice, if it
       comes next, marks it cut off. */
@@ -472,7 +491,7 @@ export class ChatMirror {
         break
       case 'thread.error':
         if (ended && RESTART_NOTICES.has(event.message)) this.cutOff(ended)
-        else this.failed(event.message)
+        else this.failed(event.message, seq)
         break
       case 'plan.updated':
         this.tell({ tasks: event.steps.map((step) => ({ text: step.text, state: step.status })) })
@@ -593,34 +612,184 @@ export class ChatMirror {
     if (item.type === 'notice') {
       const notice = item.notice
       // An agent's own line in its words (a session that started without some of its tools).
-      if (!notice && item.text) {
-        this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
+      if (!notice && (item.text || was)) {
+        const row = was?.row ?? item.id
+        const after = was ? was.after : this.items[this.lastShown()]?.id
+        const nth = was?.nth ?? ++this.lines
+        this.devs.set(item.id, { row, item, seen: was?.seen ?? this.now(), after, nth })
         // One still open is something the agent waits for by itself: the line of the turn under
         // way says it, and the chat keeps a line of its own once it knows how it went. One the
         // turn ended in leaves none: the turn says how it ended.
         const waits = item.status === 'started' && this.turn?.id === item.turnId
-        if (waits) this.doing.waits(item.id, item.text)
+        if (waits && item.text) this.doing.waits(item.id, item.text)
         else this.doing.ended(item.id)
         this.tellDoing()
-        if (item.status === 'completed') this.put({ id: item.id, kind: 'notice', text: item.text })
+        if (item.status === 'completed' && item.text) this.lineOf(item, item.text)
+        else if (item.status !== 'started') this.unsay(item.id, row)
         return
       }
       if (!notice) return
-      const fresh = !this.at.has(item.id)
-      this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
-      this.notices.add(item.id)
+      // Moved on at once: one line, of where the chat is now.
+      const before = this.lineBefore(this.unsentFrom(this.items.length))
+      const earlier = before && this.devs.get(before.id)?.item.notice
+      const joins = before && earlier && earlier.reason === notice.reason
+      const row = was?.row ?? (joins ? before.id : item.id)
+      const fresh = !this.at.has(row)
+      const dev: Dev = { row, item, seen: was?.seen ?? this.now() }
+      this.devs.set(row, dev).set(item.id, dev)
+      this.notices.add(row)
       this.put({
-        id: item.id,
+        id: row,
         kind: 'notice',
         text: this.noticeText(notice),
         ...(notice.reason === 'session_missing' ? { tone: 'warn' as const } : {}),
       })
-      if (fresh) this.aboveUnsent(item.id)
+      if (fresh) this.aboveUnsent(row)
       // The server's line takes the place of the one shown while the move ran.
       for (const move of this.moves) this.endMove(move)
       return
     }
     this.did(item, was)
+  }
+
+  /** An agent's own line, where what it tells of began (there it stands in a log too), or in the
+      line before it that tells the same. */
+  private lineOf(item: Item, text: string): void {
+    const dev = this.devs.get(item.id)!
+    if (this.at.has(dev.row)) {
+      const told = this.waits.get(dev.row)
+      // One read from an older page stands by itself.
+      if (!told) return this.put({ id: dev.row, kind: 'notice', text, ...kindOf(text) })
+      return this.sayWaits(
+        dev.row,
+        told.map((one) => (one.item === item.id ? { ...one, text } : one)),
+      )
+    }
+    let place = (this.at.get(dev.after ?? '') ?? this.items.length - 1) + 1
+    // One that began before it at the same place, and was over first, stays above it.
+    const above = (row: ChatItem | undefined) => {
+      const other = row && this.devs.get(row.id)
+      return other?.nth !== undefined && other.after === dev.after && other.nth < dev.nth!
+    }
+    while (dev.after !== undefined && above(this.items[place])) place++
+    const waits = waitKind(text) !== undefined
+    const part = { item: item.id, text }
+    const before = waits ? this.lineBefore(place) : undefined
+    const told = before && this.waits.get(before.id)
+    if (told && this.devs.get(before.id)?.item.turnId === item.turnId)
+      return this.sayWaits(before.id, [...told, part])
+    this.putAt({ id: item.id, kind: 'notice', text, ...kindOf(text) }, place)
+    this.aboveUnsent(item.id)
+    if (waits) this.sayWaits(item.id, [part])
+  }
+
+  /** What a line about waits tells now. It is worded anew with those of its turn it stands among,
+      as the server words them from a log: each two that say it together are one, under the first
+      one's id, and what turns out not to belong to the others is a line of its own again. */
+  private sayWaits(row: string, parts: WaitPart[]): void {
+    this.waits.set(row, parts)
+    const turn = this.devs.get(parts[0]!.item)?.item.turnId
+    const joins = (one: NoticeRow | undefined) =>
+      one && this.waits.has(one.id) && this.devs.get(one.id)?.item.turnId === turn ? one : undefined
+    const rows = [row]
+    for (let one = joins(this.lineBefore(this.at.get(row)!)); one;) {
+      rows.unshift(one.id)
+      one = joins(this.lineBefore(this.at.get(one.id)!))
+    }
+    for (let one = joins(this.lineAfter(this.at.get(row)!)); one;) {
+      rows.push(one.id)
+      one = joins(this.lineAfter(this.at.get(one.id)!))
+    }
+    // In a log they stand in the order they began in.
+    const nth = (part: WaitPart) => this.devs.get(part.item)!.nth!
+    const all = rows.flatMap((id) => this.waits.get(id)!).sort((a, b) => nth(a) - nth(b))
+    const lines: { text: string; parts: WaitPart[] }[] = []
+    for (const part of all) {
+      let line = { text: part.text, parts: [part] }
+      for (let above = lines.at(-1); above; above = lines.at(-1)) {
+        const text = joinedWaits(above.text, line.text)
+        if (text === undefined) break
+        line = { text, parts: [...above.parts, ...line.parts] }
+        lines.pop()
+      }
+      lines.push(line)
+    }
+    let place = this.at.get(rows[0]!)!
+    const ids = new Set(lines.map((line) => line.parts[0]!.item))
+    for (const id of rows) {
+      this.waits.delete(id)
+      if (!ids.has(id) && this.drop(id) && !this.quiet) this.resetOwed = true
+    }
+    for (const { text, parts: told } of lines) {
+      const id = told[0]!.item
+      this.waits.set(id, told)
+      for (const one of told) this.devs.get(one.item)!.row = id
+      const shown = this.rowAt(id)
+      const line = { id, kind: 'notice' as const, text, ...kindOf(text) }
+      if (!shown) this.putAt(line, place)
+      else if (shown.kind !== 'notice' || shown.text !== text) this.put(line)
+      place = this.at.get(id)! + 1
+    }
+  }
+
+  /** What an item said is taken back: it was stopped after all. */
+  private unsay(item: string, row: string): void {
+    const place = this.at.get(row)
+    if (place === undefined) return
+    this.devs.get(item)!.row = item
+    const left = (this.waits.get(row) ?? []).filter((one) => one.item !== item)
+    if (left.length > 0) return this.sayWaits(row, left)
+    this.waits.delete(row)
+    if (this.drop(row) && !this.quiet) this.resetOwed = true
+    // The two it stood between can be one line now.
+    const above = this.lineBefore(place)
+    const told = above && this.waits.get(above.id)
+    if (told) this.sayWaits(above.id, told)
+  }
+
+  /** Puts a new row at a place among the others. */
+  private putAt(row: ChatItem, place: number): void {
+    this.put(row)
+    if (place >= this.items.length - 1) return
+    this.items.splice(place, 0, ...this.items.splice(this.items.length - 1, 1))
+    this.reindex()
+    if (!this.quiet) this.resetOwed = true
+  }
+
+  /** The place of the last row that is drawn, and stays where it is. */
+  private lastShown(): number {
+    let index = this.items.length - 1
+    while (index >= 0) {
+      if (!this.staysElsewhere(this.items[index]!.id)) break
+      index -= 1
+    }
+    return index
+  }
+
+  /** A message that waits for the turn to end, and the line of a move under way: neither is where
+      it stays. */
+  private staysElsewhere(id: string): boolean {
+    return this.waiting.has(id) || this.moves.has(id)
+  }
+
+  /** The line over a place, with nothing to see between the two. */
+  private lineBefore(place: number): NoticeRow | undefined {
+    return this.lineNext(place, -1)
+  }
+
+  /** The line under the row at a place, with nothing to see between the two. */
+  private lineAfter(place: number): NoticeRow | undefined {
+    return this.lineNext(place, 1)
+  }
+
+  private lineNext(place: number, step: 1 | -1): NoticeRow | undefined {
+    for (let at = place + step; ; at += step) {
+      const row = this.items[at]
+      if (row && this.staysElsewhere(row.id)) continue
+      if (row?.kind === 'notice') return row
+      if (row?.kind !== 'thinking' && row?.kind !== 'text') return undefined
+      if (row.live || row.text?.trim()) return undefined
+    }
   }
 
   /** Another agent's check of a turn: part of that turn's end, wherever the chat is by now. */
@@ -1150,10 +1319,18 @@ export class ChatMirror {
 
   /** The chat failed: it says so, what was open is closed, and the turn ends on it. A turn
       under way says it on its own line (endTurn); with none, a note does. */
-  private failed(message: string): void {
+  private failed(message: string, seq: number | undefined): void {
     const underWay = this.turn !== undefined && !this.at.has(`turn:${this.turn.id}`)
-    if (!underWay)
-      this.put({ id: `error:${++this.errors}`, kind: 'notice', text: message, tone: 'warn' })
+    // Said right above already, as a note or as how the turn ended: once is enough.
+    const last = this.items[this.lastShown()]
+    const told =
+      this.lineBefore(this.items.length)?.text === message ||
+      (last?.kind === 'turn' && last.error === message)
+    // Named by its place in the log: an older page has notes of its own (`prepend`).
+    if (!underWay && !told) {
+      const id = `error:${seq ?? `n${++this.errors}`}`
+      this.put({ id, kind: 'notice', text: message, tone: 'warn' })
+    }
     for (const [id, question] of this.questions) {
       const item = question.row ? this.rowAt(question.row) : undefined
       if (item?.kind === 'question' && item.state === 'open')
@@ -1402,7 +1579,12 @@ export class ChatMirror {
     if (!ask) return
     // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
     // a log too, where it stands after the step it allowed.
-    if (by !== undefined) this.note(`mode:${id}`, allowedBy(by ?? undefined), false)
+    if (by !== undefined) {
+      const text = allowedBy(by ?? undefined)
+      // Every ask that was open when the mode was chosen is answered at once: said once.
+      if (this.lineBefore(this.items.length)?.text !== text)
+        this.put({ id: `mode:${id}`, kind: 'notice', text, of: 'allowed' })
+    }
     if (!ask.row) {
       this.asks.delete(id)
       // In a log: the step it was about, if that runs, does so from the answer on.
@@ -1594,16 +1776,22 @@ export class ChatMirror {
   private aboveUnsent(id: string): void {
     const index = this.at.get(id)
     if (index === undefined) return
-    let start = index
+    const start = this.unsentFrom(index)
+    if (start === index) return
+    this.items.splice(start, 0, ...this.items.splice(index, 1))
+    this.reindex()
+    this.resetOwed = true
+  }
+
+  /** Where the messages that end at `end` begin which are shown but not said by the server yet. */
+  private unsentFrom(end: number): number {
+    let start = end
     while (start > 0) {
       const before = this.items[start - 1]!
       if (!this.sent.has(before.id) || this.waiting.has(before.id)) break
       start -= 1
     }
-    if (start === index) return
-    this.items.splice(start, 0, ...this.items.splice(index, 1))
-    this.reindex()
-    this.resetOwed = true
+    return start
   }
 
   private toEnd(id: string): void {
@@ -1756,8 +1944,8 @@ export class ChatMirror {
   }
 
   /** A line of the engine's own in the chat (a message that couldn't be sent, say). */
-  note(id: string, text: string, warn = true): void {
-    this.put({ id, kind: 'notice', text, ...(warn ? { tone: 'warn' as const } : {}) })
+  note(id: string, text: string): void {
+    this.put({ id, kind: 'notice', text, tone: 'warn' })
   }
 
   /** The line a move shows while it runs, above the message it is for; the server's own line
