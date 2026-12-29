@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fitOf, measureRow } from './row-fit'
+import { act, createElement, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import { WORD_CHANGED } from '../../pages/SwapText'
+import { fitOf, measureRow, useRowFit } from './row-fit'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // What the chat box's one row gives way by, and in which order (desktop.css reads it). The layout
 // itself is measured in a real browser, at every width.
@@ -121,5 +126,50 @@ describe('the row as it is measured', () => {
     const row = rowOf(true)
     row.setAttribute(WIDTH, '0')
     expect(measureRow(row)).toBeNull()
+  })
+})
+
+describe('the row as it is kept measured', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    document.body.innerHTML = ''
+  })
+
+  it('has its measures on it, and has them anew in the step that changes a word', async () => {
+    rects()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const row = rowOf(true)
+    const Kept = () => {
+      useRowFit(useRef(row))
+      return null
+    }
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    await act(async () => root.render(createElement(Kept)))
+    const at = (name: string) => row.style.getPropertyValue(name)
+    expect(at('--yl-w-effort')).toBe('63px')
+    const before = parseFloat(at('--yl-fit-account'))
+
+    // The effort says less, and nothing after a mode: no wait for an observer, which would cut the
+    // new word at the old one's width.
+    const effort = row.querySelector<HTMLElement>('.nd-effort-trigger')!
+    delete effort.dataset['keep']
+    const swap = effort.querySelector<HTMLElement>('.nd-swap')!
+    swap.querySelector<HTMLElement>('.nd-swap__measure')!.dataset['w'] = '30'
+    swap.dataset['w'] = '30'
+    swap.dispatchEvent(new Event(WORD_CHANGED, { bubbles: true }))
+    expect(at('--yl-w-effort')).toBe('30px')
+    expect(parseFloat(at('--yl-fit-account'))).toBe(before - 33)
+
+    await act(async () => root.unmount())
+    swap.querySelector<HTMLElement>('.nd-swap__measure')!.dataset['w'] = '50'
+    swap.dispatchEvent(new Event(WORD_CHANGED, { bubbles: true }))
+    expect(at('--yl-w-effort')).toBe('30px')
   })
 })

@@ -1,4 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react'
+import { WORD_CHANGED } from '../../pages/SwapText'
 
 /**
  * The chat box keeps its buttons on one row at every width. Where they do not all fit, they give
@@ -155,11 +156,13 @@ export function useRowFit(row: RefObject<HTMLElement | null>) {
       measure()
     })
     changes.observe(el, { childList: true, subtree: true })
+    el.addEventListener(WORD_CHANGED, measure)
     watch()
     measure()
     return () => {
       changes.disconnect()
       sizes.disconnect()
+      el.removeEventListener(WORD_CHANGED, measure)
     }
   }, [row])
 }
