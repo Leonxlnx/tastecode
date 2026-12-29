@@ -279,6 +279,59 @@ function lastSubagent(events: readonly DomainEvent[], itemId: string) {
   return last && 'item' in last ? last.item.subagent : undefined
 }
 
+// The names of these notifications are in the installed grok; none was captured in a run.
+describe('Grok compacts the conversation', () => {
+  const shown = (events: readonly DomainEvent[]) => [
+    ...new Map(
+      events.flatMap((event) =>
+        event.type === 'item.started' || event.type === 'item.completed'
+          ? [[event.item.id, `${event.item.status}: ${event.item.text}`] as const]
+          : [],
+      ),
+    ).values(),
+  ]
+
+  it('has one line for each time, between what it wrote', async () => {
+    const { adapter, fake, events, thread } = await startGrok()
+    await adapter.sendTurn(thread.id, 'Go on')
+    fake.text('On it.')
+    fake.xai({ sessionUpdate: 'auto_compact_started', percentage: 86 })
+    expect(shown(events)).toEqual(['completed: On it.', 'started: Compacting the conversation'])
+    fake.xai({ sessionUpdate: 'auto_compact_completed', tokens_before: 9, tokens_after: 1 })
+    fake.text('More.')
+    fake.xai({ sessionUpdate: 'auto_compact_started' })
+    fake.xai({ sessionUpdate: 'auto_compact_failed', error: { message: 'Too long' } })
+    // A helper that compacts its own conversation says so of that one.
+    fake.xai({ sessionUpdate: 'auto_compact_started' }, undefined, 'child-1')
+    fake.xai({ sessionUpdate: 'auto_compact_completed' }, undefined, 'child-1')
+    fake.text('Done.')
+    fake.endPrompt()
+    await tick()
+    expect(shown(events)).toEqual([
+      'completed: On it.',
+      'completed: Compacted the conversation',
+      'completed: More.',
+      'completed: The conversation could not be compacted: Too long',
+      'completed: Done.',
+    ])
+  })
+
+  it('leaves no line of one that was stopped, or that the turn ended in', async () => {
+    const { adapter, fake, events, thread } = await startGrok()
+    await adapter.sendTurn(thread.id, 'Go on')
+    fake.xai({ sessionUpdate: 'auto_compact_started' })
+    fake.xai({ sessionUpdate: 'auto_compact_cancelled', reason: 'user_cancelled' })
+    fake.xai({ sessionUpdate: 'auto_compact_started' })
+    fake.endPrompt('cancelled')
+    await tick()
+    expect(shown(events)).toEqual([
+      'failed: Compacting the conversation',
+      'failed: Compacting the conversation',
+    ])
+    expect(events.at(-1)).toMatchObject({ type: 'turn.completed', status: 'interrupted' })
+  })
+})
+
 describe('S104: Grok _x.ai/exit_plan_mode and stuck plan mode recovery', () => {
   it('surfaces _x.ai/exit_plan_mode as an approval in ask/auto mode and answers in Grok shape', async () => {
     const { adapter, fake, events, thread } = await startGrok('ask')
