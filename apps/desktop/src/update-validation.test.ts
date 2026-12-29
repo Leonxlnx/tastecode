@@ -14,6 +14,7 @@ describe('invalid source updates', () => {
 
   it.each([
     ['hdiutil', 'hdiutil: attach failed - image not recognized'],
+    ['hdiutil', 'hdiutil: attach failed - image not recognised'],
     ['codesign', 'code object is not signed at all'],
     ['codesign', 'a sealed resource is missing or invalid'],
     ['codesign', 'code or signature modified'],

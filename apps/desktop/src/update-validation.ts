@@ -13,7 +13,7 @@ export function invalidDmgToolOutput(tool: 'hdiutil' | 'codesign', error: unknow
   const output =
     'stderr' in error && typeof error.stderr === 'string' ? error.stderr : error.message
   return tool === 'hdiutil'
-    ? /image not recognized|no mountable file systems|checksum (?:is )?(?:invalid|mismatch)/i.test(
+    ? /image not recogni[sz]ed|no mountable file systems|checksum (?:is )?(?:invalid|mismatch)/i.test(
         output,
       )
     : /code object is not signed at all|code or signature (?:have been )?modified|a sealed resource is missing or invalid|invalid signature/i.test(
