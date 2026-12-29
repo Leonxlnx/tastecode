@@ -21,6 +21,7 @@ export const THREAD_ROW_TABLES = [
   'thread_questions',
   'recovery_errors',
   'queued_turns',
+  'queue_wakeups',
   'restore_undos',
   'withdrawn_prompts',
   'design_runs',
@@ -45,6 +46,7 @@ export const THREAD_DELETE_STEP_TABLES = [
   'history_keys',
   'history_state_events',
   'history_runs',
+  'removed_prompts',
 ] as const
 
 /**

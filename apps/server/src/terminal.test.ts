@@ -20,9 +20,71 @@ import {
   TerminalOutputBuffer,
   TerminalOutputScheduler,
 } from './terminal.js'
+import { TerminalViews } from './terminal-views.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
 describe('TerminalManager', () => {
+  it('reopens a tab after accepted close before native exit, preserving it on a rejected close', async () => {
+    const first = controlledPty({
+      kill: vi.fn().mockImplementationOnce(() => {
+        throw Error('refused')
+      }),
+    })
+    const second = controlledPty()
+    const views = new TerminalViews(vi.fn(), vi.fn(), new Set())
+    const manager = new TerminalManager(
+      {
+        onOutput: vi.fn(),
+        onClosing: (id) => views.closing(id),
+        onExit: (id) => views.exited(id),
+      },
+      {
+        spawnPty: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second),
+        processes: fakeProcesses({ inspect: () => [] }),
+      },
+    )
+    const socket = {
+      deviceId: 'phone',
+      OPEN: 1,
+      readyState: 1,
+      terminalWatches: new Set<string>(),
+      send: vi.fn(),
+      terminate: vi.fn(),
+    }
+    const open = () =>
+      views.open(socket, { owner: 'chat', folder: os.tmpdir(), columns: 80, rows: 24 }, () =>
+        manager.open('chat', os.tmpdir(), 80, 24),
+      )
+    const id = open()
+    expect(() => manager.close(id)).toThrow('refused')
+    expect(open()).toBe(id)
+    const closing = manager.close(id)
+    const replacement = open()
+    expect(replacement).not.toBe(id)
+    first.emitExit(0)
+    await closing
+    expect(open()).toBe(replacement)
+    second.emitExit(0)
+  })
+
+  it('reports a surviving foreground job when a phone is removed', async () => {
+    vi.useFakeTimers()
+    try {
+      const pty = controlledPty({ pid: 4100, kill: () => queueMicrotask(() => pty.emitExit(0)) })
+      const manager = new TerminalManager(
+        { onOutput: vi.fn(), onExit: vi.fn() },
+        { spawnPty: () => pty, processes: fakeProcesses({ list: async () => [jobMember] }) },
+      )
+      const result = expect(
+        manager.close(manager.open('script', os.tmpdir(), 80, 24), true),
+      ).rejects.toThrow(/survived SIGKILL/)
+      await vi.advanceTimersByTimeAsync(10000)
+      await result
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['owner', 'project:/workspace'])(
     'closes the lost workspace open for %s without spawning or touching another owner',
     async (owner) => {

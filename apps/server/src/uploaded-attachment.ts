@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { isVoiceMessage, VOICE_MESSAGE_MIME } from '@harness/contracts'
 import { ensurePrivateDirectory } from './safe-command-environment.js'
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1_024 * 1_024
@@ -130,7 +131,7 @@ export class KeptAttachments {
 
 /**
  * Keeps a picture that came as a data URL as a file named after what is in it, so the same
- * picture has the same path every time. Undefined for anything `readAttachmentImage` would
+ * picture has the same path every time. Undefined for anything `readAttachment` would
  * not read back.
  */
 export async function keepPicture(url: string, directory: string): Promise<string | undefined> {
@@ -176,14 +177,12 @@ function imageType(file: string): string | undefined {
 }
 
 /**
- * An attached image's bytes, for a client that cannot read this computer's
- * files. Anything that is not an image file of attachment size is refused.
+ * An attached image's or voice message's bytes, for a client that cannot read this
+ * computer's files. Any other file, and one over the attachment size, is refused.
  */
-export async function readAttachmentImage(
-  file: string,
-): Promise<{ mimeType: string; data: string }> {
-  const mimeType = imageType(file)
-  if (!mimeType) throw new Error('only images can be read')
+export async function readAttachment(file: string): Promise<{ mimeType: string; data: string }> {
+  const mimeType = imageType(file) ?? (isVoiceMessage(file) ? VOICE_MESSAGE_MIME : undefined)
+  if (!mimeType) throw new Error('only images and voice messages can be read')
   const info = await stat(file)
   if (!info.isFile()) throw new Error('the attachment is not a file')
   if (info.size > MAX_ATTACHMENT_BYTES) throw new Error('attachment exceeds the 25 MB limit')

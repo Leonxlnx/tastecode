@@ -1227,7 +1227,12 @@ describe('failed provider starts', () => {
     })
     store.append('persisted-thread', userMessage('u1', 'Main question', 't1'))
     try {
-      const side = await orchestrator.startSideThread('persisted-thread')
+      const side = await orchestrator.startSideThread('persisted-thread', { model: 'small' })
+      expect(store.threadSettings(side.id).model).toBe('small')
+      store.setThreadSettings(side.id, { model: 'chosen' })
+      const reopened = await orchestrator.startSideThread('persisted-thread', { model: 'small' })
+      expect(reopened.id).toBe(side.id)
+      expect(store.threadSettings(reopened.id).model).toBe('chosen')
       // One agent process: the Side chat's own. It reads the main chat's saved history.
       expect(sessions).toHaveLength(1)
       expect(store.thread(side.id)).toMatchObject({
@@ -2679,10 +2684,34 @@ describe('structured user input', () => {
     const { orchestrator, sessions } = harness()
     const thread = await orchestrator.startThread('codex', process.cwd(), {})
 
+    const session = sessions[0]!
+    const approval = vi.spyOn(session, 'respondToApproval')
+    session.emit({
+      type: 'approval.requested',
+      request: { id: 'brief-1', kind: 'command', command: 'test', createdAt: 0 },
+    })
+    session.emit({
+      type: 'user_input.requested',
+      request: {
+        id: 'brief-1',
+        turnId: 'one',
+        questions: [],
+        createdAt: 0,
+        autoResolutionMs: null,
+      },
+    })
+    expect(orchestrator.respondToApproval(thread.id, 'brief-1', 'deny', 'phone')).toEqual({})
+    expect(orchestrator.respondToApproval(thread.id, 'brief-1', 'approve', 'desktop')).toEqual({
+      alreadyAnswered: true,
+    })
+    expect(approval).toHaveBeenCalledTimes(1)
     orchestrator.respondToUserInput(thread.id, 'brief-1', {
       palette: ['Decide for me'],
     })
 
+    expect(orchestrator.respondToUserInput(thread.id, 'brief-1', {}, 'phone')).toEqual({
+      alreadyAnswered: true,
+    })
     expect(sessions[0]?.userInputs).toEqual([
       { requestId: 'brief-1', answers: { palette: ['Decide for me'] } },
     ])
@@ -4157,7 +4186,11 @@ describe('workspace paths', () => {
     await orchestrator.sendTurn(thread.id, 'hello')
 
     expect(startedIn).toEqual([resolvedPath])
-    expect(snapshot).toHaveBeenCalledWith(resolvedPath, { retainIn: expect.any(String) })
+    // Taken ahead of the prompt, and so with a signal, on a computer that has this folder.
+    expect(snapshot).toHaveBeenCalledWith(
+      resolvedPath,
+      expect.objectContaining({ retainIn: expect.any(String) }),
+    )
     expect(store.thread(thread.id)?.projectPath).toBe(projectPath)
     await orchestrator.disposeAll()
   })
@@ -5145,6 +5178,8 @@ describe('durable user submissions', () => {
         session.turnIds.push(turnId)
         await orchestrator.submitTurn(thread.id, 'Repeat this.', [], {}, submissionId)
         expect(store.hasUserSubmission(thread.id, submissionId)).toBe(true)
+        expect(await orchestrator.receivedSubmission(thread.id, submissionId)).toBe(true)
+        expect(await orchestrator.receivedSubmission(thread.id, 'absent')).toBe(false)
         session.emit(turnStarted(thread.id, turnId))
         if (emitsUserEcho) {
           session.emit(userMessage(`provider-${submissionId}`, 'Repeat this.', turnId, 'started'))
@@ -7079,6 +7114,33 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it('continues once at the known reset only when chosen, and sends the latest edit', async () => {
+      const { orchestrator, thread, session, firstId } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      const { resetAt, scheduled } = orchestrator.queue(thread.id)
+      expect(scheduled).toBe(false)
+      expect(resetAt).toBeGreaterThan(Date.now())
+      expect(() => orchestrator.continueQueue(thread.id, firstId, resetAt! + 1)).toThrow('changed')
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      try {
+        orchestrator.continueQueue(thread.id, firstId, resetAt!)
+        expect(orchestrator.queue(thread.id).scheduled).toBe(true)
+        orchestrator.continueQueue(thread.id, firstId, 0)
+        expect(orchestrator.queue(thread.id).scheduled).toBe(false)
+        orchestrator.continueQueue(thread.id, firstId, resetAt!)
+        orchestrator.updateQueuedTurn(thread.id, firstId, { text: 'edited' }, false)
+        readings(orchestrator, false)
+        await vi.advanceTimersByTimeAsync(resetAt! - Date.now() - 1)
+        expect(session.sent).toEqual(['running'])
+        await vi.advanceTimersByTimeAsync(1)
+      } finally {
+        vi.useRealTimers()
+      }
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'edited']))
+      await orchestrator.disposeAll()
+    })
+
     it('Send now sends exactly that one, and the rest follow as after a Stop', async () => {
       const { orchestrator, thread, session, firstId } = await waiting(true)
       session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
@@ -7102,6 +7164,112 @@ describe('several sessions at once', () => {
       await orchestrator.submitTurn(thread.id, 'next')
       await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first waiting']))
       await orchestrator.disposeAll()
+    })
+
+    it('keeps the owner across restarts and cancels only the removed phone’s wakeup', async () => {
+      const { orchestrator, thread, session, store, firstId } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      const at = orchestrator.queue(thread.id).resetAt!
+      orchestrator.continueQueue(thread.id, firstId, at, 'one')
+      await orchestrator.disposeAll()
+      const restarted = harness(undefined, store)
+      try {
+        restarted.orchestrator.restoreQueueWakeups()
+        restarted.orchestrator.cancelPhoneContinues('two')
+        expect(restarted.orchestrator.queue(thread.id).scheduled).toBe(true)
+        restarted.orchestrator.cancelPhoneContinues('one')
+        expect(restarted.orchestrator.queue(thread.id).scheduled).not.toBe(true)
+        expect(store.queueWakeups()).toEqual([])
+      } finally {
+        await restarted.orchestrator.disposeAll()
+      }
+    })
+
+    it('clears the scheduled wakeup and notifies clients on Stop all after restart', async () => {
+      const { orchestrator, thread, session, store, firstId } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      orchestrator.continueQueue(thread.id, firstId, orchestrator.queue(thread.id).resetAt!)
+      await orchestrator.disposeAll()
+      const restarted = harness(undefined, store)
+      try {
+        restarted.orchestrator.restoreQueueWakeups()
+        expect(restarted.orchestrator.queue(thread.id).scheduled).toBe(true)
+        await restarted.orchestrator.panicStop()
+        expect(restarted.orchestrator.queue(thread.id).scheduled).not.toBe(true)
+        expect(restarted.queueChanges).toContainEqual({ threadId: thread.id, itemIds: [] })
+        expect(store.queueWakeups()).toEqual([])
+      } finally {
+        await restarted.orchestrator.disposeAll()
+      }
+    })
+
+    it('keeps the queue paused when the wakeup cannot be removed from disk', async () => {
+      const { orchestrator, thread, session, store, firstId } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      const at = orchestrator.queue(thread.id).resetAt!
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      try {
+        orchestrator.continueQueue(thread.id, firstId, at)
+        vi.spyOn(store, 'setQueueWakeup').mockImplementationOnce(() => {
+          throw Error('disk full')
+        })
+        await vi.advanceTimersByTimeAsync(at - Date.now())
+        expect(session.sent).toEqual(['running'])
+        expect(store.queueWakeups()).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(store.queueWakeups()).toEqual([])
+      } finally {
+        vi.useRealTimers()
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('restores a chosen wakeup without a client and consumes it once', async () => {
+      const { orchestrator, thread, session, store, firstId } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      const at = orchestrator.queue(thread.id).resetAt!
+      orchestrator.continueQueue(thread.id, firstId, at)
+      await orchestrator.disposeAll()
+      const restarted = harness(undefined, store)
+      expect(store.queueWakeups()).toEqual([{ thread_id: thread.id, wake_at: at }])
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      try {
+        restarted.orchestrator.restoreQueueWakeups()
+        expect(restarted.orchestrator.queue(thread.id).scheduled).toBe(true)
+        await vi.advanceTimersByTimeAsync(at - Date.now())
+      } finally {
+        vi.useRealTimers()
+      }
+      await vi.waitFor(() => expect(restarted.sessions[0]?.sent).toEqual(['first waiting']))
+      expect(store.queueWakeups()).toEqual([])
+      await restarted.orchestrator.disposeAll()
+    })
+
+    it('pushes moves, edits and removals after restart without starting an agent', async () => {
+      const { orchestrator, thread, session, store, firstId } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      const second = orchestrator.queue(thread.id).items[1]!.id
+      await orchestrator.disposeAll()
+      const restarted = harness(undefined, store)
+      const queue = restarted.orchestrator
+      queue.moveQueuedTurn(thread.id, second, 'up')
+      queue.updateQueuedTurn(thread.id, firstId, { text: 'updated' }, false)
+      queue.updateQueuedTurn(thread.id, firstId, { index: 0 }, false)
+      queue.deleteQueuedTurn(thread.id, second)
+      expect(restarted.queueChanges.map((change) => change.itemIds)).toEqual([
+        [second, firstId],
+        [second, firstId],
+        [firstId, second],
+        [firstId],
+      ])
+      expect(queue.queue(thread.id).items[0]?.text).toBe('updated')
+      expect(restarted.sessions).toHaveLength(0)
+      await queue.disposeAll()
     })
 
     it('stay held after a restart', async () => {
@@ -13124,7 +13292,16 @@ describe('rolling a session back', () => {
     const point = orchestrator.checkpoints(thread.id)[0]!
     const listed = await orchestrator.changedSinceCheckpoint(thread.id, point.id)
     expect(listed.sort()).toEqual(['file.txt', 'made.txt'])
-    const { undo } = await orchestrator.restoreCheckpoint(thread.id, point.id)
+    const preview = await orchestrator.checkpointPreview(thread.id, point.id)
+    writeFileSync(path.join(repo, 'file.txt'), 'later edit\n')
+    await expect(
+      orchestrator.restoreCheckpoint(thread.id, point.id, preview.version),
+    ).rejects.toThrow('files changed')
+    expect(read('file.txt')).toBe('later edit\n')
+    expect(read('made.txt')).toBe('the chat made this\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'the chat changed this\n')
+    const fresh = await orchestrator.checkpointPreview(thread.id, point.id)
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, point.id, fresh.version)
 
     expect(read('file.txt')).toBe('original\n')
     expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
@@ -13214,7 +13391,19 @@ describe('rolling a session back', () => {
     const diff = store.turnDiff(thread.id, 's1-turn')!
     expect(diff).toContain('+the chat changed this')
     expect(diff).not.toContain('packages/web')
-    await orchestrator.undoTurnChanges(thread.id, 's1-turn', diff)
+    const seen = await orchestrator.turnVersion(thread.id)
+    writeFileSync(path.join(repo, 'file.txt'), 'later words\n')
+    await expect(orchestrator.undoTurnChanges(thread.id, 's1-turn', diff, seen)).rejects.toThrow(
+      'edit block changed',
+    )
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('later words\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'the chat changed this\n')
+    await orchestrator.undoTurnChanges(
+      thread.id,
+      's1-turn',
+      diff,
+      await orchestrator.turnVersion(thread.id),
+    )
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
     expect(readFileSync(other, 'utf8')).toBe('the user changed this\n')
     await orchestrator.disposeAll()

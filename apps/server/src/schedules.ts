@@ -267,10 +267,11 @@ export type WebhookOutcome = 'started' | 'unknown' | 'paused' | 'running' | 'soo
 export class ScheduleRefusedError extends Error {}
 
 /**
- * The methods that make, change, pause, remove or run a schedule. Only the app's own window
- * (the connection that proved the launch's window token) may call them: not a phone, not a
- * page, not a local process such as an agent's shell. A schedule starts an agent with nobody
- * there, so only the person at the computer decides what it starts.
+ * The methods that make, change, pause, remove or run a schedule. Only the person may call them:
+ * the app's own window (the connection that proved the launch's window token) or a paired phone,
+ * not a page and not a local process such as an agent's shell. A schedule starts an agent with
+ * nobody there, so the person decides what it starts. Its web address stays with the window:
+ * `schedules.webhook` is not among a phone's methods.
  */
 export const SCHEDULE_WRITES: ReadonlySet<string> = new Set([
   'schedules.save',
@@ -283,10 +284,10 @@ export const SCHEDULE_WRITES: ReadonlySet<string> = new Set([
   'schedules.webhook',
 ])
 
-/** A schedule change that came from anything but the app's own window. */
+/** A schedule change that came from neither the app's own window nor a paired phone. */
 export class ScheduleWindowOnlyError extends Error {
   constructor() {
-    super('Schedules can be made and changed only in the app’s own window.')
+    super('Schedules can be made and changed only in the app or on a paired phone.')
     this.name = 'ScheduleWindowOnlyError'
   }
 }
@@ -424,6 +425,7 @@ const StoredRunSchema = z.object({
 type StoredRun = z.infer<typeof StoredRunSchema>
 
 const StoredEntrySchema = z.object({
+  deviceId: z.string().optional(),
   schedule: ScheduleSchema,
   /** The pending due time; absent while paused and after a one-time schedule's turn. */
   dueAt: z.number().int().nonnegative().optional(),
@@ -551,11 +553,31 @@ export class ScheduleBook {
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
   }
 
-  save(request: {
-    id?: string | undefined
-    setup: ScheduleSetup
-    confirmFullAccess?: boolean | undefined
-  }): Schedule {
+  activeFrom(deviceId: string): string[] {
+    return [...this.#entries.values()]
+      .filter((entry) => entry.deviceId === deviceId && !entry.schedule.paused)
+      .map((entry) => entry.schedule.id)
+  }
+
+  pauseFrom(deviceId: string): void {
+    this.#assertOpen()
+    const ids = this.activeFrom(deviceId)
+    for (const id of ids) {
+      const entry = this.#entry(id)
+      entry.schedule = { ...entry.schedule, paused: true }
+      delete entry.dueAt
+    }
+    if (ids.length) this.#commit()
+  }
+
+  save(
+    request: {
+      id?: string | undefined
+      setup: ScheduleSetup
+      confirmFullAccess?: boolean | undefined
+    },
+    deviceId?: string,
+  ): Schedule {
     this.#assertOpen()
     const { setup } = request
     if (setup.approval === 'full' && request.confirmFullAccess !== true) {
@@ -585,6 +607,7 @@ export class ScheduleBook {
     if (dueAt === undefined && !hooked)
       throw new ScheduleRefusedError('That time has already passed.')
     const entry: Entry = {
+      deviceId,
       schedule,
       ...(schedule.paused || dueAt === undefined ? {} : { dueAt }),
       ...(cameDueOn === undefined ? {} : { cameDueOn }),
@@ -597,7 +620,7 @@ export class ScheduleBook {
     return this.#view(entry)
   }
 
-  setPaused(id: string, paused: boolean): Schedule {
+  setPaused(id: string, paused: boolean, deviceId?: string): Schedule {
     this.#assertOpen()
     const entry = this.#entry(id)
     const { dueAt: _dueAt, ...rest } = entry
@@ -605,6 +628,7 @@ export class ScheduleBook {
     const dueAt = paused ? undefined : nextDueOf(entry, this.#host.now(), this.#host.timeZone())
     const next: Entry = {
       ...rest,
+      deviceId,
       schedule: { ...entry.schedule, paused },
       ...(dueAt === undefined ? {} : { dueAt }),
     }
@@ -628,7 +652,7 @@ export class ScheduleBook {
       throw new ScheduleRefusedError('This schedule runs at a set time, not on a webhook.')
     const hook = (!renew && entry.hook) || newSecret()
     if (hook !== entry.hook) {
-      this.#entries.set(id, { ...entry, hook })
+      this.#entries.set(id, { ...entry, hook, deviceId: undefined })
       this.#commit()
     }
     return `${WEBHOOK_PREFIX}${encodeURIComponent(id)}/${hook}`

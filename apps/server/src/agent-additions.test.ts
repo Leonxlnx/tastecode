@@ -109,6 +109,7 @@ async function toolsList(
           runs: async () => ({}),
         }
       : undefined,
+    async () => ({}),
   )
   try {
     const url = await endpoint.url()

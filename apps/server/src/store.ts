@@ -25,6 +25,8 @@ import {
   ProviderContextSettingsMapSchema,
   ProviderIdSchema,
   ProviderRuntimeSettingsSchema,
+  WorkPreferencesSchema,
+  type ResultOf,
   QuestionSettingsSchema,
   SidebarSettingsSchema,
   SubagentAccountsSchema,
@@ -649,6 +651,21 @@ CREATE TABLE IF NOT EXISTS queued_turn_events (
   payload   TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS queue_wakeups (
+  thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+  wake_at INTEGER NOT NULL,
+  device_id TEXT
+);
+CREATE TABLE IF NOT EXISTS phone_chat_starts (
+  submission_id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS removed_prompts (
+  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  submission_id TEXT NOT NULL,
+  PRIMARY KEY (thread_id, submission_id)
+);
+
 CREATE TABLE IF NOT EXISTS queued_turns (
   thread_id            TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   queue_id             TEXT NOT NULL,
@@ -823,6 +840,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS queued_turn_submission_id
  * this is for every existing one.
  */
 const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }> = [
+  { table: 'queue_wakeups', column: 'device_id', definition: 'TEXT' },
   // Who spent a usage report, as when it was reported: a chat can move to another provider
   // or account later. Rows indexed before these columns, or rebuilt, read the chat's own.
   { table: 'usage_events', column: 'provider', definition: 'TEXT' },
@@ -2145,6 +2163,41 @@ export class Store {
 
   // ---- threads -----------------------------------------------------------
 
+  queueWakeups(): { thread_id: string; wake_at: number }[] {
+    return sqliteRows(this.#db.prepare('SELECT thread_id, wake_at FROM queue_wakeups'))
+  }
+
+  phoneWakeups(device: string): { thread_id: string }[] {
+    return sqliteRows(
+      this.#db.prepare('SELECT thread_id FROM queue_wakeups WHERE device_id = ?'),
+      device,
+    )
+  }
+
+  setQueueWakeup(threadId: string, at?: number, device?: string): void {
+    if (at === undefined)
+      this.#db.prepare('DELETE FROM queue_wakeups WHERE thread_id = ?').run(threadId)
+    else
+      this.#db
+        .prepare(
+          'INSERT OR REPLACE INTO queue_wakeups (thread_id, wake_at, device_id) VALUES (?, ?, ?)',
+        )
+        .run(threadId, at, device ?? null)
+  }
+
+  startedChat(id: string): string | undefined {
+    return sqliteRow<{ thread_id: string }>(
+      this.#db.prepare('SELECT thread_id FROM phone_chat_starts WHERE submission_id = ?'),
+      id,
+    )?.thread_id
+  }
+
+  removedPrompt(threadId: string, id: string): boolean {
+    return !!this.#db
+      .prepare('SELECT 1 FROM removed_prompts WHERE thread_id = ? AND submission_id = ?')
+      .get(threadId, id)
+  }
+
   addThread(
     thread: Omit<
       StoredThread,
@@ -2153,33 +2206,41 @@ export class Store {
       createdAt?: number
       ephemeral?: boolean
     },
+    firstPrompt?: string,
   ): StoredThread {
     const stored = { ...thread, createdAt: thread.createdAt ?? Date.now() }
     const ephemeral = thread.ephemeral ?? false
     const lifecycle = { state: 'active', keepActive: false } as const
     // A chat deleted moments ago may still have rows under this id.
     this.#threadDeletes.finishNow(stored.id)
-    this.#insertThread.run(
-      stored.id,
-      stored.projectPath,
-      stored.provider,
-      stored.agent ?? null,
-      stored.connectionId ?? null,
-      stored.accountId ?? null,
-      stored.providerSessionId ?? null,
-      stored.title,
-      stored.createdAt,
-      stored.worktreePath ?? null,
-      stored.worktreeBranch ?? null,
-      stored.createdAt,
-      ephemeral ? 1 : 0,
-      stored.parentThreadId ?? null,
-      stored.ownerThreadId ?? null,
-      stored.continuedFrom ?? null,
-      // The earlier conversation goes with the first prompt; see threadNeedsContinueContext.
-      stored.continuedFrom === undefined ? 0 : 1,
-      stored.continuedChanges ?? null,
-    )
+    const insert = () =>
+      this.#insertThread.run(
+        stored.id,
+        stored.projectPath,
+        stored.provider,
+        stored.agent ?? null,
+        stored.connectionId ?? null,
+        stored.accountId ?? null,
+        stored.providerSessionId ?? null,
+        stored.title,
+        stored.createdAt,
+        stored.worktreePath ?? null,
+        stored.worktreeBranch ?? null,
+        stored.createdAt,
+        ephemeral ? 1 : 0,
+        stored.parentThreadId ?? null,
+        stored.ownerThreadId ?? null,
+        stored.continuedFrom ?? null,
+        // The earlier conversation goes with the first prompt; see threadNeedsContinueContext.
+        stored.continuedFrom === undefined ? 0 : 1,
+        stored.continuedChanges ?? null,
+      )
+    if (firstPrompt) {
+      this.#transaction(() => {
+        this.#db.prepare('INSERT INTO phone_chat_starts VALUES (?, ?)').run(firstPrompt, stored.id)
+        insert()
+      })
+    } else insert()
     // A delta of a deleted chat under this id may have landed after its delete.
     this.#historyDeltaRuns.delete(stored.id)
     this.#historyOrder.forget(stored.id)
@@ -2660,6 +2721,15 @@ export class Store {
     threadId: string,
     session: ProviderHistorySession,
   ): void {
+    const saved = sqliteRow<{ metadata: string }>(
+      this.#db.prepare(
+        `SELECT metadata FROM provider_history
+         WHERE provider = ? AND session_id = ? AND thread_id = ?`,
+      ),
+      provider,
+      session.id,
+      threadId,
+    )
     this.#db
       .prepare(
         `INSERT INTO provider_history (provider, session_id, thread_id, metadata)
@@ -2671,7 +2741,15 @@ export class Store {
       )
       .run(provider, session.id, threadId, JSON.stringify(session))
     const thread = this.thread(threadId)
-    if (thread && Number.isFinite(session.updatedAt) && session.updatedAt > thread.lastActiveAt)
+    if (!thread || !Number.isFinite(session.updatedAt)) return
+    // A date that came from this session, with nothing done in the chat here since, follows
+    // it back too; one of the chat's own only moves on.
+    const theirs =
+      saved !== undefined &&
+      (JSON.parse(saved.metadata) as ProviderHistorySession).updatedAt === thread.lastActiveAt
+    if (
+      theirs ? session.updatedAt !== thread.lastActiveAt : session.updatedAt > thread.lastActiveAt
+    )
       this.setThreadLastActive(threadId, session.updatedAt)
   }
 
@@ -3710,6 +3788,24 @@ export class Store {
     return settleAt === undefined ? Number(snoozed) : Math.min(Number(snoozed), settleAt)
   }
 
+  workPreferences(): ResultOf<'preferences.get'> {
+    const row = sqliteRow<StringValueRow>(this.#readAppSetting, 'work.preferences')
+    if (!row) return {}
+    try {
+      return WorkPreferencesSchema.partial().parse(JSON.parse(row.value))
+    } catch {
+      return {}
+    }
+  }
+
+  updateWorkPreferences(changes: ResultOf<'preferences.get'>, initialize = false) {
+    const current = this.workPreferences()
+    // The first window contributes its saved values only where no client has written yet.
+    const next = initialize ? { ...changes, ...current } : { ...current, ...changes }
+    this.#writeAppSetting.run('work.preferences', JSON.stringify(next))
+    return next
+  }
+
   sidebarSettings(): SidebarSettings {
     if (this.#sidebarSettingsCache) return this.#sidebarSettingsCache
     const row = requiredSqliteRow<SidebarSettingsRow>(this.#readSidebarSettings)
@@ -4037,7 +4133,35 @@ export class Store {
 
   /** Whether phones may connect, and the paired phones' public keys, as `PhoneAccess` serialized them. */
   phoneAccessState(): string | undefined {
-    return sqliteRow<StringValueRow>(this.#readAppSetting, PHONE_ACCESS_SETTING)?.value
+    const saved = sqliteRow<StringValueRow>(this.#readAppSetting, PHONE_ACCESS_SETTING)?.value
+    if (!saved) return saved
+    // A local preview stored grants in the device JSON. Keep a durable marker
+    // until the checkpoint succeeds, including across a crash or a busy reader.
+    const marker = 'phone-alerts-scrub'
+    const state = sqliteRow<StringValueRow>(this.#readAppSetting, marker)?.value
+    if (state === 'done' && !/"push"\s*:/.test(saved)) return saved
+    let clean = saved
+    if (/"push"\s*:/.test(saved)) {
+      try {
+        clean = JSON.stringify(JSON.parse(saved), (key, value) =>
+          key === 'push' ? undefined : value,
+        )
+      } catch {
+        clean = JSON.stringify({ enabled: false, devices: [] })
+      }
+    }
+    const previous = this.#db.prepare('PRAGMA secure_delete').get()?.['secure_delete']
+    this.#db.exec('PRAGMA secure_delete = ON')
+    try {
+      this.#writeAppSetting.run(marker, 'pending')
+      this.#writeAppSetting.run(PHONE_ACCESS_SETTING, clean)
+      const checkpoint = this.#db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()
+      if (checkpoint?.['busy'] === 0) this.#writeAppSetting.run(marker, 'done')
+    } finally {
+      if (previous === 0) this.#db.exec('PRAGMA secure_delete = OFF')
+      if (previous === 2) this.#db.exec('PRAGMA secure_delete = FAST')
+    }
+    return clean
   }
 
   setPhoneAccessState(value: string): void {
@@ -5036,7 +5160,50 @@ export class Store {
 
   deleteQueuedTurn(threadId: string, queueId: string): boolean {
     return this.#mutateQueuedTurn(threadId, queueId, 'queued', () => {
+      // A lost enqueue reply must never resurrect a prompt removed on another device.
+      this.#db
+        .prepare(
+          `INSERT OR IGNORE INTO removed_prompts
+        SELECT thread_id, client_submission_id FROM queued_turns
+        WHERE thread_id = ? AND queue_id = ? AND client_submission_id LIKE 'local:%'`,
+        )
+        .run(threadId, queueId)
       this.#deleteQueuedTurn.run(threadId, queueId)
+    })
+  }
+
+  updateQueuedTurn(
+    threadId: string,
+    id: string,
+    change: { text: string } | { index: number },
+  ): void {
+    this.#transaction(() => {
+      if (!this.#findQueuedTurn.get(threadId, id))
+        throw Error('That queued prompt already started or was removed.')
+      if ('text' in change) {
+        this.#db
+          .prepare(
+            `UPDATE queued_turns SET payload = json_set(payload, '$.text', ?)
+          WHERE thread_id = ? AND queue_id = ? AND state = 'queued'`,
+          )
+          .run(change.text, threadId, id)
+        return
+      }
+      const rows = sqliteRows<AdjacentQueuedTurnRow>(
+        this.#db.prepare(
+          `SELECT queue_id, position FROM queued_turns WHERE thread_id = ? AND state = 'queued' ORDER BY position`,
+        ),
+        threadId,
+      )
+      const ids = rows.map((row) => row.queue_id)
+      ids.splice(ids.indexOf(id), 1)
+      ids.splice(change.index, 0, id)
+      const write = this.#db.prepare(
+        'UPDATE queued_turns SET position = ? WHERE thread_id = ? AND queue_id = ?',
+      )
+      rows.forEach((row, i) => {
+        if (row.queue_id !== ids[i]) write.run(row.position, threadId, ids[i]!)
+      })
     })
   }
 
@@ -5143,8 +5310,17 @@ export class Store {
   }
 
   #clearQueuedTurns(threadId: string): void {
+    this.setQueueWakeup(threadId)
     const exists = this.#hasQueuedTurn.get(threadId)
     if (!exists) return
+    // Stop All must also settle a phone send whose acknowledgement was lost.
+    this.#db
+      .prepare(
+        `INSERT OR IGNORE INTO removed_prompts
+      SELECT thread_id, client_submission_id FROM queued_turns
+      WHERE thread_id = ? AND client_submission_id LIKE 'local:%'`,
+      )
+      .run(threadId)
     this.#clearQueuedTurnsStatement.run(threadId)
     this.#queuedThreadIdsCache = undefined
   }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -9,7 +10,7 @@ import {
   KeptAttachments,
   materializeAttachment,
   MAX_ATTACHMENT_BYTES,
-  readAttachmentImage,
+  readAttachment,
   temporaryAttachments,
 } from './uploaded-attachment.js'
 
@@ -47,7 +48,7 @@ describe('remote attachment materialization', () => {
     ])
     expect(again).toBe(kept)
     expect(path.basename(kept!)).toBe('image.jpg')
-    expect(await readAttachmentImage(kept!)).toEqual({
+    expect(await readAttachment(kept!)).toEqual({
       mimeType: 'image/jpeg',
       data: Buffer.from('jpeg bytes').toString('base64'),
     })
@@ -199,21 +200,28 @@ describe('the name of a saved picture', () => {
   })
 })
 
-describe('reading an attached image', () => {
-  it('returns an image with its type and refuses anything else', async () => {
+describe('reading an attached image or voice message', () => {
+  it('returns either with its type and refuses anything else', async () => {
     const directory = await temporaryDirectory()
     const image = path.join(directory, 'Shot.PNG')
     await writeFile(image, 'png')
-    await expect(readAttachmentImage(image)).resolves.toEqual({
+    await expect(readAttachment(image)).resolves.toEqual({
       mimeType: 'image/png',
       data: Buffer.from('png').toString('base64'),
     })
+    const voice = path.join(directory, `${randomUUID()}-voice-message-3200ms.wav`)
+    await writeFile(voice, 'wav')
+    await expect(readAttachment(voice)).resolves.toEqual({
+      mimeType: 'audio/wav',
+      data: Buffer.from('wav').toString('base64'),
+    })
+    const song = path.join(directory, 'song.wav')
+    await writeFile(song, 'wav')
+    await expect(readAttachment(song)).rejects.toThrow('only images')
     const text = path.join(directory, 'notes.txt')
     await writeFile(text, 'secret')
-    await expect(readAttachmentImage(text)).rejects.toThrow('only images')
+    await expect(readAttachment(text)).rejects.toThrow('only images')
     mkdirSync(path.join(directory, 'folder.png'))
-    await expect(readAttachmentImage(path.join(directory, 'folder.png'))).rejects.toThrow(
-      'not a file',
-    )
+    await expect(readAttachment(path.join(directory, 'folder.png'))).rejects.toThrow('not a file')
   })
 })

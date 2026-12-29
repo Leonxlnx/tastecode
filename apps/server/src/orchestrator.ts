@@ -23,7 +23,7 @@ import {
   type TurnOptions,
 } from './runtime-loader.js'
 import { existsSync, lstatSync } from 'node:fs'
-import { isChatFolder } from './chat-folder.js'
+import { createChatFolder, isChatFolder, removeEmptyChatFolder } from './chat-folder.js'
 import { chatFoldersRoot } from './product-paths.js'
 import { rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -31,7 +31,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { checkoutsFolder, dataFolder } from '@harness/proc/data-folder'
 import {
-  changedSinceFor,
+  restorePreview,
+  checkoutVersion,
   changedSinceRestore,
   filesRestored,
   patchSince,
@@ -202,6 +203,7 @@ import {
   type BrowserToolsBroker,
   type FleetToolsBroker,
   type ScheduleToolsBroker,
+  type StartThreadArgs,
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
 import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
@@ -209,6 +211,8 @@ import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
   CHECK_INSTRUCTIONS,
+  namesAgentChoice,
+  resolveAgentChoice,
   subagentInstructions,
   SubagentBroker,
   type AgentModelChoice,
@@ -232,6 +236,7 @@ import { QUESTION_DEFAULTS, QuestionWait } from './question-wait.js'
 import { endedByRestart, runUntilCheck, UntilRuns } from './until.js'
 import {
   accountRoom,
+  availableAgainAt,
   agentAccountRoom,
   noAccountText,
   pickHelperAccount,
@@ -376,7 +381,13 @@ type QueuedTurnEntry = QueuedTurn & {
    */
   fromDesktop?: true
 }
-type QueueState = { items: QueuedTurn[]; canSteer: boolean; held: boolean }
+type QueueState = {
+  resetAt?: number
+  scheduled?: boolean
+  items: QueuedTurn[]
+  canSteer: boolean
+  held: boolean
+}
 type PendingTurnStart = {
   /** Preparation may take seconds. An unrelated turn can start in that time. */
   dispatched?: true
@@ -1205,6 +1216,7 @@ export class Orchestrator {
       readCredential?: (reference: string) => string
       voiceTranscriber?: VoiceTranscriber
       onTerminalOutput?: (terminalId: string, data: string, outputOffset: number) => void
+      onTerminalClosing?: (terminalId: string) => void
       onTerminalExit?: (terminalId: string, exitCode: number | null) => void
       /** `accountHome` is the folder of the provider account the sessions run as; absent, default. */
       runtimeFor?: (
@@ -1393,6 +1405,7 @@ export class Orchestrator {
           },
           handlers.scheduleTools,
           handlers.fleetTools && this.#fleetToolsOfChats(handlers.fleetTools),
+          (caller, args, signal) => this.#startIndependentThread(caller.threadId, args, signal),
         )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
@@ -1439,6 +1452,7 @@ export class Orchestrator {
     this.#endDesktopTerminals = handlers.endDesktopTerminals ?? (() => Promise.resolve())
     const onTerminalExit = handlers.onTerminalExit ?? (() => {})
     this.#terminals = new TerminalManager({
+      onClosing: (id) => handlers.onTerminalClosing?.(id),
       onOutput: handlers.onTerminalOutput ?? (() => {}),
       onExit: (terminalId, exitCode) => {
         this.#providerTerminalExited(terminalId)
@@ -3231,6 +3245,7 @@ export class Orchestrator {
       accountId?: AccountId | undefined
       /** An earlier chat whose conversation this one carries on. */
       continueFrom?: string | undefined
+      firstPrompt?: string | undefined
       confined?: boolean | undefined
     } = {},
   ): Promise<Thread> {
@@ -3931,9 +3946,15 @@ export class Orchestrator {
     throw new Error(goneFolderMessage(folder))
   }
 
-  async switchBranch(workspacePath: string, branch: string) {
+  async switchBranch(
+    workspacePath: string,
+    branch: string,
+    check?: (path: string) => Promise<void>,
+  ) {
     const resolved = resolveWorkspacePath(workspacePath)
-    return this.#checkoutAccess.exclusive(resolved, () => switchWorkspaceBranch(resolved, branch))
+    return this.#checkoutAccess.exclusive(resolved, () =>
+      switchWorkspaceBranch(resolved, branch, check),
+    )
   }
 
   /** Run a git write such as a commit while no chat works in this checkout or starts to. */
@@ -3950,6 +3971,7 @@ export class Orchestrator {
     }: StartOptions & {
       accountId?: AccountId | undefined
       continueFrom?: string | undefined
+      firstPrompt?: string | undefined
       confined?: boolean | undefined
     },
     generation: { dispose: number; panic: number; project: OperationGeneration },
@@ -3993,9 +4015,14 @@ export class Orchestrator {
     workspacePath: string,
     {
       accountId: requestedAccount,
+      firstPrompt,
       continueFrom,
       ...options
-    }: StartOptions & { accountId?: AccountId | undefined; continueFrom?: string | undefined },
+    }: StartOptions & {
+      accountId?: AccountId | undefined
+      continueFrom?: string | undefined
+      firstPrompt?: string | undefined
+    },
     generation: { dispose: number; panic: number; project: OperationGeneration },
     mcpOptions: StartOptions,
     simulatorThreadKey?: string,
@@ -4107,28 +4134,31 @@ export class Orchestrator {
     }
     try {
       this.#store.addProject(projectPath)
-      this.#store.addThread({
-        id: thread.id,
-        // The project is the repository, not the private checkout. A session
-        // still belongs to the folder the user chose.
-        projectPath,
-        provider,
-        ...(options.agent ? { agent: options.agent } : {}),
-        ...(thread.accountId ? { accountId: thread.accountId } : {}),
-        ...(continueFrom === undefined ? {} : { continuedFrom: continueFrom }),
-        ...(continuedChanges === undefined ? {} : { continuedChanges }),
-        title: 'New session',
-        createdAt: thread.createdAt,
-        ...(worktree
-          ? {
-              worktreePath: directory,
-              worktreeBranch: worktree.branch,
-            }
-          : // Without a branch: the checkout stays the other chat's.
-            host
-            ? { worktreePath: directory }
-            : {}),
-      })
+      this.#store.addThread(
+        {
+          id: thread.id,
+          // The project is the repository, not the private checkout. A session
+          // still belongs to the folder the user chose.
+          projectPath,
+          provider,
+          ...(options.agent ? { agent: options.agent } : {}),
+          ...(thread.accountId ? { accountId: thread.accountId } : {}),
+          ...(continueFrom === undefined ? {} : { continuedFrom: continueFrom }),
+          ...(continuedChanges === undefined ? {} : { continuedChanges }),
+          title: 'New session',
+          createdAt: thread.createdAt,
+          ...(worktree
+            ? {
+                worktreePath: directory,
+                worktreeBranch: worktree.branch,
+              }
+            : // Without a branch: the checkout stays the other chat's.
+              host
+              ? { worktreePath: directory }
+              : {}),
+        },
+        firstPrompt,
+      )
     } catch (error) {
       // Nothing records this session. Stop it through the tracked path so a
       // failed stop stays owned, and remove its checkout only once it stopped.
@@ -4308,6 +4338,9 @@ export class Orchestrator {
         parentThreadId,
         ...(storedParent.worktreePath ? { worktreePath: storedParent.worktreePath } : {}),
       })
+      // Only a new side chat inherits its starting choices. Reopening one must
+      // keep any model changes already made inside it.
+      this.#store.setThreadSettings(thread.id, options)
       this.#sideThreads.set(parentThreadId, thread.id)
       this.#sideParents.set(thread.id, parentThreadId)
       this.#attachThread(thread, session, storedParent.projectPath, runtime.resume !== undefined)
@@ -4354,15 +4387,19 @@ export class Orchestrator {
   }
 
   /** Works towards a command that passes: see until.ts. */
-  setUntil(threadId: string, command: string, rounds?: number): ThreadUntil {
+  setUntil(threadId: string, command: string, rounds?: number, deviceId?: string): ThreadUntil {
     if (this.#panicStopping) throw new Error('Everything is being stopped. Try again.')
     const stored = this.#store.thread(threadId)
     if (!stored || stored.ephemeral || stored.closedAt !== undefined)
       throw new Error('This chat is closed.')
     this.#assertFolderExists(this.#repoPath(threadId))
-    const until = this.#until.set(threadId, command, rounds)
+    const until = this.#until.set(threadId, command, rounds, deviceId)
     this.#takeBackQueuedUntil(threadId)
     return until
+  }
+
+  stopPhoneChecks(deviceId: string): void {
+    for (const id of this.#until.ownedBy(deviceId)) this.stopUntil(id)
   }
 
   stopUntil(threadId: string): void {
@@ -4548,6 +4585,109 @@ export class Orchestrator {
   /** Whether a sub-agent of this level gets the tools to start its own. */
   #offersSubagentTools(provider: ProviderId, level: number): boolean {
     return level < SUBAGENT_LIMITS.levels && this.#offersAgentTools(provider)
+  }
+
+  /** A regular sidebar chat. No ownership, history or result channel links the two chats. */
+  async #startIndependentThread(threadId: string, args: StartThreadArgs, signal: AbortSignal) {
+    const stored = this.#store.thread(threadId)
+    if (
+      !stored ||
+      stored.closedAt !== undefined ||
+      stored.ephemeral ||
+      stored.ownerThreadId ||
+      this.#sideParents.has(threadId) ||
+      this.#engineSubagents.has(threadId)
+    ) {
+      throw new AgentToolError(
+        'Only a regular chat with no native subagent running can start a new chat.',
+      )
+    }
+    if (!this.#activeTurnIds.has(threadId) || !this.#latestUserPrompts.get(threadId))
+      throw new AgentToolError('A user message in a running chat is required to start a new chat.')
+    const parent = this.#subagentParent(threadId)
+    if (parent.planning) throw new AgentToolError('This turn only plans. Do not start a new chat.')
+    const choice = resolveAgentChoice(this.#agentModelChoices(), parent, args, 'new chats')
+    const selected = choice.models.find((m) => (args.model ? m.id === args.model : m.default))
+    if (args.effort && !selected?.efforts?.includes(args.effort))
+      throw new AgentToolError('Choose an effort listed for this model by list_agent_models.')
+    const title =
+      args.title?.replace(/\s+/g, ' ') ?? checkpointLabel(args.prompt.replace(/\s+/g, ' '))
+    const different = choice.provider !== parent.provider || choice.agent !== parent.agent
+    // Permission to pick another provider for subagents does not extend to an independent chat.
+    if (
+      parent.approval === 'ask' ||
+      (different && !namesAgentChoice(parent.prompt, choice, args.model))
+    ) {
+      const target = [choice.name, selected?.name].filter(Boolean).join(' · ')
+      const ask = this.askInChat(
+        threadId,
+        `Start a separate chat with ${target}?\n\n${title}\n\n${args.prompt}`,
+      )
+      try {
+        const allowed = await abortable(
+          ask.answered,
+          AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+        )
+        if (!allowed) return { status: 'declined', note: 'Do not ask again.' }
+      } catch {
+        throw new AgentToolError('The request to start a chat expired. No chat was started.')
+      } finally {
+        ask.withdraw()
+      }
+    }
+    const approval = await this.#subagentApproval(threadId, choice.provider)
+    if (
+      signal.aborted ||
+      this.#activeTurnIds.get(threadId) !== parent.turnId ||
+      this.#engineSubagents.has(threadId) ||
+      this.threadApproval(threadId) !== parent.approval
+    )
+      throw new AgentToolError(
+        'The initiating turn or its permissions changed. No chat was started.',
+      )
+    const settings = { model: selected?.id, effort: args.effort }
+    const root = chatFoldersRoot()
+    const standalone = isChatFolder(root, stored.projectPath)
+    const folder = standalone ? createChatFolder(root) : (stored.worktreePath ?? stored.projectPath)
+    let thread: Thread
+    try {
+      thread = await this.startThread(choice.provider, folder, {
+        ...settings,
+        agent: choice.agent,
+        approval,
+        cancel: signal,
+      })
+    } catch (error) {
+      if (standalone) removeEmptyChatFolder(root, folder)
+      throw new AgentToolError(`Could not start a chat with ${choice.name}: ${errorMessage(error)}`)
+    }
+    this.#store.markThreadThisRun(thread.id, 'started')
+    this.#store.setThreadSettings(thread.id, settings)
+    this.#store.renameThread(thread.id, title)
+    this.#chatRowChanged(thread.id)
+    // The model wrote the first message. It cannot grant permissions or launch more chats.
+    try {
+      await this.submitTurn(
+        thread.id,
+        args.prompt,
+        [],
+        settings,
+        `${PASSED_ON_PREFIX}${crypto.randomUUID()}`,
+      )
+    } catch (error) {
+      this.#sayInChat(thread.id, `The first message could not be sent. ${errorMessage(error)}`)
+      throw new AgentToolError(
+        `Chat "${title}" was created (${thread.id}) but the first send failed. Do not launch it again.`,
+      )
+    }
+    return {
+      status: 'started',
+      thread_id: thread.id,
+      title,
+      provider: choice.provider,
+      agent: choice.agent,
+      model: settings.model,
+    }
   }
 
   /** The calling chat as a parent that may start sub-agents now. */
@@ -6126,6 +6266,9 @@ export class Orchestrator {
       items: this.#queueEntries(threadId).map((item) => this.#publicQueuedTurn(item)),
       canSteer: this.#canSteerQueue(threadId),
       held: this.#queueWaitsForUser(threadId),
+      ...(this.#queueResets.has(threadId)
+        ? { resetAt: this.#queueResets.get(threadId)!, scheduled: this.#queueTimers.has(threadId) }
+        : {}),
     }
   }
 
@@ -6197,11 +6340,120 @@ export class Orchestrator {
   }
 
   /** A Stop holds what waits in the chat's queue until the user sends again. */
+  #queueResets = new Map<string, number>()
+  #queueTimers = new Map<string, NodeJS.Timeout>()
+
+  restoreQueueWakeups(): void {
+    for (const { thread_id: id, wake_at: at } of this.#store.queueWakeups()) {
+      const thread = this.#store.thread(id)
+      if (
+        !thread ||
+        thread.closedAt !== undefined ||
+        thread.lifecycle.state === 'settled' ||
+        !this.#hasQueuedTurns(id)
+      ) {
+        this.#store.setQueueWakeup(id)
+        continue
+      }
+      this.#heldQueues.add(id)
+      this.#queueResets.set(id, at)
+      this.#armQueue(id, at)
+    }
+  }
+
+  #cancelContinue(threadId: string): void {
+    if (this.#queueTimers.has(threadId)) this.#store.setQueueWakeup(threadId)
+    clearTimeout(this.#queueTimers.get(threadId))
+    this.#queueTimers.delete(threadId)
+    this.#queueResets.delete(threadId)
+  }
+
+  cancelPhoneContinues(device: string): void {
+    for (const { thread_id: id } of this.#store.phoneWakeups(device)) {
+      clearTimeout(this.#queueTimers.get(id))
+      this.#queueTimers.delete(id)
+      this.#store.setQueueWakeup(id)
+      this.#pushQueue(id)
+    }
+  }
+
+  continueQueue(threadId: string, head: string, at: number, device?: string): void {
+    const reset = this.#queueResets.get(threadId)
+    if (
+      !reset ||
+      !this.#heldQueues.has(threadId) ||
+      this.#queueEntries(threadId)[0]?.id !== head ||
+      (at !== 0 && (at !== reset || at <= Date.now()))
+    )
+      throw Error('The queue changed. Check the reset time.')
+    this.#store.setQueueWakeup(threadId, at || undefined, device)
+    this.#armQueue(threadId, at)
+    this.#pushQueue(threadId)
+  }
+
+  #armQueue(threadId: string, at: number): void {
+    clearTimeout(this.#queueTimers.get(threadId))
+    this.#queueTimers.delete(threadId)
+    if (at) {
+      let retries = 0
+      const wake = () => {
+        if (this.#queueResets.get(threadId) !== at) return
+        if (at > Date.now()) {
+          const timer = setTimeout(wake, Math.min(2147483647, at - Date.now()))
+          timer.unref()
+          this.#queueTimers.set(threadId, timer)
+          return
+        }
+        try {
+          this.#cancelContinue(threadId)
+        } catch {
+          // A restart still sees this wakeup. Never dispatch before its removal commits.
+          if (retries++ < 3) {
+            this.#queueTimers.set(threadId, setTimeout(wake, QUEUE_RETRY_MS).unref())
+          } else {
+            this.#logQueue(threadId, 'could not clear the saved wakeup; prompts remain paused')
+          }
+          return
+        }
+        const first = this.#queueEntries(threadId)[0]
+        const thread = this.#store.thread(threadId)
+        if (
+          !first ||
+          !thread ||
+          thread.closedAt !== undefined ||
+          thread.lifecycle.state === 'settled' ||
+          !this.#heldQueues.has(threadId) ||
+          this.#accountFullNow(threadId)
+        ) {
+          this.#pushQueue(threadId)
+          return
+        }
+        void this.steerQueuedTurn(threadId, first.id, 'phone').catch((error) =>
+          this.#reportQueueNotResumed(threadId, errorMessage(error)),
+        )
+      }
+      const timer = setTimeout(wake, Math.max(0, Math.min(2147483647, at - Date.now())))
+      timer.unref()
+      this.#queueTimers.set(threadId, timer)
+    }
+  }
+
   #holdQueue(threadId: string, by: StopCause): void {
+    this.#cancelContinue(threadId)
     const draining = this.#drainingQueues.get(threadId)
     if (draining) draining.stoppedBy ??= by
     if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
     this.#heldQueues.add(threadId)
+    if (by === 'a plan limit') {
+      const thread = this.#store.thread(threadId)
+      if (thread) {
+        const account = this.accountPool(thread.provider).accounts.find(
+          (a) => a.accountId === (thread.accountId ?? DEFAULT_ACCOUNT_ID),
+        )
+        const at = account && availableAgainAt(account, Date.now())
+        if (at) this.#queueResets.set(threadId, at)
+      }
+    }
     const count = this.#queueEntries(threadId).length
     this.#logQueue(threadId, `held ${count} prompt(s) on a Stop by ${by}`)
     // The window says they wait for the user from now, not once the stopped turn has ended.
@@ -6210,6 +6462,7 @@ export class Orchestrator {
 
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
   #releaseHeldQueue(threadId: string, by: string): void {
+    this.#cancelContinue(threadId)
     delete this.#drainingQueues.get(threadId)?.stoppedBy
     if (!this.#heldQueues.has(threadId)) return
     this.#heldQueues.delete(threadId)
@@ -6258,10 +6511,35 @@ export class Orchestrator {
     const retryRemaining = index === 0 && this.#refusedHead(threadId)
     this.#forgetRefusal(threadId, queuedTurnId)
     queue.splice(index, 1)
+    if (!queue.length) this.#cancelContinue(threadId)
     this.#retainQueueEntries(threadId, queue)
-    this.#notifyQueue(threadId)
+    this.#pushQueue(threadId)
     if (retryRemaining && queue.length) void this.#drainQueue(threadId)
     this.#pruneIdleThreadRuntimes()
+  }
+
+  updateQueuedTurn(
+    threadId: string,
+    id: string,
+    change: { text: string } | { index: number },
+    desktop: boolean,
+  ): void {
+    const queue = this.#queueEntries(threadId)
+    const from = queue.findIndex((item) => item.id === id)
+    if (from < 0) throw Error('That queued prompt already started or was removed.')
+    const refused = this.#refusedHead(threadId)
+    this.#store.updateQueuedTurn(threadId, id, change)
+    const item = queue[from]!
+    if ('text' in change) {
+      item.text = change.text
+      // Editing a window's prompt from a phone cannot inherit computer use.
+      if (!desktop) delete item.fromDesktop
+    } else {
+      queue.splice(from, 1)
+      queue.splice(change.index, 0, item)
+    }
+    this.#pushQueue(threadId)
+    if (refused && !this.#refusedHead(threadId)) void this.#drainQueue(threadId)
   }
 
   moveQueuedTurn(threadId: string, queuedTurnId: string, direction: 'up' | 'down'): void {
@@ -6272,7 +6550,7 @@ export class Orchestrator {
     const refused = this.#refusedHead(threadId)
     if (!this.#store.moveQueuedTurn(threadId, queuedTurnId, direction)) return
     ;[queue[from], queue[to]] = [queue[to]!, queue[from]!]
-    this.#notifyQueue(threadId)
+    this.#pushQueue(threadId)
     if (refused && !this.#refusedHead(threadId)) void this.#drainQueue(threadId)
   }
 
@@ -6461,6 +6739,7 @@ export class Orchestrator {
       this.#unsavedEvents.write(threadId, event)
       return
     }
+    this.#trackOpenRequest(threadId, event)
     if (event.type === 'diff.updated') {
       // Codex repeats the whole unchanged turn patch after most items. Each
       // copy would be another full patch in the log that replay then discards.
@@ -6948,6 +7227,10 @@ export class Orchestrator {
   }
 
   /** A turn's change whole, for a page that sent it shortened. */
+  async turnVersion(threadId: string) {
+    return this.#store.lastSeq(threadId) + ':' + (await checkoutVersion(this.#repoPath(threadId)))
+  }
+
   turnDiff(threadId: string, turnId: string): string {
     return this.#store.turnDiff(threadId, turnId) ?? ''
   }
@@ -7030,6 +7313,7 @@ export class Orchestrator {
     threadId: string,
     turnId: string,
     expectedDiff: string,
+    expectedVersion?: string,
   ): Promise<string | undefined> {
     if (this.isTurnRunning(threadId)) {
       throw new Error('cannot undo changes while the agent turn is running')
@@ -7043,7 +7327,11 @@ export class Orchestrator {
       this.#reviewingDiffs.add(threadId)
       try {
         const diff = this.#store.turnDiff(threadId, turnId)
-        if (!diff || diff !== expectedDiff) {
+        if (
+          !diff ||
+          diff !== expectedDiff ||
+          (expectedVersion !== undefined && (await this.turnVersion(threadId)) !== expectedVersion)
+        ) {
           throw new Error('This edit block changed. Reload the session and try again.')
         }
         // Undone without them the turn would read as wholly undone, and going back to before it
@@ -7605,8 +7893,21 @@ export class Orchestrator {
     return lifecycle
   }
 
-  openTerminal(threadId: string, columns: number, rows: number, terminalKey?: string): string {
-    return this.#terminals.open(threadId, this.#repoPath(threadId), columns, rows, terminalKey)
+  openTerminal(
+    threadId: string,
+    columns: number,
+    rows: number,
+    terminalKey?: string,
+    script?: string,
+  ): string {
+    return this.#terminals.open(
+      threadId,
+      this.#repoPath(threadId),
+      columns,
+      rows,
+      terminalKey,
+      script,
+    )
   }
 
   openProjectTerminal(
@@ -7614,6 +7915,7 @@ export class Orchestrator {
     columns: number,
     rows: number,
     terminalKey?: string,
+    script?: string,
   ): string {
     const project = this.#store.project(projectPath)
     if (!project) throw new Error('project is not registered')
@@ -7623,6 +7925,7 @@ export class Orchestrator {
       columns,
       rows,
       terminalKey,
+      script,
     )
   }
 
@@ -7632,10 +7935,17 @@ export class Orchestrator {
    * rooted in the home directory because a global CLI install has no business
    * inside any particular project checkout.
    */
-  installProvider(target: string, command: string, columns: number, rows: number): string {
+  installProvider(
+    target: string,
+    command: string,
+    columns: number,
+    rows: number,
+    deviceId?: string,
+  ): string {
+    const key = deviceId ? JSON.stringify([deviceId, 'install', target]) : `install:${target}`
     return this.#trackProviderTerminal(
       target,
-      this.#terminals.run(`install:${target}`, command, os.homedir(), columns, rows),
+      this.#terminals.run(key, command, os.homedir(), columns, rows),
     )
   }
 
@@ -7661,8 +7971,13 @@ export class Orchestrator {
     account?: { id: AccountId; environment: NodeJS.ProcessEnv },
     /** Variables kept for this CLI (signed-out-start.ts), under the account's own. */
     kept?: NodeJS.ProcessEnv,
+    deviceId?: string,
   ): string {
-    const key = account ? `login:${target}@${account.id}` : `login:${target}`
+    const key = deviceId
+      ? JSON.stringify([deviceId, 'login', target, account?.id])
+      : account
+        ? `login:${target}@${account.id}`
+        : `login:${target}`
     const environment = kept ? { ...kept, ...account?.environment } : account?.environment
     return this.#trackProviderTerminal(
       target,
@@ -7786,8 +8101,8 @@ export class Orchestrator {
     this.#terminals.resize(terminalId, columns, rows)
   }
 
-  async closeTerminal(terminalId: string): Promise<void> {
-    await this.#terminals.close(terminalId)
+  async closeTerminal(terminalId: string, waitForJob = false): Promise<void> {
+    await this.#terminals.close(terminalId, waitForJob)
   }
 
   /**
@@ -7797,6 +8112,10 @@ export class Orchestrator {
    */
   closeAllTerminals(): Promise<void> {
     return this.#terminals.closeAll()
+  }
+
+  terminalForeground(terminalId: string) {
+    return this.#terminals.foreground(terminalId)
   }
 
   terminalStatus(terminalId: string) {
@@ -7944,6 +8263,7 @@ export class Orchestrator {
     }
     this.#forgetRefusal(threadId, next.id)
     queue.splice(index, 1)
+    if (!queue.length) this.#cancelContinue(threadId)
     this.#retainQueueEntries(threadId, queue)
 
     const draining: QueueDrain = { queueId: next.id, ended: untilEnded() }
@@ -8350,8 +8670,19 @@ export class Orchestrator {
    * Returns where the replaced state was saved, because restoring is itself an
    * action someone can regret. Nothing reachable this way is unrecoverable.
    */
-  async restoreCheckpoint(threadId: string, checkpointId: number): Promise<{ undo: string }> {
+  async restoreCheckpoint(
+    threadId: string,
+    checkpointId: number,
+    version?: string,
+  ): Promise<{ undo: string }> {
     return this.#withRestoreLock(threadId, async () => {
+      const seq = this.#store.lastSeq(threadId)
+      if (
+        version !== undefined &&
+        (!version.startsWith(seq + ':') ||
+          version !== (await this.checkpointPreview(threadId, checkpointId)).version)
+      )
+        throw new Error('The files changed. Check the list again before restoring.')
       // The turns they look over may go, and the files under them change.
       await this.#subagents.stopChecks(threadId)
       this.#until.stop(threadId)
@@ -8381,7 +8712,7 @@ export class Orchestrator {
         repoPath,
         checkpoint.commit,
         this.#restoredFiles(threadId, checkpoint),
-        { guardUnpairedMoves: true },
+        { guardUnpairedMoves: true, expectedVersion: version?.slice(String(seq).length + 1) },
       ).catch((error: unknown) => {
         keepSubagents()
         throw error
@@ -8629,7 +8960,7 @@ export class Orchestrator {
     repoPath: string,
     commit: string,
     files: readonly string[] | undefined,
-    options?: { guardUnpairedMoves: boolean },
+    options?: { guardUnpairedMoves: boolean; expectedVersion?: string | undefined },
   ) {
     try {
       return await restoreSnapshot(
@@ -8666,13 +8997,19 @@ export class Orchestrator {
    * the files that changed since, of those this chat changed itself.
    */
   async changedSinceCheckpoint(threadId: string, checkpointId: number): Promise<string[]> {
+    return (await this.checkpointPreview(threadId, checkpointId)).files
+  }
+
+  async checkpointPreview(threadId: string, checkpointId: number) {
     const stored = this.#store.thread(threadId)
     const checkpoint = this.#store.checkpoint(checkpointId)
     if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
       throw new Error('no such checkpoint')
     }
     const own = this.#restoredFiles(threadId, checkpoint)
-    return changedSinceFor(this.#repoPath(threadId), checkpoint.commit, own)
+    const seq = this.#store.lastSeq(threadId)
+    const preview = await restorePreview(this.#repoPath(threadId), checkpoint.commit, own)
+    return { files: preview.files, version: seq + ':' + preview.version }
   }
 
   /**
@@ -8754,6 +9091,25 @@ export class Orchestrator {
     )
   }
 
+  // The provider may resolve later or synchronously during answer(). Claim before either.
+  #answer(threadId: string, key: string, answer: () => void): ResultOf<'thread.respondToApproval'> {
+    const open = this.#openRequests.get(threadId)
+    if (!open?.delete(key)) return { alreadyAnswered: true }
+    try {
+      answer()
+      return {}
+    } catch (error) {
+      if (this.#openRequests.get(threadId) === open) open.add(key)
+      throw error
+    } finally {
+      if (!open.size && this.#openRequests.get(threadId) === open) {
+        this.#openRequests.delete(threadId)
+        this.#touchThreadRuntime(threadId)
+        this.#scheduleIdleRuntimePrune()
+      }
+    }
+  }
+
   /**
    * `client` says where the answer came from; computer use may be allowed only from the
    * window on this computer (ComputerUseAllowRefusedError otherwise).
@@ -8763,19 +9119,21 @@ export class Orchestrator {
     approvalId: string,
     decision: ApprovalDecision,
     client: ApprovalClient,
-  ): void {
-    // TasteCode asked this one itself, about starting a sub-agent.
-    if (this.#subagents.answer(threadId, approvalId, decision)) return
-    // Or about something that outlives the turn, such as a schedule an agent wants.
-    if (this.#appAsks.answer(threadId, approvalId, decision, client)) return
-    // Or about using the computer.
-    if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
-    this.#browserGrants.answered(
-      threadId,
-      approvalId,
-      decision === 'approve' || decision === 'approve-session',
-    )
-    this.#get(threadId).session.respondToApproval(approvalId, decision)
+  ): ResultOf<'thread.respondToApproval'> {
+    return this.#answer(threadId, `approval:${approvalId}`, () => {
+      // TasteCode asked this one itself, about starting a sub-agent.
+      if (this.#subagents.answer(threadId, approvalId, decision)) return
+      // Or about something that outlives the turn, such as a schedule an agent wants.
+      if (this.#appAsks.answer(threadId, approvalId, decision, client)) return
+      // Or about using the computer.
+      if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
+      this.#browserGrants.answered(
+        threadId,
+        approvalId,
+        decision === 'approve' || decision === 'approve-session',
+      )
+      this.#get(threadId).session.respondToApproval(approvalId, decision)
+    })
   }
 
   /**
@@ -8954,11 +9312,14 @@ export class Orchestrator {
     answers: Record<string, string[]>,
     /** Who answered; anything but the proven window takes back computer use. */
     origin: ApprovalClient = 'unknown',
-  ): void {
-    const session = this.#get(threadId).session
-    if (!session.respondToUserInput) throw new Error('this agent does not support structured input')
-    if (origin !== 'desktop') this.#computerUse.withdraw(threadId)
-    session.respondToUserInput(requestId, answers)
+  ): ResultOf<'thread.respondToUserInput'> {
+    return this.#answer(threadId, `input:${requestId}`, () => {
+      const session = this.#get(threadId).session
+      if (!session.respondToUserInput)
+        throw new Error('this agent does not support structured input')
+      if (origin !== 'desktop') this.#computerUse.withdraw(threadId)
+      session.respondToUserInput(requestId, answers)
+    })
   }
 
   /** How much longer an open question may stand unanswered; `hold`: the person is on it, so
@@ -9330,11 +9691,14 @@ export class Orchestrator {
       let queueClearFailed = false
       const hideQueues = (threadIds: Iterable<string>) => {
         for (const threadId of threadIds) {
-          const cached = this.#queuedTurns.get(threadId)
+          clearTimeout(this.#queueTimers.get(threadId))
+          this.#queueTimers.delete(threadId)
+          this.#queueResets.delete(threadId)
+          this.#heldQueues.delete(threadId)
           this.#retainQueueEntries(threadId, [])
-          if (!cached) continue
           try {
-            this.#notifyQueue(threadId)
+            // A phone can still show a restored queue with no runtime attached.
+            this.#onQueue(threadId, this.queue(threadId))
           } catch {
             queueClearFailed = true
           }
@@ -9895,6 +10259,9 @@ export class Orchestrator {
 
   async disposeAll(): Promise<void> {
     this.#disposeGeneration += 1
+    for (const timer of this.#queueTimers.values()) clearTimeout(timer)
+    this.#queueTimers.clear()
+    this.#queueResets.clear()
     this.#cancelResumingPrompts('turn cancelled by panic stop or shutdown')
     // An agent still starting belongs to no session yet, so nothing below would end it.
     for (const generation of this.#resumeGenerations.values()) generation.stop.abort()
@@ -10404,7 +10771,18 @@ export class Orchestrator {
     if (starts.size === 0) this.#acceptedTurnStarts.delete(threadId)
   }
 
+  async receivedSubmission(threadId: string, id: string): Promise<boolean> {
+    // Include a send still loading history before it can reserve its id.
+    await Promise.allSettled(this.#incomingSubmissions.get(threadId)?.keys() ?? [])
+    return this.#submissionKnown(threadId, id)
+  }
+
   #assertFreshSubmissionId(threadId: string, clientSubmissionId: string): void {
+    if (this.#submissionKnown(threadId, clientSubmissionId))
+      throw new Error(`clientSubmissionId "${clientSubmissionId}" was already used for this thread`)
+  }
+
+  #submissionKnown(threadId: string, clientSubmissionId: string): boolean {
     const pending = this.#pendingTurnStarts.get(threadId)?.submission?.id === clientSubmissionId
     let accepted = false
     for (const start of this.#acceptedTurnStarts.get(threadId)?.values() ?? []) {
@@ -10416,16 +10794,16 @@ export class Orchestrator {
       (turn) => turn.clientSubmissionId === clientSubmissionId,
     )
     const inFlight = this.#inFlightSubmissionIds.get(threadId)?.has(clientSubmissionId)
-    if (
+    return (
       pending ||
       accepted ||
       queued ||
       inFlight ||
+      (clientSubmissionId.startsWith('local:') &&
+        this.#store.removedPrompt(threadId, clientSubmissionId)) ||
       this.#store.hasQueuedSubmission(threadId, clientSubmissionId) ||
       this.#store.hasUserSubmission(threadId, clientSubmissionId)
-    ) {
-      throw new Error(`clientSubmissionId "${clientSubmissionId}" was already used for this thread`)
-    }
+    )
   }
 
   #handleSessionEvent(threadId: string, given: DomainEvent): void {
@@ -10489,7 +10867,6 @@ export class Orchestrator {
       }
       return
     }
-    this.#trackOpenRequest(threadId, event)
     this.#record(threadId, event)
   }
 

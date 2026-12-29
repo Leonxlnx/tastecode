@@ -352,6 +352,10 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     const h = harness()
     h.orchestrator.setComputerUseEnabled(true)
     const { chat, session } = await runningChat(h)
+    session.emit({
+      type: 'approval.requested',
+      request: { id: 'agent-approval-7', kind: 'command', command: 'test', createdAt: 0 },
+    })
     h.orchestrator.respondToApproval(chat.id, 'agent-approval-7', 'approve', 'phone')
     expect(session.answered).toEqual(['agent-approval-7'])
   })
@@ -496,6 +500,16 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       await typed
       expect(h.driver.type).toHaveBeenCalledTimes(1)
 
+      session.emit({
+        type: 'user_input.requested',
+        request: {
+          id: 'question-1',
+          turnId: 'turn-1',
+          questions: [],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      })
       h.orchestrator.respondToUserInput(chat.id, 'question-1', { q: ['yes'] }, 'phone')
       expect(session.inputs).toEqual(['question-1'])
       typed = tool(options, 'computer_type', { text: 'b' })

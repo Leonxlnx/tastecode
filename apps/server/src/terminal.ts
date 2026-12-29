@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { basename } from 'node:path'
 import type { IPty, spawn as NodePtySpawn } from 'node-pty'
 import { applyDesktopPath, applyTerminalLocale } from '@harness/proc/desktop-path'
 import { systemProgram } from '@harness/proc/locate'
@@ -167,12 +168,13 @@ export class TerminalManager {
   #listing: { number: number; rows: Promise<ProcessRow[] | undefined> } | undefined
   /** Wakes every pending poll, so a starting shutdown shortens it at once. */
   #wakers = new Set<() => void>()
-  /** Jobs of closed terminals still being stopped; only shutdown waits for them. */
+  /** Jobs still being stopped. Shutdown and phone removal wait for them. */
   #stoppingJobs = new Set<Promise<void>>()
   /** Closes still waiting on their shell; a starting shutdown hands their jobs over. */
   #pendingHandOvers = new Set<() => void>()
   #onOutput: (terminalId: string, data: string, outputOffset: number) => void
   #onExit: (terminalId: string, exitCode: number | null) => void
+  #onClosing: (terminalId: string) => void
   #onLog: (message: string) => void
   #spawnPty: SpawnPty
   #processes: Processes
@@ -184,6 +186,7 @@ export class TerminalManager {
     handlers: {
       onOutput: (terminalId: string, data: string, outputOffset: number) => void
       onExit: (terminalId: string, exitCode: number | null) => void
+      onClosing?: (terminalId: string) => void
       onLog?: (message: string) => void
     },
     options: {
@@ -194,13 +197,37 @@ export class TerminalManager {
   ) {
     this.#onOutput = handlers.onOutput
     this.#onExit = handlers.onExit
+    this.#onClosing = handlers.onClosing ?? (() => {})
     this.#onLog = handlers.onLog ?? (() => {})
     this.#spawnPty = options.spawnPty ?? spawnPty
     this.#processes = options.processes ?? processTable
     this.#closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
   }
 
-  open(threadId: string, cwd: string, columns: number, rows: number, terminalKey?: string): string {
+  open(
+    threadId: string,
+    cwd: string,
+    columns: number,
+    rows: number,
+    terminalKey?: string,
+    script?: string,
+  ): string {
+    if (script) {
+      // Only a command returned by projectScripts reaches here. Match the Run
+      // menu: load the user's login environment, or invoke cmd directly on Windows.
+      const args =
+        globalThis.process.platform === 'win32'
+          ? `/d /s /v:off /c "${script}"`
+          : ['-l', '-i', '-c', script]
+      return this.#spawn(
+        JSON.stringify([threadId, 'script', script]),
+        args,
+        cwd,
+        columns,
+        rows,
+        threadId,
+      )
+    }
     const key = terminalKey ? JSON.stringify([threadId, terminalKey]) : threadId
     return this.#spawn(key, [], cwd, columns, rows, threadId)
   }
@@ -314,6 +341,17 @@ export class TerminalManager {
     this.#get(terminalId).process.write(data)
   }
 
+  foreground(terminalId: string): string | undefined {
+    // ConPTY exposes the configured terminal name instead of a foreground program.
+    if (process.platform === 'win32') return undefined
+    try {
+      const name = this.#byId.get(terminalId)?.process.process
+      return name ? basename(name) : undefined
+    } catch {
+      return undefined // The process may already be gone before its exit event.
+    }
+  }
+
   status(terminalId: string): TerminalStatus {
     // Include native output queued for the next short broadcast window.
     this.#byId.get(terminalId)?.outputBuffer.flush()
@@ -346,7 +384,7 @@ export class TerminalManager {
     this.#get(terminalId).process.resize(columns, rows)
   }
 
-  close(terminalId: string): Promise<void> {
+  close(terminalId: string, waitForJob = false): Promise<void> {
     if (terminalId.startsWith('workspace:[')) {
       const key = terminalId.slice('workspace:'.length)
       const id = this.#byThread.get(key)
@@ -366,7 +404,12 @@ export class TerminalManager {
 
     const entry = this.#byId.get(terminalId)
     if (!entry) return Promise.resolve()
-    return this.#closeEntry(terminalId, entry, this.#processes.inspect([entry.process.pid]))
+    return this.#closeEntry(
+      terminalId,
+      entry,
+      this.#processes.inspect([entry.process.pid]),
+      waitForJob,
+    )
   }
 
   /**
@@ -384,7 +427,12 @@ export class TerminalManager {
     }
   }
 
-  #closeEntry(terminalId: string, entry: TerminalEntry, rows: ProcessRow[]): Promise<void> {
+  #closeEntry(
+    terminalId: string,
+    entry: TerminalEntry,
+    rows: ProcessRow[],
+    waitForJob = false,
+  ): Promise<void> {
     // node-pty only sends SIGHUP, which a foreground job may ignore — a server
     // that treats it as "reload" outlives the pane. Read which job holds the
     // terminal now: once the shell exits, nothing records it.
@@ -402,13 +450,14 @@ export class TerminalManager {
     if (this.#byThread.get(entry.key) === terminalId) {
       this.#byThread.delete(entry.key)
     }
+    this.#onClosing(terminalId)
     // node-pty flushes buffered output after kill(); the client tore this
     // pane down, so those late chunks must not be broadcast for its id.
     entry.output.dispose()
     entry.outputBuffer.dispose()
     const exitedInTime = this.#boundedExit(terminalId, entry.exited)
     void exitedInTime.catch(() => undefined)
-    const closing = this.#finishClose(entry, shell !== undefined, exitedInTime, job)
+    const closing = this.#finishClose(entry, shell !== undefined, exitedInTime, job, waitForJob)
     this.#closingById.set(terminalId, closing)
     const threadClosings = this.#closingByThread.get(entry.threadId) ?? new Set<Promise<void>>()
     threadClosings.add(closing)
@@ -428,6 +477,7 @@ export class TerminalManager {
     owned: boolean,
     exitedInTime: Promise<void>,
     job: Job | undefined,
+    waitForJob: boolean,
   ): Promise<void> {
     // A shell that ignores SIGHUP would keep its PTY and job alive and fail the
     // close at its timeout; a closed terminal emulator would at least have
@@ -441,12 +491,11 @@ export class TerminalManager {
     // may report the shell's exit 200 ms late while the job holds the
     // terminal open: hand the job over as soon as shutdown starts, even while
     // this close still waits on its shell, so its SIGTERM is not late.
-    let handedOver = false
+    let stopping: Promise<void> | undefined
     const handOver = () => {
       this.#pendingHandOvers.delete(handOver)
-      if (job === undefined || handedOver) return
-      handedOver = true
-      this.#trackJob(job)
+      if (job === undefined || stopping) return
+      stopping = this.#trackJob(job)
     }
     if (this.#shutdownStartedAt !== undefined) handOver()
     else if (job !== undefined) this.#pendingHandOvers.add(handOver)
@@ -471,21 +520,25 @@ export class TerminalManager {
     // once the shell is gone: the job may take seconds to shut down, and the
     // chat may already open a new terminal meanwhile.
     handOver()
+    // Phone removal must report a job that survived its shell.
+    if (waitForJob) await stopping
   }
 
-  #trackJob(job: Job): void {
+  #trackJob(job: Job): Promise<void> {
     const stopping = this.#stopJob(job)
     this.#stoppingJobs.add(stopping)
     const forget = () => this.#stoppingJobs.delete(stopping)
     void stopping.then(forget, forget)
+    return stopping
   }
 
   /**
    * Stop what is left of the job. A job that cannot be stopped — a member
-   * owned by root, one stuck in the kernel — is logged rather than failing
-   * the close: the pane, chat or server is gone either way.
+   * owned by root, one stuck in the kernel — is logged. Only phone removal
+   * waits for the outcome and reports the failure to the user.
    */
   async #stopJob(job: Job): Promise<void> {
+    let reason: string
     try {
       let state = await this.#awaitJob(job, 'hangup')
       if (state === 'running') {
@@ -496,14 +549,16 @@ export class TerminalManager {
         this.#processes.signal(job.group, 'SIGKILL')
         state = await this.#awaitJob(job, 'kill')
       }
-      if (state !== 'ended') {
-        this.#onLog(`[terminal] left job ${job.group} of a closed terminal: ${JOB_LEFT[state]}`)
-      }
+      if (state === 'ended') return
+      reason = JOB_LEFT[state]
     } catch (error) {
       this.#onLog(
         `[terminal] could not stop job ${job.group} of a closed terminal: ${errorMessage(error)}`,
       )
+      throw error
     }
+    this.#onLog(`[terminal] left job ${job.group} of a closed terminal: ${reason}`)
+    throw new Error(reason)
   }
 
   /**

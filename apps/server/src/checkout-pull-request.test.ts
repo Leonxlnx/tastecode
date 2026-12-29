@@ -55,7 +55,11 @@ describe('reading a checkout with git', () => {
     expect(await readCheckoutGit(await folder(), runGit)).toEqual({ reason: 'not_git' })
 
     const root = await repository()
-    expect(await readCheckoutGit(root, runGit)).toEqual({ reason: 'no_branch', branch: 'main' })
+    expect(await readCheckoutGit(root, runGit)).toEqual({
+      reason: 'no_branch',
+      branch: 'main',
+      headOid: null,
+    })
 
     commit(root, 'first')
     git(root, 'checkout', '-q', '--detach')
@@ -65,16 +69,25 @@ describe('reading a checkout with git', () => {
   it('needs a GitHub origin', async () => {
     const root = await repository()
     commit(root, 'first')
-    expect(await readCheckoutGit(root, runGit)).toEqual({ reason: 'no_remote', branch: 'main' })
+    expect(await readCheckoutGit(root, runGit)).toEqual({
+      reason: 'no_remote',
+      branch: 'main',
+      headOid: git(root, 'rev-parse', 'HEAD').trim(),
+    })
 
     git(root, 'remote', 'add', 'origin', 'https://gitlab.com/team/project.git')
-    expect(await readCheckoutGit(root, runGit)).toEqual({ reason: 'no_remote', branch: 'main' })
+    expect(await readCheckoutGit(root, runGit)).toEqual({
+      reason: 'no_remote',
+      branch: 'main',
+      headOid: git(root, 'rev-parse', 'HEAD').trim(),
+    })
 
     // Another host's branch can still be pushed, so its tracking comes along.
     git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
     git(root, 'branch', '-q', '--set-upstream-to=origin/main')
     commit(root, 'local')
     expect(await readCheckoutGit(root, runGit)).toEqual({
+      headOid: git(root, 'rev-parse', 'HEAD').trim(),
       reason: 'no_remote',
       branch: 'main',
       upstream: 'origin/main',
@@ -96,6 +109,7 @@ describe('reading a checkout with git', () => {
     commit(root, 'local two')
 
     expect(await readCheckoutGit(root, runGit)).toEqual({
+      headOid: git(root, 'rev-parse', 'HEAD').trim(),
       branch: 'feature/pr-chip',
       repository: 'Leonxlnx/personalharness',
       defaultBranch: 'main',
@@ -105,6 +119,7 @@ describe('reading a checkout with git', () => {
 
     git(root, 'switch', '-q', '-c', 'never-pushed')
     expect(await readCheckoutGit(root, runGit)).toEqual({
+      headOid: git(root, 'rev-parse', 'HEAD').trim(),
       branch: 'never-pushed',
       repository: 'Leonxlnx/personalharness',
       defaultBranch: 'main',
@@ -120,6 +135,7 @@ describe('reading a checkout with git', () => {
     git(root, 'config', 'branch.merged-feature.merge', 'refs/heads/merged-feature')
 
     expect(await readCheckoutGit(root, runGit)).toEqual({
+      headOid: git(root, 'rev-parse', 'HEAD').trim(),
       branch: 'merged-feature',
       repository: 'Leonxlnx/tastecode',
     })

@@ -1,3 +1,5 @@
+import { state } from './server-connection.test-support.js'
+import { agentMethods } from './agent-settings.js'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
@@ -6,12 +8,12 @@ import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
+import { WebSocket } from 'ws'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { Orchestrator } from './orchestrator.js'
 import { PHONE_ACCESS_UNAVAILABLE, PhoneAccess } from './phone-access.js'
-import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
+import { phoneLink, send } from './phone-client.test-support.js'
 import {
   BACKGROUND_TASK_STOP_WINDOW_ONLY,
   LIMIT_RESET_WINDOW_ONLY,
@@ -19,622 +21,9 @@ import {
   TURN_CHECK_WINDOW_ONLY,
   UNTIL_WINDOW_ONLY,
 } from './server.js'
-import type { Store } from './store.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
-type ThreadRunFlag = Parameters<Store['markThreadThisRun']>[1]
-
-const state = vi.hoisted(() => ({
-  servers: [] as WebSocketServer[],
-  projects: [] as Array<{ path: string }>,
-  threads: new Map<
-    string,
-    { projectPath: string; worktreePath?: string; provider?: string; accountId?: string }
-  >(),
-  historyPage: vi.fn(),
-  historyEvents: [] as unknown[],
-  queuedTurns: [] as Array<{ id: string; text: string; attachments: string[]; createdAt: number }>,
-  read: [] as string[],
-  shutdown: [] as string[],
-  historyClosed: Promise.resolve(),
-  historySources: [] as string[][],
-  historyLoads: [] as string[],
-  subagentTranscript: vi.fn(async (_threadId: string, _itemId: string) => [] as unknown[]),
-  invalidated: [] as string[],
-  failGrokHistory: false,
-  failHistoryService: false,
-  historyRewritten: false,
-  importedHistory: new Set<string>(),
-  /** What happened since; undefined for more than one answer holds. */
-  historyTail: [] as unknown[] | undefined,
-  historyReads: [] as number[],
-  historyRefresh: Promise.resolve() as Promise<void>,
-  historyChanged: new Set<string>(),
-  /** The hooks the server gave the history service. */
-  historyHooks: undefined as { changed: (threadIds: string[]) => void } | undefined,
-  prewarmed: 0,
-  /** How often the last of the jobs a start leaves for later ran. */
-  startWorkDone: 0,
-  recovered: 0,
-  historyScans: new Map<string, Promise<void>>(),
-  historyCopies: new Set<string>(),
-  /** Chats the history mock reports as running outside TasteCode. */
-  historyElsewhere: new Set<string>(),
-  turnRunning: true,
-  idleCheckouts: [] as string[],
-  handled: [] as string[],
-  /** What had been handled each time the store was asked to finish deletes. */
-  deletesFinished: [] as string[][],
-  finishDeletesError: undefined as Error | undefined,
-  finishDeletes: undefined as Promise<void> | undefined,
-  closeError: undefined as Error | undefined,
-  accountCalls: [] as unknown[][],
-  accountList: [] as unknown[],
-  usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
-  usageHistoryCalls: [] as unknown[][],
-  earlierChanges: new Map<string, unknown>(),
-  /** Where the server is told its database is. */
-  location: ':memory:',
-  /** What the messages of a chat attached. */
-  attached: new Map<string, string[]>(),
-  accountsRoot: '',
-  accountsChanged: (_provider: string) => {},
-  credentials: new Map<string, string>(),
-  renamed: [] as string[],
-  settings: new Map<string, { model?: string; effort?: string; serviceTier?: string }>(),
-  approvals: new Map<string, string>(),
-  hiddenModels: [] as string[],
-  providerRoster: null as string[] | null,
-  composerDefaults: null as Record<string, unknown> | null,
-  phoneAccessState: undefined as string | undefined,
-  simulatorSettings: undefined as string | undefined,
-  /** Hears of a chat whose hidden turns came back. */
-  turnsReturned: (_threadId: string) => {},
-  /** In order: the start's two steps for old import rows, and the chats somebody opened. */
-  importCleanUps: [] as string[],
-  /** Threads with a prompt on its way, as the orchestrator was told. */
-  submitting: [] as string[],
-  /** Who sent each prompt, as the server told the orchestrator. */
-  origins: [] as string[],
-  /** The real computer-use broker's answer rule, which the server feeds with who answered. */
-  computerUse: undefined as
-    | undefined
-    | { answer(threadId: string, approvalId: string, decision: never, client: never): boolean },
-}))
 const temporary: string[] = []
-
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, stat: vi.fn(actual.stat) }
-})
-// Exercise the real listener without opening user data or starting providers.
-vi.mock('./data-location.js', () => ({ storeLocation: () => state.location }))
-vi.mock('./data-lease.js', () => ({ acquireDataLease: () => () => undefined }))
-// The phone link key belongs in the system keychain, never in a test run's.
-vi.mock('./credentials.js', () => ({
-  readCredential: (reference: string) => {
-    const value = state.credentials.get(reference)
-    if (value === undefined) throw new Error('missing')
-    return value
-  },
-  writeCredential: (reference: string, value: string) => state.credentials.set(reference, value),
-  hasCredential: (reference: string) => state.credentials.has(reference),
-  removeCredential: (reference: string) => state.credentials.delete(reference),
-}))
-vi.mock('@harness/proc/desktop-path', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@harness/proc/desktop-path')>()),
-  applyDesktopPath: () => undefined,
-}))
-vi.mock('./store.js', () => ({
-  Store: class {
-    #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
-    // One stored group of parallel runs ('g'), whose only run is chat 'run-1'.
-    runGroups = {
-      get: (id: string) =>
-        id === 'g'
-          ? {
-              id: 'g',
-              projectPath: '/project',
-              prompt: 'Keep the cart.',
-              createdAt: 1,
-              runs: [
-                { position: 0, setup: { provider: 'codex' }, threadId: 'run-1', promptSentAt: 1 },
-              ],
-            }
-          : undefined,
-    }
-
-    providerExecutablePaths() {
-      return {}
-    }
-    schedulesSnapshot() {
-      return undefined
-    }
-    setSchedulesSnapshot() {}
-    worktrees() {
-      return []
-    }
-    projects() {
-      state.handled.push('projects.list')
-      return state.projects
-    }
-    thread(id: string) {
-      return state.threads.get(id)
-    }
-    lastTurnBoundary() {
-      return undefined
-    }
-    markThreadThisRun(id: string, flag: ThreadRunFlag) {
-      if (this.thread(id)) this.#runFlags.set(id, { ...this.#runFlags.get(id), [flag]: true })
-    }
-    threadMarkedThisRun(id: string, flag: ThreadRunFlag) {
-      return this.#runFlags.get(id)?.[flag] === true
-    }
-    usageSummary() {
-      const none = {
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: 0,
-      }
-      return { session: none, today: none }
-    }
-    recoverInterruptedThreads() {}
-    nextLifecycleRefreshAt() {}
-    threadApproval(threadId: string) {
-      return state.approvals.get(threadId)
-    }
-    hiddenModels() {
-      return state.hiddenModels
-    }
-    setHiddenModels(keys: string[]) {
-      state.hiddenModels = keys
-    }
-    providerRoster() {
-      return state.providerRoster
-    }
-    setProviderRoster(keys: string[]) {
-      state.providerRoster = keys
-    }
-    composerDefaults() {
-      return state.composerDefaults
-    }
-    setComposerDefaults(defaults: Record<string, unknown>) {
-      state.composerDefaults = defaults
-    }
-    threadSettings(threadId: string) {
-      const approval = state.approvals.get(threadId)
-      return { ...state.settings.get(threadId), ...(approval ? { approval } : {}) }
-    }
-    setThreadSettings(
-      threadId: string,
-      settings: { model?: string; effort?: string; serviceTier?: string },
-    ) {
-      state.settings.set(
-        threadId,
-        Object.fromEntries(
-          (['model', 'effort', 'serviceTier'] as const).flatMap((key) =>
-            settings[key] === undefined ? [] : [[key, settings[key]]],
-          ),
-        ),
-      )
-    }
-    hasImportedHistory(threadId: string) {
-      return state.importedHistory.has(threadId)
-    }
-    unindexedHistories() {
-      state.startWorkDone += 1
-      return []
-    }
-    historyRewrittenAfter() {
-      return state.historyRewritten
-    }
-    feedbackLedger() {
-      return undefined
-    }
-    setFeedbackLedger() {}
-    phoneAccessState() {
-      return state.phoneAccessState
-    }
-    setPhoneAccessState(value: string) {
-      state.phoneAccessState = value
-    }
-    simulatorSettings() {
-      return state.simulatorSettings
-    }
-    setSimulatorSettings(value: string) {
-      state.simulatorSettings = value
-    }
-    renameThread(threadId: string) {
-      state.renamed.push(threadId)
-    }
-    threadAttachments(threadId: string) {
-      return state.attached.get(threadId) ?? []
-    }
-    unnamedAttachments(files: string[]) {
-      return files
-    }
-    beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
-      state.threads.delete(threadId)
-      this.#runFlags.delete(threadId)
-      state.handled.push(`store.beginThreadDelete(${threadId}, ${JSON.stringify(options)})`)
-    }
-    async finishThreadDeletes() {
-      state.deletesFinished.push([...state.handled])
-      if (state.finishDeletesError) throw state.finishDeletesError
-      await state.finishDeletes
-    }
-    onTurnsReturned(listener: (threadId: string) => void) {
-      state.turnsReturned = listener
-    }
-    async returnHiddenImports() {
-      state.importCleanUps.push('returned')
-    }
-    async returnHiddenImportsOf(threadId: string) {
-      state.importCleanUps.push(threadId)
-    }
-    async removeReplacedImports() {
-      state.importCleanUps.push('removed')
-      return 0
-    }
-    async cleanUpSupersededEvents() {}
-    async removeQueuedTurnLog() {}
-    reclaimUnusedSpace() {
-      return false
-    }
-    close() {
-      this.#runFlags.clear()
-    }
-  },
-}))
-vi.mock('./orchestrator.js', () => ({
-  resolveWorkspacePath: (workspace: string) => workspace,
-  Orchestrator: class {
-    respondToApproval(threadId: string, approvalId: string, decision: string, client: string) {
-      state.handled.push(`respondToApproval(${threadId}, ${approvalId}, ${decision}, ${client})`)
-      state.computerUse?.answer(threadId, approvalId, decision as never, client as never)
-    }
-    withdrawComputerUse(threadId: string) {
-      state.handled.push(`withdrawComputerUse(${threadId})`)
-    }
-    async changeProvider(threadId: string) {
-      state.handled.push(`changeProvider(${threadId})`)
-    }
-    async steerQueuedTurn(threadId: string, queuedTurnId: string, origin: string) {
-      state.handled.push(`steerQueuedTurn(${threadId}, ${queuedTurnId}, ${origin})`)
-    }
-    respondToUserInput(threadId: string, requestId: string, _answers: unknown, origin: string) {
-      state.handled.push(`respondToUserInput(${threadId}, ${requestId}, ${origin})`)
-    }
-    setComputerUseEnabled(enabled: boolean) {
-      state.handled.push(`setComputerUseEnabled(${enabled})`)
-      return { available: true, enabled, controlling: [] }
-    }
-    computerUseStatus() {
-      return { available: true, enabled: false, controlling: [] }
-    }
-    stopComputerUse(threadId?: string) {
-      state.handled.push(`stopComputerUse(${threadId ?? ''})`)
-      return { available: true, enabled: false, controlling: [] }
-    }
-    async protectStoredCheckpoints() {}
-    checkpointRelease() {
-      return async () => {}
-    }
-    refreshLifecycle() {}
-    async recoverWorktrees() {
-      state.recovered += 1
-    }
-    async closeAllTerminals() {
-      state.shutdown.push('terminals')
-    }
-    // The server hands every closed socket to this, for its Temporary chat views.
-    disconnectSideChatViews() {}
-    async disposeAll() {}
-    historyPage(threadId: string, page: unknown) {
-      return state.historyPage(threadId, page) as unknown
-    }
-    async history() {
-      return state.historyEvents
-    }
-    async historyHas(_threadId: string, test: (entry: unknown) => boolean) {
-      return state.historyEvents.some(test)
-    }
-    async historyAfter(_threadId: string, afterSeq: number) {
-      state.historyReads.push(afterSeq)
-      return state.historyTail
-    }
-    queue() {
-      return { items: state.queuedTurns, canSteer: false }
-    }
-    async historyForResponse() {
-      state.historyReads.push(0)
-      return { events: [] }
-    }
-    async restoreCheckpoint() {
-      return { undo: 'undo-token' }
-    }
-    async whileCheckoutIdle(checkout: string, operation: () => Promise<unknown>) {
-      state.idleCheckouts.push(checkout)
-      return operation()
-    }
-    async undoRestore() {}
-    async close(threadId: string) {
-      state.handled.push(`orchestrator.close(${threadId})`)
-      if (state.closeError) throw state.closeError
-    }
-    async discardWorktree(threadId: string, force: boolean) {
-      state.handled.push(`orchestrator.discardWorktree(${threadId}, ${force})`)
-    }
-    inboxStatus() {
-      return 'ready'
-    }
-    forgetDeletedThread(threadId: string) {
-      state.handled.push(`orchestrator.forgetDeletedThread(${threadId})`)
-    }
-    isTurnRunning() {
-      return state.turnRunning
-    }
-    backgroundTasks() {
-      return []
-    }
-    stopUntil(threadId: string) {
-      state.handled.push(`orchestrator.stopUntil(${threadId})`)
-    }
-    async stopBackgroundTask(threadId: string, taskId: string) {
-      state.handled.push(`orchestrator.stopBackgroundTask(${threadId}, ${taskId})`)
-    }
-    markThreadRead(threadId: string) {
-      state.read.push(threadId)
-    }
-    invalidateImportedHistory(threadId: string) {
-      state.invalidated.push(threadId)
-    }
-    sentBefore() {
-      return undefined
-    }
-    async submitTurn(...args: unknown[]) {
-      const readHistory = args[7]
-      if (typeof readHistory === 'function')
-        await this.trackSubmission(String(args[0]), async () => readHistory())
-      // The sixth argument says who sent it, for computer use.
-      state.origins.push(`submitTurn(${String(args[0])}, ${String(args[5])})`)
-      return { queued: false, turnId: 'turn' }
-    }
-    trackSubmission<T>(threadId: string, submit: () => Promise<T>) {
-      state.submitting.push(threadId)
-      return submit()
-    }
-    async setThreadApproval(threadId: string, approval: string) {
-      state.approvals.set(threadId, approval)
-    }
-    account(provider: string, _agent?: string, accountId?: string) {
-      state.handled.push(`auth.status(${provider}${accountId ? `, ${accountId}` : ''})`)
-      return Promise.resolve({ signedIn: false })
-    }
-    async startLogin(provider: string, accountId?: string) {
-      state.handled.push(`auth.startLogin(${provider}, ${accountId})`)
-      return { loginId: 'login-1' }
-    }
-    async cancelLogin(provider: string, loginId: string, accountId?: string) {
-      state.handled.push(`auth.cancelLogin(${provider}, ${loginId}, ${accountId})`)
-    }
-    async useApiKey(provider: string, _apiKey: string, accountId?: string) {
-      state.handled.push(`auth.useApiKey(${provider}, ${accountId})`)
-      return { signedIn: true }
-    }
-    async signOut(provider: string, _agent?: string, accountId?: string) {
-      state.handled.push(`auth.signOut(${provider}, ${accountId})`)
-    }
-    async listModels(provider: string, _agent?: string, accountId?: string) {
-      state.handled.push(`models.list(${provider}, ${accountId})`)
-      return []
-    }
-    launchProviderLogin(
-      target: string,
-      command: string,
-      _columns: number,
-      _rows: number,
-      account?: { id: string; environment: Record<string, string> },
-    ) {
-      state.handled.push(`providers.launch(${target}, ${command}, ${JSON.stringify(account)})`)
-      return 'login-terminal'
-    }
-    async releaseAccount(provider: string, accountId: string, unregister: () => void) {
-      state.accountCalls.push(['release', provider, accountId])
-      unregister()
-    }
-    async startThread(
-      provider: string,
-      workspacePath: string,
-      options: { accountId?: string; continueFrom?: string },
-    ) {
-      const id = `${provider}-started`
-      state.threads.set(id, { projectPath: workspacePath, provider })
-      const from = options.continueFrom === undefined ? '' : `, from ${options.continueFrom}`
-      state.handled.push(`thread.start(${provider}, ${options.accountId ?? 'active'}${from})`)
-      return { id }
-    }
-    earlierChanges(threadId: string) {
-      return state.earlierChanges.get(threadId)
-    }
-    heldLimitSource() {
-      return undefined
-    }
-    async usageLimitSource(provider: string, _intent?: string, accountId?: string) {
-      state.handled.push(`usage.limits(${provider}, ${accountId})`)
-      return { provider, ...(accountId ? { accountId } : {}), status: 'ready', limits: [] }
-    }
-    async consumeRateLimitReset(
-      provider: string,
-      _idempotencyKey: string,
-      _creditId?: string,
-      accountId?: string,
-    ) {
-      state.handled.push(`usage.consumeReset(${provider}, ${accountId})`)
-      return { outcome: 'reset' }
-    }
-  },
-}))
-vi.mock('./providers.js', () => ({
-  prewarmProviders: () => {
-    state.prewarmed += 1
-  },
-  launchCommandFor: async (provider: string) => `${provider} login`,
-  // The launch scan's saved reads are covered in providers.test.ts.
-  keepScanIn: () => undefined,
-}))
-// The registry's own rules are covered in provider-accounts.test.ts; this is its wiring.
-vi.mock('./provider-accounts.js', () => ({
-  ProviderAccounts: class {
-    constructor(_rows: unknown, options: { root: string; onChanged: (provider: string) => void }) {
-      state.accountsRoot = options.root
-      state.accountsChanged = options.onChanged
-    }
-    list(provider?: string) {
-      state.accountCalls.push(['list', provider])
-      return { accounts: state.accountList, active: {} }
-    }
-    create(provider: string, label: string, home: { kind: string; path?: string }) {
-      state.accountCalls.push(['create', provider, label, home])
-      const managed = home.kind === 'managed'
-      return { id: 'work-1a2b3c', provider, label, home: home.path ?? path.resolve('w'), managed }
-    }
-    rename(provider: string, accountId: string, label: string) {
-      state.accountCalls.push(['rename', provider, accountId, label])
-      return { id: accountId, provider, label, managed: false }
-    }
-    removal(provider: string, accountId: string, deleteHome: boolean) {
-      state.accountCalls.push(['removal', provider, accountId, deleteHome])
-      return {
-        unregister: () => state.accountCalls.push(['unregister', provider, accountId]),
-        deleteFolder: async () => {
-          state.accountCalls.push(['deleteFolder', provider, accountId])
-        },
-      }
-    }
-    setActive(provider: string, accountId: string) {
-      state.accountCalls.push(['setActive', provider, accountId])
-    }
-    supports(provider: string) {
-      return provider !== 'grok'
-    }
-    environment(_provider: string, accountId: string | undefined) {
-      return accountId === undefined || accountId === 'default' ? {} : { ACCOUNT_HOME: accountId }
-    }
-    home(provider: string, accountId: string | undefined) {
-      if (accountId === undefined || accountId === 'default') return undefined
-      if (provider === 'grok') throw new Error('This provider runs as one account only.')
-      return path.resolve(accountId)
-    }
-    recordIdentity(provider: string, accountId: string | undefined, account: unknown) {
-      state.accountCalls.push(['recordIdentity', provider, accountId, account])
-    }
-  },
-}))
-// The index's own rules are covered in usage-history.test.ts; this is its wiring.
-vi.mock('./usage-history.js', () => ({
-  UsageHistoryService: class {
-    constructor(options: { accountHomes?: () => unknown }) {
-      state.usageHistory = options
-    }
-    async startBackgroundRefresh() {}
-    async history(...args: unknown[]) {
-      state.usageHistoryCalls.push(args)
-      return { range: args[0] }
-    }
-    dispose() {}
-  },
-}))
-vi.mock('./runtime-loader.js', () => ({
-  stopModelListings: async () => {
-    state.shutdown.push('listings')
-  },
-}))
-vi.mock('./provider-history.js', () => ({
-  withOpenTurn: <T extends { event: { type: string; turnId?: string } }>(
-    events: T[],
-    turnId: string | undefined,
-  ) => events.filter(({ event }) => !(event.type === 'turn.completed' && event.turnId === turnId)),
-  ProviderHistory: class {
-    constructor(
-      _store: unknown,
-      sources: Array<{ provider: string }>,
-      hooks: { changed: (threadIds: string[]) => void },
-    ) {
-      if (state.failHistoryService) throw new Error('history service failed')
-      state.historyHooks = hooks
-      state.historySources.push(sources.map(({ provider }) => provider))
-    }
-    refresh() {
-      return state.historyRefresh
-    }
-    scanned(provider: string) {
-      return state.historyScans.get(provider) ?? state.historyRefresh
-    }
-    hasCopy(threadId: string) {
-      return state.historyCopies.has(threadId)
-    }
-    async load(threadId: string) {
-      state.historyLoads.push(threadId)
-      return state.historyChanged.has(threadId)
-    }
-    readSubagentTranscript(threadId: string, itemId: string) {
-      return state.subagentTranscript(threadId, itemId)
-    }
-    runningElsewhere(threadId: string) {
-      return state.historyElsewhere.has(threadId)
-    }
-    openTurn(threadId: string) {
-      return state.historyElsewhere.has(threadId) ? 'turn' : undefined
-    }
-    pollLive() {
-      return Promise.resolve([])
-    }
-    ranHere() {}
-    async close() {
-      state.shutdown.push('history')
-      await state.historyClosed
-    }
-  },
-}))
-vi.mock('@harness/adapter-codex/history', () => ({ createCodexHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-claude-code/history', () => ({ createClaudeHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-opencode/history', () => ({ createOpenCodeHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-cursor/history', () => ({ createCursorHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-pi/history', () => ({ createPiHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-antigravity/history', () => ({
-  createAntigravityHistorySource: () => ({}),
-}))
-vi.mock('@harness/adapter-grok/history', () => ({
-  createGrokHistorySource: () => {
-    if (state.failGrokHistory) throw new Error('grok history failed')
-    return {}
-  },
-}))
-// One declared method that no route handles, the state a contract is in when
-// it lands before its server handler.
-vi.mock('@harness/contracts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@harness/contracts')>()
-  return {
-    ...actual,
-    methods: { ...actual.methods, 'test.unrouted': actual.methods['system.info'] },
-  }
-})
-vi.mock('ws', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('ws')>()
-  return {
-    ...actual,
-    WebSocketServer: class extends actual.WebSocketServer {
-      constructor(options: ServerOptions) {
-        super(options)
-        state.servers.push(this)
-      }
-    },
-  }
-})
-
 let running: ReturnType<typeof startServer> | undefined
 
 afterEach(async () => {
@@ -956,6 +345,38 @@ describe('methods without a route', () => {
     }
   }
 
+  it.each([
+    'terminal.list',
+    'terminal.watch',
+    'terminal.unwatch',
+    'terminal.scripts',
+    'terminal.run',
+    'alerts.status',
+    'alerts.local',
+    'alerts.register',
+    'alerts.unregister',
+    'phone.leave',
+    'preferences.get',
+    'preferences.update',
+    'github.accounts',
+    'github.login',
+    'github.progress',
+    'github.cancel',
+    'github.switch',
+    'github.logout',
+  ])('refuses %s on a local socket without proof', async (method) => {
+    const { port } = await listen()
+    expect(await ask(port, method)).toMatchObject({ error: { code: 'forbidden' } })
+  })
+
+  it.each([...agentMethods])(
+    'keeps existing agent management access for %s on a local socket',
+    async (method) => {
+      const { port } = await listen()
+      expect(await ask(port, method)).not.toMatchObject({ error: { code: 'forbidden' } })
+    },
+  )
+
   it.each(['fleet.status', 'fleet.act'])(
     'rejects %s without the desktop proof even on a dev socket',
     async (method) => {
@@ -1080,8 +501,12 @@ describe('groups of parallel runs', () => {
 })
 
 describe('provider accounts', () => {
-  async function connect(port: number) {
-    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+  async function connect(port: number, proven = false) {
+    const client = new WebSocket(
+      `ws://127.0.0.1:${port}`,
+      proven ? ['tastecode', 'tastecode.window-a'] : [],
+      proven ? { origin: 'file://' } : {},
+    )
     const messages: Array<Record<string, unknown>> = []
     client.on('message', (message) => messages.push(JSON.parse(String(message))))
     await once(client, 'message')
@@ -1096,8 +521,8 @@ describe('provider accounts', () => {
   }
 
   it('answers the accounts methods and tells every client when they change', async () => {
-    const { port } = await listen()
-    const { client, messages, ask } = await connect(port)
+    const { port } = await listen(undefined, 'window-a')
+    const { client, messages, ask } = await connect(port, true)
     try {
       expect(path.basename(state.accountsRoot)).toBe('accounts')
       expect(await ask('accounts.list', { provider: 'codex' })).toMatchObject({
@@ -1161,8 +586,8 @@ describe('provider accounts', () => {
   })
 
   it('asks a folder the user brought who is signed in there once it is added', async () => {
-    const { port } = await listen()
-    const { client, ask } = await connect(port)
+    const { port } = await listen(undefined, 'window-a')
+    const { client, ask } = await connect(port, true)
     try {
       const brought = path.resolve('brought')
       expect(
@@ -1187,8 +612,8 @@ describe('provider accounts', () => {
   })
 
   it('refuses an account it cannot run instead of acting on the default one', async () => {
-    const { port } = await listen()
-    const { client, ask } = await connect(port)
+    const { port } = await listen(undefined, 'window-a')
+    const { client, ask } = await connect(port, true)
     try {
       expect(
         await ask('usage.history', {
@@ -1238,8 +663,8 @@ describe('provider accounts', () => {
   })
 
   it('runs sign-in, sign-out, the sign-in terminal and model lists as the account asked for', async () => {
-    const { port } = await listen()
-    const { client, ask } = await connect(port)
+    const { port } = await listen(undefined, 'window-a')
+    const { client, ask } = await connect(port, true)
     try {
       for (const [method, params] of [
         ['auth.status', { provider: 'codex', accountId: 'work' }],
@@ -1546,7 +971,14 @@ describe('git writes in a chat checkout', () => {
     })
     expect(state.idleCheckouts).toEqual([worktreePath])
 
-    expect(await call(port, 'workspace.push', checkout)).toEqual({
+    const expectedCheckout = { branch: 'chat/one', headOid: git(worktreePath, 'rev-parse', 'HEAD') }
+    git(worktreePath, 'commit', '--amend', '-m', 'replacement')
+    await expect(
+      call(port, 'workspace.push', { ...checkout, expectedCheckout }),
+    ).resolves.toMatchObject({ error: { message: expect.stringContaining('checkout changed') } })
+    expect(git(remote, 'for-each-ref', 'refs/heads')).toBe('')
+    expectedCheckout.headOid = git(worktreePath, 'rev-parse', 'HEAD')
+    expect(await call(port, 'workspace.push', { ...checkout, expectedCheckout })).toEqual({
       id: 'git',
       result: { branch: 'chat/one', remote: 'origin' },
     })
@@ -1567,7 +999,7 @@ describe('git writes in a chat checkout', () => {
     )
     expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
     expect(git(worktreePath, 'status', '--porcelain')).toBe('?? next.txt')
-    expect(state.idleCheckouts).toEqual([worktreePath, worktreePath])
+    expect(state.idleCheckouts).toEqual([worktreePath, worktreePath, worktreePath, worktreePath])
   })
 
   it('checks a pull request out only while no chat works in the folder', async () => {
@@ -2065,6 +1497,34 @@ describe('unavailable provider history', () => {
       client.terminate()
     }
   }
+  it('refuses queue updates and partial images from an unverified local socket', async () => {
+    const { port } = await listen()
+    expect(
+      await request(port, 'thread.start', {
+        provider: 'codex',
+        workspacePath: '/repo',
+        firstPrompt: 'local:' + crypto.randomUUID(),
+      }),
+    ).toMatchObject({ error: { message: expect.stringContaining('paired phone') } })
+    for (const update of [{ text: 'edit' }, { index: 0 }, { continueAt: 0 }]) {
+      expect(
+        await request(port, 'thread.moveQueuedTurn', {
+          threadId: 't',
+          queuedTurnId: 'q',
+          direction: 'up',
+          update,
+        }),
+      ).toMatchObject({ error: { message: expect.stringContaining('paired phone') } })
+    }
+    expect(
+      await request(port, 'attachments.saveImage', {
+        mimeType: 'image/jpeg',
+        data: 'YWJj',
+        piece: { id: crypto.randomUUID(), offset: 0, last: false },
+      }),
+    ).toMatchObject({ error: { message: expect.stringContaining('paired phone') } })
+  })
+
   const opened = { result: { events: [], page: { olderCursor: null, snapshotSeq: 0 } } }
   const sent = { id: 'request', result: { queued: false, turnId: 'turn' } }
 
@@ -3032,43 +2492,6 @@ describe('phone links', () => {
     return { client, messages }
   }
 
-  async function phoneLink(port: number, serverKey: string, hello: Record<string, unknown>) {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/link`)
-    await once(socket, 'open')
-    const initiator = new NoiseInitiator({
-      staticKey: generateNoiseKeyPair(),
-      remoteStaticKey: Buffer.from(serverKey, 'base64url'),
-    })
-    const frames: Array<Record<string, unknown>> = []
-    // The welcome frame follows the handshake reply at once, so one listener reads both.
-    const handshake = new Promise<{ payload: Buffer; session: NoiseSession }>((resolve) => {
-      let session: NoiseSession | undefined
-      let accepted = false
-      socket.on('message', (data: Buffer) => {
-        if (!session) {
-          const read = initiator.readMessage2(data)
-          expect(read.payload.length).toBe(0)
-          session = read.session
-          socket.send(session.send.encrypt(Buffer.from(JSON.stringify(hello))))
-          return
-        }
-        const payload = session.receive.decrypt(data)
-        if (accepted) frames.push(JSON.parse(payload.toString()))
-        else {
-          accepted = true
-          resolve({ payload, session })
-        }
-      })
-    })
-    socket.send(initiator.writeMessage1(Buffer.alloc(0)))
-    const { payload, session } = await handshake
-    return { answer: JSON.parse(payload.toString()), socket, session, frames }
-  }
-
-  function send(link: { socket: WebSocket; session: NoiseSession }, frame: unknown) {
-    link.socket.send(link.session.send.encrypt(Buffer.from(JSON.stringify(frame))))
-  }
-
   async function freePort(): Promise<number> {
     const probe = createServer()
     await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
@@ -3171,7 +2594,11 @@ describe('phone links', () => {
       )
 
       send(phone, { id: 'info', method: 'system.info', params: {} })
-      send(phone, { id: 'shell', method: 'terminal.close', params: { terminalId: 't' } })
+      send(phone, {
+        id: 'key',
+        method: 'auth.useApiKey',
+        params: { provider: 'codex', apiKey: 'fake-agent-secret' },
+      })
       send(phone, { id: 'pair', method: 'phone.startPairing', params: {} })
       send(phone, {
         id: 'path',
@@ -3184,7 +2611,8 @@ describe('phone links', () => {
         phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
       )
       expect(answers['info']).toMatchObject({ result: { protocolVersion: expect.any(Number) } })
-      expect(answers['shell']).toMatchObject({ error: { code: 'forbidden' } })
+      expect(answers['key']).toMatchObject({ result: { signedIn: true } })
+      expect(JSON.stringify(phone.frames)).not.toContain('fake-agent-secret')
       expect(answers['pair']).toMatchObject({ error: { code: 'forbidden' } })
       expect(answers['path']).toMatchObject({ error: { code: 'forbidden' } })
       expect(answers['rename']).toMatchObject({ result: {} })
@@ -3409,9 +2837,63 @@ describe('phone links', () => {
     expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
   })
 
-  it("lets only the app's own window make, change, run or remove a schedule", async () => {
+  it('allows only a paired phone to leave and never accepts a target id', async () => {
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen()
+    const desktop = await desktopClient(port)
+    const local = await desktopClient(port)
+    try {
+      local.client.send(JSON.stringify({ id: 'local', method: 'phone.leave', params: {} }))
+      await vi.waitFor(() =>
+        expect(local.messages.find((m) => m['id'] === 'local')).toHaveProperty('error'),
+      )
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      send(phone, { id: 'target', method: 'phone.leave', params: { deviceId: 'other' } })
+      await vi.waitFor(() =>
+        expect(phone.frames.find((m) => m['id'] === 'target')).toHaveProperty('error'),
+      )
+      send(phone, { id: 'leave', method: 'phone.leave', params: {} })
+      await vi.waitFor(() => {
+        expect(phone.frames.find((m) => m['id'] === 'leave')).toMatchObject({
+          result: { removed: true },
+        })
+        expect(phone.socket.readyState).toBe(WebSocket.CLOSED)
+      })
+      desktop.client.send(JSON.stringify({ id: 'after', method: 'phone.status', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((m) => m['id'] === 'after')).toMatchObject({
+          result: { devices: [] },
+        }),
+      )
+    } finally {
+      desktop.client.terminate()
+      local.client.terminate()
+    }
+  })
+
+  it("lets the app's own window and a paired phone change schedules, the web address only the window", async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    state.projects.push({ path: '/p' })
     const { port } = await listen(undefined, 'window-s')
     const desktop = await desktopClient(port, 'window-s')
     try {
@@ -3454,11 +2936,16 @@ describe('phone links', () => {
       ] as const
       for (const [id, method, params] of writes) send(phone, { id, method, params })
       await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(8))
-      for (const frame of phone.frames.filter((one) => 'id' in one)) {
-        expect(frame).toMatchObject({ error: { code: 'forbidden' } })
-      }
+      const answers = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(answers['save']).toMatchObject({ result: { name: 'Nightly', approval: 'full' } })
+      for (const id of ['pause', 'run', 'remove', 'continue', 'end'])
+        expect(answers[id]).not.toMatchObject({ error: { code: 'forbidden' } })
+      expect(answers['webhook']).toMatchObject({ error: { code: 'forbidden' } })
+      expect(answers['list']).toMatchObject({ result: { schedules: expect.any(Array) } })
 
-      // The window itself may.
+      // So may the window itself.
       desktop.client.send(
         JSON.stringify({
           id: 'desk-save',
@@ -3472,6 +2959,25 @@ describe('phone links', () => {
         }),
       )
       phone.socket.terminate()
+      const ask = async (id: string, method: string, params: object) => {
+        desktop.client.send(JSON.stringify({ id, method, params }))
+        await vi.waitFor(() =>
+          expect(desktop.messages.find((m) => m['id'] === id)).toHaveProperty('result'),
+        )
+        return desktop.messages.find((m) => m['id'] === id)!['result']
+      }
+      expect(await ask('before', 'phone.status', {})).toMatchObject({
+        devices: [{ removalNote: 'This pauses its schedules.' }],
+      })
+      expect(
+        await ask('unlink', 'phone.removeDevice', { deviceId: phone.answer.deviceId }),
+      ).toMatchObject({ devices: [] })
+      expect(await ask('after', 'schedules.list', {})).toMatchObject({
+        schedules: expect.arrayContaining([
+          expect.objectContaining({ id: answers['save'].result.id, paused: true }),
+          expect.objectContaining({ paused: false }),
+        ]),
+      })
     } finally {
       desktop.client.terminate()
     }
@@ -3564,7 +3070,7 @@ describe('phone links', () => {
         expect(replies[id]).toMatchObject({
           error: {
             code: 'forbidden',
-            message: 'Schedules can be made and changed only in the app’s own window.',
+            message: 'Schedules can be made and changed only in the app or on a paired phone.',
           },
         })
       }
@@ -3598,8 +3104,8 @@ describe('phone links', () => {
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     state.threads.set('t', { projectPath: '/p', provider: 'codex' })
-    const { port } = await listen()
-    const desktop = await desktopClient(port)
+    const { port } = await listen(undefined, 'window-a')
+    const desktop = await desktopClient(port, 'window-a')
     try {
       desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
       await vi.waitFor(() =>
@@ -3687,18 +3193,21 @@ describe('phone links', () => {
           expect.objectContaining({ channel: 'models.hidden', data: { keys: ['codex:gpt-5.4'] } }),
         ),
       )
-      send(phone, { id: 'unhide', method: 'models.setHidden', params: { keys: [] } })
       send(phone, { id: 'hidden', method: 'models.hidden', params: {} })
       await vi.waitFor(() =>
         expect(phone.frames.find((frame) => frame['id'] === 'hidden')).toMatchObject({
           result: { keys: ['codex:gpt-5.4'] },
         }),
       )
-      expect(phone.frames.find((frame) => frame['id'] === 'unhide')).toMatchObject({
-        error: { code: 'forbidden' },
-      })
+      send(phone, { id: 'unhide', method: 'models.setHidden', params: { keys: [] } })
+      send(phone, { id: 'shown', method: 'models.hidden', params: {} })
+      await vi.waitFor(() =>
+        expect(phone.frames.find((frame) => frame['id'] === 'shown')).toMatchObject({
+          result: { keys: [] },
+        }),
+      )
 
-      // So do the providers the desktop added; the phone reads them, never sets them.
+      // The desktop and the phone can both change the roster.
       send(phone, { id: 'no-roster', method: 'providers.roster', params: {} })
       await vi.waitFor(() =>
         expect(phone.frames.find((frame) => frame['id'] === 'no-roster')).toMatchObject({
@@ -3723,7 +3232,7 @@ describe('phone links', () => {
       send(phone, { id: 'set-roster', method: 'providers.setRoster', params: { keys: [] } })
       await vi.waitFor(() =>
         expect(phone.frames.find((frame) => frame['id'] === 'set-roster')).toMatchObject({
-          error: { code: 'forbidden' },
+          result: {},
         }),
       )
 
@@ -3762,7 +3271,7 @@ describe('phone links', () => {
       })
       await vi.waitFor(() =>
         expect(phone.frames.find((frame) => frame['id'] === 'set-defaults')).toMatchObject({
-          error: { code: 'forbidden' },
+          result: {},
         }),
       )
       phone.socket.terminate()

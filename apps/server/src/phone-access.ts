@@ -1,3 +1,5 @@
+import { PHONE_CHANNELS, publicPhoneFrame } from './phone-policy.js'
+export { PHONE_CHANNELS, PHONE_METHODS } from './phone-policy.js'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { isIPv4, isIPv6 } from 'node:net'
@@ -6,10 +8,10 @@ import type { Duplex } from 'node:stream'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { z } from 'zod'
 import {
+  methods,
   PHONE_LINK_PATH,
   PHONE_LINK_VERSION,
   PHONE_PAIRING_SCHEME,
-  type MethodName,
   type PhoneAccessStatus,
   type PhoneAddress,
   type PhoneDevice,
@@ -25,6 +27,8 @@ import {
   type CipherState,
   type NoiseKeyPair,
 } from './phone-noise.js'
+import { removalProof, type AlertVault, type Subscription } from './push-alerts-phone.js'
+import { PhoneReplay, PhoneWriter, unpackReads } from './phone-transport.js'
 import type { PushSocket } from './push-bus.js'
 
 export const DEFAULT_PHONE_PORT = 4317
@@ -41,74 +45,16 @@ export function phoneAccessAvailable(env: NodeJS.ProcessEnv): boolean {
 }
 
 const PAIRING_TTL_MS = 10 * 60 * 1_000
-const HANDSHAKE_TIMEOUT_MS = 10_000
+const HANDSHAKE_TIMEOUT_MS = 30_000
 const MAX_HANDSHAKE_BYTES = 4_096
 const MAX_PENDING_HANDSHAKES = 32
 const FAILED_HANDSHAKES_PER_MINUTE = 30
 const PING_INTERVAL_MS = 20_000
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
-/**
- * Everything a paired phone may ask. Reading and driving chats, choosing a
- * model and access level, and adding projects; nothing that opens a shell,
- * installs software, changes credentials or pairs further devices.
- */
-export const PHONE_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
-  'system.info',
-  'providers.list',
-  'models.list',
-  'models.hidden',
-  'providers.roster',
-  'composer.defaults',
-  'connections.list',
-  'connections.models',
-  'acp.agents',
-  'accounts.list',
-  'auth.status',
-  'commands.list',
-  'search.sessions',
-  'usage.summary',
-  'projects.list',
-  'projects.add',
-  'projects.browse',
-  'projects.pin',
-  'workspace.info',
-  'workspace.diff',
-  'attachments.saveImage',
-  'attachments.read',
-  'backgroundModel.generateTitle',
-  'thread.history',
-  'thread.item',
-  'thread.turnDiff',
-  'thread.start',
-  'thread.sendTurn',
-  'thread.interrupt',
-  'thread.queue',
-  'thread.deleteQueuedTurn',
-  'thread.moveQueuedTurn',
-  'thread.steerQueuedTurn',
-  'thread.respondToApproval',
-  'thread.respondToUserInput',
-  'thread.setApproval',
-  'thread.settings',
-  'thread.setSettings',
-  'thread.changeProvider',
-  'thread.rename',
-  'thread.pin',
-  'thread.settle',
-  'thread.unsettle',
-  'thread.diff',
-])
-
-/**
- * Pushes a phone never receives: its own pairing state and desktop-only previews, simulators
- * and computer use.
- */
-const PHONE_HIDDEN_PUSH = /^\{"channel":"(?:phone|preview|simulator|computerUse)\./
-/** The same rule by channel name, asked by the push bus before it numbers a push. */
-const PHONE_HIDDEN_CHANNEL = /^(?:phone|preview|simulator|computerUse)\./
-
 const StoredDeviceSchema = z.object({
+  alertExpiry: z.number().optional(),
+  removalHash: z.string().optional(),
   id: z.string().min(1),
   name: z.string().min(1).max(80),
   publicKey: z.string().min(1),
@@ -118,12 +64,19 @@ const StoredDeviceSchema = z.object({
 type StoredDevice = z.infer<typeof StoredDeviceSchema>
 
 const StoredStateSchema = z.object({
+  eraseAlerts: z.array(z.string()).optional(),
   enabled: z.boolean(),
   devices: z.array(StoredDeviceSchema),
 })
 type StoredState = z.infer<typeof StoredStateSchema>
 
 const HelloSchema = z.object({
+  transport: z.string().optional(),
+  deflate: z.boolean().optional(),
+  batch: z.boolean().optional(),
+  resume: z
+    .object({ token: z.string().max(64), sequence: z.number().int().safe().nonnegative() })
+    .optional(),
   v: z.literal(PHONE_LINK_VERSION),
   name: z.string().trim().min(1).max(200),
   /** The one-time pairing secret only travels under fresh transport keys. */
@@ -148,12 +101,29 @@ export type PhoneKeyStore = {
   write(value: string): void
 }
 
+// Replay and live delivery must apply the same field restrictions.
+function acceptsPhonePush(channel: string, data?: unknown): boolean {
+  if (!PHONE_CHANNELS.has(channel)) return false
+  if (channel === 'mcp.changed' && data !== undefined) {
+    return (
+      !!data &&
+      typeof data === 'object' &&
+      Object.entries(data).every(
+        ([key, value]) =>
+          ['provider', 'projectPath', 'accountId'].includes(key) && typeof value === 'string',
+      )
+    )
+  }
+  return true
+}
+
 /**
  * One paired phone's link, as the core server sees a client: frames in and
  * out are the plain protocol JSON, encrypted and authenticated on the wire.
  */
 export class PhoneLinkSocket implements PushSocket {
   readonly OPEN = 1
+  foreground = false
   readonly deviceId: string
   #socket: WebSocket
   #send: CipherState
@@ -162,7 +132,24 @@ export class PhoneLinkSocket implements PushSocket {
   #closeListeners = new Set<() => void>()
   #closed = false
 
-  constructor(socket: WebSocket, deviceId: string, send: CipherState, receive: CipherState) {
+  #writer: PhoneWriter | undefined
+
+  constructor(
+    socket: WebSocket,
+    deviceId: string,
+    send: CipherState,
+    receive: CipherState,
+    readonly replay?: PhoneReplay,
+    rtt = 800,
+    deflate = false,
+    private readonly batch = false,
+  ) {
+    if (replay)
+      this.#writer = new PhoneWriter(
+        (data, done) => this.#write(data, done),
+        rtt < 150 ? 32 : 4,
+        deflate,
+      )
     this.#socket = socket
     this.deviceId = deviceId
     this.#send = send
@@ -180,12 +167,27 @@ export class PhoneLinkSocket implements PushSocket {
     return this.#socket.bufferedAmount
   }
 
-  accepts(channel: string): boolean {
-    return !PHONE_HIDDEN_CHANNEL.test(channel)
+  readonly terminalWatches = new Set<string>()
+
+  accepts(channel: string, data?: unknown): boolean {
+    if (!acceptsPhonePush(channel, data)) return false
+    if (channel.startsWith('terminal.')) {
+      const id = (data as { terminalId?: unknown } | undefined)?.terminalId
+      return typeof id === 'string' && this.terminalWatches.has(id)
+    }
+    return true
   }
 
-  send(frame: string, callback?: (error?: Error) => void): void {
-    if (PHONE_HIDDEN_PUSH.test(frame)) {
+  sendReply(method: string, frame: string, done: (error?: Error) => void): void {
+    this.send(frame, done, method)
+  }
+
+  send(frame: string, callback?: (error?: Error) => void, method?: string): void {
+    const prefix = '{"channel":"'
+    if (
+      frame.startsWith(prefix) &&
+      !PHONE_CHANNELS.has(frame.slice(prefix.length, frame.indexOf('"', prefix.length)))
+    ) {
       callback?.()
       return
     }
@@ -193,8 +195,19 @@ export class PhoneLinkSocket implements PushSocket {
       callback?.(new Error('Phone link closed'))
       return
     }
+    frame = publicPhoneFrame(frame)
+    if (this.#writer) {
+      // Only broadcasts consume the durable cursor. Watches belong to this socket.
+      if (/^\{"channel":"(?:terminal\.|server\.welcome)/.test(frame))
+        frame = frame.replace(/,"sequence":\d+,/, ',')
+      this.#writer.send(frame, callback, method)
+    } else this.#write(Buffer.from(frame), callback)
+  }
+
+  #write(data: Buffer, callback?: (error?: Error) => void): void {
     try {
-      this.#socket.send(this.#send.encrypt(Buffer.from(frame)), { binary: true }, (error) => {
+      if (this.#socket.bufferedAmount > 1024 * 1024) throw Error('Phone needs to resync')
+      this.#socket.send(this.#send.encrypt(data), { binary: true }, (error) => {
         if (error) this.terminate()
         callback?.(error)
       })
@@ -202,6 +215,10 @@ export class PhoneLinkSocket implements PushSocket {
       this.terminate()
       callback?.(error instanceof Error ? error : new Error('Phone link write failed'))
     }
+  }
+
+  discardPending(): void {
+    this.#writer?.discard()
   }
 
   terminate(): void {
@@ -226,7 +243,24 @@ export class PhoneLinkSocket implements PushSocket {
     }
     let text: string
     try {
-      text = utf8.decode(this.#receive.decrypt(data))
+      const raw = this.#receive.decrypt(data)
+      if (this.#writer && raw.length === 1 && raw[0] === 255) {
+        this.#writer.ack()
+        return
+      }
+      if (this.#writer && raw[0] === 254 && raw.length <= 24) {
+        this.#writer.cancel(utf8.decode(raw.subarray(1)))
+        return
+      }
+      text = utf8.decode(raw)
+      if (this.batch && text.startsWith('[')) {
+        const entries = unpackReads(text)
+        for (const entry of entries) {
+          if (this.#closed) break
+          for (const listener of this.#messageListeners) listener(entry)
+        }
+        return
+      }
     } catch {
       // A frame that fails authentication means the stream can no longer be trusted.
       this.terminate()
@@ -238,6 +272,9 @@ export class PhoneLinkSocket implements PushSocket {
   #onClose(): void {
     if (this.#closed) return
     this.#closed = true
+    this.discardPending()
+    this.replay?.remove(this)
+    this.terminalWatches.clear()
     for (const listener of this.#closeListeners) listener()
     this.#closeListeners.clear()
     this.#messageListeners.clear()
@@ -258,6 +295,12 @@ export class PhoneLinkSocket implements PushSocket {
  * Turning access off, cancelling a code and forgetting a phone still work.
  */
 export class PhoneAccess {
+  #dirty = false
+  #retry: ReturnType<typeof setTimeout> | undefined
+  #attempts = 0
+  #vault: AlertVault | undefined
+  #subscriptions = new Map<string, Subscription>()
+  #expiry: ReturnType<typeof setTimeout> | undefined
   #available: boolean
   #store: PhoneStateStore
   #keys: PhoneKeyStore
@@ -266,6 +309,7 @@ export class PhoneAccess {
   #serverName: string | undefined
   #interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]>
   #onConnection: (socket: PhoneLinkSocket) => void
+  #removalNote: ((id: string) => string | undefined) | undefined
   #onChanged: (status: PhoneAccessStatus) => void
   #state: StoredState
   #serverKey: NoiseKeyPair | undefined
@@ -276,7 +320,9 @@ export class PhoneAccess {
   #error: string | undefined
   #pairing: { secretHash: Buffer; expiresAt: number } | undefined
   #pairingTimer: ReturnType<typeof setTimeout> | undefined
+  #replays = new Map<string, PhoneReplay>()
   #links = new Map<string, Set<PhoneLinkSocket>>()
+  #routes = new WeakMap<PhoneLinkSocket, 'lan' | 'tailscale'>()
   #pendingHandshakes = 0
   #failures = new Map<string, number[]>()
   #pingTimer: ReturnType<typeof setInterval> | undefined
@@ -285,10 +331,12 @@ export class PhoneAccess {
 
   constructor(options: {
     /** Whether this build offers phone access at all; see `phoneAccessAvailable`. */
+    vault?: AlertVault
     available: boolean
     store: PhoneStateStore
     keys: PhoneKeyStore
     onConnection: (socket: PhoneLinkSocket) => void
+    removalNote?: (id: string) => string | undefined
     onChanged: (status: PhoneAccessStatus) => void
     port?: number
     host?: string
@@ -299,17 +347,87 @@ export class PhoneAccess {
     this.#store = options.store
     this.#keys = options.keys
     this.#onConnection = options.onConnection
+    this.#removalNote = options.removalNote
     this.#onChanged = options.onChanged
     this.#port = options.port ?? DEFAULT_PHONE_PORT
     this.#host = options.host ?? '0.0.0.0'
     this.#serverName = options.serverName
     this.#interfaces = options.networkInterfaces ?? os.networkInterfaces
-    this.#state = readState(this.#store.phoneAccessState())
+    this.#vault = options.vault
+    const saved = this.#store.phoneAccessState()
+    this.#state = readState(saved)
+    // The preview stored raw grants inline. The new schema strips them.
+    if (saved && /"push"\s*:/.test(saved) && this.#state.devices.length) this.#save()
+    this.#restoreAlerts()
+    if (this.#dirty) this.#save()
+    this.#expire()
+  }
+
+  #restoreAlerts() {
+    this.#cleanup()
+    for (const device of this.#state.devices) {
+      if (!device.alertExpiry || !this.#vault || this.#subscriptions.has(device.id)) continue
+      try {
+        const value = this.#vault.read(device.id)
+        if (value === undefined) continue
+        const push = methods['alerts.register'].params
+          .extend({ relay: z.string() })
+          .parse(JSON.parse(value))
+        this.#subscriptions.set(device.id, push)
+      } catch {
+        this.#retrySoon()
+      }
+    }
+  }
+
+  #retrySoon() {
+    if (this.#retry || this.#attempts >= 3) return
+    this.#retry = setTimeout(
+      () => {
+        this.#retry = undefined
+        this.#restoreAlerts()
+        if (this.#dirty) {
+          try {
+            this.#save()
+          } catch {
+            return
+          }
+        }
+        if (!this.#retry) this.#attempts = 0
+        this.#changed()
+      },
+      1000 * 2 ** this.#attempts++,
+    ).unref()
+  }
+
+  #cleanup() {
+    if (!this.#state.eraseAlerts?.length || !this.#vault) return
+    const pending = this.#state.eraseAlerts.filter((id) => {
+      try {
+        this.#vault!.remove(id)
+        return false
+      } catch {
+        this.#retrySoon()
+        return true
+      }
+    })
+    if (pending.length !== this.#state.eraseAlerts.length) this.#dirty = true
+    this.#state.eraseAlerts = pending.length ? pending : undefined
+  }
+
+  #revokeAlert(id: string) {
+    this.#subscriptions.delete(id)
+    this.#state.eraseAlerts = [...new Set([...(this.#state.eraseAlerts ?? []), id])]
+    this.#cleanup()
   }
 
   /** Asked for when first shown or sent: the system took 1.7 s to answer on a busy start. */
   #name(): string {
     return (this.#serverName ??= computerName())
+  }
+
+  deviceName(id: string): string | undefined {
+    return this.#state.devices.find((device) => device.id === id)?.name
   }
 
   status(): PhoneAccessStatus {
@@ -344,18 +462,26 @@ export class PhoneAccess {
 
   async setEnabled(enabled: boolean): Promise<PhoneAccessStatus> {
     if (enabled) this.#requireAvailable()
+    if (!enabled) {
+      this.#state.enabled = false
+      await this.#stop()
+      this.#changed()
+      this.#save()
+      return this.status()
+    }
+    if (this.#dirty) this.#save()
     if (this.#state.enabled !== enabled) {
       this.#state = { ...this.#state, enabled }
       this.#save()
     }
-    if (enabled) await this.#start()
-    else await this.#stop()
+    await this.#start()
     this.#changed()
     return this.status()
   }
 
   async startPairing(): Promise<{ status: PhoneAccessStatus; pairing: PhonePairing }> {
     this.#requireAvailable()
+    if (this.#dirty) this.#save()
     if (!this.#state.enabled) {
       this.#state = { ...this.#state, enabled: true }
       this.#save()
@@ -390,30 +516,125 @@ export class PhoneAccess {
     return this.status()
   }
 
-  removeDevice(deviceId: string): PhoneAccessStatus {
+  #expire() {
+    clearTimeout(this.#expiry)
+    let next = Infinity
+    for (const device of this.#state.devices) {
+      if (!device.alertExpiry) continue
+      if (device.alertExpiry <= Date.now()) {
+        try {
+          this.#deletePush(device.id)
+        } catch {
+          /* #save scheduled a retry. */
+        }
+      } else next = Math.min(next, device.alertExpiry)
+    }
+    if (Number.isFinite(next))
+      this.#expiry = setTimeout(
+        () => this.#expire(),
+        Math.min(86400000, Math.max(1, next - Date.now())),
+      ).unref()
+  }
+
+  pushDevices() {
+    if (!this.#available || !this.#listening || !this.#state.enabled) return []
+    return this.#state.devices.map(({ id, alertExpiry }) => ({
+      id,
+      push: alertExpiry && alertExpiry > Date.now() ? this.#subscriptions.get(id) : undefined,
+    }))
+  }
+
+  foreground(id: string): boolean {
+    return [...(this.#links.get(id) ?? [])].some((link) => link.foreground && link.readyState === 1)
+  }
+
+  #deletePush(id: string) {
+    this.#revokeAlert(id)
+    this.#updateDevice(id, { alertExpiry: undefined, removalHash: undefined })
+  }
+
+  // A forgotten pairing may be gone. A new authenticated link can only cancel
+  // its old subscription with a matching one-way receipt, never select an id.
+  cancelPush(id: string, proof?: string) {
+    const target = proof
+      ? this.#state.devices.find((d) => d.removalHash === digest(proof).toString('hex'))?.id
+      : id
+    if (target) this.setPush(target)
+    return target
+  }
+
+  setPush(id: string, push?: Subscription) {
+    const device = this.#state.devices.find((d) => d.id === id)
+    if (!device) return
+    if (!push) {
+      if (device.alertExpiry) this.#deletePush(id)
+    } else {
+      this.#cleanup()
+      if (!this.#vault || this.#state.eraseAlerts?.includes(id))
+        throw Error('Alert storage unavailable')
+      if (JSON.stringify(push) !== JSON.stringify(this.#subscriptions.get(id))) {
+        try {
+          this.#vault.write(id, JSON.stringify(push))
+        } catch {
+          throw Error('Cannot save alerts')
+        }
+        this.#subscriptions.set(id, push)
+      }
+      this.#updateDevice(id, {
+        alertExpiry: Date.now() + 14 * 86400000,
+        removalHash: digest(removalProof(push.binding)).toString('hex'),
+      })
+    }
+    this.#expire()
+  }
+
+  ownsLink(link: PhoneLinkSocket): boolean {
+    return link.readyState === link.OPEN && !!this.#links.get(link.deviceId)?.has(link)
+  }
+
+  removeDevice(deviceId: string, leaving?: PhoneLinkSocket): PhoneAccessStatus {
     const devices = this.#state.devices.filter((device) => device.id !== deviceId)
     if (devices.length !== this.#state.devices.length) {
+      const hadAlerts = this.#state.devices.some((d) => d.id === deviceId && d.alertExpiry)
       this.#state = { ...this.#state, devices }
-      this.#save()
-      for (const link of this.#links.get(deviceId) ?? []) link.terminate()
+      for (const link of this.#links.get(deviceId) ?? []) {
+        if (link !== leaving) link.terminate()
+      }
       this.#links.delete(deviceId)
+      if (leaving) {
+        this.#replays.get(deviceId)?.remove(leaving)
+        leaving.discardPending()
+      }
+      this.#replays.get(deviceId)?.terminate()
+      if (hadAlerts) this.#revokeAlert(deviceId)
       this.#changed()
+      this.#save()
     }
     return this.status()
   }
 
   async close(): Promise<void> {
+    clearTimeout(this.#expiry)
+    clearTimeout(this.#retry)
     clearTimeout(this.#pairingTimer)
     await this.#stop()
+    if (this.#dirty) this.#save()
   }
 
   #publicDevice(device: StoredDevice): PhoneDevice {
+    const active = [...(this.#links.get(device.id) ?? [])].findLast(
+      (link) => link.readyState === link.OPEN,
+    )
+    const path = active && this.#routes.get(active)
+    const removalNote = this.#removalNote?.(device.id)
     return {
+      ...(removalNote ? { removalNote } : {}),
       id: device.id,
       name: device.name,
       pairedAt: device.pairedAt,
       ...(device.lastSeenAt !== undefined ? { lastSeenAt: device.lastSeenAt } : {}),
-      connected: (this.#links.get(device.id)?.size ?? 0) > 0,
+      connected: !!active,
+      ...(path ? { path } : {}),
     }
   }
 
@@ -439,7 +660,14 @@ export class PhoneAccess {
   }
 
   #save(): void {
-    this.#store.setPhoneAccessState(JSON.stringify(this.#state))
+    try {
+      this.#store.setPhoneAccessState(JSON.stringify(this.#state))
+      this.#dirty = false
+    } catch {
+      this.#dirty = true
+      this.#retrySoon()
+      throw new Error('Could not save phone access. Changes may be lost on restart.')
+    }
   }
 
   #changed(): void {
@@ -524,6 +752,7 @@ export class PhoneAccess {
     for (const socket of wss?.clients ?? []) socket.terminate()
     for (const links of this.#links.values()) for (const link of links) link.terminate()
     this.#links.clear()
+    for (const replay of this.#replays.values()) replay.terminate()
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 
@@ -575,6 +804,7 @@ export class PhoneAccess {
     this.#pendingHandshakes += 1
     this.#alive.set(ws, true)
     ws.on('pong', () => this.#alive.set(ws, true))
+    ws.on('message', () => this.#alive.set(ws, true))
     let settled = false
     const settle = () => {
       if (settled) return false
@@ -615,6 +845,7 @@ export class PhoneAccess {
           return
         }
         const { message, session } = responder.writeMessage2(Buffer.alloc(0))
+        const sentAt = Date.now()
         ws.send(message, { binary: true })
         ws.once('message', (record, binary) => {
           if (settled) return
@@ -623,9 +854,40 @@ export class PhoneAccess {
             return
           }
           let answer: Answer
+          let replay: PhoneReplay | undefined
+          let missed: string[] | undefined
+          let deflate = false
+          let batch = false
           try {
-            answer = this.#admit(remoteStaticKey, session.receive.decrypt(record))
-            ws.send(session.send.encrypt(Buffer.from(JSON.stringify(answer))), { binary: true })
+            const payload = session.receive.decrypt(record)
+            answer = this.#admit(remoteStaticKey, payload)
+            const options: Record<string, unknown> = {}
+            if (answer.ok) {
+              const hello = HelloSchema.parse(JSON.parse(utf8.decode(payload)))
+              const id = answer.deviceId
+              options.hosts = phoneAddresses(this.#interfaces())
+                .map((address) => address.host)
+                .slice(0, 16)
+              if (hello.transport === 'parts1') {
+                replay =
+                  this.#replays.get(id) ??
+                  new PhoneReplay(PHONE_CHANNELS, () => this.#replays.delete(id), acceptsPhonePush)
+                this.#replays.set(id, replay)
+                missed = replay.since(hello.resume?.token, hello.resume?.sequence ?? 0)
+                deflate = hello.deflate === true
+                batch = hello.batch === true
+                Object.assign(options, {
+                  transport: 'parts1',
+                  deflate,
+                  batch,
+                  token: replay.token,
+                  resumed: !!missed,
+                  sequence: missed ? hello.resume?.sequence : replay.sequence,
+                })
+              }
+            }
+            const response = Buffer.from(JSON.stringify({ ...answer, ...options }))
+            ws.send(session.send.encrypt(response), { binary: true })
           } catch {
             reject()
             return
@@ -636,7 +898,22 @@ export class PhoneAccess {
           }
           settle()
           ws.off('error', reject)
-          const link = new PhoneLinkSocket(ws, answer.deviceId, session.send, session.receive)
+          // A long upload may hide a pong. Count partial TCP reads only after admission.
+          const progress = () => this.#alive.set(ws, true)
+          request.socket.on('data', progress)
+          ws.once('close', () => request.socket.off('data', progress))
+          const link = new PhoneLinkSocket(
+            ws,
+            answer.deviceId,
+            session.send,
+            session.receive,
+            replay,
+            Date.now() - sentAt,
+            deflate,
+            batch,
+          )
+          replay?.attach(link, missed)
+          this.#routes.set(link, isTailnet(remote.replace(/^::ffff:/, '')) ? 'tailscale' : 'lan')
           this.#track(link)
           this.#onConnection(link)
         })
@@ -648,7 +925,7 @@ export class PhoneAccess {
 
   #admit(remoteKey: Buffer, payload: Buffer): Answer {
     const v = PHONE_LINK_VERSION
-    if (!this.#state.enabled) return { v, ok: false, error: 'disabled' }
+    if (this.#dirty || !this.#state.enabled) return { v, ok: false, error: 'disabled' }
     let hello: z.infer<typeof HelloSchema>
     try {
       hello = HelloSchema.parse(JSON.parse(utf8.decode(payload)))
@@ -708,8 +985,16 @@ export class PhoneAccess {
       const current = this.#links.get(link.deviceId)
       current?.delete(link)
       if (current?.size === 0) this.#links.delete(link.deviceId)
-      if (this.#state.devices.some((device) => device.id === link.deviceId)) {
-        this.#updateDevice(link.deviceId, { lastSeenAt: Date.now() })
+      if (
+        this.#listening &&
+        this.#state.enabled &&
+        this.#state.devices.some((device) => device.id === link.deviceId)
+      ) {
+        try {
+          this.#updateDevice(link.deviceId, { lastSeenAt: Date.now() })
+        } catch {
+          /* #save scheduled a retry. */
+        }
       }
       this.#changed()
     })
