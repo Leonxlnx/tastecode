@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   rename,
   rm,
   stat,
@@ -45,6 +46,13 @@ type Change = { state: string; file: string }
  */
 type Taken = { head: string; status: string; stamps: string; snapshot: Snapshot }
 const lastTaken = new Map<string, Taken>()
+/**
+ * The whole snapshots being built now, and from what: two chats that send at once in the same
+ * folder, or a message behind one begun ahead of it, wait for the one build instead of running
+ * eight git processes each side by side.
+ */
+type TakenFrom = Omit<Taken, 'snapshot'>
+const building = new Map<string, TakenFrom & { over: Promise<void> }>()
 type TimeoutBackoff = {
   until: number
   head: string | undefined
@@ -160,27 +168,25 @@ export async function takeSnapshot(
       throw new SnapshotTimedOutError(repoPath)
     if (backoff.head !== head || backoff.status !== status) timedOutSnapshots.delete(place)
   }
-  if (
-    head &&
-    status === '' &&
-    ignoredFiles.length === 0 &&
-    (await indexTrustsWorkingTree(repoPath))
-  ) {
-    timedOutSnapshots.delete(place)
-    await protectSnapshot(repoPath, head, retainIn)
-    return { commit: head, clean: true }
-  }
-
   const changes = status === undefined ? undefined : changesIn(status)
   // Read before the files are: one that changes from here on has other stat data next time.
   const stamps =
     head && base.index && changes && ignoredFiles.length === 0
       ? await stampsOf(repoPath, base.index, changes)
       : undefined
-  const last = stamps === undefined ? undefined : lastTaken.get(place)
-  if (last && last.head === head && last.status === status && last.stamps === stamps) {
+  const from: TakenFrom | undefined =
+    head && status !== undefined && stamps !== undefined ? { head, status, stamps } : undefined
+  const same = (one: TakenFrom | undefined): boolean =>
+    one !== undefined &&
+    one.head === from?.head &&
+    one.status === from.status &&
+    one.stamps === from.stamps
+  const underWay = building.get(place)
+  if (underWay && same(underWay)) await underWay.over
+  const last = lastTaken.get(place)
+  if (last && same(last)) {
     try {
-      await protectSnapshot(repoPath, last.snapshot.commit, retainIn)
+      await protectSnapshot(repoPath, last.snapshot.commit, retainIn, base.objects)
       return copySnapshot(last.snapshot)
     } catch {
       // The repository lost it meanwhile: a whole one again.
@@ -188,7 +194,27 @@ export async function takeSnapshot(
     }
   }
 
-  const indexDir = await mkdtemp(path.join(os.tmpdir(), 'harness-index-'))
+  if (
+    head &&
+    status === '' &&
+    ignoredFiles.length === 0 &&
+    (await indexTrustsWorkingTree(repoPath))
+  ) {
+    timedOutSnapshots.delete(place)
+    await protectSnapshot(repoPath, head, retainIn, base.objects)
+    const snapshot: Snapshot = { commit: head, clean: true }
+    // What hides an edit from the status is in the index, whose stat data is in the stamps.
+    if (from) remember(place, { ...from, snapshot })
+    return snapshot
+  }
+
+  const built = from && !building.has(place) ? nowBuilding(place, from) : undefined
+  const indexDir = await mkdtemp(path.join(os.tmpdir(), 'harness-index-')).catch(
+    (error: unknown) => {
+      built?.()
+      throw error
+    },
+  )
   const indexFile = path.join(indexDir, 'index')
   const objectsDir = base.objects ?? (await gitObjectsDir(repoPath))
   const stagingObjectsDir = objectsDir ? path.join(indexDir, 'objects') : undefined
@@ -306,15 +332,13 @@ export async function takeSnapshot(
       timedOutSnapshots.delete(place)
       lastTaken.delete(place)
       // Not with marks in the index (`seeded`), which hide an edit from the status.
-      if (head && status && seeded && changes && stamps !== undefined && onlyThese(changes, added))
-        lastTaken.set(place, { head, status, stamps, snapshot: copySnapshot(snapshot) })
-      const oldest = lastTaken.size > 64 ? lastTaken.keys().next().value : undefined
-      if (oldest !== undefined) lastTaken.delete(oldest)
+      if (from && status && seeded && changes && onlyThese(changes, added))
+        remember(place, { ...from, snapshot: copySnapshot(snapshot) })
       return snapshot
     }
 
     if (clean && head) {
-      await protectSnapshot(repoPath, head, retainIn)
+      await protectSnapshot(repoPath, head, retainIn, objectsDir)
       return keep({ commit: head, clean: true, ...skipped })
     }
 
@@ -331,7 +355,7 @@ export async function takeSnapshot(
     const cacheKey = `${repoPath}\0${head ?? ''}\0${treeId}`
     const cached = snapshotCommits.get(cacheKey)
     if (cached && (await git(repoPath, ['cat-file', '-e', `${cached}^{commit}`])) !== undefined) {
-      await protectSnapshot(repoPath, cached, retainIn)
+      await protectSnapshot(repoPath, cached, retainIn, objectsDir)
       return keep({ commit: cached, clean, ...skipped })
     }
 
@@ -354,8 +378,30 @@ export async function takeSnapshot(
     }
     throw error
   } finally {
+    built?.()
     await rm(indexDir, { recursive: true, force: true }).catch(() => undefined)
   }
+}
+
+/** Notes that a folder's snapshot is being built, until the function it gives is called. */
+function nowBuilding(place: string, from: TakenFrom): () => void {
+  let end: () => void = () => undefined
+  const over = new Promise<void>((resolve) => {
+    end = resolve
+  })
+  const entry = { ...from, over }
+  building.set(place, entry)
+  return () => {
+    if (building.get(place) === entry) building.delete(place)
+    end()
+  }
+}
+
+function remember(place: string, taken: Taken): void {
+  lastTaken.delete(place)
+  lastTaken.set(place, taken)
+  const oldest = lastTaken.size > 64 ? lastTaken.keys().next().value : undefined
+  if (oldest !== undefined) lastTaken.delete(oldest)
 }
 
 function copySnapshot(snapshot: Snapshot): Snapshot {
@@ -1779,16 +1825,22 @@ function assertCommit(commit: string): void {
 }
 
 /** A short cache protects diff-only snapshots; durable metadata uses its own namespace. */
-async function protectSnapshot(repoPath: string, commit: string, retainIn?: string): Promise<void> {
+async function protectSnapshot(
+  repoPath: string,
+  commit: string,
+  retainIn?: string,
+  objects?: string,
+): Promise<void> {
   assertCommit(commit)
   const refs = [`refs/harness/snapshots/${commit}`]
   if (retainIn !== undefined) refs.push(`refs/harness/checkpoints/${retainIn}/${commit}`)
   // One transaction for both: a turn's checkpoint wrote them in two git runs
   // in a row, each costing seconds on a busy Windows machine.
-  await runGit(['update-ref', '--stdin'], {
-    cwd: repoPath,
-    input: refs.map((ref) => `update ${ref} ${commit}\n`).join(''),
-  })
+  if (!(await holdsRefs(objects, refs, commit)))
+    await runGit(['update-ref', '--stdin'], {
+      cwd: repoPath,
+      input: refs.map((ref) => `update ${ref} ${commit}\n`).join(''),
+    })
   const key = `${repoPath}\0${commit}`
   protectedSnapshots.delete(key)
   protectedSnapshots.set(key, { repoPath, commit })
@@ -1801,6 +1853,24 @@ async function protectSnapshot(repoPath: string, commit: string, retainIn?: stri
       `refs/harness/snapshots/${oldest[1].commit}`,
     ])
   }
+}
+
+/**
+ * Whether the repository has these refs already, each in a file of its own that names the commit.
+ * Every message in a folder that has not changed keeps the same commit, and git was started to
+ * write what was there. Anything else (packed, another ref format, a file cut short) says no, and
+ * git writes them.
+ */
+async function holdsRefs(
+  objects: string | undefined,
+  refs: readonly string[],
+  commit: string,
+): Promise<boolean> {
+  // A checkout beside the main one shares its objects and its refs.
+  if (objects === undefined || path.basename(objects) !== 'objects') return false
+  const read = refs.map((ref) => readFile(path.join(path.dirname(objects), ref), 'utf8'))
+  const said = await Promise.all(read).catch(() => [])
+  return said.length === refs.length && said.every((text) => text === `${commit}\n`)
 }
 
 export async function retainCheckpoint(
