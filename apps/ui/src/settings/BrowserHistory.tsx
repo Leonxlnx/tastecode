@@ -82,7 +82,7 @@ export function BrowserHistory({ onLeave }: { onLeave: () => void }) {
                   <button
                     type="button"
                     className="yl-set__row"
-                    title={visit.url}
+                    title={visit.title ? `${visit.title}\n${visit.url}` : visit.url}
                     onClick={() => {
                       if (askPanel({ tool: 'browser', url: visit.url })) onLeave()
                     }}

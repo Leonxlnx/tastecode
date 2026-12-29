@@ -94,6 +94,8 @@ export type ImportPickerProps = {
   /** `card` (default, Settings): the picker draws its own card. `bare`: no fill, stroke or radius
       of its own; the head and rows sit directly on the host's surface (the first start's panel). */
   surface?: 'card' | 'bare'
+  /** What to know before pressing Import, said on the line of its button. */
+  about?: string
 }
 
 export type PickerActions = {
@@ -286,6 +288,7 @@ export function ImportPicker({
   listHeight = 360,
   onActions,
   surface = 'card',
+  about,
 }: ImportPickerProps) {
   const imports = useImports()
   const groups = useMemo(() => groupsOf(imports), [imports])
@@ -866,6 +869,7 @@ export function ImportPicker({
       <Room>
         {!onActions && (shownLines.length > 0 || finished || workspaceJob) && (
           <div className="yl-ip__foot">
+            {about && <span className="yl-ip__about">{about}</span>}
             {phase === 'running' ? (
               <button className="yl-set__btn" onClick={stopImport}>
                 Stop

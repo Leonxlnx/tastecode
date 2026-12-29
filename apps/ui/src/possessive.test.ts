@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { originTag, setText } from './features/mcp/origin'
+import { fromText, originTag } from './features/mcp/origin'
 import { possessive } from './possessive'
 
 describe('possessive', () => {
@@ -11,7 +11,7 @@ describe('possessive', () => {
 
   it('is what Settings › Connections says for an agent', () => {
     expect(originTag(undefined, 'ACP agents')).toBe('ACP agents’ own')
-    expect(setText(undefined, 'ACP agents')).toBe('Set in ACP agents’ own settings.')
-    expect(setText(undefined, 'Codex')).toBe('Set in Codex’s own settings.')
+    expect(fromText(undefined, 'ACP agents')).toContain('From ACP agents’ own settings')
+    expect(fromText(undefined, 'Codex')).toContain('From Codex’s own settings')
   })
 })

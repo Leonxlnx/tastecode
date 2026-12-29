@@ -83,7 +83,9 @@ function SkillRow({
             <ToolIcon />
           </Sign>
           <span className="yl-set__words">
-            <span className="yl-set__name">{skill.name}</span>
+            <span className="yl-set__name" title={skill.name}>
+              {skill.name}
+            </span>
             {skill.description && <span className="yl-set__about">{skill.description}</span>}
           </span>
           {skill.missing.length > 0 ? (

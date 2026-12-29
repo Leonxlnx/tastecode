@@ -2939,8 +2939,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       if (rested !== undefined) this.#showNotice(message.uuid, rested)
       const turnId = this.#interruptRequested ? undefined : this.#activeTurnId
       if (own && turnId && this.#waits.onSystem(message, turnId)) {
-        // The result of a /compact can say the same once more.
-        if (message.subtype !== 'api_retry') this.#turnSpoke = true
+        // The result of a /compact can say the same once more. Where no line says how it went,
+        // the result alone does.
+        if (this.#waits.toldIn(turnId)) this.#turnSpoke = true
         return
       }
     }

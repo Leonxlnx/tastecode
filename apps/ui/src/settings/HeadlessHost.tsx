@@ -163,7 +163,9 @@ function HeadlessRow({
           }}
         >
           <span className="yl-set__icon">{agent ? <AgentsIcon /> : <TaskDoneIcon />}</span>
-          <span className="yl-set__name">{name}</span>
+          <span className="yl-set__name" title={name}>
+            {name}
+          </span>
           <span className="yl-set__tag">{KIND_NAME[kind]}</span>
           <span className="yl-set__state">
             <span className="yl-set__state-text">{target.project}</span>

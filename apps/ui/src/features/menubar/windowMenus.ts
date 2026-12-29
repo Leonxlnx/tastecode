@@ -286,7 +286,7 @@ export function windowMenus(now: WindowState, act: WindowActs): Menus {
           'line',
           {
             id: 'themes',
-            label: 'Themes and Backgrounds…',
+            label: 'Themes…',
             icon: 'paintpalette',
             run: () => act.settings('appearance'),
           },

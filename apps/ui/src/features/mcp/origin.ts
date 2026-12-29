@@ -23,11 +23,10 @@ const TAGS: Partial<Record<NonNullable<Origin>, string>> = {
 export const originTag = (origin: Origin, agentName: string) =>
   (origin && TAGS[origin]) ?? `${possessive(agentName)} own`
 
-/** Where it is set, when what it runs or calls can't be shown. */
-export const setText = (origin: Origin, agentName: string) =>
-  !origin || origin === 'user'
-    ? `Set in ${possessive(agentName)} own settings.`
-    : `Set outside ${PRODUCT_NAME}.`
+/** Where it is set, when what it runs or calls can't be shown. One from the agent's own settings
+    needs no such line: `fromText` says so already. */
+export const setText = (origin: Origin) =>
+  !origin || origin === 'user' ? '' : `Set outside ${PRODUCT_NAME}.`
 
 /** Where it comes from, and so where it applies. */
 export function fromText(origin: Origin, agentName: string): string {

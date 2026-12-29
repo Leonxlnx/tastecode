@@ -316,6 +316,28 @@ describe('Grok compacts the conversation', () => {
     ])
   })
 
+  it('no longer waits once Grok goes on, and does not say that it worked', async () => {
+    const { adapter, fake, events, thread } = await startGrok()
+    await adapter.sendTurn(thread.id, 'Go on')
+    const call = { toolCallId: 'call-1', title: 'read', kind: 'read' }
+    fake.update({ sessionUpdate: 'tool_call', ...call })
+    fake.xai({ sessionUpdate: 'auto_compact_started' })
+    // A call from before that says more is no step after it.
+    fake.update({ sessionUpdate: 'tool_call_update', ...call, status: 'completed' })
+    expect(shown(events).at(-1)).toBe('started: Compacting the conversation')
+    fake.text('On with it.')
+    const waited = 'failed: Compacting the conversation'
+    expect(shown(events).slice(1)).toEqual([waited, 'started: On with it.'])
+    // Grok says it later after all: of the same line.
+    fake.xai({ sessionUpdate: 'auto_compact_completed' })
+    expect(shown(events)[1]).toBe('completed: Compacted the conversation')
+    fake.xai({ sessionUpdate: 'auto_compact_started' })
+    fake.update({ sessionUpdate: 'tool_call', ...call, toolCallId: 'call-2' })
+    expect(shown(events).slice(-2)).toEqual([waited, 'started: read'])
+    fake.endPrompt()
+    await tick()
+  })
+
   it('leaves no line of one that was stopped, or that the turn ended in', async () => {
     const { adapter, fake, events, thread } = await startGrok()
     await adapter.sendTurn(thread.id, 'Go on')

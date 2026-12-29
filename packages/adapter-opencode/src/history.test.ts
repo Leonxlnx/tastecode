@@ -261,8 +261,9 @@ describe('OpenCode history', () => {
       time: { created: 1, completed: 2 },
       ...more,
     })
-    /** The lines of a chat saved in this order, each turn's under its prompt. */
-    const read = async (rows: Array<[Saved, ...object[]]>) => {
+    /** The lines of a chat saved in this order, `gap` milliseconds apart, each turn's under its
+        prompt. */
+    const read = async (rows: Array<[Saved, ...object[]]>, gap = 1) => {
       const db = legacyDatabase()
       db.prepare('INSERT INTO session VALUES (?, NULL, ?, ?, 1000, 2000, NULL)').run(
         'ses_a',
@@ -272,7 +273,7 @@ describe('OpenCode history', () => {
       const message = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)')
       const part = db.prepare('INSERT INTO part VALUES (?, ?, ?, ?)')
       for (const [index, [data, ...parts]] of rows.entries()) {
-        message.run(`m${index}`, 'ses_a', 1000 + index, JSON.stringify(data))
+        message.run(`m${index}`, 'ses_a', 1000 + index * gap, JSON.stringify(data))
         for (const [at, one] of parts.entries())
           part.run(`m${index}-${at}`, `m${index}`, 'ses_a', JSON.stringify(one))
       }
@@ -322,7 +323,7 @@ describe('OpenCode history', () => {
           [{ role: 'assistant' }, typed('Hi.')],
           [{ role: 'user' }, typed('Build it'), picture],
           [{ role: 'user' }, compaction({ overflow: true })],
-          [summary(), typed('## Goal: build it')],
+          [summary({ time: { created: 1004, completed: 1005 } }), typed('## Goal: build it')],
           [{ role: 'user' }, typed('Build it'), typed('[Attached image/png: a.png]')],
           [{ role: 'assistant' }, typed('Done.')],
           [{ role: 'user' }, typed('Build it')],
@@ -340,6 +341,37 @@ describe('OpenCode history', () => {
         'assistant: Again.',
         'completed',
       ])
+    })
+
+    // OpenCode was closed before it put the prompt there, or the prompt was typed meanwhile.
+    it('keeps a prompt that can have been typed again after the summary', async () => {
+      for (const completed of [5_000, 6_500]) {
+        expect(
+          await read(
+            [
+              [{ role: 'user' }, typed('Hello')],
+              [{ role: 'assistant' }, typed('Hi.')],
+              [{ role: 'user' }, typed('Build it')],
+              [{ role: 'user' }, compaction({ overflow: true })],
+              [summary({ time: { created: 5_000, completed } }), typed('## Goal: build it')],
+              [{ role: 'user' }, typed('Build it')],
+              [{ role: 'assistant' }, typed('Done.')],
+            ],
+            1_000,
+          ),
+        ).toEqual([
+          'user: Hello',
+          'assistant: Hi.',
+          'completed',
+          'user: Build it',
+          'notice: Compacted the conversation',
+          'completed',
+          'user: Build it',
+          'assistant: Done.',
+          'completed',
+        ])
+        rmSync(path.join(root, 'opencode.db'))
+      }
     })
 
     it('says that it failed, and keeps the prompt that was typed again after it', async () => {

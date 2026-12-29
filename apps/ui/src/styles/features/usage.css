@@ -22,29 +22,84 @@
   flex: 1;
 }
 
-/* ---------- The plans: a row each, its limits as rings beside each other ---------- */
+/* ---------- The plans: a row each, its limits as rings beside each other ----------
+   One grid for all of them (the rows take its columns): the logo, whose it is, then a column a limit,
+   as wide as what stands in it. Whose it is has the rest, and is cut before a limit is. */
 
-.f-set__body .f-usage-plan {
-  min-height: 62px;
+.f-set__body .f-usage-plans {
+  /* A row only borrows the columns, so what stands before its logo is a part of the first. */
+  --logo: calc(var(--f-set-pad) + var(--f-set-slot));
+
+  display: grid;
+  grid-template-columns:
+    var(--logo) minmax(128px, 1fr)
+    repeat(var(--limits), auto);
+  column-gap: var(--f-set-gap);
+}
+
+/* Its icon and its words are in the middle of the first line of rings, however many follow. */
+.f-set__body .f-set__row.f-usage-plan {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
+  padding-block: 10px;
+}
+
+.f-set__body .f-usage-plan > .f-set__sign {
+  height: 36px;
 }
 
 .f-set__body .f-usage-plan > .yl-set__words {
-  flex: 0 1 104px;
+  justify-content: center;
+  min-height: 36px;
+}
+
+.f-usage-plan__agent {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.f-usage-plan__agent > span + span,
+.f-usage-plan .yl-set__about {
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .f-usage-rings {
   display: grid;
-  flex: 1;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px 8px;
+  grid-column: 3 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 10px;
   min-width: 0;
 }
 
 .f-ring {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
+  max-width: 190px;
+  padding-left: 7px;
+}
+
+/* Where "Resets" has no room under one ring, no ring of the list says it (fitResets.ts). */
+.f-usage-plans[data-short] .f-ring {
+  max-width: 154px;
+}
+
+.f-usage-plans[data-short] .f-ring__resets {
+  display: none;
+}
+
+.f-usage-plans[data-short] .f-ring__words > span + span::first-letter {
+  text-transform: uppercase;
 }
 
 .f-ring__mark {
@@ -168,6 +223,11 @@
 
 .f-usage[data-waiting] {
   opacity: 0.55;
+}
+
+/* Its first box is as close to the heading as every other one is. */
+.f-set__body .f-usage > .yl-set__sheet:first-child {
+  margin-top: 0;
 }
 
 .f-usage-head {
@@ -317,7 +377,6 @@
 
 .f-usage-agent__amount {
   flex: none;
-  padding-right: 2px;
   font: 500 14px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
@@ -327,7 +386,7 @@
   grid-template-columns: 122px minmax(0, 1fr) 94px;
   gap: 14px;
   min-height: 28px;
-  padding-left: calc(var(--f-set-pad) + var(--f-set-big));
+  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
 }
 
 .f-set__body .f-usage-share:last-child {
@@ -353,7 +412,8 @@
   display: inline-block;
   width: 16px;
   height: 16px;
-  margin-right: 10px;
+  /* In the icons' column, the name where every row's words start. */
+  margin: 0 calc(var(--f-set-gap) + 1px) 0 1px;
   vertical-align: -3px;
 }
 
@@ -373,7 +433,6 @@
 }
 
 .f-usage-share__amount {
-  padding-right: 2px;
   font: 400 13px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -384,7 +443,7 @@
 }
 
 .f-set__body .yl-set__add.f-usage-more {
-  padding-left: calc(var(--f-set-pad) + var(--f-set-big));
+  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
   color: var(--nd-text-3);
   font-size: 13px;
 }
@@ -394,24 +453,30 @@
 }
 
 @container settings (width < 620px) {
-  .f-set__body .f-usage-plan {
-    flex-wrap: wrap;
-    padding-block: 10px;
+  /* Whose it is has a line of its own; the limits stand under it, as many beside each other as fit. */
+  .f-set__body .f-usage-plans {
+    grid-template-columns: var(--logo) minmax(0, 1fr);
   }
 
-  .f-set__body .f-usage-plan > .yl-set__words {
-    flex: 1;
+  .f-set__body .f-set__row.f-usage-plan {
+    row-gap: 6px;
   }
 
   .f-usage-rings {
-    flex: 1 0 100%;
+    grid-column: 2;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    column-gap: 12px;
+  }
+
+  .f-ring {
+    padding-left: 0;
   }
 }
 
 @container settings (width < 520px) {
   .f-set__body .yl-limit,
   .f-set__body .yl-limit + .yl-limit {
-    grid-template-columns: 92px minmax(0, 1fr) 70px;
+    grid-template-columns: 104px minmax(0, 1fr) 70px;
   }
 
   .f-set__body .yl-limit__resets {
@@ -419,7 +484,7 @@
   }
 
   .f-set__body .f-set__row.f-usage-share {
-    grid-template-columns: 92px minmax(0, 1fr) 80px;
+    grid-template-columns: 104px minmax(0, 1fr) 80px;
   }
 }
 
