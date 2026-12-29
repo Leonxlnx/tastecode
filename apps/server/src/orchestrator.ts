@@ -5352,6 +5352,51 @@ export class Orchestrator {
     })
   }
 
+  /**
+   * Brings a chat's agent back while its next prompt is being written, so the prompt finds it
+   * there. The agent is asked nothing, so this costs no tokens, and one nobody then writes to
+   * ends as every idle one does. What fails here says so when the prompt itself is sent.
+   */
+  async prepareThread(threadId: string, loadHistory: () => Promise<void>): Promise<void> {
+    const stored = this.#store.thread(threadId)
+    const busy = () =>
+      this.#panicStopping ||
+      this.#threads.has(threadId) ||
+      this.#resumingThreads.has(threadId) ||
+      this.#stoppingSessions.has(threadId) ||
+      this.#incomingSubmissions.has(threadId) ||
+      this.#approvalChanges.has(threadId) ||
+      this.#changingProvider.has(threadId) ||
+      this.#restoringThreads.has(threadId)
+    // A sub-agent's chat may first need its checkout back, which is more than getting ready.
+    if (!stored || stored.closedAt !== undefined || stored.ownerThreadId !== undefined) return
+    if (busy()) return
+    // The first restore point of a folder reads all of it, the next only what changed since.
+    const repoPath = this.#repoPath(threadId)
+    if (existsSync(repoPath) && this.#checkoutAccess.mark(repoPath) !== undefined) {
+      void this.#readsAhead(
+        repoPath,
+        takeSnapshot(repoPath, { signal: this.#snapshotsAhead.signal }),
+      )
+    }
+    const panicGeneration = this.#panicGeneration
+    const disposeGeneration = this.#disposeGeneration
+    const signIn = this.#launchSignInWait(stored.provider, stored.agent, stored.accountId)
+    await Promise.all([loadHistory(), signIn])
+    if (
+      panicGeneration !== this.#panicGeneration ||
+      disposeGeneration !== this.#disposeGeneration ||
+      this.#store.thread(threadId)?.closedAt !== undefined ||
+      busy()
+    )
+      return
+    const queueWaited = this.#queueWaitsForUser(threadId)
+    await this.#ensureThread(threadId)
+    // Prompts a restart left waiting still wait for the user, who has sent nothing yet.
+    if (queueWaited && !this.#incomingSubmissions.has(threadId))
+      this.#holdQueue(threadId, 'a restart')
+  }
+
   /** The restore point of a prompt whose chat has no agent yet, begun as the prompt comes in. */
   #snapshotForPrompt(threadId: string): EarlySnapshot | undefined {
     const stored = this.#store.thread(threadId)

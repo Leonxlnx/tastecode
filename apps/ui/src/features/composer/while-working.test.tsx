@@ -95,3 +95,24 @@ it('keeps Stop in reach while something is written and the agent works', async (
   expect(button('Stop')).toBeNull()
   expect(button('Send')).not.toBeNull()
 })
+
+it('lets the agent get ready with the first letter, once, and only in a chat at rest', async () => {
+  const type = (words: string) =>
+    act(async () => {
+      const field = host.querySelector<HTMLElement>('.yl-chat__field')!
+      field.textContent = words
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const asked = () =>
+    sent.filter((one) => (one as { type: string }).type === 'chat.prepare') as { chat: string }[]
+  sent.length = 0
+  await draw('running', true)
+  await type('Then')
+  expect(asked()).toEqual([])
+
+  await draw('idle', true)
+  expect(asked()).toEqual([])
+  await type('Then t')
+  await type('Then the')
+  expect(asked()).toEqual([{ type: 'chat.prepare', chat: 'c1' }])
+})

@@ -3756,6 +3756,12 @@ export function createChatService(deps: {
           info: blankInfo(DEFAULT_SETUP),
           missing: true,
         })
+      case 'chat.prepare': {
+        const threadId = threadOf(message.chat)
+        // A server from before this has no such request; the chat then starts as it did.
+        if (threadId) void request('thread.prepare', { threadId }).catch(() => undefined)
+        return
+      }
       case 'chat.stop':
         return stop(message.chat)
       case 'chat.queued':

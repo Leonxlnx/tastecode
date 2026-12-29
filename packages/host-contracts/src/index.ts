@@ -202,6 +202,8 @@ export type ClientMessage =
       `after` a turn's end. It works in the same folder, on a copy of the agent's
       conversation up to there, and what's said in it stays out of the original. */
   | { type: 'chat.fork'; chat: string; to: string; before?: string; after?: string }
+  /** You began to write in this chat, which stands still: its agent can get ready for it. */
+  | { type: 'chat.prepare'; chat: string }
   | { type: 'chat.stop'; chat: string }
   /** Sends a waiting message (`item`) now: the turn under way stops and it goes first. */
   | { type: 'chat.queued'; chat: string; item: string }

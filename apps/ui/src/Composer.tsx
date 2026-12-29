@@ -84,6 +84,7 @@ import {
   renameChat,
   sendMessage,
   setChatSetup,
+  prepareChat,
   stopChat,
   takeDraft,
   useBullets,
@@ -1639,6 +1640,8 @@ export function Composer({
               if (isInserting(e.currentTarget)) return
               // Typed in: from here on the words are your own, not one put back.
               recalled.current = null
+              // Not for a draft that only came back with its chat: nobody may send that.
+              if (chat && !working) prepareChat(chat.id)
               const typed = e.nativeEvent as InputEvent
               if (
                 bullets &&

@@ -8053,6 +8053,81 @@ describe('several sessions at once', () => {
     })
   })
 
+  describe('getting a chat ready while its prompt is written', () => {
+    const read = () => Promise.resolve()
+
+    /** A chat whose agent is not attached, as after a restart. */
+    function cold(queued?: string) {
+      const store = new Store(':memory:')
+      store.addThread({ id: 'old', projectPath: '/repo', provider: 'codex', title: 'Old' })
+      if (queued)
+        store.enqueueQueuedTurn({
+          threadId: 'old',
+          id: queued,
+          clientSubmissionId: queued,
+          text: queued,
+          attachments: [],
+          options: {},
+          createdAt: 1,
+          channel: 'main',
+        })
+      return harness(undefined, store)
+    }
+
+    it('brings the agent back, asks it nothing, and the prompt uses that one', async () => {
+      const { orchestrator, sessions, received } = cold()
+      await orchestrator.prepareThread('old', read)
+      expect(orchestrator.isRunning('old')).toBe(true)
+      expect(sessions[0]!.sent).toEqual([])
+      expect(received).toEqual([])
+      expect(orchestrator.inboxStatus('old')).toBe('idle')
+
+      await orchestrator.submitTurn('old', 'hello')
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]!.sent).toEqual(['hello'])
+      await orchestrator.disposeAll()
+    })
+
+    it('shares its start with a prompt that comes before it is done', async () => {
+      const { orchestrator, sessions, resumeBarriers } = cold()
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const preparing = orchestrator.prepareThread('old', read)
+      const sending = orchestrator.submitTurn('old', 'hello')
+      ready()
+      await preparing
+      await sending
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]!.sent).toEqual(['hello'])
+      await orchestrator.disposeAll()
+    })
+
+    it('does not send what a restart left waiting', async () => {
+      const { orchestrator, sessions } = cold('left over')
+      await orchestrator.prepareThread('old', read)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(sessions[0]!.sent).toEqual([])
+      expect(orchestrator.queue('old')).toMatchObject({
+        items: [{ text: 'left over' }],
+        held: true,
+      })
+      await orchestrator.disposeAll()
+    })
+
+    it('starts nothing once the server stops', async () => {
+      const { orchestrator, sessions } = cold()
+      let known!: () => void
+      const preparing = orchestrator.prepareThread(
+        'old',
+        () => new Promise<void>((resolve) => (known = resolve)),
+      )
+      await orchestrator.disposeAll()
+      known()
+      await preparing
+      expect(sessions).toHaveLength(0)
+    })
+  })
+
   describe('a Stop while the agent has not answered the turn start', () => {
     const quickSettle = () =>
       harness(undefined, undefined, undefined, undefined, undefined, undefined, 20)

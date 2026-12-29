@@ -2545,6 +2545,15 @@ export const methods = {
     params: z.object({ threadId: z.string().min(1), pinned: z.boolean() }),
     result: z.object({}),
   },
+  /**
+   * The chat's next prompt is being written: brings its agent back now, so the prompt does not
+   * wait for that. The agent is asked nothing. Answered at once; what fails is said when the
+   * prompt itself is sent.
+   */
+  'thread.prepare': {
+    params: z.object({ threadId: z.string().min(1) }),
+    result: z.object({}),
+  },
   'thread.settle': {
     params: z.object({ threadId: z.string().min(1) }),
     result: z.object({ lifecycle: ThreadLifecycleSchema }),

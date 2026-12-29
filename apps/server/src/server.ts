@@ -2649,6 +2649,22 @@ export function startServer(
         return {}
       }
 
+      case 'thread.prepare': {
+        const p = parseParams(method, params)
+        // A chat whose turn runs in the agent's own app stays with that.
+        if (!providerHistoryReady?.runningElsewhere(p.threadId))
+          void orchestrator
+            .prepareThread(p.threadId, async () => {
+              await loadProviderHistory(p.threadId)
+            })
+            .catch((error: unknown) =>
+              console.log(
+                `[prepare] ${p.threadId}: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            )
+        return {}
+      }
+
       case 'thread.settle': {
         const p = parseParams(method, params)
         return { lifecycle: orchestrator.settleThread(p.threadId) }

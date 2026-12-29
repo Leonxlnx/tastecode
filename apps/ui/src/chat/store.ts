@@ -945,6 +945,16 @@ export function stopChat(chat: string) {
   disarmResume(chat)
   send({ type: 'chat.stop', chat })
 }
+/** Chats told to get ready, and when: an agent nobody writes to for long ends again. */
+const prepared = new Map<string, number>()
+const PREPARED_MS = 60_000
+/** Something is being written in a chat that stands still: its agent can start meanwhile. */
+export function prepareChat(chat: string) {
+  const now = Date.now()
+  if (now - (prepared.get(chat) ?? -Infinity) < PREPARED_MS) return
+  prepared.set(chat, now)
+  send({ type: 'chat.prepare', chat })
+}
 export function sendQueuedNow(chat: string, item: string) {
   disarmResume(chat)
   send({ type: 'chat.queued', chat, item })
