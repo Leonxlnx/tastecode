@@ -641,6 +641,30 @@ describe('a chat laid out for another width', () => {
     follower.stop()
   })
 
+  it('is not left where a wider layout of a moment pulled it to', () => {
+    const { box, inner, size, scroll, most } = wrapped(700)
+    const follower = followEnd(box, inner)
+    // The shell measures where the sidebar goes as the window is dragged: laid out wider in
+    // between, then as wide as before, and only the scroll of it is heard.
+    const measure = () => {
+      window.dispatchEvent(new Event('resize'))
+      size.width = 1400
+      box.scrollTop = most()
+      size.width = 700
+      expect(most() - box.scrollTop).toBeGreaterThan(48)
+      box.dispatchEvent(new Event('scroll'))
+    }
+    measure()
+    expect(box.scrollTop).toBe(most())
+    // The reader takes it up from there, in the same moment.
+    box.dispatchEvent(new Event('pointerdown'))
+    scroll(1090)
+    expect(box.scrollTop).toBe(1090)
+    measure()
+    expect(box.scrollTop).toBe(1090)
+    follower.stop()
+  })
+
   it('goes where it is sent right after, not back', () => {
     const { box, inner, size, scroll } = wrapped(700)
     const follower = followEnd(box, inner)

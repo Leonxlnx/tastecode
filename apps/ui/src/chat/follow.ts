@@ -81,6 +81,10 @@ export const REWRAPPED = 'yl-rewrapped'
 /** For this long after that, what stood at the view's top is kept there while the rest settles
     (turns come back into the page, code is painted). */
 const REWRAP_MS = 2000
+/** For this long after the window or the column changed its width, a scroll nobody asked for is the
+    browser's: laid out wider for a moment (the shell measures where the panel and the sidebar go),
+    the column ends sooner, and the view is pulled up to that and left there. */
+const MOVING_MS = 400
 
 const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 /** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
@@ -147,6 +151,7 @@ export function followEnd(
   let spot: Place | null = null
   let spotAt: number | null = null
   let spotUntil = 0
+  let moving = 0
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -179,6 +184,13 @@ export function followEnd(
   /** The column is laid out for another width: the view stays at its end, or at the message it
       showed. All at once: this is no new text to glide to. The scrolls it causes (the browser holds
       the view inside a column that got shorter) are never the reader's. */
+  const keep = () => {
+    if (spot && !back()) forget()
+    if (!spot && stuck) place(end())
+  }
+  const onMoving = () => {
+    moving = performance.now() + MOVING_MS
+  }
   const rewrap = (tell = true) => {
     const now = inner.clientWidth
     if (now === wide) return false
@@ -188,10 +200,7 @@ export function followEnd(
     wide = now
     speed = 0
     walks.held = false
-    const keep = () => {
-      if (spot && !back()) forget()
-      if (!spot && stuck) place(end())
-    }
+    onMoving()
     keep()
     spotUntil = performance.now() + REWRAP_MS
     if (tell) {
@@ -285,10 +294,16 @@ export function followEnd(
       toEnd()
     }, UNMOVED_MS)
   }
+  /** The reader has it in hand: what scrolls now is theirs. */
+  const onTouch = () => {
+    moving = 0
+  }
   const onWheel = (e: WheelEvent) => {
+    onTouch()
     if (e.deltaY < 0 && !e.ctrlKey && !e.shiftKey && !takesUp(e.target, box)) letGo()
   }
   const onKey = (e: KeyboardEvent) => {
+    onTouch()
     if (e.defaultPrevented || !UP_KEYS.has(e.key)) return
     const { target } = e
     if (target instanceof HTMLElement && target.closest('input, textarea, [contenteditable]'))
@@ -299,6 +314,10 @@ export function followEnd(
     // Told before the observer is (the window's own resize had it laid out already), or by it.
     if (rewrap() || (spotAt !== null && Math.abs(box.scrollTop - spotAt) <= 1))
       return onFar?.(end() - box.scrollTop)
+    if (spot && performance.now() < moving) {
+      keep()
+      return onFar?.(end() - box.scrollTop)
+    }
     if (away) {
       const down = box.scrollTop > seen
       seen = box.scrollTop
@@ -324,6 +343,10 @@ export function followEnd(
     // the end more than NEAR away, so the follower stopped following for the rest of the answer.
     if ((frame || stuck) && Math.abs(box.scrollTop - put) <= 2)
       return onFar?.(end() - box.scrollTop)
+    if (stuck && performance.now() < moving) {
+      place(end())
+      return onFar?.(0)
+    }
     if (frame) {
       cancelAnimationFrame(frame)
       frame = 0
@@ -436,6 +459,8 @@ export function followEnd(
   box.addEventListener('scroll', onScroll, { passive: true })
   box.addEventListener('wheel', onWheel, { passive: true })
   box.addEventListener('keydown', onKey)
+  box.addEventListener('pointerdown', onTouch, { passive: true })
+  window.addEventListener('resize', onMoving)
   place(end())
   return {
     toEnd,
@@ -466,6 +491,8 @@ export function followEnd(
       box.removeEventListener('scroll', onScroll)
       box.removeEventListener('wheel', onWheel)
       box.removeEventListener('keydown', onKey)
+      box.removeEventListener('pointerdown', onTouch)
+      window.removeEventListener('resize', onMoving)
       clearTimeout(unmoved)
       cancelAnimationFrame(frame)
       cancelAnimationFrame(settling)
