@@ -11698,6 +11698,8 @@ describe('rolling a session back', () => {
         cwd: repo,
         windowsHide: true,
       }).toString()
+    /** From here on: an earlier test may have left its own watch on it. */
+    const watched = () => vi.spyOn(checkpoint, 'takeSnapshot').mockClear()
     function saved(store: Store) {
       store.addProject(repo)
       store.addThread({ id: 'saved', projectPath: repo, provider: 'codex', title: 'Saved' })
@@ -11707,7 +11709,7 @@ describe('rolling a session back', () => {
       const { orchestrator, store, sessions, resumeBarriers } = harness()
       let comeBack!: () => void
       resumeBarriers.push(new Promise<void>((resolve) => (comeBack = resolve)))
-      const take = vi.spyOn(checkpoint, 'takeSnapshot')
+      const take = watched()
       try {
         saved(store)
         writeFileSync(path.join(repo, 'file.txt'), 'as it was sent\n')
@@ -11731,7 +11733,7 @@ describe('rolling a session back', () => {
 
     it('is taken with a new chat’s start, and again for its next message', async () => {
       const { orchestrator, store, sessions } = harness()
-      const take = vi.spyOn(checkpoint, 'takeSnapshot')
+      const take = watched()
       try {
         const thread = await orchestrator.startThread('codex', repo)
         expect(take).toHaveBeenCalledOnce()
@@ -11739,7 +11741,10 @@ describe('rolling a session back', () => {
         expect(take).toHaveBeenCalledOnce()
         expect(orchestrator.checkpoints(thread.id)).toHaveLength(1)
 
-        await vi.waitFor(() => expect(orchestrator.isTurnRunning(thread.id)).toBe(false))
+        const [turn] = sessions[0]!.sent
+        expect(turn).toBeDefined()
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
         writeFileSync(path.join(repo, 'file.txt'), 'after the first\n')
         await orchestrator.submitTurn(thread.id, 'second')
         expect(sessions[0]!.sent).toHaveLength(2)
@@ -11755,7 +11760,7 @@ describe('rolling a session back', () => {
     it('is looked at again when another chat worked in the folder meanwhile', async () => {
       const { orchestrator, store, resumeBarriers } = harness()
       let comeBack!: () => void
-      const take = vi.spyOn(checkpoint, 'takeSnapshot')
+      const take = watched()
       try {
         const other = await orchestrator.startThread('codex', repo)
         saved(store)

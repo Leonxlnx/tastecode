@@ -436,6 +436,8 @@ type EarlySnapshot = {
   repoPath: string
   mark: number
   taken: Promise<Snapshot>
+  /** Git no longer reads the folder, however that went. */
+  over: Promise<void>
   /** Until when it is the state the prompt was sent in; afterwards it is only confirmed faster. */
   goodUntil: number
 }
@@ -3715,7 +3717,7 @@ export class Orchestrator {
         // The agent may still be running in the new checkout. Keep the session
         // for shutdown to retry, and remove the checkout only after it stops.
         void this.#stopFailedStartup(threadId, directory, error)
-          .then(() => early?.taken.catch(() => undefined))
+          .then(() => early?.over)
           .then(() => (worktree ? removeWorktree(worktree, true) : undefined))
           .catch((stopError: unknown) =>
             this.#onLog(`[startup] agent still not stopped: ${errorMessage(stopError)}`),
@@ -3725,7 +3727,7 @@ export class Orchestrator {
       // A worktree for a session that never started is litter, and the next
       // attempt would trip over it. Windows removes no folder that git still reads.
       if (worktree) {
-        await early?.taken.catch(() => undefined)
+        await early?.over
         await removeWorktree(worktree, true).catch(() => undefined)
       }
       throw error
@@ -3740,6 +3742,8 @@ export class Orchestrator {
       if (simulatorThreadKey !== undefined) this.#simulatorAgent?.onThreadClosed(thread.id)
       this.#checkoutAccess.retainStopping(directory, thread.id)
       await this.#stopThreadProvider(thread.id, session)
+      // Its folder may be about to go with its project.
+      await early?.over
       if (worktree) await removeWorktree(worktree, true)
       throw new Error('task start cancelled by shutdown or panic stop')
     }
@@ -7544,9 +7548,12 @@ export class Orchestrator {
     if (mark === undefined) return undefined
     const taken = takeSnapshot(repoPath, { retainIn: this.#store.checkpointNamespace })
     // Its failure is the checkpoint's to report.
-    taken.catch(() => undefined)
-    this.#checkoutAccess.reading(repoPath, taken)
-    return { repoPath, mark, taken, goodUntil: Number.POSITIVE_INFINITY }
+    const over = taken.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.#checkoutAccess.reading(repoPath, over)
+    return { repoPath, mark, taken, over, goodUntil: Number.POSITIVE_INFINITY }
   }
 
   /** The restore point begun for this chat's next turn, if it still says how the folder stood
