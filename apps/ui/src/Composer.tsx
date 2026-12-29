@@ -1617,7 +1617,7 @@ export function Composer({
         </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
-      <div className="yl-chat__card">
+      <div className="yl-chat__card" data-aside={(chat && working && written) || undefined}>
         <span className="yl-chat__paper" aria-hidden />
         <div className="yl-chat__input">
           <div
@@ -1920,8 +1920,11 @@ export function Composer({
             )}
           </div>
         </div>
-        {chat && working && !written ? (
+        {/* Stop stands in Send's place. Something written brings Send back there, and Stop steps
+            aside instead of going: it's in reach as long as the agent works. */}
+        {chat && working && (
           <button
+            key="stop"
             type="button"
             className="yl-chat__send"
             data-stop=""
@@ -1933,8 +1936,10 @@ export function Composer({
           >
             <StopIcon />
           </button>
-        ) : (
+        )}
+        {(!(chat && working) || written) && (
           <button
+            key="send"
             type="submit"
             className="yl-chat__send"
             data-tint={wornBy(inUse.id, tint)}
