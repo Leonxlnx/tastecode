@@ -50,7 +50,7 @@ function ExtensionRow({
         .join(' · ')
   return (
     <div className="yl-set__account" data-open={open || undefined}>
-      <div className="yl-set__line">
+      <div className="yl-set__line" data-big="">
         <button
           className="yl-set__row yl-set__row--two"
           aria-expanded={open}
@@ -66,7 +66,11 @@ function ExtensionRow({
             <span className="yl-set__name" title={extension.name}>
               {extension.name}
             </span>
-            {about && <span className="yl-set__about">{about}</span>}
+            {about && (
+              <span className="yl-set__about" title={about}>
+                {about}
+              </span>
+            )}
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
@@ -216,7 +220,7 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
           </Fold>
           <FoldEach items={sites ?? NONE} keyOf={(entry) => entry.site}>
             {(entry) => (
-              <div className="yl-set__line">
+              <div className="yl-set__line" data-big="">
                 <span className="yl-set__row yl-set__row--two">
                   <span className="yl-set__icon">
                     <GlobeIcon />
@@ -225,7 +229,9 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
                     <span className="yl-set__name" title={entry.site}>
                       {entry.site.replace(/^https:\/\//, '')}
                     </span>
-                    <span className="yl-set__about">{siteWords(entry)}</span>
+                    <span className="yl-set__about" title={siteWords(entry)}>
+                      {siteWords(entry)}
+                    </span>
                   </span>
                 </span>
                 <button
