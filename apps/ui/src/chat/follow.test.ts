@@ -533,7 +533,8 @@ function wrapped(width: number) {
     // The box a turn's rows sit in is none in the layout.
     turn.getClientRects = () => [] as unknown as DOMRectList
     put(row, above, () => heightOf(row))
-    const [first, second] = texts as [HTMLElement, HTMLElement]
+    const first = texts[0]!
+    const second = texts[1]!
     const one = () => long(Number(first.dataset['words']))
     put(first, above, one)
     put(
