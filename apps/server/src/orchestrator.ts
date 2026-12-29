@@ -5596,6 +5596,7 @@ export class Orchestrator {
     const disposed = this.#disposeGeneration
     try {
       await this.trackSubmission(threadId, async () => {
+        await this.#movedFirst(threadId)
         await this.#ensureThread(threadId)
         // Goes nowhere while a turn runs or a Stop holds the queue.
         void this.#drainQueue(threadId)

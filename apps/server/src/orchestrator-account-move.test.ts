@@ -581,6 +581,29 @@ describe('switching the account of an open chat', () => {
     after.store.close()
   })
 
+  it('sends a message its window sends again on the account the chat moves to', async () => {
+    const database = path.join(mkdtempSync(path.join(root, 'store-')), 'app.db')
+    const before = await chatWithATurn({ store: new Store(database) })
+    await before.send(before.id, 'Now the tests')
+    await before.orchestrator.submitTurn(before.id, 'Then the docs', [], {}, 'sent-1')
+    await before.move(before.id, 'work')
+    await closeAll()
+    before.store.close()
+
+    const after = computer({ store: new Store(database), homes: before.homes })
+    open.push(after.orchestrator)
+    after.store.recoverInterruptedThreads()
+    await expect(after.orchestrator.sentBefore(before.id, 'sent-1')).resolves.toMatchObject({
+      queued: true,
+    })
+
+    await vi.waitFor(() => expect(after.log).toContain('work: Then the docs'), PATIENT)
+    // The account it leaves starts no agent for that.
+    expect(after.log.filter((line) => line.startsWith('default'))).toEqual([])
+    await closeAll()
+    after.store.close()
+  })
+
   it('leaves an open permission card answerable until the turn has ended', async () => {
     const { id, move, send, sessions, log, orchestrator, on } = await chatWithATurn()
     await send(id, 'Now the tests')
