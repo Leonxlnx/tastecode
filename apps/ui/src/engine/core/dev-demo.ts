@@ -15,6 +15,14 @@ const limitMinutes = (): number | undefined => {
   return Number.isFinite(minutes) && minutes > 0 ? minutes : undefined
 }
 
+/** `?accounts=<how many>` in the address: the sandbox's Claude Code has that many accounts (up
+    to three), to look at a chat that moves between them. */
+const accounts = (): number | undefined => {
+  if (typeof location === 'undefined') return undefined
+  const asked = Number(new URLSearchParams(location.search).get('accounts'))
+  return Number.isFinite(asked) && asked > 1 ? asked : undefined
+}
+
 /** `?chats=<which>` in the address: the sandbox has none, one, busy ones or long titles. */
 const chats = (): DemoChats | undefined => {
   if (typeof location === 'undefined') return undefined
@@ -25,8 +33,10 @@ const chats = (): DemoChats | undefined => {
 export const demoTransport = (): Transport => {
   const minutes = limitMinutes()
   const which = chats()
+  const many = accounts()
   return new DemoTransport({
     ...(minutes === undefined ? {} : { usageResetMs: minutes * 60_000 }),
     ...(which ? { chats: which } : {}),
+    ...(many === undefined ? {} : { accounts: many }),
   })
 }

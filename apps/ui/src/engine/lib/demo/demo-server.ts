@@ -73,7 +73,15 @@ export type DemoServerOptions = {
   usageResetMs?: number
   /** Which chats there are, to see the New chat page with them. Absent: all of them, at rest. */
   chats?: DemoChats
+  /** How many accounts Claude Code has. Absent: one. */
+  accounts?: number
 }
+
+/** Claude Code's accounts after the first: one with room, one at its limit. */
+const MORE_ACCOUNTS = [
+  { id: 'work', label: 'Work', email: 'work@example.com', plan: 'max', usedPercent: 34 },
+  { id: 'studio', label: 'Studio', email: 'studio@example.com', plan: 'pro', usedPercent: 100 },
+]
 
 /** none: a first start. one: a single chat. busy: one asks for approval, one works.
     long: titles that are hard to set. huge: one chat of 1,000 turns (2,000 messages). */
@@ -99,6 +107,7 @@ type DemoThread = {
   projectPath: string
   title: string
   provider: ProviderId
+  accountId?: string
   createdAt: number
   lastActiveAt: number
   pinned: boolean
@@ -167,6 +176,7 @@ export class DemoServer {
   #push: DemoPush
   #now: () => number
   #usageResetAt: number | undefined
+  readonly #moreAccounts: typeof MORE_ACCOUNTS
   /** The stand-in limit-reset dialogs open now (`usage.openLimitReset`). */
   #resetTerminals = new Set<string>()
   #timing: DemoTiming
@@ -203,6 +213,7 @@ export class DemoServer {
     this.#now = options.now ?? Date.now
     this.#usageResetAt =
       options.usageResetMs === undefined ? undefined : this.#now() + options.usageResetMs
+    this.#moreAccounts = MORE_ACCOUNTS.slice(0, Math.max(0, (options.accounts ?? 1) - 1))
     this.#timing = { ...DEMO_TIMING, ...options.timing }
     this.platform = options.platform ?? detectDemoPlatform()
     this.home = demoHome(this.platform)
@@ -797,8 +808,35 @@ export class DemoServer {
     this.#record(thread, { type: 'turn.completed', turnId: run.turnId, status, completedAt: now })
     this.#runs.delete(thread.id)
     thread.lastActiveAt = now
+    if (thread.settings.nextAccountId) this.#moveAccount(thread, thread.settings.nextAccountId)
     if (status === 'interrupted') thread.held = true
     else this.#later(this.#timing.stepMs, () => this.#drain(thread))
+  }
+
+  /** Another account of the chat's agent: now, or once its turn has ended. */
+  #moveAccount(thread: DemoThread, accountId: string): void {
+    const { nextAccountId: _picked, ...settings } = thread.settings
+    thread.settings = settings
+    if (accountId !== (thread.accountId ?? 'default')) {
+      thread.accountId = accountId
+      this.#record(thread, {
+        type: 'item.completed',
+        item: {
+          id: `notice-${randomId()}`,
+          turnId: '',
+          type: 'notice',
+          status: 'completed',
+          notice: {
+            kind: 'provider',
+            provider: thread.provider,
+            ...(accountId === 'default' ? {} : { accountId }),
+            accountOnly: true,
+          },
+          createdAt: this.#now(),
+        },
+      })
+    }
+    this.#pushSettings(thread)
   }
 
   #drain(thread: DemoThread): void {
@@ -1170,7 +1208,9 @@ export class DemoServer {
       'acp.agents': () => ({ agents: [] }),
       'connections.list': () => ({ connections: [] }),
 
-      'auth.status': ({ provider: id }) => {
+      'auth.status': ({ provider: id, accountId }) => {
+        const more = this.#moreAccounts.find((one) => one.id === accountId)
+        if (more) return { signedIn: true, email: more.email, plan: more.plan }
         const found = demoProvider(id)
         return found
           ? { signedIn: true, email: found.email, plan: found.plan }
@@ -1181,14 +1221,25 @@ export class DemoServer {
           (entry) =>
             entry.status.capabilities?.multipleAccounts &&
             (params.provider === undefined || params.provider === entry.status.id),
-        ).map((entry) => ({
-          id: 'default',
-          provider: entry.status.id,
-          label: 'Default',
-          managed: false,
-          email: entry.email,
-          plan: entry.plan,
-        })),
+        )
+          .map((entry) => ({
+            id: 'default',
+            provider: entry.status.id,
+            label: 'Default',
+            managed: false,
+            email: entry.email,
+            plan: entry.plan,
+          }))
+          .concat(
+            this.#moreAccounts.map(({ id, label, email, plan }) => ({
+              id,
+              provider: 'claude-code',
+              label,
+              managed: true,
+              email,
+              plan,
+            })),
+          ),
         active: {},
       }),
       'accounts.detect': () => ({ found: [] }),
@@ -1269,8 +1320,18 @@ export class DemoServer {
 
       'usage.summary': (params) => {
         const id = 'threadId' in params ? this.#thread(params.threadId).provider : params.provider
-        const limits =
-          this.#usageResetAt !== undefined && id === 'claude-code'
+        const account =
+          'threadId' in params ? this.#thread(params.threadId).accountId : params.accountId
+        const more = this.#moreAccounts.find((one) => one.id === account)
+        const limits = more
+          ? [
+              {
+                label: 'Session',
+                usedPercent: more.usedPercent,
+                resetsAt: now() + 3 * 60 * 60_000,
+              },
+            ]
+          : this.#usageResetAt !== undefined && id === 'claude-code'
             ? [
                 {
                   label: 'Session',
@@ -1384,6 +1445,7 @@ export class DemoServer {
               id: thread.id,
               title: thread.title,
               provider: thread.provider,
+              ...(thread.accountId ? { accountId: thread.accountId } : {}),
               createdAt: thread.createdAt,
               running: this.#runs.has(thread.id) || thread.at !== undefined,
               pinned: thread.pinned,
@@ -1591,6 +1653,17 @@ export class DemoServer {
       },
       'thread.changeProvider': (params) => {
         const thread = this.#thread(params.threadId)
+        if (params.when && params.provider === thread.provider) {
+          const accountId = params.accountId ?? 'default'
+          if (this.#runs.has(thread.id) && accountId !== (thread.accountId ?? 'default')) {
+            thread.settings = { ...thread.settings, nextAccountId: accountId }
+            this.#pushSettings(thread)
+            if (params.when === 'stop') this.#interrupt(thread.id)
+            return { waiting: true }
+          }
+          this.#moveAccount(thread, accountId)
+          return {}
+        }
         if (this.#runs.has(thread.id) || thread.queue.length > 0) {
           throw new Error('Wait for the current turn to finish before switching providers.')
         }
