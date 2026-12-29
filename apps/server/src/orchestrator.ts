@@ -3987,7 +3987,8 @@ export class Orchestrator {
     const cancelled = () =>
       generation.dispose !== this.#disposeGeneration ||
       generation.panic !== this.#panicGeneration ||
-      generation.project.cancelled
+      generation.project.cancelled ||
+      options.cancel?.aborted === true
     if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
     const accountId = this.#awayFromSignedOut(
       provider,

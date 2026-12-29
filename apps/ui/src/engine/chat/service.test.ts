@@ -1973,18 +1973,16 @@ describe('a chat being started', () => {
     chat: true as const,
   })
 
-  it('starts with the setup chosen meanwhile, and stops as soon as the server has it', async () => {
+  it('starts with the setup chosen meanwhile', async () => {
     let made: (value: unknown) => void = () => {}
     const { service, asked } = engine({
       'projects.createChatFolder': () => new Promise((resolve) => (made = resolve)),
       'thread.start': () => ({ threadId: 'th-new' }),
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
-      'thread.interrupt': () => ({}),
     })
     await wait()
     service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
     service.handle({ type: 'chat.setup', chat: 'ui-1', setup: { mode: 'full' } })
-    service.handle({ type: 'chat.stop', chat: 'ui-1' })
     await wait()
     expect(asked('thread.start')).toEqual([])
     made(folder())
@@ -1993,7 +1991,6 @@ describe('a chat being started', () => {
       { provider: 'codex', workspacePath: 'E:/data/chats/new', approval: 'full' },
     ])
     expect(asked('thread.sendTurn')).toHaveLength(1)
-    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-new' }])
   })
 
   /** What the window knows about a chat beside its items: its history's, then every change. */

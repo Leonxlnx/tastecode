@@ -355,3 +355,71 @@ describe('Stop', () => {
     expect(h.since(from).some((event) => 'add' in event)).toBe(true)
   })
 })
+
+describe('Stop in a new chat, before the server has it', () => {
+  /** A chat whose agent is being started. */
+  async function starting(answers: Answers = {}) {
+    const start = deferred()
+    const starts = [start.promise]
+    const h = await working({
+      'thread.start': () => starts.shift() ?? { threadId: 'th-new' },
+      'thread.interrupt': () => ({}),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't9' }),
+      ...answers,
+    })
+    h.send('go', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait()
+    expect(h.state('new-1')).toBe('running')
+    return { ...h, start }
+  }
+  const drafts = (h: Awaited<ReturnType<typeof starting>>) =>
+    h.of('chat.draft').map(({ chat, parts }) => ({ chat, parts }))
+
+  it('has it at rest from the press, with the words in its box, and calls its start off', async () => {
+    const h = await starting()
+    h.stop('new-1')
+    await Promise.resolve()
+    expect(h.state('new-1')).toBe('idle')
+    expect(drafts(h)).toEqual([{ chat: 'new-1', parts: [{ text: 'go' }] }])
+    expect(h.asked('thread.interrupt')).toEqual([{ threadId: 'new-1' }])
+    h.start.reject(new Error('turn cancelled while resuming'))
+    await wait()
+    expect(h.state('new-1')).toBe('idle')
+    expect(drafts(h)).toHaveLength(1)
+    expect(h.asked('thread.sendTurn')).toEqual([])
+
+    h.send('go on', { chat: 'new-1', cwd: 'E:/work/app' })
+    await wait()
+    expect(h.asked('thread.start')).toHaveLength(2)
+    expect(h.asked('thread.sendTurn')).toMatchObject([{ threadId: 'th-new', text: 'go on' }])
+    expect(h.state('new-1')).toBe('running')
+  })
+
+  it('sends nothing of it when its agent was up before the Stop got there', async () => {
+    const h = await starting()
+    h.stop('new-1')
+    h.send('better this', { chat: 'new-1', cwd: 'E:/work/app' })
+    h.start.resolve({ threadId: 'th-made' })
+    await wait()
+    expect(h.asked('thread.start')).toHaveLength(1)
+    expect(h.asked('thread.sendTurn')).toMatchObject([{ threadId: 'th-made', text: 'better this' }])
+  })
+
+  it('does not start it at all when its folder was still being made', async () => {
+    const made = deferred()
+    const h = await working({
+      'projects.createChatFolder': () => made.promise,
+      'projects.remove': () => ({}),
+      'thread.start': () => ({ threadId: 'th-new' }),
+    })
+    h.send('go', { chat: 'new-1', cwd: '' })
+    await wait()
+    h.stop('new-1')
+    made.resolve({ path: 'E:/chats/1', name: '1', pinned: false, createdAt: 1, chat: true })
+    await wait()
+    expect(h.state('new-1')).toBe('idle')
+    expect(h.asked('thread.start')).toEqual([])
+    expect(h.asked('thread.interrupt')).toEqual([])
+    expect(h.asked('projects.remove')).toEqual([{ path: 'E:/chats/1' }])
+  })
+})

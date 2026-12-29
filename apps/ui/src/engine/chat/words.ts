@@ -208,7 +208,7 @@ export const startingUp = (agent: string) => `Starting ${agent}`
 export const WAITS_FOR_LINE = 'Waiting for the connection'
 
 /** A Stop before the agent was up for the message, as the server says it. */
-const STOPPED_AT_START = 'turn cancelled while resuming'
+export const STOPPED_AT_START = 'turn cancelled while resuming'
 /** A message the server didn't take, with what it said. New. */
 export const notSent = (why: string) =>
   `That message wasn’t sent: ${why === STOPPED_AT_START ? 'the chat was stopped while its agent was starting.' : why}`

@@ -360,3 +360,22 @@ it('takes back a message that came in one piece with a second Stop while the fir
   expect(agents[0]!.sent).toEqual(['long'])
   line.client.terminate()
 })
+
+it('calls the start of a new chat off, by the name its window gave it', async () => {
+  const line = await connect(await serve())
+  hold = new Promise(() => {})
+  const params = { provider: 'grok', workspacePath: state.folder }
+  line.client.send(JSON.stringify({ id: 'new chat/7', method: 'thread.start', params, once: 'a' }))
+  await vi.waitFor(() => expect(begun).toHaveLength(1))
+  line.atOnce(stop('new chat'))
+  await expect(line.answered('new chat/7')).resolves.toHaveProperty('error')
+  expect(begun[0]!.cancel?.aborted).toBe(true)
+  expect(agents).toEqual([])
+  // Sent again, it starts anew, and a late Stop for the name finds nothing to end.
+  hold = undefined
+  line.client.send(JSON.stringify({ id: 'new chat/8', method: 'thread.start', params, once: 'b' }))
+  await expect(line.answered('new chat/8')).resolves.toHaveProperty('result.threadId')
+  await line.answered(line.atOnce(stop('new chat', 'late'))[0]!)
+  expect(agents[0]!.ended).toBe(false)
+  line.client.terminate()
+})
