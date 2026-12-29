@@ -869,6 +869,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   /** A command waiting to learn the id of the turn its request started. */
   #turnStartWaiters = new Map<string, (turnId: string | undefined) => void>()
   #sessionThread: { id: string; workspacePath: string } | undefined
+  /** See `savedThrough`. */
+  #savedThrough: string | undefined
+  readonly #saveWaitMs: number | undefined
   #mcpServers: Record<string, JsonValue>
   #mcpEnvironment: NodeJS.ProcessEnv
   readonly #accountEnvironment: NodeJS.ProcessEnv
@@ -909,6 +912,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
        * models, sign-in and limits are that account's. Absent: the default one.
        */
       accountHome?: string | undefined
+      /** How long `forkThread` waits for the end of the conversation to be saved. */
+      saveWaitMs?: number
     } = {},
   ) {
     super()
@@ -920,6 +925,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#mcpEnvironment = prepared.environment
     this.#accountEnvironment = codexAccountEnvironment(options.accountHome)
     this.#home = options.accountHome ?? CODEX_ACCOUNT_HOME.defaultHome()
+    this.#saveWaitMs = options.saveWaitMs
     this.#mcpShellConfig = mcpShellEnvironmentConfig(prepared.environment)
   }
 
@@ -1590,19 +1596,64 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   }
 
   /**
+   * The newest turn of this chat's thread. Codex writes a turn's end to the thread's rollout a
+   * little after it reports it, so a copy of the thread is whole only once it holds that end. A
+   * turn the process died in never gets one: that part of the conversation is not saved. Kept
+   * when the process ends; undefined while it ran no turn.
+   */
+  savedThrough(): string | undefined {
+    return this.#savedThrough
+  }
+
+  #noteTurn(threadId: string, turnId: string): void {
+    if (this.#sessionThread?.id === threadId) this.#savedThrough = turnId
+  }
+
+  /**
    * Starts a new thread that already holds the conversation of a saved one.
    * The saved thread may belong to another account: `from.accountHome` is that
    * account's Codex home, absent for the default one. It stays as it was; its
-   * rollout is copied into this account's home and forked there.
+   * rollout is copied into this account's home and forked there. It rejects,
+   * and takes the copies back, when the saved thread does not come to hold the
+   * end of the turn `from.through`, what the session it was saved by named
+   * last (`savedThrough`), or cannot be opened here.
    */
   async forkThread(
     workspacePath: string,
-    from: { threadId: string; accountHome?: string | undefined },
+    from: {
+      threadId: string
+      accountHome?: string | undefined
+      through?: string | undefined
+    },
     options: StartOptions = {},
   ): Promise<Thread> {
     const fromHome = path.resolve(from.accountHome ?? CODEX_ACCOUNT_HOME.defaultHome())
-    const lineage = await copyCodexThread(from.threadId, fromHome, this.#home)
-    if (!lineage) throw new Error('Codex has no saved conversation to carry on.')
+    const copy = await copyCodexThread(from.threadId, fromHome, this.#home, {
+      through: from.through,
+      waitMs: this.#saveWaitMs,
+    })
+    if (!copy) throw new Error('Codex has no saved conversation to carry on.')
+    try {
+      const copied = fromHome !== path.resolve(this.#home)
+      return await this.#forkSaved(
+        workspacePath,
+        from.threadId,
+        copied ? copy.lineage.slice(1) : [],
+        options,
+      )
+    } catch (error) {
+      await copy.remove()
+      throw error
+    }
+  }
+
+  /** Forks a thread saved in this home; `ancestors` were copied here with it, nearest first. */
+  async #forkSaved(
+    workspacePath: string,
+    threadId: string,
+    ancestors: readonly string[],
+    options: StartOptions,
+  ): Promise<Thread> {
     // Codex 0.163 reads a fork's earlier turns through the thread it was forked
     // from only once that thread was opened in this home; until then a fork of
     // a fork silently starts without them. Opening is enough, and needed only
@@ -1610,8 +1661,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // another chat holds open refuses to open twice ("already has an active
     // writer"). A copied thread's ancestor can be such a thread too: one a
     // chat in this home was continued from and still runs on. It is open here.
-    const copied = fromHome !== path.resolve(this.#home)
-    for (const ancestor of copied ? lineage.slice(1).reverse() : []) {
+    for (const ancestor of [...ancestors].reverse()) {
       try {
         await this.#callParsed(
           'thread/resume',
@@ -1628,7 +1678,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     const mcpServers = await this.#effectiveMcpServers(rpc, workspacePath)
     const response = await this.#callParsed(
       'thread/fork',
-      { ...this.#newThreadParams(workspacePath, options, mcpServers), threadId: from.threadId },
+      { ...this.#newThreadParams(workspacePath, options, mcpServers), threadId },
       ThreadStartResponseSchema,
       THREAD_START_TIMEOUT_MS,
     )
@@ -1719,6 +1769,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       createdAt: Date.now(),
     }
     this.#sessionThread = { id: thread.id, workspacePath }
+    this.#savedThrough = undefined
     return thread
   }
 
@@ -1782,6 +1833,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           : response.thread.createdAt,
     }
     this.#sessionThread = { id: thread.id, workspacePath }
+    this.#savedThrough = undefined
     return thread
   }
 
@@ -1918,6 +1970,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       throw new Error('Codex disconnected while starting the turn; resume the thread')
     if (!completed.has(response.turn.id) && !this.#activeTurns.has(threadId)) {
       this.#activeTurns.set(threadId, response.turn.id)
+      this.#noteTurn(threadId, response.turn.id)
     }
     if (options.model) this.#threadModels.set(threadId, options.model)
     this.#keepTier(threadId, options.serviceTier)
@@ -1947,6 +2000,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       // turn inside it (fixtures/review-codex-0.166.jsonl), so the answer starts it.
       if (!completed.has(turnId) && this.#rpc === rpc) {
         this.#activeTurns.set(threadId, turnId)
+        this.#noteTurn(threadId, turnId)
         this.emit('event', {
           type: 'turn.started',
           turn: { id: turnId, threadId, status: 'running', createdAt: Date.now() },
@@ -2389,6 +2443,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         // thread, so it is not a turn of this chat (fixtures/review-codex-0.166.jsonl).
         if (p.turn.rootTurnId && p.turn.rootTurnId !== p.turn.id) return
         this.#activeTurns.set(p.threadId, p.turn.id)
+        this.#noteTurn(p.threadId, p.turn.id)
         this.#turnStartWaiters.get(p.threadId)?.(p.turn.id)
         emit({
           type: 'turn.started',
@@ -2407,6 +2462,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         const activeTurn = this.#activeTurns.get(p.threadId)
         for (const completed of this.#pendingTurnCompletions) completed.add(p.turn.id)
         if (this.#activeTurns.get(p.threadId) === p.turn.id) this.#activeTurns.delete(p.threadId)
+        if (!this.#activeTurns.has(p.threadId)) this.#noteTurn(p.threadId, p.turn.id)
         this.#reviewingTurns.delete(p.turn.id)
         this.#declineOpenRequests(p.threadId, p.turn.id, activeTurn)
         // `inProgress` should not reach us here, but map it rather than crash.
