@@ -184,6 +184,8 @@ export const ProviderNoticeSchema = z.object({
    * so far as context.
    */
   reason: z.literal('session_missing').optional(),
+  /** The chat kept its agent and changed only the account it runs as. */
+  accountOnly: z.literal(true).optional(),
 })
 export type ProviderNotice = z.infer<typeof ProviderNoticeSchema>
 
