@@ -75,6 +75,7 @@ const window = () =>
     cwd: '/repo',
     setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
     now: () => 10,
+    noticeText: (notice) => `Switched to ${notice.provider}${notice.reason ?? ''}`,
   })
 
 /** What the chat's column draws, folded and opened, as words. */
@@ -274,6 +275,67 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     expect(page).toEqual(expected)
   })
 
+  it('says of a chat moved on at once only where it is now', () => {
+    const moved = (id: string, provider: 'codex' | 'claude-code' | 'grok', reason?: true) =>
+      over(
+        item(id, 'notice', '', {
+          turnId: '',
+          text: undefined,
+          notice: { kind: 'provider', provider, ...(reason ? { reason: 'session_missing' } : {}) },
+        }),
+      )
+    expectSame(
+      [
+        begin,
+        prompt,
+        ...says('m', 'Ok.'),
+        finish,
+        moved('n1', 'claude-code'),
+        moved('n2', 'grok'),
+        moved('n3', 'codex'),
+        over(item('ask-2', 'message', 'Go on', { role: 'user', turnId: 'turn-2' })),
+        moved('n4', 'grok'),
+        // That the session was not there any more is something else.
+        moved('n5', 'grok', true),
+      ],
+      [
+        'user',
+        'worked, 0 steps',
+        'Ok.',
+        'turn',
+        'Switched to codex',
+        'user',
+        'Switched to grok',
+        'Switched to groksession_missing',
+      ],
+    )
+  })
+
+  it('says the same error once, until something else happened', () => {
+    const error = (message: string): DomainEvent => ({
+      type: 'thread.error',
+      threadId: 'thread-1',
+      message,
+    })
+    const held = 'Could not resume queued prompts: signed out. They remain queued.'
+    expectSame(
+      [
+        begin,
+        prompt,
+        ...says('m', 'Ok.'),
+        finish,
+        // Once for every start of the app.
+        error(held),
+        error(held),
+        usage,
+        error(held),
+        error('Something else'),
+        error(held),
+      ],
+      ['user', 'worked, 0 steps', 'Ok.', 'turn', held, 'Something else', held],
+    )
+  })
+
   it('gives a client that draws items as they are one line too, up to the end of the log', () => {
     const log = logged([
       begin,
@@ -290,5 +352,29 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     expect(replay.at(-1)?.seq).toBe(log.at(-1)?.seq)
     // A replay that is saved and gone on from says the same.
     expect(compactHistoryReplay(replay)).toEqual(replay)
+  })
+
+  it('gives such a client one line for moves and for the same error again, too', () => {
+    const moved = (id: string, provider: 'claude-code' | 'grok') =>
+      over(item(id, 'notice', '', { turnId: '', notice: { kind: 'provider', provider } }))
+    const error: DomainEvent = { type: 'thread.error', threadId: 'thread-1', message: 'Held' }
+    const log = logged([
+      begin,
+      prompt,
+      finish,
+      moved('n1', 'claude-code'),
+      moved('n2', 'grok'),
+      error,
+      error,
+    ])
+    const replay = compactHistoryReplay(log)
+    expect(replay.slice(3).map(({ event }) => event)).toEqual([
+      {
+        type: 'item.completed',
+        item: expect.objectContaining({ id: 'n1', notice: { kind: 'provider', provider: 'grok' } }),
+      },
+      error,
+    ])
+    expect(replay.at(-1)?.seq).toBe(log.at(-1)?.seq)
   })
 })
