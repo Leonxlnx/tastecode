@@ -199,6 +199,57 @@ describe('Stop', () => {
     expect(h.state()).toBe('running')
   })
 
+  it('keeps a message that waits for the stopped turn when the connection goes meanwhile', async () => {
+    const taken = deferred()
+    let waiting: string[] = []
+    let ended = false
+    const h = await working({
+      'thread.history': () => runningHistory('t1', { running: !ended, events: [] }),
+      'thread.sendTurn': ({ clientSubmissionId }: { clientSubmissionId: string }) => {
+        waiting = [clientSubmissionId]
+        return taken.promise
+      },
+      // The server has taken it; its agent still ends what it was told to stop.
+      'thread.queue': () => ({ items: [], canSteer: false, starting: waiting }),
+    })
+    h.stop()
+    h.send('do this instead')
+    await wait()
+    const [id] = waiting
+    h.transport.emitState('reconnecting')
+    const lost = new Error('Connection to the server was closed.')
+    lost.name = 'IndeterminateRequestError'
+    taken.reject(lost)
+    h.heard.resolve({})
+    ended = true
+    await wait()
+    h.transport.emitState('open')
+    await wait(500)
+    expect(h.of('chat.draft')).toEqual([])
+
+    // It starts, and is there once.
+    waiting = []
+    h.push(turnStarted('t2'))
+    h.push(
+      itemCompleted({
+        id: id!,
+        turnId: 't2',
+        type: 'message',
+        role: 'user',
+        text: 'do this instead',
+      }),
+    )
+    await wait(5000)
+    expect(h.of('chat.draft')).toEqual([])
+    expect(h.state()).toBe('running')
+    const said = new Set(
+      h
+        .since(0)
+        .flatMap((event) => ('item' in event && event.item.kind === 'user' ? [event.item.id] : [])),
+    )
+    expect([...said]).toEqual([id])
+  })
+
   it('reads the chat anew once it is looked at, also when the end came with a reconnect', async () => {
     let ended = false
     const h = await working({
