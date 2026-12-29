@@ -60,7 +60,7 @@ const rowOf = (shown: boolean) => {
         </button>
       </div>
       <div class="f-composer-voice" data-w="${shown ? 90 : 0}"></div>
-      <div class="yl-chat__model" data-w="200" style="margin-right: 37px">
+      <div class="yl-chat__model" data-w="200" style="--yl-send: 34px; --yl-send-gap: 5px; margin-right: 37px">
         <button class="yl-chat__part--model" data-w="90" style="padding: 0 7px 0 10px">
           ${word('Opus 5.5', 56, 56)}
         </button>
@@ -106,6 +106,14 @@ describe('the row as it is measured', () => {
     voice.style.minWidth = '130px'
     voice.innerHTML = '<button data-w="32"></button><span data-w="110"></span>'
     expect(measureRow(row)!.effort).toBe(before.effort + 130)
+  })
+
+  it('does not count the room a second button beside Send glides into', () => {
+    rects()
+    const row = rowOf(true)
+    const before = measureRow(row)
+    row.querySelector<HTMLElement>('.yl-chat__model')!.style.marginRight = '58px'
+    expect(measureRow(row)).toEqual(before)
   })
 
   it('says nothing for a row that is not laid out', () => {

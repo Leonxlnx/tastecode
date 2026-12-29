@@ -4,10 +4,11 @@ import { useLayoutEffect, type RefObject } from 'react'
  * The chat box keeps its buttons on one row at every width. Where they do not all fit, they give
  * way in one order: what an effort says beyond its mode ("Ultracode · Extra high" to "Ultracode"),
  * the account's name, the access mode's name and with it the gaps, the arrows, then the model's
- * name (cut with a fade), and last the effort's word. Names are of any length, so no fixed width can say when:
- * the row's words are measured, and only when a word changes. What gives way at which width is
- * then the stylesheet's (desktop.css, `100cqi` against these), in the same layout as the resize:
- * nothing is measured while a panel is dragged, and no width stands between two states.
+ * name (cut with a fade), and last the effort's word. Names are of any length, so no fixed width
+ * can say when: the row's words are measured, and only when a word changes. What gives way at
+ * which width is then the stylesheet's (desktop.css, the box's width against these), in the same
+ * layout as the resize: nothing is measured while a panel is dragged, and no width stands between
+ * two states.
  */
 
 /** Widths in px. A word's costs what goes with it: the word, and its room beside its icon. */
@@ -101,7 +102,13 @@ export function measureRow(row: HTMLElement): (RowFit & { short: number; model: 
   const effort = line?.querySelector<HTMLElement>('.nd-effort-trigger')
   const model = name && wordOf(name) ? wholeOf(wordOf(name)!) : 0
   let [short, tail] = [0, 0]
-  if (line) rest += px(getComputedStyle(line).marginRight)
+  if (line) {
+    // Send's column, as the row's margin has it. Not that margin: a second button beside Send
+    // glides in it, and what it takes is the stylesheet's to count (`--yl-aside`).
+    const style = getComputedStyle(line)
+    rest +=
+      px(style.getPropertyValue('--yl-send')) + px(style.getPropertyValue('--yl-send-gap')) - 2
+  }
   if (name) rest += sides(name) + ARROW
   if (effort) {
     // The hairline between the two, and a gap either side.

@@ -61,20 +61,22 @@ describe("the box's row", () => {
   })
 
   it('takes a word out whole at the width the row says, in one layout', () => {
-    expect(wordRule).toMatch(/--yl-room: calc\(\(100cqi - var\(--yl-fit-account, 0px\)\) \* 1000\)/)
+    expect(wordRule).toMatch(
+      /--yl-room: calc\(\(var\(--yl-row\) - var\(--yl-fit-account, 0px\)\) \* 1000\)/,
+    )
     expect(wordRule).toMatch(/max-width: clamp\(0px, var\(--yl-room\), 100cqi\)/)
     expect(wordRule).not.toMatch(/transition/)
     // The access mode's word has a width of its own to go at: after the account's.
     expect(modeRule).toMatch(/--yl-fit-mode/)
     // The gaps go with it: what is left are icons, one group of them, evenly apart.
     expect(rule(/\n\.yl-chat__row/)).toMatch(
-      /gap: clamp\(2px, \(100cqi - var\(--yl-fit-mode, 0px\)\) \* 1000, 8px\)/,
+      /gap: clamp\(2px, \(var\(--yl-row\) - var\(--yl-fit-mode, 0px\)\) \* 1000, 8px\)/,
     )
   })
 
   it("cuts what an effort says after its mode's name, the name staying whole", () => {
     expect(css.replace(/\s+/g, ' ')).toContain(
-      '.yl-chat__model .nd-effort-trigger > .nd-swap { max-width: max( var(--yl-w-effort, 100cqi), clamp(0px, (100cqi - var(--yl-fit-effort, 0px)) * 1000, 100cqi) );',
+      '.yl-chat__model .nd-effort-trigger > .nd-swap { max-width: max( var(--yl-w-effort, 100cqi), clamp(0px, (var(--yl-row) - var(--yl-fit-effort, 0px)) * 1000, 100cqi) );',
     )
   })
 
@@ -88,7 +90,9 @@ describe("the box's row", () => {
 
   it("keeps the model and its effort out of send's column", () => {
     expect(rule(/\n\.yl-chat__model/)).toMatch(
-      /margin-right: calc\(var\(--yl-send\) \+ var\(--yl-send-gap\) - 2px\)/,
+      /margin-right: calc\(var\(--yl-send\) \+ var\(--yl-send-gap\) \+ var\(--yl-aside, 0px\) - 2px\)/,
     )
+    // A second button beside Send: the words give way for it in the same order.
+    expect(rule(/\n\.yl-chat__row/)).toMatch(/--yl-row: 100cqi - var\(--yl-aside, 0px\);/)
   })
 })

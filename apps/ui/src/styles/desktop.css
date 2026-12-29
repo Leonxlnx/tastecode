@@ -1966,14 +1966,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    widths it happens at are the row's own words, kept on it as they change
    (features/composer/row-fit.ts); each is in force at once, in the layout of the resize itself.
    The box is measured as a container (its width never came from what's in it). A name that is
-   gone stays the button's label and tooltip. */
+   gone stays the button's label and tooltip.
+   A second button beside Send takes `--yl-aside` of the box, the room for it included. */
 .yl-chat__row {
-  --yl-roomy: calc((100cqi - var(--yl-fit-tight, 0px)) * 1000);
+  --yl-row: 100cqi - var(--yl-aside, 0px);
+  --yl-roomy: calc((var(--yl-row) - var(--yl-fit-tight, 0px)) * 1000);
   display: flex;
   align-items: center;
   justify-content: space-between;
   /* With the last name gone only icons are left on the left: evenly apart. */
-  gap: clamp(2px, (100cqi - var(--yl-fit-mode, 0px)) * 1000, 8px);
+  gap: clamp(2px, (var(--yl-row) - var(--yl-fit-mode, 0px)) * 1000, 8px);
   padding: 4px 8px 8px;
   cursor: default;
 }
@@ -1988,14 +1990,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* A button's word: there whole, or not at all, its icon then in the middle of its button. */
 .yl-chat__row > .yl-chat__group > button > :is(.nd-swap, .yl-chat__word) {
-  --yl-room: calc((100cqi - var(--yl-fit-account, 0px)) * 1000);
+  --yl-room: calc((var(--yl-row) - var(--yl-fit-account, 0px)) * 1000);
   max-width: clamp(0px, var(--yl-room), 100cqi);
   margin-left: clamp(-6px, var(--yl-room), 0px);
   overflow-x: clip;
 }
 
 .yl-chat__row > .yl-chat__group > .yl-chat__btn--mode > .nd-swap {
-  --yl-room: calc((100cqi - var(--yl-fit-mode, 0px)) * 1000);
+  --yl-room: calc((var(--yl-row) - var(--yl-fit-mode, 0px)) * 1000);
   margin-right: clamp(-2px, var(--yl-room), 0px);
 }
 
@@ -2044,7 +2046,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  margin-right: calc(var(--yl-send) + var(--yl-send-gap) - 2px);
+  margin-right: calc(var(--yl-send) + var(--yl-send-gap) + var(--yl-aside, 0px) - 2px);
   margin-left: auto;
 }
 
@@ -2080,7 +2082,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-chat__model .nd-effort-trigger > .nd-swap {
   max-width: max(
     var(--yl-w-effort, 100cqi),
-    clamp(0px, (100cqi - var(--yl-fit-effort, 0px)) * 1000, 100cqi)
+    clamp(0px, (var(--yl-row) - var(--yl-fit-effort, 0px)) * 1000, 100cqi)
   );
 }
 
