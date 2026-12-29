@@ -285,11 +285,19 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     expect(h.asked('thread.changeProvider')).toHaveLength(1)
   })
 
-  it('hands back a message for an account picked during loading that a running turn rules out', async () => {
+  it('sends a message behind an account picked during loading, which waits for the turn', async () => {
     const history = deferred()
+    const order: string[] = []
     const h = harness({
       'thread.history': () => history.promise,
-      'thread.sendTurn': () => ({ queued: true, turnId: 't2' }),
+      'thread.changeProvider': (p: { accountId?: string; when?: string }) => (
+        order.push(`move:${p.accountId}:${p.when}`),
+        { waiting: true }
+      ),
+      'thread.sendTurn': (p: { text: string }) => (
+        order.push(`send:${p.text}`),
+        { queued: true, queuedTurn: { id: 'q1', text: p.text, attachments: [], createdAt: 1 } }
+      ),
     })
     await wait()
     h.open()
@@ -297,9 +305,8 @@ describe('S009: Ask first preserved through loading, start, refusal, and moves',
     h.setSetup({ account: 'work' })
     h.send('one')
     history.resolve(runningHistory())
-    await vi.waitFor(() => expect(h.of('chat.draft')).toHaveLength(1))
-    expect(h.asked('thread.sendTurn')).toEqual([])
-    expect(h.asked('thread.changeProvider')).toEqual([])
+    await vi.waitFor(() => expect(order).toEqual(['move:work:afterTurn', 'send:one']))
+    expect(h.of('chat.draft')).toEqual([])
   })
 
   it('does not hand back a message that was taken back while the log was read', async () => {
@@ -581,6 +588,110 @@ describe('S033: Continue on other account never sends on the full account when m
 
     expect(order).toEqual(['move:work', 'send:Continue where you left off.'])
     expect(h.latestInfo().account).toBe('work')
+  })
+})
+
+describe('another account picked for an open chat', () => {
+  const WORKING = { 'thread.history': () => runningHistory() }
+  const settings = { model: 'opus', effort: 'medium', approval: 'ask' as const }
+  const moved = (accountId?: string) =>
+    itemCompleted({
+      id: `n-${accountId ?? 'default'}`,
+      turnId: '',
+      type: 'notice',
+      createdAt: 500,
+      notice: {
+        kind: 'provider',
+        provider: 'claude-code',
+        ...(accountId ? { accountId } : {}),
+        accountOnly: true,
+      },
+    })
+
+  it('waits for the turn under way, shown at once, and is there when the server moved it', async () => {
+    const h = await openReady({ ...WORKING, 'thread.changeProvider': () => ({ waiting: true }) })
+    h.setSetup({ account: 'work' })
+    await wait(FLUSH_MS)
+    expect(h.asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ accountId: 'work', when: 'afterTurn' }),
+    ])
+    h.pushSettings({ ...settings, nextAccountId: 'work' })
+    await wait(FLUSH_MS)
+    expect(h.latestInfo()).toMatchObject({ account: 'default', nextAccount: 'work' })
+
+    h.pushEvent(turnCompleted('t1'), 5)
+    h.pushEvent(moved('work'), 6)
+    h.pushSettings(settings)
+    await wait(FLUSH_MS)
+    expect(h.latestInfo()).toMatchObject({ account: 'work', nextAccount: null })
+    // One line, which leaves the account's name to the window.
+    const lines = h
+      .of('chat.events')
+      .flatMap(({ events }) => events.flatMap((one) => ('item' in one ? [one.item] : [])))
+      .filter((one) => one.kind === 'notice')
+    expect(lines).toEqual([
+      {
+        id: 'n-work',
+        kind: 'notice',
+        text: 'Switched account',
+        account: { agent: 'claude-code', id: 'work' },
+      },
+    ])
+    expect(h.asked('thread.changeProvider')).toHaveLength(1)
+  })
+
+  it('stops the turn for it only where that was asked', async () => {
+    const h = await openReady({ ...WORKING, 'thread.changeProvider': () => ({ waiting: true }) })
+    h.setSetup({ account: 'work' })
+    await wait(FLUSH_MS)
+    h.pushSettings({ ...settings, nextAccountId: 'work' })
+    // The same one again asks nothing new.
+    h.setSetup({ account: 'work' })
+    await wait(FLUSH_MS)
+    expect(h.asked('thread.changeProvider')).toHaveLength(1)
+    h.setSetup({ account: 'work', accountWhen: 'now' })
+    await wait(FLUSH_MS)
+    expect(h.asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ accountId: 'work', when: 'afterTurn' }),
+      expect.objectContaining({ accountId: 'work', when: 'stop' }),
+    ])
+  })
+
+  it('is taken back by the account the chat is on', async () => {
+    const h = await openReady({
+      ...WORKING,
+      'thread.changeProvider': (p: { accountId?: string }) =>
+        p.accountId === 'work' ? { waiting: true } : {},
+    })
+    h.setSetup({ account: 'work' })
+    await wait(FLUSH_MS)
+    h.pushSettings({ ...settings, nextAccountId: 'work' })
+    h.setSetup({ account: 'default' })
+    await wait(FLUSH_MS)
+    h.pushSettings(settings)
+    await wait(FLUSH_MS)
+    expect(h.asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ accountId: 'work' }),
+      expect.objectContaining({ accountId: 'default' }),
+    ])
+    expect(h.latestInfo()).toMatchObject({ account: 'default', nextAccount: null })
+  })
+
+  it('shows the chat’s own account again when the server refuses it, and says why', async () => {
+    const h = await openReady({
+      'thread.changeProvider': () => Promise.reject(new Error('That account is signed out.')),
+    })
+    h.setSetup({ account: 'work' })
+    await wait(FLUSH_MS)
+    expect(h.latestInfo()).toMatchObject({ account: 'default', nextAccount: null })
+    expect(JSON.stringify(h.of('chat.events'))).toContain('That account is signed out.')
+  })
+
+  it('still shows a pick that waited when the app was closed', async () => {
+    const h = await openReady({
+      'thread.settings': () => ({ ...settings, nextAccountId: 'work' }),
+    })
+    expect(h.latestInfo()).toMatchObject({ account: 'default', nextAccount: 'work' })
   })
 })
 

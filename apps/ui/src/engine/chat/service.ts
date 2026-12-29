@@ -108,7 +108,6 @@ import { commandAskKey, commandEcho, resolveCommandTarget, type CommandsAsk } fr
 import { collectSearchHits } from './search-hits'
 import { createWaiting } from './waiting'
 import {
-  ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
   IMAGE_NOT_ATTACHED,
   MAYBE_NOT_SENT,
@@ -127,6 +126,7 @@ import {
   notStopped,
   SECRET_ANSWER,
   tooBig,
+  SWITCHED_ACCOUNT,
   switchedTo,
   switchingTo,
 } from './words'
@@ -756,8 +756,19 @@ export function createChatService(deps: {
   function applySettings(chat: Open, threadId: string, settings: ThreadSettings) {
     chat.settings = settings
     if (settings.approval) chat.confirmedMode = modeOf(settings.approval)
-    chat.mirror.patchInfo({ setup: setupOf(chat, projects.session(threadId)) })
+    chat.mirror.patchInfo({
+      setup: setupOf(chat, projects.session(threadId)),
+      ...nextAccountOf(chat),
+    })
     schedule(chat)
+  }
+
+  /** The account picked for the chat that it is not on yet, as the server has it, where that is
+      not what the window shows. A pick on its way to the server stays as it was picked. */
+  function nextAccountOf(chat: Open): Pick<ChatInfo, 'nextAccount'> {
+    if (chat.account || chat.accountMove) return {}
+    const next = chat.settings.nextAccountId ?? null
+    return (chat.mirror.info.nextAccount ?? null) === next ? {} : { nextAccount: next }
   }
 
   /** Reconciles an open chat when another client (or a lost-reply move) moved it on the server. */
@@ -838,6 +849,7 @@ export function createChatService(deps: {
       "Switched to Claude Code · fable"). Until the agents' list has come, the agent's proper
       name and the model's id; `renameNotices` words the line again when the list comes. */
   function noticeText(notice: ProviderNotice): string {
+    if (notice.accountOnly) return SWITCHED_ACCOUNT
     const where = whereOf(notice)
     return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
   }
@@ -1461,6 +1473,7 @@ export function createChatService(deps: {
       setup: setupOf(chat, entry),
       can: canOf(sourceOf(chat.source), chat.elsewhere),
       older: chat.older !== null,
+      ...nextAccountOf(chat),
     }
     if (!chat.movedLocally) info.account = entry?.session.accountId || 'default'
     if (under && !chat.mirror.info.since) info.since = Date.now()
@@ -1696,9 +1709,13 @@ export function createChatService(deps: {
     chat.queueWhileRead = undefined
     chat.settingsWhileRead = undefined
     try {
-      const [tail, asked] = await Promise.all([
+      const [tail, asked, settings] = await Promise.all([
         request('thread.history', { threadId, ...unseen(chat), afterSeq: cursor }),
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
+        // The chat may have moved to its picked account meanwhile, or the pick is gone.
+        chat.settings.nextAccountId
+          ? request('thread.settings', { threadId }).catch(() => undefined)
+          : undefined,
       ])
       const queue = newestQueue(chat, asked)
       const pushedSettings = takeSettingsWhileRead(chat)
@@ -1706,6 +1723,7 @@ export function createChatService(deps: {
       // The server found the conversation changed under it: what's here is no longer it.
       if (tail.reset) return load(chat)
       if (pushedSettings) chat.settings = pushedSettings.settings
+      else if (settings) chat.settings = settings
       const missed = [...tail.events, ...chat.buffer.splice(0)]
       for (const { seq, event } of missed) chat.mirror.apply(event, seq)
       endedUnheard(chat, missed)
@@ -2131,6 +2149,7 @@ export function createChatService(deps: {
     const before = chat.move
     const pendingMove = before?.agent !== chat.source ? before : undefined
     const account = pendingMove ? pendingMove.account : chat.account
+    const now = chat.accountMove?.now
     chat.account = undefined
     chat.move = undefined
     if (before && !pendingMove) keepPick(chat, before)
@@ -2219,14 +2238,18 @@ export function createChatService(deps: {
         effectiveMode = activeMove ? runnableModeFor(sourceOf(to), activeMove.mode ?? mode) : mode
         chosen = choice(moveSetup, to)
         try {
-          await request('thread.changeProvider', {
+          const { waiting } = await request('thread.changeProvider', {
             threadId,
             provider: ref.provider,
             ...(ref.agent ? { agent: ref.agent } : {}),
             ...(account ? { accountId: account } : {}),
             approval: MODES[effectiveMode] ?? 'ask',
             ...chosen,
+            // Another account waits for the turn under way on the server, which says when the
+            // chat has moved.
+            ...(pendingMove ? {} : { when: now ? ('stop' as const) : ('afterTurn' as const) }),
           })
+          if (waiting) return
           break
         } catch (error) {
           uncertain = isIndeterminate(error)
@@ -2485,6 +2508,7 @@ export function createChatService(deps: {
           throw error
         } finally {
           if (accountMove && chat.accountMove === accountMove) chat.accountMove = undefined
+          if (accountMove) accountSettled(chat)
         }
         if (item.yielded) return pending.yieldActive(chat.ui, id)
         if (item.cancelled) return finishPending()
@@ -3113,6 +3137,14 @@ export function createChatService(deps: {
     keepPick(chat, pick)
   }
 
+  /** A picked account is with the server, or was refused: the box shows what the server has. */
+  function accountSettled(chat: Open) {
+    const next = nextAccountOf(chat)
+    if (next.nextAccount === undefined) return
+    chat.mirror.patchInfo(next)
+    flush(chat)
+  }
+
   function applyChoice(target: ChatSetup | PendingMove, change: Partial<ChatSetup>) {
     if (change.model !== undefined) target.model = change.model
     if (change.effort !== undefined) target.effort = change.effort
@@ -3194,25 +3226,29 @@ export function createChatService(deps: {
       flush(chat)
     }
 
-    // Another account of its agent: the chat moves there now. The server refuses while a
-    // turn runs or messages wait; any message queued behind a failed move aborts.
-    if (change.account && change.account !== chat.mirror.info.account && !chat.move) {
-      if (chat.mirror.running) {
-        note(chat, ACCOUNT_LATER)
-        // What was written after it, while the log was read, waits for the account it named.
-        const owed = laterWaits.get(change)?.account
-        if (owed) owed.failed = new Error(ACCOUNT_LATER)
-      } else if (fromLoad && chat.onTheWay > 0) {
+    // Another account of its agent: the chat moves there now, or by itself once the turn under
+    // way has ended (`accountWhen`: that turn is stopped for it). The account it is on takes such
+    // a pick back. Any message queued behind a refused move aborts.
+    const goingTo = chat.account ?? chat.accountMove?.target ?? chat.settings.nextAccountId
+    if (
+      change.account &&
+      !chat.move &&
+      (change.account !== (goingTo ?? chat.mirror.info.account) || (goingTo && change.accountWhen))
+    ) {
+      const now = change.accountWhen === 'now' ? { now: true as const } : {}
+      chat.mirror.patchInfo({ nextAccount: change.account })
+      schedule(chat)
+      if (fromLoad && chat.onTheWay > 0) {
         // A send is already waiting in chat.chain behind chat.reading: let deliver()'s own
         // moveIfAsked() perform the account move before thread.sendTurn.
         chat.account = change.account
-        const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
+        const accountMove = laterWaits.get(change)?.account ?? { target: change.account, ...now }
         // A message can wait for the pick before this one, which is not made any more.
         if (chat.accountMove && chat.accountMove !== accountMove) chat.accountMove.by = accountMove
         chat.accountMove = accountMove
       } else {
         chat.account = change.account
-        const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
+        const accountMove = laterWaits.get(change)?.account ?? { target: change.account, ...now }
         chat.accountMove = accountMove
         chat.chain = chat.chain.then(() => {
           // It moves to the newest pick, and is refused for that one too.
@@ -3225,6 +3261,7 @@ export function createChatService(deps: {
             })
             .finally(() => {
               if (chat.accountMove === accountMove) chat.accountMove = undefined
+              accountSettled(chat)
             })
         })
       }

@@ -24,6 +24,22 @@ export type ChatSetupExtras = {
   /** How many minutes a question of its agent may stand unanswered before the agent goes on by
       itself (`questions` off: it never asks). Absent or null: as long as it takes. */
   wait?: number | null
+  /** With `account`, while a turn runs: `now` stops the turn and moves the chat at once.
+      Absent, the chat moves by itself when the turn has ended. */
+  accountWhen?: 'now'
+}
+
+/** What a chat's info carries beyond the designer's fields. */
+export type ChatInfoExtras = {
+  /** Another account of its agent picked for it, which it is not on yet: it moves there when its
+      turn has ended. Null or missing: none. */
+  nextAccount?: string | null
+}
+
+/** What a line of the chat's own carries beyond the designer's fields. */
+export type ChatNoticeExtras = {
+  /** The chat moved to this account of its agent; the line names it (`text` alone does not). */
+  account?: { agent: string; id: string }
 }
 
 /** What a question carries beyond the designer's fields. */

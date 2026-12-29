@@ -11,6 +11,8 @@ import type {
   ChatQuestionWaitHostMessage,
   ChatQuestionWaitMessage,
   ChatSendExtras,
+  ChatInfoExtras,
+  ChatNoticeExtras,
   ChatSetupExtras,
   ChatTextExtras,
 } from './chat-extra'
@@ -830,7 +832,7 @@ export type ChatItem =
       state: 'open' | 'answered' | 'skipped'
       answers?: Record<string, string>
     } & ChatQuestionRowExtras)
-  | { id: string; kind: 'notice'; text: string; tone?: 'warn' }
+  | ({ id: string; kind: 'notice'; text: string; tone?: 'warn' } & ChatNoticeExtras)
   | { id: string; kind: 'wrap'; recap: string; ask?: string; replies?: string[]; closed?: boolean }
   | {
       id: string
@@ -880,7 +882,7 @@ export type ChatInfo = {
   older?: boolean
   /** The command it works towards (`/until`); null or missing: none. */
   until?: ChatUntil | null
-}
+} & ChatInfoExtras
 
 export type ChatEvent =
   { item: ChatItem } | { add: string; text: string } | { info: Partial<ChatInfo> }

@@ -3309,21 +3309,23 @@ describe('what else the window asks', () => {
     ])
   })
 
-  it('keeps a working chat on its account', async () => {
+  it('leaves a working chat’s move to the server, which makes it after the turn', async () => {
     const { service, asked } = engine({
       'thread.history': () => ({
         events: [{ seq: 1, event: started() }],
         running: true,
         page: { olderCursor: null, snapshotSeq: 1 },
       }),
-      'thread.changeProvider': () => ({}),
+      'thread.changeProvider': () => ({ waiting: true }),
     })
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
     service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
     await wait()
-    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', accountId: 'work', when: 'afterTurn' }),
+    ])
   })
 
   it('renames, and deletes a chat only when no work would be lost', async () => {

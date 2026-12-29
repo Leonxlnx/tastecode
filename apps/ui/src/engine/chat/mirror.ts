@@ -46,6 +46,7 @@ import { withPaths } from './images'
 import { endedWithTurn, yetToStart } from './helpers'
 import { checkOf, withCheck } from './checks'
 import { parseToolCall } from '../core/dev'
+import { sourceId } from '../core/sources'
 import {
   askedTool,
   askedWith,
@@ -614,6 +615,15 @@ export class ChatMirror {
         kind: 'notice',
         text: this.noticeText(notice),
         ...(notice.reason === 'session_missing' ? { tone: 'warn' as const } : {}),
+        // The window has the accounts' names: the line says it with the one it has now.
+        ...(notice.accountOnly
+          ? {
+              account: {
+                agent: sourceId({ provider: notice.provider, agent: notice.agent }),
+                id: notice.accountId ?? 'default',
+              },
+            }
+          : {}),
       })
       if (fresh) this.aboveUnsent(item.id)
       // The server's line takes the place of the one shown while the move ran.
