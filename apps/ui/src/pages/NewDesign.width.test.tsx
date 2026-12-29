@@ -215,8 +215,8 @@ describe('a window with no room for a chat beside the panel', () => {
   it('lets the panel cover the chat, and gives it back once there is room', async () => {
     await open()
     expect(shell().hasAttribute('data-chat')).toBe(false)
-    // 900 px at 125 %.
-    await size(720)
+    // Half of a 1366 px screen.
+    await size(683)
     expect(shell().getAttribute('data-chat')).toBe('hidden')
     expect(shell().hasAttribute('data-wide')).toBe(true)
     // From where it stood, not at once.
@@ -225,7 +225,6 @@ describe('a window with no room for a chat beside the panel', () => {
     expect(slides()).toBe(false)
     // Never kept as the user's own Hide chat.
     expect(localStorage.getItem('yolren.tabs')).not.toContain('"wide":true')
-    // The smallest window at 100 % holds both, as before.
     await size(900)
     expect(shell().hasAttribute('data-chat')).toBe(false)
     expect(slides()).toBe(true)
@@ -237,7 +236,7 @@ describe('a window with no room for a chat beside the panel', () => {
 
   it('ends where the panel stands, also when the window went on getting wider meanwhile', async () => {
     await open()
-    await size(720)
+    await size(640)
     await slid()
     await size(900)
     await size(1100)
@@ -248,12 +247,12 @@ describe('a window with no room for a chat beside the panel', () => {
     await slid()
     clearInterval(read)
     // What the first of the two widths would have left for the chat.
-    expect(last).toBeGreaterThan(900 - 240 - PANEL_WIDTH.min)
+    expect(last).toBeGreaterThan(900 - PANEL_WIDTH.start - 16)
   })
 
   it('puts the panel away when the chat is asked for', async () => {
     await open()
-    await size(720)
+    await size(640)
     await act(async () => host.querySelector<HTMLElement>('[aria-label="Show chat"]')!.click())
     expect(shell().getAttribute('data-panel')).toBe('closed')
     expect(shell().hasAttribute('data-chat')).toBe(false)
@@ -271,7 +270,7 @@ describe('a window with no room for a chat beside the panel', () => {
         on: 0,
       }),
     )
-    await size(720)
+    await size(640)
     await act(async () => root.render(<NewDesign />))
     expect(shell().getAttribute('data-chat')).toBe('hidden')
     await act(async () => host.querySelector<HTMLElement>('[data-choose="b"]')!.click())
@@ -279,6 +278,109 @@ describe('a window with no room for a chat beside the panel', () => {
     expect(shell().hasAttribute('data-chat')).toBe(false)
     expect(host.querySelector('.nd-main')!.hasAttribute('inert')).toBe(false)
     expect(shell().getAttribute('data-panel')).toBe('closed')
+  })
+})
+
+describe('a window with no room for the sidebar', () => {
+  const was = window.innerWidth
+  const size = (width: number) =>
+    act(async () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      window.dispatchEvent(new Event('resize'))
+    })
+  afterEach(() => size(was))
+  const shell = () => host.querySelector<HTMLElement>('.nd')!
+  const rail = () => shell().getAttribute('data-rail')
+  const over = () => shell().hasAttribute('data-peek')
+  const button = (label: string) => host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  const press = (label: string) => act(async () => button(label)!.click())
+  const slid = () => act(async () => new Promise((done) => setTimeout(done, 600)))
+  const start = async (width: number, panel?: { open: boolean }) => {
+    const shut = { open: false, tabs: [], pane: null, wide: false }
+    const pages = [{ page: 'chat:a', panel: { ...shut, ...panel } }, { page: 'chat:b' }]
+    localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: pages, on: 0 }))
+    await size(width)
+    await act(async () => root.render(<NewDesign />))
+  }
+
+  it('folds it, and gives it back once there is room', async () => {
+    await start(1280)
+    expect(rail()).toBe('open')
+    await size(640)
+    expect(rail()).toBe('closed')
+    await slid()
+    await size(1280)
+    expect(rail()).toBe('open')
+  })
+
+  it('starts without it, with no slide', async () => {
+    await start(640)
+    expect(rail()).toBe('closed')
+    expect(shell().style.getPropertyValue('--nd-rail-now')).toBe('0px')
+  })
+
+  it('leaves it closed for someone who closed it', async () => {
+    await start(1280)
+    await press('Close sidebar')
+    await slid()
+    await size(640)
+    await size(1280)
+    await slid()
+    expect(rail()).toBe('closed')
+  })
+
+  it('brings it over the page by its button, until something in it is chosen', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    // It is no choice for the window as it is with room.
+    expect(rail()).toBe('closed')
+    expect(button('Close sidebar')).not.toBeNull()
+    await act(async () => host.querySelector<HTMLElement>('[data-choose="b"]')!.click())
+    await slid()
+    expect(over()).toBe(false)
+    expect(page('b')!.hasAttribute('data-on')).toBe(true)
+  })
+
+  it('puts it away with its button, and with a press beside it', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await press('Close sidebar')
+    await slid()
+    expect(over()).toBe(false)
+    await press('Open sidebar')
+    await slid()
+    await act(async () => {
+      host
+        .querySelector('.nd-main')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it('takes its place again from over the page as the window grows', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await size(1280)
+    await slid()
+    expect(over()).toBe(false)
+    expect(rail()).toBe('open')
+  })
+
+  it('folds it for the right panel before that covers the chat', async () => {
+    await start(900)
+    expect(rail()).toBe('open')
+    await press('Right panel')
+    await slid()
+    expect(rail()).toBe('closed')
+    expect(shell().hasAttribute('data-chat')).toBe(false)
+    await press('Right panel')
+    await slid()
+    expect(rail()).toBe('open')
   })
 })
 

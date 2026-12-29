@@ -29,6 +29,7 @@ import {
   shownField,
 } from './focusReturn'
 import { recentFirst, rests } from './rest'
+import { panelFits, railFits } from './room'
 import { ChatView } from '../chat/ChatView'
 import {
   askFind,
@@ -170,10 +171,8 @@ const easePanelOut = bezier(0.5, 0, 0.75, 0.6)
 const PANEL_IN_MS = 320
 const PANEL_OUT_MS = 240
 const WIDE_MS = 320
-/** The least a chat can be used at beside the right panel at its narrowest; under it the panel
-    covers the chat. */
-const LEAST_CHAT_WIDTH = 300
-
+/** The sidebar's width, until the page says it (--nd-rail-w). */
+const RAIL_WIDTH = 240
 const PEEK_INSET = 8
 const PEEK_HIDE = PEEK_INSET + 32
 const PEEK_IN_MS = 300
@@ -236,7 +235,8 @@ const RIGHT_PANEL_KEYS = MAC ? '⌥⌘B' : 'Ctrl Alt B'
 const WIDE_KEYS = MAC ? '⌥⌘E' : 'Ctrl Alt E'
 
 export function NewDesign() {
-  const [railOpen, setRailOpen] = useState(true)
+  /** The sidebar as the person has it; it is folded for as long as the window has no room for it. */
+  const [railKept, setRailKept] = useState(true)
   const [peek, setPeek] = useState(false)
   const shell = useRef<HTMLDivElement>(null)
   const rail = useRef<HTMLElement>(null)
@@ -316,6 +316,17 @@ export function NewDesign() {
   // or zoomed window) it covers the chat, as Hide chat does, and gives it back when there is room.
   const kept = pages.tabs.find((tab) => tab.id === pages.on)?.panel ?? SHUT
   const [cramped, setCramped] = useState(false)
+  const beside = kept.open && !kept.wide
+  // The first frame has it as it will be.
+  const [tight, setTight] = useState(
+    () => !railFits({ room: window.innerWidth, rail: RAIL_WIDTH }, beside ? PANEL_WIDTH.min : 0),
+  )
+  const railOpen = railKept && !tight
+  /** With no room for the sidebar its button brings it over the page, where it stays until it is
+      put away, or something in it was chosen. */
+  const [held, setHeld] = useState(false)
+  const heldNow = useRef(false)
+  const railUp = railOpen || held
   const panel: PanelState = {
     ...kept,
     width: paneWidth(widths, kept.pane),
@@ -349,10 +360,12 @@ export function NewDesign() {
     panelSliding.current?.()
     root.style.removeProperty('--yl-panel-now')
     const inset = cssPx('--nd-card-inset', 8)
-    const room = window.innerWidth - railBox.width
+    // The sidebar folds or comes back with it, where the window has room for one of them.
+    const railTo = railAfter(!wide)
+    const room = window.innerWidth - railTo
     const from = column.getBoundingClientRect().left - railBox.right
     const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
-    const to = wide ? (railOpen ? 0 : inset) : room - fit - inset
+    const to = wide ? (railTo ? 0 : inset) : room - fit - inset
     const frame = (w: number) => root.style.setProperty('--yl-main-now', `${snap(w)}px`)
     const done = () => {
       panelSliding.current = null
@@ -416,7 +429,13 @@ export function NewDesign() {
 
   const cssPx = (name: string, fallback: number) =>
     parseFloat(getComputedStyle(shell.current!).getPropertyValue(name)) || fallback
-  const railWidth = () => cssPx('--nd-rail-w', 240)
+  const railWidth = () => cssPx('--nd-rail-w', RAIL_WIDTH)
+  /** The room the sidebar takes with the panel open beside the page, or not. */
+  const railAfter = (panelBeside: boolean) => {
+    const rail = railWidth()
+    const panelRoom = panelBeside ? PANEL_WIDTH.min : 0
+    return railKept && railFits({ room: window.innerWidth, rail }, panelRoom) ? rail : 0
+  }
   const lookedAt = useRef(false)
   useLayoutEffect(() => {
     const look = () => {
@@ -425,20 +444,27 @@ export function NewDesign() {
         ? (panelColumn.current?.getBoundingClientRect().left ?? null)
         : null
       lookedAt.current = true
-      setCramped(
-        window.innerWidth - (railOpen ? railWidth() : 0) - PANEL_WIDTH.min < LEAST_CHAT_WIDTH,
-      )
+      const has = { room: window.innerWidth, rail: railWidth() }
+      const fits = panelFits(has, PANEL_WIDTH.min, railKept)
+      setCramped(!fits)
+      setTight(!railFits(has, beside && fits ? PANEL_WIDTH.min : 0))
     }
     look()
     window.addEventListener('resize', look)
     return () => window.removeEventListener('resize', look)
-  }, [railOpen])
+  }, [railKept, beside])
 
   const setRail = (open: boolean) => {
     window.clearTimeout(peekTimer.current)
     if (pinning.current) return
+    // No room for it beside the page: over it, and away again. What the person has is kept.
+    if (tight) return open ? holdPeek() : hidePeek()
+    setRailKept(open)
     if (open && peek) return pinPeek()
-    setRailOpen(open)
+    slideRail(open)
+  }
+
+  const slideRail = (open: boolean, atOnce = false) => {
     const root = shell.current
     const aside = rail.current
     if (!root || !aside) return
@@ -458,7 +484,7 @@ export function NewDesign() {
       SLIDE_VARS.forEach((name) => root.style.removeProperty(name))
       if (open) root.style.removeProperty('--nd-rail-now')
     }
-    if (reducedMotion()) {
+    if (atOnce || reducedMotion() || document.hidden) {
       frame(to)
       done()
       return
@@ -506,9 +532,32 @@ export function NewDesign() {
     runPeek(1)
   }
 
+  const hold = (on: boolean) => {
+    heldNow.current = on
+    setHeld(on)
+  }
+
+  const holdPeek = () => {
+    // Asked for while it was still folding away.
+    if (sliding.current) {
+      sliding.current()
+      sliding.current = null
+      SLIDE_VARS.forEach((name) => shell.current?.style.removeProperty(name))
+      shell.current?.style.setProperty('--nd-rail-now', '0px')
+    }
+    hold(true)
+    showPeek()
+  }
+
+  /** What was asked for in the sidebar over the page has come up: it makes way for it. */
+  const letGo = () => {
+    if (heldNow.current) hidePeek()
+  }
+
   const hidePeek = () => {
     window.clearTimeout(peekTimer.current)
     if (pinning.current) return
+    hold(false)
     runPeek(0, () => {
       flushSync(() => setPeek(false))
       PEEK_VARS.forEach((name) => shell.current?.style.removeProperty(name))
@@ -524,7 +573,7 @@ export function NewDesign() {
   const lingerThenHide = () => {
     window.clearTimeout(peekTimer.current)
     const check = () => {
-      if (hovering.current) return
+      if (hovering.current || heldNow.current) return
       if (peekBusy()) {
         peekTimer.current = window.setTimeout(check, 250)
         return
@@ -550,7 +599,7 @@ export function NewDesign() {
     peeking.current?.()
     peeking.current = null
     pinning.current = true
-    setRailOpen(true)
+    hold(false)
     const full = railWidth()
     const inset = cssPx('--nd-card-inset', 8)
     const fromShift = parseFloat(root.style.getPropertyValue('--nd-peek-x')) || 0
@@ -577,6 +626,35 @@ export function NewDesign() {
     }
     sliding.current = tween(0, 1, DRAWER_MS, easeDrawer, frame, done)
   }
+
+  // Room for the sidebar again, or none any more. Another tab's panel folds it or gives it back at
+  // once, as that panel comes up.
+  const tightWas = useRef<{ tight: boolean; on: string } | null>(null)
+  useLayoutEffect(() => {
+    const was = tightWas.current
+    tightWas.current = { tight, on: pages.on }
+    if (!was) {
+      if (!railOpen) shell.current?.style.setProperty('--nd-rail-now', '0px')
+      return
+    }
+    if (was.tight === tight || !railKept) return
+    if (tight) return slideRail(false, was.on !== pages.on)
+    window.clearTimeout(peekTimer.current)
+    if (peek) pinPeek()
+    else slideRail(true, was.on !== pages.on)
+  }, [tight, pages.on])
+
+  // Over the page it goes as a menu does: with a press beside it.
+  useEffect(() => {
+    if (!held) return
+    const onPress = (e: PointerEvent) => {
+      const at = e.target as Element
+      if (rail.current?.contains(at) || at.closest('.nd-toggle') || peekBusy()) return
+      hidePeek()
+    }
+    document.addEventListener('pointerdown', onPress, true)
+    return () => document.removeEventListener('pointerdown', onPress, true)
+  })
 
   useEffect(() => {
     if (!peek) return
@@ -607,6 +685,7 @@ export function NewDesign() {
   const openSearch = () => {
     if (search === 'open') return closeSearch()
     window.clearTimeout(searchTimer.current)
+    letGo()
     setSearchRun((run) => run + 1)
     setSearch('open')
   }
@@ -615,11 +694,15 @@ export function NewDesign() {
   // the chat hidden the right panel lies over it, and it looked as if nothing had happened.
   const show = (change: (was: Pages) => Pages) => {
     if (panel.open && panel.wide && change(pages).on === pages.on) setWide(false)
+    letGo()
     setPages((was) => inView(change(was), cramped))
   }
 
   const go = (page: string) => {
-    if (page === 'new-project') return openNewProject()
+    if (page === 'new-project') {
+      letGo()
+      return openNewProject()
+    }
     show((was) => goTo(was, page))
   }
 
@@ -714,6 +797,7 @@ export function NewDesign() {
   const openSettings = (section?: SettingsSection) => {
     if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
     if (settingsOpen) return
+    letGo()
     settingsOpener.current = document.activeElement
     setSettingsOpen(true)
   }
@@ -823,6 +907,9 @@ export function NewDesign() {
       const pane = change.pane === undefined ? kept.pane : change.pane
       root.style.setProperty('--yl-panel-w', `${paneWidth(widths, pane)}px`)
     }
+    // Where the sidebar folds for it, or comes back as it goes, the panel is laid out from the start
+    // as it ends up: its page is not made anew in every frame.
+    const railTo = railAfter(open)
     // On its way over the chat, or back: it goes on from where it is.
     const midway = root.style.getPropertyValue('--yl-main-now')
       ? column.getBoundingClientRect().width
@@ -833,16 +920,21 @@ export function NewDesign() {
     if (slide) slide.style.width = ''
     // Over the chat, where there is no room beside it: as wide as all that is left of the window.
     const over = open && cramped
+    const inset = cssPx('--nd-card-inset', 8)
     if (over && slide) {
       const rest = window.innerWidth - (rail.current?.getBoundingClientRect().width ?? 0)
-      slide.style.width = `${rest - (railOpen ? 0 : cssPx('--nd-card-inset', 8))}px`
+      slide.style.width = `${rest - (railOpen ? 0 : inset)}px`
+    } else if (open && slide) {
+      const pane = change.pane === undefined ? kept.pane : change.pane
+      const room = window.innerWidth - railTo - 460
+      slide.style.width = `${Math.max(PANEL_WIDTH.min, Math.min(paneWidth(widths, pane), room)) + inset}px`
     }
     const full = slide?.getBoundingClientRect().width ?? 0
     const from = midway ?? column.getBoundingClientRect().width
     const to = open ? full : 0
     const frame = (w: number) => root.style.setProperty('--yl-panel-now', `${snap(w)}px`)
+    if (!open && slide) slide.style.width = `${full}px`
     if (!open && wideShown && slide) {
-      slide.style.width = `${full}px`
       frame(from)
       flushSync(() => setWideShown(false))
     }
@@ -1095,10 +1187,10 @@ export function NewDesign() {
       },
       {
         id: 'sidebar',
-        label: railOpen ? 'Close sidebar' : 'Open sidebar',
+        label: railUp ? 'Close sidebar' : 'Open sidebar',
         keys: keys('sidebar', SIDEBAR_KEYS),
         icon: <CloseSidebarIcon />,
-        run: () => setRail(!railOpen),
+        run: () => setRail(!railUp),
       },
       {
         id: 'panel',
@@ -1290,7 +1382,7 @@ export function NewDesign() {
       const key = e.key.toLowerCase()
       if (key === 'b') {
         e.preventDefault()
-        setRail(!railOpen)
+        setRail(!railUp)
       } else if (key === 'k') {
         e.preventDefault()
         openSearch()
@@ -1510,7 +1602,7 @@ export function NewDesign() {
               focusBox()
             }}
             onGone={(id) => setPages((was) => withoutChats(was, (one) => one === id))}
-            onReveal={() => !railOpen && setRail(true)}
+            onReveal={() => !railUp && setRail(true)}
           />
           {/* How the line to the server is doing (features/sidebar). */}
           <ConnectionLine />
@@ -1689,7 +1781,7 @@ export function NewDesign() {
         settingsOpen={settingsOpen}
         pages={pages}
         chats={chats}
-        railOpen={railOpen}
+        railOpen={railUp}
         panel={panel}
         folder={folderPath}
         act={{
@@ -1713,7 +1805,7 @@ export function NewDesign() {
           },
           close: () => closeOne(true),
           index: () => chat && openIndex(chat),
-          rail: () => setRail(!railOpen),
+          rail: () => setRail(!railUp),
           panel: toggleRightPanel,
           wide: () => setWide(!panel.wide),
           tool: toolKey,
@@ -1812,9 +1904,9 @@ export function NewDesign() {
       )}
       <button
         className="nd-top__icon nd-toggle"
-        aria-label={railOpen ? 'Close sidebar' : peek ? 'Keep sidebar open' : 'Open sidebar'}
+        aria-label={railUp ? 'Close sidebar' : peek ? 'Keep sidebar open' : 'Open sidebar'}
         aria-keyshortcuts={keys.aria('sidebar', 'Meta+B Control+B')}
-        onClick={() => setRail(!railOpen)}
+        onClick={() => setRail(!railUp)}
         onPointerEnter={() => {
           if (peek && !pinning.current) enterPeek()
         }}
@@ -1824,7 +1916,7 @@ export function NewDesign() {
       >
         <CloseSidebarIcon />
         <Tip
-          label={railOpen ? 'Close sidebar' : peek ? 'Keep open' : 'Open sidebar'}
+          label={railUp ? 'Close sidebar' : peek ? 'Keep open' : 'Open sidebar'}
           keys={keys('sidebar', SIDEBAR_KEYS)}
         />
       </button>
