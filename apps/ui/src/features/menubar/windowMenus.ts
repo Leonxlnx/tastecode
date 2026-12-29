@@ -1,6 +1,7 @@
 /** What the window itself has for the menu bar (bar.ts): everything but the chat that's up
     (chatRows.ts) and the chat box (BoxMenu.tsx). */
 import type { ChatSummary } from '@yolren/contracts'
+import { shellBridge } from '../../shell'
 import type { ThemeChoice } from '../../theme'
 import type { UpdateState } from '../../updates'
 import { short, titled, type Menus, type Row } from './bar'
@@ -118,8 +119,7 @@ export function windowMenus(now: WindowState, act: WindowActs): Menus {
 
   return {
     app: [
-      updateRow(now.update, act.update),
-      'line',
+      ...(shellBridge()?.testBuild ? [] : [updateRow(now.update, act.update), 'line' as const]),
       {
         id: 'settings',
         label: 'Settings…',

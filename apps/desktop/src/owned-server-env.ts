@@ -100,6 +100,7 @@ export function withEdition(
 }
 
 const EDITION_SWITCH = '--tastecode-edition='
+export const TEST_BUILD_ARGUMENT = '--tastecode-test-build'
 
 /**
  * The renderer argument that carries a packaged build's edition to the

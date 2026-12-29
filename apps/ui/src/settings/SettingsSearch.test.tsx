@@ -91,6 +91,14 @@ describe('Settings search index', () => {
     expect(where('clock')).toContain('appearance:Headline')
     // New chat has no background to set.
     expect(where('wallpaper')).toEqual([])
+  it('omits the update check in a test build', ({ onTestFinished }) => {
+    const checks = () => searchSettings('Check for updates', pages)
+    expect(checks()).toHaveLength(1)
+    vi.stubGlobal('harness', { testBuild: true })
+    onTestFinished(() => void vi.unstubAllGlobals())
+    expect(checks()).toEqual([])
+  })
+
     expect(where('mcp')).toContain('connections:Connections')
     expect(where('sign in')[0]).toMatch(/^(agents:Sign in|github:GitHub)/)
     // What is called that comes before what has only to do with it.

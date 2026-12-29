@@ -122,6 +122,7 @@ import {
   ownedServerEnvironment,
   packagedEdition,
   packagedTestBuild,
+  TEST_BUILD_ARGUMENT,
   type PackagedManifest,
   withDefaultSkills,
   withEdition,
@@ -338,6 +339,7 @@ function sameOrigin(url: string, base: string): boolean {
 }
 // Only `pnpm dev` (unpackaged) may point the window at another renderer; see devServerUrl.
 const devServer = devServerUrl(process.env, app.isPackaged)
+const testBuild = app.isPackaged && packagedTestBuild(readPackagedManifest())
 let startupWindowReady = false
 let startupServerReady = Boolean(devServer)
 let startupRendererReady = false
@@ -1269,6 +1271,7 @@ function luneriWebPreferences(): Electron.WebPreferences {
     additionalArguments: [
       LUNERI_ARGUMENT,
       ...(app.isPackaged && !devServer ? [editionArgument(readPackagedEdition())] : []),
+      ...(testBuild ? [TEST_BUILD_ARGUMENT] : []),
     ],
   }
 }
@@ -2479,7 +2482,7 @@ if (ownsSingleInstance) {
       enabled:
         app.isPackaged &&
         !devServer &&
-        !packagedTestBuild(readPackagedManifest()) &&
+        !testBuild &&
         ['darwin', 'win32'].includes(process.platform),
       installOnQuit: (info) => installsUpdateOnQuit(packagedEdition, info),
       systemHoldsReadyUpdate: process.platform === 'darwin',

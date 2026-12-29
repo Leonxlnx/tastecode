@@ -19,6 +19,7 @@ import {
   type RefObject,
 } from 'react'
 import { light as lightRow } from '../menu'
+import { shellBridge } from '../shell'
 import type { SettingsSection } from '../Settings'
 import { SearchIcon } from '../icons'
 
@@ -228,6 +229,7 @@ export function searchSettings(
     for (const entry of index[page.id] ?? []) {
       if (entry.label === page.label) continue
       const named = score(words, phrase, entry.label)
+      if (entry.label === 'Check for updates' && shellBridge()?.testBuild) continue
       const rank =
         named > 0 ? named + 2 : score(words, phrase, `${entry.words ?? ''} ${page.label}`)
       const { label, behind } = entry

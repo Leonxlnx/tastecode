@@ -7,8 +7,8 @@
  * - Updates: what the app updater is doing, and the one thing to do now: check, or restart
  *   into a downloaded version. While chats run, restarting asks first, here in the row:
  *   not now, when they finish, or stop them and update. Waiting for them, it can install
- *   now (asked once more, since that stops them) or later. A build without the app updater
- *   (one run from source) compares its checkout with GitHub through TasteCode's server.
+ *   now (asked once more, since that stops them) or later. A source checkout compares itself
+ *   with GitHub through the server. A packaged test build shows only its version.
  * - Diagnostics, in the desktop app only: whether the shell keeps its local log of the window's
  *   crashes, hangs and errors (off until turned on), and its folder, to find the log and send it
  *   along when something broke. The window has no menu bar on Windows, so this is the way in.
@@ -242,7 +242,7 @@ export function About() {
             {state && ` · ${state}`}
           </span>
         </p>
-        {!unfolded && (native || host.engine) && (
+        {!unfolded && !shellBridge()?.testBuild && (native || host.engine) && (
           <button
             className="yl-set__btn f-about__do"
             data-ink={ready && !busy ? '' : undefined}

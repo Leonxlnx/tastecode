@@ -20,7 +20,7 @@ import { clipboardImage } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
 import { isLuneriArgument } from './interface-mode.js'
 import { exposeLuneriBridge } from './luneri-bridge.js'
-import { editionFromArguments } from './owned-server-env.js'
+import { editionFromArguments, TEST_BUILD_ARGUMENT } from './owned-server-env.js'
 import {
   droppedFilePath,
   isAppUpdateState,
@@ -306,6 +306,7 @@ const api = {
     : {}),
   /** Which providers a packaged build's server offers; absent in an unpackaged run. */
   ...(edition ? { edition } : {}),
+  ...(process.argv.includes(TEST_BUILD_ARGUMENT) ? { testBuild: true } : {}),
   /** Proves the server this window reaches is its own app's; absent when the desktop owns none. */
   ...(isOwnServerToken(ownServerToken) ? { ownServerToken } : {}),
   ...(ownServerListening ? { ownServerListening: (): Promise<void> => ownServerListening } : {}),
