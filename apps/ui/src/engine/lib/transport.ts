@@ -888,11 +888,12 @@ class WebSocketTransport implements Transport {
       if (!error && call.again) {
         // Its answer is here and waits for the validators only.
         if (call.validating) continue
+        // One whose time runs on may still end unanswered, and the server may have had it.
         if (!call.forNow) {
           call.stopWaiting?.()
           call.stopWaiting = undefined
+          call.sent = false
         }
-        call.sent = false
         again.push({ id, payload: call.again })
         this.#queuedBytes += call.again.length * 2
       } else

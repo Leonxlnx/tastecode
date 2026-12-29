@@ -1056,7 +1056,7 @@ describe('Transport', () => {
     expect(await read).toBeInstanceOf(IndeterminateRequestError)
     // Longer than any answer is waited for: there was nobody to answer.
     const later = transport.request('thread.sendTurn', { threadId: 'thread', text: 'Then' })
-    const tooLate = expect(stopped).rejects.toThrow('expired before it could be sent')
+    const tooLate = expect(stopped).rejects.toThrow('may have completed')
     for (let minutes = 0; minutes < 60; minutes += 1) {
       await vi.advanceTimersByTimeAsync(60_000)
       FakeSocket.instances.at(-1)!.close()

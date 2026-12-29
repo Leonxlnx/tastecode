@@ -2460,16 +2460,17 @@ export function createChatService(deps: {
    * or moved like any other that waits here; false when that happened.
    */
   async function lineIsUp(chat: Open, item: PendingItem<PendingSendData>): Promise<boolean> {
-    if (connection.state === 'open') return true
-    await new Promise<void>((resolve) => {
-      const go = () => {
-        stop()
-        item.wake = undefined
-        resolve()
-      }
-      const stop = connection.onState((state) => state === 'open' && go())
-      item.wake = go
-    })
+    if (connection.state !== 'open')
+      await new Promise<void>((resolve) => {
+        const go = () => {
+          stop()
+          item.wake = undefined
+          resolve()
+        }
+        const stop = connection.onState((state) => state === 'open' && go())
+        item.wake = go
+      })
+    // Held by a Stop, now or while something else was asked for it: it stays with the others.
     if (chat.held) item.yielded = true
     return !item.cancelled && !item.yielded
   }
@@ -2925,7 +2926,11 @@ export function createChatService(deps: {
     if (!chat.stopAsked) chat.endsTurn = true
     chat.stopAsked ??= request('thread.interrupt', { threadId }).then(
       () => undefined,
-      (error: unknown) => note(chat, notStopped(why(error))),
+      (error: unknown) => {
+        // The message it was for may still go: then it is asked for once more.
+        chat.stopAsked = undefined
+        note(chat, notStopped(why(error)))
+      },
     )
     return chat.stopAsked
   }
@@ -2943,8 +2948,15 @@ export function createChatService(deps: {
         chat.atRest.length > 0
       : false
     if (chat) chat.stops++
-    // The server has nothing of it to stop: it stays here, as what a Stop holds does.
-    if (chat?.thread && !busy && !chat.held && waitsForLine(chat)) return hold(chat)
+    // What waits for the connection stays here, as what a Stop holds does. One sent before it is
+    // with the server, or was when the connection went, and is stopped there.
+    if (chat?.thread && !busy && !chat.held && waitsForLine(chat)) {
+      if (chat.asking) {
+        chat.stopTo = chat.written - pending.waiting(chat.ui).length
+        void askStop(chat, chat.thread)
+      }
+      return hold(chat)
+    }
     if (chat && (!chat.thread || (chat.onTheWay > 0 && !busy && !chat.held))) {
       chat.stopTo = chat.written
       // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
@@ -3409,6 +3421,7 @@ export function createChatService(deps: {
     if (chat.move && chat.move.agent === cancelled.item.move && !pending.hasMove(ui))
       chat.move = undefined
     stays(chat)
+    if (chat.onTheWay === 0) startDone(chat)
     if (!pending.hasPending(ui)) chat.held = undefined
     if (chat.onTheWay === 0 && chat.thread) restsUnlessStarting(chat, chat.thread)
     flush(chat)

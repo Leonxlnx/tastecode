@@ -1004,6 +1004,7 @@ describe('what was not sent yet', () => {
     h.service.handle({ type: 'chat.unqueue', id: 'x', chat: 'th-1', item: first.id })
     await wait()
     expect(h.of('chat.unqueued')).toEqual([{ type: 'chat.unqueued', id: 'x', ok: true }])
+    expect(h.latestInfo().doing).toBe('Waiting for the connection')
     expect(outboxOf(h.kept)).toEqual([second])
     expect(h.asked('thread.sendTurn')).toEqual([])
 
@@ -1034,6 +1035,64 @@ describe('what was not sent yet', () => {
     await wait()
     expect(went(h)).toEqual(['wait with this', 'now go'])
     expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('is held by that Stop, and the one before it, which the server may have, is stopped', async () => {
+    const sent = deferred()
+    const h = await openChat({ 'thread.sendTurn': () => sent.promise })
+    h.send('with the server')
+    await wait()
+    h.send('written behind it')
+    h.transport.emitState('reconnecting')
+    await wait()
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    h.transport.emitState('open')
+    sent.resolve({ queued: false, turnId: 't2' })
+    await wait(1000)
+    expect(went(h)).toEqual(['with the server'])
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+  })
+
+  it('is stopped once it went after all, when the Stop ran out before it', async () => {
+    const sent = deferred()
+    let stops = 0
+    const h = await openChat({
+      'thread.sendTurn': () => sent.promise,
+      'thread.interrupt': () => {
+        stops += 1
+        if (stops === 1) throw new Error('The request expired before it could be sent.')
+        return {}
+      },
+    })
+    h.send('with the server')
+    await wait()
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(stops).toBe(1)
+    sent.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(stops).toBe(2)
+  })
+
+  it('is held by a Stop also while its picture is on its way', async () => {
+    const picture = deferred()
+    const h = await openChat({ 'attachments.saveImage': () => picture.promise })
+    const image = { name: 'shot.png', mime: 'image/png', data: 'AAAA' }
+    h.send([{ text: 'look ' }, { image }])
+    await wait()
+    h.transport.emitState('reconnecting')
+    await wait()
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    h.transport.emitState('open')
+    picture.resolve({ path: 'E:/data/att/1.png' })
+    await wait(1000)
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    h.send('now go')
+    await wait()
+    expect(h.asked('thread.sendTurn')).toHaveLength(2)
   })
 
   it('leaves a new chat at rest when it is taken back before the connection is there', async () => {
