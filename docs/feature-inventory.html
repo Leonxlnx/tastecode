@@ -2892,8 +2892,9 @@
                   stays beside Send while something is written in the box; a message sent while the
                   connection drops or the server restarts goes on by itself and reaches the agent
                   once (#3403), and without a connection it waits in the chat, can be changed or
-                  removed, and Stop holds it; one that really failed comes back to its box with its
-                  words and attachments</span
+                  removed, and Stop holds it; after five minutes without a connection it is back in
+                  its box with why (#3410); Stop ends the start of a new chat too (#3410); one that
+                  really failed comes back to its box with its words and attachments</span
                 ></span
               ></label
             >
@@ -2946,7 +2947,8 @@
                   limit message, where a menu shows how much of each account is used; never by
                   itself; Claude Code and Codex take their saved session along, Grok gets the
                   conversation as text; waiting messages go on with the new account, a held one
-                  stays held; one quiet line says it. Not proven between two real accounts</span
+                  stays held; one quiet line says it; also while an agent still starts (#3410). Not
+                  proven between two real accounts</span
                 ></span
               ></label
             >
@@ -2963,7 +2965,7 @@
                   first, then the names of the account and the mode and the small arrows, and the
                   model's name is cut last; the sidebar folds by itself under 720 px (980 px beside
                   the right panel) and comes back as it was; the right panel covers the chat under
-                  700 px</span
+                  700 px, and the chat keeps its place beside it (#3411)</span
                 ></span
               ></label
             >

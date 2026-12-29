@@ -38,9 +38,8 @@ pasted into the release body of v0.6.0.
   names in its reply show in the chat and open in a viewer. A chat shows that it is working
   from the moment you send, and Stop works from then on, also while you write. A message you send
   while your computer is busy or the connection drops goes on by itself. Messages waiting for the
-  running turn
-  can be sent now, edited or removed. A chat can be restored to before a message, with Undo;
-  only the files that chat changed are put back. What you typed in a chat box stays with that
+  running turn can be sent now, edited or removed. A chat can be restored to before a message, with
+  Undo; only the files that chat changed are put back. What you typed in a chat box stays with that
   chat, also after a restart. A chat can be copied as Markdown from its menu in the sidebar.
   Web links in replies open in the app's Browser, and file names open in Files at their line.
   Agents can draw charts, steps and comparisons in the chat. Answers stream in at an even
@@ -66,8 +65,9 @@ pasted into the release body of v0.6.0.
   account of the same agent, with a switch in Settings. An agent can start helpers on any
   agent you set up, by default on its own. When a turn stops at a usage limit, a card says
   which account ran out and when it is back, with Switch account to go on in the same chat, and
-  Syntax lets you know when an account runs out. An agent that has sent nothing for a minute is marked as quiet. A chat says when it is
-  still starting its agent, and Claude Code gets three minutes to start on a busy computer.
+  Syntax lets you know when an account runs out. An agent that has sent nothing for a minute is
+  marked as quiet. A chat says when it is still starting its agent, and an agent gets the time it
+  needs to start on a busy computer.
 - **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
   in a private checkout, and commit, push and open a pull request from Changes. Changes says
   when Git isn't installed, and offers Start a repository here in a folder without one. A new
@@ -79,7 +79,8 @@ pasted into the release body of v0.6.0.
   projects have their own menu with Rename.
 - **Chat info.** The right panel lists what a chat runs on, where it works, how full its context
   is, what is left of your plan, what it used, its tasks and the files it changed.
-- **Settings.** Settings opens as a window over the app, with its pages in a sidebar, and every setting says in a line what it does. Start typing to find one.
+- **Settings.** Settings opens as a window over the app, with its pages in a sidebar, and every
+  setting says in a line what it does. Start typing to find one.
   Each agent has a page with its accounts, models, connections and skills, Claude Code's too.
   Set up installs an agent and signs you in. Schedules has a few ideas to begin with. Browser
   lists the pages you opened, kept on this computer only. A project keeps the icon you gave it.
