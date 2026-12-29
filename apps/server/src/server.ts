@@ -24,7 +24,6 @@ import { commandEnvironment } from '@harness/proc/cli'
 import {
   disableOwnedProcessTracking,
   enableOwnedProcessTracking,
-  reapOrphanedProcessesSync,
 } from '@harness/proc/kill'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import { agentHistoryHome, historyHome } from './signed-out-start.js'
@@ -33,6 +32,7 @@ import {
   selectedProviderShellCommand,
   updateProviderExecutablePath,
 } from './provider-executable-paths.js'
+import { endLeftOverAgents } from './left-over-agents.js'
 import { stopModelListings } from './runtime-loader.js'
 import { readWorkspaceDiff, StaleDiffSnapshotError } from './diff-review.js'
 import { Orchestrator, resolveWorkspacePath, type LifecycleScheduleHint } from './orchestrator.js'
@@ -300,8 +300,8 @@ export function startServer(
   let store: Store
   try {
     if (ownedProcessRoot) {
-      // End this database's verified orphan sessions before recovering interrupted chats.
-      reapOrphanedProcessesSync(ownedProcessRoot)
+      // Ends this database's verified orphan sessions; a chat that starts or resumes waits for it.
+      endLeftOverAgents(ownedProcessRoot)
       enableOwnedProcessTracking(ownedProcessRoot)
     }
     store = new Store(databasePath)
