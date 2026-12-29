@@ -88,7 +88,7 @@ async function runningTurn() {
         : [],
     )
   const lines = () => notices().map((item) => `${item.status}: ${item.text}`)
-  return { adapter, events, say, notices, lines }
+  return { adapter, thread, events, say, notices, lines }
 }
 
 const system = (subtype: string, rest: object) => ({ type: 'system', subtype, ...rest })
@@ -276,8 +276,55 @@ describe('what Claude waits for in the middle of a turn', () => {
         [compacting, sizes, worked, answer, result],
         [compacting, worked, answer, sizes, result],
         [compacting, worked, result, sizes],
+        [compacting, sizes, answer, worked, result],
         [sizes, answer, result],
       ]) {
+        const { adapter, say, notices } = await runningTurn()
+        for (const message of order) await say(message)
+        expect(shown(notices())).toEqual([line])
+        await adapter.dispose()
+      }
+    })
+
+    it('takes sizes that come in the next turn into the line of the last one', async () => {
+      const { adapter, thread, say, notices } = await runningTurn()
+      for (const message of [compacting, worked, result]) await say(message)
+      await adapter.sendTurn(thread.id, 'More')
+      await say(boundary(168_300, 21_400))
+      expect(shown(notices())).toEqual(['Compacted the conversation: 168k tokens are now 21k'])
+      expect(new Set(notices().map((item) => item.turnId)).size).toBe(1)
+      await adapter.dispose()
+    })
+
+    it('counts one once whose boundary has no sizes', async () => {
+      const bare = system('compact_boundary', { compact_metadata: { trigger: 'auto' } })
+      const once = 'Compacted the conversation'
+      for (const [order, line] of [
+        [[compacting, worked, bare, answer, result], once],
+        [[compacting, bare, worked, answer, result], once],
+        [[compacting, worked, answer, bare, result], once],
+        [[compacting, worked, result, bare], once],
+        // One that did not make it smaller says no sizes either.
+        [[compacting, worked, boundary(9_000, 9_500), answer, result], once],
+        [[compacting, worked, bare, compacting, worked, bare, answer, result], `${once} 2 times`],
+      ] as const) {
+        const { adapter, say, notices } = await runningTurn()
+        for (const message of order) await say(message)
+        expect(shown(notices())).toEqual([line])
+        await adapter.dispose()
+      }
+    })
+
+    it('counts a failure once that is reported twice, and not the try after it', async () => {
+      const why = 'The conversation could not be compacted: Prompt is too long'
+      for (const [order, line] of [
+        [[compacting, failed, failed, answer], why],
+        [[compacting, failed, worked, answer], 'Compacted the conversation on try 2'],
+        [
+          [compacting, failed, compacting, failed, answer],
+          'The conversation could not be compacted in 2 tries: Prompt is too long',
+        ],
+      ] as const) {
         const { adapter, say, notices } = await runningTurn()
         for (const message of order) await say(message)
         expect(shown(notices())).toEqual([line])

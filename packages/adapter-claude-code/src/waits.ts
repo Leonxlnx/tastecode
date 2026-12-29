@@ -19,6 +19,7 @@ import {
   compactedLine,
   joinedWaits,
   notCompactedLine,
+  saysNotCompacted,
   type DomainEvent,
   type Item,
 } from '@harness/contracts'
@@ -35,6 +36,8 @@ const TELL_FROM_MS = 5_000
 type Compacted = {
   item: Item
   said: string
+  /** What Claude said of the last one alone. */
+  last: string
   /** What the line said before this one, which it tells too. */
   before?: string | undefined
   /** Claude said only that it went well: the sizes follow in a message of their own. */
@@ -63,15 +66,19 @@ export class ClaudeWaits {
         this.#compacting ??= this.#start(turnId, COMPACTING)
         return true
       }
-      // Its boundary may have told already that it went well.
-      const told = !this.#compacting && this.#compacted && !this.#compacted.past
-      if (message.compact_result === 'success' && !told) this.#wentSo(compactedLine(), turnId, true)
-      if (message.compact_result === 'failed') this.#wentSo(failedLine(message), turnId)
+      // With none begun since, it is the one that is over: its boundary may have told already
+      // that it went well.
+      const over = this.#compacting ? undefined : this.#compacted
+      if (message.compact_result === 'success' && (!over || saysNotCompacted(over.last)))
+        this.#wentSo(compactedLine(), turnId, true)
+      if (message.compact_result === 'failed') {
+        const line = failedLine(message)
+        if (!over || over.past || over.last !== line) this.#wentSo(line, turnId)
+      }
       return message.compact_result !== undefined
     }
     if (message.subtype === 'compact_boundary') {
-      if (this.#compacting || !this.#sized(message, turnId))
-        this.#wentSo(boundaryLine(message), turnId)
+      if (this.#compacting || !this.#sized(message)) this.#wentSo(boundaryLine(message), turnId)
       return true
     }
     if (message.subtype === 'api_retry') {
@@ -141,20 +148,30 @@ export class ClaudeWaits {
     if (last && said !== undefined) {
       if (ran) this.#settle(ran)
       this.#settle(last.item, said)
-      this.#compacted = { item: last.item, said, before: last.said, unsized, past: false }
+      this.#compacted = {
+        item: last.item,
+        said,
+        last: line,
+        before: last.said,
+        unsized,
+        past: false,
+      }
       return
     }
     const item = ran ?? this.#start(turnId, COMPACTING)
     this.#settle(item, line)
-    this.#compacted = { item, said: line, unsized, past: false }
+    this.#compacted = { item, said: line, last: line, unsized, past: false }
   }
 
-  /** The sizes of the last one, which was over before they came: says whether they were its. */
-  #sized(message: BoundaryMessage, turnId?: string): boolean {
+  /** The boundary of the last one, which was over before it came: says whether it was its. */
+  #sized(message: BoundaryMessage): boolean {
     const last = this.#compacted
-    if (!last?.unsized || (turnId !== undefined && last.item.turnId !== turnId)) return false
+    if (!last?.unsized) return false
     last.unsized = false
     const line = boundaryLine(message)
+    // It can come without sizes, and then says nothing new.
+    if (line === last.last) return true
+    last.last = line
     // From the first size to the last; with none before it, only the count is kept.
     const whole = joinedWaits(last.before, line)
     last.said = (whole === line ? undefined : whole) ?? joinedWaits(last.said, line) ?? last.said
