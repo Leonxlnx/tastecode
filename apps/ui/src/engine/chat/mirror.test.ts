@@ -1218,6 +1218,32 @@ describe('asks', () => {
     expect(drawn(held)).toEqual(['Held', 'q'])
   })
 
+  it('joins a line with both it stands between once it says what they say', () => {
+    const DONE = 'Compacted the conversation'
+    const FAILED = 'The conversation could not be compacted'
+    const line = (id: string, text: string) => [
+      begin({ id, type: 'notice', text: 'Compacting the conversation' }),
+      end({ id, type: 'notice', text }),
+    ]
+    const drawn = (chat: ChatMirror) =>
+      chat.history().items.flatMap((one) => (one.kind === 'notice' ? [[one.id, one.text]] : []))
+    const chat = run([started(), ...line('c1', DONE), ...line('c2', `${FAILED}: Too long`)])
+    expect(drawn(chat)).toEqual([
+      ['c1', DONE],
+      ['c2', `${FAILED}: Too long`],
+    ])
+    // The next one worked, told by the item of the one that did not.
+    const mended = end({ id: 'c2', type: 'notice', text: `${DONE} on try 2` })
+    chat.apply(mended)
+    expect(drawn(chat)).toEqual([['c1', `${DONE} 2 times in 3 tries`]])
+    // The first is taken back: the other is a line of its own again, with its own id.
+    chat.apply(end({ id: 'c1', type: 'notice', text: DONE, status: 'failed' }))
+    expect(drawn(chat)).toEqual([['c2', `${DONE} on try 2`]])
+    // And told once more, it changes that line only.
+    chat.apply(mended)
+    expect(drawn(chat)).toEqual([['c2', `${DONE} on try 2`]])
+  })
+
   it('keeps an error of an older page beside one of the newest', () => {
     const error = (message: string): DomainEvent => ({
       type: 'thread.error',

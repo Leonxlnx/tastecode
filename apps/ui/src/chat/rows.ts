@@ -1,4 +1,5 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
+import { joinedWaits } from '../engine/core/dev'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
@@ -118,6 +119,21 @@ const hasTool = (row: Row) => row.kind === 'steps' && row.items.some((step) => s
 /** Which of the lines a long turn can have many of a row is. */
 const oneOfMany = (row: Row) =>
   row.kind === 'item' && row.item.kind === 'notice' ? row.item.of : undefined
+
+const joins = new WeakMap<NoticeItem, { above: NoticeItem; line: NoticeItem }>()
+
+/** Two such lines as one, or none when each says something of its own. */
+function joined(above: Row, item: NoticeItem): NoticeItem | undefined {
+  if (above.kind !== 'item' || above.item.kind !== 'notice' || !above.item.of) return undefined
+  if (above.item.text === item.text && item.of === 'allowed') return item
+  const text = joinedWaits(above.item.text, item.text)
+  if (text === undefined || text === item.text) return text === undefined ? undefined : item
+  const was = joins.get(item)
+  if (was?.above === above.item) return was.line
+  const line = { ...item, text }
+  joins.set(item, { above: above.item, line })
+  return line
+}
 
 /** What of a turn's rows stays in sight when they fold: what doesn't fold, and what the agent
     said to a message of yours sent meanwhile. Of the times the conversation was compacted only
@@ -432,10 +448,19 @@ function rowsWith(list: ChatItem[], fold: boolean) {
     }
     endRun()
     begin()
-    // Of two lines of a kind that nothing drawn stands between any more (what it thought is
-    // hidden), the last is there. The server and the mirror join the others.
-    const above = item.kind === 'notice' && item.of ? rows.at(-1) : undefined
-    if (above?.turn === turn && oneOfMany(above as Row) === (item as NoticeItem).of) rows.pop()
+    // Two that nothing drawn stands between any more (what it thought is hidden) can be one line,
+    // too. The server and the mirror join the others.
+    if (item.kind === 'notice' && item.of) {
+      let line: NoticeItem = item
+      for (let above = rows.at(-1); above?.turn === turn; above = rows.at(-1)) {
+        const both = joined(above as Row, line)
+        if (!both) break
+        line = both
+        rows.pop()
+      }
+      rows.push(keptItem(line, turn))
+      continue
+    }
     if (fold && item.kind === 'turn') {
       const last = rows.at(-1)
       const cut = item.cut || item.limit

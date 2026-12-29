@@ -658,7 +658,8 @@ export class ChatMirror {
     const dev = this.devs.get(item.id)!
     if (this.at.has(dev.row)) {
       const told = this.waits.get(dev.row)
-      if (!told) return this.put({ id: dev.row, kind: 'notice', text })
+      // One read from an older page stands by itself.
+      if (!told) return this.put({ id: dev.row, kind: 'notice', text, ...kindOf(text) })
       return this.sayWaits(
         dev.row,
         told.map((one) => (one.item === item.id ? { ...one, text } : one)),
@@ -671,50 +672,79 @@ export class ChatMirror {
       return other?.nth !== undefined && other.after === dev.after && other.nth < dev.nth!
     }
     while (dev.after !== undefined && above(this.items[place])) place++
+    const waits = waitKind(text) !== undefined
     const part = { item: item.id, text }
-    const before = waitKind(text) && this.lineBefore(place)
+    const before = waits ? this.lineBefore(place) : undefined
     const told = before && this.waits.get(before.id)
-    if (
-      told &&
-      this.devs.get(before.id)?.item.turnId === item.turnId &&
-      joinedWaits(before.text, text) !== undefined
-    ) {
-      dev.row = before.id
+    if (told && this.devs.get(before.id)?.item.turnId === item.turnId)
       return this.sayWaits(before.id, [...told, part])
-    }
-    if (waitKind(text)) this.waits.set(item.id, [part])
     this.putAt({ id: item.id, kind: 'notice', text, ...kindOf(text) }, place)
     this.aboveUnsent(item.id)
+    if (waits) this.sayWaits(item.id, [part])
   }
 
-  /** Words a line that several items tell. One told again can turn out not to belong to it (the
-      compaction failed after all): from there on it is a line of its own. */
+  /** What a line about waits tells now. It is worded anew with those of its turn it stands among,
+      as the server words them from a log: each two that say it together are one, under the first
+      one's id, and what turns out not to belong to the others is a line of its own again. */
   private sayWaits(row: string, parts: WaitPart[]): void {
-    let text = parts[0]!.text
-    let next = 1
-    for (; next < parts.length; next++) {
-      const both = joinedWaits(text, parts[next]!.text)
-      if (both === undefined) break
-      text = both
+    this.waits.set(row, parts)
+    const turn = this.devs.get(parts[0]!.item)?.item.turnId
+    const joins = (one: NoticeRow | undefined) =>
+      one && this.waits.has(one.id) && this.devs.get(one.id)?.item.turnId === turn ? one : undefined
+    const rows = [row]
+    for (let one = joins(this.lineBefore(this.at.get(row)!)); one;) {
+      rows.unshift(one.id)
+      one = joins(this.lineBefore(this.at.get(one.id)!))
     }
-    this.waits.set(row, parts.slice(0, next))
-    const line = { id: row, kind: 'notice' as const, text, ...kindOf(text) }
-    if (this.at.has(row)) this.put(line)
-    const rest = parts.slice(next)
-    if (rest.length === 0) return
-    const own = rest[0]!.item
-    for (const one of rest) this.devs.get(one.item)!.row = own
-    this.putAt({ ...line, id: own }, this.at.get(row)! + 1)
-    this.sayWaits(own, rest)
+    for (let one = joins(this.lineAfter(this.at.get(row)!)); one;) {
+      rows.push(one.id)
+      one = joins(this.lineAfter(this.at.get(one.id)!))
+    }
+    // In a log they stand in the order they began in.
+    const nth = (part: WaitPart) => this.devs.get(part.item)!.nth!
+    const all = rows.flatMap((id) => this.waits.get(id)!).sort((a, b) => nth(a) - nth(b))
+    const lines: { text: string; parts: WaitPart[] }[] = []
+    for (const part of all) {
+      let line = { text: part.text, parts: [part] }
+      for (let above = lines.at(-1); above; above = lines.at(-1)) {
+        const text = joinedWaits(above.text, line.text)
+        if (text === undefined) break
+        line = { text, parts: [...above.parts, ...line.parts] }
+        lines.pop()
+      }
+      lines.push(line)
+    }
+    let place = this.at.get(rows[0]!)!
+    const ids = new Set(lines.map((line) => line.parts[0]!.item))
+    for (const id of rows) {
+      this.waits.delete(id)
+      if (!ids.has(id) && this.drop(id) && !this.quiet) this.resetOwed = true
+    }
+    for (const { text, parts: told } of lines) {
+      const id = told[0]!.item
+      this.waits.set(id, told)
+      for (const one of told) this.devs.get(one.item)!.row = id
+      const shown = this.rowAt(id)
+      const line = { id, kind: 'notice' as const, text, ...kindOf(text) }
+      if (!shown) this.putAt(line, place)
+      else if (shown.kind !== 'notice' || shown.text !== text) this.put(line)
+      place = this.at.get(id)! + 1
+    }
   }
 
   /** What an item said is taken back: it was stopped after all. */
   private unsay(item: string, row: string): void {
-    if (!this.at.has(row)) return
+    const place = this.at.get(row)
+    if (place === undefined) return
+    this.devs.get(item)!.row = item
     const left = (this.waits.get(row) ?? []).filter((one) => one.item !== item)
     if (left.length > 0) return this.sayWaits(row, left)
     this.waits.delete(row)
     if (this.drop(row) && !this.quiet) this.resetOwed = true
+    // The two it stood between can be one line now.
+    const above = this.lineBefore(place)
+    const told = above && this.waits.get(above.id)
+    if (told) this.sayWaits(above.id, told)
   }
 
   /** Puts a new row at a place among the others. */
@@ -726,26 +756,40 @@ export class ChatMirror {
     if (!this.quiet) this.resetOwed = true
   }
 
-  /** The place of the last row that is drawn: a message that waits for the turn to end, and the
-      line of a move under way, are not where they stay. */
-  private lastShown(place = this.items.length): number {
-    let index = place - 1
+  /** The place of the last row that is drawn, and stays where it is. */
+  private lastShown(): number {
+    let index = this.items.length - 1
     while (index >= 0) {
-      const { id } = this.items[index]!
-      if (!this.waiting.has(id) && !this.moves.has(id)) break
+      if (!this.staysElsewhere(this.items[index]!.id)) break
       index -= 1
     }
     return index
   }
 
-  /** The line that ends at `place`, with nothing to see between the two. */
+  /** A message that waits for the turn to end, and the line of a move under way: neither is where
+      it stays. */
+  private staysElsewhere(id: string): boolean {
+    return this.waiting.has(id) || this.moves.has(id)
+  }
+
+  /** The line over a place, with nothing to see between the two. */
   private lineBefore(place: number): NoticeRow | undefined {
-    for (let at = this.lastShown(place); at >= 0; at = this.lastShown(at)) {
-      const row = this.items[at]!
-      if (row.kind === 'notice') return row
-      if ((row.kind !== 'thinking' && row.kind !== 'text') || row.live || row.text?.trim()) break
+    return this.lineNext(place, -1)
+  }
+
+  /** The line under the row at a place, with nothing to see between the two. */
+  private lineAfter(place: number): NoticeRow | undefined {
+    return this.lineNext(place, 1)
+  }
+
+  private lineNext(place: number, step: 1 | -1): NoticeRow | undefined {
+    for (let at = place + step; ; at += step) {
+      const row = this.items[at]
+      if (row && this.staysElsewhere(row.id)) continue
+      if (row?.kind === 'notice') return row
+      if (row?.kind !== 'thinking' && row?.kind !== 'text') return undefined
+      if (row.live || row.text?.trim()) return undefined
     }
-    return undefined
   }
 
   /** Another agent's check of a turn: part of that turn's end, wherever the chat is by now. */
