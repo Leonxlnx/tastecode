@@ -171,6 +171,13 @@ const easePanelOut = bezier(0.5, 0, 0.75, 0.6)
 const PANEL_IN_MS = 320
 const PANEL_OUT_MS = 240
 const WIDE_MS = 320
+/** How the sidebar slides by itself; for the right panel it goes as that does, or the page between
+    them would be squeezed and let go again on the way. */
+type Pace = { ms: number; ease: (t: number) => number }
+const DRAWER: Pace = { ms: DRAWER_MS, ease: easeDrawer }
+const WITH_PANEL_IN: Pace = { ms: PANEL_IN_MS, ease: easePanelIn }
+const WITH_PANEL_OUT: Pace = { ms: PANEL_OUT_MS, ease: easePanelOut }
+const WITH_PANEL_WIDE: Pace = { ms: WIDE_MS, ease: easePanelIn }
 /** The sidebar's width, until the page says it (--nd-rail-w). */
 const RAIL_WIDTH = 240
 const PEEK_INSET = 8
@@ -464,7 +471,7 @@ export function NewDesign() {
     slideRail(open)
   }
 
-  const slideRail = (open: boolean, atOnce = false) => {
+  const slideRail = (open: boolean, pace: Pace | null = DRAWER) => {
     const root = shell.current
     const aside = rail.current
     if (!root || !aside) return
@@ -484,13 +491,13 @@ export function NewDesign() {
       SLIDE_VARS.forEach((name) => root.style.removeProperty(name))
       if (open) root.style.removeProperty('--nd-rail-now')
     }
-    if (atOnce || reducedMotion() || document.hidden) {
+    if (!pace || reducedMotion() || document.hidden) {
       frame(to)
       done()
       return
     }
-    const duration = Math.max(140, (DRAWER_MS * Math.abs(to - from)) / full)
-    sliding.current = tween(from, to, duration, easeDrawer, frame, done)
+    const duration = Math.max(140, (pace.ms * Math.abs(to - from)) / full)
+    sliding.current = tween(from, to, duration, pace.ease, frame, done)
   }
 
   const peekFrame = (p: number) => {
@@ -629,19 +636,21 @@ export function NewDesign() {
 
   // Room for the sidebar again, or none any more. Another tab's panel folds it or gives it back at
   // once, as that panel comes up.
-  const tightWas = useRef<{ tight: boolean; on: string } | null>(null)
+  const tightWas = useRef<{ tight: boolean; on: string; beside: boolean } | null>(null)
   useLayoutEffect(() => {
     const was = tightWas.current
-    tightWas.current = { tight, on: pages.on }
+    tightWas.current = { tight, on: pages.on, beside }
     if (!was) {
       if (!railOpen) shell.current?.style.setProperty('--nd-rail-now', '0px')
       return
     }
     if (was.tight === tight || !railKept) return
-    if (tight) return slideRail(false, was.on !== pages.on)
+    const withPanel = beside ? WITH_PANEL_IN : kept.open ? WITH_PANEL_WIDE : WITH_PANEL_OUT
+    const pace = was.on !== pages.on ? null : was.beside === beside ? DRAWER : withPanel
+    if (tight) return slideRail(false, pace)
     window.clearTimeout(peekTimer.current)
     if (peek) pinPeek()
-    else slideRail(true, was.on !== pages.on)
+    else slideRail(true, pace)
   }, [tight, pages.on])
 
   // Over the page it goes as a menu does: with a press beside it.

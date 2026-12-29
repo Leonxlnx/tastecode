@@ -292,7 +292,7 @@ describe('a window with no room for the sidebar', () => {
   const shell = () => host.querySelector<HTMLElement>('.nd')!
   const rail = () => shell().getAttribute('data-rail')
   const over = () => shell().hasAttribute('data-peek')
-  const button = (label: string) => host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  const button = (label: string) => host.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
   const press = (label: string) => act(async () => button(label)!.click())
   const slid = () => act(async () => new Promise((done) => setTimeout(done, 600)))
   const start = async (width: number, panel?: { open: boolean }) => {
