@@ -1274,6 +1274,9 @@ export function createChatService(deps: {
     for (const [id, read] of helpersRead) if (read === null) helpersRead.delete(id)
     for (const chat of chats.values()) {
       if (!chat.thread) continue
+      // It shows what runs there from here on, which may have been started elsewhere since a Stop
+      // that the server has answered.
+      if (!chat.stopSent && !chat.cutting) clearTimeout(chat.stopCheck)
       // The read under way may be past what was missed, and shows only its end: once more, whole.
       if (chat.loading) chat.stale = 'whole'
       void recover(chat)
@@ -2650,6 +2653,12 @@ export function createChatService(deps: {
         })
         item.wake = go
       })
+    // A Stop that the server never heard goes before it, once the chat is read again
+    // (finishRead): behind it, it would hold this one too.
+    if (chat.cutting && !chat.stopSent && chat.loading && !steps()) {
+      await chat.reading?.catch(() => undefined)
+      if (connection.state !== 'open') return lineIsUp(chat, item)
+    }
     // Held by a Stop, now or while something else was asked for it: it stays with the others.
     if (chat.held) item.yielded = true
     if (steps()) return false

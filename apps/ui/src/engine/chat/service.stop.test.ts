@@ -355,6 +355,24 @@ describe('Stop', () => {
     expect(h.asked('thread.interrupt')).toHaveLength(1)
   })
 
+  it('shows the turn that runs on, and does not stop it, once you have written again', async () => {
+    const h = await working({
+      'thread.interrupt': () => ({}),
+      // The server still has the turn: a Stop now would hold this message too.
+      'thread.sendTurn': ({ clientSubmissionId }: { clientSubmissionId: string }) => ({
+        queued: true,
+        queuedTurn: { id: clientSubmissionId, text: 'now this', attachments: [], createdAt: 5 },
+      }),
+    })
+    h.stop()
+    await wait()
+    h.send('now this')
+    await wait(STOP_CHECK_MS * 3)
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    expect(h.state()).toBe('running')
+    expect(h.asked('thread.sendTurn')).toHaveLength(1)
+  })
+
   it('shows a turn running that no Stop ends', async () => {
     const h = await working({ 'thread.interrupt': () => ({}) })
     h.stop()
@@ -494,6 +512,7 @@ describe('Stop in a new chat, before the server has it', () => {
 })
 
 describe('Stop while the connection is away', () => {
+  const lost = () => Object.assign(new Error('gone'), { name: 'IndeterminateRequestError' })
   const LONG = STOP_CHECK_MS * 8
   /** What the server was asked to do in the chat, in this order. */
   const told = (h: Awaited<ReturnType<typeof working>>) =>
@@ -579,6 +598,89 @@ describe('Stop while the connection is away', () => {
     expect(told(h)).toEqual(['start', 'interrupt', 'interrupt'])
     expect(h.state('new-1')).toBe('idle')
     expect(h.of('chat.draft')).toHaveLength(1)
+  })
+
+  it('goes before what you wrote after it, once the chat is read again', async () => {
+    const h = await quiet()
+    h.push(turnStarted('t3'))
+    h.runs(true)
+    await wait()
+    const answers = [deferred(), deferred()]
+    const [first, second] = answers
+    h.answers['thread.interrupt'] = () => answers.shift()!.promise
+    h.stop()
+    h.transport.emitState('reconnecting')
+    h.send('do this instead')
+    await wait()
+    // Its time ran out: whether the server had it is not known.
+    first!.reject(lost())
+    await wait(60_000)
+    expect(told(h)).toEqual(['interrupt'])
+
+    const read = deferred()
+    h.answers['thread.history'] = () => read.promise
+    h.transport.emitState('open')
+    await wait()
+    expect(told(h)).toEqual(['interrupt'])
+    read.resolve(runningHistory('t3', { running: true, events: [] }))
+    await wait()
+    expect(told(h)).toEqual(['interrupt', 'interrupt', 'sendTurn'])
+    h.push(turnCompleted('t3', 'interrupted'))
+    second!.resolve({})
+    h.push(turnStarted('t4'))
+    await wait(LONG)
+    expect(told(h)).toHaveLength(3)
+    expect(h.state()).toBe('running')
+  })
+
+  it('is over for a message that you sent once the connection was back', async () => {
+    const h = await quiet()
+    h.push(turnStarted('t3'))
+    h.runs(true)
+    await wait()
+    const answer = deferred()
+    h.answers['thread.interrupt'] = () => answer.promise
+    h.stop()
+    h.transport.emitState('reconnecting')
+    await wait()
+    answer.reject(lost())
+    await wait(60_000)
+    // The turn has ended meanwhile, and the list comes late.
+    h.runs(false)
+    const list = deferred()
+    h.answers['projects.list'] = () => list.promise
+    h.transport.emitState('open')
+    await wait()
+    h.send('now this')
+    await wait()
+    h.push(turnStarted('t4'))
+    h.runs(true)
+    await wait()
+    list.resolve({
+      projects: [makeProject([makeSession({ id: 'th-1', running: true, status: 'working' })])],
+    })
+    await wait(LONG)
+    expect(told(h)).toEqual(['interrupt', 'sendTurn'])
+    expect(h.state()).toBe('running')
+  })
+
+  it('ends nothing that was started elsewhere since', async () => {
+    const h = await quiet()
+    const sent = deferred()
+    h.answers['thread.sendTurn'] = () => sent.promise
+    h.send('go on')
+    await wait()
+    h.stop()
+    await wait()
+    sent.reject(new Error('turn cancelled while resuming'))
+    await wait()
+    h.transport.emitState('reconnecting')
+    await wait(60_000)
+    h.runs(true)
+    h.transport.emitState('open')
+    await wait(LONG)
+    expect(told(h)).toEqual(['sendTurn', 'interrupt'])
+    expect(h.state()).toBe('running')
   })
 
   it('ends the move that was asked for, and holds its message', async () => {
