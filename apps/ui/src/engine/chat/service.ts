@@ -75,6 +75,7 @@ import { keptFailedStarts, type FailedStart } from './failed-starts'
 import {
   createPendingQueue,
   keptOutbox,
+  LINE_WAIT_MS,
   NOT_SENT_BEFORE_CLOSE,
   NOT_SENT_BEFORE_CLOSE_MOVE,
   planOutboxRecovery,
@@ -85,6 +86,7 @@ import {
   type ReorderResult,
 } from './outbox'
 import { fenced } from './fenced'
+import { patience } from '../lib/patience'
 import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
@@ -124,6 +126,7 @@ import {
   notSent,
   startingUp,
   STOPPED_AT_START,
+  NO_LINE,
   WAITS_FOR_LINE,
   notStopped,
   SECRET_ANSWER,
@@ -354,6 +357,8 @@ type Open = {
   /** Stop was pressed while such a message waited: it and those behind it stay until you send
       again (`stopped`), or until the turn starts of a waiting one you sent (`picked`). */
   held?: 'stopped' | 'picked' | undefined
+  /** The connection did not come back in time for a message: those behind it wait no longer. */
+  lineGone?: boolean
   /** Stop ended the turn under way here, and the server has not said yet that it has ended. */
   cutting?: boolean
   /** This window asked for the end of the turn under way, by Stop or by Send now. */
@@ -2583,7 +2588,15 @@ export function createChatService(deps: {
     if (!chat.held) return
     chat.held = undefined
     waitList.refreshLocal(chat)
-    if (pending.hasPending(chat.ui)) pump(chat)
+    if (!pending.hasPending(chat.ui)) return
+    const row = chat.thread ? undefined : fresh.get(chat.ui)
+    if (row && row.summary.state !== 'running') {
+      row.summary = { ...row.summary, state: 'running' }
+      tellList()
+    }
+    chat.lineGone = false
+    if (connection.state !== 'open') startsBy(chat)
+    pump(chat)
   }
 
   /** A new message sends on what a Stop held, in the order it is shown. The server moves no chat
@@ -2617,22 +2630,31 @@ export function createChatService(deps: {
 
   /**
    * Waits for the connection while it is down. Until then the message can be taken back, changed
-   * or moved like any other that waits here; false when that happened.
+   * or moved like any other that waits here; false when that happened. Fails when it does not come
+   * back in time.
    */
   async function lineIsUp(chat: Open, item: PendingItem<PendingSendData>): Promise<boolean> {
-    if (connection.state !== 'open')
+    const steps = () => item.cancelled || item.yielded || chat.held !== undefined
+    while (connection.state !== 'open' && !chat.lineGone && !steps())
       await new Promise<void>((resolve) => {
         const go = () => {
           stop()
+          calledOff()
           item.wake = undefined
           resolve()
         }
         const stop = connection.onState((state) => state === 'open' && go())
+        const calledOff = patience(LINE_WAIT_MS, () => {
+          chat.lineGone = true
+          go()
+        })
         item.wake = go
       })
     // Held by a Stop, now or while something else was asked for it: it stays with the others.
     if (chat.held) item.yielded = true
-    return !item.cancelled && !item.yielded
+    if (steps()) return false
+    if (connection.state !== 'open') throw new Error(NO_LINE)
+    return true
   }
 
   /** Something written in it has not left this window, as the connection is down. */
@@ -2842,7 +2864,7 @@ export function createChatService(deps: {
   /** Its message was taken back and the chat not made on the server: nothing works in it. */
   function notMade(chat: Open) {
     const row = fresh.get(chat.ui)
-    if (chat.removed || !row || chat.thread || chat.onTheWay > 0) return
+    if (chat.removed || !row || chat.thread || (chat.onTheWay > 0 && !chat.held)) return
     row.summary = { ...row.summary, state: 'idle' }
     tellList()
   }
@@ -3081,6 +3103,7 @@ export function createChatService(deps: {
     target.mirror.addUser(id, shownParts(parts), at, waits)
     schedule(target)
     target.onTheWay++
+    target.lineGone = false
     if (!waits || connection.state !== 'open') startsBy(target)
     const number = ++target.written
     // Working from now: the agent may take seconds to start (a new chat's own row says so).
@@ -3146,7 +3169,6 @@ export function createChatService(deps: {
 
   function stop(ui: string) {
     const chat = chats.get(ui)
-    if (chat && !chat.thread) return callOff(chat)
     // A message on its way with no turn running: the Stop goes right behind the message. Sent
     // before it, it could find nothing to stop (the agent still starting) and be lost, and the
     // turn would run. Kept until the server has answered the message, it would never go to an
@@ -3160,12 +3182,25 @@ export function createChatService(deps: {
     if (chat) chat.stops++
     // What waits for the connection stays here, as what a Stop holds does. One sent before it is
     // with the server, or was when the connection went, and is stopped there.
-    if (chat?.thread && !busy && !chat.held && waitsForLine(chat)) {
-      if (chat.asking) {
+    if (
+      chat &&
+      !busy &&
+      !chat.held &&
+      waitsForLine(chat) &&
+      // Not in a new chat the server was asked for already: that start is called off.
+      (chat.thread || pending.waiting(chat.ui)[0]?.wake)
+    ) {
+      // So is a move under way: the start of the chat's next agent ends there.
+      if (chat.thread && (chat.asking || chat.changing)) {
         chat.stopTo = chat.written - pending.waiting(chat.ui).length
         void askStop(chat, chat.thread)
       }
-      return hold(chat)
+      hold(chat)
+      return notMade(chat)
+    }
+    if (chat && !chat.thread) {
+      if (!chat.held) callOff(chat)
+      return
     }
     if (chat?.thread && chat.onTheWay > 0 && !busy && !chat.held) {
       chat.stopTo = chat.written

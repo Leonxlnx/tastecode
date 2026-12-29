@@ -34,6 +34,7 @@ vi.mock('../../Tip', () => ({ Tip: () => null }))
 
 const { Composer } = await import('../../Composer')
 const { switchProject } = await import('../../workspace')
+const { LINE_WAIT_MS } = await import('../../engine/chat/outbox')
 
 const tell = async (message: unknown) => {
   await act(async () => {
@@ -95,28 +96,82 @@ async function typeAndEnter(text: string) {
 const sends = () => sent.filter((m) => m.type === 'chat.send')
 
 describe('Composer S024 offline guard & S034 worktree git hold', () => {
-  it('S024: keeps prompt in box and shows offline alert when disconnected after roster is ready, never auto-sending on reconnect', async () => {
+  const alert = () => container.querySelector('[role="alert"]')?.textContent
+  const status = () => container.querySelector('.yl-chat__note[role="status"]')?.textContent
+  const ready = async (state: string) => {
     gitMock.readGit.mockResolvedValue({ branch: 'main', branches: ['main'] })
     gitMock.readChanges.mockResolvedValue({ repo: true, branch: 'main', files: [] })
 
     await act(async () => root.render(<Composer />))
     await tell({ type: 'agents.state', complete: true, agents: [codex] })
-    await tell({ type: 'engine.state', state: 'open' })
+    await tell({ type: 'engine.state', state })
+  }
 
-    // Server disconnects after roster is loaded.
+  // The chat keeps it, shows it and brings it back (engine/chat/service.sent.test.ts).
+  it('hands a message to its chat while the connection is only away, once', async () => {
+    await ready('open')
     await tell({ type: 'engine.state', state: 'reconnecting' })
-    const field = await typeAndEnter('do not vanish offline')
+    const field = await typeAndEnter('goes by itself')
+    expect(sends()).toEqual([expect.objectContaining({ parts: [{ text: 'goes by itself' }] })])
+    expect(field.textContent).toBe('')
+    expect(alert()).toBeUndefined()
 
+    await tell({ type: 'engine.state', state: 'open' })
+    await flush()
+    expect(sends()).toHaveLength(1)
+  })
+
+  it('S024: keeps the words in the box when no server is there to come back, and sends nothing later', async () => {
+    await ready('gone')
+    const field = await typeAndEnter('do not vanish offline')
     expect(sends()).toEqual([])
     expect(field.textContent).toBe('do not vanish offline')
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('wasn’t sent')
+    expect(alert()).toContain('wasn’t sent')
 
-    // Reconnects: alert goes away, prompt stays in box, NOTHING auto-sends.
     await tell({ type: 'engine.state', state: 'open' })
     await flush()
     expect(sends()).toEqual([])
     expect(field.textContent).toBe('do not vanish offline')
-    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(alert()).toBeUndefined()
+  })
+
+  it('holds a message in the box until the first connection, says so, and sends it once', async () => {
+    vi.useFakeTimers()
+    try {
+      await ready('connecting')
+      const field = await typeAndEnter('early bird')
+      expect(sends()).toEqual([])
+      expect(status()).toBeUndefined()
+      await act(async () => vi.advanceTimersByTimeAsync(4000))
+      expect(status()).toBe('Waiting for the connection')
+      expect(field.textContent).toBe('early bird')
+
+      await tell({ type: 'engine.state', state: 'open' })
+      await flush()
+      expect(sends()).toHaveLength(1)
+      expect(field.textContent).toBe('')
+      expect(status()).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds it no longer than a chat does, and says that it was not sent', async () => {
+    vi.useFakeTimers()
+    try {
+      await ready('connecting')
+      const field = await typeAndEnter('too late')
+      await act(async () => vi.advanceTimersByTimeAsync(LINE_WAIT_MS + 1000))
+      expect(status()).toBeUndefined()
+      expect(alert()).toContain('wasn’t sent')
+
+      await tell({ type: 'engine.state', state: 'open' })
+      await flush()
+      expect(sends()).toEqual([])
+      expect(field.textContent).toBe('too late')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('S034 Report 2: holds a Worktree send while git is pending and sends with isolate:true once git confirms repo', async () => {

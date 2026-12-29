@@ -56,6 +56,7 @@ import { insertInField, isInserting } from './features/composer/insert'
 import { WorkflowButton } from './features/fleet/WorkflowButton'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { useEngineState } from './features/sidebar/store'
+import { WAITS_FOR_LINE } from './engine/chat/words'
 import { useLimitDisplay } from './features/usage/limitDisplay'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
@@ -616,14 +617,13 @@ export function Composer({
   const readFailed = Boolean(chat && readStatus.failed)
   const serverFailed = useServerStartFailure() !== null
   const engineState = useEngineState()
-  // While disconnected from the server (after startup, or whenever the box would otherwise
-  // send), keep the words in the box instead of clearing the draft into an offline queue (S024).
+  const dialling = engineState === 'connecting' || engineState === 'reconnecting'
+  // No server comes by itself: the words stay in the box (S024). While the line only went, a
+  // message goes to its chat, waits there and is back here if the line stays away too long.
   const serverDown =
-    serverFailed ||
-    (real() &&
-      engineState !== null &&
-      engineState !== 'open' &&
-      (engineState !== 'connecting' || ready))
+    serverFailed || (real() && engineState !== null && engineState !== 'open' && !dialling)
+  // Never connected yet: what the window knows of the chats is from last time, so it is held here.
+  const unopened = real() && engineState === 'connecting'
   // The attachments that kept the last message from going, by name, until the next send.
   const [unread, setUnread] = useState<string[]>([])
   // Why a command did nothing, until the words change or are sent.
@@ -631,12 +631,18 @@ export function Composer({
   const firstText = parts[0] && 'text' in parts[0] ? parts[0].text.trimStart() : ''
   const heldCommandReady =
     chatRead && roster.complete && written && /^\/(model|effort|parallel)\b/i.test(firstText)
-  const { hold, unsent, readUnsent } = useHeldSend({
+  const { hold, unsent, waits, readUnsent } = useHeldSend({
     parts,
-    ready: (ready || heldCommandReady) && !worktreePending && !worktreeBlocked && !serverDown,
-    settled: roster.complete && (chatRead || readFailed) && !worktreePending,
+    ready:
+      (ready || heldCommandReady) &&
+      !worktreePending &&
+      !worktreeBlocked &&
+      !serverDown &&
+      !unopened,
+    settled: roster.complete && (chatRead || readFailed) && !worktreePending && !unopened,
     form,
     failed: serverDown,
+    away: real() && dialling,
     readFailed,
   })
   const waitsForFiles = useFilesFirst({
@@ -1233,6 +1239,7 @@ export function Composer({
       folder === null ||
       !chatRead ||
       serverDown ||
+      unopened ||
       worktreePending ||
       worktreeBlocked
     ) {
@@ -1559,6 +1566,10 @@ export function Composer({
           {serverFailed
             ? `This message wasn’t sent: ${PRODUCT_NAME}’s server isn’t running.`
             : `This message wasn’t sent: ${PRODUCT_NAME} isn’t connected to its server.`}
+        </p>
+      ) : waits ? (
+        <p className="yl-chat__note" role="status">
+          {WAITS_FOR_LINE}
         </p>
       ) : worktreeBlocked ? (
         <p className="yl-chat__note" role="alert">
