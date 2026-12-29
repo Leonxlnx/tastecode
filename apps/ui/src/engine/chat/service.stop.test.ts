@@ -170,6 +170,10 @@ describe('Stop', () => {
     await wait()
     expect(h.asked('thread.interrupt')).toHaveLength(1)
     h.transport.emitState('reconnecting')
+    const lost = new Error('Connection to the server was closed.')
+    lost.name = 'IndeterminateRequestError'
+    h.heard.reject(lost)
+    await wait()
     h.transport.emitState('open')
     await wait(500)
     expect(h.asked('thread.interrupt')).toHaveLength(2)
@@ -179,6 +183,49 @@ describe('Stop', () => {
     h.push({ type: 'item.delta', turnId: 't1', itemId: 'm1', textDelta: 'went on' })
     await wait()
     expect(h.since(later)).toEqual([])
+  })
+
+  it('leaves it at one Stop while the server has yet to answer, whatever is read meanwhile', async () => {
+    const h = await working()
+    h.stop()
+    h.send('do this instead')
+    await wait()
+    // The chat is read again and still running there: a second Stop would take the message back.
+    h.transport.emitState('reconnecting')
+    h.transport.emitState('open')
+    await wait(500)
+    expect(h.asked('thread.history')).toHaveLength(2)
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    expect(h.state()).toBe('running')
+  })
+
+  it('reads the chat anew once it is looked at, also when the end came with a reconnect', async () => {
+    let ended = false
+    const h = await working({
+      'thread.history': () =>
+        ended
+          ? {
+              ...runningHistory(),
+              running: false,
+              events: [{ seq: 9, event: turnCompleted('t1', 'interrupted') }],
+            }
+          : runningHistory(),
+    })
+    h.stop()
+    h.push(itemStarted({ id: 'c2', type: 'command', command: 'npm run build' }))
+    await wait()
+    ended = true
+    h.transport.emitState('reconnecting')
+    h.transport.emitState('open')
+    await wait(500)
+    const read = h.asked('thread.history').length
+    // Nothing is added under the eye.
+    await wait(5000)
+    expect(h.asked('thread.history')).toHaveLength(read)
+    h.service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    h.service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    expect(h.asked('thread.history')).toHaveLength(read + 1)
   })
 
   it('puts a chat at rest at once that is not open here', async () => {

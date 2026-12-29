@@ -322,6 +322,8 @@ type Open = {
   asking: boolean
   /** That Stop, once the server was asked for it: done when it answered. */
   stopAsked?: Promise<void> | undefined
+  /** The last Stop the server was asked for, until it answers. */
+  stopSent?: Promise<unknown> | undefined
   /** How many messages to it are on their way: sent from the window, not yet answered by the
       server. */
   onTheWay: number
@@ -1470,8 +1472,11 @@ export function createChatService(deps: {
     // Still the turn that Stop ended here: the server is at it, or never heard of that Stop.
     const cutHere = history.running && chat.mirror.cutting !== undefined
     if (cutHere) {
-      chat.stopAsked = undefined
-      void askStop(chat, chat.thread!)
+      // One it has yet to answer is that Stop: a second would be for what was sent since.
+      if (!chat.stopSent) {
+        chat.stopAsked = undefined
+        void askStop(chat, chat.thread!)
+      }
     } else cutDone(chat, history.running)
     const under = (history.running && !cutHere) || chat.elsewhere
     // The log can end mid-turn with nothing under way (the app was closed on it).
@@ -1505,6 +1510,8 @@ export function createChatService(deps: {
     else if (waitList.rests(chat)) notPicked(chat)
     rested(chat)
     if (chat.stale) behind(chat)
+    // A turn that Stop cut short ended in what was read: as after its end heard live.
+    else if (chat.mirror.short) chat.stale = 'whole'
     if (chat.wantAll) askOlder(chat, true)
   }
 
@@ -2351,9 +2358,19 @@ export function createChatService(deps: {
     else if (last) turnEnded(chat, last.event)
   }
 
+  function sendStop(chat: Open, threadId: string): Promise<unknown> {
+    const sent = request('thread.interrupt', { threadId })
+    chat.stopSent = sent
+    const answered = () => {
+      if (chat.stopSent === sent) chat.stopSent = undefined
+    }
+    sent.then(answered, answered)
+    return sent
+  }
+
   /** Asks the server to end the turn under way. */
   function endTurn(chat: Open, threadId: string): Promise<unknown> {
-    const asked = request('thread.interrupt', { threadId })
+    const asked = sendStop(chat, threadId)
     chat.endsTurn = true
     chat.ending = asked
     // Not taken: the next one asks anew.
@@ -2892,7 +2909,7 @@ export function createChatService(deps: {
     // Asked before: that turn may have ended since, and the next one's end is not this Stop's.
     if (!chat.stopAsked) chat.endsTurn = true
     const { stops } = chat
-    chat.stopAsked ??= request('thread.interrupt', { threadId }).then(
+    chat.stopAsked ??= sendStop(chat, threadId).then(
       () => {
         if (chat.stops === stops) cutDone(chat)
       },
