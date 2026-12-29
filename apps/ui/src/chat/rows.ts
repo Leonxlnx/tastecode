@@ -9,6 +9,7 @@ export type Row =
   | { kind: 'item'; item: Other; turn: number }
 
 type TurnEnd = Extract<ChatItem, { kind: 'turn' }>
+type NoticeItem = Extract<ChatItem, { kind: 'notice' }>
 
 /** An ended turn's work, folded into one row over its answer: the steps and the short
     texts the agent wrote on the way, in order (`rows`), under one "Worked for" line. */
@@ -121,8 +122,9 @@ const oneOfMany = (row: Row) =>
 /** What of a turn's rows stays in sight when they fold: what doesn't fold, and what the agent
     said to a message of yours sent meanwhile. Of the times the conversation was compacted only
     the last does: with the work between them folded away they would all stand in one place, and
-    each has its own in what folds. So with the times the service was asked again; what the
-    chosen mode allowed is said beside its step. */
+    each has its own in what folds. So with the times it could not be, which a later one that
+    worked does not hide, and the times the service was asked again; what the chosen mode allowed
+    is said beside its step. */
 function stays(rows: Row[]) {
   const kept: Row[] = []
   const last = new Map(rows.map((row) => [oneOfMany(row), row]))
@@ -430,6 +432,10 @@ function rowsWith(list: ChatItem[], fold: boolean) {
     }
     endRun()
     begin()
+    // Of two lines of a kind that nothing drawn stands between any more (what it thought is
+    // hidden), the last is there. The server and the mirror join the others.
+    const above = item.kind === 'notice' && item.of ? rows.at(-1) : undefined
+    if (above?.turn === turn && oneOfMany(above as Row) === (item as NoticeItem).of) rows.pop()
     if (fold && item.kind === 'turn') {
       const last = rows.at(-1)
       const cut = item.cut || item.limit

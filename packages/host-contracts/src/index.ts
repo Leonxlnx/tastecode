@@ -835,9 +835,10 @@ export type ChatItem =
       kind: 'notice'
       text: string
       tone?: 'warn'
-      /** A line a long turn can have many of: the conversation was compacted, the service was
-          asked again until it answered, the chosen mode allowed a step. */
-      of?: 'compaction' | 'retry' | 'allowed'
+      /** A line a long turn can have many of: the conversation was compacted, or could not be
+          (`failed`), the service was asked again until it answered, the chosen mode allowed a
+          step. */
+      of?: 'compaction' | 'failed' | 'retry' | 'allowed'
     }
   | { id: string; kind: 'wrap'; recap: string; ask?: string; replies?: string[]; closed?: boolean }
   | {

@@ -1187,6 +1187,53 @@ describe('asks', () => {
       ])
   })
 
+  it('joins lines across a message of yours that waits, and puts them before it', () => {
+    const line = (id: string) => ({
+      id,
+      type: 'notice' as const,
+      text: 'Compacting the conversation',
+    })
+    const done = (id: string) => end({ ...line(id), text: 'Compacted the conversation' })
+    const error: DomainEvent = { type: 'thread.error', threadId: 'th', message: 'Held' }
+    const drawn = (chat: ChatMirror) =>
+      chat
+        .history()
+        .items.flatMap((one) =>
+          one.kind === 'notice' ? [one.text] : one.kind === 'user' ? [one.id] : [],
+        )
+    const chat = run([started(), begin(line('c1')), done('c1')])
+    chat.addUser('q', [{ text: 'next' }], 5, true)
+    for (const event of [begin(line('c2')), done('c2')]) chat.apply(event)
+    expect(drawn(chat)).toEqual(['Compacted the conversation 2 times', 'q'])
+    // The server says the message while the third is under way: that began before it.
+    chat.apply(begin(line('c3')))
+    const said = { id: 'q', type: 'message' as const, role: 'user' as const, text: 'next' }
+    chat.apply(end(said))
+    chat.apply(done('c3'))
+    expect(drawn(chat)).toEqual(['Compacted the conversation 3 times', 'q'])
+
+    const held = run([error])
+    held.addUser('q', [{ text: 'next' }], 5, true)
+    held.apply(error)
+    expect(drawn(held)).toEqual(['Held', 'q'])
+  })
+
+  it('keeps an error of an older page beside one of the newest', () => {
+    const error = (message: string): DomainEvent => ({
+      type: 'thread.error',
+      threadId: 'th',
+      message,
+    })
+    const [older, newest] = [mirror(), mirror()]
+    older.replay(log([error('Older trouble')]))
+    newest.replay(log([error('Newer trouble')], 2))
+    newest.join(older)
+    expect(newest.history().items).toEqual([
+      expect.objectContaining({ text: 'Older trouble' }),
+      expect.objectContaining({ text: 'Newer trouble' }),
+    ])
+  })
+
   it('says once that the mode allowed all that waited for a yes', () => {
     const asks = ['a1', 'a2', 'a3'].map((id): DomainEvent => ({
       type: 'approval.requested',
@@ -1493,7 +1540,7 @@ describe('a failure', () => {
     ])
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'turn:t1', state: 'done' }),
-      { id: 'error:1', kind: 'notice', text: 'The agent stopped answering', tone: 'warn' },
+      { id: 'error:3', kind: 'notice', text: 'The agent stopped answering', tone: 'warn' },
     ])
   })
 

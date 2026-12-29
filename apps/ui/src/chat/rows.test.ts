@@ -348,6 +348,22 @@ describe('chatRowsOf', () => {
     ])
   })
 
+  it('draws the last of two lines of a kind with nothing drawn between them', () => {
+    const line = (id: string, of: string) =>
+      ({ id, kind: 'notice', text: 'x', of }) as unknown as ChatItem
+    // As when what the agent thought between them is hidden.
+    const { rows, starts } = chatRowsOf([
+      user('u1'),
+      line('f1', 'failed'),
+      line('c1', 'compaction'),
+      line('c2', 'compaction'),
+      tool('t1'),
+      line('c3', 'compaction'),
+    ])
+    expect(rows.map(name)).toEqual(['u1', 'f1', 'c2', 'steps:1', 'c3'])
+    expect(starts).toEqual([0])
+  })
+
   it('keeps a question in sight that the agent stopped waiting for', () => {
     const letGo = (id: string, how: object) =>
       ({ ...question(id, 'answered'), letGo: how }) as unknown as ChatItem
