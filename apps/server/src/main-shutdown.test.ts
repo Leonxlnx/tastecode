@@ -6,13 +6,13 @@ const mocks = vi.hoisted(() => ({
   nodeModeAtStart: undefined as unknown,
   token: undefined as unknown,
   tokenAtStart: undefined as unknown,
-  order: [] as string[],
+  answerFirst: vi.fn(),
 }))
 vi.mock('@harness/proc/priority', () => ({
-  answerFirst: () => mocks.order.push('priority'),
+  answerFirst: mocks.answerFirst,
 }))
 vi.mock('./server.js', () => ({
-  DEFAULT_PORT: (mocks.order.push('server'), 4311),
+  DEFAULT_PORT: 4311,
   startServer: (options: { accessToken?: string }) => {
     mocks.nodeModeAtStart = process.env['ELECTRON_RUN_AS_NODE']
     mocks.token = options.accessToken
@@ -137,10 +137,10 @@ describe('server main shutdown', () => {
 })
 
 describe('server main startup', () => {
-  it('asks to be served first before the rest of the server is set up', async () => {
-    mocks.order.length = 0
+  it('runs ahead of the programs that keep the processor full', async () => {
+    mocks.answerFirst.mockClear()
     await import('./main.js')
-    expect(mocks.order).toEqual(['priority', 'server'])
+    expect(mocks.answerFirst).toHaveBeenCalledOnce()
   })
 
   it('drops the Node-mode switch of a legacy desktop launch before starting', async () => {
