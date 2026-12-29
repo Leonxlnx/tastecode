@@ -35,6 +35,8 @@ const TELL_FROM_MS = 5_000
 type Compacted = {
   item: Item
   said: string
+  /** What the line said before this one, which it tells too. */
+  before?: string | undefined
   /** Claude said only that it went well: the sizes follow in a message of their own. */
   unsized: boolean
   /** Claude went on since: what comes now is another one. */
@@ -139,7 +141,7 @@ export class ClaudeWaits {
     if (last && said !== undefined) {
       if (ran) this.#settle(ran)
       this.#settle(last.item, said)
-      this.#compacted = { item: last.item, said, unsized, past: false }
+      this.#compacted = { item: last.item, said, before: last.said, unsized, past: false }
       return
     }
     const item = ran ?? this.#start(turnId, COMPACTING)
@@ -152,7 +154,10 @@ export class ClaudeWaits {
     const last = this.#compacted
     if (!last?.unsized || (turnId !== undefined && last.item.turnId !== turnId)) return false
     last.unsized = false
-    last.said = joinedWaits(last.said, boundaryLine(message)) ?? last.said
+    const line = boundaryLine(message)
+    // From the first size to the last; with none before it, only the count is kept.
+    const whole = joinedWaits(last.before, line)
+    last.said = (whole === line ? undefined : whole) ?? joinedWaits(last.said, line) ?? last.said
     this.#settle(last.item, last.said)
     return true
   }
