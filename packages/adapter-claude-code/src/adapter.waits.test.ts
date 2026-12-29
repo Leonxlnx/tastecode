@@ -133,10 +133,13 @@ describe('what Claude waits for in the middle of a turn', () => {
       }),
     )
     const said = 'Compacted the conversation: 168k tokens are now 21k'
-    expect(lines().slice(1)).toEqual([`started: ${said}`])
+    expect(lines().slice(1)).toEqual([
+      'completed: Compacted the conversation',
+      `completed: ${said}`,
+    ])
     // The context reading at the turn's end is the one after it.
     await say(result)
-    expect(lines().slice(2)).toEqual([`completed: ${said}`])
+    expect(lines()).toHaveLength(3)
     expect(new Set(notices().map((item) => item.id)).size).toBe(1)
     const usage = events.flatMap((event) => (event.type === 'usage.updated' ? [event.usage] : []))
     expect(usage.at(-1)).toMatchObject({ totalTokens: 21_400 })
@@ -246,6 +249,42 @@ describe('what Claude waits for in the middle of a turn', () => {
       await adapter.dispose()
     })
 
+    it('has told how it went before anything else can happen, such as a Stop', async () => {
+      for (const [ended, line] of [
+        [
+          [worked, boundary(168_300, 21_400)],
+          'Compacted the conversation: 168k tokens are now 21k',
+        ],
+        [[failed], 'The conversation could not be compacted: Prompt is too long'],
+      ] as const) {
+        const { adapter, say, notices } = await runningTurn()
+        await say(compacting)
+        for (const message of ended) await say(message)
+        // No answer and no end of the turn: the app can close here.
+        expect(notices().at(-1)).toMatchObject({ status: 'completed', text: line })
+        expect(shown(notices())).toEqual([line])
+        await adapter.dispose()
+        expect(shown(notices())).toEqual([line])
+      }
+    })
+
+    it('counts one once in whatever order Claude Code reports it', async () => {
+      const line = 'Compacted the conversation: 168k tokens are now 21k'
+      const sizes = boundary(168_300, 21_400)
+      for (const order of [
+        [compacting, worked, sizes, answer, result],
+        [compacting, sizes, worked, answer, result],
+        [compacting, worked, answer, sizes, result],
+        [compacting, worked, result, sizes],
+        [sizes, answer, result],
+      ]) {
+        const { adapter, say, notices } = await runningTurn()
+        for (const message of order) await say(message)
+        expect(shown(notices())).toEqual([line])
+        await adapter.dispose()
+      }
+    })
+
     it('says nothing in the chat of a helper that compacts its own conversation', async () => {
       const { adapter, events, say, notices } = await runningTurn()
       await say({ ...compacting, parent_tool_use_id: 'toolu_1' })
@@ -273,7 +312,14 @@ describe('what Claude waits for in the middle of a turn', () => {
       await say(compacting)
       await say(worked)
       await say(boundary(168_300, 21_400))
-      expect(shown(notices())).toEqual(['Compacted the conversation: 168k tokens are now 21k'])
+      const line = 'Compacted the conversation: 168k tokens are now 21k'
+      expect(shown(notices())).toEqual([line])
+      await say(compacting)
+      await say(failed)
+      expect(shown(notices())).toEqual([
+        line,
+        'The conversation could not be compacted: Prompt is too long',
+      ])
       await adapter.dispose()
     })
   })

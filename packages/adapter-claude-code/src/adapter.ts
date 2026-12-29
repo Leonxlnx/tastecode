@@ -75,7 +75,7 @@ import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { asksIn, PERMISSION_MODE } from './permission-mode.js'
 import { readOnlyOptions } from './read-only.js'
 import { ClaudeSubagents } from './subagents.js'
-import { boundaryLine, ClaudeWaits } from './waits.js'
+import { ClaudeWaits } from './waits.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
 export { CLAUDE_CAPABILITIES } from './capabilities.js'
@@ -2878,9 +2878,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         // What the context holds from here on: the turn's end tells it.
         const left = message.compact_metadata?.post_tokens
         if (left) this.#contextTokens = left
-        // Claude Code also compacts a chat that rests.
-        if (!this.#activeTurnId) this.#showNotice(message.uuid, boundaryLine(message))
       }
+      // Claude Code also compacts a chat that rests.
+      const rested = own && !this.#activeTurnId ? this.#waits.atRest(message) : undefined
+      if (rested !== undefined) this.#showNotice(message.uuid, rested)
       const turnId = this.#interruptRequested ? undefined : this.#activeTurnId
       if (own && turnId && this.#waits.onSystem(message, turnId)) {
         // The result of a /compact can say the same once more.

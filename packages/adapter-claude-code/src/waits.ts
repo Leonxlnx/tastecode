@@ -5,8 +5,9 @@
  * wait is one `notice` item: started when it begins, completed with how it went. One the turn
  * ended in is completed as failed: the turn says itself how it ended.
  *
- * A compaction can be tried again, or follow another at once. That is still one wait, so its item
- * stays open, saying how it went, until Claude does something else.
+ * A compaction can be tried again, or follow another at once. Its line is finished as soon as it
+ * is known how it went, since a Stop can come next; what follows before Claude does something
+ * else is told in that same line, and the item it ran under leaves none.
  *
  * The system messages are the Agent SDK's (`status`, `compact_boundary`, `api_retry`), as its
  * types declare them.
@@ -30,20 +31,22 @@ type BoundaryMessage = Extract<SystemMessage, { subtype: 'compact_boundary' }>
     waits this long, a second one always. */
 const TELL_FROM_MS = 5_000
 
-type Compacting = {
+/** The line of the last compaction that is over. */
+type Compacted = {
   item: Item
-  /** How it went so far; none while the first try runs. */
-  said?: string | undefined
-  /** Claude said that it went well; the sizes follow in a message of their own. */
+  said: string
+  /** Claude said only that it went well: the sizes follow in a message of their own. */
   unsized: boolean
+  /** Claude went on since: what comes now is another one. */
+  past: boolean
 }
 
 export class ClaudeWaits {
   readonly #emit: (event: DomainEvent) => void
   #count = 0
-  #compacting: Compacting | undefined
-  /** One that was over before its sizes came. */
-  #unsized: Compacting | undefined
+  /** The compaction under way. */
+  #compacting: Item | undefined
+  #compacted: Compacted | undefined
   #retrying: { item: Item; was: string; attempt: number } | undefined
 
   constructor(emit: (event: DomainEvent) => void) {
@@ -54,17 +57,19 @@ export class ClaudeWaits {
   onSystem(message: SystemMessage, turnId: string): boolean {
     if (message.subtype === 'status') {
       if (message.status === 'compacting') {
-        this.#compacts(turnId)
+        // Claude says so again while it runs.
+        this.#compacting ??= this.#start(turnId, COMPACTING)
         return true
       }
-      if (message.compact_result === 'success')
-        (this.#compacting ?? this.#begin(turnId)).unsized = true
-      if (message.compact_result === 'failed')
-        this.#wentSo(notCompactedLine(message.compact_error?.trim().split('\n', 1)[0]), turnId)
+      // Its boundary may have told already that it went well.
+      const told = !this.#compacting && this.#compacted && !this.#compacted.past
+      if (message.compact_result === 'success' && !told) this.#wentSo(compactedLine(), turnId, true)
+      if (message.compact_result === 'failed') this.#wentSo(failedLine(message), turnId)
       return message.compact_result !== undefined
     }
     if (message.subtype === 'compact_boundary') {
-      this.#wentSo(boundaryLine(message), turnId)
+      if (this.#compacting || !this.#sized(message, turnId))
+        this.#wentSo(boundaryLine(message), turnId)
       return true
     }
     if (message.subtype === 'api_retry') {
@@ -72,6 +77,19 @@ export class ClaudeWaits {
       return true
     }
     return false
+  }
+
+  /**
+   * The line of a compaction in a chat that rests, which has no turn to wait in: undefined while
+   * there is nothing to say, or when the message belongs to the turn that just ended.
+   */
+  atRest(message: SystemMessage): string | undefined {
+    if (message.subtype === 'status') {
+      if (message.status === 'compacting') this.#compacted = undefined
+      return message.compact_result === 'failed' ? failedLine(message) : undefined
+    }
+    if (message.subtype !== 'compact_boundary' || this.#sized(message)) return undefined
+    return boundaryLine(message)
   }
 
   /** Claude's answer arrives: what it waited for is there. */
@@ -112,50 +130,38 @@ export class ClaudeWaits {
     return item
   }
 
-  /** A compaction runs; Claude says so again while it does. */
-  #compacts(turnId: string): void {
-    const open = this.#compacting ?? this.#begin(turnId)
-    if (open.unsized) this.#wentSo(compactedLine(), turnId)
-    if (open.item.text !== COMPACTING) open.item = this.#tell(open.item, COMPACTING)
-  }
-
-  #begin(turnId: string): Compacting {
-    this.#unsized = undefined
-    return (this.#compacting = { item: this.#start(turnId, COMPACTING), unsized: false })
-  }
-
   /** One went so; an older Claude Code says nothing before that. */
-  #wentSo(line: string, turnId: string): void {
-    const late = this.#unsized
-    if (!this.#compacting && late?.item.turnId === turnId) {
-      this.#unsized = undefined
-      return this.#settle(late.item, joinedWaits(late.said, line) ?? line)
-    }
-    const open = this.#compacting ?? this.#begin(turnId)
-    open.unsized = false
-    const said = open.said === undefined ? line : joinedWaits(open.said, line)
-    if (said === undefined) {
-      // One worked and the next did not: both are told.
-      this.#settle(open.item, open.said)
-      open.item = this.#start(turnId, line)
-    } else open.item = this.#tell(open.item, said)
-    open.said = said ?? line
-  }
-
-  #endCompacting(): void {
-    const open = this.#compacting
-    if (!open) return
+  #wentSo(line: string, turnId: string, unsized = false): void {
+    const ran = this.#compacting
     this.#compacting = undefined
-    this.#unsized = open.unsized ? open : undefined
-    const line = compactedLine()
-    this.#settle(open.item, open.unsized ? (joinedWaits(open.said, line) ?? line) : open.said)
+    const last = this.#compacted
+    const said = last && !last.past ? joinedWaits(last.said, line) : undefined
+    if (last && said !== undefined) {
+      if (ran) this.#settle(ran)
+      this.#settle(last.item, said)
+      this.#compacted = { item: last.item, said, unsized, past: false }
+      return
+    }
+    const item = ran ?? this.#start(turnId, COMPACTING)
+    this.#settle(item, line)
+    this.#compacted = { item, said: line, unsized, past: false }
   }
 
-  /** What an open wait says now. */
-  #tell(item: Item, text: string): Item {
-    const told = { ...item, text }
-    this.#emit({ type: 'item.started', item: told })
-    return told
+  /** The sizes of the last one, which was over before they came: says whether they were its. */
+  #sized(message: BoundaryMessage, turnId?: string): boolean {
+    const last = this.#compacted
+    if (!last?.unsized || (turnId !== undefined && last.item.turnId !== turnId)) return false
+    last.unsized = false
+    last.said = joinedWaits(last.said, boundaryLine(message)) ?? last.said
+    this.#settle(last.item, last.said)
+    return true
+  }
+
+  /** Claude goes on, or the turn is over. */
+  #endCompacting(): void {
+    if (this.#compacting) this.#settle(this.#compacting)
+    this.#compacting = undefined
+    if (this.#compacted) this.#compacted.past = true
   }
 
   /** `said`: how it went; without it the wait led nowhere. */
@@ -167,8 +173,12 @@ export class ClaudeWaits {
   }
 }
 
+function failedLine(message: Extract<SystemMessage, { subtype: 'status' }>): string {
+  return notCompactedLine(message.compact_error?.trim().split('\n', 1)[0])
+}
+
 /** The line of a compaction that is over. */
-export function boundaryLine(message: BoundaryMessage): string {
+function boundaryLine(message: BoundaryMessage): string {
   const { pre_tokens: from, post_tokens: to } = message.compact_metadata ?? {}
   return compactedLine(from && to && to < from ? { from: short(from), to: short(to) } : undefined)
 }
