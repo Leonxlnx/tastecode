@@ -53,6 +53,14 @@
   -webkit-app-region: no-drag;
 }
 
+/* Keep the top row clear of Settings until the centred 940px sheet has 80px on
+   each side. The Mac window buttons end at 76px. */
+@media (width < 1100px) {
+  [data-platform='darwin']:not([data-fullscreen]) .f-set {
+    max-height: calc(100vh - 2 * var(--nd-head-h));
+  }
+}
+
 .f-set[data-closing] {
   pointer-events: none;
   animation: f-set-out 110ms ease-in both;
