@@ -9,7 +9,7 @@
  * Without TasteCode's server there's no usage, and Settings leaves the page out. State:
  * features/usage/usage.ts. Styles: styles/features/usage.css.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Agent, AgentAccount, UsageAgent, UsageHistory, UsagePeriod } from '@yolren/contracts'
 import { logoFor, nameOf, planName, useAgents, useNow } from '../agents'
 import { sameSource } from '../engine/core/sources'
@@ -203,7 +203,11 @@ export function Usage() {
 
 // ── what is left of the plans ──
 
-/** Every signed-in account with a plan, and how far into each of its limits it is. */
+/** As many limits stand beside each other; the others go under them, in the same columns. */
+const LIMITS_BESIDE = 3
+
+/** Every signed-in account with a plan, and how far into each of its limits it is: one grid, so that
+    the names, and the first, second and third limit of every account, stand under each other. */
 function PlanLimits({ now }: { now: number }) {
   const { agents, complete } = useAgents()
   const display = useLimitDisplay()
@@ -214,6 +218,10 @@ function PlanLimits({ now }: { now: number }) {
       .map((account) => ({ agent, account })),
   )
   if (plans.length === 0) return null
+  const most = Math.max(...plans.map(({ account }) => account.limits.length))
+  const columns: CSSProperties & Record<'--limits', number> = {
+    '--limits': Math.min(most, LIMITS_BESIDE),
+  }
   return (
     <>
       <Heading title="Your plans">
@@ -227,7 +235,7 @@ function PlanLimits({ now }: { now: number }) {
           ]}
         />
       </Heading>
-      <div className="yl-set__sheet">
+      <div className="yl-set__sheet f-usage-plans" style={columns}>
         {plans.map(({ agent, account }) => (
           <Plan
             key={`${agent.id}:${account.id}`}
@@ -254,21 +262,24 @@ function Plan({
   now: number
 }) {
   const name = nameOf(agent, account)
+  const plan = account.plan ? planName(account.plan) : ''
+  // An account that is known by its plan or its agent alone has no name of its own to say.
+  const who = name === agent.name || name === plan ? '' : name
   return (
     <div className="f-set__row f-usage-plan" data-big="">
       <Sign>
         <ProviderLogo src={logoFor(agent)} />
       </Sign>
       <span className="yl-set__words">
-        <span className="yl-set__label">{agent.name}</span>
-        <span className="yl-set__about">
-          {[
-            agent.accounts.length > 1 && name !== agent.name && name,
-            account.plan && planName(account.plan),
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+        <span className="f-usage-plan__agent">
+          <span className="yl-set__label">{agent.name}</span>
+          {plan && <span title={plan}>{plan}</span>}
         </span>
+        {who && (
+          <span className="yl-set__about" title={who}>
+            {who}
+          </span>
+        )}
       </span>
       <div className="f-usage-rings">
         {account.limits.map((limit) => (

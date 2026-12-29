@@ -23,7 +23,13 @@ export function LimitRing({
 }) {
   const over = isElapsed(limit, now)
   const { percent, text, high } = showLimit(limit, display)
-  const when = over ? 'Refresh to read it' : resets(limit.resetsAt, now)
+  const when = over ? 'Its reset has passed. Refresh to read it.' : resets(limit.resetsAt, now)
+  // Under a ring there is room for the time alone: "Sun 12:00 AM", "In 11h 10m".
+  const short = over
+    ? 'Unknown'
+    : resets(limit.resetsAt, now, true)
+        .replace(/^Resets /, '')
+        .replace(/^in /, 'In ')
   return (
     <div className="f-ring" data-high={(!over && high) || undefined}>
       <span
@@ -36,7 +42,7 @@ export function LimitRing({
         aria-valuetext={over ? 'Reset passed, refresh to read' : text}
         title={over ? undefined : text}
       >
-        <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden>
+        <svg width="36" height="36" viewBox="1 1 36 36" aria-hidden>
           <circle cx="19" cy="19" r={R} />
           {!over && percent > 0 && (
             <circle
@@ -51,9 +57,8 @@ export function LimitRing({
         <b>{over ? '–' : percent}</b>
       </span>
       <span className="f-ring__words">
-        <span>{limit.label}</span>
-        {/* A day and a time have no room for more words than their own. */}
-        <span title={when}>{when.replace(/^Resets (?!in )/, '')}</span>
+        <span title={limit.label}>{limit.label}</span>
+        {short && <span title={when}>{short}</span>}
       </span>
     </div>
   )
