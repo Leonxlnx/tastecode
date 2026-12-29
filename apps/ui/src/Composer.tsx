@@ -2148,7 +2148,7 @@ export function Composer({
         anchor={permissionButton}
         label="Mode"
         numbered
-        width={288}
+        width={304}
         choices={modes.map((one) => ({
           id: one.id,
           label: one.label,
