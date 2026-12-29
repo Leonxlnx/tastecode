@@ -2421,14 +2421,14 @@ describe('OpenCode adapter', () => {
     }
   })
 
-  it('starts a serve that needs 10 s to print its URL', async () => {
+  it('starts a serve that needs two minutes to print its URL', async () => {
     const mock = await serveOpenCodeV2()
     const serve = fakeOpenCodeServe()
     const adapter = new OpenCodeAdapter({ spawn: serve.spawn })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const starting = adapter.start()
-      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.advanceTimersByTimeAsync(120_000)
       expect(serve.children[0]!.kill).not.toHaveBeenCalled()
       serve.children[0]!.stdout.write(`opencode server listening on ${mock.baseUrl}\n`)
       vi.useRealTimers()
