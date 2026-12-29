@@ -3422,6 +3422,8 @@ export class Orchestrator {
           throw new Error(`no such thread: ${threadId}`)
         this.#assertCanChangeProvider(threadId)
       }
+      // One only brought back ahead is not waited for: it would answer nobody.
+      if (this.#preparedThread === threadId) this.#dropPrepared()
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       // The next agent is told the whole conversation, also what an earlier move hid.
@@ -5415,6 +5417,8 @@ export class Orchestrator {
     const threadId = this.#preparedThread
     this.#preparedThread = undefined
     if (threadId === undefined || this.#incomingSubmissions.has(threadId)) return
+    // Its access mode is being changed, which needs the agent.
+    if (this.#approvalChanges.has(threadId)) return
     if (this.#resumingThreads.has(threadId)) this.#runtimeGenerations.invalidate(threadId)
     else if (this.#canReleaseIdleRuntime(threadId, this.#store.queuedThreadIds()))
       this.#releaseIdleRuntime(threadId)

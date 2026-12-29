@@ -8189,6 +8189,50 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it('does not hold up a move for an agent that is still coming back', async () => {
+      const { orchestrator, sessions, resumeBarriers, resumedIds } = cold()
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const preparing = orchestrator.prepareThread('old', read).catch(() => undefined)
+      await vi.waitFor(() => expect(resumedIds).toContain('old'))
+      let moved = false
+      const moving = orchestrator
+        .changeProvider('old', { provider: 'claude-code', model: 'other' })
+        .then(() => (moved = true))
+      await vi.waitFor(() => expect(moved).toBe(true))
+      ready()
+      await Promise.all([preparing, moving])
+      await orchestrator.submitTurn('old', 'hello', [], { model: 'other' })
+      expect(sessions.filter((one) => !one.disposed)).toHaveLength(1)
+      expect(sessions.find((one) => !one.disposed)!.sent).toHaveLength(1)
+      await orchestrator.disposeAll()
+    })
+
+    it('lets a chat change its access mode while another one is written in', async () => {
+      vi.useFakeTimers()
+      const { orchestrator, store, sessions, resumeBarriers, resumedIds } = cold()
+      store.addThread({ id: 'c1', projectPath: '/repo', provider: 'codex', title: 'C' })
+      try {
+        await orchestrator.prepareThread('old', read)
+        await vi.advanceTimersByTimeAsync(121_000)
+        expect(sessions[0]!.disposed).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+      let ready!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (ready = resolve)))
+      const changing = orchestrator.setThreadApproval('old', 'full')
+      const refused = vi.fn()
+      changing.catch(refused)
+      await vi.waitFor(() => expect(resumedIds.filter((id) => id === 'old')).toHaveLength(2))
+      const other = orchestrator.prepareThread('c1', read)
+      ready()
+      await Promise.all([changing.catch(() => undefined), other])
+      expect(refused).not.toHaveBeenCalled()
+      expect(store.threadApproval('old')).toBe('full')
+      await orchestrator.disposeAll()
+    })
+
     it('ends with the server, also one that is still starting', async () => {
       const { orchestrator, store, sessions, resumeBarriers } = cold()
       store.addThread({ id: 'c1', projectPath: '/repo', provider: 'codex', title: 'C' })
