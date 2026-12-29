@@ -9469,10 +9469,12 @@ export class Orchestrator {
     this.#cancelResumingPrompts('turn cancelled by panic stop or shutdown')
     // An agent still starting belongs to no session yet, so nothing below would end it.
     for (const generation of this.#resumeGenerations.values()) generation.stop.abort()
-    // Their git runs work in the checkouts. What was only read ahead is of no use any more.
+    // What was only read ahead is of no use any more. Its git ends beside the rest: the desktop
+    // gives all of this three seconds, and what the agents wrote is still to be saved.
     this.#snapshotsAhead.abort()
-    await Promise.allSettled([...this.#turnDiffBuilds.values(), ...this.#readingAhead])
-    this.#snapshotsAhead = new AbortController()
+    const readsEnded = Promise.allSettled(this.#readingAhead)
+    // Their git runs work in the checkouts.
+    await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
     this.#until.dispose()
     this.#questions.dispose()
@@ -9507,6 +9509,7 @@ export class Orchestrator {
       terminalsClosed,
       controlStopped,
       agentToolsClosed,
+      readsEnded,
       ...providerStops,
     ])
     this.#unsavedEvents.close()
@@ -9565,6 +9568,7 @@ export class Orchestrator {
     const failures = (await stopped).filter(
       (result): result is PromiseRejectedResult => result.status === 'rejected',
     )
+    this.#snapshotsAhead = new AbortController()
     if (failures.length)
       throw new AggregateError(
         [...new Set(failures.map((result) => result.reason))],

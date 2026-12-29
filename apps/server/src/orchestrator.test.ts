@@ -12052,6 +12052,27 @@ describe('rolling a session back', () => {
       }
     })
 
+    it('ends the agents without waiting for that git, and is done once both are', async () => {
+      const { orchestrator, store, sessions } = harness()
+      const take = watched()
+      let ended!: () => void
+      take.mockImplementationOnce(
+        () => new Promise((_, reject) => (ended = () => reject(new Error('called off')))),
+      )
+      try {
+        await orchestrator.startThread('codex', repo)
+        let closed = false
+        const closing = orchestrator.disposeAll().then(() => (closed = true))
+        await vi.waitFor(() => expect(sessions[0]!.disposed).toBe(true))
+        expect(closed).toBe(false)
+        ended()
+        await closing
+      } finally {
+        take.mockRestore()
+        store.close()
+      }
+    })
+
     it('is taken with a new chat’s start, and again for its next message', async () => {
       const { orchestrator, store, sessions } = harness()
       const take = watched()
