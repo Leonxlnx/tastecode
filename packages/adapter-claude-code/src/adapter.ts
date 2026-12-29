@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { statSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   CanUseTool,
@@ -62,7 +62,7 @@ import {
 import { scanClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
 import { PartialPath } from './partial-path.js'
-import { copyClaudeSession } from './session-copy.js'
+import { carryClaudeSession } from './session-copy.js'
 import {
   claudeSdkSpawner,
   createClaudeQuery,
@@ -1017,6 +1017,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /** The first command of this process: its shell starts in the project, wherever the last one stood. */
   #firstCommand: string | undefined
   #threadId = ''
+  /** See `savedThrough`. */
+  #savedThrough: string | undefined
+  readonly #saveWaitMs: number | undefined
   #options: ClaudeStartOptions = {}
   #reportedModel: string | undefined
   #sessionId: string | undefined
@@ -1160,6 +1163,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       mcpActivateMs?: number
       /** How long a Stop may wait for the stopped run's result before the turn ends without it. */
       stopTimeoutMs?: number
+      /** How long `forkThread` waits for the end of the conversation to be saved. */
+      saveWaitMs?: number
       /**
        * The config folder of the account this adapter runs as. Its sessions,
        * models and plan are that account's. Absent: the default one.
@@ -1183,6 +1188,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#stopTimeoutMs = options.stopTimeoutMs ?? CLAUDE_STOP_TIMEOUT_MS
     if (!Number.isFinite(this.#stopTimeoutMs) || this.#stopTimeoutMs <= 0)
       throw new Error('Claude stop timeout must be a positive number')
+    this.#saveWaitMs = options.saveWaitMs
   }
 
   get capabilities(): Capabilities {
@@ -1222,14 +1228,31 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   }
 
   /**
+   * The newest message of the main conversation, by the id its record in the session's
+   * transcript has too (Agent SDK 0.3.296: `resumeSessionAt` takes `SDKAssistantMessage.uuid`).
+   * Claude Code writes the transcript a little after it streams a message, so a copy of the
+   * session is whole only once it holds this one. Kept when the session ends; undefined while
+   * this process added nothing to the conversation.
+   */
+  savedThrough(): string | undefined {
+    return this.#savedThrough
+  }
+
+  /**
    * Starts a new session that already holds the conversation of a saved one.
    * The saved session may belong to another account: `from.accountHome` is
    * that account's config folder, absent for the default one. It stays as it
-   * was; the new session is a copy of it in this account's folder.
+   * was; the new session is a copy of it in this account's folder. It rejects
+   * when the saved session does not come to hold `from.through`, what the
+   * session it was saved by named last (`savedThrough`).
    */
   async forkThread(
     workspacePath: string,
-    from: { threadId: string; accountHome?: string | undefined },
+    from: {
+      threadId: string
+      accountHome?: string | undefined
+      through?: string | undefined
+    },
     options: ClaudeStartOptions = {},
   ): Promise<Thread> {
     const sessionId = crypto.randomUUID()
@@ -1237,10 +1260,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const source = from.threadId.startsWith('claude-')
       ? from.threadId.slice('claude-'.length)
       : from.threadId
-    const copy = await copyClaudeSession(
+    const copy = await carryClaudeSession(
       source,
       from.accountHome ?? CLAUDE_ACCOUNT_HOME.defaultHome(),
       { configDir: this.#configDir, sessionId, cwd: workspacePath },
+      { through: from.through, waitMs: this.#saveWaitMs },
     )
     if (!copy) throw new Error('Claude Code has no saved conversation to carry on.')
     // The copy carries the source's total on, as a resumed session does.
@@ -1249,8 +1273,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     try {
       await this.#openSession(threadId, sessionId, workspacePath, options, 'fork')
     } catch (error) {
-      // Claude Code would list a copy that no chat runs on among its sessions.
-      await rm(copy, { force: true }).catch(() => undefined)
+      await copy.remove()
       throw error
     }
     return {
@@ -1299,6 +1322,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     // An unsolicited reply may have arrived while reading the attachments.
     if (this.#activeTurnId) throw new Error('Claude already has a running turn')
     queue.push(message)
+    this.#savedThrough = message.uuid
     const turnId = this.#startTurn(true)
     if (message.uuid) this.#waitingPrompt = { uuid: message.uuid, queued: false }
     return turnId
@@ -2124,6 +2148,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#sessionGeneration += 1
     this.#sessionFiles.clear()
     this.#threadId = threadId
+    this.#savedThrough = undefined
     this.#lastTurnId = undefined
     this.#sessionId = sessionId
     this.#resumeOnRestart = resume !== false
@@ -2601,6 +2626,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#subagents.onChildMessage(message)
         return
       }
+      this.#savedThrough = message.uuid
       if (message.error) this.#log(`Claude assistant error: ${message.error}`)
       const parsed = ClaudeEventSchema.safeParse(message)
       if (!parsed.success) {
@@ -2664,6 +2690,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#subagents.onChildMessage(message)
         return
       }
+      this.#savedThrough = message.uuid ?? this.#savedThrough
       if (!this.#activeTurnId) return
       const parsed = ClaudeEventSchema.safeParse(message)
       if (!parsed.success) {
@@ -2873,6 +2900,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     if (message.type === 'system') {
       if (message.subtype === 'compact_boundary') {
+        this.#savedThrough = message.uuid
         // What the context holds from here on: the turn's end tells it.
         const left = message.compact_metadata?.post_tokens
         if (left) this.#contextTokens = left
