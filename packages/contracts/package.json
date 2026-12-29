@@ -19,6 +19,10 @@
     "./product": {
       "types": "./dist/product.d.ts",
       "default": "./dist/product.js"
+    },
+    "./waits": {
+      "types": "./dist/waits.d.ts",
+      "default": "./dist/waits.js"
     }
   },
   "main": "./dist/index.js",
