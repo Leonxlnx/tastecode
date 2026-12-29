@@ -64,8 +64,11 @@ afterEach(() => {
   act(() => root.unmount())
   page.remove()
 })
+/** A page of its own each time: what stands in for the agents tells nobody that they changed. */
 const show = (agents: Agent[]) => {
   state.agents = agents
+  act(() => root.unmount())
+  root = createRoot(page)
   act(() => root.render(<Usage />))
 }
 const words = () =>
