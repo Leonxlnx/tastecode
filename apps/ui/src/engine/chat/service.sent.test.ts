@@ -1014,6 +1014,48 @@ describe('what was not sent yet', () => {
     expect(h.of('chat.draft')).toEqual([])
   })
 
+  it('is held by a Stop while the connection is down, until you send again', async () => {
+    const h = await openChat()
+    h.transport.emitState('reconnecting')
+    h.send('wait with this')
+    await wait(5000)
+    expect(h.latestInfo().doing).toBe('Waiting for the connection')
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(h.latestInfo().doing).toBe('')
+    expect(h.of('chat.list').at(-1)!.chats[0]!.state).not.toBe('running')
+    h.transport.emitState('open')
+    await wait(60_000)
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.asked('thread.interrupt')).toEqual([])
+    expect(h.latestInfo().doing).toBe('')
+
+    h.send('now go')
+    await wait()
+    expect(went(h)).toEqual(['wait with this', 'now go'])
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('leaves a new chat at rest when it is taken back before the connection is there', async () => {
+    const h = await openChat()
+    h.transport.emitState('reconnecting')
+    h.send('hello', { chat: 'new:1', cwd: 'E:/work/app' })
+    await wait()
+    const row = () =>
+      h
+        .of('chat.list')
+        .at(-1)!
+        .chats.find(({ id }) => id === 'new:1')?.state
+    expect(row()).toBe('running')
+    const [{ id: item }] = outboxOf(h.kept) as [{ id: string }]
+    h.service.handle({ type: 'chat.unqueue', id: 'x', chat: 'new:1', item })
+    await wait()
+    expect(row()).toBe('idle')
+    h.transport.emitState('open')
+    await wait(1000)
+    expect(h.asked('thread.start')).toEqual([])
+  })
+
   it('is not handed back while the server says that its agent is starting', async () => {
     const sent = deferred()
     let starting: string[] = []
