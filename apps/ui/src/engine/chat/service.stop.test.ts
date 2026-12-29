@@ -340,6 +340,21 @@ describe('Stop', () => {
     expect(stops).toBe(2)
   })
 
+  it('sends no further Stop for a message that you sent since', async () => {
+    const h = await working({ 'thread.interrupt': () => ({}) })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.send('go on')
+    await wait()
+    h.stop()
+    await wait()
+    // Its turn starts though the Stop was answered, and you write again.
+    h.push(turnStarted('t2'))
+    h.send('no, this')
+    await wait(STOP_CHECK_MS * 3)
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+  })
+
   it('shows a turn running that no Stop ends', async () => {
     const h = await working({ 'thread.interrupt': () => ({}) })
     h.stop()

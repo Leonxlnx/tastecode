@@ -2475,15 +2475,17 @@ export function createChatService(deps: {
   async function madeSure(chat: Open, again: number): Promise<void> {
     const threadId = chat.thread
     if (!threadId || !showsStopped(chat)) return
-    // The server is still at that Stop, or cannot be asked now.
-    if (chat.stopSent || connection.state !== 'open') return checkStop(chat, again)
+    // The server is still at that Stop, or cannot be asked now. A message sent since is on its
+    // way: a Stop would be for that one.
+    const since = () => chat.onTheWay > 0 && chat.written > chat.stopTo && !chat.held
+    if (chat.stopSent || since() || connection.state !== 'open') return checkStop(chat, again)
     const now = await request('thread.history', {
       threadId,
       afterSeq: Number.MAX_SAFE_INTEGER,
       peek: true,
     }).catch(() => undefined)
     if (!showsStopped(chat)) return
-    if (!now || chat.stopSent) return checkStop(chat, again)
+    if (!now || chat.stopSent || since()) return checkStop(chat, again)
     if (!now.running) return cutDone(chat)
     if (again < STOP_AGAIN) {
       chat.stopAsked = undefined
