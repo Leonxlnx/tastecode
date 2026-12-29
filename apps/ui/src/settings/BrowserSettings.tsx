@@ -63,7 +63,9 @@ function ExtensionRow({
             <ToolIcon />
           </span>
           <span className="yl-set__words">
-            <span className="yl-set__name">{extension.name}</span>
+            <span className="yl-set__name" title={extension.name}>
+              {extension.name}
+            </span>
             {about && <span className="yl-set__about">{about}</span>}
           </span>
           <ChevronIcon className="yl-dd__chevron" />
@@ -220,7 +222,9 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
                     <GlobeIcon />
                   </span>
                   <span className="yl-set__words">
-                    <span className="yl-set__name">{entry.site.replace(/^https:\/\//, '')}</span>
+                    <span className="yl-set__name" title={entry.site}>
+                      {entry.site.replace(/^https:\/\//, '')}
+                    </span>
                     <span className="yl-set__about">{siteWords(entry)}</span>
                   </span>
                 </span>

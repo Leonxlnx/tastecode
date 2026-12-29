@@ -116,7 +116,9 @@ function ConnectionRow({ connection }: { connection: Connection }) {
           <span className="yl-set__icon">
             <ProviderLogo src={logoFor({ id: `api:${connection.id}`, logo: connection.service })} />
           </span>
-          <span className="yl-set__name">{connection.name}</span>
+          <span className="yl-set__name" title={connection.name}>
+            {connection.name}
+          </span>
           <span className="yl-set__plan">{serviceOf(connection.service).label}</span>
           <span className="yl-set__state" data-high={state.high ? '' : undefined}>
             {state.text}

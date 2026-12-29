@@ -150,7 +150,9 @@ function ServerRow({
               <span className="yl-set__dot" />
             )}
           </span>
-          <span className="yl-set__name">{server.name}</span>
+          <span className="yl-set__name" title={server.name}>
+            {server.name}
+          </span>
           {server.detail && <span className="yl-set__plan">{server.detail}</span>}
           <span className="yl-set__state" data-high={end.high || undefined}>
             {end.text}

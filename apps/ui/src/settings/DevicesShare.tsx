@@ -157,7 +157,9 @@ function ShareRow({
           <span className="yl-set__icon">
             {recipe.kind === 'check' ? <TaskDoneIcon /> : <AgentsIcon />}
           </span>
-          <span className="yl-set__name">{share.name}</span>
+          <span className="yl-set__name" title={share.name}>
+            {share.name}
+          </span>
           <span className="yl-set__tag">{KIND_NAME[recipe.kind]}</span>
           <span
             className="yl-set__state"

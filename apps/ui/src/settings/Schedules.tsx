@@ -353,7 +353,9 @@ function ScheduleRow({
           >
             <span className="yl-set__dot" />
           </span>
-          <span className="yl-set__name">{schedule.name}</span>
+          <span className="yl-set__name" title={schedule.name}>
+            {schedule.name}
+          </span>
           <span className="yl-set__state">{state}</span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>

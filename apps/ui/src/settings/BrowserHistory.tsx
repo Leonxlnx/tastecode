@@ -90,7 +90,9 @@ export function BrowserHistory({ onLeave }: { onLeave: () => void }) {
                     <span className="yl-set__icon">
                       <GlobeIcon />
                     </span>
-                    <span className="yl-set__name">{visit.title || place(visit.url)}</span>
+                    <span className="yl-set__name" title={visit.title || visit.url}>
+                      {visit.title || place(visit.url)}
+                    </span>
                     {visit.title && <span className="f-visit__place">{place(visit.url)}</span>}
                     <span className="yl-set__state">{clock(visit.at)}</span>
                   </button>

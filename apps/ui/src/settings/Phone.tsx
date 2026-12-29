@@ -251,7 +251,9 @@ function PhoneRow({
           >
             <span className="yl-set__dot" />
           </span>
-          <span className="yl-set__name">{device.name}</span>
+          <span className="yl-set__name" title={device.name}>
+            {device.name}
+          </span>
           <span className="yl-set__state">
             {device.connected ? 'Connected' : lastSeen(device.lastSeenAt, now)}
           </span>
