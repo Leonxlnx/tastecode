@@ -30,6 +30,18 @@ describe('the working line scrolled past', () => {
   })
 })
 
+describe('the working line in a low window', () => {
+  it('scrolls with the rest, off the card that waits for an answer', () => {
+    expect(css).toMatch(
+      /@media \(height < 500px\) \{\s*\.yl-thread__now \{\s*position:\s*relative;\s*top:\s*auto;\s*\}/,
+    )
+    // After the line's own rule, which it would not win against otherwise.
+    expect(css.indexOf('@media (height < 500px)')).toBeGreaterThan(
+      css.indexOf('\n.yl-thread__now {'),
+    )
+  })
+})
+
 describe('the working line in a narrow chat', () => {
   it('drops the steps before it cuts what is happening', () => {
     expect(css).toMatch(/\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size scroll-state;/)

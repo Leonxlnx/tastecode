@@ -22,15 +22,27 @@
    box as the box's own does. */
 .f-composer-voice {
   display: flex;
-  flex: 1;
+  flex: 1 0 auto;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  min-width: 0;
 }
 
+/* Its bar takes what the row has over: less of the sound's level in a narrow box, never fewer
+   buttons. What it always has (`min-width`) counts among what never gives way (row-fit.ts). */
 .f-composer-voice[data-state] {
+  flex-shrink: 100000;
+  min-width: 116px;
   animation: f-composer-in 160ms ease backwards;
+}
+
+.f-composer-voice[data-state='transcribing'] {
+  min-width: 60px;
+}
+
+/* Beside it the model and its effort give way altogether in the narrowest box: Stop stays. */
+.f-composer-voice[data-state] ~ .yl-chat__model > button {
+  min-width: 0;
 }
 
 @keyframes f-composer-in {
@@ -43,11 +55,14 @@
    that moment was loud. */
 .f-composer-wave {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
+  min-width: 0;
   height: 32px;
   padding: 0 6px;
+  overflow: hidden;
 }
 
 .f-composer-wave__bar {
@@ -70,12 +85,18 @@
   text-align: right;
 }
 
+/* Its word is there whole or not at all: short of room it wraps onto a line that is never seen. */
 .f-composer-busy {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
-  padding: 0 6px;
+  align-content: flex-start;
+  gap: 20px 7px;
+  min-width: 26px;
+  height: 18px;
+  padding: 2px 6px;
+  overflow: hidden;
   color: var(--nd-text-2);
   font: 500 13px / 1 var(--font-ui);
   white-space: nowrap;

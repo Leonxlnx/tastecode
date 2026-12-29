@@ -41,7 +41,7 @@ export function WorkflowButton({
         <span className="yl-chat__chip-icon">
           <CheckDiscIcon />
         </span>
-        Checks
+        <span className="yl-chat__word">Checks</span>
       </button>
       {open && (
         <WorkflowSheet

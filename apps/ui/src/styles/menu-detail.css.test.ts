@@ -22,3 +22,12 @@ describe("a two-line menu row's description", () => {
     )
   })
 })
+
+describe("the profile menu's Usage heading", () => {
+  it('has what its figures say at their side, not run on from its own word', () => {
+    // Its rule once went with the page it was written for: the menu then read "UsageUsed".
+    const heading = rule(/\n\.f-usage-heading/)
+    expect(heading).toMatch(/display:\s*flex/)
+    expect(heading).toMatch(/justify-content:\s*space-between/)
+  })
+})

@@ -125,6 +125,10 @@ describe('a mode beside the effort', () => {
     expect(tierFor(modelKey('claude-code', 'm'))).toEqual({ tier: 'ultracode' })
     expect(chip.getAttribute('aria-label')).toBe('Effort: High, Ultracode on')
     expect(chip.hasAttribute('data-mode')).toBe(true)
+    // A narrow chat box keeps the mode's name of it (features/composer/row-fit.ts); the tooltip
+    // says all of it.
+    expect(chip.title).toBe('Ultracode · High')
+    expect(chip.title.slice(0, Number(chip.dataset['keep']))).toBe('Ultracode')
     // The level stays, and the rest of the track is filled to the name.
     expect(nd.querySelector('.nd-effort__track')?.getAttribute('aria-valuetext')).toBe('High')
     expect(nd.querySelector('.f-past')).not.toBeNull()
