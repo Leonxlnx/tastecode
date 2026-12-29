@@ -28,6 +28,7 @@ import {
   type RefObject,
 } from 'react'
 import { flushSync } from 'react-dom'
+import { REWRAPPED } from './follow'
 
 /** Turns drawn when a long chat opens: more than the newest turns it comes with from the
     server (NEWEST_TURNS, 30), so it opens as before. */
@@ -646,7 +647,13 @@ export function useTurnWindow({
       if (e.target === scroller.current) update.current()
     }
     document.addEventListener('scroll', onScroll, { capture: true, passive: true })
-    return () => document.removeEventListener('scroll', onScroll, { capture: true })
+    // Laid out for another width, turns that filled the screen may not any more, and no scroll
+    // tells of it: the screen showed only the space around them until the reader scrolled.
+    document.addEventListener(REWRAPPED, onScroll, { capture: true })
+    return () => {
+      document.removeEventListener('scroll', onScroll, { capture: true })
+      document.removeEventListener(REWRAPPED, onScroll, { capture: true })
+    }
   }, [scroller])
   // New turns, find closed, a chat opened: what's drawn is worked out again (before the
   // next frame, out of React's commit, so it can draw at once).
@@ -677,7 +684,7 @@ export function useTurnWindow({
       // The column isn't as wide as when its turns were measured (the panel opened or
       // closed meanwhile): their sizes are no longer theirs, so all of it is drawn again.
       finishing.current = true
-      setWin((was) => ({ ...BLANK, gap: was.gap }))
+      setWin((was) => ({ ...BLANK, gap: was.gap, from: live.current.keyOf(0) }))
       return
     }
     const base = box.getBoundingClientRect().top - box.scrollTop
