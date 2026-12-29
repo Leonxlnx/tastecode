@@ -226,6 +226,41 @@ describe('chatRowsOf', () => {
     expect(rows.slice(starts[1]).map(name)).toEqual(['n1', 'u2', 'work[steps:1]', 'x2', 'turn2'])
   })
 
+  it('puts the work under your message when helpers of the turn before asked for more', () => {
+    const asked = (id: string) => tool(`ask:${id}`, { tool: 'run' })
+    const before = [
+      user('u1'),
+      text('x1', 'They are on it'),
+      turn('turn1'),
+      asked('a1'),
+      asked('a2'),
+    ]
+    const under = [...before, user('u2'), tool('t1')]
+    const { rows, starts } = chatRowsOf([...under, text('x2', 'b'), turn('turn2')])
+    expect(rows.slice(starts[1]).map(name)).toEqual([
+      'steps:2',
+      'u2',
+      'work[steps:1]',
+      'x2',
+      'turn2',
+    ])
+    // Stopped with no words of its own: the line says what this turn did, not the helpers.
+    const early = { ...turn('turn2'), state: 'stopped' } as ChatItem
+    const stopped = chatRowsOf([...under, early])
+    const line = stopped.rows[stopped.starts[1]! + 2]!
+    expect(stopped.rows.slice(stopped.starts[1]).map((row) => row.kind)).toEqual([
+      'steps',
+      'item',
+      'work',
+      'steps',
+      'item',
+    ])
+    expect(line.kind === 'work' && line.steps).toBe(1)
+    // The same place while the turn goes on.
+    const live = chatRowsOf(under)
+    expect(lineAfter(live.rows, live.starts[1]!)).toBe('u2')
+  })
+
   it('hands back the same work row while text streams under it', () => {
     const done = [user('u1'), tool('t1'), text('x1', 'answer'), turn('turn1'), user('u2')]
     const before = chatRowsOf([...done, text('x2', 'wri')])

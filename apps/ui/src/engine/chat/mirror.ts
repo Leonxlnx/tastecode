@@ -965,6 +965,23 @@ export class ChatMirror {
     for (const extra of madeRows.slice(1))
       this.put(primary.state === 'denied' ? { ...extra, state: 'denied' } : extra)
     this.doingNow(primary, kept.timeoutMs)
+    if (kept.subagent && kept.subagent.state !== 'running') this.closeAllowed()
+  }
+
+  /** Helpers can go on after their turn. With the last of them, what they were allowed is over,
+      too: no step of the chat shows it, and there is no turn whose end would close it. */
+  private closeAllowed(): void {
+    if (this.turn || this.asks.size === 0) return
+    if (this.items.some((one) => one.kind === 'tool' && one.helper?.state === 'running')) return
+    for (const [id, ask] of this.asks) {
+      const item = ask.own && ask.row ? this.rowAt(ask.row) : undefined
+      if (item?.kind !== 'tool' || item.state !== 'running') continue
+      this.put({ ...item, state: 'done' })
+      this.doing.ended(item.id)
+      this.asks.delete(id)
+      this.askRows.delete(item.id)
+    }
+    this.tellDoing()
   }
 
   /** What the line of the turn under way names (doing.ts). Told only when a step starts or
@@ -1623,6 +1640,8 @@ export class ChatMirror {
       ask.state = 'resolved'
       this.afterAsk(ask, true, at)
     }
+    // A Stop takes back what its helpers still ask for, which can be told after their end.
+    this.closeAllowed()
   }
 
   private reviewed(review: ApprovalReview): void {
