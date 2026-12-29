@@ -1568,6 +1568,7 @@ export function NewDesign() {
       data-peek={peek || undefined}
       data-panel={panel.open ? 'open' : 'closed'}
       data-wide={wideShown || undefined}
+      data-cramped={cramped || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
     >
