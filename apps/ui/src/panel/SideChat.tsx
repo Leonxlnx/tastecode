@@ -368,7 +368,8 @@ export function SideChatPane({
 
   const remove = (one: ChatSummary) => {
     if (list.current) flipFrom.current = snapshot(list.current)
-    if (busy(one)) stopChat(one.id)
+    // One whose agent still starts is made all the same, so that Undo has it to bring back.
+    if (busy(one)) stopChat(one.id, true)
     deleteLater(one)
     if (one.id === current) setCurrent(null)
   }

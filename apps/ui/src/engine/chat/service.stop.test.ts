@@ -492,6 +492,58 @@ describe('Stop in a new chat, before the server has it', () => {
     expect(h.asked('thread.sendTurn')).toMatchObject([{ threadId: 'th-made', text: 'better this' }])
   })
 
+  it('makes the chat all the same for a Stop that another message follows, and sends both', async () => {
+    const h = await starting()
+    h.service.handle({ type: 'chat.stop', chat: 'new-1', keep: true })
+    h.send('and in blue', { chat: 'new-1' })
+    await wait()
+    expect(h.state('new-1')).toBe('running')
+    const before = h.transport.requests.length
+    h.start.resolve({ threadId: 'th-made' })
+    await wait()
+    expect(h.asked('thread.start')).toHaveLength(1)
+    const went = h.transport.requests
+      .slice(before)
+      .filter(({ method }) => method === 'thread.sendTurn' || method === 'thread.interrupt')
+    expect(went.map(({ method, params }) => ({ method, params }))).toMatchObject([
+      { method: 'thread.sendTurn', params: { text: 'go' } },
+      { method: 'thread.interrupt', params: { threadId: 'th-made' } },
+      { method: 'thread.sendTurn', params: { text: 'and in blue' } },
+    ])
+    expect(drafts(h)).toEqual([])
+  })
+
+  it('hands all the words of a side chat back as a side chat’s', async () => {
+    const h = await starting({ 'thread.start': () => new Promise(() => {}) })
+    h.send('look here', { chat: 'side-1', cwd: 'E:/work/app', kind: 'side' })
+    h.send('and there', { chat: 'side-1' })
+    await wait()
+    h.stop('side-1')
+    await wait()
+    expect(h.of('chat.draft').map(({ parts, gone, kind }) => ({ parts, gone, kind }))).toEqual([
+      { parts: [{ text: 'look here' }], gone: true, kind: 'side' },
+      { parts: [{ text: 'and there' }], gone: true, kind: 'side' },
+    ])
+  })
+
+  it('says no longer that a message was not sent once the next one is', async () => {
+    const h = await starting()
+    const says = () => {
+      h.open('new-1')
+      const shown = h.of('chat.history').filter(({ chat }) => chat === 'new-1')
+      return JSON.stringify(shown.at(-1)?.items).includes('was stopped while its agent')
+    }
+    h.stop('new-1')
+    // The server had made the chat before it heard the Stop.
+    h.start.resolve({ threadId: 'th-made' })
+    await wait()
+    expect(says()).toBe(true)
+    h.send('go on', { chat: 'new-1' })
+    await wait()
+    expect(h.asked('thread.sendTurn')).toMatchObject([{ threadId: 'th-made', text: 'go on' }])
+    expect(says()).toBe(false)
+  })
+
   it('does not start it at all when its folder was still being made', async () => {
     const made = deferred()
     const h = await working({

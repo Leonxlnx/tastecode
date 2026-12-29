@@ -2918,13 +2918,15 @@ export function createChatService(deps: {
       back in its box, and its start is called off there. What is sent next starts it anew. */
   function callOff(chat: Open) {
     const items = pending.cancelAll(chat.ui)
+    // A side chat's goes with the first of them; the others are its words too.
+    const row = fresh.get(chat.ui)
     chat.onTheWay = Math.max(0, chat.onTheWay - items.length)
     // One that was not asked for yet is not made (`start`).
     if (chat.starting) endStart(chat, chat.starting)
     for (const { id, data } of items) {
       outbox.forget(id)
       const setup = foldSetupChanges(data.setup, chat.later, sourceOf)
-      failedStart(chat, id, data.parts, notSent(STOPPED_AT_START), false, setup, 'idle')
+      failedStart(chat, id, data.parts, notSent(STOPPED_AT_START), false, setup, 'idle', row)
     }
     // A side chat's has gone from the window: made after all, it goes from the server too.
     if (chats.get(chat.ui) !== chat) chat.removed = true
@@ -2943,12 +2945,12 @@ export function createChatService(deps: {
     refused: boolean,
     setup: ChatSetup,
     state: 'failed' | 'idle' = 'failed',
+    row = fresh.get(chat.ui),
   ) {
     // A start that may have got there keeps its folder: the chat may be in it.
     if (refused) dropFolder(chat)
     // Deleted while it was being started: it doesn't come back, and neither do its words.
     if (chat.removed) return
-    const row = fresh.get(chat.ui)
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state, updated: Date.now() }
       failedStarts.keep({ ...row, setup, why: said })
@@ -3102,10 +3104,11 @@ export function createChatService(deps: {
     const target = chat
     // Sent again in a chat whose start failed: it starts anew, and the list says so. So does the
     // chat: it works from now, and that its message was not sent is no longer true.
+    // It was made after all when the Stop of its start came too late.
+    target.mirror.removeItem(FAILED_START)
     const start = target.thread ? undefined : fresh.get(target.ui)
     if (start && start.summary.state !== 'running') {
       start.summary = { ...start.summary, state: 'running', updated: Date.now() }
-      target.mirror.removeItem(FAILED_START)
       target.mirror.patchInfo({ since: Date.now() })
       tellList()
     }
@@ -3189,7 +3192,7 @@ export function createChatService(deps: {
     note(chat, notStopped(why(error)))
   }
 
-  function stop(ui: string) {
+  function stop(ui: string, keep = false) {
     const chat = chats.get(ui)
     // A message on its way with no turn running: the Stop goes right behind the message. Sent
     // before it, it could find nothing to stop (the agent still starting) and be lost, and the
@@ -3221,7 +3224,10 @@ export function createChatService(deps: {
       return notMade(chat)
     }
     if (chat && !chat.thread) {
-      if (!chat.held) callOff(chat)
+      if (chat.held) return
+      // Its Stop goes right behind what was sent, once the chat is made.
+      if (keep) chat.stopTo = chat.written
+      else callOff(chat)
       return
     }
     if (chat?.thread && chat.onTheWay > 0 && !busy && !chat.held) {
@@ -4079,7 +4085,7 @@ export function createChatService(deps: {
         return
       }
       case 'chat.stop':
-        return stop(message.chat)
+        return stop(message.chat, message.keep)
       case 'chat.queued':
         return sendNow(message.chat, String(message.item))
       case 'chat.answer':

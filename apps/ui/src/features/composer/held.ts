@@ -140,7 +140,11 @@ export function useHeldSend(at: {
       if (sent.length === 0) return
       if (failed) setUnsent(keyOf(sent))
       else if (readFailed) setReadUnsent(keyOf(sent))
-      else if (!settled) setHeld(keyOf(sent))
+      else if (!settled) {
+        // Sent once more after it was said not to be: it waits again.
+        setUnsent(null)
+        setHeld(keyOf(sent))
+      }
     },
     // Only while the server is down: once it is back the words can simply be sent.
     unsent: (failed || away) && unsent !== null && unsent === now,

@@ -1264,8 +1264,9 @@ export function Composer({
     const before = chat ? reading.get(chat.id) : undefined
     const go = (message: ChatPart[]) => {
       letGo(files)
-      // Send now: before the message, so the Stop is only for what was sent before it.
-      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
+      // Send now: before the message, so the Stop is only for what was sent before it. A new chat
+      // is still made with that: the agent knows what this message goes on from.
+      if (chat && working && whileWorking() === 'now') stopChat(chat.id, true)
       const id = sendMessage(
         chat?.id ?? null,
         message,

@@ -206,7 +206,9 @@ export type ClientMessage =
   | { type: 'chat.fork'; chat: string; to: string; before?: string; after?: string }
   /** You began to write in this chat, which stands still: its agent can get ready for it. */
   | { type: 'chat.prepare'; chat: string }
-  | { type: 'chat.stop'; chat: string }
+  /** `keep`: a new chat whose agent still starts is made all the same, and only what was sent
+      is stopped; otherwise its start is called off and the words go back to its box. */
+  | { type: 'chat.stop'; chat: string; keep?: true }
   /** Sends a waiting message (`item`) now: the turn under way stops and it goes first. */
   | { type: 'chat.queued'; chat: string; item: string }
   /** Your answer to what the agent asked (`item`: the tool call's or the question's id):

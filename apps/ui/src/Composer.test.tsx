@@ -1034,6 +1034,8 @@ describe('Send now, while the agent works', () => {
     expect(
       sent.map((one) => one.type).filter((one) => one === 'chat.send' || one === 'chat.stop'),
     ).toEqual(['chat.stop', 'chat.send'])
+    // A new chat whose agent still starts goes on with it.
+    expect(sent.find((one) => one.type === 'chat.stop')).toMatchObject({ keep: true })
   })
 })
 

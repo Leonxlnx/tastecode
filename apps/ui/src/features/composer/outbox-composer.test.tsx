@@ -80,16 +80,20 @@ const flush = () =>
     for (let i = 0; i < 20; i += 1) await Promise.resolve()
   })
 
+async function enter(field: HTMLElement) {
+  await act(async () => {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await flush()
+}
+
 async function typeAndEnter(text: string) {
   const field = container.querySelector<HTMLElement>('[contenteditable]')!
   await act(async () => {
     field.textContent = text
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await act(async () => {
-    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-  })
-  await flush()
+  await enter(field)
   return field
 }
 
@@ -169,6 +173,25 @@ describe('Composer S024 offline guard & S034 worktree git hold', () => {
       await flush()
       expect(sends()).toEqual([])
       expect(field.textContent).toBe('too late')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('no longer says so when it is sent once more, and waits again', async () => {
+    vi.useFakeTimers()
+    try {
+      await ready('connecting')
+      const field = await typeAndEnter('once more')
+      await act(async () => vi.advanceTimersByTimeAsync(LINE_WAIT_MS + 1000))
+      expect(alert()).toContain('wasn’t sent')
+      await enter(field)
+      expect(alert()).toBeUndefined()
+
+      await tell({ type: 'engine.state', state: 'open' })
+      await flush()
+      expect(sends()).toHaveLength(1)
+      expect(field.textContent).toBe('')
     } finally {
       vi.useRealTimers()
     }
