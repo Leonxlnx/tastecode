@@ -1803,19 +1803,15 @@
   margin-right: 76px;
 }
 
-/* Whose account it is has the room that its state leaves. A state that is a whole sentence gives way
-   as well, and leaves the name two fifths of the row. */
-.f-set__body .yl-set__row > .yl-set__words:has(+ .yl-set__state) {
-  flex: 1 1000 auto;
-  min-width: 40%;
-}
-
+/* Whose account it is has all the room that its state leaves. A state that is a whole sentence is cut
+   before it takes more than its share. */
 .f-set__body .yl-set__row > .yl-set__words + .yl-set__state {
-  flex: 0 1 auto;
+  flex: none;
+  max-width: 60%;
 }
 
 .f-set__body .yl-set__row > .yl-set__words + .yl-set__state[data-whole] {
-  flex: none;
+  max-width: none;
 }
 
 /* A name, and beside it that it is the one in use. */
