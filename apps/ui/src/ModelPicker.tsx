@@ -15,6 +15,7 @@ import { FastRow, fastTierOf, toggleFast } from './features/agentset/fast'
 import { useAgents } from './agents'
 import {
   loadPinned,
+  modelEntries,
   pinModel,
   rememberModel,
   savedRecent,
@@ -278,9 +279,7 @@ export function ModelPicker({
   // full roster is in, those already known to be ready, filling in as they answer.
   const { agents, known, complete } = useAgents()
   const providers = usable(agents, known, complete)
-  const models: Entry[] = providers.flatMap((provider) =>
-    provider.models.map((model) => ({ ...model, provider })),
-  )
+  const models = modelEntries(providers)
   const searching = query.trim() !== ''
   const found = searching ? find(query, models) : []
   const entriesOf = (ids: string[]) =>

@@ -29,10 +29,13 @@ export const contextOf = (description = '') => {
 const sizeOf = (tokens: number) =>
   tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}K`
 
+const releaseMonth = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' })
+
 const dayOf = (released: string) => {
   const [year, month] = released.split('-').map(Number)
   if (!year || !month) return released
-  return new Date(year, month - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  const date = new Date(year, month - 1)
+  return Number.isNaN(date.getTime()) ? 'Invalid Date' : releaseMonth.format(date)
 }
 
 export function factsOf(model: AgentModel): Fact[] {
