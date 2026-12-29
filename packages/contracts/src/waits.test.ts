@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { answeredLine, compactedLine, joinedWaits, notCompactedLine, waitKind } from './waits.js'
+import {
+  answeredLine,
+  compactedLine,
+  joinedWaits,
+  notCompactedLine,
+  saysNotCompacted,
+  waitKind,
+} from './waits.js'
 
 const sizes = (from: string, to: string) => compactedLine({ from, to })
 
@@ -35,6 +42,15 @@ describe('the lines of what an agent waits for by itself', () => {
     const said = sizes('168k', '21k')
     expect(joinedWaits(compactedLine(), said)).toBe(said)
     expect(joinedWaits(said, said)).toBe(said)
+    // Also when its sizes come last, after others or after a try that failed.
+    const second = joinedWaits(notCompactedLine('Too long.'), compactedLine())
+    expect(second).toBe('Compacted the conversation on try 2')
+    expect(joinedWaits(second, said)).toBe(
+      'Compacted the conversation on try 2: 168k tokens are now 21k',
+    )
+    expect(joinedWaits(joinedWaits(compactedLine(), compactedLine()), said)).toBe(
+      'Compacted the conversation 2 times: 168k tokens are now 21k',
+    )
   })
 
   it('never hides one that failed', () => {
@@ -48,6 +64,10 @@ describe('the lines of what an agent waits for by itself', () => {
     expect(joinedWaits(second, sizes('30k', '20k'))).toBe(
       'Compacted the conversation 2 times in 3 tries: 168k tokens are now 20k',
     )
+    expect(saysNotCompacted(failed)).toBe(true)
+    expect(saysNotCompacted(notCompactedLine())).toBe(true)
+    expect(saysNotCompacted(second)).toBe(false)
+    expect(saysNotCompacted(undefined)).toBe(false)
     // It worked, and then did not: both are told.
     expect(joinedWaits(sizes('168k', '21k'), failed)).toBeUndefined()
   })
