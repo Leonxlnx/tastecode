@@ -238,16 +238,17 @@ describe('a window with no room for a chat beside the panel', () => {
     await open()
     await size(640)
     await slid()
+    // At 900 the panel leaves the chat 452 px, the sidebar folded; at 1400 the sidebar is back.
     await size(900)
-    await size(1100)
+    await size(1400)
     let last = 0
     const read = setInterval(() => {
       last = parseFloat(shell().style.getPropertyValue('--yl-main-now')) || last
     }, 4)
     await slid()
     clearInterval(read)
-    // What the first of the two widths would have left for the chat.
-    expect(last).toBeGreaterThan(900 - PANEL_WIDTH.start - 16)
+    // Neither the first width's end, nor the second's with the sidebar still counted as folded.
+    expect(Math.abs(last - (1400 - 240 - PANEL_WIDTH.start - 8))).toBeLessThan(3)
   })
 
   it('puts the panel away when the chat is asked for', async () => {
@@ -369,6 +370,96 @@ describe('a window with no room for the sidebar', () => {
     await slid()
     expect(over()).toBe(false)
     expect(rail()).toBe('open')
+  })
+
+  it('is not left over the page when the room is gone again on its way into its place', async () => {
+    await start(900, { open: true })
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    // The panel goes, the sidebar is on its way in, and the panel is back.
+    await press('Right panel')
+    await press('Right panel')
+    await slid()
+    expect(over()).toBe(false)
+    expect(rail()).toBe('closed')
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    await press('Close sidebar')
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it('goes from over the page as the window grows, for someone who has it closed', async () => {
+    await start(1280)
+    await press('Close sidebar')
+    await slid()
+    await size(640)
+    await press('Open sidebar')
+    await slid()
+    expect(over()).toBe(true)
+    await size(1280)
+    await slid()
+    expect(over()).toBe(false)
+    expect(rail()).toBe('closed')
+    await press('Open sidebar')
+    await slid()
+    expect(rail()).toBe('open')
+  })
+
+  it("comes up with another tab at once, as that tab's panel does", async () => {
+    await start(900, { open: true })
+    expect(rail()).toBe('closed')
+    await toTab(2)
+    expect(rail()).toBe('open')
+    // Nothing on its way: it stands where the stylesheet has it.
+    expect(shell().style.getPropertyValue('--nd-rail-now')).toBe('')
+    await toTab(1)
+    expect(rail()).toBe('closed')
+    expect(shell().style.getPropertyValue('--nd-rail-now')).toBe('0px')
+  })
+
+  it('makes way for a tab brought up by its key', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await toTab(2)
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it("goes with a press in the Browser's page, which only the window's focus tells of", async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    await act(async () => void window.dispatchEvent(new Event('blur')))
+    await slid()
+    // The window alone lost the focus, to another app.
+    expect(over()).toBe(true)
+    const guest = document.createElement('webview')
+    guest.tabIndex = 0
+    host.append(guest)
+    guest.focus()
+    await act(async () => void window.dispatchEvent(new Event('blur')))
+    await slid()
+    expect(over()).toBe(false)
+  })
+
+  it('hands the focus to its button when Escape puts it away', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    const row = host.querySelector<HTMLElement>('[data-choose="b"]')!
+    row.focus()
+    await act(async () => {
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    })
+    await slid()
+    expect(over()).toBe(false)
+    expect(document.activeElement).toBe(button('Open sidebar'))
   })
 
   it('folds it for the right panel before that covers the chat', async () => {

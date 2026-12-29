@@ -25,3 +25,10 @@ export const railFits = ({ room, rail }: Room, panel: number) =>
 /** The panel, once open, has a place beside the chat; `kept`: the person has the sidebar open. */
 export const panelFits = ({ room, rail }: Room, panel: number, kept: boolean) =>
   room - (kept && railFits({ room, rail }, panel) ? rail : 0) - panel >= CHAT_BESIDE_PANEL
+
+/** All of it at once: `panel`, `rail`, and `between`, the sidebar with the panel open as well. */
+export const roomIn = (has: Room, panel: number, kept: boolean) => ({
+  panel: panelFits(has, panel, kept),
+  rail: railFits(has, 0),
+  between: railFits(has, panel),
+})

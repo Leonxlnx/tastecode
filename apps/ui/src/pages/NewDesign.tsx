@@ -29,7 +29,7 @@ import {
   shownField,
 } from './focusReturn'
 import { recentFirst, rests } from './rest'
-import { panelFits, railFits } from './room'
+import { railFits, roomIn } from './room'
 import { ChatView } from '../chat/ChatView'
 import {
   askFind,
@@ -322,12 +322,14 @@ export function NewDesign() {
   // The panel as the tab keeps it, and as it is shown: with no room for a chat beside it (a small
   // or zoomed window) it covers the chat, as Hide chat does, and gives it back when there is room.
   const kept = pages.tabs.find((tab) => tab.id === pages.on)?.panel ?? SHUT
-  const [cramped, setCramped] = useState(false)
-  const beside = kept.open && !kept.wide
-  // The first frame has it as it will be.
-  const [tight, setTight] = useState(
-    () => !railFits({ room: window.innerWidth, rail: RAIL_WIDTH }, beside ? PANEL_WIDTH.min : 0),
+  // What the window has room for, told by its width alone: a tab that comes up with another panel
+  // has the sidebar as it will be in its first frame.
+  const [roomFor, setRoomFor] = useState(() =>
+    roomIn({ room: window.innerWidth, rail: RAIL_WIDTH }, PANEL_WIDTH.min, true),
   )
+  const cramped = !roomFor.panel
+  const beside = kept.open && !kept.wide
+  const tight = !(beside && !cramped ? roomFor.between : roomFor.rail)
   const railOpen = railKept && !tight
   /** With no room for the sidebar its button brings it over the page, where it stays until it is
       put away, or something in it was chosen. */
@@ -419,8 +421,8 @@ export function NewDesign() {
     const inset = cssPx('--nd-card-inset', 8)
     // Where it ends goes along with the window's edge, which may still be on the move.
     const end = () => {
-      if (cramped) return railOpen ? 0 : inset
-      const room = window.innerWidth - (railOpen ? railWidth() : 0)
+      if (cramped) return railGoes.current ? 0 : inset
+      const room = window.innerWidth - (railGoes.current ? railWidth() : 0)
       return room - Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460)) - inset
     }
     const from = Math.max(0, left - railBox.right)
@@ -452,21 +454,23 @@ export function NewDesign() {
         ? (panelColumn.current?.getBoundingClientRect().left ?? null)
         : null
       lookedAt.current = true
-      const has = { room: window.innerWidth, rail: railWidth() }
-      const fits = panelFits(has, PANEL_WIDTH.min, railKept)
-      setCramped(!fits)
-      setTight(!railFits(has, beside && fits ? PANEL_WIDTH.min : 0))
+      const now = roomIn({ room: window.innerWidth, rail: railWidth() }, PANEL_WIDTH.min, railKept)
+      // Most steps of a drag change none of it, and draw nothing.
+      setRoomFor((was) =>
+        was.panel === now.panel && was.rail === now.rail && was.between === now.between ? was : now,
+      )
     }
     look()
     window.addEventListener('resize', look)
     return () => window.removeEventListener('resize', look)
-  }, [railKept, beside])
+  }, [railKept])
 
   const setRail = (open: boolean) => {
     window.clearTimeout(peekTimer.current)
     if (pinning.current) return
     // No room for it beside the page: over it, and away again. What the person has is kept.
     if (tight) return open ? holdPeek() : hidePeek()
+    if (!open && heldNow.current) return hidePeek()
     setRailKept(open)
     if (open && peek) return pinPeek()
     slideRail(open)
@@ -483,6 +487,13 @@ export function NewDesign() {
 
   const slideRail = (open: boolean, pace: Pace | null = DRAWER) => {
     railGoes.current = open
+    // It was on its way from over the page into its place: what that would have ended ends here.
+    if (pinning.current) {
+      pinning.current = false
+      peekAt.current = 0
+      setPeek(false)
+      PEEK_VARS.forEach((name) => shell.current?.style.removeProperty(name))
+    }
     const root = shell.current
     const aside = rail.current
     if (!root || !aside) return
@@ -656,13 +667,19 @@ export function NewDesign() {
       if (!railOpen) shell.current?.style.setProperty('--nd-rail-now', '0px')
       return
     }
-    if (was.tight === tight || !railKept || railGoes.current === !tight) return
+    if (was.tight === tight) return
+    // Room again, for someone who has it closed: what was brought over the page goes.
+    if (!railKept) return tight ? undefined : queueMicrotask(letGo)
+    if (railGoes.current === !tight) return
     const pace = was.on === pages.on ? DRAWER : null
     if (tight) return slideRail(false, pace)
     window.clearTimeout(peekTimer.current)
     if (peek) pinPeek()
     else slideRail(true, pace)
   }, [tight, pages.on])
+  // Another tab came up, by a key or a menu: the sidebar makes way for it, too. (Both after the
+  // commit: without motion it is gone in the same step, which React does not do inside one.)
+  useEffect(() => queueMicrotask(letGo), [pages.on])
 
   // Over the page it goes as a menu does: with a press beside it.
   useEffect(() => {
@@ -672,8 +689,16 @@ export function NewDesign() {
       if (rail.current?.contains(at) || at.closest('.nd-toggle') || peekBusy()) return
       hidePeek()
     }
+    // A press in the Browser's page is told to that page alone; the window hears it lost the focus.
+    const onBlur = () => {
+      if (document.activeElement?.localName === 'webview') hidePeek()
+    }
     document.addEventListener('pointerdown', onPress, true)
-    return () => document.removeEventListener('pointerdown', onPress, true)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      document.removeEventListener('pointerdown', onPress, true)
+      window.removeEventListener('blur', onBlur)
+    }
   })
 
   useEffect(() => {
@@ -682,6 +707,9 @@ export function NewDesign() {
       if (e.key !== 'Escape' || peekBusy()) return
       // Spent on the sidebar: it stops no agent (ChatView).
       e.preventDefault()
+      // The focus doesn't go with it.
+      if (rail.current?.contains(document.activeElement))
+        shell.current?.querySelector<HTMLElement>('.nd-toggle')?.focus()
       hidePeek()
     }
     document.addEventListener('keydown', onKey)
@@ -982,6 +1010,7 @@ export function NewDesign() {
   // A new tab: New chat (its key, the strip's +), or another kind the palette offers.
   const newTab = (page = 'new-chat') => {
     if (kept.open && kept.wide) setWide(false)
+    letGo()
     setPages((was) => openTab(was, page))
     if (page === 'new-chat') focusBox()
     else if (page === 'browser') focusAddress()

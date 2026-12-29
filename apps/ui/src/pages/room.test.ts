@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { panelFits, railFits } from './room'
+import { panelFits, railFits, roomIn } from './room'
 
 const at = (room: number) => ({ room, rail: 240 })
 /** The right panel at its narrowest. */
@@ -18,6 +18,12 @@ describe('what a window has room for', () => {
 
   it('never folds the panel over a chat that has room once the sidebar is gone', () => {
     for (let room = 700; room < 2000; room += 1) expect(panelFits(at(room), PANEL, true)).toBe(true)
+  })
+
+  it('says all of it for one width at once', () => {
+    expect(roomIn(at(683), PANEL, true)).toEqual({ panel: false, rail: false, between: false })
+    expect(roomIn(at(900), PANEL, true)).toEqual({ panel: true, rail: true, between: false })
+    expect(roomIn(at(1366), PANEL, true)).toEqual({ panel: true, rail: true, between: true })
   })
 
   it('holds halves of a common screen: 1366, 1536 and 1920 px', () => {
