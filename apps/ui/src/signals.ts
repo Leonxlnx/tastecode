@@ -33,7 +33,7 @@ const gate: UpdateGate | null = host.engine
 export const updates = createUpdates({
   bridge,
   gate,
-  ...(host.engine
+  ...(host.engine && !bridge?.testBuild
     ? {
         source: async () =>
           (await request((id) => ({ type: 'shell.source', id }), 'shell.sourceChecked')).check,

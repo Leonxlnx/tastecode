@@ -8,7 +8,7 @@ import { About } from './About'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../chat/store', () => ({ openLink: vi.fn() }))
-vi.mock('../host', () => ({ host: { engine: undefined } }))
+vi.mock('../host', () => ({ host: { engine: true, on: () => () => {}, send: () => {} } }))
 const signals = vi.hoisted(() => ({
   update: { status: 'current', currentVersion: '1.2.3' } as UpdateState,
   install: { phase: 'idle' } as InstallState,
@@ -18,7 +18,8 @@ const signals = vi.hoisted(() => ({
 vi.mock('../signals', () => ({
   updates: {
     check: signals.check,
-    source: vi.fn(),
+  source: vi.fn(async () => ({ localCommit: '123456789', upToDate: true })),
+    source: signals.source,
     requestInstall: signals.requestInstall,
   },
   useUpdate: () => signals.update,
@@ -159,6 +160,11 @@ describe("Settings › About's updates", () => {
     act(() => root.render(<About />))
     return [...host.querySelectorAll('button')].find((button) =>
       /^(Update now|Try again|Check for updates)/.test(button.getAttribute('aria-label') ?? ''),
+  beforeEach(() => {
+    signals.check.mockClear()
+    signals.source.mockClear()
+  })
+
     )!
   }
 
@@ -167,6 +173,32 @@ describe("Settings › About's updates", () => {
     expect(first.getAttribute('aria-label')).toBe('Check for updates')
     signals.update = {
       status: 'downloading',
+  it('shows only the version of a packaged test build even with a server', async () => {
+    Object.assign(shell!, { testBuild: true })
+    const currentVersion = '0.6.0-test.2986+8ae3709'
+    draw({ status: 'unsupported', currentVersion })
+    await settle()
+    expect(host.querySelector('.f-about__app p')!.textContent).toBe(`Version ${currentVersion}`)
+    expect(labelled('Check for updates')).toBeNull()
+    expect(signals.source).not.toHaveBeenCalled()
+    expect(signals.check).not.toHaveBeenCalled()
+  })
+
+  it('compares a source checkout with GitHub through the server', async () => {
+    const button = draw({ status: 'unsupported', currentVersion: '0.6.0' })
+    await act(async () => button.click())
+    expect(signals.source).toHaveBeenCalledOnce()
+    expect(signals.check).not.toHaveBeenCalled()
+    expect(host.querySelector('.f-about__app p')!.textContent).toContain('1234567 · Up to date')
+  })
+
+  it('uses the app updater for a release', async () => {
+    const button = draw({ status: 'idle', currentVersion: '0.6.0' })
+    await act(async () => button.click())
+    expect(signals.check).toHaveBeenCalledOnce()
+    expect(signals.source).not.toHaveBeenCalled()
+  })
+
       currentVersion: '1.2.3',
       version: '1.3.0',
       progress: 40,

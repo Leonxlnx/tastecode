@@ -266,6 +266,15 @@ describe('the rows', () => {
       )[0]!.label
     expect(['current', 'checking', 'downloading', 'ready'].map(first)).toEqual([
       'Check for Updates…',
+  it('omit the update check and its separator in a test build', ({ onTestFinished }) => {
+    const { acts } = noted<never>()
+    const state = { ...WINDOW, update: { status: 'unsupported', currentVersion: '1' } as const }
+    expect(windowMenus(state, acts).app![0]).toMatchObject({ id: 'update' })
+    vi.stubGlobal('harness', { testBuild: true })
+    onTestFinished(() => void vi.unstubAllGlobals())
+    expect(windowMenus(state, acts).app![0]).toMatchObject({ id: 'settings' })
+  })
+
       'Checking for Updates…',
       'Getting Version 2.0.0…',
       'Update to 2.0.0…',

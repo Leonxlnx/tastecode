@@ -46,6 +46,8 @@ type Off = () => void
 /** The calls this interface makes, each one possibly missing. */
 export type ShellBridge = {
   isDesktop?: true
+  /** A packaged test build stays on its installed commit. */
+  testBuild?: true
   /** The app kept crashing with the last chat open: this page starts without it. */
   crashedRepeatedly?: boolean
   /** The server kept crashing while this page was up. */
