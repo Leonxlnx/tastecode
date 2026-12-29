@@ -702,7 +702,8 @@ export class ProviderHistory {
                 !repairing &&
                 (!native || native.id === previous?.threadId) &&
                 previous?.session.revision === session.revision &&
-                previous.session.title === session.title
+                previous.session.title === session.title &&
+                previous.session.updatedAt === session.updatedAt
               )
                 continue
               // Retain a tombstone when a user deletes the local copy.

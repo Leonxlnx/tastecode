@@ -11,6 +11,7 @@ import type { CodexControlAdapter } from './provider-controls.js'
 import { Store } from './store.js'
 
 const terminals = vi.hoisted(() => ({
+  keys: [] as string[],
   exit: undefined as ((terminalId: string, exitCode: number | null) => void) | undefined,
 }))
 
@@ -21,7 +22,8 @@ vi.mock('./terminal.js', () => ({
     constructor(handlers: { onExit: (terminalId: string, exitCode: number | null) => void }) {
       terminals.exit = handlers.onExit
     }
-    run() {
+    run(key: string) {
+      terminals.keys.push(key)
       this.#next += 1
       return `terminal-${this.#next}`
     }
@@ -143,4 +145,19 @@ describe('when an install, update or sign-in terminal ends', () => {
     expect(listed).toEqual(['default', 'work', 'work'])
     await orchestrator.disposeAll()
   })
+})
+
+it('separates provider job keys by device while allowing the same phone to reattach', async () => {
+  const { orchestrator } = setup()
+  terminals.keys.length = 0
+  try {
+    for (const device of [undefined, 'one', 'two', 'one']) {
+      orchestrator.launchProviderLogin('codex', 'test', 80, 24, undefined, undefined, device)
+      orchestrator.installProvider('codex', 'test', 80, 24, device)
+    }
+    expect(new Set(terminals.keys).size).toBe(6)
+    expect(terminals.keys.slice(6)).toEqual(terminals.keys.slice(2, 4))
+  } finally {
+    await orchestrator.disposeAll()
+  }
 })

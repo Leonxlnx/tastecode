@@ -64,7 +64,12 @@ const LOOKUP_LIMIT = 30
 /** One git command's exit code and output. Never throws; a spawn failure is code -1. */
 export type GitRunner = (cwd: string, args: string[]) => Promise<{ code: number; stdout: string }>
 
-type Tracking = { defaultBranch?: string; upstream?: string; ahead?: number }
+type Tracking = {
+  headOid?: string | null
+  defaultBranch?: string
+  upstream?: string
+  ahead?: number
+}
 
 /** Where a repository's pull requests go when it is a fork: the one it was forked from. */
 type Target = NonNullable<CheckoutPullRequestResult['target']>
@@ -149,6 +154,7 @@ export class CheckoutPullRequests {
     // What git knows is reported even when GitHub cannot be asked, so the
     // Review tab can still offer a push.
     const known = {
+      ...(git.headOid === undefined ? {} : { headOid: git.headOid }),
       ...(git.branch ? { branch: git.branch } : {}),
       ...('repository' in git ? { repository: git.repository } : {}),
       ...(git.defaultBranch ? { defaultBranch: git.defaultBranch } : {}),
@@ -246,7 +252,12 @@ export class CheckoutPullRequests {
    * lookup for that branch is dropped either way, so the next read shows the
    * new pull request or the one that already existed.
    */
-  async create(checkout: string, request: PullRequestCreate): Promise<PullRequestCreateResult> {
+  async create(
+    checkout: string,
+    request: PullRequestCreate & {
+      expectedCheckout?: { branch: string; headOid: string | null } | undefined
+    },
+  ): Promise<PullRequestCreateResult> {
     const git = await this.#withDefault(checkout, await readCheckoutGit(checkout, this.#git))
     if ('reason' in git) throw new Error(CREATE_REFUSALS[git.reason])
     const { branch, repository } = git
@@ -278,6 +289,19 @@ export class CheckoutPullRequests {
         (target ? target.defaultBranch : git.defaultBranch) ??
         (await this.#defaultBranch(into))
       if (base === branch && !target) throw sameBranch()
+      if (request.expectedCheckout) {
+        const now = await readCheckoutGit(checkout, this.#git)
+        if (
+          now.branch !== request.expectedCheckout.branch ||
+          now.branch !== branch ||
+          now.headOid !== request.expectedCheckout.headOid ||
+          now.upstream !== git.upstream ||
+          now.ahead !== 0 ||
+          !('repository' in now) ||
+          now.repository !== repository
+        )
+          throw new Error('The checkout changed. Review it again before opening a pull request.')
+      }
       const output = await this.#run(
         [
           'pr',
@@ -593,7 +617,7 @@ export async function readCheckoutGit(cwd: string, git: GitRunner): Promise<Chec
   const [refs, config] = await Promise.all([
     git(cwd, [
       'for-each-ref',
-      '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(symref)',
+      '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(symref)%00%(objectname)',
       ref,
       ORIGIN_HEAD,
     ]),
@@ -611,13 +635,14 @@ export async function readCheckoutGit(cwd: string, git: GitRunner): Promise<Chec
     }
   }
   // HEAD names a branch that has no commit yet.
-  if (!branchLine) return { reason: 'no_branch', branch }
+  if (!branchLine) return { reason: 'no_branch', branch, headOid: null }
 
   const upstream = branchLine[1]
   const track = branchLine[2] ?? ''
   // A gone upstream was deleted on the remote; the branch needs a push again.
   const tracked = upstream && track !== 'gone' ? upstream : undefined
   const tracking = {
+    ...(branchLine[4] ? { headOid: branchLine[4] } : {}),
     ...(defaultBranch ? { defaultBranch } : {}),
     ...(tracked ? { upstream: tracked, ahead: Number(/\bahead (\d+)/.exec(track)?.[1] ?? 0) } : {}),
   }

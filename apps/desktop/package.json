@@ -199,7 +199,7 @@
       ],
       "hardenedRuntime": true,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Syntax uses your microphone to record dictation that you choose to send to OpenAI for transcription.",
+        "NSMicrophoneUsageDescription": "Syntax uses your microphone to record voice messages you choose to send to the model you picked, and dictation you choose to send to OpenAI for transcription.",
         "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac": true
       },
       "entitlements": "entitlements.mac.plist",

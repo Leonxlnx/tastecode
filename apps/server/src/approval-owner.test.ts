@@ -59,7 +59,7 @@ describe('who may change a chat’s access mode', () => {
   it('changes a live chat’s mode only from the thread.setApproval request', () => {
     expect(lines(/orchestrator\.setThreadApproval\(/)).toEqual(['apps/server/src/server.ts'])
     expect(filesNaming(/['"`]thread\.setApproval['"`]/)).toEqual(
-      new Set(['apps/server/src/server.ts', 'apps/server/src/phone-access.ts']),
+      new Set(['apps/server/src/server.ts', 'apps/server/src/phone-policy.ts']),
     )
   })
 
@@ -78,7 +78,7 @@ describe('who may change a chat’s access mode', () => {
       new Set([
         'apps/server/src/adapters.ts',
         'apps/server/src/orchestrator.ts',
-        'apps/server/src/phone-access.ts',
+        'apps/server/src/phone-policy.ts',
         'apps/server/src/server.ts',
         'packages/adapter-antigravity/src/adapter.ts',
       ]),

@@ -7,9 +7,13 @@ export type PushSocket = {
   readonly readyState: number
   send(frame: string, callback?: (error?: Error) => void): void
   terminate(): void
+  sendReply?(method: string, frame: string, done: (error?: Error) => void): void
   readonly bufferedAmount?: number
   /** False for a channel this connection never receives; such a push must not use up a sequence number. */
-  accepts?(channel: ChannelName): boolean
+  accepts?(channel: ChannelName, data?: unknown): boolean
+  readonly replay?: (PushSocket & { detach: () => void }) | undefined
+  readonly deviceId?: string
+  readonly terminalWatches?: Set<string>
 }
 export const MAX_PUSH_BUFFER_BYTES = 8 * 1024 * 1024
 export const MAX_REPLY_FRAME_BYTES = 128 * 1024 * 1024
@@ -49,13 +53,23 @@ function framePrefix(channel: ChannelName): string {
  * request under way on it, the prompt just sent among them, only to have it all read again.
  */
 export class PushBus<Socket extends PushSocket = WebSocket> {
-  #sockets = new Map<Socket, PushSocketState>()
-  #onlySocket: Socket | undefined
+  #sockets = new Map<PushSocket, PushSocketState>()
+  #onlySocket: PushSocket | undefined
   #onlySocketState: PushSocketState | undefined
   #lastRecordedThreadId: string | undefined
   #lastRecordedThreadIdJson = ''
 
   add(socket: Socket): void {
+    // A reconnecting phone keeps its broadcast cursor across sockets.
+    const replay = socket.replay
+    if (replay && !this.#sockets.has(replay)) {
+      this.#register(replay)
+      replay.detach = () => this.remove(replay)
+    }
+    this.#register(socket)
+  }
+
+  #register(socket: PushSocket): void {
     if (this.#sockets.has(socket)) return
     const state: PushSocketState = {
       sequence: 0,
@@ -72,7 +86,7 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
     }
   }
 
-  remove(socket: Socket): void {
+  remove(socket: PushSocket): void {
     if (!this.#sockets.delete(socket)) return
     const only = this.#sockets.size === 1 ? this.#sockets.entries().next().value : undefined
     this.#onlySocket = only?.[0]
@@ -86,19 +100,19 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
    */
   send<C extends ChannelName>(socket: Socket, channel: C, data: DataOf<C>): void {
     if (socket.readyState !== socket.OPEN || !this.#sockets.has(socket)) return
-    if (socket.accepts?.(channel) === false) return
+    if (socket.accepts?.(channel, data) === false) return
     const dataJson = JSON.stringify(data)
     this.#sendSerialized(socket, framePrefix(channel), dataJson)
   }
 
   /** RPC results share the output budget without consuming push sequence numbers. */
-  reply(socket: Socket, frame: string): void {
+  reply(socket: Socket, frame: string, method?: string): void {
     const state = this.#sockets.get(socket)
     if (socket.readyState === socket.OPEN && state)
-      this.#sendFrame(socket, state, frame, MAX_REPLY_FRAME_BYTES)
+      this.#sendFrame(socket, state, frame, MAX_REPLY_FRAME_BYTES, method)
   }
 
-  #sendSerialized(socket: Socket, prefix: string, dataJson: string): void {
+  #sendSerialized(socket: PushSocket, prefix: string, dataJson: string): void {
     if (socket.readyState !== socket.OPEN) return
     // Never re-register a socket we have already dropped: restarting its
     // counter at 1 would send sequence numbers backwards mid-connection.
@@ -109,10 +123,11 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
   }
 
   #sendFrame(
-    socket: Socket,
+    socket: PushSocket,
     state: PushSocketState,
     frame: string,
     frameLimit = MAX_PUSH_BUFFER_BYTES,
+    method?: string,
   ): void {
     const bytes = Buffer.byteLength(frame)
     const reply = frameLimit === MAX_REPLY_FRAME_BYTES
@@ -147,14 +162,15 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
       } else if (state.behindSince !== undefined) this.#caughtUp(socket, state)
     }
     try {
-      socket.send(frame, complete)
+      if (method && socket.sendReply) socket.sendReply(method, frame, complete)
+      else socket.send(frame, complete)
     } catch (error) {
       complete(error instanceof Error ? error : new Error('Socket write failed'))
     }
   }
 
   /** This push has its number and is not sent: the next one that is shows the gap. */
-  #leaveOut(socket: Socket, state: PushSocketState): void {
+  #leaveOut(socket: PushSocket, state: PushSocketState): void {
     const now = Date.now()
     state.behindSince ??= now
     if (now - state.behindSince > STALLED_MS) {
@@ -168,7 +184,7 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
   }
 
   /** The window has taken what was sent. One push shows it the gap now, not with the next news. */
-  #caughtUp(socket: Socket, state: PushSocketState): void {
+  #caughtUp(socket: PushSocket, state: PushSocketState): void {
     // It takes some: slow, not gone.
     state.behindSince = Date.now()
     if (state.pushBytes > 0) return
@@ -185,7 +201,7 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
       // The desktop normally owns one renderer. Use the retained Map entry
       // directly so that hot pushes do not allocate a Map iterator.
       if (onlySocket.readyState !== onlySocket.OPEN) return
-      if (onlySocket.accepts?.(channel) === false) return
+      if (onlySocket.accepts?.(channel, data) === false) return
       const sequence = ++onlyState.sequence
       const frame = `${framePrefix(channel)}${sequence},"data":${JSON.stringify(data)}}`
       this.#sendFrame(onlySocket, onlyState, frame)
@@ -194,12 +210,14 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
     if (this.#sockets.size === 0) return
 
     const prefix = framePrefix(channel)
-    const dataJson = JSON.stringify(data)
+    let dataJson: string | undefined
     let previousSequence = -1
     let previousFrame = ''
     for (const [socket, state] of this.#sockets) {
-      if (socket.readyState !== socket.OPEN) continue
-      if (socket.accepts?.(channel) === false) continue
+      if (socket.readyState !== socket.OPEN || (socket.replay && !channel.startsWith('terminal.')))
+        continue
+      if (socket.accepts?.(channel, data) === false) continue
+      dataJson ??= JSON.stringify(data)
       const sequence = ++state.sequence
       if (sequence !== previousSequence) {
         previousSequence = sequence
@@ -225,7 +243,7 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
     let previousSequence = -1
     let previousFrame = ''
     for (const [socket, state] of this.#sockets) {
-      if (socket.readyState !== socket.OPEN) continue
+      if (socket.readyState !== socket.OPEN || socket.replay) continue
       const sequence = ++state.sequence
       if (sequence !== previousSequence) {
         previousSequence = sequence
@@ -269,7 +287,7 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
     let previousSequence = -1
     let previousFrame = ''
     for (const [socket, state] of this.#sockets) {
-      if (socket.readyState !== socket.OPEN) continue
+      if (socket.readyState !== socket.OPEN || socket.replay) continue
       const sequence = ++state.sequence
       if (sequence !== previousSequence) {
         previousSequence = sequence

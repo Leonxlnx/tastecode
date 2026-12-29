@@ -1,3 +1,4 @@
+import { agentMethods } from './agent-settings.js'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -7,10 +8,11 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { PhonePairingPayloadSchema, type PhoneAccessStatus } from '@harness/contracts'
+import { methods, PhonePairingPayloadSchema, type PhoneAccessStatus } from '@harness/contracts'
 import {
   isReachableAddress,
   PHONE_ACCESS_UNAVAILABLE,
+  PHONE_METHODS,
   PhoneAccess,
   phoneAccessAvailable,
   phoneAddresses,
@@ -22,7 +24,9 @@ import {
   type NoiseKeyPair,
   type NoiseSession,
 } from './phone-noise.js'
-import { PushBus } from './push-bus.js'
+import { PushBus, type PushSocket } from './push-bus.js'
+import { TerminalViews } from './terminal-views.js'
+import { TerminalOutputBuffer } from './terminal.js'
 
 const lanInterfaces = () => ({
   en0: [
@@ -50,7 +54,12 @@ type StoredValue = { value: string | undefined }
 const opened: PhoneAccess[] = []
 
 function harness(
-  options: { available?: boolean; stored?: string; onLink?: (link: PhoneLinkSocket) => void } = {},
+  options: {
+    beforeSave?: () => void
+    available?: boolean
+    stored?: string
+    onLink?: (link: PhoneLinkSocket) => void
+  } = {},
 ): Harness {
   const links: PhoneLinkSocket[] = []
   const changes: PhoneAccessStatus[] = []
@@ -62,6 +71,7 @@ function harness(
     store: {
       phoneAccessState: () => state.value,
       setPhoneAccessState: (value) => {
+        options.beforeSave?.()
         state.value = value
       },
     },
@@ -138,6 +148,96 @@ function nextFrame(linked: Linked): Promise<string> {
 }
 
 describe('phone access', () => {
+  it('sends a terminal only to its watching link across a flood, reconnect and revocation', async () => {
+    const bus = new PushBus<PushSocket>()
+    const views = new TerminalViews(
+      () => {},
+      () => {},
+      new Set(),
+    )
+    const { access, links } = harness({
+      onLink(socket) {
+        bus.add(socket)
+        socket.onClose(() => {
+          views.disconnect(socket)
+          bus.remove(socket)
+        })
+      },
+    })
+    const window = { OPEN: 1, readyState: 1, send: vi.fn(), terminate: vi.fn() }
+    bus.add(window)
+    const pair = async (name: string) => {
+      const { pairing, status } = await access.startPairing()
+      const payload = payloadOf(pairing.uri)
+      const key = generateNoiseKeyPair()
+      const client = await link(status.port, payload.key, key, { v: 1, name, pair: payload.secret })
+      return { client, key, port: status.port, server: payload.key, socket: links.at(-1)! }
+    }
+    const a = await pair('First')
+    const b = await pair('Second')
+    const id = views.open(
+      window,
+      { folder: 'repo', owner: 'chat', columns: 120, rows: 30 },
+      () => 'pty',
+    )
+    const output = (data: string, outputOffset: number) =>
+      bus.broadcast('terminal.output', { terminalId: id, data, outputOffset })
+    let tail = ''
+    const buffer = new TerminalOutputBuffer((data) => {
+      const offset = tail.length
+      tail += data
+      output(data, offset)
+    })
+    function status() {
+      buffer.flush()
+      return { status: 'running' as const, output: tail, outputOffset: 0, exitCode: null }
+    }
+    const never = vi.spyOn(b.socket, 'send')
+    const first = vi.spyOn(a.socket, 'send')
+    for (let i = 0; i < 70; i++) buffer.push('x'.repeat(1000))
+    const snapshot = views.watch(a.socket, id, status)
+    expect(snapshot.output.length).toBe(70000)
+    expect(first).not.toHaveBeenCalled()
+    const frame = nextFrame(a.client)
+    buffer.push('next')
+    buffer.flush()
+    expect(JSON.parse(await frame)).toMatchObject({
+      sequence: 1,
+      channel: 'terminal.output',
+      data: { data: 'next', outputOffset: 70000 },
+    })
+    views.unwatch(a.socket, id)
+    buffer.push('away')
+    buffer.flush()
+    expect(first).toHaveBeenCalledTimes(1)
+    views.watch(a.socket, id, status)
+    a.client.socket.close()
+    await a.client.closed
+    const again = await link(a.port, a.server, a.key, { v: 1, name: 'First' })
+    const socket = links.at(-1)!
+    const sent = vi.spyOn(socket, 'send')
+    buffer.push('missed')
+    buffer.flush()
+    expect(sent).not.toHaveBeenCalled()
+    expect(views.watch(socket, id, status).output.slice(70004)).toBe('awaymissed')
+    access.removeDevice(socket.deviceId)
+    await again.closed
+    expect(socket.terminalWatches.size).toBe(0)
+    bus.broadcast('terminal.exit', { terminalId: id, exitCode: 0 })
+    expect(never).not.toHaveBeenCalled()
+    expect(sent).not.toHaveBeenCalled()
+    expect(window.send).toHaveBeenCalledTimes(6)
+    expect(window.send.mock.lastCall?.[0]).toBe(
+      '{"channel":"terminal.exit","sequence":6,"data":{"terminalId":"pty","exitCode":0}}',
+    )
+    const numbered = nextFrame(b.client)
+    bus.broadcast('projects.changed', {})
+    expect(JSON.parse(await numbered).sequence).toBe(1)
+    buffer.dispose()
+    b.client.socket.close()
+    await b.client.closed
+  })
+
   it('stays off until the user turns it on', async () => {
     const { access } = harness()
     await access.resume()
@@ -167,21 +267,26 @@ describe('phone access', () => {
   })
 
   it('a fresh code used by an already paired key is consumed too', async () => {
-    const { access } = harness()
+    const { access, links } = harness()
     const phone = generateNoiseKeyPair()
     for (let pass = 0; pass < 2; pass++) {
       const { pairing, status } = await access.startPairing()
       const payload = payloadOf(pairing.uri)
       const linked = await link(status.port, payload.key, phone, {
         v: 1,
-        name: 'Phone',
+        name: 'Phone ' + pass,
         pair: payload.secret,
       })
       expect(linked.answer['ok']).toBe(true)
       expect(access.status().pairingExpiresAt).toBeUndefined()
       expect(access.status().devices).toHaveLength(1)
+      expect(access.status().devices[0]?.name).toBe('Phone ' + pass)
+      const current = links.at(-1)!
+      expect(access.ownsLink(current)).toBe(true)
+      expect(access.status().devices[0]?.path).toBe('lan')
       linked.socket.close()
       await linked.closed
+      await vi.waitFor(() => expect(access.ownsLink(current)).toBe(false))
     }
   })
 
@@ -597,3 +702,75 @@ describe('phone addresses', () => {
     expect(isReachableAddress('2001:db8::1')).toBe(false)
   })
 })
+
+describe('what a phone may ask', () => {
+  it('leaves unapproved programs and device controls to the computer', () => {
+    // A new method is for the computer until someone lists it for phones; these stay there.
+    const kept = [
+      /^(?:auth|connections|fleet|harnesses|phone|computerUse|simulator|preview|browser|chatImport|voice|client|app)\./,
+      /^providers\.(?!list$|roster$)/,
+      /^accounts\.(?!list$|setActive$)/,
+      /^mcp\.(?!list$|reconnect$|add$|update$|remove$|removeInherited$|reload$|startOAuth$|cancelOAuth$|signOut$)/,
+      /^usage\.(?!summary$|history$|resetHistory$)/,
+      /^skills\.(?!list$|setEnabled$|installFromFolder$)/,
+      /^schedules\.webhook$/,
+    ]
+    const exceptions = new Set<string>([
+      ...agentMethods,
+      'auth.status',
+      'connections.list',
+      'connections.models',
+      'phone.leave',
+    ])
+    for (const method of PHONE_METHODS) {
+      expect(Object.keys(methods)).toContain(method)
+      if (!exceptions.has(method))
+        expect(
+          kept.filter((rule) => rule.test(method)),
+          method,
+        ).toEqual([])
+    }
+  })
+})
+
+it.each(['remove', 'disable'])(
+  'closes links before a failed %s save and retries',
+  async (action) => {
+    let fail = false
+    const { access, links, state } = harness({
+      beforeSave: () => {
+        if (fail) {
+          expect(links.every((link) => link.readyState === 3)).toBe(true)
+          throw Error('disk full')
+        }
+      },
+    })
+    const { status, pairing } = await access.startPairing()
+    const payload = payloadOf(pairing.uri)
+    const phone = generateNoiseKeyPair()
+    const first = await link(status.port, payload.key, phone, {
+      v: 1,
+      name: 'phone',
+      pair: payload.secret,
+    })
+    const second = await link(status.port, payload.key, phone, { v: 1, name: 'phone' })
+    fail = true
+    if (action === 'remove') {
+      expect(() => access.removeDevice(String(first.answer.deviceId))).toThrow('Could not save')
+      const denied = await link(status.port, payload.key, phone, { v: 1, name: 'phone' })
+      expect(denied.answer.ok).toBe(false)
+    } else {
+      await expect(access.setEnabled(false)).rejects.toThrow('Could not save')
+      expect(access.status().listening).toBe(false)
+    }
+    await Promise.all([first.closed, second.closed])
+    fail = false
+    await vi.waitFor(
+      () =>
+        expect(JSON.parse(state.value!)).toMatchObject(
+          action === 'remove' ? { devices: [] } : { enabled: false },
+        ),
+      { timeout: 3000 },
+    )
+  },
+)

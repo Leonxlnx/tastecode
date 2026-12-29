@@ -166,6 +166,27 @@ describe('time rules', () => {
 })
 
 describe('ScheduleBook', () => {
+  it('keeps the last editor private across restarts and pauses only their schedules', () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    const a = book.save({ setup }, 'phone-a')
+    const b = book.save({ setup }, 'phone-a')
+    const c = book.save({ setup }, 'phone-b')
+    book.save({ setup, id: b.id })
+    book.setPaused(c.id, true, 'phone-b')
+    book.setPaused(c.id, false, 'phone-a')
+    expect(JSON.stringify(host.pushes)).not.toContain('phone-')
+    const restored = new ScheduleBook(host)
+    expect(restored.activeFrom('phone-a')).toEqual([a.id, c.id])
+    restored.pauseFrom('phone-a')
+    expect(
+      new ScheduleBook(host)
+        .list()
+        .filter((s) => !s.paused)
+        .map((s) => s.id),
+    ).toEqual([b.id])
+  })
+
   it('starts a new chat when a run is due, then waits for the next day', async () => {
     const host = new FakeHost()
     const book = new ScheduleBook(host)

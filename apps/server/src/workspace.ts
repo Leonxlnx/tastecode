@@ -49,24 +49,35 @@ export async function readWorkspace(path: string): Promise<WorkspaceInfo> {
 
 /** Local branches available to start work from, with the checked-out branch first. */
 export async function listWorkspaceBranches(path: string): Promise<string[]> {
+  return (await workspaceBranches(path)).branches
+}
+
+export async function workspaceBranches(path: string) {
   const current = await currentBranch(path)
   // `%(refname:short)` turns a branch that shares its name with a tag into
   // `heads/<name>`, which neither `git switch` nor `refs/heads/<name>` accepts.
   const output = await git(path, [
     'for-each-ref',
-    '--format=%(refname)',
+    '--format=%(refname)%00%(objectname)',
     '--sort=refname',
     'refs/heads',
   ])
-  if (output === undefined) return []
-
-  const branches = output
-    .split('\n')
-    .filter((ref) => ref.startsWith(HEADS))
-    .map((ref) => ref.slice(HEADS.length))
-  return current && branches.includes(current)
-    ? [current, ...branches.filter((branch) => branch !== current)]
-    : branches
+  const tips: Record<string, string> = Object.create(null)
+  const branches: string[] = []
+  for (const line of output?.split('\n') ?? []) {
+    const [ref, oid] = line.split('\0')
+    if (!ref?.startsWith(HEADS) || !oid) continue
+    const name = ref.slice(HEADS.length)
+    branches.push(name)
+    tips[name] = oid
+  }
+  return {
+    tips,
+    branches:
+      current && branches.includes(current)
+        ? [current, ...branches.filter((branch) => branch !== current)]
+        : branches,
+  }
 }
 
 const SWITCH_ERROR_LENGTH = 240
@@ -79,10 +90,15 @@ const USED_BY_WORKTREE =
   /^(?:fatal|error):\s*'[^']+' is already (?:used by worktree|checked out) at '([^']+)'/i
 
 /** Switch the project checkout without allowing an arbitrary git revision. */
-export async function switchWorkspaceBranch(path: string, branch: string): Promise<WorkspaceInfo> {
+export async function switchWorkspaceBranch(
+  path: string,
+  branch: string,
+  check?: (path: string) => Promise<void>,
+): Promise<WorkspaceInfo> {
   const branches = await listWorkspaceBranches(path)
   if (!branches.includes(branch)) throw new Error(`unknown local branch: ${branch}`)
 
+  if (check) await check(path)
   try {
     // Chosen in the branch menu, so the repository's post-checkout hook and filters run.
     await runGit(['switch', '--quiet', '--end-of-options', branch], {

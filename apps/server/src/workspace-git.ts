@@ -247,6 +247,7 @@ export async function undoCommit(
   cwd: string,
   commit: string,
   git: GitCommand = runGitCommand,
+  expected?: ExpectedCheckout,
 ): Promise<void> {
   const [head, sent] = await Promise.all([
     git(cwd, ['rev-list', '--parents', '--max-count=1', 'HEAD']),
@@ -265,12 +266,14 @@ export async function undoCommit(
   if (sent.code !== 0) throw gitError(sent, 'Git could not read the branch.')
   if (sent.stdout.trim()) throw new Error('This commit is pushed already, so it stays.')
   if (second) throw new Error('A merge can’t be undone here.')
+  if (expected) await checkHead(cwd, expected, git)
+  const ref = expected ? HEADS + expected.branch : 'HEAD'
   // Only from `commit`: git refuses when the branch moved in the meantime.
   const moved = await git(
     cwd,
     parent
-      ? ['update-ref', '-m', 'undo: back before the last commit', 'HEAD', parent, commit]
-      : ['update-ref', '-d', 'HEAD', commit],
+      ? ['update-ref', '-m', 'undo: back before the last commit', ref, parent, commit]
+      : ['update-ref', '-d', ref, commit],
     { userAction: true },
   )
   if (moved.code !== 0) throw gitError(moved, 'Git could not undo the commit.')
@@ -360,10 +363,45 @@ const namesOf = (names: string[]) =>
  * Pushing under the same name means a branch that tracks `main` never
  * pushes into `main`.
  */
+export type ExpectedCheckout = {
+  branch: string
+  headOid: string | null
+  version?: string | undefined
+  targetOid?: string | undefined
+}
+
+export async function checkHead(
+  cwd: string,
+  expected: ExpectedCheckout,
+  git: GitCommand = runGitCommand,
+  target?: string,
+) {
+  const [head, refs] = await Promise.all([
+    git(cwd, ['symbolic-ref', '--quiet', 'HEAD']),
+    git(cwd, ['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads/']),
+  ])
+  const tips = new Map(
+    refs.stdout.split(/\r?\n/).map((line) => {
+      const [name, oid] = line.split('\0')
+      return [name, oid]
+    }),
+  )
+  if (
+    head.code !== 0 ||
+    refs.code !== 0 ||
+    branchOf(head) !== expected.branch ||
+    (tips.get(HEADS + expected.branch) ?? null) !== expected.headOid ||
+    (target !== undefined &&
+      (!expected.targetOid || tips.get(HEADS + target) !== expected.targetOid))
+  )
+    throw new Error('The checkout changed. Review the files again before you continue.')
+}
+
 export async function pushCheckout(
   cwd: string,
   git: GitCommand = runGitCommand,
   signal?: AbortSignal,
+  expected?: ExpectedCheckout,
 ): Promise<{ branch: string; remote: string }> {
   const head = await git(cwd, ['symbolic-ref', '--quiet', 'HEAD'])
   if (head.code === 128 || head.code === -1) throw notACheckout(cwd, head)
@@ -393,13 +431,20 @@ export async function pushCheckout(
       `Only the author of pull request #${link.pull} can push to its branch. Start a new branch to push this work.`,
     )
   }
+  if (expected) {
+    if (branch !== expected.branch || !expected.headOid)
+      throw new Error('The checkout changed. Review it again.')
+    await checkHead(cwd, expected, git)
+  }
+  // Pin the source even if an external editor moves the branch as git starts.
+  const source = expected?.headOid ?? ref
   if (link.address !== undefined && link.branch !== undefined) {
     // A fork's pull request, checked out here: its commits belong on the fork's branch, and the
     // branch's settings, which gh wrote, already say so.
     const name = link.repository ?? withoutCredentials(link.address)
     const pushed = await git(
       cwd,
-      ['push', '--progress', '--end-of-options', link.address, `${ref}:${HEADS}${link.branch}`],
+      ['push', '--progress', '--end-of-options', link.address, `${source}:${HEADS}${link.branch}`],
       { timeoutMs: PUSH_TIMEOUT_MS, quietMs: PUSH_QUIET_MS, userAction: true, signal },
     )
     if (pushed.code !== 0) throw pushFailure(pushed, name)
@@ -423,10 +468,27 @@ export async function pushCheckout(
 
   const pushed = await git(
     cwd,
-    ['push', '--progress', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
+    [
+      'push',
+      '--progress',
+      ...(expected ? [] : ['--set-upstream']),
+      '--end-of-options',
+      remote,
+      `${source}:${ref}`,
+    ],
     { timeoutMs: PUSH_TIMEOUT_MS, quietMs: PUSH_QUIET_MS, userAction: true, signal },
   )
   if (pushed.code !== 0) throw pushFailure(pushed, remote, branch)
+  if (expected && fields[2] !== remote) {
+    const tracked = await git(cwd, [
+      'branch',
+      '--set-upstream-to=' + remote + '/' + branch,
+      '--',
+      branch,
+    ])
+    if (tracked.code !== 0)
+      throw new Error('The commit was pushed. Git could not set the upstream branch.')
+  }
   return { branch, remote }
 }
 
@@ -482,6 +544,7 @@ export async function createCheckoutBranch(
   cwd: string,
   branch: string,
   git: GitCommand = runGitCommand,
+  expected?: ExpectedCheckout,
 ): Promise<{ branch: string }> {
   const head = await git(cwd, ['rev-parse', '--show-toplevel'])
   if (head.code !== 0) throw notACheckout(cwd, head)
@@ -505,7 +568,12 @@ export async function createCheckoutBranch(
   ])
   if (existing.code === 0) throw new Error(`A branch named ${name} already exists.`)
 
-  const switched = await git(cwd, ['switch', '--quiet', '--create', name], { userAction: true })
+  if (expected) await checkHead(cwd, expected, git)
+  const switched = await git(
+    cwd,
+    ['switch', '--quiet', '--create', name, ...(expected?.headOid ? [expected.headOid] : [])],
+    { userAction: true },
+  )
   if (switched.code !== 0) throw gitError(switched, `Git could not start the branch ${name}.`)
   return { branch: name }
 }

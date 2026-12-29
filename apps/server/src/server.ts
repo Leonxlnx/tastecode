@@ -1,9 +1,27 @@
+import { redactUserText } from './feedback-redact.js'
+import { checkPhonePaths, PhoneRequests } from './phone-guards.js'
+import { personMethods, type phonePolicy } from './phone-policy.js'
+import { GitHubSettings } from './github-settings.js'
+import { QueueImages } from './queue-images.js'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { isIPv4 } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
+import {
+  PhoneLogins,
+  activeComposerChoice,
+  keepComposerChoices,
+  onActiveAccount,
+  agentMethods,
+  offeredHome,
+  onlyProvider,
+  openLoginPage,
+  settingsResult,
+} from './agent-settings.js'
+import { PushAlerts } from './push-alerts.js'
 import { WebSocketServer } from 'ws'
 import {
   type DomainEvent,
@@ -39,6 +57,9 @@ import { checkForUpdates } from './update-check.js'
 import type { FeedbackConfig } from './feedback-config.js'
 import { FeedbackService, providerVersionLabel } from './feedback.js'
 import { PushBus } from './push-bus.js'
+import { removalNote, stopPhoneWork } from './phone-work.js'
+import { TerminalViews } from './terminal-views.js'
+import { projectScripts } from './terminal-scripts.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { AppCommandCoordinator } from './app-commands.js'
@@ -82,25 +103,36 @@ import {
   phoneAccessAvailable,
   type PhoneLinkSocket,
 } from './phone-access.js'
-import { readCredential, writeCredential } from './credentials.js'
+import { phoneSnapshot } from './phone-transport.js'
+import { retirePhoneHeaders, savePhoneServer } from './settings-phone.js'
+import { inventoryId, phoneResult } from './push-alerts-phone.js'
+import {
+  readCredential,
+  writeCredential,
+  optionalCredential,
+  eraseCredential,
+} from './credentials.js'
 import type { PushSocket } from './push-bus.js'
 import { showsImage } from './markdown-images.js'
 import { staysOnThisComputer } from '@harness/proc/network-links'
 import {
   imageFileName,
   KeptAttachments,
-  readAttachmentImage,
+  readAttachment,
   temporaryAttachments,
 } from './uploaded-attachment.js'
 import type { UsageHistoryService } from './usage-history.js'
+import { voiceMessageFile } from './voice-message.js'
 import { commitParts } from './commit-parts.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
-import { listWorkspaceBranches, readWorkspace } from './workspace.js'
+import { workspaceBranches, readWorkspace } from './workspace.js'
 import {
   commitCheckout,
   commitFiles,
   createCheckoutBranch,
   pushCheckout,
+  checkHead,
+  type ExpectedCheckout,
   runGitCommand,
   stoppable,
   stopWrites,
@@ -261,13 +293,14 @@ function reportStartupMilestone(name: string): void {
 export const LIMIT_RESET_WINDOW_ONLY =
   'A limit reset can be opened and answered only in the app’s own window.'
 
-export const UNTIL_WINDOW_ONLY = 'A chat can be set to work by itself only in the app’s own window.'
+export const UNTIL_WINDOW_ONLY =
+  'A chat can be set to work by itself only in the app or on a paired phone.'
 
 export const TURN_CHECK_WINDOW_ONLY =
-  'Changes can be checked by another agent only from the app’s own window.'
+  'Changes can be checked by another agent only from the app or a paired phone.'
 
 export const BACKGROUND_TASK_STOP_WINDOW_ONLY =
-  'A background task can be stopped only in the app’s own window.'
+  'A background task can be stopped only in the app or on a paired phone.'
 
 /** The terminal a `terminal.input` request names, before its parameters are checked. */
 function terminalIdOf(params: unknown): string {
@@ -431,6 +464,7 @@ export function startServer(
   })
 
   // Install, update and sign-in terminals can add, replace or update a CLI.
+  const phoneLogins = new PhoneLogins()
   const setupTerminals = new Set<string>()
   const setupTerminal = (terminalId: string) => {
     setupTerminals.add(terminalId)
@@ -564,11 +598,18 @@ export function startServer(
   const streamQuiet = new StreamQuiet()
   cliProbe.waitBeforeReads(() => streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS))
   // The database's messages name these files, so they live and go with it.
-  const attachments = new KeptAttachments(
+  const startingPrompts = new Map<string, Promise<{ threadId: string }>>()
+  const queueImages = new QueueImages()
+  const attachmentDirectory =
     databasePath === ':memory:'
       ? temporaryAttachments()
-      : path.join(path.dirname(databasePath), 'attachments'),
-  )
+      : path.join(path.dirname(databasePath), 'attachments')
+  const attachments = new KeptAttachments(attachmentDirectory)
+  const phoneRequests = new PhoneRequests()
+  const pendingOAuth = new Map<
+    string,
+    { device: string; provider: ProviderId; project: string; login: string }
+  >()
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -578,7 +619,18 @@ export function startServer(
         // A stopped or finished turn ends its browser commands and clears the window's bar.
         browserCommands.cancelThread(threadId)
         if (orchestrator.awaitsProviderTitle(threadId)) void nameUnnamedChat(threadId)
+        alerts.changed()
+      } else if (
+        event.type === 'turn.started' ||
+        event.type === 'approval.requested' ||
+        event.type === 'approval.resolved' ||
+        event.type === 'user_input.requested' ||
+        event.type === 'user_input.resolved' ||
+        event.type === 'thread.error'
+      ) {
+        alerts.changed()
       }
+      if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
       noteScheduledTurn(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('thread.event', { threadId, event, seq })
@@ -588,6 +640,7 @@ export function startServer(
     },
     onSideEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
+      if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
       if (serializedEvent === undefined) {
         push.broadcast('sideChat.event', { threadId, event, seq })
       } else {
@@ -670,8 +723,10 @@ export function startServer(
     onBackgroundTasks: (tasks) => push.broadcast('backgroundTasks.changed', { tasks }),
     onChatRow: () => announceListChange(),
     onDiskFull: () => push.broadcast('storage.full', {}),
-    onLog: (line) => console.log(`[agent] ${line}`),
+    onLog: (line) => console.log('[agent] ' + redactUserText(line, { home: '', max: 8192 }).text),
     onLogin: (provider, result, accountId) => {
+      phoneLogins.end(provider, accountId, result.loginId)
+      push.broadcast('agentSettings.changed', {})
       push.broadcast('auth.event', { provider, ...(accountId ? { accountId } : {}), ...result })
       // Whoever just signed in is that account's identity from now on.
       if (result.success && accounts.supports(provider)) {
@@ -681,13 +736,27 @@ export function startServer(
           .catch(() => undefined)
       }
     },
-    onMcpOAuth: (provider, projectPath, result, accountId) =>
+    onMcpOAuth: (provider, projectPath, result, accountId) => {
+      for (const [handle, entry] of pendingOAuth)
+        if (
+          entry.provider === provider &&
+          entry.project === projectPath &&
+          entry.login === result.loginId
+        ) {
+          pendingOAuth.delete(handle)
+          push.broadcast('mcp.changed', {
+            provider,
+            projectPath,
+            ...(accountId ? { accountId } : {}),
+          })
+        }
       push.broadcast('mcp.oauth', {
         provider,
         projectPath,
         ...result,
         ...(accountId ? { accountId } : {}),
-      }),
+      })
+    },
     onMcpChanged: (provider, projectPath, accountId) =>
       push.broadcast('mcp.changed', { provider, projectPath, ...(accountId ? { accountId } : {}) }),
     onSkillsChanged: (provider, projectPath, accountId) =>
@@ -727,10 +796,15 @@ export function startServer(
     onLifecycleScheduleChanged: (hint) => notifyLifecycleScheduleChanged(hint),
     onTerminalOutput: (terminalId, data, outputOffset) =>
       push.broadcast('terminal.output', { terminalId, data, outputOffset }),
+    onTerminalClosing: (id) => terminalViews.closing(id),
     onTerminalExit: (terminalId, exitCode) => {
       // Before the exit reaches a client, which re-lists providers right away.
-      if (setupTerminals.delete(terminalId)) invalidateCliProbes()
+      if (setupTerminals.delete(terminalId)) {
+        invalidateCliProbes()
+        push.broadcast('agentSettings.changed', {})
+      }
       push.broadcast('terminal.exit', { terminalId, exitCode })
+      terminalViews.exited(terminalId)
     },
     beforeLimitRead: () => streamQuiet.whenQuiet(),
     accounts,
@@ -885,7 +959,10 @@ export function startServer(
     timeZone: localTimeZone,
     read: () => store.schedulesSnapshot(),
     write: (value) => store.setSchedulesSnapshot(value),
-    changed: (list) => push.broadcast('schedules.changed', { schedules: list }),
+    changed: (list) => {
+      push.broadcast('schedules.changed', { schedules: list })
+      phoneWorkChanged()
+    },
     projectMissing: (projectPath) =>
       projectUnavailable(projectPath, {
         projects: store.projects(),
@@ -1496,6 +1573,16 @@ export function startServer(
   const provenWindows = new WeakSet<ClientSocket>()
   /** Terminals open at an engine's own limit-reset dialog (`usage.openLimitReset`). */
   const limitResetTerminals = new Set<string>()
+  const terminalViews = new TerminalViews(
+    (id, columns, rows) => orchestrator.resizeTerminal(id, columns, rows),
+    (socket, terminalId, size) => push.send(socket, 'terminal.size', { terminalId, ...size }),
+    limitResetTerminals,
+    phoneWorkChanged,
+  )
+  function phoneWorkChanged() {
+    const status = phoneAccess.status()
+    if (status.devices.length) push.broadcast('phone.changed', status)
+  }
   let provenWindowCount = 0
   /**
    * Where a request came from, for computer use: only a proven window is the desktop. A
@@ -1506,6 +1593,13 @@ export function startServer(
     if (provenWindows.has(socket)) return 'desktop'
     if (phoneLinks.has(socket)) return 'phone'
     return 'unknown'
+  }
+  /**
+   * The person themselves: the app's own window, or a phone that proved it holds the key it was
+   * paired with. Another program on this computer is neither, whatever it says it is.
+   */
+  function isPerson(socket: ClientSocket): boolean {
+    return clientKind(socket) !== 'unknown'
   }
   // One identity per data folder: a second profile pairs its own phones.
   const phoneKeyCredential = `phone-link.server-key.${createHash('sha256').update(databasePath).digest('hex').slice(0, 12)}`
@@ -1580,17 +1674,18 @@ export function startServer(
       wss.once('error', () => resolve(false))
     })
   }
+  const alertKey = (id: string) => phoneKeyCredential + '.alerts.' + id
   const phoneAccess = new PhoneAccess({
+    removalNote: (id) => removalNote(terminalViews.startedBy(id), schedules.activeFrom(id).length),
+    vault: {
+      read: (id) => optionalCredential(alertKey(id)),
+      write: (id, value) => writeCredential(alertKey(id), value),
+      remove: (id) => eraseCredential(alertKey(id)),
+    },
     available: !options.deviceWorker && phoneAccessAvailable(process.env),
     store,
     keys: {
-      read: () => {
-        try {
-          return readCredential(phoneKeyCredential)
-        } catch {
-          return undefined
-        }
-      },
+      read: () => optionalCredential(phoneKeyCredential),
       write: (value) => writeCredential(phoneKeyCredential, value),
     },
     port: Number(process.env['HARNESS_PHONE_PORT'] ?? DEFAULT_PHONE_PORT),
@@ -1601,11 +1696,33 @@ export function startServer(
         link.onClose(closed)
       })
     },
-    onChanged: (status) => push.broadcast('phone.changed', status),
+    onChanged: (status) => {
+      alerts.changed()
+      push.broadcast('phone.changed', status)
+    },
   })
   wss.once('listening', () => {
-    void phoneAccess.resume().catch(() => undefined)
+    void phoneAccess
+      .resume()
+      .then(() => alerts.refresh())
+      .catch(() => undefined)
   })
+
+  const alerts = new PushAlerts(
+    () => phoneAccess.pushDevices(),
+    (id) => phoneAccess.foreground(id),
+    (id) => {
+      phoneAccess.setPush(id)
+      alerts.clear(id)
+    },
+    () =>
+      projectList(
+        store.projects(),
+        store.sidebarThreads(),
+        store.queuedThreadIds(),
+        projectListState,
+      ).projects,
+  )
 
   let listChange: ReturnType<typeof setTimeout> | undefined
   /**
@@ -1626,6 +1743,7 @@ export function startServer(
   function announceListChange(): void {
     listChange ??= setTimeout(() => {
       listChange = undefined
+      alerts.changed()
       push.broadcast('projects.changed', listChangeData())
     }, 50)
   }
@@ -1678,6 +1796,8 @@ export function startServer(
     announceSettings(threadId)
   }
 
+  const githubSettings = new GitHubSettings(() => push.broadcast('github.changed', {}))
+
   function acceptConnection(
     socket: ClientSocket,
     listen: (message: (raw: string) => void, closed: () => void) => void,
@@ -1703,13 +1823,19 @@ export function startServer(
       previewCapture.remove(socket)
       browserCommands.remove(socket)
       appCommands.remove(socket)
+      githubSettings.cancel(socket)
+      terminalViews.disconnect(socket)
       orchestrator.disconnectSideChatViews(socket)
       push.remove(socket)
     }
     listen(
       (raw) =>
         void handleMessage(socket, raw).catch((error) =>
-          console.error(`[server] request handling failed: ${String(error)}`),
+          console.error(
+            phoneLinks.has(socket)
+              ? '[server] Phone request failed.'
+              : `[server] request handling failed: ${String(error)}`,
+          ),
         ),
       removeSocket,
     )
@@ -1722,6 +1848,8 @@ export function startServer(
   const answers = new AnswerBook()
 
   async function handleMessage(socket: ClientSocket, raw: string): Promise<void> {
+    const link = phoneLinks.has(socket) ? (socket as PhoneLinkSocket) : undefined
+    if (link && !phoneAccess.ownsLink(link)) return
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
@@ -1736,6 +1864,14 @@ export function startServer(
     }
     const { id, method, params, once } = envelope
 
+    if (link && id.length > 256) {
+      respondError(socket, '', ErrorCode.BAD_REQUEST, 'Request ID is too long.')
+      return
+    }
+    if (link && (!isMethodName(method) || !PHONE_METHODS.has(method))) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, 'This action is not available from a phone.')
+      return
+    }
     // hasOwn, not truthiness: `methods` is a plain object, so 'constructor',
     // 'toString' and friends pass a truthy check and then blow up on
     // spec.params — outside the try below, so no reply is ever sent and the
@@ -1751,13 +1887,15 @@ export function startServer(
       respondError(socket, id, ErrorCode.FORBIDDEN, 'Manage devices from the Syntax desktop app.')
       return
     }
-    if (phoneLinks.has(socket) && !PHONE_METHODS.has(method)) {
-      respondError(socket, id, ErrorCode.FORBIDDEN, `${method} is not available from a phone`)
+    // Only the new phone operations require proof. Existing RPCs also serve
+    // dev renderers, CLI clients and access-token windows on headless hosts.
+    if (!isPerson(socket) && personMethods.has(method)) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, 'Use the app or a paired phone.')
       return
     }
-    // A schedule starts an agent with nobody there: only the person at the computer, in the
-    // app's own window, makes or changes one. See SCHEDULE_WRITES.
-    if (SCHEDULE_WRITES.has(method) && clientKind(socket) !== 'desktop') {
+    // A schedule starts an agent with nobody there: only the person, in the app's own window or
+    // on a paired phone, makes or changes one. See SCHEDULE_WRITES.
+    if (SCHEDULE_WRITES.has(method) && !isPerson(socket)) {
       respondError(socket, id, ErrorCode.FORBIDDEN, new ScheduleWindowOnlyError().message)
       return
     }
@@ -1766,39 +1904,71 @@ export function startServer(
     if (
       clientKind(socket) !== 'desktop' &&
       (method === 'usage.openLimitReset' ||
-        (method === 'terminal.input' && limitResetTerminals.has(terminalIdOf(params))))
+        ((method === 'terminal.input' ||
+          (phoneLinks.has(socket) && method.startsWith('terminal.'))) &&
+          limitResetTerminals.has(terminalIdOf(params))))
     ) {
       respondError(socket, id, ErrorCode.FORBIDDEN, LIMIT_RESET_WINDOW_ONLY)
       return
     }
+    if (
+      phoneLinks.has(socket) &&
+      method.startsWith('terminal.') &&
+      terminalIdOf(params) &&
+      !terminalViews.known(terminalIdOf(params), socket.deviceId)
+    ) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, 'This terminal is not available.')
+      return
+    }
     // Stopping a background task ends work a chat's agent started for the person: only the
-    // app's own window asks for it, never another program on this computer.
-    if (method === 'backgroundTasks.stop' && clientKind(socket) !== 'desktop') {
+    // person asks for it, never another program on this computer.
+    if (method === 'backgroundTasks.stop' && !isPerson(socket)) {
       respondError(socket, id, ErrorCode.FORBIDDEN, BACKGROUND_TASK_STOP_WINDOW_ONLY)
       return
     }
     // Working until a command passes runs that command and sends the agent on by itself: only
-    // the person at the computer starts it, in the app's own window. Anyone may end it.
-    if (method === 'thread.setUntil' && clientKind(socket) !== 'desktop') {
+    // the person starts it, in the app's own window or on a paired phone. Anyone may end it.
+    if (method === 'thread.setUntil' && !isPerson(socket)) {
       respondError(socket, id, ErrorCode.FORBIDDEN, UNTIL_WINDOW_ONLY)
       return
     }
-    // A check uses the person's plan on an agent of their choice: only the app's own window
-    // starts or stops one.
-    if (
-      (method === 'thread.checkTurn' || method === 'thread.stopCheck') &&
-      clientKind(socket) !== 'desktop'
-    ) {
+    // A check uses the person's plan on an agent of their choice: only the person starts or
+    // stops one.
+    if ((method === 'thread.checkTurn' || method === 'thread.stopCheck') && !isPerson(socket)) {
       respondError(socket, id, ErrorCode.FORBIDDEN, TURN_CHECK_WINDOW_ONLY)
       return
     }
-    // Whatever anything but the proven window does to a chat (a prompt, an answer to any
-    // approval or question, its provider, settings or access mode) is not covered by computer
-    // use allowed at the computer: that permission goes first. See CHAT_READS.
-    const changedChat = chatChangedBy(method, params)
-    if (changedChat !== undefined && clientKind(socket) !== 'desktop') {
-      orchestrator.withdrawComputerUse(changedChat)
+    const finish = link && phoneRequests.begin(link, method as keyof typeof phonePolicy, id)
+    if (
+      link &&
+      (!finish ||
+        Buffer.byteLength(raw) >
+          (method === 'attachments.saveImage' ? 35_000_000 : 4 * 1024 * 1024))
+    ) {
+      finish?.()
+      respondError(
+        socket,
+        id,
+        ErrorCode.BAD_REQUEST,
+        'This request is too large, repeated or busy.',
+      )
+      return
     }
+    try {
+      await dispatch(socket, method, params, id, parsed, once)
+    } finally {
+      finish?.()
+    }
+  }
+
+  async function dispatch(
+    socket: ClientSocket,
+    method: MethodName,
+    params: unknown,
+    id: string,
+    parsed: unknown,
+    once: string | undefined,
+  ) {
     lastRequestAt = Date.now()
     // Store reads that arrived in the same batch answer first; see PROVIDER_READS.
     if (PROVIDER_READS.has(method)) {
@@ -1806,24 +1976,112 @@ export function startServer(
       if (!backgroundStarted && openingChats.size > 0) await chatsOpened()
     }
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
+    let releaseClaim: (() => void) | undefined
     if (createsSession) historySessionStarts += 1
     try {
+      const providerOnly =
+        phoneLinks.has(socket) && (method === 'providers.update' || method === 'providers.install')
+      if (phoneLinks.has(socket)) {
+        if (
+          method === 'providers.launch' &&
+          params &&
+          typeof params === 'object' &&
+          Object.keys(params).some(
+            (key) => !['provider', 'agent', 'accountId', 'columns', 'rows'].includes(key),
+          )
+        )
+          throw Error('Choose a sign-in on this computer.')
+        const input = providerOnly ? onlyProvider(params, method === 'providers.install') : params
+        params = parseParams(method, input)
+        await checkPhonePaths(
+          method as keyof typeof phonePolicy,
+          params,
+          store,
+          resolveWorkspacePath,
+          attachmentDirectory,
+        )
+        if (!phoneAccess.ownsLink(socket as PhoneLinkSocket)) return
+      }
+      if (phoneLinks.has(socket)) releaseClaim = phoneRequests.claim(method, params)
+      // Whatever anything but the proven window does to a chat (a prompt, an answer to any
+      // approval or question, its provider, settings or access mode) is not covered by computer
+      // use allowed at the computer: that permission goes first. See CHAT_READS.
+      const changedChat = chatChangedBy(method, params)
+      if (changedChat !== undefined && clientKind(socket) !== 'desktop') {
+        orchestrator.withdrawComputerUse(changedChat)
+      }
       const work = () => route(socket, method, params, id)
+      // A paired phone asks again only for what it asked itself.
+      const asker = `${clientKind(socket)}${socket.deviceId ? ` ${socket.deviceId}` : ''}`
       const answer =
         once === undefined
           ? work()
-          : answers.once(`${clientKind(socket)} ${method} ${once}`, work, { failures: true })
+          : answers.once(`${asker} ${method} ${once}`, work, { failures: true })
       if (method === 'thread.history') {
         openingChats.add(answer)
         void answer.catch(() => undefined).finally(() => openingChats.delete(answer))
       }
       const result = await answer
+      releaseClaim = undefined
+      if (
+        /^(providers\.update(Account)?(Context|Runtime)Settings?|auth\.(signOut|useApiKey)|backgroundModel\.updateSettings)$/.test(
+          method,
+        )
+      )
+        push.broadcast('agentSettings.changed', {})
       if (LIST_CHANGES.has(method) || titleApplied(method, result)) announceListChange()
-      if (socket.readyState === socket.OPEN) {
-        push.reply(socket, serializeSuccessResponse(id, result))
+      if (
+        socket.readyState === socket.OPEN &&
+        (!phoneLinks.has(socket) || phoneAccess.ownsLink(socket as PhoneLinkSocket))
+      ) {
+        const frame = serializeSuccessResponse(
+          id,
+          phoneLinks.has(socket)
+            ? method === 'auth.status'
+              ? result
+              : agentMethods.has(method)
+                ? settingsResult(method, result)
+                : phoneResult(method, result)
+            : result,
+        )
+        if (phoneLinks.has(socket))
+          push.reply(socket, phoneSnapshot(id, method, parsed, frame), method)
+        else push.reply(socket, frame)
         if (method === 'projects.list') reportStartupMilestone('server-projects-sent')
       }
     } catch (error) {
+      releaseClaim?.()
+      if (method.startsWith('github.')) {
+        respondError(
+          socket,
+          id,
+          ErrorCode.INTERNAL,
+          'Check the GitHub CLI on your computer and try again.',
+        )
+        return
+      }
+      if ((phoneLinks.has(socket) && agentMethods.has(method)) || method === 'auth.useApiKey') {
+        respondError(
+          socket,
+          id,
+          ErrorCode.INTERNAL,
+          'Could not change or read these settings. Check the account and try again.',
+        )
+        return
+      }
+      if (
+        phoneLinks.has(socket) &&
+        /^(auth|mcp|skills|accounts|backgroundModel)\./.test(method) &&
+        !method.startsWith('backgroundModel.generate')
+      ) {
+        respondError(
+          socket,
+          id,
+          ErrorCode.INTERNAL,
+          'Check the settings on your computer and try again.',
+        )
+        return
+      }
       if (error instanceof InvalidParamsError) {
         respondError(socket, id, ErrorCode.BAD_REQUEST, error.message, error.detail)
         return
@@ -1868,6 +2126,59 @@ export function startServer(
     params: unknown,
     requestId: string,
   ): Promise<unknown> {
+    function setupJob(
+      size: { columns: number; rows: number },
+      target: string,
+      start: () => string,
+    ) {
+      if (!phoneLinks.has(socket)) return setupTerminal(start())
+      // Keep setup jobs out of workspace lists. Watch, reconnect and unpair use the
+      // same terminal directory as shells, including its per-device limits.
+      if (!phoneAccess.ownsLink(socket as PhoneLinkSocket)) throw Error('Phone disconnected.')
+      const owner = JSON.stringify(['setup', socket.deviceId, method, target])
+      return terminalViews.open(socket, { ...size, folder: '', owner }, () =>
+        setupTerminal(start()),
+      )
+    }
+    let replacedServer: import('@harness/contracts').McpServer | undefined
+    async function serverIdFor(p: MethodParams<'mcp.list'>, key: string) {
+      if (!phoneLinks.has(socket)) return key
+      const { servers } = await orchestrator.listMcpServers(p.provider, p.projectPath, p.accountId)
+      if (!phoneAccess.ownsLink(socket as PhoneLinkSocket)) throw Error('Phone disconnected.')
+      const id = inventoryId(servers, key)
+      const entry = servers.find((server) => server.id === id)
+      if (method === 'mcp.update' || method === 'mcp.remove') replacedServer = entry
+      if (
+        method === 'mcp.update' &&
+        (entry?.scope !== 'project' || entry.transport?.type !== 'http')
+      )
+        throw Error('Edit this server on the computer.')
+      return id
+    }
+    if (
+      phoneLinks.has(socket) &&
+      (method.startsWith('mcp.') || method === 'skills.installFromFolder')
+    ) {
+      const { projectPath } = parseParams('mcp.list', params)
+      if (!store.projects().some((project) => project.path === projectPath))
+        throw Error('Choose an open project.')
+    }
+    function requireLiveLink() {
+      if (phoneLinks.has(socket) && !phoneAccess.ownsLink(socket as PhoneLinkSocket))
+        throw Error('Phone disconnected.')
+    }
+    function requirePreview(value: unknown) {
+      if (!value && clientKind(socket) === 'phone')
+        throw new Error('Update Syntax on your phone and review the changes again.')
+    }
+    async function checkCheckout(path: string, expected?: ExpectedCheckout, target?: string) {
+      requirePreview(expected?.version)
+      if (!expected) return
+      if (expected.version && (await readWorkspaceDiff(path)).version !== expected.version)
+        throw new Error('The files changed. Review them again.')
+      await checkHead(path, expected, runGitCommand, target)
+      requireLiveLink()
+    }
     switch (method) {
       case 'client.capabilities': {
         const capabilities = parseParams(method, params)
@@ -1944,7 +2255,9 @@ export function startServer(
 
       case 'pullRequests.detail': {
         const p = parseParams(method, params)
-        return (await pullRequestService()).detail(
+        const detail = await (
+          await pullRequestService()
+        ).detail(
           p.repository,
           p.number,
           repositoryCandidates(
@@ -1953,6 +2266,7 @@ export function startServer(
           ),
           p.refresh ?? false,
         )
+        return { ...detail, checksRevision: true, checksCheckout: true }
       }
 
       case 'pullRequests.files': {
@@ -1974,7 +2288,27 @@ export function startServer(
       case 'pullRequests.action': {
         const p = parseParams(method, params)
         try {
-          return await (await pullRequestService()).action(p.repository, p.number, p.action)
+          requirePreview(p.expectedRevision)
+          const service = await pullRequestService()
+          if (p.expectedRevision) {
+            const d = await service.detail(
+              p.repository,
+              p.number,
+              repositoryCandidates(
+                chatFolders,
+                store.projects().map((project) => project.path),
+              ),
+              true,
+            )
+            if (
+              d.headRefOid !== p.expectedRevision.head ||
+              d.baseRefOid !== p.expectedRevision.base ||
+              d.baseRefName !== p.expectedRevision.baseName
+            )
+              throw new Error('The pull request changed. Refresh and check it again.')
+          }
+          requireLiveLink()
+          return await service.action(p.repository, p.number, p.action)
         } finally {
           // Even a failed action may have changed the pull request on GitHub.
           void checkoutPullRequests?.then(
@@ -1993,6 +2327,7 @@ export function startServer(
       case 'pullRequests.create': {
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
+        requirePreview(p.expectedCheckout)
         return (await checkoutPullRequestService()).create(checkout, p)
       }
 
@@ -2000,9 +2335,30 @@ export function startServer(
         const p = parseParams(method, params)
         const checkout = resolveWorkspacePath(p.path)
         try {
-          return await orchestrator.whileCheckoutIdle(checkout, async () =>
-            (await checkoutPullRequestService()).checkout(checkout, p),
-          )
+          return await orchestrator.whileCheckoutIdle(checkout, async () => {
+            const service = await checkoutPullRequestService()
+            if (p.expectedHeadOid) {
+              const detail = await (
+                await pullRequestService()
+              ).detail(
+                p.repository,
+                p.number,
+                repositoryCandidates(
+                  chatFolders,
+                  store.projects().map((project) => project.path),
+                ),
+                true,
+              )
+              if (
+                detail.headRefOid !== p.expectedHeadOid ||
+                (socket.deviceId && detail.localProjectPath !== p.path)
+              )
+                throw Error('The pull request changed. Refresh and check it again.')
+            }
+            await checkCheckout(checkout, p.expectedCheckout)
+            requireLiveLink()
+            return service.checkout(checkout, p)
+          })
         } finally {
           // The checkout's branch, and so its pull request, changed.
           checkoutChanged(checkout)
@@ -2015,6 +2371,15 @@ export function startServer(
       case 'providers.list': {
         const providers = await (await providerService()).detectProviders()
         providerStatuses = providers
+        if (phoneLinks.has(socket)) {
+          return {
+            providers: providers.map((p) => ({
+              ...p,
+              apiKey: PROVIDER_CAPABILITIES[p.id].apiKey,
+              signOut: PROVIDER_CAPABILITIES[p.id].signOut,
+            })),
+          }
+        }
         return { providers }
       }
 
@@ -2031,6 +2396,7 @@ export function startServer(
       }
 
       case 'providers.contextSettings':
+        parseParams(method, params)
         return orchestrator.contextSettings()
 
       case 'providers.updateContextSettings': {
@@ -2078,12 +2444,13 @@ export function startServer(
         const p = parseParams(method, params)
         const command = await (await providerUpdates()).commandFor(p.provider)
         return {
-          terminalId: setupTerminal(
+          terminalId: setupJob(p, p.provider, () =>
             orchestrator.installProvider(
               `update:${p.provider}`,
               selectedProviderShellCommand(p.provider, command),
               p.columns,
               p.rows,
+              socket.deviceId,
             ),
           ),
         }
@@ -2112,12 +2479,17 @@ export function startServer(
 
       case 'providers.install': {
         const p = parseParams(method, params)
+        if (phoneLinks.has(socket) && p.agent !== undefined) {
+          const { findAgentSpec } = await import('@harness/adapter-acp/agents')
+          if (p.provider !== 'acp' || !providerOffered(p.provider) || !findAgentSpec(p.agent))
+            throw new Error('Choose an agent offered by this computer.')
+        }
         const { installCommandFor } = await import('./providers.js')
         const command = await installCommandFor(p.provider, p.agent)
         const target = p.agent ? `${p.provider}:${p.agent}` : p.provider
         return {
-          terminalId: setupTerminal(
-            orchestrator.installProvider(target, command, p.columns, p.rows),
+          terminalId: setupJob(p, target, () =>
+            orchestrator.installProvider(target, command, p.columns, p.rows, socket.deviceId),
           ),
         }
       }
@@ -2138,7 +2510,7 @@ export function startServer(
         // (signed-out-start.ts), in its sign-in terminal as in every other start.
         const kept = commandEnvironment(command.split(' ')[0] ?? command)
         return {
-          terminalId: setupTerminal(
+          terminalId: setupJob(p, JSON.stringify([target, accountId]), () =>
             orchestrator.launchProviderLogin(
               target,
               selectedProviderShellCommand(
@@ -2149,6 +2521,7 @@ export function startServer(
               p.rows,
               account,
               kept,
+              socket.deviceId,
             ),
           ),
         }
@@ -2166,19 +2539,33 @@ export function startServer(
 
       case 'mcp.add': {
         const p = parseParams(method, params)
-        orchestrator.addMcpServer(p.provider, p.projectPath, p.server)
+        if (phoneLinks.has(socket)) {
+          if (!p.server.enabled) p.server.id = await serverIdFor(p, p.server.id)
+          else if (!/^[a-zA-Z0-9._-]{1,128}$/.test(p.server.id)) throw Error('Check the name.')
+          savePhoneServer(p.server, (server) =>
+            orchestrator.addMcpServer(p.provider, p.projectPath, server),
+          )
+        } else orchestrator.addMcpServer(p.provider, p.projectPath, p.server)
         return {}
       }
 
       case 'mcp.update': {
         const p = parseParams(method, params)
-        orchestrator.updateMcpServer(p.provider, p.projectPath, p.server)
+        if (phoneLinks.has(socket)) {
+          if (!p.server.enabled) throw Error('Use Remove instead.')
+          p.server.id = await serverIdFor(p, p.server.id)
+          savePhoneServer(p.server, (server) =>
+            orchestrator.updateMcpServer(p.provider, p.projectPath, server),
+          )
+          retirePhoneHeaders(replacedServer)
+        } else orchestrator.updateMcpServer(p.provider, p.projectPath, p.server)
         return {}
       }
 
       case 'mcp.remove': {
         const p = parseParams(method, params)
-        orchestrator.removeMcpServer(p.provider, p.projectPath, p.serverId)
+        orchestrator.removeMcpServer(p.provider, p.projectPath, await serverIdFor(p, p.serverId))
+        retirePhoneHeaders(replacedServer)
         return {}
       }
 
@@ -2190,24 +2577,68 @@ export function startServer(
 
       case 'mcp.startOAuth': {
         const p = parseParams(method, params)
-        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId, p.accountId)
+        const login = await orchestrator.startMcpOAuth(
+          p.provider,
+          p.projectPath,
+          await serverIdFor(p, p.serverId),
+          p.accountId,
+        )
+        if (!socket.deviceId) return login
+        const handle = randomUUID()
+        try {
+          if (!phoneAccess.ownsLink(socket as PhoneLinkSocket)) throw Error('Phone disconnected.')
+          // OAuth state stays in the computer's browser.
+          pendingOAuth.set(handle, {
+            device: socket.deviceId,
+            provider: p.provider,
+            project: p.projectPath,
+            login: login.loginId,
+          })
+          await openLoginPage(login.authUrl)
+          return { loginId: handle }
+        } catch (error) {
+          pendingOAuth.delete(handle)
+          await orchestrator.cancelMcpOAuth(p.provider, p.projectPath, login.loginId)
+          throw error
+        }
       }
 
       case 'mcp.cancelOAuth': {
         const p = parseParams(method, params)
-        await orchestrator.cancelMcpOAuth(p.provider, p.projectPath, p.loginId)
+        if (socket.deviceId) {
+          const entry = pendingOAuth.get(p.loginId)
+          if (
+            !entry ||
+            entry.device !== socket.deviceId ||
+            entry.provider !== p.provider ||
+            entry.project !== p.projectPath
+          )
+            throw Error('Sign-in is no longer active.')
+          pendingOAuth.delete(p.loginId)
+          await orchestrator.cancelMcpOAuth(p.provider, p.projectPath, entry.login)
+        } else await orchestrator.cancelMcpOAuth(p.provider, p.projectPath, p.loginId)
         return {}
       }
 
       case 'mcp.signOut': {
         const p = parseParams(method, params)
-        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
+        await orchestrator.signOutMcpServer(
+          p.provider,
+          p.projectPath,
+          await serverIdFor(p, p.serverId),
+          p.accountId,
+        )
         return {}
       }
 
       case 'mcp.reconnect': {
         const p = parseParams(method, params)
-        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
+        await orchestrator.reconnectMcpServer(
+          p.provider,
+          p.projectPath,
+          await serverIdFor(p, p.serverId),
+          p.accountId,
+        )
         return {}
       }
 
@@ -2216,7 +2647,7 @@ export function startServer(
         await orchestrator.removeInheritedMcpServer(
           p.provider,
           p.projectPath,
-          p.serverId,
+          await serverIdFor(p, p.serverId),
           p.accountId,
         )
         return {}
@@ -2229,11 +2660,17 @@ export function startServer(
 
       case 'skills.setEnabled': {
         const p = parseParams(method, params)
+        const skillId = phoneLinks.has(socket)
+          ? inventoryId(
+              (await orchestrator.listSkills(p.provider, p.projectPath, p.accountId)).skills,
+              p.skillId,
+            )
+          : p.skillId
         return {
           enabled: await orchestrator.setSkillEnabled(
             p.provider,
             p.projectPath,
-            p.skillId,
+            skillId,
             p.enabled,
             p.accountId,
           ),
@@ -2257,17 +2694,45 @@ export function startServer(
         const account = await orchestrator.account(p.provider, p.agent, p.accountId)
         // A custom harness may sign in as someone else; only the CLI's own check names the account.
         if (p.agent === undefined) accounts.recordIdentity(p.provider, p.accountId, account)
+        if (phoneLinks.has(socket)) {
+          const pendingLoginId =
+            socket.deviceId && !p.agent && !account.signedIn
+              ? phoneLogins.pending(socket.deviceId, p.provider, p.accountId)
+              : undefined
+          return { signedIn: account.signedIn, ...(pendingLoginId ? { pendingLoginId } : {}) }
+        }
         return account
       }
 
       case 'auth.startLogin': {
         const p = parseParams(method, params)
-        return orchestrator.startLogin(p.provider, p.accountId)
+        const device = phoneLinks.has(socket) ? socket.deviceId : undefined
+        const existing = device && phoneLogins.pending(device, p.provider, p.accountId)
+        if (existing) return { loginId: existing }
+        const login = await orchestrator.startLogin(p.provider, p.accountId)
+        if (!device) return login
+        if (!phoneAccess.ownsLink(socket as PhoneLinkSocket)) {
+          await orchestrator.cancelLogin(p.provider, login.loginId, p.accountId)
+          throw Error('Phone disconnected.')
+        }
+        const loginId = phoneLogins.remember(device, p.provider, p.accountId, login.loginId)
+        try {
+          if (login.authUrl) await openLoginPage(login.authUrl)
+          return { loginId }
+        } catch (error) {
+          phoneLogins.end(p.provider, p.accountId, login.loginId)
+          await orchestrator.cancelLogin(p.provider, login.loginId, p.accountId)
+          throw error
+        }
       }
 
       case 'auth.cancelLogin': {
         const p = parseParams(method, params)
-        await orchestrator.cancelLogin(p.provider, p.loginId, p.accountId)
+        const login = phoneLinks.has(socket)
+          ? phoneLogins.resolve(socket.deviceId ?? '', p.provider, p.accountId, p.loginId)
+          : p.loginId
+        await orchestrator.cancelLogin(p.provider, login, p.accountId)
+        phoneLogins.end(p.provider, p.accountId, login)
         return {}
       }
 
@@ -2293,7 +2758,8 @@ export function startServer(
 
       case 'accounts.create': {
         const p = parseParams(method, params)
-        const account = accounts.create(p.provider, p.label, p.home)
+        const home = phoneLinks.has(socket) ? offeredHome(p, () => accounts.detect()) : p.home
+        const account = accounts.create(p.provider, p.label, home)
         // A folder the user brought may already hold a sign-in. Ask it once who
         // that is, as after a sign-in, so the account does not read as signed
         // out until someone signs in there again. A new folder holds none.
@@ -2329,6 +2795,12 @@ export function startServer(
       case 'accounts.setActive': {
         const p = parseParams(method, params)
         accounts.setActive(p.provider, p.accountId)
+        const previous = store.composerDefaults()
+        const defaults = activeComposerChoice(previous, p)
+        if (defaults && defaults !== previous) {
+          store.setComposerDefaults(defaults)
+          push.broadcast('composer.defaults', { defaults })
+        }
         return {}
       }
 
@@ -2339,12 +2811,14 @@ export function startServer(
 
       case 'workspace.branches': {
         const p = parseParams(method, params)
-        return { branches: await listWorkspaceBranches(resolveWorkspacePath(p.path)) }
+        return workspaceBranches(resolveWorkspacePath(p.path))
       }
 
       case 'workspace.switchBranch': {
         const p = parseParams(method, params)
-        return orchestrator.switchBranch(p.path, p.branch)
+        return orchestrator.switchBranch(p.path, p.branch, (path) =>
+          checkCheckout(path, p.expectedCheckout, p.branch),
+        )
       }
 
       case 'workspace.diff': {
@@ -2357,9 +2831,10 @@ export function startServer(
         const checkout = workspaceForRequest(store, p)
         const request = { message: p.message, includeUntracked: p.includeUntracked }
         return stoppable(checkout, (signal) =>
-          orchestrator.whileCheckoutIdle(checkout, () =>
-            commitCheckout(checkout, request, runGitCommand, signal),
-          ),
+          orchestrator.whileCheckoutIdle(checkout, async () => {
+            await checkCheckout(checkout, p.expectedCheckout)
+            return commitCheckout(checkout, request, runGitCommand, signal)
+          }),
         )
       }
 
@@ -2368,11 +2843,12 @@ export function startServer(
         const checkout = workspaceForRequest(store, p)
         const { message, files, without } = p
         return stoppable(checkout, (signal) =>
-          orchestrator.whileCheckoutIdle(checkout, () =>
-            without
+          orchestrator.whileCheckoutIdle(checkout, async () => {
+            await checkCheckout(checkout, p.expectedCheckout)
+            return without
               ? commitParts(checkout, { message, files, without }, runGitCommand, signal)
-              : commitFiles(checkout, { message, files }, runGitCommand, signal),
-          ),
+              : commitFiles(checkout, { message, files }, runGitCommand, signal)
+          }),
         )
       }
 
@@ -2380,7 +2856,10 @@ export function startServer(
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
         try {
-          await orchestrator.whileCheckoutIdle(checkout, () => undoCommit(checkout, p.commit))
+          await orchestrator.whileCheckoutIdle(checkout, async () => {
+            await checkCheckout(checkout, p.expectedCheckout)
+            return undoCommit(checkout, p.commit, runGitCommand, p.expectedCheckout)
+          })
           return {}
         } finally {
           checkoutChanged(checkout)
@@ -2391,9 +2870,10 @@ export function startServer(
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
         try {
-          return await orchestrator.whileCheckoutIdle(checkout, () =>
-            createCheckoutBranch(checkout, p.branch),
-          )
+          return await orchestrator.whileCheckoutIdle(checkout, async () => {
+            await checkCheckout(checkout, p.expectedCheckout)
+            return createCheckoutBranch(checkout, p.branch, runGitCommand, p.expectedCheckout)
+          })
         } finally {
           // The checkout's branch, and so its pull request, changed.
           checkoutChanged(checkout)
@@ -2404,8 +2884,14 @@ export function startServer(
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
         try {
+          requirePreview(p.expectedCheckout)
           return await stoppable(checkout, (signal) =>
-            pushCheckout(checkout, runGitCommand, signal),
+            p.expectedCheckout
+              ? orchestrator.whileCheckoutIdle(checkout, () => {
+                  requireLiveLink()
+                  return pushCheckout(checkout, runGitCommand, signal, p.expectedCheckout)
+                })
+              : pushCheckout(checkout, runGitCommand, signal),
           )
         } finally {
           // New commits on a pull request's head restart its checks.
@@ -2586,18 +3072,80 @@ export function startServer(
         return {}
       }
 
+      case 'terminal.list': {
+        const folder = workspaceForRequest(store, parseParams(method, params))
+        const viewer = socket.deviceId
+          ? { id: socket.deviceId, nameOf: (id: string) => phoneAccess.deviceName(id) }
+          : undefined
+        const terminals = terminalViews.list(folder, viewer).map((tab) => ({
+          ...tab,
+          foreground: orchestrator.terminalForeground(tab.terminalId),
+        }))
+        return { terminals }
+      }
+
+      case 'terminal.scripts': {
+        const folder = workspaceForRequest(store, parseParams(method, params))
+        return { scripts: await projectScripts(folder) }
+      }
+
+      case 'terminal.run': {
+        const p = parseParams(method, params)
+        const folder = workspaceForRequest(store, p)
+        const script = (await projectScripts(folder)).find((item) => item.run === p.run)
+        if (!script || folder !== workspaceForRequest(store, p))
+          throw new Error('The project changed. Open the Run menu again.')
+        if (socket.readyState !== socket.OPEN) throw new Error('The link closed.')
+        const owner = p.threadId ?? 'project:' + p.projectPath
+        const terminalId = terminalViews.open(socket, { ...p, folder, owner, script }, () =>
+          p.threadId
+            ? orchestrator.openTerminal(p.threadId, p.columns, p.rows, undefined, script.run)
+            : orchestrator.openProjectTerminal(
+                p.projectPath,
+                p.columns,
+                p.rows,
+                undefined,
+                script.run,
+              ),
+        )
+        return { terminalId }
+      }
+
       case 'terminal.open': {
         const p = parseParams(method, params)
-        return {
-          terminalId:
-            'threadId' in p
-              ? orchestrator.openTerminal(p.threadId, p.columns, p.rows, p.terminalKey)
-              : orchestrator.openProjectTerminal(p.projectPath, p.columns, p.rows, p.terminalKey),
-        }
+        const thread = 'threadId' in p ? store.thread(p.threadId) : undefined
+        if ('threadId' in p && !thread) throw new Error(`no such thread: ${p.threadId}`)
+        if ('projectPath' in p && !store.project(p.projectPath))
+          throw new Error('project is not registered')
+        const folder =
+          'threadId' in p
+            ? (thread!.worktreePath ?? resolveWorkspacePath(thread!.projectPath))
+            : resolveWorkspacePath(p.projectPath)
+        const owner = 'threadId' in p ? p.threadId : 'project:' + p.projectPath
+        const terminalId = terminalViews.open(socket, { ...p, folder, owner }, () =>
+          'threadId' in p
+            ? orchestrator.openTerminal(p.threadId, p.columns, p.rows, p.terminalKey)
+            : orchestrator.openProjectTerminal(p.projectPath, p.columns, p.rows, p.terminalKey),
+        )
+        return { terminalId }
+      }
+
+      case 'terminal.watch': {
+        const { terminalId } = parseParams(method, params)
+        return terminalViews.watch(socket, terminalId, () =>
+          orchestrator.terminalStatus(terminalId),
+        )
+      }
+
+      case 'terminal.unwatch': {
+        terminalViews.unwatch(socket, parseParams(method, params).terminalId)
+        return {}
       }
 
       case 'terminal.input': {
         const p = parseParams(method, params)
+        if (socket.deviceId && !socket.terminalWatches?.has(p.terminalId))
+          throw Error('Watch this terminal before typing.')
         orchestrator.writeTerminal(p.terminalId, p.data)
         return {}
       }
@@ -2614,7 +3162,9 @@ export function startServer(
 
       case 'terminal.resize': {
         const p = parseParams(method, params)
-        orchestrator.resizeTerminal(p.terminalId, p.columns, p.rows)
+        if (socket.deviceId && !socket.terminalWatches?.has(p.terminalId))
+          throw Error('Watch this terminal before resizing.')
+        terminalViews.resize(socket, p.terminalId, p)
         return {}
       }
 
@@ -2626,14 +3176,32 @@ export function startServer(
 
       case 'attachments.saveImage': {
         const p = parseParams(method, params)
+        if (p.piece) {
+          if (!isPerson(socket))
+            throw Error('Only the app or a paired phone can upload picture parts.')
+          return queueImages.append(
+            attachments,
+            imageFileName(p.mimeType),
+            p.piece.id,
+            p.piece.offset,
+            p.data,
+            p.piece.last,
+            socket.deviceId,
+          )
+        }
         return {
           path: await attachments.save({ name: imageFileName(p.mimeType), data: p.data }),
         }
       }
 
+      case 'attachments.saveVoice': {
+        const p = parseParams(method, params)
+        return { path: await attachments.save(voiceMessageFile(p.data)) }
+      }
+
       case 'attachments.read': {
         const p = parseParams(method, params)
-        // Only a picture this chat's messages attached, or one its replies
+        // Only a picture or a recording this chat's messages attached, or one its replies
         // show as a Markdown image (agents show screenshots that way); never
         // any file by name.
         const isNamed = ({ event }: { event: DomainEvent }) => {
@@ -2674,7 +3242,7 @@ export function startServer(
           )
         if (!waiting && !(await here()) && !(await attachedByUser()))
           throw new Error('This chat has no such image.')
-        return readAttachmentImage(attachments.find(p.path))
+        return readAttachment(attachments.find(p.path))
       }
 
       case 'thread.rename': {
@@ -2791,7 +3359,12 @@ export function startServer(
 
       case 'thread.turnDiff': {
         const p = parseParams(method, params)
-        return { diff: orchestrator.turnDiff(p.threadId, p.turnId) }
+        return {
+          diff: orchestrator.turnDiff(p.threadId, p.turnId),
+          ...(clientKind(socket) === 'phone'
+            ? { version: await orchestrator.turnVersion(p.threadId) }
+            : {}),
+        }
       }
 
       case 'thread.diff': {
@@ -2811,7 +3384,7 @@ export function startServer(
 
       case 'thread.setUntil': {
         const p = parseParams(method, params)
-        return { until: orchestrator.setUntil(p.threadId, p.command, p.rounds) }
+        return { until: orchestrator.setUntil(p.threadId, p.command, p.rounds, socket.deviceId) }
       }
 
       case 'thread.stopUntil': {
@@ -2842,7 +3415,13 @@ export function startServer(
 
       case 'thread.undoTurnChanges': {
         const p = parseParams(method, params)
-        const undo = await orchestrator.undoTurnChanges(p.threadId, p.turnId, p.expectedDiff)
+        requirePreview(p.expectedVersion)
+        const undo = await orchestrator.undoTurnChanges(
+          p.threadId,
+          p.turnId,
+          p.expectedDiff,
+          p.expectedVersion,
+        )
         return undo ? { undo } : {}
       }
 
@@ -2923,6 +3502,7 @@ export function startServer(
       }
 
       case 'usage.resetHistory':
+        parseParams(method, params)
         await (await usageHistoryService()).resetAndRefresh()
         return { started: true as const }
 
@@ -3006,29 +3586,55 @@ export function startServer(
 
       case 'thread.start': {
         const p = parseParams(method, params)
-        const name = startedChat(requestId)
-        const off = new AbortController()
-        if (name) chatStarts.set(name, off)
-        const start = orchestrator.startThread(p.provider, p.workspacePath, {
-          baseRef: p.baseRef,
-          model: p.model,
-          serviceTier: p.serviceTier,
-          effort: p.effort,
-          approval: p.approval,
-          agent: p.agent,
-          accountId: p.accountId,
-          continueFrom: p.continueFrom,
-          isolate: p.isolate,
-          ...(name ? { cancel: off.signal } : {}),
-        })
-        const thread = await unlessCalledOff(start, off.signal).finally(() => {
-          if (name && chatStarts.get(name) === off) chatStarts.delete(name)
-        })
-        store.markThreadThisRun(thread.id, 'started')
-        store.setThreadSettings(thread.id, p)
-        if (p.questions) store.setThreadQuestions(thread.id, p.questions)
-        const earlierChanges = orchestrator.earlierChanges(thread.id)
-        return { threadId: thread.id, ...(earlierChanges ? { earlierChanges } : {}) }
+        const start = async () => {
+          const name = startedChat(requestId)
+          const off = new AbortController()
+          if (name) chatStarts.set(name, off)
+          const started = orchestrator.startThread(p.provider, p.workspacePath, {
+            firstPrompt: p.firstPrompt,
+            baseRef: p.baseRef,
+            model: p.model,
+            serviceTier: p.serviceTier,
+            effort: p.effort,
+            approval: p.approval,
+            agent: p.agent,
+            accountId: p.accountId,
+            continueFrom: p.continueFrom,
+            isolate: p.isolate,
+            ...(name ? { cancel: off.signal } : {}),
+          })
+          const thread = await unlessCalledOff(started, off.signal).finally(() => {
+            if (name && chatStarts.get(name) === off) chatStarts.delete(name)
+          })
+          store.markThreadThisRun(thread.id, 'started')
+          store.setThreadSettings(thread.id, p)
+          if (p.questions) store.setThreadQuestions(thread.id, p.questions)
+          const earlierChanges = orchestrator.earlierChanges(thread.id)
+          return { threadId: thread.id, ...(earlierChanges ? { earlierChanges } : {}) }
+        }
+        if (!p.firstPrompt) return start()
+        if (!isPerson(socket)) throw Error('Only the app or a paired phone can reserve a new chat.')
+        const existing = store.startedChat(p.firstPrompt)
+        if (existing) {
+          const chat = store.thread(existing)
+          if (
+            !chat ||
+            chat.closedAt !== undefined ||
+            chat.projectPath !== p.workspacePath ||
+            chat.provider !== p.provider
+          )
+            throw Error('The original chat changed. Check it on the computer.')
+          return { threadId: existing }
+        }
+        const pending = startingPrompts.get(p.firstPrompt)
+        if (pending) return pending
+        const work = start()
+        startingPrompts.set(p.firstPrompt, work)
+        try {
+          return await work
+        } finally {
+          startingPrompts.delete(p.firstPrompt)
+        }
       }
 
       case 'thread.changeProvider': {
@@ -3060,12 +3666,17 @@ export function startServer(
 
       case 'thread.changedSince': {
         const p = parseParams(method, params)
-        return { files: await orchestrator.changedSinceCheckpoint(p.threadId, p.checkpointId) }
+        return orchestrator.checkpointPreview(p.threadId, p.checkpointId)
       }
 
       case 'thread.restore': {
         const p = parseParams(method, params)
-        const restored = await orchestrator.restoreCheckpoint(p.threadId, p.checkpointId)
+        requirePreview(p.expectedVersion)
+        const restored = await orchestrator.restoreCheckpoint(
+          p.threadId,
+          p.checkpointId,
+          p.expectedVersion,
+        )
         // Other clients still show the removed turns. Have them reload the chat.
         push.broadcast('providerHistory.changed', { threadIds: [p.threadId] })
         return restored
@@ -3217,8 +3828,16 @@ export function startServer(
 
       case 'thread.queue': {
         const p = parseParams(method, params)
+        if (p.checkSubmission) {
+          const received = await orchestrator.receivedSubmission(p.threadId, p.checkSubmission)
+          return { ...orchestrator.queue(p.threadId), received }
+        }
         const starting = answers.underWay(`prompt ${p.threadId} `)
-        return { ...orchestrator.queue(p.threadId), ...(starting.length > 0 ? { starting } : {}) }
+        return {
+          ...orchestrator.queue(p.threadId),
+          queueUpdates: true,
+          ...(starting.length > 0 ? { starting } : {}),
+        }
       }
 
       case 'backgroundTasks.list':
@@ -3238,7 +3857,24 @@ export function startServer(
 
       case 'thread.moveQueuedTurn': {
         const p = parseParams(method, params)
-        orchestrator.moveQueuedTurn(p.threadId, p.queuedTurnId, p.direction)
+        if (p.update) {
+          if (!isPerson(socket))
+            throw Error('Only the app or a paired phone can change queued prompts.')
+          if ('continueAt' in p.update)
+            orchestrator.continueQueue(
+              p.threadId,
+              p.queuedTurnId,
+              p.update.continueAt,
+              socket.deviceId,
+            )
+          else
+            orchestrator.updateQueuedTurn(
+              p.threadId,
+              p.queuedTurnId,
+              p.update,
+              clientKind(socket) === 'desktop',
+            )
+        } else orchestrator.moveQueuedTurn(p.threadId, p.queuedTurnId, p.direction)
         return {}
       }
 
@@ -3251,14 +3887,22 @@ export function startServer(
       case 'thread.respondToApproval': {
         const p = parseParams(method, params)
         // Computer use may be allowed only from a proven window; see clientKind.
-        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision, clientKind(socket))
-        return {}
+        return (
+          orchestrator.respondToApproval(
+            p.threadId,
+            p.approvalId,
+            p.decision,
+            clientKind(socket),
+          ) ?? {}
+        )
       }
 
       case 'thread.respondToUserInput': {
         const p = parseParams(method, params)
-        orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers, clientKind(socket))
-        return {}
+        return (
+          orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers, clientKind(socket)) ??
+          {}
+        )
       }
 
       case 'thread.interrupt': {
@@ -3321,11 +3965,18 @@ export function startServer(
       }
 
       case 'composer.defaults':
-        return { defaults: store.composerDefaults() }
+        return {
+          defaults: onActiveAccount(store.composerDefaults(), (id) => accounts.active(id)),
+        }
 
       case 'composer.setDefaults': {
-        const { defaults } = parseParams(method, params)
-        if (JSON.stringify(defaults) !== JSON.stringify(store.composerDefaults())) {
+        const previous = store.composerDefaults()
+        const given = parseParams(method, params).defaults
+        const defaults = keepComposerChoices(
+          previous,
+          onActiveAccount(given, (id) => accounts.active(id)) ?? given,
+        )
+        if (JSON.stringify(defaults) !== JSON.stringify(previous)) {
           store.setComposerDefaults(defaults)
           push.broadcast('composer.defaults', { defaults })
         }
@@ -3351,6 +4002,34 @@ export function startServer(
         return {}
       }
 
+      case 'preferences.get':
+        parseParams(method, params)
+        return store.workPreferences()
+      case 'preferences.update': {
+        const { changes, initialize } = parseParams(method, params)
+        const settings = store.updateWorkPreferences(changes, initialize)
+        push.broadcast('preferences.changed', settings)
+        return settings
+      }
+      case 'github.accounts':
+        parseParams(method, params)
+        return githubSettings.accounts()
+      case 'github.login':
+        parseParams(method, params)
+        return githubSettings.start(socket)
+      case 'github.progress':
+        parseParams(method, params)
+        return githubSettings.progress(socket)
+      case 'github.cancel':
+        parseParams(method, params)
+        return githubSettings.cancel(socket)
+      case 'github.switch':
+      case 'github.logout':
+        return githubSettings.change(
+          method === 'github.switch' ? 'switch' : 'logout',
+          parseParams(method, params).login,
+        )
+
       case 'sidebar.settings':
         return store.sidebarSettings()
 
@@ -3363,14 +4042,51 @@ export function startServer(
         if (p.accounts !== undefined) store.setSubagentAccounts(p.accounts)
         if (p.continueAfterRestart !== undefined)
           store.setSubagentsContinueAfterRestart(p.continueAfterRestart)
-        return store.subagentSettings()
+        const settings = store.subagentSettings()
+        push.broadcast('subagents.settings', settings)
+        return settings
       }
 
       case 'agentNotes.settings':
         return store.agentNoteSettings()
 
-      case 'agentNotes.updateSettings':
-        return store.updateAgentNoteSettings(parseParams(method, params))
+      case 'agentNotes.updateSettings': {
+        const settings = store.updateAgentNoteSettings(parseParams(method, params))
+        push.broadcast('agentNotes.settings', settings)
+        return settings
+      }
+
+      case 'alerts.local':
+      case 'alerts.status':
+      case 'alerts.register':
+      case 'alerts.unregister': {
+        if (!phoneLinks.has(socket)) throw new Error('Only a paired phone can change alerts.')
+        const link = socket as PhoneLinkSocket
+        const deviceId = link.deviceId
+        const device = phoneAccess.pushDevices().find((entry) => entry.id === deviceId)
+        if (!device || link.readyState !== 1) throw new Error('Phone disconnected.')
+        if (method === 'alerts.local') {
+          const { chat, kind } = parseParams(method, params)
+          alerts.local(deviceId, chat, kind)
+          return {}
+        }
+        if (method === 'alerts.status') {
+          link.foreground = parseParams(method, params).foreground
+          alerts.changed()
+          return { relay: alerts.relay, registered: !!device.push, deviceId }
+        }
+        if (method === 'alerts.register') {
+          if (!alerts.relay) throw new Error('Alerts while closed are not set up.')
+          const next = parseParams(method, params)
+          if (device.push?.binding !== next.binding) alerts.clear(deviceId)
+          phoneAccess.setPush(deviceId, { ...next, relay: alerts.relay })
+        } else {
+          const removed = phoneAccess.cancelPush(deviceId, parseParams(method, params).proof)
+          if (removed) alerts.clear(removed)
+        }
+        alerts.refresh()
+        return {}
+      }
 
       case 'phone.status':
         return phoneAccess.status()
@@ -3384,8 +4100,84 @@ export function startServer(
       case 'phone.cancelPairing':
         return phoneAccess.cancelPairing()
 
-      case 'phone.removeDevice':
-        return phoneAccess.removeDevice(parseParams(method, params).deviceId)
+      case 'phone.leave':
+      case 'phone.removeDevice': {
+        let leaving: PhoneLinkSocket | undefined
+        let deviceId: string
+        if (method === 'phone.leave') {
+          parseParams(method, params)
+          if (
+            !isPerson(socket) ||
+            !phoneLinks.has(socket) ||
+            !phoneAccess.ownsLink(socket as PhoneLinkSocket)
+          )
+            throw new Error('Only a connected phone can remove itself.')
+          githubSettings.cancel(socket)
+          leaving = socket as PhoneLinkSocket
+          deviceId = leaving.deviceId
+          // Keep only the final reply path. No new requests or broadcasts after revocation.
+          push.remove(socket)
+        } else {
+          deviceId = parseParams(method, params).deviceId
+        }
+        // Removal closes the links even if saving the new device list fails.
+        let saveError: unknown
+        try {
+          phoneAccess.removeDevice(deviceId, leaving)
+        } catch (error) {
+          saveError = error
+        }
+        if (leaving) {
+          const link = leaving
+          if (saveError) link.terminate()
+          else {
+            // The write callback only means the kernel took the frame. Let the phone
+            // close after reading it, with a bound for a client that never closes.
+            const timeout = setTimeout(() => link.terminate(), 750)
+            link.onClose(() => clearTimeout(timeout))
+            link.send(serializeSuccessResponse(requestId, { removed: true }))
+          }
+        }
+        alerts.clear(deviceId)
+        orchestrator.stopPhoneChecks(deviceId)
+        queueImages.remove(deviceId)
+        phoneRequests.remove(deviceId)
+        const cancellations = phoneLogins
+          .take(deviceId)
+          .map(({ provider, account, login }) => orchestrator.cancelLogin(provider, login, account))
+        for (const [handle, entry] of pendingOAuth) {
+          if (entry.device !== deviceId) continue
+          pendingOAuth.delete(handle)
+          cancellations.push(
+            orchestrator.cancelMcpOAuth(entry.provider, entry.project, entry.login),
+          )
+        }
+        const stopped = Promise.allSettled(cancellations)
+        const workWarning = await stopPhoneWork(
+          terminalViews.startedBy(deviceId),
+          (id) => orchestrator.closeTerminal(id, true),
+          () => {
+            try {
+              orchestrator.cancelPhoneContinues(deviceId)
+            } finally {
+              schedules.pauseFrom(deviceId)
+            }
+          },
+        )
+        const warning = [
+          workWarning,
+          (await stopped).some((row) => row.status === 'rejected')
+            ? 'Could not confirm sign-in stopped.'
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(' ')
+        if (saveError) {
+          if (warning) throw new Error(`${clientErrorMessage(saveError)} ${warning}`)
+          throw saveError
+        }
+        return { ...phoneAccess.status(), ...(warning ? { removalWarning: warning } : {}) }
+      }
 
       case 'computerUse.status':
         return orchestrator.computerUseStatus()
@@ -3441,11 +4233,11 @@ export function startServer(
         return { schedules: schedules.list() }
 
       case 'schedules.save':
-        return schedules.save(parseParams(method, params))
+        return schedules.save(parseParams(method, params), socket.deviceId)
 
       case 'schedules.setPaused': {
         const p = parseParams(method, params)
-        return schedules.setPaused(p.id, p.paused)
+        return schedules.setPaused(p.id, p.paused, socket.deviceId)
       }
 
       case 'schedules.remove':
@@ -3525,7 +4317,15 @@ export function startServer(
     message: string,
     detail?: string,
   ): void {
-    if (socket.readyState !== socket.OPEN) return
+    if (
+      socket.readyState !== socket.OPEN ||
+      (phoneLinks.has(socket) && !phoneAccess.ownsLink(socket as PhoneLinkSocket))
+    )
+      return
+    if (phoneLinks.has(socket)) {
+      detail = undefined
+      message = redactUserText(message, { home: '', max: 2000 }).text
+    }
     push.reply(
       socket,
       JSON.stringify({
@@ -3538,6 +4338,8 @@ export function startServer(
   // The desktop opens its window's socket on this line. Printed when the
   // port is bound, not when listen() was asked for: a socket dialed in
   // between is refused, and on Windows Chromium retries it only ~0.5 s later.
+  // A chosen queue wake-up must run even when no window or phone reconnects.
+  wss.once('listening', () => orchestrator.restoreQueueWakeups?.())
   wss.once('listening', () => console.log(`[server] listening on ws://${host}:${port}`))
 
   return {
@@ -3588,6 +4390,7 @@ export function startServer(
       // one let in now would be waited for until the desktop ends this process.
       const windowsClosed = new Promise<void>((resolve) => wss.close(() => resolve()))
       for (const socket of wss.clients) socket.terminate()
+      alerts.close()
       await phoneAccess.close().catch(() => undefined)
       simulatorProxy.close()
       simulatorMcp.clear()

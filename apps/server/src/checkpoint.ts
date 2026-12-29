@@ -11,6 +11,7 @@ import {
   utimes,
 } from 'node:fs/promises'
 import { createReadStream, createWriteStream, lstatSync, realpathSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -847,7 +848,11 @@ export async function restoreSnapshot(
   commit: string,
   namespace?: string,
   only?: readonly string[],
-  options?: { maxUntrackedBytes?: number; guardUnpairedMoves?: boolean },
+  options?: {
+    maxUntrackedBytes?: number
+    guardUnpairedMoves?: boolean
+    expectedVersion?: string | undefined
+  },
 ): Promise<RestoredSnapshot> {
   const folder = repoPath
   const snapshotOptions =
@@ -889,7 +894,13 @@ export async function restoreSnapshot(
       ignoredFiles: ignoredSince,
       ...snapshotOptions,
     })
-  else if (namespace) await retainCheckpoint(repoPath, namespace, replaced.commit)
+  if (options?.expectedVersion !== undefined) {
+    const actual = await previewVersion(root, commit, replaced.commit, scope, listed)
+    if (actual !== options.expectedVersion)
+      throw new Error('The files changed. Check the list again before restoring.')
+  }
+  if (namespace && !ignoredSince.length)
+    await retainCheckpoint(repoPath, namespace, replaced.commit)
 
   // With `only`: those of its files that differ now, the only ones written.
   const files =
@@ -1615,13 +1626,63 @@ export async function changedSinceFor(
   commit: string,
   own?: readonly string[],
 ): Promise<string[]> {
+  return (await restorePreview(repoPath, commit, own)).files
+}
+
+// Hash full object ids and modes, not snapshot commit times or unrelated files.
+async function previewVersion(
+  root: string,
+  commit: string,
+  now: string,
+  scope: string,
+  listed: (file: string) => boolean,
+) {
+  const raw = await git(root, [
+    'diff',
+    '--raw',
+    '--no-abbrev',
+    '--no-renames',
+    '-z',
+    commit,
+    now,
+    '--',
+    ':(literal)' + scope,
+  ])
+  if (raw === undefined) throw new Error('Could not check the files to restore.')
+  const entries = raw.split('\0')
+  const hash = createHash('sha256').update(commit)
+  for (let n = 0; n + 1 < entries.length; n += 2) {
+    const file = entries[n + 1]!
+    if (listed(file)) hash.update(entries[n]!).update('\0').update(file).update('\0')
+  }
+  return hash.digest('hex')
+}
+
+export async function checkoutVersion(repoPath: string) {
   const now = await takeSnapshot(repoPath)
+  const tree = await git(repoPath, ['rev-parse', now.commit + '^{tree}'])
+  if (!tree) throw new Error('Could not check the files to undo.')
+  return tree
+}
+
+export async function restorePreview(repoPath: string, commit: string, own?: readonly string[]) {
+  let now = await takeSnapshot(repoPath)
   const root = canonicalCheckoutRoot(repoPath)
   const { scope } = await checkpointScope(repoPath, root)
-  const changed = await changedBetween(root, commit, now.commit, scope)
-  if (own === undefined) return changed
-  const keys = await restoreFileKeys(root, commit, now.commit, scope, own)
-  return changed.filter((file) => matchesFileSet(file, keys))
+  const keys =
+    own === undefined ? undefined : await restoreFileKeys(root, commit, now.commit, scope, own)
+  const listed = (file: string) => keys === undefined || matchesFileSet(file, keys)
+  const ignored = await ignoredSinceCheckpoint(
+    root,
+    commit,
+    now.commit,
+    scope,
+    listed,
+    new Set(now.skippedUntracked?.map(fileKey)),
+  )
+  if (ignored.length) now = await takeSnapshot(repoPath, { ignoredFiles: ignored })
+  const files = (await changedBetween(root, commit, now.commit, scope)).filter(listed)
+  return { files, version: await previewVersion(root, commit, now.commit, scope, listed) }
 }
 
 /**

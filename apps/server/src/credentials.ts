@@ -41,3 +41,23 @@ export function removeCredential(reference: string): void {
     // Removing an already absent credential is idempotent.
   }
 }
+
+/** Only an explicit Keychain miss is absence. A locked store must be retried. */
+export function optionalCredential(reference: string): string | undefined {
+  try {
+    return entry(reference).getPassword() ?? undefined
+  } catch {
+    throw new Error('The system credential store is unavailable.')
+  }
+}
+
+export function eraseCredential(reference: string): void {
+  if (optionalCredential(reference) === undefined) return
+  try {
+    entry(reference).deletePassword()
+  } catch {
+    throw new Error('The system credential store could not delete the alert key.')
+  }
+  if (optionalCredential(reference) !== undefined)
+    throw new Error('The system credential store retained the alert key.')
+}

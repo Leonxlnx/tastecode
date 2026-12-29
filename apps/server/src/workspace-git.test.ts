@@ -12,6 +12,7 @@ import {
   createCheckoutBranch,
   gitError,
   pushCheckout,
+  checkHead,
   runGitCommand,
   stoppable,
   stopWrites,
@@ -85,6 +86,28 @@ async function conflicted(
   await put(1)
   expect(() => git(work, 'merge', '-q', 'other')).toThrow()
 }
+
+it('pins the confirmed commit and refuses a moved branch or target', async () => {
+  const { work, remote } = await checkout()
+  const before = git(work, 'rev-parse', 'HEAD')
+  git(work, 'branch', 'other')
+  git(work, 'commit', '--allow-empty', '-m', 'two')
+  const expected = { branch: 'main', headOid: git(work, 'rev-parse', 'HEAD') }
+  git(work, 'commit', '--amend', '--allow-empty', '-m', 'replacement')
+  await expect(pushCheckout(work, runGitCommand, undefined, expected)).rejects.toThrow(
+    'checkout changed',
+  )
+  expect(git(remote, 'rev-parse', 'main')).toBe(before)
+  expected.headOid = git(work, 'rev-parse', 'HEAD')
+  git(work, 'branch', '-f', 'other', 'HEAD')
+  await expect(
+    checkHead(work, { ...expected, targetOid: before }, runGitCommand, 'other'),
+  ).rejects.toThrow('checkout changed')
+  await pushCheckout(work, runGitCommand, undefined, expected)
+  expect(git(remote, 'rev-parse', 'main')).toBe(expected.headOid)
+  git(work, 'switch', 'other')
+  await expect(checkHead(work, expected)).rejects.toThrow('checkout changed')
+})
 
 const committedFiles = (work: string) =>
   git(work, '-c', 'core.quotePath=false', 'show', '--name-status', '--format=', 'HEAD').split('\n')

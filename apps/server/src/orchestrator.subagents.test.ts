@@ -113,6 +113,7 @@ function harness({
   const onlyPlans = new Set<ProviderId>()
   const parentEvents: Array<{ threadId: string; event: DomainEvent }> = []
   const childEvents: Array<{ threadId: string; parentThreadId: string; event: DomainEvent }> = []
+  const onChatRow = vi.fn()
   const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
     async start(workspacePath, options) {
       started.push({ provider, workspacePath, options })
@@ -148,6 +149,7 @@ function harness({
     },
   })
   const orchestrator = new Orchestrator(store, {
+    onChatRow,
     onEvent: (threadId, event) => parentEvents.push({ threadId, event }),
     onSubagentEvent: (threadId, parentThreadId, event) =>
       childEvents.push({ threadId, parentThreadId, event }),
@@ -214,6 +216,7 @@ function harness({
     resumed,
     parentEvents,
     childEvents,
+    onChatRow,
     directory,
   }
 }
@@ -400,6 +403,27 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.orchestrator.subagents(parent.id)).toEqual([
       expect.objectContaining({ itemId: row.id, subagent: expect.objectContaining({ id: 'a1' }) }),
     ])
+  })
+
+  it('keeps the default model on the row until the provider reports the one it ran', async () => {
+    const h = harness()
+    const { parent, childSession, childId } = await runningChild(h)
+    const model = () => h.orchestrator.subagents(parent.id)[0]?.subagent.model
+    expect(model()).toBe('gpt-5.5')
+    childSession.emit({
+      type: 'usage.updated',
+      usage: {
+        model: 'reported-model',
+        inputTokens: 10,
+        cachedInputTokens: 0,
+        outputTokens: 5,
+        reasoningTokens: 0,
+        totalTokens: 15,
+      },
+    })
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    await until(() => model() === 'reported-model')
+    expect(h.store.subagents.ofParent(parent.id)[0]?.threadId).toBe(childId)
   })
 
   it('counts a sub-agent as work its parent chat goes on with, and as lost once the app has ended it for good', async () => {
@@ -645,6 +669,9 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
       await turn
       const options = h.started[0]!.options
       await expect(
+        callTool(options, 'start_thread', { provider: 'claude-code', prompt: 'Build it.' }),
+      ).resolves.toMatchObject({ error: expect.stringContaining('only plans') })
+      await expect(
         callTool(options, 'start_agent', { provider: 'cursor', task: 'Look' }),
       ).resolves.toEqual({
         error:
@@ -883,6 +910,142 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
         transport: { type: 'http', url: 'http://127.0.0.1:1/' },
       }),
     ).toThrow('reserved')
+  })
+})
+
+describe('independent chats started by an agent', () => {
+  async function chat(approval: ApprovalMode, text = 'Start a new chat with Claude Code.') {
+    const h = harness({ otherProviders: false })
+    await h.orchestrator.listModels('claude-code')
+    await h.orchestrator.listModels('codex')
+    const parent = await h.orchestrator.startThread('codex', h.directory, { approval })
+    const session = h.sessions[0]!
+    await h.orchestrator.sendTurn(parent.id, text)
+    session.emit({
+      type: 'turn.started',
+      turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    const start = (extra: Record<string, unknown> = {}) =>
+      callTool(h.started[0]!.options, 'start_thread', {
+        provider: 'claude-code',
+        title: 'Review',
+        prompt: 'Review the sidebar.',
+        ...extra,
+      })
+    const asks = () =>
+      h.parentEvents.flatMap(({ event }) =>
+        event.type === 'approval.requested' ? [event.request] : [],
+      )
+    return { ...h, parent, start, asks }
+  }
+
+  it('creates a visible, independent chat, sends only its prompt and keeps the selected model', async () => {
+    const h = await chat('full')
+    h.onChatRow.mockClear()
+    const result = await h.start({ model: 'gpt-5.5', effort: 'high' })
+    expect(result).toMatchObject({
+      status: 'started',
+      thread_id: 'thread-2',
+      title: 'Review',
+      provider: 'claude-code',
+      model: 'gpt-5.5',
+    })
+    expect(h.started[1]).toMatchObject({
+      provider: 'claude-code',
+      workspacePath: h.directory,
+      options: { approval: 'full', model: 'gpt-5.5', effort: 'high' },
+    })
+    expect(h.sessions[1]!.sent).toEqual(['Review the sidebar.'])
+    expect(h.store.threadSettings('thread-2')).toMatchObject({ model: 'gpt-5.5', effort: 'high' })
+    expect(h.store.sidebarThreads().map((t) => t.id)).toContain('thread-2')
+    expect(h.onChatRow).toHaveBeenCalled()
+    expect(h.store.thread('thread-2')?.title).toBe('Review')
+    expect(h.store.ownedThreadIds(h.parent.id)).toEqual([])
+    expect(h.orchestrator.subagents(h.parent.id)).toEqual([])
+    h.sessions[1]!.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-2', threadId: 'thread-2', status: 'running', createdAt: Date.now() },
+    })
+    expect(h.childEvents).toEqual([])
+    expect(h.store.history('thread-2').map(({ event }) => event)).toContainEqual(
+      expect.objectContaining({
+        type: 'item.completed',
+        item: expect.objectContaining({
+          role: 'user',
+          text: 'Review the sidebar.',
+          id: expect.stringMatching(/^local:passed-on:/),
+        }),
+      }),
+    )
+    // Its model-written first prompt cannot make a chain of independent chats.
+    await expect(
+      callTool(h.started[1]!.options, 'start_thread', { prompt: 'Again' }),
+    ).resolves.toMatchObject({ error: expect.stringContaining('user message') })
+    await h.orchestrator.close(h.parent.id)
+    expect(h.sessions[1]!.disposed).toBe(false)
+    expect(h.store.thread('thread-2')?.closedAt).toBeUndefined()
+    expect(h.sessions).toHaveLength(2)
+  })
+
+  it('waits for the user in Ask first and starts the chosen chat once approved', async () => {
+    const h = await chat('ask')
+    const launched = h.start()
+    await until(() => h.asks().length === 1)
+    expect(h.started).toHaveLength(1)
+    expect(h.asks()[0]!.reason).toContain('Claude Code')
+    h.orchestrator.respondToApproval(h.parent.id, h.asks()[0]!.id, 'approve', 'desktop')
+    await expect(launched).resolves.toMatchObject({ status: 'started', model: 'gpt-5.5' })
+    expect(h.started[1]!.options.approval).toBe('ask')
+  })
+
+  it('a subagent preference cannot approve a separate chat on an unnamed provider', async () => {
+    const h = await chat('full', 'Start a new chat.')
+    h.store.setSubagentOtherProviders(true)
+    const launched = h.start()
+    await until(() => h.asks().length === 1)
+    h.orchestrator.respondToApproval(h.parent.id, h.asks()[0]!.id, 'deny', 'desktop')
+    await expect(launched).resolves.toMatchObject({ status: 'declined' })
+    expect(h.started).toHaveLength(1)
+  })
+
+  it('cancels a pending launch when the original chat is stopped', async () => {
+    const h = await chat('ask')
+    const launched = h.start()
+    await until(() => h.asks().length === 1)
+    await h.orchestrator.interrupt(h.parent.id)
+    await expect(launched).resolves.toMatchObject({ status: 'declined' })
+    expect(h.started).toHaveLength(1)
+  })
+
+  it('can also start a same-provider chat without a title or a target', async () => {
+    const h = await chat('auto', 'Start a separate thread.')
+    await expect(
+      callTool(h.started[0]!.options, 'start_thread', { prompt: 'Check the tests.' }),
+    ).resolves.toMatchObject({
+      thread_id: 'thread-2',
+      title: 'Check the tests.',
+      provider: 'codex',
+    })
+    expect(h.sessions[1]?.sent).toEqual(['Check the tests.'])
+  })
+
+  it('rejects unknown targets, attempts to change access or folder, and calls outside a turn', async () => {
+    const h = await chat('auto')
+    for (const extra of [
+      { provider: 'unknown' },
+      { agent: 'unknown' },
+      { model: 'unknown' },
+      { effort: 'unknown' },
+      { approval: 'full' },
+      { workspacePath: h.directory },
+      { prompt: ' ' },
+    ])
+      await expect(h.start(extra)).resolves.toMatchObject({ error: expect.any(String) })
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    await expect(h.start()).resolves.toMatchObject({
+      error: expect.stringContaining('running chat'),
+    })
+    expect(h.started).toHaveLength(1)
   })
 })
 
@@ -1828,7 +1991,13 @@ describe('sub-agents of sub-agents', { timeout: 30_000 }, () => {
       return body.result.tools.map((tool) => tool.name)
     }
     expect(await names(parentOptions)).toContain('app_read')
+    expect(await names(parentOptions)).toContain('start_thread')
     const childOptions = h.started[1]!.options
+    await expect(
+      callTool(childOptions, 'start_thread', { prompt: 'Launch a chat' }),
+    ).resolves.toEqual({
+      error: 'Unknown tool: start_thread',
+    })
     expect(await names(childOptions)).toEqual([
       'list_agent_models',
       'start_agent',

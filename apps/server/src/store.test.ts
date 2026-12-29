@@ -539,6 +539,54 @@ describe('durable queued turns', () => {
     createdAt: Number(id.at(-1)?.charCodeAt(0)),
   })
 
+  it('remembers the new chat and explicit removal after the phone loses a reply', () => {
+    store.addProject('/repo')
+    store.addThread(
+      { id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'Started' },
+      'local:first',
+    )
+    expect(store.startedChat('local:first')).toBe('thread-1')
+    expect(() =>
+      store.addThread(
+        { id: 'duplicate', projectPath: '/repo', provider: 'codex', title: 'Other' },
+        'local:first',
+      ),
+    ).toThrow()
+    expect(store.thread('duplicate')).toBeUndefined()
+    store.enqueueQueuedTurn(queued('local:first'))
+    expect(store.deleteQueuedTurn('thread-1', 'local:first')).toBe(true)
+    expect(store.removedPrompt('thread-1', 'local:first')).toBe(true)
+    expect(store.removedPrompt('thread-1', 'local:other')).toBe(false)
+  })
+
+  it('keeps phone receipts when Stop All clears waiting and dispatching prompts', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'Queue' })
+    store.enqueueQueuedTurn(queued('local:first'))
+    store.enqueueQueuedTurn(queued('local:next'))
+    store.claimQueuedTurn('thread-1', 'local:first', 'normal')
+    store.clearAllQueuedTurns()
+    expect(store.removedPrompt('thread-1', 'local:first')).toBe(true)
+    expect(store.removedPrompt('thread-1', 'local:next')).toBe(true)
+  })
+
+  it('serializes competing edits and moves without replacing the files or a claimed row', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'Queue' })
+    for (const id of ['a', 'b', 'c']) store.enqueueQueuedTurn(queued(id))
+    store.updateQueuedTurn('thread-1', 'c', { text: 'phone' })
+    store.updateQueuedTurn('thread-1', 'c', { index: 0 })
+    store.updateQueuedTurn('thread-1', 'c', { text: 'desktop' })
+    expect(store.queuedTurns('thread-1').map((t) => t.id)).toEqual(['c', 'a', 'b'])
+    expect(store.queuedTurns('thread-1')[0]).toMatchObject(queued('c', 'desktop'))
+    expect(store.claimQueuedTurn('thread-1', 'c', 'normal')).toMatchObject(queued('c', 'desktop'))
+    expect(() => store.updateQueuedTurn('thread-1', 'c', { text: 'late' })).toThrow(
+      'already started',
+    )
+    expect(store.restoreQueuedTurn('thread-1', 'c')).toBe(true)
+    expect(store.queuedTurns('thread-1')[0]?.text).toBe('desktop')
+  })
+
   it('reuses queued thread ids and invalidates them across state changes', () => {
     store.addProject('/repo')
     store.addThread({ id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'Queue' })
@@ -1784,6 +1832,44 @@ describe('threads', () => {
       providerSessionId: 'claude-two',
     })
     expect(store.leftProviderSessions('codex')).toEqual(['codex-chat'])
+  })
+
+  it('follows its session’s date both ways until something is done in the chat here', () => {
+    const session = (updatedAt: number, id = 'session') => ({
+      id,
+      workspacePath: '/repo',
+      title: 'One',
+      createdAt: 1,
+      updatedAt,
+      revision: 'r1',
+    })
+    const active = () => [
+      store.thread('external:claude-code:session')?.lastActiveAt,
+      store.sidebarThreads().find((thread) => thread.id === 'external:claude-code:session')
+        ?.lastActiveAt,
+    ]
+    const save = (updatedAt: number) =>
+      store.saveProviderHistory('claude-code', 'external:claude-code:session', session(updatedAt))
+    store.addProject('/repo')
+    store.addProviderThread(
+      'external:claude-code:session',
+      'claude-code',
+      session(9_000.5),
+      '/repo',
+    )
+    save(9_000.5)
+    expect(active()).toEqual([9_000.5, 9_000.5])
+    // It was the file's time; the last message was before it.
+    save(5_000)
+    expect(active()).toEqual([5_000, 5_000])
+    save(6_000)
+    expect(active()).toEqual([6_000, 6_000])
+
+    store.touchThread('external:claude-code:session', false, 8_000)
+    save(7_000)
+    expect(active()).toEqual([8_000, 8_000])
+    save(8_500)
+    expect(active()).toEqual([8_500, 8_500])
   })
 
   it('links a chat to the new session it went on in and leaves the one before', () => {

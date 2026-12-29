@@ -56,6 +56,7 @@ export interface UntilHost {
 }
 
 type Run = {
+  deviceId?: string | undefined
   command: string
   rounds: number
   round: number
@@ -86,11 +87,18 @@ export class UntilRuns {
   }
 
   /** Works towards `command` from now on, in place of what the chat worked towards. */
-  set(threadId: string, command: string, rounds = UNTIL_ROUNDS): ThreadUntil {
+  set(threadId: string, command: string, rounds = UNTIL_ROUNDS, deviceId?: string): ThreadUntil {
     const before = this.#runs.get(threadId)
     before?.check?.abort()
     before?.prompt?.abort()
-    const run: Run = { command, rounds, round: 0, phase: 'working', since: this.#host.now() }
+    const run: Run = {
+      deviceId,
+      command,
+      rounds,
+      round: 0,
+      phase: 'working',
+      since: this.#host.now(),
+    }
     this.#runs.set(threadId, run)
     this.#keep()
     this.#host.changed(threadId, this.view(threadId))
@@ -100,6 +108,10 @@ export class UntilRuns {
 
   stop(threadId: string): void {
     this.#end(threadId)
+  }
+
+  ownedBy(deviceId: string): string[] {
+    return [...this.#runs].filter(([, run]) => run.deviceId === deviceId).map(([id]) => id)
   }
 
   stopAll(): void {

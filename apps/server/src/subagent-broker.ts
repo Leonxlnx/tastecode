@@ -398,6 +398,8 @@ type LiveRun = {
   checkout?: string | undefined
   tools: number
   tokens: number
+  /** The model to show. A provider can report a more precise id than the launch choice. */
+  displayModel?: string | undefined
   lastTool?: string | undefined
   /** Why it failed, for the row and the waiting agent. */
   error?: string | undefined
@@ -548,20 +550,7 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#suppressedWakes.delete(caller.threadId)
     this.#planWaiting.delete(caller.threadId)
     this.#parentPlan.set(caller.threadId, Boolean(parent.planning))
-    const choices = this.#host.choices()
-    const choice = chooseSource(choices, parent, args)
-    if (!choice) {
-      const known = choices.map(sourceKey).join(', ')
-      const asked = sourceKey({ provider: args.provider ?? parent.provider, agent: args.agent })
-      throw new AgentToolError(
-        `"${asked}" is not available for sub-agents. Available: ${known || 'none'}. Call list_agent_models.`,
-      )
-    }
-    if (args.model !== undefined && !choice.models.some((model) => model.id === args.model)) {
-      throw new AgentToolError(
-        `"${args.model}" is not a model of ${sourceKey(choice)}. Call list_agent_models for its models.`,
-      )
-    }
+    const choice = resolveAgentChoice(this.#host.choices(), parent, args, 'sub-agents')
     this.#checkProvider(parent, choice, args.model)
     if (parent.planning) await this.#checkPlan(caller.threadId, parent, choice)
     this.#checkOpen(caller.threadId)
@@ -611,6 +600,7 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(args.checkout === 'own' ? { isolated: true as const } : {}),
     }
     const live = this.#track(run)
+    live.displayModel ??= choice.models.find((m) => m.default)?.id
     live.spec = spec
     if (placement) {
       live.movable = placement.movable
@@ -978,6 +968,7 @@ export class SubagentBroker implements AgentToolsBroker {
         return
       case 'usage.updated':
         if (readsContextOnly(event.usage)) return
+        if (event.usage.model) live.displayModel = event.usage.model
         live.tokens = event.usage.cumulative
           ? event.usage.totalTokens
           : live.tokens + event.usage.totalTokens
@@ -1775,13 +1766,7 @@ export class SubagentBroker implements AgentToolsBroker {
    */
   #checkProvider(parent: SubagentParent, choice: AgentModelChoice, model: string | undefined) {
     if (sameSource(choice, parent) || this.#host.otherProvidersAllowed()) return
-    const models = model === undefined ? choice.models : choice.models.filter((m) => m.id === model)
-    const names = [
-      choice.name,
-      choice.agent ?? choice.provider,
-      ...models.flatMap((m) => [m.name, m.id]),
-    ]
-    if (parent.prompt !== undefined && names.some((name) => mentions(parent.prompt!, name))) return
+    if (namesAgentChoice(parent.prompt, choice, model)) return
     throw new AgentToolError(
       `Sub-agents in this chat run on ${parent.providerName}. ${choice.name} is only allowed when the user's message asks for it, or when the user allows other providers for sub-agents in Settings. Start it on ${sourceKey(parent)}, or ask the user.`,
     )
@@ -1871,6 +1856,7 @@ export class SubagentBroker implements AgentToolsBroker {
       run,
       tools: 0,
       tokens: 0,
+      displayModel: run.snapshot.model ?? run.model,
       changedPaths: [],
       approvals: new Set(),
       inputs: new Set(),
@@ -2400,7 +2386,7 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(run.threadId ? { threadId: run.threadId } : {}),
       provider: run.provider,
       ...(run.agent ? { agent: run.agent } : {}),
-      ...(run.model ? { model: run.model } : {}),
+      ...(live.displayModel ? { model: live.displayModel } : {}),
       ...(run.accountId && run.accountId !== DEFAULT_ACCOUNT_ID
         ? { accountId: run.accountId }
         : {}),
@@ -2539,19 +2525,46 @@ const sameSource = (a: Source, b: Source) => a.provider === b.provider && a.agen
  * provider named without an agent is that provider's own source; when it has none and
  * it is the chat's provider, it is the chat's agent.
  */
-function chooseSource(
+export function resolveAgentChoice(
   choices: readonly AgentModelChoice[],
   parent: SubagentParent,
-  args: Pick<StartAgentArgs, 'provider' | 'agent'>,
-): AgentModelChoice | undefined {
+  args: Pick<StartAgentArgs, 'provider' | 'agent' | 'model'>,
+  use: 'sub-agents' | 'new chats',
+): AgentModelChoice {
   const provider = args.provider ?? parent.provider
   const find = (agent: string | undefined) =>
     choices.find((choice) => choice.provider === provider && choice.agent === agent)
   const own = args.agent === undefined && provider === parent.provider
-  return (
+  const choice =
     find(args.agent ?? (args.provider === undefined ? parent.agent : undefined)) ??
     (own && parent.agent !== undefined ? find(parent.agent) : undefined)
-  )
+  if (!choice) {
+    const known = choices.map(sourceKey).join(', ')
+    const asked = sourceKey({ provider, agent: args.agent })
+    throw new AgentToolError(
+      `"${asked}" is not available for ${use}. Available: ${known || 'none'}. Call list_agent_models.`,
+    )
+  }
+  if (args.model !== undefined && !choice.models.some((model) => model.id === args.model)) {
+    throw new AgentToolError(
+      `"${args.model}" is not a model of ${sourceKey(choice)}. Call list_agent_models for its models.`,
+    )
+  }
+  return choice
+}
+
+export function namesAgentChoice(
+  prompt: string | undefined,
+  choice: AgentModelChoice,
+  model: string | undefined,
+): boolean {
+  if (!prompt) return false
+  const models = model === undefined ? choice.models : choice.models.filter((m) => m.id === model)
+  return [
+    choice.name,
+    choice.agent ?? choice.provider,
+    ...models.flatMap((m) => [m.name, m.id]),
+  ].some((name) => mentions(prompt, name))
 }
 
 /** The text names `name` as a whole word, ignoring case: "Pi" is not in "pipeline". */
