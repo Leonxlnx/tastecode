@@ -1018,6 +1018,7 @@ describe('native Codex history', () => {
         agents_states: { helper: { completed: 'All read' } },
       }),
       rich({ type: 'CollabAgentToolCall', id: '7', tool: 'future_tool', status: 'completed' }),
+      rich({ type: 'ContextCompaction', id: '8' }),
     ])
     const read = items(await source.read((await source.list())[0]!))
     expect(read.map((item) => [item.type, item.text?.split('\n')[0]])).toEqual([
@@ -1028,6 +1029,7 @@ describe('native Codex history', () => {
       ['tool_call', 'Spawned a subagent'],
       ['tool_call', 'Subagent finished'],
       ['unknown', expect.stringContaining('{')],
+      ['notice', 'Compacted the conversation'],
     ])
   })
 

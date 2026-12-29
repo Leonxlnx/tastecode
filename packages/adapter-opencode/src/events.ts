@@ -1,6 +1,14 @@
-import type { DomainEvent, Item, Usage } from '@harness/contracts'
+import {
+  answeredLine,
+  COMPACTING,
+  compactedLine,
+  notCompactedLine,
+  type DomainEvent,
+  type Item,
+  type Usage,
+} from '@harness/contracts'
 import { JsonRpcValueSchema, type JsonRpcValue } from '@harness/proc'
-import type { Event, Part, ToolPart } from '@opencode-ai/sdk'
+import type { AssistantMessage, Event, Part, ToolPart } from '@opencode-ai/sdk'
 import { z } from 'zod'
 
 /** OpenCode 2.0's `/api/event` stream. Its generated SDK is still changing,
@@ -71,7 +79,10 @@ export class OpenCodeEventMapper {
   /** Answers whose usage is already reported. */
   readonly #usageReported = new Set<string>()
   /** An open retry notice while OpenCode waits out a rate limit or transient failure. */
-  #retryNotice: Item | undefined
+  #retry: { item: Item; was: string; attempt: number } | undefined
+  #retries = 0
+  /** Replies that are the summary of a compaction, and the line of each. */
+  readonly #summaries = new Map<string, Item>()
 
   constructor(turnId: string, model?: string) {
     this.#turnId = turnId
@@ -97,8 +108,11 @@ export class OpenCodeEventMapper {
       return events.length ? [...this.#clearRetryNotice('completed'), ...events] : []
     }
     if (event.type === 'message.part.updated') {
-      if (this.#userMessages.has(event.properties.part.messageID)) return []
-      const events = this.#part(event.properties.part, event.properties.delta)
+      const { part } = event.properties
+      if (this.#userMessages.has(part.messageID)) return []
+      // The summary is what OpenCode goes on with, not an answer.
+      if (this.#summaries.has(part.messageID) && part.type !== 'step-finish') return []
+      const events = this.#part(part, event.properties.delta)
       return events.length ? [...this.#clearRetryNotice('completed'), ...events] : []
     }
     if (event.type === 'message.updated') {
@@ -110,13 +124,15 @@ export class OpenCodeEventMapper {
       if (info.role === 'assistant') {
         const model = `${info.providerID}/${info.modelID}`
         this.#messageModels.set(info.id, model)
+        const compaction = info.summary === true ? this.#compaction(info) : []
         // opencode 1.18.31 sends a finished answer twice, after the `step-finish` part
         // that already carried its counts. Every report is added to the chat's total,
         // so one answer is reported once.
         if (info.time.completed && !this.#usageReported.has(info.id)) {
           this.#usageReported.add(info.id)
-          return [usage(info.tokens, info.cost, model)]
+          return [...compaction, usage(info.tokens, info.cost, model)]
         }
+        return compaction
       }
     }
     if (event.type === 'session.diff') {
@@ -287,6 +303,12 @@ export class OpenCodeEventMapper {
   ): DomainEvent[] {
     const events: DomainEvent[] = [
       ...this.#clearRetryNotice(retryStatus),
+      ...[...this.#summaries.values()]
+        .filter((item) => item.status === 'started')
+        .map((item) => ({
+          type: 'item.completed' as const,
+          item: { ...item, status: 'failed' as const },
+        })),
       ...[...this.#open.values()]
         .filter((item) => !this.#completed.has(item.id))
         .map((item) => ({
@@ -300,24 +322,65 @@ export class OpenCodeEventMapper {
     return events
   }
 
+  /**
+   * OpenCode compacts a chat by having a reply written that sums it up: opencode 1.18 marks it
+   * `summary` from its first event on. One too large to sum up is closed first and gets its
+   * error after that.
+   */
+  #compaction(info: AssistantMessage): DomainEvent[] {
+    const known = this.#summaries.get(info.id)
+    const item: Item = known ?? {
+      id: `${this.#turnId}-${info.id}-compaction`,
+      turnId: this.#turnId,
+      type: 'notice',
+      status: 'started',
+      text: COMPACTING,
+      createdAt: info.time.created,
+    }
+    const events: DomainEvent[] = known ? [] : [{ type: 'item.started', item }]
+    this.#summaries.set(info.id, item)
+    if (!info.error && !info.time.completed) return events
+    const why = string(record(info.error?.data).message).split('\n', 1)[0]
+    const over: Item = {
+      ...item,
+      status: info.error?.name === 'MessageAbortedError' ? 'failed' : 'completed',
+      text: info.error ? notCompactedLine(why) : compactedLine(),
+    }
+    // It is sent once more as it is, too.
+    if (over.status === item.status && over.text === item.text) return events
+    this.#summaries.set(info.id, over)
+    return [
+      ...events,
+      ...this.#clearRetryNotice(info.error ? 'failed' : 'completed'),
+      { type: 'item.completed', item: over },
+    ]
+  }
+
   #onRetry(attempt: number, reason: string, nextMs: number): DomainEvent[] {
+    const open = this.#retry?.item
+    if (!open) this.#retries += 1
     const item: Item = {
-      id: this.#retryNotice?.id ?? `${this.#turnId}-retry`,
+      id: open?.id ?? `${this.#turnId}-retry${this.#retries > 1 ? `-${this.#retries}` : ''}`,
       turnId: this.#turnId,
       type: 'notice',
       status: 'started',
       text: formatRetryNotice(reason, attempt, nextMs),
-      createdAt: this.#retryNotice?.createdAt ?? Date.now(),
+      createdAt: open?.createdAt ?? Date.now(),
     }
-    this.#retryNotice = item
+    const was = reason.trim().replace(/\.$/u, '') || 'OpenCode got no answer'
+    this.#retry = { item, was, attempt: Math.max(1, Math.floor(attempt)) }
     return [{ type: 'item.started', item }]
   }
 
   #clearRetryNotice(status: 'completed' | 'failed'): DomainEvent[] {
-    const notice = this.#retryNotice
-    if (!notice) return []
-    this.#retryNotice = undefined
-    return [{ type: 'item.completed', item: { ...notice, status } }]
+    const retry = this.#retry
+    if (!retry) return []
+    this.#retry = undefined
+    const item: Item =
+      status === 'completed'
+        ? { ...retry.item, status, text: answeredLine(retry.was, retry.attempt) }
+        : { ...retry.item, status }
+    return [{ type: 'item.completed', item }]
   }
 
   /** A delta of a text or reasoning part the stream has already opened. */

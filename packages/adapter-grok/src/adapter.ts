@@ -25,6 +25,7 @@ import {
 } from '@harness/proc'
 import { captureCli, commandOverride, spawnCli } from '@harness/proc/cli'
 import { startsWithAcpCommand } from '@harness/adapter-acp/commands'
+import { GrokCompactions, isGrokCompaction } from '@harness/adapter-acp/compactions'
 import { z } from 'zod'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { withInstructions } from './prompt-instructions.js'
@@ -340,6 +341,8 @@ const GrokFrameSchema = z.object({
   stopReason: z.string().optional(),
   /** An `error` frame's reason, e.g. a model the CLI no longer lists. */
   message: z.string().optional(),
+  /** Why a compaction failed. */
+  error: z.unknown().optional(),
   sessionId: z.string().optional(),
   total_cost_usd: z.number().optional(),
   usage: z
@@ -621,6 +624,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     /** toolCallId -> the open item it maps to. */
     const tools = new Map<string, OpenTool>()
     const subagents = new GrokSubagents((event) => this.emit('event', event))
+    const compactions = new GrokCompactions(turnId)
     const completeTool = (
       entry: OpenTool,
       status: 'completed' | 'failed',
@@ -670,6 +674,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
       message.complete(turnId, 'message', this, status, messagePhase)
       for (const entry of tools.values()) completeTool(entry, status)
       tools.clear()
+      for (const event of compactions.end()) this.emit('event', event)
     }
 
     readNdjson(
@@ -821,6 +826,13 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
             grokToolExitCode(frame.rawOutput),
           )
           tools.delete(frame.toolCallId)
+          return
+        }
+        if (isGrokCompaction(frame.type)) {
+          closeReasoning()
+          message.complete(turnId, 'message', this, 'completed', 'commentary')
+          message = new StreamedItem(`${turnId}-message-${++messageCounter}`)
+          for (const event of compactions.on(frame.type, frame.error)) this.emit('event', event)
           return
         }
         if (frame.type === 'end') {

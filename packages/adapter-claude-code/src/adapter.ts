@@ -2872,13 +2872,22 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
 
     if (message.type === 'system') {
-      if (message.subtype === 'compact_boundary') {
+      // A helper compacts a conversation of its own.
+      const own = !('parent_tool_use_id' in message && message.parent_tool_use_id)
+      if (own && message.subtype === 'compact_boundary') {
         // What the context holds from here on: the turn's end tells it.
         const left = message.compact_metadata?.post_tokens
         if (left) this.#contextTokens = left
       }
+      // Claude Code also compacts a chat that rests.
+      const rested = own && !this.#activeTurnId ? this.#waits.atRest(message) : undefined
+      if (rested !== undefined) this.#showNotice(message.uuid, rested)
       const turnId = this.#interruptRequested ? undefined : this.#activeTurnId
-      if (turnId && this.#waits.onSystem(message, turnId)) return
+      if (own && turnId && this.#waits.onSystem(message, turnId)) {
+        // The result of a /compact can say the same once more.
+        if (message.subtype !== 'api_retry') this.#turnSpoke = true
+        return
+      }
     }
 
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
