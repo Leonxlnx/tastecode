@@ -484,9 +484,9 @@ async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolea
 const OWNED_PROCESSES_SUBDIR = 'owned-processes'
 const OWNER_FILE_PATTERN = /^owner-(\d+)-[0-9a-f]+\.json$/
 /** On Windows each question starts a PowerShell, so only what still runs after a while is asked
-    about: a short git or version call has ended by then. Until then a child is known by its
-    program and when it was started. */
-const START_TIME_BATCH_MS = process.platform === 'win32' ? 4_000 : 15
+    about: a short git or version call has ended by then, on a busy computer too. Until then a
+    child is known by its program and when it was started. */
+const START_TIME_BATCH_MS = process.platform === 'win32' ? 15_000 : 15
 const START_TIME_TOLERANCE_MS = 3_000
 const BOOT_TOLERANCE_MS = 10_000
 /** A `.cmd` shim starts the real program well within this, on a slow computer too. */
@@ -543,6 +543,8 @@ export type ReapOrphansOptions = {
 export type ReapOrphansResult = {
   reaped: Array<{ pid: number; pgid?: number | undefined; command: string }>
   skipped: Array<{ pid: number; pgid?: number | undefined; reason: string }>
+  /** The running programs could not be read: whatever was left over may still run. */
+  unread?: true
 }
 
 type ActiveTracker = {
@@ -588,13 +590,6 @@ export function enableOwnedProcessTracking(dataDir: string): () => void {
     disposed: false,
   }
   activeTracker = tracker
-  void readProcessStartTimesAsync([process.pid], tracker.asking.signal).then((times) => {
-    if (tracker.disposed) return
-    const own = times.get(process.pid)
-    if (!own) return
-    tracker.ownerStartedAt = own
-    if (tracker.entries.size > 0) flushTracker(tracker)
-  })
   return () => disableOwnedProcessTracking(tracker)
 }
 
@@ -675,9 +670,13 @@ async function populateTrackedStartTimes(tracker: ActiveTracker): Promise<void> 
   tracker.pendingStartTime.clear()
   const pids = batch.map((child) => tracker.entries.get(child)?.pid).filter(isPid)
   if (pids.length === 0) return
+  // This process's own start is asked with the first child that lasts: one program for both.
+  if (tracker.ownerStartedAt === undefined) pids.push(process.pid)
   const times = await readProcessStartTimesAsync(pids, tracker.asking.signal)
   if (tracker.disposed || times.size === 0) return
-  let changed = false
+  const own = times.get(process.pid)
+  let changed = own !== undefined && tracker.ownerStartedAt === undefined
+  if (changed) tracker.ownerStartedAt = own
   for (const child of batch) {
     const entry = tracker.entries.get(child)
     if (!entry) continue
@@ -804,6 +803,9 @@ function parseWindowsStartTimes(stdout: string): Map<number, string> {
   return result
 }
 
+/** How long PowerShell may take where nothing stands still meanwhile: seconds on a busy PC. */
+const WINDOWS_BACKGROUND_QUERY_MS = 30_000
+
 /** A filtered query only needs start times. A full snapshot also identifies the tree. */
 function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
   const options = {
@@ -815,8 +817,7 @@ function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
     return {
       program: path.win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
       args: ['-NoProfile', '-NonInteractive', '-Command', script],
-      // Nobody waits for the start times, and PowerShell alone can need seconds on a busy PC.
-      options: { ...options, timeout: pids ? 30_000 : 5_000 },
+      options: { ...options, timeout: 5_000 },
       parseSnapshot: parseWindowsProcessSnapshot,
       parseStartTimes: parseWindowsStartTimes,
     }
@@ -840,11 +841,12 @@ function runProcessQuery(
   { program, args, options }: ReturnType<typeof processQuery>,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
+  const timeout = process.platform === 'win32' ? WINDOWS_BACKGROUND_QUERY_MS : options.timeout
   return new Promise((resolve) => {
     execFile(
       systemProgram(program),
       args,
-      { ...options, windowsHide: true, ...(signal ? { signal } : {}) },
+      { ...options, timeout, windowsHide: true, ...(signal ? { signal } : {}) },
       (error, stdout) => resolve(error ? undefined : stdout),
     )
   })
@@ -1201,7 +1203,7 @@ export async function reapOrphanedProcesses(
   const snapshot =
     options.snapshot ??
     (needsSnapshot(request) ? await readProcessSnapshotAsync(request.platform) : [])
-  if (!snapshot) return { reaped: [], skipped: [] }
+  if (!snapshot) return { reaped: [], skipped: [], unread: true }
   const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
   const reaped: ReapOrphansResult['reaped'] = []
   await Promise.all(

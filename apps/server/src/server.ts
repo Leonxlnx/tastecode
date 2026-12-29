@@ -21,11 +21,7 @@ import {
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { commandEnvironment } from '@harness/proc/cli'
-import {
-  disableOwnedProcessTracking,
-  enableOwnedProcessTracking,
-  reapOrphanedProcessesSync,
-} from '@harness/proc/kill'
+import { disableOwnedProcessTracking, enableOwnedProcessTracking } from '@harness/proc/kill'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import { agentHistoryHome, historyHome } from './signed-out-start.js'
 import {
@@ -33,6 +29,8 @@ import {
   selectedProviderShellCommand,
   updateProviderExecutablePath,
 } from './provider-executable-paths.js'
+import { AnswerBook } from './answer-book.js'
+import { endLeftOverAgents, leftOverAgentsEnded } from './left-over-agents.js'
 import { stopModelListings } from './runtime-loader.js'
 import { readWorkspaceDiff, StaleDiffSnapshotError } from './diff-review.js'
 import { Orchestrator, resolveWorkspacePath, type LifecycleScheduleHint } from './orchestrator.js'
@@ -300,8 +298,8 @@ export function startServer(
   let store: Store
   try {
     if (ownedProcessRoot) {
-      // End this database's verified orphan sessions before recovering interrupted chats.
-      reapOrphanedProcessesSync(ownedProcessRoot)
+      // Ends this database's verified orphan sessions; a chat that starts or resumes waits for it.
+      endLeftOverAgents(ownedProcessRoot)
       enableOwnedProcessTracking(ownedProcessRoot)
     }
     store = new Store(databasePath)
@@ -1158,6 +1156,8 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      // One that still runs writes on, and its turn would count as running in another app.
+      await leftOverAgentsEnded()
       history.ranHere(ownTurnsBeforeHistory)
       ownTurnsBeforeHistory.clear()
       ownTurnEnded = (threadId) => history.ranHere([threadId])
@@ -1685,6 +1685,9 @@ export function startServer(
     )
   }
 
+  /** What was asked for and may be asked for again (`once`), and every prompt by its own id. */
+  const answers = new AnswerBook()
+
   async function handleMessage(socket: ClientSocket, raw: string): Promise<void> {
     let parsed: unknown
     try {
@@ -1698,7 +1701,7 @@ export function startServer(
       console.warn('[server] dropped malformed request')
       return
     }
-    const { id, method, params } = envelope
+    const { id, method, params, once } = envelope
 
     // hasOwn, not truthiness: `methods` is a plain object, so 'constructor',
     // 'toString' and friends pass a truthy check and then blow up on
@@ -1772,7 +1775,11 @@ export function startServer(
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
     if (createsSession) historySessionStarts += 1
     try {
-      const answer = route(socket, method, params, id)
+      const work = () => route(socket, method, params, id)
+      const answer =
+        once === undefined
+          ? work()
+          : answers.once(`${clientKind(socket)} ${method} ${once}`, work, { failures: true })
       if (method === 'thread.history') {
         openingChats.add(answer)
         void answer.catch(() => undefined).finally(() => openingChats.delete(answer))
@@ -3137,23 +3144,36 @@ export function startServer(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
           )
         // A Stop sent right behind the prompt waits for it, history read included.
-        const result = await orchestrator.submitTurn(
-          p.threadId,
-          p.text,
-          p.attachments,
-          {
-            model: p.model,
-            effort: p.effort,
-            serviceTier: p.serviceTier,
-            ...(p.plan ? { plan: true } : {}),
-          },
-          p.clientSubmissionId,
-          origin,
-          p.ahead,
-          async () => {
-            await loadProviderHistory(p.threadId)
-          },
-        )
+        const submit = () =>
+          orchestrator.submitTurn(
+            p.threadId,
+            p.text,
+            p.attachments,
+            {
+              model: p.model,
+              effort: p.effort,
+              serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
+            },
+            p.clientSubmissionId,
+            origin,
+            p.ahead,
+            async () => {
+              await loadProviderHistory(p.threadId)
+            },
+          )
+        // The same prompt again: its client did not hear what became of it.
+        const { clientSubmissionId } = p
+        const result =
+          clientSubmissionId === undefined
+            ? await submit()
+            : await answers.once(
+                `prompt ${p.threadId} ${clientSubmissionId}`,
+                async () =>
+                  (await orchestrator.sentBefore(p.threadId, clientSubmissionId)) ??
+                  (await submit()),
+                { failures: false },
+              )
         // A client that names its model sent with that setup; the others follow it.
         if (p.model !== undefined) adoptTurnSettings(p.threadId, p)
         return result
@@ -3161,7 +3181,8 @@ export function startServer(
 
       case 'thread.queue': {
         const p = parseParams(method, params)
-        return orchestrator.queue(p.threadId)
+        const starting = answers.underWay(`prompt ${p.threadId} `)
+        return { ...orchestrator.queue(p.threadId), ...(starting.length > 0 ? { starting } : {}) }
       }
 
       case 'backgroundTasks.list':

@@ -1,3 +1,4 @@
+import './main-first.js'
 import { surviveClosedOutput } from '@harness/proc/output'
 import { dataFolder } from '@harness/proc/data-folder'
 import { takeFeedbackConfig } from './feedback-config.js'

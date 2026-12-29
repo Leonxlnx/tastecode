@@ -250,6 +250,131 @@ describe('OpenCode history', () => {
     expect(events.filter(({ type }) => type === 'turn.started')).toHaveLength(2)
   })
 
+  describe('a chat OpenCode 1.x compacted', () => {
+    type Saved = { role: string; [more: string]: unknown }
+    const typed = (text: string) => ({ type: 'text', text })
+    const compaction = (more = {}) => ({ type: 'compaction', auto: true, ...more })
+    const summary = (more = {}): Saved => ({
+      role: 'assistant',
+      summary: true,
+      mode: 'compaction',
+      time: { created: 1, completed: 2 },
+      ...more,
+    })
+    /** The lines of a chat saved in this order, each turn's under its prompt. */
+    const read = async (rows: Array<[Saved, ...object[]]>) => {
+      const db = legacyDatabase()
+      db.prepare('INSERT INTO session VALUES (?, NULL, ?, ?, 1000, 2000, NULL)').run(
+        'ses_a',
+        root,
+        'Long',
+      )
+      const message = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)')
+      const part = db.prepare('INSERT INTO part VALUES (?, ?, ?, ?)')
+      for (const [index, [data, ...parts]] of rows.entries()) {
+        message.run(`m${index}`, 'ses_a', 1000 + index, JSON.stringify(data))
+        for (const [at, one] of parts.entries())
+          part.run(`m${index}-${at}`, `m${index}`, 'ses_a', JSON.stringify(one))
+      }
+      db.close()
+      const source = createOpenCodeHistorySource({ root })
+      const events = await source.read((await source.list())[0]!)
+      return events.flatMap((event) =>
+        event.type === 'item.completed'
+          ? [`${event.item.role ?? event.item.type}: ${event.item.text}`]
+          : event.type === 'turn.completed'
+            ? [event.status]
+            : [],
+      )
+    }
+
+    it('has one line for it where it happened, not the summary as an answer', async () => {
+      expect(
+        await read([
+          [{ role: 'user' }, typed('Build it')],
+          [{ role: 'assistant' }, typed('Halfway.')],
+          [{ role: 'user' }, compaction()],
+          [summary(), { type: 'reasoning', text: 'What matters' }, typed('## Goal: build it')],
+          [{ role: 'user' }, { ...typed('Continue if you have next steps'), synthetic: true }],
+          [{ role: 'assistant' }, typed('Done.')],
+        ]),
+      ).toEqual([
+        'user: Build it',
+        'assistant: Halfway.',
+        'notice: Compacted the conversation',
+        'assistant: Done.',
+        'completed',
+      ])
+    })
+
+    // opencode 1.18 puts a prompt that no longer fitted below the summary again, a picture in it
+    // as words.
+    it('shows a prompt once that was put below the summary again', async () => {
+      const picture = {
+        type: 'file',
+        mime: 'image/png',
+        filename: 'a.png',
+        url: 'data:image/png,A',
+      }
+      expect(
+        await read([
+          [{ role: 'user' }, typed('Hello')],
+          [{ role: 'assistant' }, typed('Hi.')],
+          [{ role: 'user' }, typed('Build it'), picture],
+          [{ role: 'user' }, compaction({ overflow: true })],
+          [summary(), typed('## Goal: build it')],
+          [{ role: 'user' }, typed('Build it'), typed('[Attached image/png: a.png]')],
+          [{ role: 'assistant' }, typed('Done.')],
+          [{ role: 'user' }, typed('Build it')],
+          [{ role: 'assistant' }, typed('Again.')],
+        ]),
+      ).toEqual([
+        'user: Hello',
+        'assistant: Hi.',
+        'completed',
+        'user: Build it',
+        'notice: Compacted the conversation',
+        'assistant: Done.',
+        'completed',
+        'user: Build it',
+        'assistant: Again.',
+        'completed',
+      ])
+    })
+
+    it('says that it failed, and keeps the prompt that was typed again after it', async () => {
+      const failed = (name: string, message: string) =>
+        summary({ error: { name, data: { message } } })
+      expect(
+        await read([
+          [{ role: 'user' }, typed('Hello')],
+          [{ role: 'user' }, typed('Build it')],
+          [{ role: 'user' }, compaction({ overflow: true })],
+          [
+            failed('ContextOverflowError', 'Conversation history too large to compact'),
+            typed('##'),
+          ],
+          [{ role: 'user' }, typed('Build it')],
+          [{ role: 'user' }, compaction({ overflow: true })],
+          [failed('MessageAbortedError', 'Aborted'), typed('##')],
+          [{ role: 'user' }, typed('Build it')],
+          [{ role: 'assistant' }, typed('Done.')],
+        ]),
+      ).toEqual([
+        'user: Hello',
+        'interrupted',
+        'user: Build it',
+        'notice: The conversation could not be compacted: Conversation history too large to compact',
+        'failed',
+        'user: Build it',
+        'interrupted',
+        'user: Build it',
+        'assistant: Done.',
+        'completed',
+      ])
+    })
+  })
+
   it('reads the older tables of a 1.x build that already has an empty session_message', async () => {
     const db = legacyDatabase()
     // OpenCode 1.14.19 on Windows: the 2.x table exists, but every message is in the old ones.

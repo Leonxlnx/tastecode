@@ -1,4 +1,11 @@
-import type { DomainEvent, Item, Usage } from '@harness/contracts'
+import {
+  COMPACTING,
+  joinedWaits,
+  waitKind,
+  type DomainEvent,
+  type Item,
+  type Usage,
+} from '@harness/contracts'
 import { projectHistoryItems } from './side-chat.js'
 import { orderProviderHistory } from './provider-history-order.js'
 
@@ -21,8 +28,14 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
   return needsHistoryCompaction(entries) ? compactOrderedReplay(entries) : entries.slice()
 }
 
-/** The same for part of a replay, whose rows are in the order they are shown in. */
-export function compactOrderedReplay(entries: readonly HistoryEntry[]): HistoryEntry[] {
+/**
+ * The same for part of a replay, whose rows are in the order they are shown in. `older`: the log
+ * goes on after it, so a turn without an end there is not one that still runs.
+ */
+export function compactOrderedReplay(
+  entries: readonly HistoryEntry[],
+  { older = false }: { older?: boolean } = {},
+): HistoryEntry[] {
   if (entries.length === 0) return []
   const finalItems = new Map(projectHistoryItems(entries).map((item) => [item.id, item]))
   const firstItemEvent = new Map<string, { index: number; type: DomainEvent['type'] }>()
@@ -84,11 +97,93 @@ export function compactOrderedReplay(entries: readonly HistoryEntry[]): HistoryE
   // that coverage visible to reconnecting clients even when the final source
   // event was folded into an earlier item boundary.
   const sourceTailSeq = entries.at(-1)!.seq
-  const compactedTail = compacted.at(-1)
+  const joined = joinLines(compacted, older ? undefined : runningTurn(compacted))
+  const compactedTail = joined.at(-1)
   if (compactedTail && compactedTail.seq !== sourceTailSeq) {
-    compacted[compacted.length - 1] = { ...compactedTail, seq: sourceTailSeq }
+    joined[joined.length - 1] = { ...compactedTail, seq: sourceTailSeq }
   }
-  return compacted
+  return joined
+}
+
+/**
+ * One line for what the log tells more than once: a compaction, a service that was asked again,
+ * a move to another agent that was moved on at once, the same error again. Two with nothing to
+ * see between them are the first, saying what both say. Ones with work between them stay where
+ * they were, and so do those of a turn that still runs: either can be told again, and one that
+ * is not in the replay any more would then be a new line.
+ */
+function joinLines(entries: readonly HistoryEntry[], running: string | undefined): HistoryEntry[] {
+  const joined: HistoryEntry[] = []
+  /** The last such lines, while nothing to see came after them. */
+  let lines: Array<{ at: number; item: Item }> = []
+  let error: string | undefined
+  for (const entry of entries) {
+    const { event } = entry
+    const item = event.type === 'item.completed' ? event.item : undefined
+    if (item && neverEnded(item)) {
+      joined.push({
+        ...entry,
+        event: { type: 'item.completed', item: { ...item, status: 'failed' } },
+      })
+      continue
+    }
+    if (event.type === 'thread.error' && event.message === error) continue
+    if (isSeen(event)) error = event.type === 'thread.error' ? event.message : undefined
+    if (!item || !canJoin(item)) {
+      if (isSeen(event)) lines = []
+      joined.push(entry)
+      continue
+    }
+    let line = { at: joined.length, item }
+    joined.push(entry)
+    // Once it is one with the line before it, that can be one with the line before that.
+    for (let above = lines.at(-1); above && item.turnId !== running; above = lines.at(-1)) {
+      const both = joinedLine(above.item, line.item)
+      if (!both) break
+      joined[above.at] = { ...joined[above.at]!, event: { type: 'item.completed', item: both } }
+      joined.splice(line.at, 1)
+      line = { at: above.at, item: both }
+      lines.pop()
+    }
+    lines.push(line)
+  }
+  return joined
+}
+
+/** The turn at the end of a replay that has not ended. */
+function runningTurn(entries: readonly HistoryEntry[]): string | undefined {
+  const began = entries.findLast(({ event }) => event.type === 'turn.started')?.event
+  if (began?.type !== 'turn.started') return undefined
+  const { id } = began.turn
+  return entries.some(({ event }) => event.type === 'turn.completed' && event.turnId === id)
+    ? undefined
+    : id
+}
+
+/** The one line two of them are, in the place of the first; undefined when both stay. */
+function joinedLine(first: Item, second: Item): Item | undefined {
+  if (first.turnId !== second.turnId) return undefined
+  if (first.notice && second.notice && first.notice.reason === second.notice.reason)
+    return { ...second, id: first.id, createdAt: first.createdAt }
+  const text = first.notice || second.notice ? undefined : joinedWaits(first.text, second.text)
+  return text === undefined ? undefined : { ...first, text }
+}
+
+const canJoin = (item: Item): boolean => isLine(item) && (Boolean(item.notice) || isWait(item))
+const isLine = (item: Item): boolean => item.type === 'notice' && item.status === 'completed'
+const isWait = (item: Item): boolean => isLine(item) && waitKind(item.text) !== undefined
+/** Until 2026-12-29 a compaction the turn ended in was saved as done, still saying it runs. */
+const neverEnded = (item: Item): boolean => isLine(item) && item.text === COMPACTING
+
+/** Whether the chat shows anything of an event (joinLines). */
+function isSeen(event: DomainEvent): boolean {
+  if (replayStateEvents.has(event.type)) return false
+  if (event.type !== 'item.started' && event.type !== 'item.completed') return true
+  const { item } = event
+  // One still open is told by the line of the turn under way.
+  if (item.type === 'notice') return item.status === 'completed'
+  const words = item.type === 'reasoning' || (item.type === 'message' && item.role !== 'user')
+  return !words || item.status === 'started' || Boolean(item.text?.trim())
 }
 
 /**
@@ -130,6 +225,8 @@ export function carriesContextWindow(event: DomainEvent): boolean {
 /** Whether compaction would change the replay at all. */
 function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
   const itemIds = new Set<string>()
+  let hasLine = false
+  let hasError = false
   let hasUsage = false
   let hasDiff = false
   let hasPlan = false
@@ -152,6 +249,13 @@ function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
       hasPlan = true
     }
 
+    if (event.type === 'item.completed') {
+      if (neverEnded(event.item) || (hasLine && canJoin(event.item))) return true
+      hasLine ||= canJoin(event.item)
+    } else if (event.type === 'thread.error') {
+      if (hasError) return true
+      hasError = true
+    }
     const itemId = historyItemId(event)
     if (itemId === undefined) continue
     if (itemIds.has(itemId)) return true

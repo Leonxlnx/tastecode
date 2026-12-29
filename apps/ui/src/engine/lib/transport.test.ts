@@ -8,6 +8,7 @@ import {
   IndeterminateRequestError,
   parseIncomingFrame,
   parseResponseFrame,
+  PROVEN_SILENCE_MS,
   REFUSED_SERVER_RETRY_MS,
   Transport,
   TRANSPORT_LIMITS,
@@ -81,6 +82,22 @@ afterEach(() => {
 
 const userFrames = (socket: FakeSocket): string[] =>
   socket.sent.filter((frame) => !frame.includes('client.capabilities'))
+
+/** What the server says first on every connection. */
+const welcome = (socket: FakeSocket) => {
+  socket.open()
+  socket.onmessage?.({
+    data: JSON.stringify({ channel: 'server.welcome', sequence: 1, data: {} }),
+  })
+}
+
+/** Answers the first request of a method that the socket was given. */
+const answer = (socket: FakeSocket, method: string, result: object) => {
+  const { id } = RequestFrameSchema.parse(
+    socket.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.method === method),
+  )
+  socket.onmessage?.({ data: JSON.stringify({ id, result }) })
+}
 
 const completedThreadEvent = (turnId: string) => ({
   threadId: 'thread-1',
@@ -288,7 +305,8 @@ describe('Transport', () => {
       // The server gives git ten minutes for each.
       await vi.advanceTimersByTimeAsync(count * 10 * 60_000)
       expect(givenUp).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(count * TRANSPORT_LIMITS.checkoutTimeoutMs)
+      // A chat's agent has its own time to start besides.
+      await vi.advanceTimersByTimeAsync(count * TRANSPORT_LIMITS.checkoutTimeoutMs + 20 * 60_000)
       expect(givenUp).toHaveBeenCalledTimes(1)
       transport.close()
     },
@@ -370,9 +388,10 @@ describe('Transport', () => {
       .request('thread.rename', { threadId: 'thread', title: 'Saved?' })
       .catch(() => undefined)
     await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs + HEALTH_CHECK_TIMEOUT_MS)
-    await vi.advanceTimersByTimeAsync(1)
+    welcome(FakeSocket.instances[1]!)
+    await vi.advanceTimersByTimeAsync(PROVEN_SILENCE_MS + 1)
     expect(socket.readyState).toBe(3)
-    expect(FakeSocket.instances.length).toBeGreaterThan(1)
+    expect(FakeSocket.instances.length).toBeGreaterThan(2)
     expect(lost).not.toHaveBeenCalled()
     transport.close()
   })
@@ -443,9 +462,12 @@ describe('Transport', () => {
     await first
   })
 
-  it('drops a socket when push validation cannot keep up with its queue', () => {
+  it('keeps its socket when pushes come faster than they can be checked, and has them read again', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')
-    transport.on('terminal.output', () => {})
+    const output = vi.fn()
+    const gap = vi.fn()
+    transport.on('terminal.output', output)
+    transport.onSequenceGap(gap)
     transport.connect()
     const socket = FakeSocket.instances.at(-1)!
     socket.open()
@@ -458,14 +480,21 @@ describe('Transport', () => {
         }),
       })
     }
-    expect(transport.state).toBe('reconnecting')
-    expect(socket.readyState).toBe(3)
+    expect(gap).not.toHaveBeenCalled()
+    await vi.dynamicImportSettled()
+    expect(gap).toHaveBeenCalledTimes(1)
+    expect(output).not.toHaveBeenCalled()
+    expect(transport.state).toBe('open')
+    expect(FakeSocket.instances).toHaveLength(1)
     transport.close()
   })
 
-  it('bounds bytes retained while the push validator loads', () => {
+  it('bounds bytes retained while the push validator loads', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')
-    transport.on('terminal.output', () => {})
+    const output = vi.fn()
+    const gap = vi.fn()
+    transport.on('terminal.output', output)
+    transport.onSequenceGap(gap)
     transport.connect()
     const socket = FakeSocket.instances.at(-1)!
     socket.open()
@@ -476,7 +505,10 @@ describe('Transport', () => {
         data: { terminalId: 'terminal', data: 'x'.repeat(TRANSPORT_LIMITS.validationBytes / 2) },
       }),
     })
-    expect(transport.state).toBe('reconnecting')
+    await vi.dynamicImportSettled()
+    expect(output).not.toHaveBeenCalled()
+    expect(gap).toHaveBeenCalledTimes(1)
+    expect(transport.state).toBe('open')
     transport.close()
   })
 
@@ -922,7 +954,7 @@ describe('Transport', () => {
     ])
   })
 
-  it('replaces a half-dead open socket when a wake-up health check times out', async () => {
+  it('replaces a half-dead open socket once the server answers another one and not this', async () => {
     const transport = new Transport('ws://test')
     transport.connect()
     const first = FakeSocket.instances[0]!
@@ -932,28 +964,130 @@ describe('Transport', () => {
     expect(JSON.parse(userFrames(first)[0]!)).toMatchObject({ method: 'system.info' })
 
     await vi.advanceTimersByTimeAsync(500)
+    const beside = FakeSocket.instances[1]!
+    expect(transport.state).toBe('open')
+    welcome(beside)
+    await vi.advanceTimersByTimeAsync(PROVEN_SILENCE_MS - 1)
+    expect(transport.state).toBe('open')
+    await vi.advanceTimersByTimeAsync(1)
     await checking
     expect(transport.state).toBe('reconnecting')
+    expect(beside.readyState).toBe(3)
+    expect(userFrames(beside)).toHaveLength(0)
     await vi.runOnlyPendingTimersAsync()
-    const second = FakeSocket.instances[1]!
-    expect(second).toBeTruthy()
-    expect(transport.state).toBe('reconnecting')
+    FakeSocket.instances[2]!.open()
+    expect(transport.state).toBe('open')
+    transport.close()
   })
 
-  it('replaces a socket that stays silent for the whole default health check', async () => {
+  it('replaces a silent socket at once when nothing takes a call at its address', async () => {
     const transport = new Transport('ws://test')
     transport.connect()
     const first = FakeSocket.instances[0]!
     first.open()
 
     const checking = transport.ensureHealthy()
-    await vi.advanceTimersByTimeAsync(HEALTH_CHECK_TIMEOUT_MS - 1)
+    await vi.advanceTimersByTimeAsync(HEALTH_CHECK_TIMEOUT_MS)
     expect(transport.state).toBe('open')
-    await vi.advanceTimersByTimeAsync(1)
+    FakeSocket.instances[1]!.close()
     await checking
     expect(transport.state).toBe('reconnecting')
-    await vi.runOnlyPendingTimersAsync()
+    transport.close()
+  })
+
+  it('keeps the socket of a server that is silent for a minute and then answers', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    const states: string[] = []
+    transport.onState((state) => states.push(state))
+    transport.connect()
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+    const sent = transport.request('thread.sendTurn', { threadId: 'thread', text: 'Go' })
+    const listed = transport.request('models.list', { provider: 'codex' })
+    // The window is looked at again and again meanwhile.
+    for (let look = 0; look < 6; look += 1) {
+      void transport.ensureHealthy()
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+    // It has a turn again, and reads what came last first.
+    const beside = FakeSocket.instances[1]!
+    expect(beside.readyState).toBe(0)
+    welcome(beside)
+    await vi.advanceTimersByTimeAsync(1_000)
+    answer(socket, 'thread.sendTurn', { queued: false, turnId: 'turn' })
+    answer(socket, 'models.list', { models: [] })
+    await expect(sent).resolves.toEqual({ queued: false, turnId: 'turn' })
+    await expect(listed).resolves.toEqual({ models: [] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(beside.readyState).toBe(3)
     expect(FakeSocket.instances).toHaveLength(2)
+    expect(states).toEqual(['connecting', 'open'])
+    transport.close()
+  })
+
+  it('reads the answer that waits in the socket before it gives up on it', async () => {
+    const real = performance.now.bind(performance)
+    let slept = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => real() + slept)
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+    const renamed = transport.request('thread.rename', { threadId: 'thread', title: 'Name' })
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs - 1_000)
+    // The computer sleeps, and every timer runs out as it wakes.
+    slept = 60 * 60_000
+    await vi.advanceTimersByTimeAsync(1_000)
+    answer(socket, 'thread.rename', {})
+    await expect(renamed).resolves.toEqual({})
+    transport.close()
+  })
+
+  it('sends a prompt again whose answer went with the line, under the same name', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const first = FakeSocket.instances[0]!
+    first.open()
+    const sent = transport.request('thread.sendTurn', { threadId: 'thread', text: 'Go' })
+    const stopped = transport.request('thread.interrupt', { threadId: 'thread' })
+    const read = transport.request('projects.list', {}).catch((error: unknown) => error)
+    first.close()
+    // One the server may not do twice, or that only reads, is not repeated.
+    expect(await read).toBeInstanceOf(IndeterminateRequestError)
+    // Longer than any answer is waited for: there was nobody to answer.
+    const later = transport.request('thread.sendTurn', { threadId: 'thread', text: 'Then' })
+    const tooLate = expect(stopped).rejects.toThrow('may have completed')
+    for (let minutes = 0; minutes < 60; minutes += 1) {
+      await vi.advanceTimersByTimeAsync(60_000)
+      FakeSocket.instances.at(-1)!.close()
+    }
+    await vi.advanceTimersByTimeAsync(1_000)
+    const second = FakeSocket.instances.at(-1)!
+    second.open()
+    const frames = userFrames(second).map((frame) => JSON.parse(frame))
+    // The Stop was for what ran then: an hour later it would end something else.
+    expect(frames.map(({ method, params }) => [method, params.text])).toEqual([
+      ['thread.sendTurn', 'Go'],
+      ['thread.sendTurn', 'Then'],
+    ])
+    await tooLate
+    const before = userFrames(first).map((frame) => JSON.parse(frame))
+    expect(frames[0]).toEqual(before[0])
+    expect(frames[1].once).not.toBe(frames[0].once)
+    expect(before[2]).not.toHaveProperty('once')
+    for (const { id } of frames)
+      second.onmessage?.({
+        data: JSON.stringify({ id, result: { queued: false, turnId: `turn-${id}` } }),
+      })
+    await expect(sent).resolves.toEqual({ queued: false, turnId: `turn-${frames[0].id}` })
+    await expect(later).resolves.toEqual({ queued: false, turnId: `turn-${frames[1].id}` })
+    // Answered: a later line does not see it again.
+    second.close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const third = FakeSocket.instances.at(-1)!
+    third.open()
+    expect(userFrames(third)).toEqual([])
+    transport.close()
   })
 
   it('does not ask a socket that delivered a frame moments ago', async () => {
@@ -977,6 +1111,26 @@ describe('Transport', () => {
     expect(JSON.parse(userFrames(socket)[0]!)).toMatchObject({ method: 'system.info' })
     transport.close()
     await checking
+  })
+
+  it('repeats a Stop on the next line right behind its prompt while it is still meant', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const first = FakeSocket.instances[0]!
+    first.open()
+    const sent = transport.request('thread.sendTurn', { threadId: 'thread', text: 'Go' })
+    const stopped = transport.request('thread.interrupt', { threadId: 'thread' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    first.close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const second = FakeSocket.instances.at(-1)!
+    second.open()
+    expect(userFrames(second)).toEqual(userFrames(first))
+    answer(second, 'thread.sendTurn', { queued: false, turnId: 'turn' })
+    answer(second, 'thread.interrupt', {})
+    await expect(sent).resolves.toEqual({ queued: false, turnId: 'turn' })
+    await expect(stopped).resolves.toEqual({})
+    transport.close()
   })
 
   it('keeps a busy server and its requests in flight while the probe waits', async () => {
@@ -1224,9 +1378,11 @@ describe('Transport', () => {
     vi.advanceTimersByTime(HEALTHY_TRAFFIC_MS)
     const checking = transport.ensureHealthy(1)
     await vi.advanceTimersByTimeAsync(1)
+    // Nothing takes the call beside it.
+    FakeSocket.instances[1]!.close()
     await checking
     await vi.runOnlyPendingTimersAsync()
-    const second = FakeSocket.instances[1]!
+    const second = FakeSocket.instances[2]!
     second.open()
 
     first.onmessage?.({

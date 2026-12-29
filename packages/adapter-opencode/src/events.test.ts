@@ -162,3 +162,128 @@ describe('the row of a call OpenCode runs', () => {
     ).toMatchObject({ status: 'failed', text: 'Command cancelled' })
   })
 })
+
+describe('lines of what OpenCode does by itself', () => {
+  const notices = (events: DomainEvent[]) =>
+    events.flatMap((event) =>
+      (event.type === 'item.started' || event.type === 'item.completed') &&
+      event.item.type === 'notice'
+        ? [event.item]
+        : [],
+    )
+
+  /**
+   * Frames in the order opencode 1.18 writes them: the summary is a reply of its own, `summary`
+   * from the first one on.
+   */
+  const reply = (
+    id: string,
+    time: { created: number; completed?: number },
+    error?: { name: 'ContextOverflowError' | 'MessageAbortedError'; data: { message: string } },
+  ) =>
+    // SAFETY: only what the mapper reads of a reply; the SDK does not name every error yet.
+    ({
+      type: 'message.updated',
+      properties: {
+        info: {
+          id,
+          sessionID: 's',
+          role: 'assistant',
+          summary: true,
+          mode: 'compaction',
+          modelID: 'model',
+          providerID: 'stub',
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time,
+          ...(error ? { error } : {}),
+        },
+      },
+    }) as unknown as OpenCodeWireEvent
+  const text = (messageID: string, words: string): OpenCodeWireEvent => ({
+    type: 'message.part.updated',
+    properties: {
+      part: { id: `${messageID}-text`, messageID, sessionID: 's', type: 'text', text: words },
+    },
+  })
+
+  it('tells a compaction as one line, not as an answer with the summary in it', () => {
+    const events = replay([
+      reply('sum', { created: 5 }),
+      text('sum', '## Goal'),
+      text('sum', '## Goal\nBuild the site'),
+      reply('sum', { created: 5, completed: 9 }),
+      reply('sum', { created: 5, completed: 9 }),
+      text('next', 'On with it.'),
+    ])
+    expect(notices(events)).toEqual([
+      {
+        id: 'turn-1-sum-compaction',
+        turnId: 'turn-1',
+        type: 'notice',
+        status: 'started',
+        text: 'Compacting the conversation',
+        createdAt: 5,
+      },
+      expect.objectContaining({ status: 'completed', text: 'Compacted the conversation' }),
+    ])
+    expect(JSON.stringify(events)).not.toContain('## Goal')
+    expect(JSON.stringify(events)).toContain('On with it.')
+  })
+
+  it('says of the same line that a compaction failed, also after it was closed', () => {
+    const lines = notices(
+      replay([
+        reply('sum', { created: 5 }),
+        reply('sum', { created: 5, completed: 9 }),
+        reply(
+          'sum',
+          { created: 5, completed: 9 },
+          { name: 'ContextOverflowError', data: { message: 'Session too large to compact' } },
+        ),
+      ]),
+    )
+    expect(new Set(lines.map((item) => item.id)).size).toBe(1)
+    expect(lines.at(-1)).toMatchObject({
+      status: 'completed',
+      text: 'The conversation could not be compacted: Session too large to compact',
+    })
+  })
+
+  it('has no line for a compaction that was stopped, or that the turn ended in', () => {
+    const stopped = replay([
+      reply('sum', { created: 5 }),
+      reply(
+        'sum',
+        { created: 5, completed: 9 },
+        { name: 'MessageAbortedError', data: { message: 'Aborted' } },
+      ),
+    ])
+    expect(notices(stopped).at(-1)?.status).toBe('failed')
+
+    const mapper = new OpenCodeEventMapper('turn-1')
+    mapper.translate(reply('sum', { created: 5 }))
+    expect(notices(mapper.finish('failed')).map((item) => item.status)).toEqual(['failed'])
+  })
+
+  it('gives every wait for the service a line of its own', () => {
+    const asked = (attempt: number): OpenCodeWireEvent => ({
+      type: 'session.status',
+      properties: {
+        sessionID: 's',
+        status: { type: 'retry', attempt, message: 'Too many requests.', next: Date.now() + 1_000 },
+      },
+    })
+    const lines = notices(
+      replay([asked(1), asked(2), text('one', 'First'), asked(1), text('two', 'Second')]),
+    )
+    expect(lines.map((item) => [item.id, item.status])).toEqual([
+      ['turn-1-retry', 'started'],
+      ['turn-1-retry', 'started'],
+      ['turn-1-retry', 'completed'],
+      ['turn-1-retry-2', 'started'],
+      ['turn-1-retry-2', 'completed'],
+    ])
+    expect(lines[2]?.text).toBe('Too many requests. It answered on try 2.')
+  })
+})

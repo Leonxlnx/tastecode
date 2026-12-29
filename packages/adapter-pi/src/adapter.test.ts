@@ -1,7 +1,7 @@
 import { ChildProcess } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import type { DomainEvent } from '@harness/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { PiAdapter } from './adapter.js'
 
@@ -174,6 +174,49 @@ describe('Pi adapter', () => {
     expect(
       events.flatMap((event) => (event.type === 'item.completed' ? [event.item.text] : [])),
     ).toEqual(['read\n{"path":"a.ts"}\nlet a = 1'])
+  })
+
+  it('starts a Pi that needs two minutes for its first answer', async () => {
+    const child = new FakeChild()
+    const adapter = new PiAdapter({ spawn: () => child })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const starting = adapter.startThread('/repo')
+      await vi.advanceTimersByTimeAsync(120_000)
+      attachRpc(child)
+      await expect(starting).resolves.toMatchObject({ provider: 'pi' })
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
+  it('waits a minute, not three, once Pi has answered', async () => {
+    const child = new FakeChild()
+    attachRpc(child)
+    const adapter = new PiAdapter({ spawn: () => child })
+    const thread = await adapter.startThread('/repo')
+    // It hangs from here on: a Stop waits for this answer.
+    child.stdin.removeAllListeners('data')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const failed = expect(adapter.sendTurn(thread.id, 'Go')).rejects.toThrow('did not answer')
+      await vi.advanceTimersByTimeAsync(60_000)
+      await failed
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
+  it('says at once that Pi ended while it was starting', async () => {
+    const child = new FakeChild()
+    const adapter = new PiAdapter({ spawn: () => child })
+    const failed = expect(adapter.startThread('/repo')).rejects.toThrow('exited with code 3')
+    await vi.waitFor(() => expect(child.listenerCount('close')).toBeGreaterThan(0))
+    child.emit('close', 3)
+    await failed
+    await adapter.dispose()
   })
 
   it('launches a custom executable in RPC mode and maps streamed events', async () => {
@@ -445,6 +488,50 @@ describe('Pi adapter', () => {
       }),
     )
     expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'completed' })
+    await adapter.dispose()
+  })
+
+  it('tells a compaction as one line of the chat, and how it went', async () => {
+    const child = new FakeChild()
+    attachRpc(child, [{ type: 'agent_start' }, { type: 'compaction_start' }])
+    const adapter = new PiAdapter({ spawn: () => child })
+    const lines: string[] = []
+    const ids = new Set<string>()
+    adapter.on('event', (event) => {
+      if (event.type !== 'item.started' && event.type !== 'item.completed') return
+      if (event.item.type !== 'notice') return
+      ids.add(event.item.id)
+      lines.push(`${event.item.status}: ${event.item.text}`)
+    })
+    const send = async (...sent: object[]) => {
+      child.stdout.write(sent.map((event) => JSON.stringify(event)).join('\n') + '\n')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Go')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(lines).toEqual(['started: Compacting the conversation'])
+    await send({ type: 'compaction_end', willRetry: true })
+    expect(lines.splice(0)).toEqual([
+      'started: Compacting the conversation',
+      'completed: Compacted the conversation',
+    ])
+    expect(ids.size).toBe(1)
+
+    await send(
+      { type: 'auto_compaction_start' },
+      { type: 'auto_compaction_end', willRetry: true, errorMessage: 'No API key\nat run' },
+    )
+    expect(lines.splice(0).at(-1)).toBe(
+      'completed: The conversation could not be compacted: No API key',
+    )
+    // One it was stopped in did not happen, nor one the turn ended in.
+    await send(
+      { type: 'compaction_start' },
+      { type: 'compaction_end', willRetry: true, aborted: true },
+    )
+    expect(lines.splice(0).at(-1)).toBe('failed: Compacting the conversation')
+    expect(ids.size).toBe(3)
     await adapter.dispose()
   })
 

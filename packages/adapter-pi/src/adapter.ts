@@ -1,14 +1,17 @@
 import { EventEmitter } from 'node:events'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type {
-  ApprovalDecision,
-  ApprovalMode,
-  Capabilities,
-  DomainEvent,
-  Item,
-  McpServerConfig,
-  Model,
-  Thread,
+import {
+  COMPACTING,
+  compactedLine,
+  notCompactedLine,
+  type ApprovalDecision,
+  type ApprovalMode,
+  type Capabilities,
+  type DomainEvent,
+  type Item,
+  type McpServerConfig,
+  type Model,
+  type Thread,
 } from '@harness/contracts'
 import {
   JsonRpcValueSchema,
@@ -18,6 +21,7 @@ import {
   spawnCli,
   type JsonRpcValue,
 } from '@harness/proc'
+import { patience, type Patience } from '@harness/proc/patience'
 import { z } from 'zod'
 import { PI_CAPABILITIES } from './capabilities.js'
 import { preparePiMcpExtension } from './mcp-extension.js'
@@ -94,6 +98,9 @@ const PiEventSchema = z.object({
   result: JsonRpcValueSchema.optional(),
   partialResult: JsonRpcValueSchema.optional(),
   isError: z.boolean().optional(),
+  /** Of a compaction's end. */
+  aborted: z.boolean().optional(),
+  errorMessage: z.string().optional(),
 })
 
 const ExtensionUiRequestSchema = z.object({
@@ -119,9 +126,18 @@ const PartialTruncationSchema = z.object({
   details: z.object({ truncation: z.object({ totalBytes: z.number() }).nullish() }).nullish(),
 })
 
+/** How long Pi may take to answer a command. A process that ends is noticed at once. */
+const REQUEST_TIMEOUT_MS = 60_000
+/** The first one also waits for the program itself to start, which takes far longer than usual
+    once the processor is full. */
+const FIRST_REQUEST_TIMEOUT_MS = 180_000
+
 type PiResponse = z.infer<typeof PiResponseSchema>
 type PiMessage = z.infer<typeof PiMessageSchema>
 type PiEvent = z.infer<typeof PiEventSchema>
+
+/** The open item of a compaction. */
+const COMPACTION = 'compaction'
 
 /** A tool's `text` is its row as Pi last sent it, and `total` the UTF-8 bytes its output ends. */
 type OpenItem = { item: Item; text: string; total?: number }
@@ -150,12 +166,14 @@ export class PiAdapter extends EventEmitter<Events> {
   #turnCounter = 0
   #itemCounter = 0
   #requestCounter = 0
+  /** Whether the process that runs has answered anything yet. */
+  #answered = false
   #pending = new Map<
     string,
     {
       resolve: (value: JsonRpcValue | undefined) => void
       reject: (error: Error) => void
-      timer: NodeJS.Timeout
+      limit: Patience
     }
   >()
   #items = new Map<string, OpenItem>()
@@ -412,6 +430,7 @@ export class PiAdapter extends EventEmitter<Events> {
 
   async #startProcess(cwd: string, ephemeral = false): Promise<void> {
     if (this.#child) return
+    this.#answered = false
     this.#intentionalStop = false
     const mcpExtension = ephemeral
       ? undefined
@@ -469,17 +488,18 @@ export class PiAdapter extends EventEmitter<Events> {
     if (!child) return Promise.reject(new Error(`${this.#displayName} is not running`))
     const id = `harness-${++this.#requestCounter}`
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const ms = this.#answered ? REQUEST_TIMEOUT_MS : FIRST_REQUEST_TIMEOUT_MS
+      const limit = patience(ms, () => {
         this.#pending.delete(id)
         reject(new Error(`${this.#displayName} did not answer ${type}`))
-      }, 20_000)
-      this.#pending.set(id, { resolve, reject, timer })
+      })
+      this.#pending.set(id, { resolve, reject, limit })
       child.stdin.write(`${JSON.stringify({ id, type, ...fields })}\n`, (error) => {
         if (!error) return
         const pending = this.#pending.get(id)
         if (!pending) return
         this.#pending.delete(id)
-        clearTimeout(pending.timer)
+        pending.limit.end()
         pending.reject(error)
       })
     })
@@ -527,7 +547,8 @@ export class PiAdapter extends EventEmitter<Events> {
     const pending = this.#pending.get(response.id)
     if (!pending) return
     this.#pending.delete(response.id)
-    clearTimeout(pending.timer)
+    this.#answered = true
+    pending.limit.end()
     if (response.success) pending.resolve(response.data)
     else pending.reject(new Error(response.error || `${response.command} failed`))
   }
@@ -548,10 +569,12 @@ export class PiAdapter extends EventEmitter<Events> {
       // Before 0.80.4 nothing follows its end, so this alone promises no agent_settled.
       this.#compacting = true
       this.#agentRunSeq += 1
+      this.#startCompaction(turnId)
       return
     }
     if (event.type === 'compaction_end' || event.type === 'auto_compaction_end') {
       this.#compacting = false
+      this.#endCompaction(event)
       if (event.willRetry === true) {
         this.#pendingError = undefined
         this.#agentRunSeq += 1
@@ -666,6 +689,34 @@ export class PiAdapter extends EventEmitter<Events> {
       type: 'item.completed',
       item: { ...open.item, status: 'completed', text: open.text },
     })
+  }
+
+  /** A line of the chat, as every agent's compaction is one. */
+  #startCompaction(turnId: string): void {
+    if (this.#items.has(COMPACTION)) return
+    const item: Item = {
+      id: `${turnId}-compaction-${++this.#itemCounter}`,
+      turnId,
+      type: 'notice',
+      status: 'started',
+      text: COMPACTING,
+      createdAt: Date.now(),
+    }
+    this.#items.set(COMPACTION, { item, text: COMPACTING })
+    this.emit('event', { type: 'item.started', item })
+  }
+
+  /** Without a word of how it went (`event`) the turn ended in it, and says itself how. */
+  #endCompaction(event?: PiEvent): void {
+    const open = this.#items.get(COMPACTION)
+    if (!open) return
+    this.#items.delete(COMPACTION)
+    const why = event?.errorMessage?.trim().split('\n', 1)[0]
+    const item: Item =
+      !event || event.aborted
+        ? { ...open.item, status: 'failed' }
+        : { ...open.item, status: 'completed', text: why ? notCompactedLine(why) : compactedLine() }
+    this.emit('event', { type: 'item.completed', item })
   }
 
   #startTool(toolCallId: string, name: string, args: JsonRpcValue | undefined): void {
@@ -788,6 +839,7 @@ export class PiAdapter extends EventEmitter<Events> {
   #finishTurn(): void {
     const turnId = this.#activeTurnId
     if (!turnId) return
+    this.#endCompaction()
     for (const key of this.#items.keys()) this.#completeItem(key)
     if (this.#pendingError) {
       this.#turnFailed = true
@@ -821,7 +873,7 @@ export class PiAdapter extends EventEmitter<Events> {
 
   #rejectPending(error: Error): void {
     for (const pending of this.#pending.values()) {
-      clearTimeout(pending.timer)
+      pending.limit.end()
       pending.reject(error)
     }
     this.#pending.clear()

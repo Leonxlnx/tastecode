@@ -841,6 +841,44 @@ describe('a message goes on the tier it was sent with', () => {
   })
 })
 
+describe('what the server left out while a chat was read', () => {
+  it('is read once that read is done, though later events have come since', async () => {
+    const older = deferred()
+    const log = [
+      { seq: 10, event: turnStarted('t1') },
+      { seq: 11, event: itemCompleted({ id: 'c1', type: 'command', command: 'ls' }) },
+    ]
+    let running = true
+    const read = (params: { page?: { before?: string }; afterSeq?: number }) => {
+      // Its newest page holds only steps: the one before it is asked for as well.
+      if (params.page?.before) return older.promise
+      const events = log.filter(({ seq }) => seq > (params.afterSeq ?? 0))
+      const page = { olderCursor: null, snapshotSeq: log.at(-1)!.seq }
+      return {
+        events,
+        running,
+        page:
+          params.afterSeq === undefined && log.length === 2 ? { ...page, olderCursor: 'x' } : page,
+      }
+    }
+    const h = await openChat({ 'thread.history': read })
+    // Left out for a window that reads slowly, and told by a gap in the numbers.
+    const answer = itemCompleted({ id: 'a1', type: 'message', role: 'assistant', text: 'Done.' })
+    log.push({ seq: 12, event: answer })
+    h.transport.emitSequenceGap(5, 9)
+    await wait()
+    const end = { seq: 13, event: turnCompleted('t1') }
+    log.push(end)
+    running = false
+    h.pushEvent(end.event, end.seq)
+    older.resolve({ events: [], running: true, page: { olderCursor: null, snapshotSeq: 11 } })
+    await wait(1000)
+    const shown = h.of('chat.history').at(-1)!
+    expect(shown.items.map((item) => item.id)).toContain('a1')
+    expect(h.latestInfo().since).toBe(0)
+  })
+})
+
 describe('what was not sent yet', () => {
   it('stays with the window that sends it when a side window opens', async () => {
     const h = await openChat(running)
@@ -897,6 +935,208 @@ describe('what was not sent yet', () => {
     await wait(15_000)
     expect(second.of('chat.draft')).toEqual([])
     expect(outboxOf(first.kept)).toHaveLength(1)
+  })
+
+  it('is shown after a reload, however long the server starts its agent', async () => {
+    const first = await openChat({ 'thread.sendTurn': () => new Promise(() => {}) })
+    first.send('on its way')
+    await wait()
+    const [{ id }] = outboxOf(first.kept) as [{ id: string }]
+
+    let queue: object = { items: [], canSteer: false, held: false, starting: [id] }
+    const second = engine({ 'thread.queue': () => queue }, first.kept)
+    await wait()
+    second.watch()
+    second.open()
+    const shown = () =>
+      second
+        .of('chat.history')
+        .at(-1)
+        ?.items.map((item) => item.id)
+    await wait()
+    expect(shown()).toEqual([id])
+    await wait(10 * 60_000)
+    expect(second.of('chat.draft')).toEqual([])
+    expect(outboxOf(first.kept)).toHaveLength(1)
+
+    // The agent did not start: the server no longer has it, and the words come back.
+    queue = { items: [], canSteer: false, held: false }
+    await wait(15_000)
+    expect(second.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'on its way' }] }),
+    ])
+    expect(shown()).toEqual([])
+    expect(outboxOf(first.kept)).toEqual([])
+  })
+
+  it('says that it waits while the connection is down, and is shown all along', async () => {
+    const answered = deferred()
+    const h = await openChat({ 'thread.sendTurn': () => answered.promise })
+    h.send('on its way')
+    await wait()
+    h.transport.emitState('reconnecting')
+    // One that is back within this says nothing.
+    await wait(3900)
+    expect(h.latestInfo().doing ?? '').toBe('')
+    h.transport.emitState('connecting')
+    await wait(200)
+    expect(h.latestInfo().doing).toBe('Waiting for the connection')
+
+    h.transport.emitState('open')
+    await wait()
+    expect(h.latestInfo().doing).toBe('')
+    await wait(4100)
+    expect(h.latestInfo().doing).toBe('Starting Codex')
+    answered.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(h.latestInfo().doing).toBe('')
+    expect(h.asked('thread.sendTurn')).toHaveLength(1)
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('can be taken back while the connection is down, and goes by itself otherwise', async () => {
+    const h = await openChat()
+    h.transport.emitState('reconnecting')
+    h.send('not this')
+    h.send('but this')
+    await wait(30 * 60_000)
+    const [first, second] = outboxOf(h.kept) as [{ id: string }, { id: string }]
+    h.service.handle({ type: 'chat.unqueue', id: 'x', chat: 'th-1', item: first.id })
+    await wait()
+    expect(h.of('chat.unqueued')).toEqual([{ type: 'chat.unqueued', id: 'x', ok: true }])
+    expect(h.latestInfo().doing).toBe('Waiting for the connection')
+    expect(outboxOf(h.kept)).toEqual([second])
+    expect(h.asked('thread.sendTurn')).toEqual([])
+
+    h.transport.emitState('open')
+    await wait()
+    expect(h.asked('thread.sendTurn')).toEqual([expect.objectContaining({ text: 'but this' })])
+    expect(outboxOf(h.kept)).toEqual([])
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('is held by a Stop while the connection is down, until you send again', async () => {
+    const h = await openChat()
+    h.transport.emitState('reconnecting')
+    h.send('wait with this')
+    await wait(5000)
+    expect(h.latestInfo().doing).toBe('Waiting for the connection')
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(h.latestInfo().doing).toBe('')
+    expect(h.of('chat.list').at(-1)!.chats[0]!.state).not.toBe('running')
+    h.transport.emitState('open')
+    await wait(60_000)
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.asked('thread.interrupt')).toEqual([])
+    expect(h.latestInfo().doing).toBe('')
+
+    h.send('now go')
+    await wait()
+    expect(went(h)).toEqual(['wait with this', 'now go'])
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
+  it('is held by that Stop, and the one before it, which the server may have, is stopped', async () => {
+    const sent = deferred()
+    const h = await openChat({ 'thread.sendTurn': () => sent.promise })
+    h.send('with the server')
+    await wait()
+    h.send('written behind it')
+    h.transport.emitState('reconnecting')
+    await wait()
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    h.transport.emitState('open')
+    sent.resolve({ queued: false, turnId: 't2' })
+    await wait(1000)
+    expect(went(h)).toEqual(['with the server'])
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+  })
+
+  it('is stopped once it went after all, when the Stop ran out before it', async () => {
+    const sent = deferred()
+    let stops = 0
+    const h = await openChat({
+      'thread.sendTurn': () => sent.promise,
+      'thread.interrupt': () => {
+        stops += 1
+        if (stops === 1) throw new Error('The request expired before it could be sent.')
+        return {}
+      },
+    })
+    h.send('with the server')
+    await wait()
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(stops).toBe(1)
+    sent.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(stops).toBe(2)
+  })
+
+  it('is held by a Stop also while its picture is on its way', async () => {
+    const picture = deferred()
+    const h = await openChat({ 'attachments.saveImage': () => picture.promise })
+    const image = { name: 'shot.png', mime: 'image/png', data: 'AAAA' }
+    h.send([{ text: 'look ' }, { image }])
+    await wait()
+    h.transport.emitState('reconnecting')
+    await wait()
+    h.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    h.transport.emitState('open')
+    picture.resolve({ path: 'E:/data/att/1.png' })
+    await wait(1000)
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    h.send('now go')
+    await wait()
+    expect(h.asked('thread.sendTurn')).toHaveLength(2)
+  })
+
+  it('leaves a new chat at rest when it is taken back before the connection is there', async () => {
+    const h = await openChat()
+    h.transport.emitState('reconnecting')
+    h.send('hello', { chat: 'new:1', cwd: 'E:/work/app' })
+    await wait()
+    const row = () =>
+      h
+        .of('chat.list')
+        .at(-1)!
+        .chats.find(({ id }) => id === 'new:1')?.state
+    expect(row()).toBe('running')
+    const [{ id: item }] = outboxOf(h.kept) as [{ id: string }]
+    h.service.handle({ type: 'chat.unqueue', id: 'x', chat: 'new:1', item })
+    await wait()
+    expect(row()).toBe('idle')
+    h.transport.emitState('open')
+    await wait(1000)
+    expect(h.asked('thread.start')).toEqual([])
+  })
+
+  it('is not handed back while the server says that its agent is starting', async () => {
+    const sent = deferred()
+    let starting: string[] = []
+    const h = await openChat({
+      'thread.sendTurn': () => sent.promise,
+      'thread.queue': () => ({ items: [], canSteer: false, held: false, starting }),
+    })
+    h.send('long start')
+    await wait()
+    starting = [(outboxOf(h.kept)[0] as { id: string }).id]
+    const noReply = new Error('The server did not reply.')
+    sent.reject(Object.assign(noReply, { name: 'IndeterminateRequestError' }))
+    await wait(5 * 60_000)
+    expect(h.of('chat.draft')).toEqual([])
+    expect(outboxOf(h.kept)).toHaveLength(1)
+    // It did not start after all: then the words come back.
+    starting = []
+    await wait(15_000)
+    expect(h.of('chat.draft')).toEqual([
+      expect.objectContaining({ chat: 'th-1', parts: [{ text: 'long start' }] }),
+    ])
+    expect(outboxOf(h.kept)).toEqual([])
   })
 
   it('is handed back in the end when it never arrived, though another turn runs on', async () => {

@@ -1,5 +1,6 @@
 import type { DomainEvent, Item, PlanStep } from '@harness/contracts'
 import { commandOf, effectiveToolKind } from './approvals.js'
+import { GrokCompactions, type GrokCompaction } from './compactions.js'
 import { changedRegions, type ChangedRegion } from './line-diff.js'
 import type { SessionUpdate, ToolCallContent, ToolCallFields, ToolKind } from './protocol.js'
 import { pathsOfToolCall } from './workspace-paths.js'
@@ -85,8 +86,11 @@ export class Streamer {
   /** Distinguishes successive id-less tool calls within one turn. */
   #anonymousSeq = 0
 
+  readonly #compactions: GrokCompactions
+
   constructor(turnId: string) {
     this.#turnId = turnId
+    this.#compactions = new GrokCompactions(turnId)
   }
 
   /**
@@ -137,9 +141,15 @@ export class Streamer {
     for (const { item } of this.#running.values()) {
       events.push({ type: 'item.completed', item: { ...item, status: toolStatus } })
     }
+    events.push(...this.#compactions.end())
     this.#tools.clear()
     this.#running.clear()
     return events
+  }
+
+  /** What Grok says of a compaction: like a tool call, it stands between what is written. */
+  compaction(name: GrokCompaction, error?: unknown): DomainEvent[] {
+    return [...this.#closeText(), ...this.#compactions.on(name, error)]
   }
 
   translate(update: SessionUpdate): DomainEvent[] {

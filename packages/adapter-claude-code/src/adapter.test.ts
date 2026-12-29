@@ -934,6 +934,16 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  it('starts no program for a session that was closed while its transcript was read', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const resuming = adapter.resumeThread(`claude-${crypto.randomUUID()}`, '/repo')
+    const failed = expect(resuming).rejects.toThrow('Claude session is closed')
+    await adapter.dispose()
+    await failed
+    expect(fake.inputs).toEqual([])
+  })
+
   it('resumes a session started in Code Mode with Code Mode on for that session only', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({

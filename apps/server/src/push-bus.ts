@@ -13,10 +13,14 @@ export type PushSocket = {
 }
 export const MAX_PUSH_BUFFER_BYTES = 8 * 1024 * 1024
 export const MAX_REPLY_FRAME_BYTES = 128 * 1024 * 1024
+/** A connection that takes nothing for this long is not slow but gone. */
+export const STALLED_MS = 5 * 60_000
 type PushSocketState = {
   sequence: number
   pushBytes: number
   replyBytes: number
+  /** Since when pushes are left out, as the window has not taken the earlier ones yet. */
+  behindSince?: number | undefined
 }
 type RecordedEventChannel = 'thread.event' | 'sideChat.event'
 
@@ -39,6 +43,10 @@ function framePrefix(channel: ChannelName): string {
  * `sequence` is monotonic per connection, so a client that sees a gap knows it
  * missed something and can resync instead of silently diverging — the failure
  * mode that is impossible to debug after the fact.
+ *
+ * A window on a busy computer reads slowly. Past the budget its pushes are left out, and the
+ * gap in the numbers says so once it has caught up. Ending its connection instead failed every
+ * request under way on it, the prompt just sent among them, only to have it all read again.
  */
 export class PushBus<Socket extends PushSocket = WebSocket> {
   #sockets = new Map<Socket, PushSocketState>()
@@ -115,13 +123,16 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
       state.pushBytes,
       (socket.bufferedAmount ?? 0) - state.replyBytes,
     )
-    if (
-      pendingBytes + bytes > frameLimit ||
-      queuedPushBytes >= MAX_PUSH_BUFFER_BYTES ||
-      (!reply && queuedPushBytes + bytes > MAX_PUSH_BUFFER_BYTES)
-    ) {
+    if (reply && pendingBytes + bytes > frameLimit) {
       this.remove(socket)
       socket.terminate()
+      return
+    }
+    if (
+      !reply &&
+      (state.behindSince !== undefined || queuedPushBytes + bytes > MAX_PUSH_BUFFER_BYTES)
+    ) {
+      this.#leaveOut(socket, state)
       return
     }
     if (reply) state.replyBytes += bytes
@@ -129,16 +140,41 @@ export class PushBus<Socket extends PushSocket = WebSocket> {
     const complete = (error?: Error) => {
       if (reply) state.replyBytes -= bytes
       else state.pushBytes -= bytes
-      if (error && this.#sockets.get(socket) === state) {
+      if (this.#sockets.get(socket) !== state) return
+      if (error) {
         this.remove(socket)
         socket.terminate()
-      }
+      } else if (state.behindSince !== undefined) this.#caughtUp(socket, state)
     }
     try {
       socket.send(frame, complete)
     } catch (error) {
       complete(error instanceof Error ? error : new Error('Socket write failed'))
     }
+  }
+
+  /** This push has its number and is not sent: the next one that is shows the gap. */
+  #leaveOut(socket: Socket, state: PushSocketState): void {
+    const now = Date.now()
+    state.behindSince ??= now
+    if (now - state.behindSince > STALLED_MS) {
+      this.remove(socket)
+      socket.terminate()
+    } else if (state.pushBytes === 0)
+      // One push over the whole budget, with nothing before it whose end would be heard.
+      queueMicrotask(() => {
+        if (this.#sockets.get(socket) === state) this.#caughtUp(socket, state)
+      })
+  }
+
+  /** The window has taken what was sent. One push shows it the gap now, not with the next news. */
+  #caughtUp(socket: Socket, state: PushSocketState): void {
+    // It takes some: slow, not gone.
+    state.behindSince = Date.now()
+    if (state.pushBytes > 0) return
+    state.behindSince = undefined
+    if (socket.accepts?.('projects.changed') === false) return
+    this.#sendSerialized(socket, framePrefix('projects.changed'), '{}')
   }
 
   /** Push to every connection. Each keeps its own sequence. */
