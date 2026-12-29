@@ -2,8 +2,11 @@ import UIKit
 
 /// A row's open folds, copied off the row so its layout can be made anywhere.
 struct RowUI: Sendable, Equatable {
+  var bodies: [String: StepBody] = [:]
   var expanded = false
   var openRuns: Set<String> = []
+  /// A queued message shows all its words: tapping it opens its menu instead of unfolding it.
+  var whole = false
 }
 
 /// One transcript row laid out at one width: its height, the space it leaves
@@ -15,14 +18,16 @@ struct RowLayout: @unchecked Sendable {
     case steps(StepsLayout)
     case notice(NSAttributedString)
     case error(NSAttributedString, text: CGRect)
-    case working(NSAttributedString)
+    case files(FilesLayout)
     case plan(PlanLayout)
     case older(loading: Bool)
     case placeholder(PlaceholderLayout)
   }
 
   let content: Content
-  let height: CGFloat
+  var height: CGFloat
+  var waiting: WaitingBubble?
+  var check: CheckReport?
   /// Added to the gap below the row: an answer follows its work closely.
   var after: CGFloat = 0
 }
@@ -49,43 +54,10 @@ struct UserLayout {
   let doc: DocLayout
   let bubble: CGRect
   let attachments: [(path: String, frame: CGRect)]
+  /// Where Show more sits inside the bubble of a long message; nothing for a short one.
+  var more: CGRect?
+  var expanded = false
   static let padding = UIEdgeInsets(top: 10, left: 15, bottom: 10, right: 15)
-}
-
-struct StepsLayout {
-  enum Piece {
-    /// Everything between two notes under one line: "Ran 3 commands and read 1 file".
-    case batch(id: String, summary: String, symbol: String, failed: Bool, open: Bool)
-    case line(
-      id: String, title: String, symbol: String, failed: Bool, running: Bool, counts: (Int, Int)?, opens: Bool,
-      open: Bool)
-    /// A thought's whole text, or a command in full and how it ended.
-    case text(NSAttributedString)
-    /// What the agent wrote on the way, which reads exactly like its reply.
-    case note(DocLayout)
-  }
-
-  struct Placed {
-    /// Stable across layouts, so a cell keeps each piece's view.
-    let id: String
-    let frame: CGRect
-    let piece: Piece
-    /// The run it belongs to, which sets when it settles in on opening.
-    let order: Int
-  }
-
-  let summary: String
-  let duration: String?
-  let live: Bool
-  let failed: Bool
-  let settled: Bool
-  let expanded: Bool
-  let header: CGFloat
-  let divider: CGRect?
-  /// Where the steps start; they are clipped away while the fold is shut.
-  let top: CGFloat
-  let pieces: [Placed]
-  let lineHeight: CGFloat
 }
 
 struct PlanLayout {
@@ -107,16 +79,23 @@ enum RowLayouts {
   ) -> RowLayout {
     switch row.kind {
     case .assistant:
-      let doc = DocumentBuilder.layout(row.text ?? "", width: width, style: style, images: images, scale: scale)
+      if let check = row.check {
+        let doc = DocumentBuilder.layout(row.text ?? "", width: max(1, width - 24), style: style.noteStyle ?? style,
+          images: images, scale: scale, streaming: false)
+        let button = check.action == nil ? 0 : max(44, ceil(style.subheadline.lineHeight * 2) + 10)
+        return RowLayout(content: .assistant(doc), height: doc.height + 24 + button, check: check)
+      }
+      let doc = DocumentBuilder.layout(row.text ?? "", width: width, style: style, images: images, scale: scale, streaming: row.streaming == true, visuals: true, selections: ui.openRuns)
       return RowLayout(content: .assistant(doc), height: doc.height)
     case .user:
-      let layout = user(row, width: width, style: style, scale: scale)
+      let layout = user(row, ui: ui, width: width, style: style, scale: scale)
       return RowLayout(content: .user(layout), height: layout.bubble.maxY)
     case .steps:
       let layout = steps(row, ui: ui, width: width, style: style, images: images, scale: scale)
-      let collapsed = layout.divider.map { $0.maxY } ?? layout.header
-      let height = ui.expanded ? (layout.pieces.map(\.frame.maxY).max() ?? layout.top) : collapsed
-      return RowLayout(content: .steps(layout), height: ceil(height * scale) / scale, after: layout.settled ? -10 : 0)
+      return RowLayout(content: .steps(layout), height: layout.height, after: -16)
+    case .files:
+      let card = FilesLayout(row: row, ui: ui, width: width, style: style, scale: scale)
+      return RowLayout(content: .files(card), height: card.height)
     case .notice:
       let paragraph = NSMutableParagraphStyle()
       paragraph.alignment = .center
@@ -137,12 +116,6 @@ enum RowLayouts {
         content: .error(text, text: CGRect(x: icon, y: 0, width: width - icon, height: size.height)),
         height: size.height)
     }
-  }
-
-  static func working(_ text: String, style: TranscriptStyle, scale: CGFloat) -> RowLayout {
-    let label = NSAttributedString(
-      string: text, attributes: [.font: style.subheadline, .foregroundColor: UIColor.secondaryLabel])
-    return RowLayout(content: .working(label), height: max(InlineText.lineHeight(style.subheadline, scale: scale), 20))
   }
 
   static func older(loading: Bool) -> RowLayout {
@@ -191,7 +164,36 @@ enum RowLayouts {
 
   // MARK: Rows
 
-  private static func user(_ row: RowView, width: CGFloat, style: TranscriptStyle, scale: CGFloat) -> UserLayout {
+  /// The first lines of a message too long to show whole, as on the desktop: past 18 lines or
+  /// 1,400 characters it folds to six. Nothing for a message that fits.
+  private static func opening(_ text: NSAttributedString, width: CGFloat, font: UIFont, scale: CGFloat) -> NSAttributedString? {
+    let words = text.string as NSString
+    let line = InlineText.lineHeight(font, scale: scale) + 2
+    var breaks = 0
+    var long = words.length > 1400
+    if !long {
+      words.enumerateSubstrings(in: NSRange(location: 0, length: words.length), options: [.byLines, .substringNotRequired]) { _, _, _, _ in breaks += 1 }
+      long = breaks > 18 || InlineText.measure(text, width: width, scale: scale).height > line * 18.5
+    }
+    guard long else { return nil }
+    func cut(_ length: Int) -> NSAttributedString {
+      let end = words.rangeOfComposedCharacterSequences(for: NSRange(location: 0, length: length)).length
+      let kept = (words.substring(to: end) as NSString).trimmingCharacters(in: .whitespacesAndNewlines)
+      return NSAttributedString(string: kept + "…", attributes: text.attributes(at: 0, effectiveRange: nil))
+    }
+    var fits = 1
+    var over = min(words.length, 1200)
+    while over - fits > 1 {
+      let middle = (fits + over) / 2
+      if InlineText.measure(cut(middle), width: width, scale: scale).height <= line * 6.2 { fits = middle } else { over = middle }
+    }
+    // End between two words where there is a space near enough.
+    let space = words.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards,
+      range: NSRange(location: max(0, fits - 24), length: min(24, fits)))
+    return cut(space.location == NSNotFound || space.location == 0 ? fits : space.location)
+  }
+
+  private static func user(_ row: RowView, ui: RowUI, width: CGFloat, style: TranscriptStyle, scale: CGFloat) -> UserLayout {
     let padding = UserLayout.padding
     let widest = width - 48
     var y: CGFloat = 0
@@ -222,8 +224,10 @@ enum RowLayouts {
         .font: style.body, .foregroundColor: UIColor.label,
         .paragraphStyle: InlineText.paragraph(lineSpacing: 2),
       ])
-    let chunks = InlineText.chunks(text, width: widest - padding.left - padding.right, scale: scale)
-    let textWidth = chunks.map(\.frame.width).max() ?? 0
+    let room = widest - padding.left - padding.right
+    let first = ui.whole ? nil : opening(text, width: room, font: style.body, scale: scale)
+    let chunks = InlineText.chunks(first == nil || ui.expanded ? text : first!, width: room, scale: scale)
+    let textWidth = first == nil ? chunks.map(\.frame.width).max() ?? 0 : room
     let textHeight = chunks.last?.frame.maxY ?? 0
     let doc = DocLayout(
       blocks: chunks.map {
@@ -231,130 +235,64 @@ enum RowLayouts {
       },
       width: textWidth, height: textHeight, images: [])
     let bubbleWidth = textWidth + padding.left + padding.right
+    let more = first == nil ? 0 : max(32, ceil(style.subheadline.lineHeight) + 12)
     let bubble = CGRect(
-      x: width - bubbleWidth, y: y, width: bubbleWidth, height: textHeight + padding.top + padding.bottom)
-    return UserLayout(text: text, doc: doc, bubble: bubble, attachments: attachments)
+      x: width - bubbleWidth, y: y, width: bubbleWidth, height: textHeight + padding.top + padding.bottom + more)
+    return UserLayout(text: text, doc: doc, bubble: bubble, attachments: attachments,
+      more: first == nil ? nil : CGRect(x: 0, y: bubble.height - more - 4, width: bubbleWidth, height: more + 4),
+      expanded: ui.expanded)
   }
 
   private static func steps(
     _ row: RowView, ui: RowUI, width: CGFloat, style: TranscriptStyle, images: ImageSizes, scale: CGFloat
   ) -> StepsLayout {
-    let line = max(InlineText.lineHeight(style.subheadline, scale: scale), 18)
-    let settled = row.settled == true
-    let divider = settled ? CGRect(x: 0, y: line + 10, width: width, height: 1 / scale) : nil
-    let top = (divider?.maxY ?? line) + 10
-    let runs = row.runs ?? (row.steps ?? []).map { StepRunView(id: $0.id, summary: nil, steps: [$0]) }
+    let runs = row.runs ?? (row.steps ?? []).map { StepRunView(id: $0.id, steps: [$0]) }
+    let live = row.live == true
+    let title = row.summary ?? ""
+    let fold = !title.isEmpty && !runs.isEmpty
+    let open = fold && ui.expanded
+    let heading = WorkHeading(
+      title: title, since: live ? row.stepStartedAt : nil, waiting: live && row.waiting == true, expandable: fold,
+      expanded: open, width: width, style: style, scale: scale)
+    var y = heading.height
     var pieces: [StepsLayout.Placed] = []
-    var y: CGFloat = 0
-
-    func place(_ step: StepView, order: Int) {
-      if step.kind == .note {
-        let doc = DocumentBuilder.layout(step.title, width: width, style: style, images: images, scale: scale)
-        pieces.append(.init(id: "n:\(step.id)", frame: CGRect(x: 0, y: y, width: width, height: doc.height), piece: .note(doc), order: order))
-        y += doc.height
-        return
-      }
-      let opens = step.detail != nil || step.title.count > 36 || step.title.contains("\n")
-      let open = opens && ui.openRuns.contains("step:\(step.id)")
-      let counts = step.kind == .file ? (step.added ?? 0, step.removed ?? 0) : nil
-      pieces.append(
-        .init(
-          id: "s:\(step.id)", frame: CGRect(x: 0, y: y, width: width, height: line),
-          piece: .line(
-            id: step.id, title: step.title, symbol: symbol(step.kind), failed: step.failed, running: step.running,
-            counts: counts, opens: opens, open: open),
-          order: order))
-      y += line
-      guard open else { return }
-      y += 6
-      let more = moreText(step, style: style)
-      let size = InlineText.measure(more, width: width - 28, scale: scale)
-      pieces.append(
-        .init(id: "m:\(step.id)", frame: CGRect(x: 28, y: y, width: width - 28, height: size.height), piece: .text(more), order: order))
-      y += size.height
+    func place(_ id: String, _ piece: StepsLayout.Piece, _ x: CGFloat, _ height: CGFloat) {
+      pieces.append(.init(id: id, frame: CGRect(x: x, y: y, width: width - x, height: height), piece: piece))
+      y += height
     }
-
-    for (index, run) in runs.enumerated() {
-      if index > 0 { y += 10 }
-      let order = min(index, 10)
-      if let summary = run.summary {
-        let open = ui.openRuns.contains(run.id)
-        let kinds = Set(run.steps.map(\.kind).filter { $0 != .thinking })
-        let runSymbol = kinds.count > 1 ? "hammer" : symbol(kinds.first ?? run.steps.first?.kind ?? .other)
-        pieces.append(
-          .init(
-            id: "b:\(run.id)", frame: CGRect(x: 0, y: y, width: width, height: line),
-            piece: .batch(id: run.id, summary: summary, symbol: runSymbol, failed: run.steps.contains(where: \.failed), open: open),
-            order: order))
-        y += line
-        guard open else { continue }
-        y += 8
-        if run.steps.count == 1, let thought = run.steps.first, thought.kind == .thinking {
-          // A thought on its own opens to what it thought.
-          let text = InlineText.make(
-            thought.detail ?? "", font: style.subheadline, color: .secondaryLabel, code: style.footnoteMono,
-            paragraph: InlineText.paragraph(lineSpacing: 2))
-          let size = InlineText.measure(text, width: width - 28, scale: scale)
-          pieces.append(
-            .init(id: "t:\(run.id)", frame: CGRect(x: 28, y: y, width: width - 28, height: size.height), piece: .text(text), order: order))
-          y += size.height
-        } else {
-          for (stepIndex, step) in run.steps.enumerated() {
-            if stepIndex > 0 { y += 8 }
-            place(step, order: order)
+    if !fold || open {
+      for run in runs {
+        for step in run.steps {
+          if step.mark == .note {
+            let doc = DocumentBuilder.layout(step.title, width: width - heading.lead, style: style.noteStyle ?? style,
+              images: images, scale: scale, color: .workVerb)
+            y += 6
+            place("n:" + step.id, .note(doc), heading.lead, doc.height)
+            y += 6
+            continue
+          }
+          let part = "step:" + step.id
+          let body = ui.openRuns.contains(part) ? ui.bodies[part] : nil
+          let line = WorkStepLine(step, open: body != nil, width: width, style: style, scale: scale)
+          place("s:" + step.id, .line(line), 0, line.height)
+          let x = line.iconSize + 10
+          if let body {
+            if let thought = body.thought {
+              let doc = DocumentBuilder.layout(thought, width: width - x, style: style.noteStyle ?? style,
+                images: images, scale: scale, color: .workVerb)
+              place("t:" + step.id, .note(doc), x, doc.height)
+            } else {
+              let output = OutputLayout(body, showWhole: line.truncated, width: width - x, style: style, scale: scale)
+              place("o:" + step.id, .output(output), x, output.height)
+            }
+            if let id = step.helperId {
+              place("helper:" + step.id, .helper(id), x, max(44, ceil(style.subheadline.lineHeight) + 10))
+            }
+            y += 8
           }
         }
-      } else {
-        for (stepIndex, step) in run.steps.enumerated() {
-          if stepIndex > 0 { y += 10 }
-          place(step, order: order)
-        }
       }
     }
-
-    let shifted = pieces.map { StepsLayout.Placed(id: $0.id, frame: $0.frame.offsetBy(dx: 0, dy: top), piece: $0.piece, order: $0.order) }
-    return StepsLayout(
-      summary: row.summary ?? "", duration: row.duration, live: row.live == true,
-      failed: row.failed == true && !settled, settled: settled, expanded: ui.expanded, header: line,
-      divider: divider, top: top, pieces: shifted, lineHeight: line)
-  }
-
-  /// The rest of a step: a thought's whole text, or a command in full and how it ended.
-  private static func moreText(_ step: StepView, style: TranscriptStyle) -> NSAttributedString {
-    if step.kind == .thinking, let detail = step.detail {
-      return InlineText.make(
-        detail, font: style.footnote, color: .secondaryLabel, code: style.footnoteMono,
-        paragraph: InlineText.paragraph(lineSpacing: 2))
-    }
-    let result = NSMutableAttributedString(
-      string: step.title,
-      attributes: [
-        .font: step.kind == .command ? style.footnoteMono : style.footnote, .foregroundColor: UIColor.secondaryLabel,
-        .paragraphStyle: InlineText.paragraph(lineSpacing: 2, spacingAfter: 4),
-      ])
-    if let detail = step.detail {
-      result.append(
-        NSAttributedString(
-          string: "\n" + detail,
-          attributes: [
-            .font: style.caption, .foregroundColor: UIColor.tertiaryLabel,
-            .paragraphStyle: InlineText.paragraph(lineSpacing: 2),
-          ]))
-    }
-    return result
-  }
-
-  static func symbol(_ kind: StepView.Kind) -> String {
-    switch kind {
-    case .command: return "terminal-2"
-    case .file: return "pencil"
-    case .read: return "eye"
-    case .tool: return "tool"
-    case .agent: return "users"
-    case .thinking: return "brain"
-    case .plan: return "list"
-    case .note: return "align-left"
-    case .other: return "circle-dashed"
-    }
+    return StepsLayout(heading: heading, width: width, pieces: pieces, height: y)
   }
 }

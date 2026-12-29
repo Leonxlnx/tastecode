@@ -101,3 +101,40 @@ describe('the sources the phone offers', () => {
     expect(sources[1]?.key).toBe(sourceKey({ provider: 'claude-code' }))
   })
 })
+
+it('offers a managed sign-in even when the default account is signed out', async () => {
+  const { accountSources } = await import('./catalog')
+  const listed = {
+    accounts: [{ id: 'team', provider: 'codex', label: 'Studio', plan: 'team', managed: true }],
+    active: { codex: 'team' },
+  } as const
+  const sources = accountSources(
+    {
+      id: 'codex',
+      displayName: 'Agent',
+      auth: 'unauthenticated',
+      installed: true,
+      capabilities: { multipleAccounts: true } as never,
+    },
+    { accounts: [...listed.accounts], active: listed.active },
+  )
+  expect(sources.map((s) => s.accountId)).toEqual(['team'])
+})
+
+it('keeps a pick made while an older defaults read is still in flight', async () => {
+  let open!: () => void
+  const connection = {
+    onOpen: (listener: () => void) => (open = listener),
+    on: vi.fn(),
+    request: async (method: string) => {
+      if (method === 'composer.defaults')
+        return { defaults: { provider: 'claude-code', accountId: 'default', approval: 'ask' } }
+      throw new Error('unavailable')
+    },
+  }
+  const catalog = new Catalog(connection as unknown as Connection)
+  open()
+  catalog.defaults.set({ provider: 'claude-code', accountId: 'team', approval: 'ask' })
+  await Promise.resolve()
+  expect(catalog.defaults.get()?.accountId).toBe('team')
+})

@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../modules/tastecode-link', () => ({ TasteLink: {} }))
+import { Store } from '../store'
+import type { Pairing } from './pairing'
 
-const { decodeBase64Url, orderedHosts, PairingLinkError, parsePairingLink } =
+const readPairing = vi.hoisted(() => vi.fn<() => string | null>())
+const writePairing = vi.hoisted(() => vi.fn<(json: string) => void>())
+const forgetPairing = vi.hoisted(() => vi.fn())
+vi.mock('../../modules/tastecode-link', () => ({
+  TasteLink: { readPairing, writePairing, forgetPairing },
+}))
+
+const { cancelPairing, decodeBase64Url, orderedHosts, PairingLinkError, parsePairingLink } =
   await import('./pairing')
 
 const key = 'z74F_ghPH4LK_z9BA7dTR8HHnDAhxJ0q3ao9RvvJxXU'
@@ -47,7 +55,8 @@ describe('pairing links', () => {
 
   it('refuses anything else with a sentence the screen can show', () => {
     expect(() => parsePairingLink('https://example.com', 1_000)).toThrow(PairingLinkError)
-    expect(() => parsePairingLink(link({ ...payload, v: 2 }), 1_000)).toThrow(/newer TasteCode/)
+    expect(() => parsePairingLink(link({}), 1_000)).toThrow(/not a Syntax pairing code/)
+    expect(() => parsePairingLink(link({ ...payload, v: 2 }), 1_000)).toThrow(/newer pairing code/)
     expect(() => parsePairingLink(link({ ...payload, hosts: [] }), 1_000)).toThrow(/incomplete/)
     expect(() => parsePairingLink(link({ ...payload, key: 'short' }), 1_000)).toThrow(/incomplete/)
     expect(() => parsePairingLink(link(payload), 3_000)).toThrow(/expired/)
@@ -96,4 +105,76 @@ describe('pairing links', () => {
     ])
     expect(orderedHosts({ ...pairing, lastHost: 'gone' })).toEqual(pairing.hosts)
   })
+})
+
+describe('cancelling setup', () => {
+  const saved = { name: payload.name, key, port: payload.port, hosts: payload.hosts }
+
+  it.each([undefined, saved])('restores only the previous pin (%#)', (previous) => {
+    readPairing.mockReturnValue(previous ? JSON.stringify(previous) : null)
+    const pairing = new Store<Pairing | undefined>(parsePairingLink(link(payload), 1_000))
+    const connection = { start: vi.fn(), stop: vi.fn() }
+    cancelPairing(pairing, connection)
+    expect(connection.stop).toHaveBeenCalledOnce()
+    expect(pairing.get()).toEqual(previous)
+    if (previous) expect(connection.start).toHaveBeenCalledWith(previous)
+    else expect(connection.start).not.toHaveBeenCalled()
+  })
+
+  it('ignores a late cancel after the computer has accepted the phone', () => {
+    const pairing = new Store<Pairing | undefined>(saved)
+    const connection = { start: vi.fn(), stop: vi.fn() }
+    cancelPairing(pairing, connection)
+    expect(connection.stop).not.toHaveBeenCalled()
+    expect(pairing.get()).toBe(saved)
+  })
+})
+
+it('migrates a single pin, switches without duplicates and forgets only the chosen computer', async () => {
+  const { savedComputers, savePairing, removePairing } = await import('./pairing')
+  const first = { name: 'Mac', key, port: 1, hosts: ['a.local'] }
+  const second = { ...first, name: 'PC', key: 'B'.repeat(42) + 'A' }
+  readPairing.mockReturnValue(JSON.stringify(first))
+  writePairing.mockImplementation((value) => {
+    readPairing.mockReturnValue(value)
+  })
+  expect(savedComputers()).toEqual([first])
+  savePairing({ ...second, secret: key })
+  expect(savedComputers()).toEqual([first])
+  savePairing(second)
+  expect(savedComputers()).toEqual([second, first])
+  savePairing({ ...first, label: 'Work' })
+  expect(savedComputers()).toEqual([{ ...first, label: 'Work' }, second])
+  expect(removePairing(first.key)).toEqual(second)
+  expect(savedComputers()).toEqual([second])
+  expect(forgetPairing).not.toHaveBeenCalled()
+  removePairing(second.key)
+  expect(forgetPairing).toHaveBeenCalledOnce()
+})
+
+it('does not rotate the device key when the saved pin cannot be read', async () => {
+  const { removePairing } = await import('./pairing')
+  readPairing.mockReturnValue(null)
+  forgetPairing.mockClear()
+  expect(() => removePairing(key)).toThrow(/Unlock/)
+  expect(forgetPairing).not.toHaveBeenCalled()
+})
+
+it('does not replace unreadable pairings or prune their waiting messages', async () => {
+  const { savePairing, removePairing, readComputers } = await import('./pairing')
+  const first = { name: 'Mac', key, port: 1, hosts: ['a.local'] }
+  writePairing.mockClear()
+  forgetPairing.mockClear()
+  for (const record of ['{', JSON.stringify({ ...first, others: [{}] })]) {
+    readPairing.mockReturnValue(record)
+    expect(readComputers()).toBeUndefined()
+    expect(() => savePairing(first)).toThrow()
+    expect(() => removePairing(key)).toThrow()
+  }
+  expect(writePairing).not.toHaveBeenCalled()
+  expect(forgetPairing).not.toHaveBeenCalled()
+  readPairing.mockImplementationOnce(() => {
+    throw Error('Locked')
+  })
+  expect(readComputers()).toBeUndefined()
 })

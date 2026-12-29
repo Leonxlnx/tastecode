@@ -116,6 +116,7 @@ vi.mock('../state/app', async () => {
         if (state.failStart) throw new Error('start refused')
         return { threadId: 'thread-started' }
       }
+      if (method === 'composer.setDefaults') return {}
       if (method === 'thread.rename' || method === 'backgroundModel.generateTitle') return {}
       throw new Error(`unexpected method: ${method}`)
     }),
@@ -130,6 +131,8 @@ vi.mock('../state/app', async () => {
       return () => state.openListeners.delete(listener)
     },
     onGap: () => () => undefined,
+    pairing: { key: 'mac' },
+    status: { get: () => ({ phase: 'open' }) },
   } as unknown as Connection
 
   const catalog = new Catalog(fakeConnection)
@@ -274,6 +277,27 @@ describe('S099: NewChat preserves user picks across reconnects', () => {
       model: 'gpt-5.4-small',
       effort: 'medium',
       tier: 'fast',
+      access: 'auto',
+    })
+  })
+
+  it('starts the next new chat on the last pick, whichever device made it', () => {
+    const draft = new NewChat(() => undefined)
+    draft.open('/work/harness')
+    draft.set({ sourceKey: 'codex', model: 'gpt-5.4-small' })
+    expect(state.requests.at(-1)).toMatchObject({
+      method: 'composer.setDefaults',
+      params: { defaults: { provider: 'codex', model: 'gpt-5.4-small' } },
+    })
+    const mac = { provider: 'claude-code', model: 'claude-opus-5-5', effort: 'high' } as const
+    state.push('composer.defaults', { defaults: { ...mac, approval: 'auto' } })
+    // What was picked in this new chat stays while it is open.
+    expect(draft.view().setup).toMatchObject({ sourceKey: 'codex', model: 'gpt-5.4-small' })
+
+    draft.open('/work/harness')
+    expect(draft.view().setup).toMatchObject({
+      sourceKey: 'claude-code',
+      model: 'claude-opus-5-5',
       access: 'auto',
     })
   })

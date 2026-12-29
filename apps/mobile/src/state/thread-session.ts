@@ -7,6 +7,7 @@ import type {
   ResultOf,
 } from '@harness/contracts'
 import type { Connection } from '../link/connection'
+import { attempts, MissingPrompt, receipt, UnconfirmedPrompt } from './delivery'
 import { IndeterminateError } from '../link/errors'
 import { Store } from '../store'
 import {
@@ -31,7 +32,8 @@ export type ThreadScreenState = {
   /** Queued prompts the computer has not confirmed yet; they show but cannot be acted on. */
   unconfirmed: ReadonlySet<string>
   canSteer: boolean
-  /** The running turn runs in the provider's CLI or app, outside TasteCode. */
+  held?: boolean
+  /** The running turn runs in the provider's CLI or app, outside Syntax. */
   elsewhere: boolean
 }
 
@@ -43,7 +45,7 @@ const DELTA_FRAME_MS = 60
 
 export type TurnOptions = { model?: string; effort?: string; serviceTier?: string }
 
-/** The chat's turn runs in its provider's CLI or app, not in TasteCode. */
+/** The chat's turn runs in its provider's CLI or app, not in Syntax. */
 function runsElsewhere(result: ResultOf<'thread.history'>): boolean {
   return !result.running && result.runningElsewhere === true
 }
@@ -72,6 +74,7 @@ export class ThreadSession {
   #failedAppliedSeq = 0
   #disposed = false
   #shown = true
+  #reads = new AbortController()
   /** The long steps opened here, whole: history sends only a part of them. */
   #whole = new Map<string, Item>()
   #readingWhole = new Set<string>()
@@ -99,21 +102,37 @@ export class ThreadSession {
       connection.on('thread.event', ({ threadId, event, seq }) => {
         if (threadId === this.threadId) this.#receive(event, seq)
       }),
-      connection.on('thread.queue', ({ threadId, items, canSteer }) => {
-        if (threadId === this.threadId) this.#listQueue(items, canSteer)
+      connection.on('thread.queue', ({ threadId, items, canSteer, held }) => {
+        if (threadId === this.threadId) this.#listQueue(items, canSteer, held)
       }),
       connection.on('providerHistory.changed', ({ threadIds }) => {
         if (threadIds.includes(this.threadId)) void this.#changed()
       }),
-      connection.onOpen(() => void this.resync()),
-      connection.onGap(() => void this.resync()),
+      connection.onOpen(() => {
+        const status = connection.status?.get()
+        if (
+          status?.phase === 'open' &&
+          status.resumed &&
+          this.caughtUp &&
+          this.state.get().status === 'ready'
+        )
+          return
+        this.#catchUp()
+      }),
+      connection.onGap(() => this.#catchUp()),
     )
     void this.load()
     void this.#readQueue()
   }
 
+  /** Read since the link last opened: until then a request on screen may already be another one. */
+  get caughtUp(): boolean {
+    return !this.#loading && !this.#resyncing && !this.#resyncFailed && !this.#reloadOnResync
+  }
+
   dispose(): void {
     this.#disposed = true
+    this.#reads.abort()
     clearTimeout(this.#frame)
     this.#frame = undefined
     this.#buffer = undefined
@@ -139,10 +158,22 @@ export class ThreadSession {
   async #load(): Promise<boolean> {
     this.#buffer = []
     try {
-      const result = await this.connection.request('thread.history', {
-        threadId: this.threadId,
-        page: { turnLimit: NEWEST_TURNS },
-      })
+      const result = await this.connection.request(
+        'thread.history',
+        {
+          threadId: this.threadId,
+          ...(this.#shown ? {} : { peek: true }),
+          page: {
+            turnLimit: this.connection.lowData
+              ? this.connection.compactHistory
+                ? 6
+                : 2
+              : NEWEST_TURNS,
+          },
+        },
+        undefined,
+        this.#reads.signal,
+      )
       if (this.#disposed) return false
       this.#adopt(result)
       return true
@@ -242,10 +273,16 @@ export class ThreadSession {
       }
       this.#buffer ??= []
       try {
-        const result = await this.connection.request('thread.history', {
-          threadId: this.threadId,
-          afterSeq: this.#lastSeq,
-        })
+        const result = await this.connection.request(
+          'thread.history',
+          {
+            threadId: this.threadId,
+            ...(this.#shown ? {} : { peek: true }),
+            afterSeq: this.#lastSeq,
+          },
+          undefined,
+          this.#reads.signal,
+        )
         if (this.#disposed) return
         if (result.reset) {
           this.#reloadOnResync = true
@@ -291,7 +328,14 @@ export class ThreadSession {
         return
       } catch {
         if (this.#disposed) return
-        if (this.#resyncAgain) continue
+        if (this.#resyncAgain && this.#shown) continue
+        if (this.#shown && this.connection.status?.get().phase === 'open') {
+          // A replaced history can reject the cursor without closing the link.
+          // Try one fresh page before giving up. Never loop on a failed page.
+          this.#reloadOnResync = true
+          if (await this.#load()) void this.#readQueue()
+          return
+        }
         const buffered = this.#buffer ?? []
         this.#buffer = undefined
         if (!this.#resyncFailed) {
@@ -313,10 +357,22 @@ export class ThreadSession {
     }
   }
 
+  #catchUp(): void {
+    if (!this.#shown) this.#behind ??= 'tail'
+    else void this.resync()
+  }
+
   /** Whether a screen shows the chat; what it missed is read when one does again. */
   setShown(shown: boolean): void {
+    const reopened = shown && !this.#shown
+    if (!shown && this.#shown) {
+      if (this.#loading || this.#resyncing) this.#behind ??= 'tail'
+      this.#reads.abort()
+      this.#reads = new AbortController()
+    }
     this.#shown = shown
     if (shown && this.#behind) void this.#changed()
+    else if (reopened) void this.resync()
   }
 
   /**
@@ -331,7 +387,7 @@ export class ThreadSession {
     while (this.#loading || this.#resyncing) {
       await (this.#loading ?? this.#resyncing)
     }
-    if (this.#disposed || !this.#behind) return
+    if (this.#disposed || !this.#shown || !this.#behind) return
     const whole = this.#behind === 'whole'
     this.#behind = undefined
     await (whole ? this.load() : this.resync())
@@ -342,10 +398,15 @@ export class ThreadSession {
     if (!olderCursor || loadingOlder) return
     this.#patch({ loadingOlder: true })
     try {
-      const result = await this.connection.request('thread.history', {
-        threadId: this.threadId,
-        page: { before: olderCursor, turnLimit: OLDER_TURNS },
-      })
+      const result = await this.connection.request(
+        'thread.history',
+        {
+          threadId: this.threadId,
+          page: { before: olderCursor, turnLimit: this.connection.lowData ? 4 : OLDER_TURNS },
+        },
+        undefined,
+        this.#reads.signal,
+      )
       if (result.reset) {
         this.#patch({ loadingOlder: false })
         await this.load()
@@ -358,7 +419,9 @@ export class ThreadSession {
         loadingOlder: false,
       })
     } catch (error) {
-      this.#patch({ loadingOlder: false, error: message(error) })
+      this.#patch(
+        this.#shown ? { loadingOlder: false, error: message(error) } : { loadingOlder: false },
+      )
     }
   }
 
@@ -367,10 +430,15 @@ export class ThreadSession {
     if (this.#readingWhole.has(itemId) || !this.#model.item(itemId)?.shortened) return
     this.#readingWhole.add(itemId)
     try {
-      const { item } = await this.connection.request('thread.item', {
-        threadId: this.threadId,
-        itemId,
-      })
+      const { item } = await this.connection.request(
+        'thread.item',
+        {
+          threadId: this.threadId,
+          itemId,
+        },
+        undefined,
+        this.#reads.signal,
+      )
       this.#whole.set(itemId, item)
       this.#model.showWhole(item)
       this.#patch({ view: this.#model.view() })
@@ -401,6 +469,20 @@ export class ThreadSession {
     return id
   }
 
+  async #received(id: string) {
+    try {
+      return await receipt(this.connection, this.threadId, id)
+    } catch (error) {
+      // Older versions can still prove delivery with a recorded user message.
+      if (error instanceof UnconfirmedPrompt) {
+        await this.resync()
+        const item = this.#model.item(id)
+        if (item?.turnId && item.role === 'user') return true
+      }
+      throw error
+    }
+  }
+
   /**
    * Sends a prompt. While a turn runs the computer queues it behind that turn,
    * so it appears in the queue rather than the transcript.
@@ -411,12 +493,38 @@ export class ThreadSession {
     options: TurnOptions,
     localId?: string,
   ): Promise<void> {
+    if (this.#disposed) throw Error('This chat is no longer open.')
     const queued = this.#model.view().running
+    const key = JSON.stringify([this.connection.pairing?.key, this.threadId, text, attachments])
+    const prompts = attempts(this.connection)
+    // A native retry was already checked using its durable submission id.
+    const previous = localId ? undefined : prompts.get(key)
+    if (previous?.uncertain) {
+      if (await this.#received(previous.id)) {
+        prompts.delete(key)
+        if (this.#model.item(previous.id)?.turnId === '')
+          this.#model.removeLocalMessage(previous.id)
+        this.#dropQueued(previous.id)
+        this.#patch({ view: this.#model.view() })
+        await this.resync()
+        return
+      }
+      if (this.#model.item(previous.id)?.turnId === '') this.#model.removeLocalMessage(previous.id)
+      this.#dropQueued(previous.id)
+      this.#patch({ view: this.#model.view() })
+      previous.uncertain = false
+      throw new MissingPrompt()
+    }
     const id =
       localId ??
-      (queued
-        ? `${LOCAL_PREFIX}${Date.now().toString(36)}`
-        : this.addLocalMessage(text, attachments))
+      previous?.id ??
+      LOCAL_PREFIX + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+    // A second screen can open this draft before the first send has answered.
+    prompts.set(key, { id, uncertain: true })
+    if (!queued && !this.#model.item(id)) {
+      this.#model.addLocalMessage(id, text, attachments)
+      this.#patch({ view: this.#model.view() })
+    }
     // Queued behind the running turn: it shows in the queue at once, and the
     // computer's list replaces it when that arrives.
     if (queued) {
@@ -438,6 +546,7 @@ export class ThreadSession {
         ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
       })
       if (this.#sending.delete(id)) this.#patch({ unconfirmed: new Set(this.#sending.keys()) })
+      prompts.delete(key)
       if (result.queued) {
         this.#model.removeLocalMessage(id)
         this.#patch({ view: this.#model.view() })
@@ -448,11 +557,24 @@ export class ThreadSession {
       }
     } catch (error) {
       if (this.#sending.delete(id)) this.#patch({ unconfirmed: new Set(this.#sending.keys()) })
-      if (!(error instanceof IndeterminateError)) {
-        this.#model.removeLocalMessage(id)
-        this.#dropQueued(id)
-        this.#patch({ view: this.#model.view() })
-      }
+      if (error instanceof IndeterminateError) {
+        const attempt = { id, uncertain: true }
+        prompts.set(key, attempt)
+        if (await this.#received(id)) {
+          prompts.delete(key)
+          if (this.#model.item(id)?.turnId === '') this.#model.removeLocalMessage(id)
+          this.#dropQueued(id)
+          this.#patch({ view: this.#model.view() })
+          await this.resync()
+          return
+        }
+        attempt.uncertain = false
+      } else if (previous) prompts.set(key, previous)
+      else prompts.delete(key)
+      this.#model.removeLocalMessage(id)
+      this.#dropQueued(id)
+      this.#patch({ view: this.#model.view() })
+      if (error instanceof IndeterminateError) throw new MissingPrompt()
       throw error
     }
   }
@@ -462,19 +584,21 @@ export class ThreadSession {
   }
 
   async respondToApproval(approvalId: string, decision: ApprovalDecision): Promise<void> {
-    await this.connection.request('thread.respondToApproval', {
+    const result = await this.connection.request('thread.respondToApproval', {
       threadId: this.threadId,
       approvalId,
       decision,
     })
+    if (result?.alreadyAnswered) await this.load()
   }
 
   async respondToUserInput(requestId: string, answers: Record<string, string[]>): Promise<void> {
-    await this.connection.request('thread.respondToUserInput', {
+    const result = await this.connection.request('thread.respondToUserInput', {
       threadId: this.threadId,
       requestId,
       answers,
     })
+    if (result?.alreadyAnswered) await this.load()
   }
 
   async setApproval(approval: ApprovalMode): Promise<void> {
@@ -496,8 +620,7 @@ export class ThreadSession {
   }
 
   /**
-   * Puts a queued prompt at another place, at once. The computer moves a
-   * prompt one place at a time, so the steps follow one after another.
+   * An absolute position takes one request. Older computers move a step at a time.
    */
   async reorderQueued(queuedTurnId: string, index: number): Promise<void> {
     const queue = [...this.state.get().queue]
@@ -509,7 +632,17 @@ export class ThreadSession {
     this.#patch({ queue })
     const direction = to < from ? 'up' : 'down'
     try {
+      if (this.#directMoves) {
+        await this.connection.request('thread.moveQueuedTurn', {
+          threadId: this.threadId,
+          queuedTurnId,
+          direction,
+          update: { index: to },
+        })
+        return
+      }
       for (let step = 0; step < Math.abs(to - from); step += 1) {
+        if (this.#disposed) throw Error('This chat is no longer open.')
         await this.connection.request('thread.moveQueuedTurn', {
           threadId: this.threadId,
           queuedTurnId,
@@ -548,10 +681,13 @@ export class ThreadSession {
   }
 
   /** The computer's list, with prompts still on their way kept at its end. */
-  #listQueue(items: readonly QueuedTurn[], canSteer: boolean): void {
+  #directMoves = false
+  #queueRevision = 0
+  #listQueue(items: readonly QueuedTurn[], canSteer: boolean, held = false): void {
+    this.#queueRevision++
     const listed = new Set(items.map((entry) => entry.id))
     const waiting = [...this.#sending.values()].filter((entry) => !listed.has(entry.id))
-    this.#patch({ queue: [...items, ...waiting], canSteer })
+    this.#patch({ queue: [...items, ...waiting], canSteer, held })
   }
 
   #dropQueued(queuedTurnId: string): void {
@@ -562,11 +698,17 @@ export class ThreadSession {
   }
 
   async #readQueue(): Promise<void> {
+    if (this.#disposed) return
     try {
-      const { items, canSteer } = await this.connection.request('thread.queue', {
-        threadId: this.threadId,
-      })
-      this.#listQueue(items, canSteer)
+      const revision = this.#queueRevision
+      const { items, canSteer, held, queueUpdates } = await this.connection.request(
+        'thread.queue',
+        {
+          threadId: this.threadId,
+        },
+      )
+      this.#directMoves = !!queueUpdates
+      if (revision === this.#queueRevision) this.#listQueue(items, canSteer, held)
     } catch {
       // Queue pushes keep it current from here on.
     }
@@ -664,6 +806,7 @@ export class ThreadSessions {
 
   clear(): void {
     for (const { session } of this.#sessions.values()) session.dispose()
+    attempts(this.connection).clear()
     this.#sessions.clear()
   }
 }

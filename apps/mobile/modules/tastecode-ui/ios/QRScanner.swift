@@ -8,7 +8,18 @@ final class ScannerUIView: UIView, AVCaptureMetadataOutputObjectsDelegate {
   var onUnavailable: (String) -> Void = { _ in }
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "dev.tastecode.scanner")
-  private var lastCode: String?
+  private var reading = false
+  private var camera: AVCaptureDevice?
+  var hasTorch: Bool { camera?.hasTorch == true }
+
+  func setTorch(_ enabled: Bool) {
+    guard let camera, camera.hasTorch else { return }
+    sessionQueue.async {
+      guard camera.isTorchAvailable, (try? camera.lockForConfiguration()) != nil else { return }
+      defer { camera.unlockForConfiguration() }
+      camera.torchMode = enabled ? .on : .off
+    }
+  }
 
   override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
   private var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
@@ -17,21 +28,16 @@ final class ScannerUIView: UIView, AVCaptureMetadataOutputObjectsDelegate {
     backgroundColor = .black
     previewLayer.session = session
     previewLayer.videoGravity = .resizeAspectFill
-    switch AVCaptureDevice.authorizationStatus(for: .video) {
-    case .authorized:
-      configure()
-    case .notDetermined:
-      AVCaptureDevice.requestAccess(for: .video) { granted in
-        DispatchQueue.main.async {
-          granted ? self.configure() : self.onUnavailable("denied")
-        }
-      }
-    default:
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
       onUnavailable("denied")
+      return
     }
+    configure()
   }
 
   func stop() {
+    reading = false
+    setTorch(false)
     sessionQueue.async { [session] in
       if session.isRunning { session.stopRunning() }
     }
@@ -57,6 +63,8 @@ final class ScannerUIView: UIView, AVCaptureMetadataOutputObjectsDelegate {
     output.setMetadataObjectsDelegate(self, queue: .main)
     output.metadataObjectTypes = [.qr]
     session.commitConfiguration()
+    camera = device
+    reading = true
     sessionQueue.async { [session] in session.startRunning() }
   }
 
@@ -65,11 +73,9 @@ final class ScannerUIView: UIView, AVCaptureMetadataOutputObjectsDelegate {
     didOutput metadataObjects: [AVMetadataObject],
     from connection: AVCaptureConnection
   ) {
-    guard let code = (metadataObjects.first as? AVMetadataMachineReadableCodeObject)?.stringValue,
-      code != lastCode
+    guard reading, let code = (metadataObjects.first as? AVMetadataMachineReadableCodeObject)?.stringValue
     else { return }
-    lastCode = code
-    UINotificationFeedbackGenerator().notificationOccurred(.success)
+    reading = false
     onCode(code)
   }
 }

@@ -32,7 +32,7 @@ final class TextBlockView: UIView {
         self.text = oldValue
         return
       }
-      accessibilityLabel = text?.string
+      accessibilityLabel = text?.withoutPadding.string
       setNeedsLayout()
     }
   }
@@ -149,6 +149,7 @@ final class TextBlockView: UIView {
 /// screen have views: a long reply costs what is in view, not its length.
 /// Views are kept per block, so a streaming reply redraws only the block that grew.
 final class DocumentView: UIView {
+  var rowKey = ""
   weak var context: TranscriptContext?
   /// The part of the reply on screen, in its own coordinates; infinite shows
   /// every block, as VoiceOver needs to read past the screen.
@@ -198,19 +199,23 @@ final class DocumentView: UIView {
       }
       guard let view else { continue }
       if view.frame != block.frame { view.frame = block.frame }
-      if fresh || reconfigure { configure(view, block.content) }
+      if fresh || reconfigure { configure(view, block.content, index) }
     }
     for index in views.keys where index >= doc.blocks.count {
       if let view = views.removeValue(forKey: index) { recycle(view) }
     }
   }
 
-  private func configure(_ view: UIView, _ content: DocLayout.Content) {
+  private func configure(_ view: UIView, _ content: DocLayout.Content, _ index: Int) {
     switch content {
     case .text(let text):
       (view as? TextBlockView)?.text = text
     case .quote(let text, let frame):
       (view as? QuoteBlockView)?.apply(text, frame: frame)
+    case .visual(let layout):
+      guard let controller = context as? TranscriptController else { return }
+      let reply = controller.visualContext(rowKey, index: index, layout: layout)
+      (view as? VisualCard)?.apply(layout, context: reply)
     case .code(let code):
       (view as? CodeBlockView)?.apply(code)
     case .table(let table):
@@ -226,6 +231,7 @@ final class DocumentView: UIView {
     switch content {
     case .text: return ObjectIdentifier(TextBlockView.self)
     case .quote: return ObjectIdentifier(QuoteBlockView.self)
+    case .visual: return ObjectIdentifier(VisualCard.self)
     case .code: return ObjectIdentifier(CodeBlockView.self)
     case .table: return ObjectIdentifier(TableBlockView.self)
     case .rule: return ObjectIdentifier(RuleView.self)
@@ -242,6 +248,7 @@ final class DocumentView: UIView {
     switch content {
     case .text: view = TextBlockView()
     case .quote: view = QuoteBlockView()
+    case .visual: view = VisualCard()
     case .code: view = CodeBlockView()
     case .table: view = TableBlockView()
     case .rule: view = RuleView()
@@ -253,6 +260,7 @@ final class DocumentView: UIView {
 
   /// Kept hidden for the next block of its kind: hidden views are not drawn.
   private func recycle(_ view: UIView) {
+    if view is VisualCard { view.removeFromSuperview(); return }
     Self.clearText(view)
     let type = ObjectIdentifier(Swift.type(of: view))
     if spare[type, default: []].count < 6 {
@@ -279,7 +287,7 @@ final class DocumentView: UIView {
       case .quote(let text, let frame): result.append((text, frame.size))
       case .code(let code): result += code.chunks.map { ($0.text, $0.frame.size) }
       case .table(let table): result += table.cells.map { ($0.text, $0.frame.size) }
-      case .rule, .image: break
+      case .rule, .image, .visual: break
       }
     }
     return result
@@ -311,6 +319,7 @@ final class DocumentView: UIView {
       let piece: NSAttributedString?
       switch block.content {
       case .text(let text), .quote(let text, _): piece = text
+      case .visual(let layout): piece = layout.copy.length == 0 ? nil : layout.copy
       case .code(let code):
         piece = NSAttributedString(
           string: code.code, attributes: code.chunks.first.map { $0.text.attributes(at: 0, effectiveRange: nil) } ?? [:])
@@ -327,7 +336,7 @@ final class DocumentView: UIView {
       if result.length > 0 { result.append(gap) }
       result.append(piece)
     }
-    return result
+    return result.withoutPadding
   }
 }
 

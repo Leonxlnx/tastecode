@@ -1,8 +1,9 @@
 import type { ApprovalMode, ComposerDefaults } from '@harness/contracts'
 import { catalog, projects } from '../state/app'
+import { shareChoice } from '../state/last-choice'
 import { effortFor, sourceKey, type Source } from '../state/catalog'
 import { startedSources } from './open-thread'
-import { readNewChatChoice, startChat } from '../state/new-chat'
+import { readNewChatChoice, rememberNewChatChoice, startChat, prepareChat } from '../state/new-chat'
 import { resolveModel, setupView } from '../view/catalog'
 import type { NewChatView } from '../view/types'
 
@@ -45,9 +46,9 @@ export class NewChat {
   #lastDefaults: ComposerDefaults | null = null
   #picked = new Set<PickedField>()
 
-  constructor(private readonly push: (view: NewChatView) => void) {
-    const saved = readNewChatChoice()
-    this.#draft = {
+  #saved(owner?: string): Draft {
+    const saved = readNewChatChoice(owner)
+    return {
       projectPath: saved.projectPath,
       isolate: saved.isolate ?? false,
       sourceKey: saved.source ? sourceKey(saved.source) : undefined,
@@ -56,6 +57,21 @@ export class NewChat {
       tier: saved.serviceTier,
       access: saved.approval ?? 'ask',
     }
+  }
+
+  switchComputer(owner?: string): void {
+    this.owner = owner
+    this.#picked.clear()
+    this.#lastDefaults = null
+    this.#draft = this.#saved(owner)
+    this.flush()
+  }
+
+  constructor(
+    private readonly push: (view: NewChatView) => void,
+    private owner?: string,
+  ) {
+    this.#draft = this.#saved(owner)
     const shared = catalog.defaults.get()
     if (shared) {
       this.#lastDefaults = shared
@@ -103,6 +119,9 @@ export class NewChat {
 
   open(projectPath: string | null): void {
     this.#picked.clear()
+    // Picked on the computer while a pick of this phone's held the draft: the later one counts.
+    const latest = catalog.defaults.get()
+    if (latest) this.#applySharedDefaults(latest)
     if (projectPath) this.#draft = { ...this.#draft, projectPath }
     if (catalog.state.get().status === 'idle') void catalog.load()
     this.flush()
@@ -124,6 +143,17 @@ export class NewChat {
     if (tier !== undefined) this.#picked.add('tier')
     if (rest.access !== undefined) this.#picked.add('access')
     this.#set({ ...rest, ...(tier !== undefined ? { tier: tier ?? undefined } : {}) })
+    const source = this.#source()
+    const setup = rest.sourceKey ?? rest.model ?? rest.effort ?? rest.access ?? tier
+    if (setup === undefined || !source) return
+    const model = resolveModel(source, this.#draft.model)
+    shareChoice({
+      source,
+      model: model?.id,
+      effort: effortFor(model, this.#draft.effort),
+      serviceTier: this.#tier(model) ?? null,
+      approval: this.#draft.access,
+    })
   }
 
   #set(patch: Partial<Draft>): void {
@@ -132,6 +162,9 @@ export class NewChat {
       next.model = undefined
     }
     this.#draft = next
+    if (this.owner && this.#source() && this.#project()) {
+      rememberNewChatChoice(this.#choice().choice, this.owner)
+    }
     this.flush()
   }
 
@@ -153,17 +186,26 @@ export class NewChat {
     const project = this.#project()
     const source = this.#source()
     const model = resolveModel(source, this.#draft.model)
+    const offline = !project && projects.state.get().status !== 'ready'
+    const path = project?.path ?? (offline ? this.#draft.projectPath : undefined)
+    const setup = setupView(
+      source,
+      model,
+      { effort: this.#draft.effort, serviceTier: this.#tier(model) },
+      this.#draft.access,
+      true,
+    )
+    if (!source && offline && this.#draft.sourceKey) {
+      setup.sourceKey = this.#draft.sourceKey
+      setup.model = setup.modelName = this.#draft.model ?? null
+      setup.effort = this.#draft.effort ?? null
+      setup.tier = this.#draft.tier ?? null
+    }
     return {
-      projectPath: project?.path ?? null,
-      projectName: project?.name ?? null,
+      projectPath: path ?? null,
+      projectName: project?.name ?? path?.split(/[\\/]/).at(-1) ?? null,
       isolate: this.#draft.isolate,
-      setup: setupView(
-        source,
-        model,
-        { effort: this.#draft.effort, serviceTier: this.#tier(model) },
-        this.#draft.access,
-        true,
-      ),
+      setup,
     }
   }
 
@@ -176,14 +218,17 @@ export class NewChat {
     return tier && model?.serviceTiers.some((entry) => entry.id === tier) ? tier : undefined
   }
 
-  async start(text: string, attachments: string[]): Promise<{ threadId: string }> {
+  #choice(projectPath?: string) {
     const project = this.#project()
     const source = this.#source()
     if (!project) throw new Error('Add a project first.')
     if (!source) throw new Error('No provider is ready on the computer.')
     const model = resolveModel(source, this.#draft.model)
-    const { threadId } = await startChat(
-      {
+    if (projectPath && projectPath !== project.path)
+      throw Error('The project changed. Check the draft again.')
+    return {
+      source,
+      choice: {
         projectPath: project.path,
         source: {
           provider: source.provider,
@@ -197,10 +242,24 @@ export class NewChat {
         approval: this.#draft.access,
         isolate: this.#draft.isolate,
       },
-      text,
-      attachments,
-    )
-    startedSources.set(threadId, source.key)
+    }
+  }
+
+  prepare(projectPath: string) {
+    return prepareChat(this.#choice(projectPath).choice)
+  }
+
+  async start(
+    text: string,
+    attachments: string[],
+    prepared?: { projectPath: string; threadId: string; submissionId: string },
+  ): Promise<{ threadId: string }> {
+    const { choice, source } = this.#choice(prepared?.projectPath)
+    // The chat opens before the computer lists it, and shows its agent and project meanwhile.
+    const started = { source: source.key, project: choice.projectPath }
+    if (prepared) startedSources.set(prepared.threadId, started)
+    const { threadId } = await startChat(choice, text, attachments, prepared)
+    startedSources.set(threadId, started)
     this.#picked.clear()
     return { threadId }
   }

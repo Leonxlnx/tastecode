@@ -1,8 +1,18 @@
-import { TasteLink } from '../../modules/tastecode-link'
+import { Alert } from 'react-native'
+import { routeComputer } from '../link/deep-links'
 import { Connection } from '../link/connection'
-import { loadPairing, parsePairingLink, PairingLinkError, type Pairing } from '../link/pairing'
+import {
+  savedComputers,
+  savePairing,
+  removePairing,
+  loadPairing,
+  parsePairingLink,
+  PairingLinkError,
+  type Pairing,
+} from '../link/pairing'
 import { Store } from '../store'
 import { Catalog } from './catalog'
+import { Limits } from './limits'
 import { Projects } from './projects'
 import { ThreadSessions } from './thread-session'
 
@@ -10,6 +20,7 @@ type AppState = {
   connection: Connection
   projects: Projects
   catalog: Catalog
+  limits: Limits
   sessions: ThreadSessions
   pairing: Store<Pairing | undefined>
 }
@@ -20,10 +31,13 @@ function create(): AppState {
     connection,
     projects: new Projects(connection),
     catalog: new Catalog(connection),
+    limits: new Limits(connection),
     sessions: new ThreadSessions(connection),
     pairing: new Store<Pairing | undefined>(loadPairing()),
   }
   connection.onPairingChange((next) => state.pairing.set(next))
+  // The model picker names the same percentages, and in the same moment.
+  state.limits.state.subscribe(() => state.catalog.showLimits(state.limits.state.get()))
   return state
 }
 
@@ -32,7 +46,17 @@ function create(): AppState {
 const holder = globalThis as typeof globalThis & { __tastecode?: AppState }
 const state = (holder.__tastecode ??= create())
 
-export const { connection, projects, catalog, sessions, pairing } = state
+export const { connection, projects, catalog, limits, sessions, pairing } = state
+
+routeComputer(
+  (key) => {
+    if (pairing.get()?.key === key) return true
+    if (!savedComputers().some((item) => item.key === key)) return false
+    switchComputer(key)
+    return true
+  },
+  () => pairing.get()?.key,
+)
 
 /** Connects to the paired computer, if there is one. */
 export function startLink(): void {
@@ -44,32 +68,83 @@ export function startLink(): void {
  * Pairs with the computer a pairing link names and connects. The pairing
  * secret stays in memory until the computer confirms the encrypted session.
  */
-export function pairWith(link: string): Pairing {
+export function pairWith(link: string, confirmed?: boolean, label?: string): Pairing {
   const next = parsePairingLink(link)
-  const current = pairing.get()
-  const trusted = current?.secret ? loadPairing() : current
-  if (trusted && trusted.key !== next.key) {
+  const computers = savedComputers()
+  const known = computers.find((item) => item.key === next.key)
+  if (!known && !confirmed && computers.some((item) => item.name === next.name)) {
+    if (confirmed === undefined) {
+      // The system Camera's link already asked to pair, but did not show a changed key.
+      Alert.prompt(
+        'Different computer key',
+        'Only add this key if the code is from your computer. Give this computer a name to tell them apart.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Add Computer',
+            onPress: (name) => {
+              try {
+                pairWith(link, true, name)
+              } catch (error) {
+                Alert.alert(
+                  'Could not pair',
+                  error instanceof Error ? error.message : String(error),
+                )
+              }
+            },
+          },
+        ],
+        'plain-text',
+        'Other ' + next.name,
+      )
+      return next
+    }
     throw new PairingLinkError(
-      'Forget the current computer in Settings before pairing a different one.',
+      'The computer key has changed. Check the code on your computer before adding it.',
     )
   }
-  // A new computer starts clean: nothing of the previous one's chats remains.
-  sessions.clear()
-  projects.state.set({ status: 'idle', error: undefined, projects: [], activity: {} })
-  catalog.state.set({ status: 'idle', sources: [] })
-  catalog.hidden.set(new Set())
-  pairing.set(next)
-  connection.start(next)
+  if (known?.label) next.label = known.label
+  if (!known && computers.some((item) => (item.label ?? item.name) === next.name)) {
+    const chosen = label?.trim().slice(0, 80) || 'Other ' + next.name
+    next.label = computers.some((item) => (item.label ?? item.name) === chosen)
+      ? chosen + ' · ' + next.key.slice(0, 4)
+      : chosen
+  }
+  activate(next)
   return next
 }
 
-/** Forgets the computer and this phone's key; the computer must pair it again. */
-export function forgetComputer(): void {
+function activate(next?: Pairing): void {
   connection.stop()
   sessions.clear()
-  TasteLink.forgetPairing()
-  pairing.set(undefined)
   projects.state.set({ status: 'idle', error: undefined, projects: [], activity: {} })
   catalog.state.set({ status: 'idle', sources: [] })
   catalog.hidden.set(new Set())
+  catalog.defaults.set(null)
+  pairing.set(next)
+  if (next) connection.start(next)
+}
+
+export function switchComputer(key: string): void {
+  const next = savedComputers().find((item) => item.key === key)
+  if (!next) throw new Error('Pair this computer first.')
+  savePairing(next)
+  activate(next)
+}
+
+export async function forgetComputer(): Promise<boolean> {
+  const current = pairing.get()
+  if (!current || current.secret) return false
+  const status = connection.status.get()
+  let removed = status.phase === 'refused' && status.code === 'not_paired'
+  if (connection.status.get().phase === 'open') {
+    try {
+      removed = (await connection.request('phone.leave', {}, 2500)).removed
+    } catch {
+      // An older desktop or a lost reply cannot confirm removal.
+    }
+  }
+  const next = removePairing(current.key)
+  if (pairing.get()?.key === current.key) activate(next)
+  return removed
 }

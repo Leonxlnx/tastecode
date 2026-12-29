@@ -6,14 +6,12 @@ import {
   buildRows,
   firstLine,
   partlyShown,
+  plainly,
+  questionsView,
   relative,
   rowView,
+  sameRow,
   stepRuns,
-  commandTitle,
-  stepView,
-  summarize,
-  toolName,
-  toolTitle,
   type Row,
 } from './thread'
 
@@ -25,7 +23,7 @@ const step = (patch: Partial<Item> & Pick<Item, 'id' | 'type'>): Item => ({
 })
 
 describe('thread rows', () => {
-  it('folds the work between messages into one row that names its latest step while live', () => {
+  it('gives a short run one label and the turn clock, including while it waits', () => {
     const model = new ThreadModel()
     model.apply({
       type: 'turn.started',
@@ -41,16 +39,90 @@ describe('thread rows', () => {
     })
     model.apply({
       type: 'item.started',
-      item: step({ id: 'c', type: 'command', status: 'started', command: 'npm test\n--watch' }),
+      item: step({
+        id: 'c',
+        type: 'command',
+        status: 'started',
+        createdAt: 1234,
+        command: 'npm test\n--watch',
+      }),
     })
     const view = model.view()
     const rows = buildRows(view)
     expect(rows.map((row) => row.kind)).toEqual(['user', 'steps'])
+    expect(rowView(rows[0]!, view)).toMatchObject({ kind: 'user', createdAt: 1 })
     expect(rowView(rows[1]!, view)).toMatchObject({
       kind: 'steps',
       live: true,
       summary: 'Running npm test',
-      duration: null,
+      stepStartedAt: 1000,
+      createdAt: 1,
+      runs: [{ steps: [{ icon: 'edit' }, { icon: 'run', since: 1234 }] }],
+    })
+    model.apply({
+      type: 'approval.requested',
+      request: { id: 'ask', kind: 'command', command: 'npm test\n--watch', createdAt: 1240 },
+    })
+    const waiting = model.view()
+    expect(rowView(buildRows(waiting)[1]!, waiting)).toMatchObject({
+      summary: 'Waiting for you',
+      runs: [{ steps: [{ icon: 'edit' }, { note: 'Needs you', running: false, since: null }] }],
+    })
+    expect(rowView(rows[1]!, view)).toMatchObject({
+      runs: [{ steps: [{ icon: 'edit' }, { running: true }] }],
+    })
+  })
+
+  it('keeps waiting edits and questions off the clock, then starts the command at approval', () => {
+    const model = new ThreadModel()
+    model.apply({
+      type: 'turn.started',
+      turn: { id: 't1', threadId: 'x', status: 'running', createdAt: 1000 },
+    })
+    for (const i of [
+      step({ id: 'c', type: 'command', command: 'echo forecast' }),
+      step({ id: 'f', type: 'file_change', path: 'src/main.ts', linesAdded: 1 }),
+      step({ id: 'q', type: 'tool_call', text: 'AskUserQuestion\n{}' }),
+    ])
+      model.apply({ type: 'item.started', item: { ...i, status: 'started' } })
+    model.apply({
+      type: 'approval.requested',
+      request: { id: 'c', kind: 'command', createdAt: 1200 },
+    })
+    model.apply({
+      type: 'approval.requested',
+      request: { id: 'edit', kind: 'file_change', path: 'src\\main.ts', createdAt: 1300 },
+    })
+    model.apply({
+      type: 'user_input.requested',
+      request: {
+        id: 'question',
+        turnId: 't1',
+        createdAt: 1400,
+        autoResolutionMs: null,
+        questions: [],
+      },
+    })
+    const view = model.view()
+    expect(rowView(buildRows(view)[0]!, view)).toMatchObject({
+      runs: [
+        {
+          steps: Array(3).fill({
+            note: 'Needs you',
+            running: false,
+            since: null,
+            added: null,
+            removed: null,
+          }),
+        },
+      ],
+    })
+    model.apply({ type: 'approval.resolved', id: 'c', resolvedAt: 45000 })
+    const after = model.view()
+    expect(rowView(buildRows(after)[0]!, after)).toMatchObject({
+      runs: [
+        { steps: [{ since: 45000, running: true }, { note: 'Needs you' }, { note: 'Needs you' }] },
+      ],
     })
   })
 
@@ -75,9 +147,9 @@ describe('thread rows', () => {
     model.apply({ type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 43_000 })
     const view = model.view()
     expect(rowView(buildRows(view)[0]!, view)).toMatchObject({
-      summary: 'Edited 2 files and ran 1 command',
-      duration: '42s',
-      failed: true,
+      summary: 'Worked for 42s · Edited 2 files, ran 1 command',
+      failed: false,
+      runs: [{ steps: [{ icon: 'edit' }, { icon: 'edit' }, { failed: true, note: 'Failed' }] }],
     })
   })
 
@@ -147,27 +219,54 @@ describe('thread rows', () => {
       item: step({ id: 'b', type: 'file_change', path: 'a.ts' }),
     })
     model.apply({ type: 'item.completed', item: say('f', 'Fixed.', 3_000) })
-    // While it works, the note sits between the batches as it came.
+    // The fold already has its final key, with the note between the two actions.
     const live = model.view()
-    expect(
-      buildRows({ ...live, running: true, activeTurnId: 't1' }).map((row) => row.kind),
-    ).toEqual(['user', 'steps', 'assistant', 'steps', 'assistant'])
+    expect(buildRows({ ...live, running: true, activeTurnId: 't1' }).map((row) => row.key)).toEqual(
+      ['u', 'work:t1', 'f'],
+    )
     model.apply({ type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 199_000 })
     const view = model.view()
     const rows = buildRows(view)
-    expect(rows.map((row) => row.key)).toEqual(['u', 'work:t1', 'f'])
+    expect(rows.map((row) => row.key)).toEqual(['u', 'work:t1', 'f', 'files:t1'])
     expect(rowView(rows[1]!, view)).toMatchObject({
-      summary: 'Worked for 3m 18s',
-      duration: null,
-      steps: [
-        { kind: 'command' },
-        { kind: 'note', title: 'Found it, fixing now.' },
-        { kind: 'file' },
+      summary: 'Worked for 3m 18s · Edited 1 file, ran 1 command',
+      runs: [
+        { steps: [{ icon: 'run' }] },
+        { steps: [{ icon: 'note', title: 'Found it, fixing now.' }] },
+        { steps: [{ icon: 'edit' }] },
       ],
     })
   })
 
-  it('folds everything between two notes under one summary', () => {
+  it('keeps thoughts in the same fold through prose, streaming, and Stop', () => {
+    const items = [
+      step({ id: 'u', type: 'message', role: 'user' }),
+      step({ id: 'r', type: 'reasoning', text: 'Check.', durationMs: 2000 }),
+      step({ id: 'intro', type: 'message', role: 'assistant', text: 'Looking.' }),
+      step({ id: 'c', type: 'command', command: 'npm test' }),
+      step({ id: 'r2', type: 'reasoning', text: 'Done.', durationMs: 1000 }),
+    ]
+    const live = { ...new ThreadModel().view(), running: true, activeTurnId: 't1', items }
+    const rows = buildRows(live)
+    expect(rows.map((r) => r.key)).toEqual(['u', 'intro', 'work:t1'])
+    expect(rowView(rows[2]!, live)).toMatchObject({
+      summary: 'Thinking',
+      runs: [{ steps: [{ title: 'Thought', time: '2s' }, { icon: 'run' }, { time: '1s' }] }],
+    })
+    const writing = (text: string) =>
+      buildRows(live, [
+        ...items,
+        step({ id: 'answer', type: 'message', role: 'assistant', status: 'started', text }),
+      ])[2]!
+    expect(sameRow(writing('A'), writing('AB'))).toBe(true)
+    expect(sameRow(rows[2]!, writing('A'))).toBe(false)
+    const stopped = { ...live, running: false, turnStatus: { t1: 'interrupted' as const } }
+    const end = buildRows(stopped)
+    expect(end.map((r) => r.key)).toEqual(['u', 'intro', 'work:t1'])
+    expect(rowView(end[2]!, stopped)).toMatchObject({ summary: 'Stopped · Ran 1 command' })
+  })
+
+  it('preserves the order of steps and notes without intermediate summaries', () => {
     const runs = stepRuns([
       step({ id: 'a', type: 'command', command: 'ls' }),
       step({ id: 'r', type: 'reasoning', text: 'Hm.' }),
@@ -178,12 +277,12 @@ describe('thread rows', () => {
       step({ id: 'm', type: 'message', role: 'assistant', text: 'This one.' }),
       step({ id: 'c', type: 'file_change', path: 'a.ts' }),
     ])
-    expect(runs.map((run) => [run.summary, run.steps.map((entry) => entry.id)])).toEqual([
-      ['Ran 2 commands and read 1 file', ['a', 'r', 'b', 'd']],
-      [null, ['n']],
-      ['Thought for 12s', ['t']],
-      [null, ['m']],
-      ['Edited 1 file', ['c']],
+    expect(runs.map((run) => [run.steps.map((entry) => entry.id)])).toEqual([
+      [['a', 'r', 'b', 'd']],
+      [['n']],
+      [['t']],
+      [['m']],
+      [['c']],
     ])
   })
 
@@ -208,87 +307,46 @@ describe('thread rows', () => {
     expect(items.map(({ id }) => opened(`step:${id}`))).toEqual([
       'alone',
       undefined,
-      // Only the output is cut, which the phone does not show.
-      undefined,
+      'log',
       'script',
       'thought',
-      undefined,
+      'edit',
       'agent',
     ])
-    // A run opens to its steps' lines, but a thought on its own to what it thought.
-    expect(opened('run:alone')).toBe('alone')
+    expect(opened('run:alone')).toBeUndefined()
     expect(opened('run:log')).toBeUndefined()
     expect(opened('step:gone')).toBeUndefined()
   })
 
-  it('names a thought by its first line and a file read as a read', () => {
-    const thought = '**Checking the list**\nThe second entry is stale.'
-    expect(stepView(step({ id: 't', type: 'reasoning', text: thought }))).toMatchObject({
-      kind: 'thinking',
-      title: 'Checking the list',
-      detail: thought,
-    })
-    expect(
-      stepView(step({ id: 'r', type: 'tool_call', text: 'Read\n{"file_path":"/x/a.ts"}' })),
-    ).toMatchObject({ kind: 'read', title: 'Read a.ts' })
-  })
-
-  it('names a command without the shell that wrapped it, as the desktop does', () => {
-    // As Codex reports them: the argv joined into one POSIX-quoted line.
-    expect(commandTitle("/bin/zsh -lc 'npm test'")).toBe('npm test')
-    expect(commandTitle(`/bin/zsh -lc 'rg -n '"'"'focus ring'"'"' src'`)).toBe(
-      "rg -n 'focus ring' src",
-    )
-    expect(
-      commandTitle(
-        '"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command \'git diff -- index.html\'',
-      ),
-    ).toBe('git diff -- index.html')
-    // Claude Code's cd into the project, which a relative cd is not.
-    expect(commandTitle('cd "/Users/me/app" && pnpm build')).toBe('pnpm build')
-    expect(commandTitle('cd web && pnpm build')).toBe('cd web && pnpm build')
-    expect(
-      stepView(step({ id: 'c', type: 'command', command: "bash -lc 'ls -la'" })),
-    ).toMatchObject({ kind: 'command', title: 'ls -la' })
-  })
-
-  it('summarizes steps of every kind in reading order', () => {
-    expect(
-      summarize([
-        step({ id: '1', type: 'file_change', path: 'a' }),
-        step({ id: '2', type: 'command' }),
-        step({ id: '3', type: 'tool_call' }),
-        step({ id: '4', type: 'tool_call' }),
-      ]),
-    ).toBe('Edited 1 file, ran 1 command and used 2 tools')
-    expect(summarize([step({ id: '1', type: 'reasoning' })])).toBe('Thought it through')
-  })
-
-  it('cuts a long title before an emoji across the limit, not through it', () => {
-    expect(toolTitle(`WebSearch\n{"query":"${'q'.repeat(58)}🔎 more"}`)).toBe(
-      `Web search ${'q'.repeat(58)}…`,
-    )
+  it('cuts a long line before an emoji', () => {
     expect(firstLine(`${'a'.repeat(119)}🎉 and more`)).toBe(`${'a'.repeat(119)}…`)
-  })
-
-  it('names a tool call after the thing it acted on', () => {
-    expect(toolTitle('Read\n{"file_path":"/tmp/demo/README.md"}\n1\t# Demo')).toBe('Read README.md')
-    expect(toolTitle('WebSearch\n\n{\n  "query": "swift {braces}"\n}')).toBe(
-      'Web search swift {braces}',
-    )
-    expect(toolTitle('grep [{"match":1}]')).toBe('Grep')
-    expect(toolTitle('TodoWrite')).toBe('Todo write')
-  })
-
-  it('reads a tool’s identifier as words and leaves phrases alone', () => {
-    expect(toolName('AskUserQuestion')).toBe('Ask user question')
-    expect(toolName('web_search')).toBe('Web search')
-    expect(toolName('readURL')).toBe('Read URL')
-    expect(toolName('Read README.md')).toBe('Read README.md')
   })
 })
 
 describe('approvals', () => {
+  it('keeps multiline commands and the exact working folder even at the project root', () => {
+    const command = 'echo first\n'.repeat(1000) + 'echo last'
+    const request = { id: 'a', kind: 'command', command, cwd: '/tmp/demo', createdAt: 1 } as const
+    expect(approvalView(request, '/tmp/demo')).toMatchObject({
+      subject: command,
+      folder: '/tmp/demo',
+      where: null,
+    })
+    expect(approvalView({ ...request, cwd: undefined }, '/tmp/demo').folder).toBeNull()
+  })
+
+  it('writes out characters that would hide in a command or turn it around', () => {
+    const command = 'echo safe \u202Egnp.x\u202C\u200B && rm -rf ~\u001B[8m'
+    const { subject } = approvalView({ id: 'h', kind: 'command', command, createdAt: 1 }, null)
+    expect(subject).toBe('echo safe <U+202E>gnp.x<U+202C><U+200B> && rm -rf ~<U+001B>[8m')
+    expect(plainly('one\r\n\ttwo ⚠️ café 東京')).toBe('one\n\ttwo ⚠️ café 東京')
+  })
+
+  it('never substitutes a path for a missing command', () => {
+    const request = { id: 'c', kind: 'command', path: '/tmp/demo', createdAt: 1 } as const
+    expect(approvalView(request, null)).toMatchObject({ subject: null, path: request.path })
+  })
+
   it('names a file from the project folder, through macOS’s /private paths', () => {
     expect(relative('/private/tmp/demo/notes.md', '/tmp/demo')).toBe('notes.md')
     expect(relative('C:\\work\\app\\src\\a.ts', 'C:\\work\\app')).toBe('src\\a.ts')
@@ -310,6 +368,9 @@ describe('approvals', () => {
     ).toEqual({
       id: 'a',
       title: 'Change this file?',
+      kind: 'file_change',
+      path: '/tmp/demo/notes.md',
+      folder: null,
       subject: 'notes.md',
       reason: null,
       where: null,
@@ -329,9 +390,33 @@ describe('approvals', () => {
     ).toEqual({
       id: 'b',
       title: 'Run this command?',
+      kind: 'command',
+      path: null,
+      folder: '/tmp/demo/web',
       subject: 'rm -rf build',
       reason: 'Clean',
       where: 'web',
     })
+  })
+})
+
+describe('questions', () => {
+  it('asks a repeated id once, so a secret answer never opens in a plain field', () => {
+    const one = { header: 'Key', question: 'API key?', allowOther: true, options: null }
+    const view = questionsView({
+      id: 'q',
+      turnId: 't1',
+      autoResolutionMs: null,
+      createdAt: 1,
+      questions: [
+        { ...one, id: 'same', secret: true },
+        { ...one, id: 'same', secret: false },
+        { ...one, id: 'other', secret: false },
+      ],
+    })
+    expect(view.questions.map(({ id, secret }) => [id, secret])).toEqual([
+      ['same', true],
+      ['other', false],
+    ])
   })
 })

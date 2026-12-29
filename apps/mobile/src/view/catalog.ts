@@ -5,24 +5,28 @@ import {
   desktopChoiceKey,
   effortFor,
   effortLabel,
-  modelLabel,
   visibleModels,
+  visibilityId,
+  visibilityKeys,
   type CatalogState,
   type Choice,
   type Source,
 } from '../state/catalog'
+import { modelLabel } from '../state/model-names'
 import { providerLook } from './provider-mark'
 import type { CatalogView, SetupView, SourceView } from './types'
 
 /**
- * A source's models as the menus offer them. When the desktop told which
- * models its picker hides, the phone offers exactly the others, in one list
- * as the desktop does; otherwise the source's curated set comes first.
+ * A source's models as the menus offer them, without the ones the desktop's picker hides:
+ * the current ones first, older generations in a menu of their own as on the desktop. A source's
+ * own short list counts only until the desktop says which models it hides.
  */
 function sourceView(source: Source, hidden: ReadonlySet<string>): SourceView {
-  const shown = source.models.filter((model) => !hidden.has(desktopChoiceKey(source, model.id)))
+  const shown = source.models.filter(
+    (model) => !model.deprecated && !hidden.has(desktopChoiceKey(source, visibilityId(model.id))),
+  )
   const { main, more } =
-    hidden.size > 0 ? { main: shown, more: [] as Model[] } : visibleModels(source.models)
+    hidden.size > 0 ? visibleModels(shown, false) : visibleModels(source.models)
   const model = (entry: Model, extra: boolean) => ({
     id: entry.id,
     name: modelLabel(entry.displayName),
@@ -32,7 +36,7 @@ function sourceView(source: Source, hidden: ReadonlySet<string>): SourceView {
   })
   return {
     key: source.key,
-    name: source.name,
+    name: source.limit ? source.name + ' · ' + source.limit : source.name,
     status: source.status,
     images: source.capabilities?.images ?? true,
     models: [
@@ -51,9 +55,10 @@ export function catalogView(
   state: CatalogState,
   hidden: ReadonlySet<string> = new Set(),
 ): CatalogView {
+  const keys = visibilityKeys(hidden)
   return {
     status: state.status,
-    sources: state.sources.map((source) => sourceView(source, hidden)),
+    sources: state.sources.map((source) => sourceView(source, keys)),
   }
 }
 

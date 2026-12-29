@@ -1,3 +1,19 @@
+import Foundation
+
+struct SettingQuery {
+  let words: [Substring]
+  init(_ value: String) { words = value.lowercased().split(whereSeparator: \.isWhitespace) }
+  func score(_ name: String, _ terms: String) -> Int? {
+    let title = name.lowercased()
+    let haystack = title + " " + terms.lowercased()
+    guard words.allSatisfy({ haystack.contains($0) }) else { return nil }
+    if title == words.joined(separator: " ") { return 0 }
+    if words.allSatisfy({ title.contains($0) }) { return 1 }
+    return words.allSatisfy { haystack.split(separator: " ").contains($0) } ? 2 : 3
+  }
+}
+
+#if canImport(UIKit)
 import UIKit
 
 /// A page of grouped rows like the system's Settings, under optional headers
@@ -24,31 +40,64 @@ class FormController: UIViewController, UICollectionViewDelegate {
   private(set) var collectionView: UICollectionView!
   private var dataSource: UICollectionViewDiffableDataSource<String, String>!
   private var current: [Section] = []
+  var focusRow: String?
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    focusIfReady()
+  }
+
+  private func focusIfReady() {
+    guard view.window != nil, let id = focusRow else { return }
+    if id == "add", let add = navigationItem.rightBarButtonItem {
+      focusRow = nil
+      UIAccessibility.post(notification: .layoutChanged, argument: add)
+      return
+    }
+    guard let path = dataSource.indexPath(for: id) else { return }
+    focusRow = nil
+    collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
+    collectionView.layoutIfNeeded()
+    guard let cell = collectionView.cellForItem(at: path) else { return }
+    UIAccessibility.post(notification: .layoutChanged, argument: cell)
+    cell.isHighlighted = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak cell] in cell?.isHighlighted = false }
+  }
 
   /// The page's rows as they should be now.
   func sections() -> [Section] { [] }
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .clear
+    view.backgroundColor = .systemBackground
     navigationItem.largeTitleDisplayMode = .never
     let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
-      var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-      config.backgroundColor = .clear
+      var config = UICollectionLayoutListConfiguration(appearance: .plain)
+      config.backgroundColor = .systemBackground
+      config.showsSeparators = false
+      config.headerTopPadding = index == 0 ? 0 : 10
       let section = self.flatMap { index < $0.current.count ? $0.current[index] : nil }
       config.headerMode = section?.header == nil ? .none : .supplementary
       config.footerMode = section?.footer == nil ? .none : .supplementary
-      return .list(using: config, layoutEnvironment: environment)
+      let list = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+      for item in list.boundarySupplementaryItems { item.pinToVisibleBounds = false }
+      return list
     }
     collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
     collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    collectionView.backgroundColor = .clear
+    collectionView.backgroundColor = .systemBackground
     collectionView.delegate = self
     view.addSubview(collectionView)
 
     let cell = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, indexPath, _ in
       guard let self, let row = self.row(at: indexPath) else { return }
+      cell.configurationUpdateHandler = { cell, state in
+        var background = UIBackgroundConfiguration.clear()
+        if state.isHighlighted || state.isSelected { background.backgroundColor = .tertiarySystemFill }
+        cell.backgroundConfiguration = background
+      }
       cell.accessories = []
+      cell.accessibilityValue = nil
       row.configure(cell, self.traitCollection)
     }
     dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, id in
@@ -59,8 +108,11 @@ class FormController: UIViewController, UICollectionViewDelegate {
     ) { [weak self] view, _, indexPath in
       guard let self, indexPath.section < self.current.count else { return }
       var content = UIListContentConfiguration.header()
+      content.directionalLayoutMargins.top = indexPath.section == 0 ? 4 : 8
+      content.directionalLayoutMargins.bottom = 4
       content.text = self.current[indexPath.section].header
       content.textProperties.font = content.textProperties.font.designed(self.traitCollection)
+      content.textProperties.color = .workVerb
       view.contentConfiguration = content
     }
     let footer = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
@@ -70,6 +122,7 @@ class FormController: UIViewController, UICollectionViewDelegate {
       var content = UIListContentConfiguration.footer()
       content.text = self.current[indexPath.section].footer
       content.textProperties.font = content.textProperties.font.designed(self.traitCollection)
+      content.textProperties.color = .workVerb
       view.contentConfiguration = content
     }
     dataSource.supplementaryViewProvider = { view, kind, indexPath in
@@ -115,7 +168,9 @@ class FormController: UIViewController, UICollectionViewDelegate {
     if next.map({ [$0.header != nil, $0.footer != nil] }) != hadSupplements {
       collectionView.collectionViewLayout.invalidateLayout()
     }
-    dataSource.apply(snapshot, animatingDifferences: view.window != nil)
+    dataSource.apply(snapshot, animatingDifferences: view.window != nil && focusRow == nil) { [weak self] in
+      self?.focusIfReady()
+    }
     for kind in [UICollectionView.elementKindSectionHeader, UICollectionView.elementKindSectionFooter] {
       for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind) {
         guard indexPath.section < next.count,
@@ -127,6 +182,7 @@ class FormController: UIViewController, UICollectionViewDelegate {
         content.textProperties.font = (kind == UICollectionView.elementKindSectionHeader
           ? UIListContentConfiguration.header() : UIListContentConfiguration.footer()).textProperties.font
           .designed(traitCollection)
+        content.textProperties.color = .workVerb
         view.contentConfiguration = content
       }
     }
@@ -151,16 +207,23 @@ class FormController: UIViewController, UICollectionViewDelegate {
   /// A name, with its icon in the text's colour and what it holds on the
   /// right; with an action, a row that opens something.
   func row(
-    _ id: String, _ title: String, icon: String? = nil, value: String? = nil, mono: Bool = false,
+    _ id: String, _ title: String, icon: String? = nil, value: String? = nil, mono: Bool = false, compact: Bool = false,
     disclosure: Bool = false, action: (() -> Void)? = nil
   ) -> Row {
     Row(id: id, key: "\(title)|\(icon ?? "")|\(value ?? "")|\(mono)|\(disclosure)", configure: { cell, traits in
-      var content = UIListContentConfiguration.valueCell()
+      var content = traits.preferredContentSizeCategory.isAccessibilityCategory
+        ? UIListContentConfiguration.subtitleCell() : UIListContentConfiguration.valueCell()
+      if compact && !traits.preferredContentSizeCategory.isAccessibilityCategory {
+        content.directionalLayoutMargins.top = 10
+        content.directionalLayoutMargins.bottom = 10
+      }
+      content.secondaryTextProperties.numberOfLines = 0
       content.text = title
+      content.textProperties.numberOfLines = 0
       content.textProperties.font = .app(.body, traits: traits)
       if let icon {
-        content.image = Tabler.image(icon)
-        content.imageProperties.tintColor = .label
+        content.image = Tabler.image(icon, size: compact ? 19 : 20)
+        content.imageProperties.tintColor = compact ? .secondaryLabel : .label
         // Where a SwiftUI label in a form puts its icon and title.
         content.directionalLayoutMargins.leading += 2
         content.imageToTextPadding += 2
@@ -171,7 +234,7 @@ class FormController: UIViewController, UICollectionViewDelegate {
         ? .monospacedSystemFont(
           ofSize: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize, weight: .regular)
         : .app(.body, traits: traits)
-      content.secondaryTextProperties.color = .secondaryLabel
+      content.secondaryTextProperties.color = .workVerb
       cell.contentConfiguration = content
       if disclosure { cell.accessories = [.disclosureIndicator()] }
     }, action: action)
@@ -179,11 +242,12 @@ class FormController: UIViewController, UICollectionViewDelegate {
 
   /// A name over a line of detail, opening something.
   func subtitleRow(
-    _ id: String, _ title: String, detail: String, detailColor: UIColor = .secondaryLabel, action: @escaping () -> Void
+    _ id: String, _ title: String, detail: String, detailColor: UIColor = .workVerb, action: @escaping () -> Void
   ) -> Row {
     Row(id: id, key: "\(title)|\(detail)|\(detailColor)", configure: { cell, traits in
       var content = UIListContentConfiguration.subtitleCell()
       content.text = title
+      content.textProperties.numberOfLines = 0
       content.textProperties.font = .app(.body, traits: traits)
       content.secondaryText = detail
       content.secondaryTextProperties.font = .app(.subheadline, traits: traits)
@@ -196,11 +260,25 @@ class FormController: UIViewController, UICollectionViewDelegate {
     }, action: action)
   }
 
-  /// A button as a row: the accent colour, or red when it destroys something.
+  func mainButton(_ id: String, _ title: String, action: @escaping () -> Void) -> Row {
+    var config = UIButton.Configuration.filled()
+    config.baseBackgroundColor = .label
+    config.baseForegroundColor = .systemBackground
+    config.title = title
+    config.cornerStyle = .capsule
+    config.contentInsets = .init(top: 12, leading: 20, bottom: 12, trailing: 20)
+    let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+    button.titleLabel?.numberOfLines = 0
+    return viewRow(id, button, insets: .init(top: 8, leading: 20, bottom: 10, trailing: 20), version: title)
+  }
+
+  /// Keep secondary actions in ink. Reserve red for losing work.
   func buttonRow(_ id: String, _ title: String, destructive: Bool = false, action: @escaping () -> Void) -> Row {
     Row(id: id, key: "\(title)|\(destructive)", configure: { cell, traits in
       var content = UIListContentConfiguration.cell()
       content.text = title
+      content.textProperties.numberOfLines = 0
       content.textProperties.font = .app(.body, traits: traits)
       content.textProperties.color = destructive ? .systemRed : .label
       cell.contentConfiguration = content
@@ -212,8 +290,9 @@ class FormController: UIViewController, UICollectionViewDelegate {
     Row(id: id, key: text, configure: { cell, traits in
       var content = UIListContentConfiguration.cell()
       content.text = text
+      content.textProperties.numberOfLines = 0
       content.textProperties.font = .app(.footnote, traits: traits)
-      content.textProperties.color = .secondaryLabel
+      content.textProperties.color = .workVerb
       cell.contentConfiguration = content
     })
   }
@@ -223,6 +302,7 @@ class FormController: UIViewController, UICollectionViewDelegate {
     Row(id: id, key: title, configure: { cell, traits in
       var content = UIListContentConfiguration.cell()
       content.text = title
+      content.textProperties.numberOfLines = 0
       content.textProperties.font = .app(.body, traits: traits)
       cell.contentConfiguration = content
       cell.accessories = [.customView(configuration: .init(customView: toggle, placement: .trailing()))]
@@ -304,176 +384,215 @@ extension UIViewController {
   }
 }
 
-/// Settings, as a list of pages like the system's: the paired devices
-/// first, then the app itself.
-final class SettingsController: FormController {
+final class SettingsController: FormController, UISearchResultsUpdating {
+  private let search = UISearchController(searchResultsController: nil)
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "Settings"
     navigationItem.rightBarButtonItem = closeItem()
+    search.searchResultsUpdater = self
+    search.obscuresBackgroundDuringPresentation = false
+    search.searchBar.placeholder = "Search settings"
+    navigationItem.searchController = search
+    navigationItem.preferredSearchBarPlacement = .stacked
+    navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+    navigationItem.hidesSearchBarWhenScrolling = false
+    // The bar's blur ends halfway down the field: rows showed through its glass, behind the words.
+    search.searchBar.searchTextField.backgroundColor = .secondarySystemBackground
+    definesPresentationContext = true
+  }
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    if let sheet = navigationController?.sheetPresentationController, traitCollection.userInterfaceIdiom == .phone {
+      sheet.selectedDetentIdentifier = .large
+    }
+    reload()
+  }
+  func updateSearchResults(for searchController: UISearchController) { reload() }
+
+  private struct Page {
+    let name: String
+    let make: @MainActor () -> FormController
+    var value: String?
+    var terms: [(String, String, String)] = []
   }
 
   override func sections() -> [Section] {
-    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    return [
-      Section(id: "connections", header: "Connections", rows: [
-        row("devices", "Devices", icon: "device-laptop", value: model.link == nil ? "" : "1", disclosure: true) {
-          [weak self] in self?.push(DevicesController())
+    let online = model.link?.phase == .open
+    let send = workPreferences.map { $0.whileWorking == "now" ? "Send now" : "Queue messages" }
+    let alerts = [ChatAlerts.needs, ChatAlerts.finished].filter { UserDefaults.standard.bool(forKey: $0) }
+    // Two accounts of one agent are one row on its page: a source's key ends in its account.
+    let agents = Set(model.catalog.sources.map { source in
+      let parts = source.key.split(separator: ":", omittingEmptySubsequences: false)
+      return parts[0] + ":" + (parts.count > 1 ? parts[1] : "")
+    }).count
+    let groups: [(String, [Page])] = [
+      ("", [
+        Page(name: "General", make: { GeneralSettings() }, value: online ? send : "Offline", terms: [
+          ("archive", "Archive quiet chats", "old days sidebar inbox classic never"),
+          ("send", "Send while an agent works", "queue busy interrupt steer now message"),
+          ("format", "Bullet lists as you type", "markdown formatting dashes bullets"),
+          ("thinking", "Show thinking", "reasoning thoughts"),
+          ("computerAlerts", "Computer alerts", "desktop notifications when a chat stops test sound"),
+          ("desktop", "Only on your computer", "desktop"),
+          ("window", "Tabs and shortcuts", "welcome steps keyboard keys close onboarding"),
+          ("import", "Import chats", "history folders sessions"),
+          ("browser", "Browser", "chrome extensions permissions cookies data microphone"),
+          ("host", "Hosting", "headless device workflows remote checks invite"),
+          ("access", "Computer use", "paths launch command harness permissions"),
+          ("panic", "Stop everything", "panic interrupt all automation"),
+        ]),
+        Page(name: "Agents", make: { AgentSettings() }, value: online ? String(agents) : nil, terms: [
+          ("addAgents", "Add agents", "accounts provider login sign in install"),
+          ("updates", "Check for updates", "agent version"),
+          ("newConnection", "API connections", "key endpoint service"),
+          ("newDefaults", "New chats", "default models context hidden"),
+          ("background", "Titles and commit messages", "background model"),
+          ("reply", "Reply before working", "notes first"),
+          ("other", "Use your other agents", "sub-agents delegate helpers"),
+          ("spread", "Use your other accounts", "spread"),
+          ("restart", "Go on after a restart", "resume continue"),
+        ]),
+        Page(name: "Projects", make: { ProjectSettings() }, value: online ? String(ChatLife.projects.count) : nil,
+          terms: [("add", "Add project", "folder browse pin rename remove manage")]),
+        Page(name: "Usage", make: { UsageScreen() }, value: online ? ((workPreferences.map { $0.limitDisplay == "remaining" } ?? UserDefaults.standard.bool(forKey: "usage.showLeft")) ? "Limits left" : "Limits used") : nil, terms: [
+          ("display", "Plan limits", "quota percent used remaining left reset"),
+          ("period", "History", "tokens cost spend period day month year"),
+          ("refresh", "Refresh usage", "read"),
+          ("rebuild", "Count again from the start", "rebuild"),
+        ]),
+      ]),
+      ("Tools", [
+        Page(name: "Saved Prompts", make: { SavedPrompts() }, terms: [("add", "New prompt", "slash templates snippets reuse")]),
+        Page(name: "Schedules", make: { Schedules() }, terms: [("add", "New schedule", "cron timer daily time repeat steps webhook pause run automation")]),
+        Page(name: "MCP Servers", make: { ToolSettings() }, terms: [
+          ("source", "Connections", "agent account tools sign in reconnect reload remove edit"),
+          ("add", "Add MCP server", "http address header token environment command"),
+        ]),
+        Page(name: "Skills", make: { let page = ToolSettings(); page.skills = true; return page }, terms: [
+          ("source", "Agent skills", "commands instructions included enable disable"),
+          ("install", "Install from a folder", "add skill.md"),
+        ]),
+        Page(name: "GitHub", make: { GitHubSettings() }, terms: [
+          ("account", "GitHub account", "gh cli sign in login switch logout sign out"),
+          ("requests", "Pull requests", "drafts review repositories projects filters pr"),
+        ]),
+      ]),
+      ("This Device", [
+        Page(name: "Devices", make: { DevicesController() }, value: model.link?.computerName,
+          terms: [("add", "Add computer", "pair pairing qr unpair forget wifi link switch phone")]),
+        Page(name: "Notifications", make: { NotificationsController() }, value: alerts.isEmpty ? "Off" : "On", terms: [
+          ("needs", "Alerts", "when a chat needs you approval answer error"),
+          ("finished", "When a chat finishes", "done stopped"),
+          ("closed", "When Syntax is closed", "push background sharing"),
+          ("chats", "Which chats", "mute silence"),
+        ]),
+        Page(name: "Appearance", make: { AppearanceController() }, value: AppearanceChoice.current.font.title, terms: [
+          ("theme", "Light or dark", "theme mode color system night"),
+          ("follow", "Text size", "larger smaller reading"),
+          ("fonts", "Font", "typeface rounded serif mono"),
+          ("bold", "Bold text", "weight"),
+          ("wallpaper", "Background", "gradient wallpaper motion effect texture"),
+        ]),
+        Page(name: "About", make: { AboutController() },
+          value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+          terms: [("version", "Version", "build update mac windows computer log licenses source")]),
+      ]),
+    ]
+    let query = SettingQuery(search.searchBar.text ?? "")
+    let icons = [
+      "General": "settings", "Agents": "robot", "Projects": "folder", "Usage": "chart-bar",
+      "Saved Prompts": "quote", "Schedules": "history", "MCP Servers": "plug", "Skills": "tool",
+      "GitHub": "brand-github", "Devices": "device-laptop",
+      "Notifications": "bell", "Appearance": "palette", "About": "info-circle",
+    ]
+    func entry(_ page: Page, _ target: String? = nil, _ name: String? = nil) -> Row {
+      row(page.name + "/" + (target ?? ""), name ?? page.name, icon: icons[page.name], value: name == nil ? page.value : page.name, compact: true, disclosure: true) { [weak self] in
+        let desktop = target.map { ComputerOnlySettings.ids.contains($0) } ?? false
+        let controller = desktop ? ComputerOnlySettings() : page.make()
+        controller.title = desktop ? "Only on Your Computer" : page.name
+        controller.focusRow = target
+        self?.push(controller)
+      }
+    }
+    if query.words.isEmpty {
+      return groups.map { name, pages in
+        Section(id: name, header: name.isEmpty ? nil : name, rows: pages.map { entry($0) })
+      }
+    }
+    var ranked: [(Int, Row)] = []
+    for page in groups.flatMap({ $0.1 }) {
+      if let score = query.score(page.name, "") { ranked.append((score, entry(page))); continue }
+      for (target, name, synonyms) in page.terms {
+        if target == "newConnection" {
+          guard online, let owner = model.link?.cacheOwner,
+            UserDefaults.standard.bool(forKey: "agent.supportsConnections." + owner) else { continue }
         }
-      ]),
-      Section(id: "interface", header: "Interface", rows: [
-        row("appearance", "Appearance", icon: "text-size", disclosure: true) { [weak self] in
-          self?.push(AppearanceController())
+        if let score = query.score(name, page.name + " " + synonyms) {
+          ranked.append((score, entry(page, target, name)))
         }
-      ]),
-      Section(id: "app", header: "App", rows: [
-        row("about", "About", icon: "info-circle", value: version, disclosure: true) { [weak self] in
-          self?.push(AboutController())
-        }
-      ]),
-    ]
-  }
-}
-
-/// How the link to the computer stands, in a few words.
-private func computerStatus(_ link: LinkView?) -> String {
-  switch link?.phase {
-  case .open: return link?.host.map { "Connected · \($0)" } ?? "Connected"
-  case .connecting, .idle, nil: return "Connecting…"
-  case .waiting: return "Not reachable"
-  case .refused: return "Needs pairing again"
-  }
-}
-
-/// The computers this phone is paired with, one row each. A phone pairs
-/// with one computer today; the list is ready for more.
-private final class DevicesController: FormController {
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    title = "Devices"
-  }
-
-  override func sections() -> [Section] {
-    guard let link = model.link else { return [Section(id: "devices", rows: [])] }
-    return [
-      Section(id: "devices", rows: [
-        subtitleRow(
-          "computer", link.computerName ?? "Computer", detail: computerStatus(link),
-          detailColor: link.phase == .refused ? .systemRed : .secondaryLabel
-        ) { [weak self] in self?.push(ComputerController()) }
-      ])
-    ]
-  }
-}
-
-/// The paired computer: whether it answers, the keys that prove it is the one
-/// you paired, and the way to forget it.
-private final class ComputerController: FormController {
-  override func sections() -> [Section] {
-    let link = model.link
-    let name = link?.computerName ?? "Computer"
-    title = name
-    var status = [row("status", "Status", value: link?.phase == .open ? "Connected" : computerStatus(link))]
-    if let host = link?.host, link?.phase == .open {
-      status.append(row("address", "Address", value: host))
+      }
     }
-    if let error = link?.error, link?.phase != .open {
-      status.append(noteRow("error", error))
+    if ranked.isEmpty && query.score("API key", "agent sign in") != nil {
+      let details = online ? "Choose an agent and account to see its sign-in options." : "Connect to your computer to manage agent keys."
+      return [Section(id: "matches", rows: [
+        subtitleRow("agentKeys", "Agent sign-in", detail: details) { [weak self] in self?.push(AgentSettings()) }
+      ])]
     }
-    if link?.phase == .waiting {
-      status.append(buttonRow("retry", "Try Again") { [weak self] in self?.model.send(["type": "reconnect"]) })
-    }
-    var keys: [Row] = []
-    if let key = link?.computerKey {
-      keys.append(row("computerKey", "Computer", value: key, mono: true))
-    }
-    keys.append(row("phoneKey", "This phone", value: link?.phoneKey ?? "", mono: true))
-    return [
-      Section(id: "name", rows: [
-        row("name", "Name", value: name, disclosure: true) { [weak self] in self?.push(ComputerNameController()) }
-      ]),
-      Section(id: "status", rows: status),
-      Section(
-        id: "keys", header: "Keys",
-        footer:
-          "The link is encrypted end to end and only this computer's key can answer it, over Wi‑Fi or Tailscale. Nothing passes through a server.",
-        rows: keys),
-      Section(id: "forget", rows: [
-        buttonRow("forget", "Forget This Computer", destructive: true) { [weak self] in self?.forget(name) }
-      ]),
-    ]
-  }
-
-  private func forget(_ name: String) {
-    let alert = UIAlertController(
-      title: "Forget \(name)?", message: "This phone stops connecting and has to be paired again from the computer.",
-      preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-    alert.addAction(UIAlertAction(title: "Forget", style: .destructive) { [weak self] _ in
-      guard let self else { return }
-      let model = self.model
-      self.navigationController?.dismiss(animated: true)
-      model.send(["type": "forget"])
-    })
-    present(alert, animated: true)
-  }
-}
-
-/// Renames the computer on this phone only; an empty name goes back to the computer's own.
-private final class ComputerNameController: FormController, UITextFieldDelegate {
-  private let field = UITextField()
-
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    title = "Name"
-    field.text = model.link?.computerName ?? ""
-    field.placeholder = model.link?.defaultName ?? "Name"
-    field.returnKeyType = .done
-    field.clearButtonMode = .whileEditing
-    field.delegate = self
-  }
-
-  override func viewDidAppear(_ animated: Bool) {
-    super.viewDidAppear(animated)
-    field.becomeFirstResponder()
-  }
-
-  override func viewWillDisappear(_ animated: Bool) {
-    super.viewWillDisappear(animated)
-    let name = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    guard name != model.link?.computerName else { return }
-    model.send(["type": "computer.rename", "name": name == model.link?.defaultName ? "" : name])
-  }
-
-  func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-    navigationController?.popViewController(animated: true)
-    return false
-  }
-
-  override func sections() -> [Section] {
-    field.font = .app(.body, traits: traitCollection)
-    return [
-      Section(
-        id: "name",
-        footer: model.link?.defaultName.map { "Only this phone uses this name. Leave it empty to use \($0)." },
-        rows: [viewRow("field", field, insets: NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16))])
-    ]
+    let results = ranked.sorted { $0.0 < $1.0 }.map { $0.1 }
+    return [Section(id: "matches", rows: results.isEmpty ? [noteRow("empty", "No settings found.")] : results)]
   }
 }
 
 private final class AboutController: FormController {
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    title = "About"
+  private struct Computer: Decodable { let serverVersion, platform: String; let protocolVersion: Int }
+  private var computer: Computer?
+  private var loading = false
+  private var owner: String?
+  private var errorText: String?
+  override func updateProperties() {
+    super.updateProperties()
+    let key = model.link?.phase == .open ? model.link?.computerKey : nil
+    guard owner != key else { return }
+    owner = key
+    computer = nil
+    errorText = nil
+    if key != nil { loadComputer() } else { reload() }
   }
-
+  private func loadComputer() {
+    let key = owner
+    loading = true
+    Task {
+      do {
+        let result = try await model.request(Computer.self, ["type": "automation.computer"])
+        guard owner == key else { return }
+        computer = result
+      } catch {
+        guard owner == key else { return }
+        errorText = error.localizedDescription
+      }
+      loading = false
+      reload()
+    }
+  }
   override func sections() -> [Section] {
     let info = Bundle.main
+    var rows: [Row] = []
+    if model.link?.phase != .open { rows.append(noteRow("offline", "Connect to see the computer version.")) }
+    else if let computer {
+      rows.append(row("server", computer.platform == "darwin" ? "Mac" : computer.platform == "win32" ? "Windows" : "Linux", value: computer.serverVersion))
+      rows.append(row("protocol", "Protocol", value: String(computer.protocolVersion)))
+    } else if let errorText, !loading {
+      rows += [noteRow("error", errorText), buttonRow("retry", "Try Again") { [weak self] in self?.loadComputer() }]
+    } else { rows.append(noteRow("loading", "Loading…")) }
+    rows.append(noteRow("updates", "Check for updates, error logs and licenses in About on your computer."))
     return [
-      Section(id: "about", rows: [
+      Section(id: "about", header: "This Device", rows: [
         row("version", "Version", value: info.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""),
         row("build", "Build", value: info.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""),
-      ])
+      ]),
+      Section(id: "computer", header: model.link?.computerName ?? "Computer", rows: rows),
     ]
   }
 }
+#endif

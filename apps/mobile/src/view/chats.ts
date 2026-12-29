@@ -1,4 +1,5 @@
-import { defaultModel, modelLabel, sourceKey, type Source } from '../state/catalog'
+import { defaultModel, sourceKey, type Source } from '../state/catalog'
+import { modelLabel, modelNameOf } from '../state/model-names'
 import type { ProjectsState, Session } from '../state/projects'
 import { isArchived, lastActivity } from '../state/projects'
 import { providerLook } from './provider-mark'
@@ -17,6 +18,14 @@ function urgency(chat: ChatView): number {
     default:
       return 0
   }
+}
+
+/** Failed chats also move to Needs You until this phone has seen them.
+ * That local read time lives with the native list. */
+function group(chat: ChatView): number {
+  if (chat.wakeAt !== null) return 3
+  if (chat.state === 'approval' || chat.state === 'input') return 0
+  return chat.pinned ? 1 : 2
 }
 
 /** The server's inbox status, folded into what a chat row says. */
@@ -45,7 +54,7 @@ function sourceOf(session: Session, sources: readonly Source[]): Source | undefi
 }
 
 /**
- * Every chat on the computer: pinned ones first, then within each group the
+ * Every chat on the computer: requests first, then pins, then within each group the
  * chats waiting for you, the ones working, and the rest by last activity, so
  * the list answers "what is waiting for me" before "what happened lately".
  * Sources name each chat's agent and model, for filtering.
@@ -54,23 +63,27 @@ export function chatsView(state: ProjectsState, sources: readonly Source[] = [])
   const chats: ChatView[] = []
   for (const project of state.projects) {
     for (const session of project.sessions) {
-      if (session.lifecycle?.state === 'snoozed') continue
+      const preview = state.previews?.get(session.id)
       const source = sourceOf(session, sources)
       const look = providerLook(session.provider, session.agent)
       // A chat with no model of its own runs its agent's default, as its composer shows.
       const chosen = session.model
-        ? (source?.models.find((entry) => entry.id === session.model)?.displayName ?? session.model)
+        ? modelNameOf(source?.models ?? [], session.model)
         : source && defaultModel(source.models)?.displayName
       const model = chosen ? modelLabel(chosen) : null
       chats.push({
         id: session.id,
         title: session.title.trim() || 'New chat',
         projectPath: project.path,
-        projectName: project.name,
+        // A chat's private folder is needed to reopen it, but it has no project name.
+        projectName: project.chat ? '' : project.name,
         state: chatState(session),
         unread: session.unread ?? false,
         pinned: session.pinned ?? false,
-        archived: isArchived(session),
+        archived: isArchived(session, state.sidebar),
+        quiet: session.lifecycle?.state === 'settled',
+        wakeAt: session.lifecycle?.state === 'snoozed' ? session.lifecycle.wakeAt : null,
+        requestPreview: preview && preview.kind === session.status ? preview.text : null,
         at: lastActivity(session, state.activity),
         branch: session.worktreeBranch ?? null,
         sourceName: source?.name ?? look.label,
@@ -81,6 +94,8 @@ export function chatsView(state: ProjectsState, sources: readonly Source[] = [])
   }
   chats.sort(
     (left, right) =>
+      group(left) - group(right) ||
+      (left.wakeAt ?? 0) - (right.wakeAt ?? 0) ||
       Number(right.pinned) - Number(left.pinned) ||
       urgency(right) - urgency(left) ||
       right.at - left.at,
@@ -92,7 +107,7 @@ export function chatsView(state: ProjectsState, sources: readonly Source[] = [])
       path: project.path,
       name: project.name,
       pinned: project.pinned,
-      chats: project.sessions.filter((session) => !isArchived(session)).length,
+      chats: project.sessions.filter((session) => !isArchived(session, state.sidebar)).length,
     })),
     chats,
   }

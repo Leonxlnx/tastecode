@@ -91,13 +91,32 @@ final class GlassBar: UIView {
   }
 }
 
+/// What the chat changed, over the composer. Easier to hit than it is tall.
+private final class ReviewChip: UIButton {
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    bounds.insetBy(dx: -4, dy: -5).contains(point)
+  }
+}
+
 /// The bottom of a chat: the composer, or the decision the agent waits for.
 final class ChatBarView: UIView {
   private let model = AppModel.shared
   private let store: ThreadStore
   private let bar = GlassBar()
+  private let review = ReviewChip(configuration: .glass())
+  /// As tall as the model's capsule under it, at every text size.
+  private lazy var reviewHeight = review.heightAnchor.constraint(equalToConstant: ComposerView.control)
+
+  var reviewDocked = false {
+    didSet {
+      if oldValue != reviewDocked { review.setHiddenIfChanged(reviewDocked || lastCounts == nil) }
+    }
+  }
+  private var lastCounts: ChangesView?
+  private var lastSize: UIContentSizeCategory?
   private var composer: ComposerView!
   private var panel: (key: String, view: UIView)?
+  private var pendingAnswer: (request: QuestionsView, view: QuestionPanelView)?
   /// The chat's screen, to present from.
   weak var host: UIViewController? {
     didSet {
@@ -128,32 +147,39 @@ final class ChatBarView: UIView {
           self?.perform(["type": "thread.setAccess", "threadId": threadId, "access": mode])
         }
       ),
-      onSend: { text, attachments in
-        onSent()
-        _ = try await model.request([
-          "type": "thread.send", "threadId": threadId, "text": text, "attachments": attachments,
-        ])
-      })
+      onSend: { _ in onSent() })
     composer.liveSetup = { [store] in store.meta?.setup ?? .empty }
     composer.onStop = { [weak self] in self?.perform(["type": "thread.stop", "threadId": threadId]) }
-    composer.onSteer = { [weak self] id in
-      self?.perform(["type": "thread.steer", "threadId": threadId, "queuedId": id])
+    review.isHidden = true
+    review.configuration?.cornerStyle = .capsule
+    review.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 13)
+    review.configuration?.titleLineBreakMode = .byTruncatingTail
+    review.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      self.host?.presentSheet(ChangesSheet(threadId: self.store.id, onComment: self.insert))
+    }, for: .touchUpInside)
+    let stack = UIStackView(arrangedSubviews: [review, bar])
+    stack.axis = .vertical
+    stack.alignment = .leading
+    // The gap the composer keeps between its own rows.
+    stack.spacing = 8
+    addPinned(stack, insets: UIEdgeInsets(top: 0, left: 10, bottom: 6, right: 10))
+    reviewHeight.priority = .required - 1
+    NSLayoutConstraint.activate([reviewHeight, bar.widthAnchor.constraint(equalTo: stack.widthAnchor),
+      review.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor)])
+    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: ChatBarView, _: UITraitCollection) in
+      bar.setNeedsUpdateProperties()
     }
-    composer.onUnqueue = { [weak self] id in
-      self?.perform(["type": "thread.unqueue", "threadId": threadId, "queuedId": id])
-    }
-    composer.onReorder = { [weak self] id, index in
-      self?.perform(["type": "thread.reorderQueued", "threadId": threadId, "queuedId": id, "index": index])
-    }
-    composer.onEdit = { id in
-      try await model.request(TakenPrompt.self, ["type": "thread.editQueued", "threadId": threadId, "queuedId": id])
-    }
-    addPinned(bar, insets: UIEdgeInsets(top: 0, left: 10, bottom: 6, right: 10))
     bar.show(composer, animated: false)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  func insert(_ text: String) { composer.insert(text) }
+  func quote(_ text: String) { composer.quote(text) }
+  func attach(_ image: UIImage) { composer.attach(image) }
+  func send() { guard panel == nil else { return }; composer.send() }
 
   private func perform(_ action: [String: Any]) {
     model.perform(action) { [weak self] message in self?.host?.showProblem(message) }
@@ -163,28 +189,47 @@ final class ChatBarView: UIView {
   override func updateProperties() {
     super.updateProperties()
     let meta = store.meta
+    let link = model.link
+    let ready = link?.phase == .open && meta?.status == .ready
+    let disconnected = link?.phase != .open && traitCollection.userInterfaceIdiom == .phone
+    let removed = disconnected && link?.revoked == true
+    bar.setHiddenIfChanged(removed)
+    if removed { composer.endEditing(true) }
+    let pending = PhoneQueue.shared.newChat(store.id)
+    // A dropped link keeps the button where it was, resting like the row under it.
+    let kept = link?.phase != .open && lastCounts != nil
+    showReview((ready || kept) && meta?.approval == nil && meta?.questions == nil ? meta?.changes : nil)
+    if review.isUserInteractionEnabled == kept {
+      review.isUserInteractionEnabled = !kept
+      UIView.animate(withDuration: 0.25, delay: kept ? 1 : 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        self.review.alpha = kept ? 0.4 : 1
+      }
+    }
     // A turn running in the provider's CLI or app is not this app's to stop or queue behind.
     let elsewhere = meta?.elsewhere
-    let running = (meta?.running ?? false) && elsewhere == nil
+    let running = ready && (meta?.running ?? false) && elsewhere == nil
     composer.show(
       ComposerState(
-        placeholder: elsewhere.map { "Running in \($0)" } ?? (running ? "Add to the queue" : "Message"),
-        setup: meta?.setup ?? .empty,
+        placeholder: disconnected ? "Message" : elsewhere.map { "Running in \($0)" } ?? (running ? "Add to the queue" : "Message"),
+        setup: meta?.setup ?? pending.map { named($0.setup) } ?? .empty,
         running: running,
-        enabled: model.link?.phase == .open && meta != nil,
-        queue: meta?.queue ?? [],
+        enabled: ready || pending != nil,
+        draftOnly: link?.phase != .open || pending != nil,
+        queue: ready ? meta?.queue ?? [] : [],
         canSteer: meta?.canSteer ?? false))
     let animated = window != nil
-    if let approval = meta?.approval {
+    if removed || (ready && pendingAnswer?.request != meta?.questions) { pendingAnswer = nil }
+    if ready, !store.showingSavedRows, let approval = meta?.approval {
       let key = "approval:\(approval.id)"
       guard panel?.key != key else { return }
       let view = ApprovalPanelView(threadId: store.id, request: approval)
       view.host = host
       showPanel(key, view, animated: animated)
-    } else if let questions = meta?.questions {
+    } else if ready, !store.showingSavedRows, let questions = meta?.questions {
       let key = "questions:\(questions.id)"
       guard panel?.key != key else { return }
-      let view = QuestionPanelView(threadId: store.id, request: questions)
+      let view = pendingAnswer?.view ?? QuestionPanelView(threadId: store.id, request: questions)
+      pendingAnswer = (questions, view)
       view.host = host
       view.onResize = { [weak self] in self?.bar.resize() }
       showPanel(key, view, animated: animated)
@@ -192,6 +237,51 @@ final class ChatBarView: UIView {
       panel = nil
       bar.show(composer, animated: animated)
     }
+  }
+
+  /// A prompt on its way keeps only ids: its level by name, and a faster tier only where the
+  /// model has one, so the capsule does not change once the chat is there.
+  private func named(_ setup: SetupView) -> SetupView {
+    var setup = setup
+    let picked = model.catalog.source(setup.sourceKey)?.models.first { $0.id == setup.model }
+    setup.effortLabel = picked?.efforts.first { $0.id == setup.effort }?.label
+    if picked?.tiers.contains(where: { $0.id == setup.tier }) != true { setup.tier = nil }
+    return setup
+  }
+
+  private var reviewWidth: CGFloat = 0
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if bounds.width != reviewWidth { showReview(lastCounts) }
+  }
+
+  private func showReview(_ counts: ChangesView?) {
+    let size = traitCollection.preferredContentSizeCategory
+    guard counts != lastCounts || size != lastSize || bounds.width != reviewWidth else { return }
+    reviewWidth = bounds.width
+    lastCounts = counts
+    lastSize = size
+    review.setHiddenIfChanged(reviewDocked || counts == nil)
+    guard let counts else { return }
+    let font = UIFont.app(.subheadline, weight: .medium, traits: traitCollection)
+    reviewHeight.constant = max(ComposerView.control, ceil(font.lineHeight) + 8)
+    let title = NSMutableAttributedString(string: "Review", attributes: [.font: font, .foregroundColor: UIColor.label])
+    if counts.added + counts.removed > 0 {
+      let labelLength = title.length
+      title.append(NSAttributedString(string: "  ", attributes: [.font: font]))
+      title.append(lineCounts(added: counts.added, removed: counts.removed, font: font))
+      // Keep both counts together. VoiceOver still reads them when only Review fits.
+      let insets = review.configuration?.contentInsets ?? .zero
+      if ceil(title.size().width) + insets.leading + insets.trailing > reviewWidth - 20 {
+        title.deleteCharacters(in: NSRange(location: labelLength, length: title.length - labelLength))
+      }
+    }
+    review.configuration?.attributedTitle = AttributedString(title)
+    let files = counts.files == 1 ? "1 file" : "\(counts.files) files"
+    let added = counts.added == 1 ? "1 addition" : "\(counts.added) additions"
+    let removed = counts.removed == 1 ? "1 deletion" : "\(counts.removed) deletions"
+    review.accessibilityLabel = "Review changes, \(files), \(added), \(removed)"
   }
 
   private func showPanel(_ key: String, _ view: UIView, animated: Bool) {

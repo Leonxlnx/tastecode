@@ -1,3 +1,5 @@
+import { capitalizeWords } from './model-names'
+import { localTime } from '../view/local-time'
 import type {
   ApprovalMode,
   Capabilities,
@@ -5,12 +7,14 @@ import type {
   Model,
   ProviderAccount,
   ProviderId,
+  ProviderLimit,
   ProviderStatus,
   ResultOf,
 } from '@harness/contracts'
 import { TasteLink } from '../../modules/tastecode-link'
 import type { Connection } from '../link/connection'
 import { Store } from '../store'
+import { limitKey, tightest, type LimitReading } from './limits'
 
 /** Where a chat runs: a provider's own CLI, one ACP agent, or one API connection. */
 export type SourceRef = {
@@ -24,6 +28,7 @@ export type Source = SourceRef & {
   key: string
   name: string
   capabilities: Capabilities | undefined
+  limit?: string
   models: readonly Model[]
   status: 'loading' | 'ready' | 'error'
 }
@@ -128,12 +133,43 @@ export class Catalog {
             : entry
         }),
       })
-      await Promise.all(this.state.get().sources.map((entry) => this.#loadModels(entry)))
+      const offered = this.state.get().sources
+      const modelReads = Promise.all(offered.map((entry) => this.#loadModels(entry)))
+      const direct = new Set(
+        offered.filter((s) => !s.agent && !s.connectionId).map((s) => s.provider),
+      )
+      await Promise.all(
+        [...direct].map(async (provider) => {
+          const pool = await this.connection
+            .request('accounts.pool', { provider })
+            .catch(() => undefined)
+          if (!pool) return
+          for (const source of offered) {
+            if (source.provider !== provider || source.agent || source.connectionId) continue
+            const account = pool.accounts.find(
+              (a) => a.accountId === (source.accountId ?? DEFAULT_ACCOUNT_ID),
+            )
+            const limit = limitText(account?.windows ?? [])
+            if (limit) this.#update(source.key, { limit })
+          }
+        }),
+      )
+      await modelReads
     } catch {
       this.state.set((current) => ({
         ...current,
         status: current.status === 'ready' ? 'ready' : 'error',
       }))
+    }
+  }
+
+  /** The newest plan limits of the accounts, as the pages that show them read them. */
+  showLimits(readings: ReadonlyMap<string, LimitReading>): void {
+    for (const entry of this.state.get().sources) {
+      if (entry.agent || entry.connectionId) continue
+      const reading = readings.get(limitKey(entry))
+      const limit = reading && limitText(reading.limits)
+      if (limit && limit !== entry.limit) this.#update(entry.key, { limit })
     }
   }
 
@@ -152,9 +188,9 @@ export class Catalog {
 
   async #connectionSources(providers: readonly ProviderStatus[]): Promise<Source[]> {
     const api = providers.find((provider) => provider.id === 'api')
-    if (!api) return []
+    if (!api || !this.connection.modelConnections) return []
     try {
-      const { connections } = await this.connection.request('connections.list', {})
+      const { connections } = await this.connection.modelConnections.list({})
       return connections
         .filter((connection) => connection.enabled && connection.credentialConfigured)
         .map((connection) =>
@@ -171,8 +207,9 @@ export class Catalog {
 
   async #loadModels(entry: Source): Promise<void> {
     try {
+      if (entry.connectionId && !this.connection.modelConnections) return
       const { models } = entry.connectionId
-        ? await this.connection.request('connections.models', { connectionId: entry.connectionId })
+        ? await this.connection.modelConnections!.models({ connectionId: entry.connectionId })
         : await this.connection.request('models.list', {
             provider: entry.provider,
             ...(entry.agent ? { agent: entry.agent } : {}),
@@ -218,9 +255,13 @@ export class Catalog {
   }
 
   async #readDefaults(): Promise<void> {
+    const owner = this.connection.pairing?.key
+    const before = this.defaults.get()
     try {
       const { defaults } = await this.connection.request('composer.defaults', {})
-      this.defaults.set(defaults)
+      // A newer local pick or push can arrive while the initial read is in flight.
+      if (this.connection.pairing?.key === owner && this.defaults.get() === before)
+        this.defaults.set(defaults)
     } catch {
       // A computer without shared defaults keeps the phone's local choice.
     }
@@ -248,6 +289,14 @@ export class Catalog {
   }
 }
 
+function limitText(limits: readonly ProviderLimit[]): string | undefined {
+  const window = tightest(limits)
+  if (!window) return undefined
+  return window.usedPercent >= 100
+    ? 'At limit' + (window.resetsAt ? ' until ' + localTime(window.resetsAt) : '')
+    : Math.round(window.usedPercent) + '% used'
+}
+
 /**
  * A provider's sources: itself, or once more than one of its accounts is
  * signed in, one per account named as the desktop's picker names them
@@ -257,16 +306,20 @@ export function accountSources(
   provider: ProviderStatus,
   listing: ResultOf<'accounts.list'> | undefined,
 ): Source[] {
-  const plain = [source({ provider: provider.id }, provider.displayName, provider.capabilities)]
+  const plain =
+    provider.auth === 'unauthenticated'
+      ? []
+      : [source({ provider: provider.id }, provider.displayName, provider.capabilities)]
   if (!listing || provider.capabilities?.multipleAccounts !== true) return plain
   const usable = listing.accounts.filter(
     (account) =>
       account.provider === provider.id &&
+      !(account.id === DEFAULT_ACCOUNT_ID && provider.auth === 'unauthenticated') &&
       (account.email !== undefined ||
         account.plan !== undefined ||
         (account.id === DEFAULT_ACCOUNT_ID && provider.auth === 'authenticated')),
   )
-  if (usable.length < 2) return plain
+  if (!usable.length || (usable.length === 1 && usable[0]?.id === DEFAULT_ACCOUNT_ID)) return plain
   const active = listing.active[provider.id] ?? DEFAULT_ACCOUNT_ID
   const ordered = [
     ...usable.filter((account) => account.id === active),
@@ -287,7 +340,7 @@ function source(ref: SourceRef, name: string, capabilities: Capabilities | undef
 
 /** A provider that answers for itself, signed in and installed. */
 function isDirectSource(provider: ProviderStatus): boolean {
-  if (!provider.installed || provider.auth === 'unauthenticated') return false
+  if (!provider.installed) return false
   const shape = provider.source
   if (!shape) return provider.id !== 'acp' && provider.id !== 'api'
   return shape.direct && !shape.connection && shape.agent !== 'required'
@@ -306,15 +359,47 @@ export function desktopChoiceKey(source: SourceRef, modelId: string): string {
   return `${base}:${encodeURIComponent(modelId || 'automatic')}`
 }
 
-/** Models shown first, and the rest behind "More Models". */
+// The CLI can report a snapshot id on one launch and its alias on the next.
+export function visibilityKeys(hidden: ReadonlySet<string>) {
+  const keys = new Set(hidden)
+  for (const key of hidden) {
+    const i = key.lastIndexOf(':')
+    if (i < 1) continue
+    try {
+      keys.add(
+        key.slice(0, i + 1) +
+          encodeURIComponent(visibilityId(decodeURIComponent(key.slice(i + 1)))),
+      )
+    } catch {
+      /* A malformed legacy key can only match literally. */
+    }
+  }
+  return keys
+}
+export function visibilityId(id: string) {
+  return id
+    .toLowerCase()
+    .replace(/\[1m\]$/, '')
+    .replace(/-\d{8}$/, '')
+}
+
+/** Models shown first, and the rest behind "Older Models". */
 export type ModelGroups = { main: Model[]; more: Model[] }
 
-/** The models worth offering first: the source's curated set, without retiring ones. */
-export function visibleModels(models: readonly Model[]): ModelGroups {
+/** The models worth offering first, without retiring ones: the source's curated set, else the
+ * newest of each family, as the desktop's picker has them (`olderOnes` in `apps/ui`). Sources list
+ * their models newest first; a model that names no family is always current. */
+export function visibleModels(models: readonly Model[], short = true): ModelGroups {
   const current = models.filter((model) => !model.deprecated)
-  const curated = current.filter((model) => model.recommended || model.isDefault)
-  if (curated.length === 0 || curated.length === current.length) return { main: current, more: [] }
-  return { main: curated, more: current.filter((model) => !curated.includes(model)) }
+  const curated = short && current.some((model) => model.recommended)
+  const families = new Set<string>()
+  const main = current.filter((model) => {
+    if (curated) return model.recommended || model.isDefault
+    const newest = !model.family || !families.has(model.family)
+    if (model.family) families.add(model.family)
+    return newest || model.isDefault
+  })
+  return { main, more: current.filter((model) => !main.includes(model)) }
 }
 
 export function defaultModel(models: readonly Model[]): Model | undefined {
@@ -389,18 +474,4 @@ const EFFORT_LABELS = new Map([
 
 export function effortLabel(effort: string): string {
   return EFFORT_LABELS.get(effort) ?? capitalizeWords(effort.replace(/[_-]+/g, ' '))
-}
-
-const WORD_START = /(^|[\s\-_/(])(\p{Ll})/gu
-
-function capitalizeWords(text: string): string {
-  return text.replace(
-    WORD_START,
-    (_, before: string, letter: string) => before + letter.toUpperCase(),
-  )
-}
-
-/** Starts every word of a model name with a capital letter: `Opus 4.7 fast` → `Opus 4.7 Fast`. */
-export function modelLabel(name: string): string {
-  return capitalizeWords(name)
 }

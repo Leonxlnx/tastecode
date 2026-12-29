@@ -6,7 +6,7 @@ import Security
 /// paired with, both in the Keychain, available after first unlock and never
 /// synced or backed up to another device.
 enum LinkStore {
-  private static let service = "dev.tastecode.mobile.link"
+  private static let service = (Bundle.main.bundleIdentifier ?? "dev.tastecode.mobile") + ".link"
   private static let deviceKeyAccount = "device-key"
   private static let pairingAccount = "pairing"
 
@@ -21,20 +21,21 @@ enum LinkStore {
     return key
   }
 
-  static func resetDeviceKey() {
-    delete(deviceKeyAccount)
-  }
-
-  static func pairing() -> String? {
-    (try? read(pairingAccount)).flatMap { String(data: $0, encoding: .utf8) }
+  static func pairing() throws -> String? {
+    guard let data = try read(pairingAccount) else { return nil }
+    guard let json = String(data: data, encoding: .utf8) else { throw LinkStoreError.keychain(errSecDecode) }
+    return json
   }
 
   static func setPairing(_ json: String) throws {
     try write(pairingAccount, Data(json.utf8))
   }
 
-  static func clearPairing() {
-    delete(pairingAccount)
+  static func forgetLastComputer() throws {
+    // This service contains only the pairing list and the device key. Delete them together.
+    let items = [kSecClass as String: kSecClassGenericPassword as String, kSecAttrService as String: service]
+    let status = SecItemDelete(items as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else { throw LinkStoreError.keychain(status) }
   }
 
   private static func query(_ account: String) -> [String: Any] {
@@ -73,9 +74,6 @@ enum LinkStore {
     guard added == errSecSuccess else { throw LinkStoreError.keychain(added) }
   }
 
-  private static func delete(_ account: String) {
-    SecItemDelete(query(account) as CFDictionary)
-  }
 }
 
 enum LinkStoreError: Error, CustomStringConvertible {

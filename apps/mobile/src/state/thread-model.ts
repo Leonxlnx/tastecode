@@ -8,13 +8,23 @@ import type {
   UserInputRequest,
 } from '@harness/contracts'
 
+import { Doing } from '../../../ui/src/engine/chat/doing'
+import { leadOf } from '../../../ui/src/engine/chat/lead'
+import { samePath, toolRows } from '../../../ui/src/engine/chat/items'
+import { doingOf } from '../../../ui/src/engine/chat/words'
+
 /** What a chat screen renders. Rebuilt at most a few times a second while a reply streams. */
 export type ThreadView = {
   items: readonly Item[]
   running: boolean
   activeTurnId: string | undefined
+  doing?: string
+  waitingSteps?: ReadonlySet<string>
   /** When each turn started and ended, in server time. */
   turnStarted: Readonly<Record<string, number>>
+  latestTurn?: string
+  lastDiff?: { turnId: string; changed: boolean }
+  turnStatus: Readonly<Record<string, TurnStatus>>
   turnEnded: Readonly<Record<string, number>>
   plan: readonly PlanStep[]
   approvals: readonly ApprovalRequest[]
@@ -25,7 +35,15 @@ export type ThreadView = {
   error: string | undefined
 }
 
+type TurnStatus = Extract<DomainEvent, { type: 'turn.completed' }>['status']
+
 export const LOCAL_PREFIX = 'local:'
+
+type Split = { history: readonly Item[]; active: readonly Item[] }
+// Only snapshots produced here have a known boundary. A spread with replacement
+// items (side chats, saved history) must not inherit another snapshot's split.
+const parts = new WeakMap<ThreadView, Split>()
+export const threadParts = (view: ThreadView) => parts.get(view)
 
 /**
  * Folds the server's event log into a transcript, the same rules as the
@@ -33,11 +51,22 @@ export const LOCAL_PREFIX = 'local:'
  * that is still streaming, and a completed item is never reopened.
  */
 export class ThreadModel {
+  #history?: readonly Item[]
+  #touch(index: number) {
+    if (this.#history && index < this.#history.length) this.#history = undefined
+  }
+  #doing = new Doing()
+  #workWords = ''
+  #waiting = new Map<string, string>()
+  #waitingSteps = new Set<string>()
   #items: Item[] = []
   #index = new Map<string, number>()
   #running = false
   #activeTurnId: string | undefined
   #turnStarted: Record<string, number> = {}
+  #latestTurn?: string
+  #lastDiff: ThreadView['lastDiff']
+  #turnStatus: Record<string, TurnStatus> = {}
   #turnEnded: Record<string, number> = {}
   #plan: PlanStep[] = []
   #approvals: ApprovalRequest[] = []
@@ -58,7 +87,16 @@ export class ThreadModel {
   apply(event: DomainEvent): void {
     this.#view = undefined
     switch (event.type) {
+      case 'diff.updated':
+        this.#lastDiff = { turnId: event.turnId, changed: Boolean(event.diff) }
+        return
       case 'turn.started':
+        this.#history = undefined
+        this.#doing.clear()
+        this.#workWords = ''
+        this.#waiting.clear()
+        this.#waitingSteps = new Set()
+        this.#latestTurn = event.turn.id
         this.#running = true
         this.#activeTurnId = event.turn.id
         this.#turnStarted = { ...this.#turnStarted, [event.turn.id]: event.turn.createdAt }
@@ -66,6 +104,8 @@ export class ThreadModel {
         this.#error = undefined
         return
       case 'turn.completed':
+        this.#history = undefined
+        this.#turnStatus = { ...this.#turnStatus, [event.turnId]: event.status }
         this.#running = false
         this.#activeTurnId = undefined
         this.#approvals = []
@@ -76,15 +116,18 @@ export class ThreadModel {
         return
       case 'item.started':
         this.#start(event.item)
+        this.#track(this.item(event.item.id)!)
         return
       case 'item.delta':
         this.#delta(event.itemId, event.turnId, event.textDelta)
         return
       case 'item.completed':
         this.#complete(event.item)
+        this.#track(this.item(event.item.id)!)
         if (event.item.type === 'error') this.#error = event.item.text
         return
       case 'thread.error':
+        this.#history = undefined
         this.#running = false
         this.#activeTurnId = undefined
         this.#approvals = []
@@ -109,17 +152,21 @@ export class ThreadModel {
       case 'approval.requested':
         if (!this.#approvals.some((request) => request.id === event.request.id)) {
           this.#approvals = [...this.#approvals, event.request]
+          this.#bind(event.request)
         }
         return
       case 'approval.resolved':
+        this.#resume(event.id, event.resolvedAt)
         this.#approvals = this.#approvals.filter((request) => request.id !== event.id)
         return
       case 'user_input.requested':
         if (!this.#userInputs.some((request) => request.id === event.request.id)) {
           this.#userInputs = [...this.#userInputs, event.request]
+          this.#bind(event.request)
         }
         return
       case 'user_input.resolved':
+        this.#resume(event.id)
         this.#userInputs = this.#userInputs.filter((request) => request.id !== event.id)
         return
       default:
@@ -144,10 +191,14 @@ export class ThreadModel {
           ? { ...item, status: 'completed' as const }
           : item,
       )
+    this.#history = undefined
     this.#items = [...before, ...items]
     this.#above = older.#above
     this.#reindex()
     this.#turnStarted = { ...older.#turnStarted, ...this.#turnStarted }
+    this.#latestTurn ??= older.#latestTurn
+    this.#lastDiff ??= older.#lastDiff
+    this.#turnStatus = { ...older.#turnStatus, ...this.#turnStatus }
     this.#turnEnded = { ...older.#turnEnded, ...this.#turnEnded }
     this.#model ??= older.#model
   }
@@ -165,6 +216,7 @@ export class ThreadModel {
     const { shortened: _cut, ...rest } = whole
     this.#view = undefined
     // A step its turn ended without completing stays settled.
+    this.#touch(index)
     this.#items[index] = { ...known, ...rest, status: known.status }
   }
 
@@ -185,8 +237,10 @@ export class ThreadModel {
 
   removeLocalMessage(id: string): void {
     const index = this.#index.get(id)
-    if (index === undefined || !id.startsWith(LOCAL_PREFIX)) return
+    if (index === undefined || !id.startsWith(LOCAL_PREFIX) || this.#items[index]!.turnId !== '')
+      return
     this.#view = undefined
+    this.#history = undefined
     this.#items = this.#items.filter((item) => item.id !== id)
     this.#reindex()
   }
@@ -195,16 +249,39 @@ export class ThreadModel {
   setRunning(running: boolean): void {
     if (this.#running === running) return
     this.#view = undefined
+    this.#history = undefined
     this.#running = running
     if (!running) this.#activeTurnId = undefined
   }
 
   view(): ThreadView {
-    this.#view ??= {
-      items: this.#items.slice(),
+    if (this.#view) return this.#view
+    // Keep an immutable prefix, and only snapshot the part that can still change.
+    // The full array is assembled only for consumers that explicitly request it.
+    if (!this.#history) {
+      // A late background check or local prompt may follow a still-streaming
+      // answer. Find the first live item once, not the last contiguous run.
+      const id = this.#activeTurnId
+      const start = this.#items.findIndex((item) =>
+        id !== undefined ? item.turnId === id : item.status === 'started',
+      )
+      this.#history = this.#items.slice(0, start < 0 ? this.#items.length : start)
+    }
+    const history = this.#history
+    const active = this.#items.slice(history.length)
+    let all: readonly Item[] | undefined
+    this.#view = {
+      get items() {
+        return (all ??= active.length ? history.concat(active) : history)
+      },
       running: this.#running,
       activeTurnId: this.#activeTurnId,
+      doing: this.#workWords,
+      waitingSteps: this.#waitingSteps,
       turnStarted: this.#turnStarted,
+      latestTurn: this.#latestTurn,
+      lastDiff: this.#lastDiff,
+      turnStatus: this.#turnStatus,
       turnEnded: this.#turnEnded,
       plan: this.#plan,
       approvals: this.#approvals,
@@ -213,10 +290,88 @@ export class ThreadModel {
       model: this.#model,
       error: this.#error,
     }
+    parts.set(this.#view, { history, active })
     return this.#view
   }
 
+  // The desktop names parallel work on starts and completions, never on a text delta.
+  #track(item: Item) {
+    if (item.turnId !== this.#activeTurnId || item.subagent?.check) return
+    if (item.type === 'message' || item.type === 'reasoning' || item.type === 'plan') {
+      if (item.role === 'user') return
+      this.#doing.movesOn()
+      if (item.type === 'message' && item.status === 'completed')
+        this.#doing.announces(leadOf(item.text ?? ''))
+    } else if (item.status !== 'started') this.#doing.ended(item.id)
+    else if (item.type === 'notice') this.#doing.waits(item.id, item.text ?? '')
+    else {
+      const row = toolRows(item.id, item, '')[0]
+      if (row) this.#doing.runs(item.id, { words: doingOf(row), helper: !!row.helper })
+      for (const request of [...this.#approvals, ...this.#userInputs]) this.#bind(request)
+    }
+    this.#workWords = this.#doing.words
+  }
+
+  // Bind by id first. Some adapters give the request an id of its own.
+  #bind(request: ApprovalRequest | UserInputRequest) {
+    if (this.#waiting.has(request.id)) return
+    const question = 'questions' in request
+    const matches = (item: Item) => {
+      if (item.status !== 'started' || this.#waitingSteps.has(item.id)) return false
+      if (question)
+        return (
+          item.turnId === request.turnId &&
+          item.type === 'tool_call' &&
+          (item.id === request.id ||
+            /^(AskUserQuestion|request_user_input)\b/i.test(item.text ?? ''))
+        )
+      if (item.turnId !== this.#activeTurnId) return false
+      if (request.kind === 'command')
+        return (
+          item.type === 'command' &&
+          (item.id === request.id ||
+            (!!request.command && item.command?.trim() === request.command.trim()))
+        )
+      if (request.kind === 'file_change')
+        return (
+          item.type === 'file_change' &&
+          (item.id === request.id ||
+            (!!item.path && !!request.path && samePath(item.path, request.path)))
+        )
+      return item.id === request.id
+    }
+    const exact = this.item(request.id)
+    const step = exact && matches(exact) ? exact : this.#items.findLast(matches)
+    if (!step) return
+    this.#waiting.set(request.id, step.id)
+    this.#waitingSteps = new Set(this.#waiting.values())
+  }
+
+  #resume(id: string, at = Date.now()) {
+    const step = this.#waiting.get(id)
+    if (!step) return
+    this.#waiting.delete(id)
+    this.#waitingSteps = new Set(this.#waiting.values())
+    const index = this.#index.get(step)
+    if (index === undefined) return
+    const item = this.#items[index]!
+    this.#touch(index)
+    if (item.status === 'started') this.#items[index] = { ...item, createdAt: at }
+  }
+
   #append(item: Item): void {
+    // A check can arrive after another turn started. Keep it on the history
+    // side of the split so later deltas never have to revisit that history.
+    if (item.subagent?.check && this.#activeTurnId && item.turnId !== this.#activeTurnId) {
+      const first = this.#items.findIndex((entry) => entry.turnId === this.#activeTurnId)
+      if (first >= 0) {
+        this.#history = undefined
+        this.#items.splice(first, 0, item)
+        this.#reindex()
+        return
+      }
+    }
+    if (!this.#activeTurnId || item.turnId !== this.#activeTurnId) this.#history = undefined
     this.#index.set(item.id, this.#items.length)
     this.#items.push(item)
   }
@@ -231,6 +386,7 @@ export class ThreadModel {
     const local = existing.id.startsWith(LOCAL_PREFIX) && existing.turnId === ''
     // Completion is final; a late or replayed start never reopens finished work.
     if (!local && existing.status !== 'started') return
+    this.#touch(index)
     this.#items[index] = {
       ...item,
       ...(!item.text && existing.text ? { text: existing.text } : {}),
@@ -254,6 +410,7 @@ export class ThreadModel {
     }
     const existing = this.#items[index]!
     if (existing.status !== 'started') return
+    this.#touch(index)
     this.#items[index] = { ...existing, text: (existing.text ?? '') + text }
   }
 
@@ -265,6 +422,7 @@ export class ThreadModel {
     }
     const { text, shortened } = this.#items[index]!
     // A completion without text keeps what streamed in.
+    this.#touch(index)
     this.#items[index] = {
       ...item,
       ...(!item.text && text ? { text, ...(shortened ? { shortened } : {}) } : {}),
@@ -277,6 +435,7 @@ export class ThreadModel {
     for (let index = 0; index < this.#items.length; index += 1) {
       const item = this.#items[index]!
       if (item.status === 'started' && item.turnId === turnId) {
+        this.#touch(index)
         this.#items[index] = { ...item, status: item.type === 'notice' ? 'failed' : 'completed' }
       }
     }

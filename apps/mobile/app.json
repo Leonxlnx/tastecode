@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "TasteCode",
+    "name": "Syntax",
     "slug": "tastecode",
     "scheme": "tastecode",
     "version": "0.1.0",
@@ -12,13 +12,39 @@
       "icon": "./assets/tastecode.icon",
       "supportsTablet": true,
       "deploymentTarget": "26.0",
+      "buildNumber": "3",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "infoPlist": {
-        "NSCameraUsageDescription": "TasteCode uses the camera to scan the pairing code your computer shows, and to take photos you attach to a message.",
-        "NSLocalNetworkUsageDescription": "TasteCode connects to TasteCode on your computer over your local network."
+        "UIApplicationSceneManifest": {
+          "UIApplicationSupportsMultipleScenes": false,
+          "UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [
+              {
+                "UISceneConfigurationName": "Default Configuration",
+                "UISceneClassName": "TasteWindowScene",
+                "UISceneDelegateClassName": "$(PRODUCT_MODULE_NAME).SceneDelegate"
+              }
+            ]
+          }
+        },
+        "NSCameraUsageDescription": "Syntax uses the camera to scan the pairing code your computer shows, and to take photos you attach to a message.",
+        "NSLocalNetworkUsageDescription": "Used to reach Syntax on your computer over your local network. Chats connect directly.",
+        "NSMicrophoneUsageDescription": "Used while you dictate a message. Speech is turned into text on this iPhone.",
+        "NSMicrophoneUsageDescription~ipad": "Used while you dictate a message. Speech is turned into text on this iPad.",
+        "NSSpeechRecognitionUsageDescription": "Turns what you dictate into a message, on this iPhone.",
+        "NSSpeechRecognitionUsageDescription~ipad": "Turns what you dictate into a message, on this iPad.",
+        "UIBackgroundModes": ["fetch"],
+        "BGTaskSchedulerPermittedIdentifiers": [
+          "dev.tastecode.mobile.refresh",
+          "dev.tastecode.mobile.outbox"
+        ]
       },
       "appleTeamId": "28726K5AS9"
     },
     "plugins": [
+      "./plugins/with-alerts.js",
       [
         "expo-build-properties",
         {
