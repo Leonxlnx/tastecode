@@ -212,6 +212,10 @@ export function stepsIn(rows: ChatRowOf[], start = 0) {
   return steps
 }
 
+/** How many steps the turn that begins at the row `start` took: those after its message. */
+export const stepsOfTurn = (rows: ChatRowOf[], start: number) =>
+  stepsIn(rows, afterMessage(rows, start))
+
 /** How many of a turn's newest stretches stay in sight while it goes on. */
 const IN_SIGHT = 2
 

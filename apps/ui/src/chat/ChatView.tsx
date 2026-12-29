@@ -117,7 +117,7 @@ import {
   lineAfter,
   lineOver,
   sightOf,
-  stepsIn,
+  stepsOfTurn,
   type ChatRowOf,
   type EarlierRow,
   type Row,
@@ -1312,7 +1312,7 @@ export function ChatView({
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
   const lined = working || nowAfter === lineFor
-  const steps = lined ? stepsIn(rows, starts.at(-1)) : 0
+  const steps = lined ? stepsOfTurn(rows, newest) : 0
   const nowLine = lined ? (
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
