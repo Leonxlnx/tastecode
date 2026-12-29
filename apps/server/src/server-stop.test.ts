@@ -379,3 +379,47 @@ it('calls the start of a new chat off, by the name its window gave it', async ()
   expect(agents[0]!.ended).toBe(false)
   line.client.terminate()
 })
+
+it('keeps a held message back whose Send now came in one piece with a Stop', async () => {
+  const line = await connect(await serve())
+  const threadId = await newChat(line)
+  await line.ask('thread.sendTurn', { threadId, text: 'long', clientSubmissionId: 'long' })
+  await line.ask('thread.sendTurn', { threadId, text: 'next', clientSubmissionId: 'next' })
+  await line.answered(line.atOnce(stop(threadId, 'first stop'))[0]!)
+  await settle()
+  const sendNow: [string, object, string] = [
+    'thread.steerQueuedTurn',
+    { threadId, queuedTurnId: 'next' },
+    'send now',
+  ]
+  // The agent is there: it may have been handed the message, and was stopped then.
+  agents[0]!.interrupts = 0
+  await line.answered(line.atOnce(sendNow, stop(threadId, 'second stop'))[1]!)
+  await expectStopped(line, threadId, 'next')
+  line.client.terminate()
+})
+
+it('does the same for a chat whose agent has to come back first', async () => {
+  let line = await connect(await serve())
+  const threadId = await newChat(line)
+  await line.ask('thread.sendTurn', { threadId, text: 'long', clientSubmissionId: 'long' })
+  await line.ask('thread.sendTurn', { threadId, text: 'next', clientSubmissionId: 'next' })
+  line.client.terminate()
+  await running!.close()
+  line = await connect(await serve())
+  begun = []
+  hold = new Promise(() => {})
+  const { items } = await line.ask('thread.queue', { threadId })
+  const [sent, stopped] = line.atOnce(
+    ['thread.steerQueuedTurn', { threadId, queuedTurnId: (items[0] as { id: string }).id }],
+    stop(threadId),
+  )
+  await expect(line.answered(stopped!)).resolves.toHaveProperty('result')
+  await expect(line.answered(sent!)).resolves.toHaveProperty('error')
+  expect(begun.every(({ cancel }) => cancel?.aborted)).toBe(true)
+  // It waits on, for the next word of the person.
+  await expect(line.ask('thread.queue', { threadId })).resolves.toMatchObject({
+    items: [{ text: 'next' }],
+  })
+  line.client.terminate()
+})

@@ -6303,14 +6303,18 @@ export class Orchestrator {
             throw new Error('turn cancelled by panic stop or shutdown')
           if (stops.cancelled) throw new Error('turn cancelled while resuming')
         }
-        // An access mode change resumes the chat itself, in its new mode.
-        const approvalChange = this.#approvalChanges.get(threadId)
-        if (approvalChange) await approvalChange.catch(() => undefined)
-        stoppedMeanwhile()
-        // It goes to the account picked for the chat, as a new prompt does.
-        await this.#movedFirst(threadId)
-        stoppedMeanwhile()
-        await this.#ensureThread(threadId)
+        const ready = async () => {
+          // An access mode change resumes the chat itself, in its new mode.
+          const approvalChange = this.#approvalChanges.get(threadId)
+          if (approvalChange) await approvalChange.catch(() => undefined)
+          stoppedMeanwhile()
+          // It goes to the account picked for the chat, as a new prompt does.
+          await this.#movedFirst(threadId)
+          stoppedMeanwhile()
+          await this.#ensureThread(threadId)
+        }
+        // Before anything is awaited: a Stop can be read right behind it.
+        await this.#readBeforeResume(threadId, ready)
         stoppedMeanwhile()
         return this.#sendHeldQueuedTurn(threadId, queuedTurnId)
       })
@@ -9023,9 +9027,12 @@ export class Orchestrator {
           return
         }
         if (incoming.length === 0) return
-      } else if (this.#settlingStops.has(threadId) && this.#promptsAfterStop.has(threadId)) {
+      } else if (
+        (this.#settlingStops.has(threadId) && this.#promptsAfterStop.has(threadId)) ||
+        (this.#resumeCancels.has(threadId) && !this.isTurnRunning(threadId))
+      ) {
         // The agent still ends what the last Stop was for; this one is for the prompt sent since,
-        // which waits for that and goes nowhere now.
+        // which waits for that and goes nowhere now. So does a held one picked to go now.
         this.#resumeStops.invalidate(threadId)
         this.#holdQueue(threadId, by)
         this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
