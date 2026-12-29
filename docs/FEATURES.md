@@ -121,22 +121,51 @@ Implementation lanes and release criteria: [PROVIDERS.md](./PROVIDERS.md).
 - [ ] `v1` Opt-in crash reporting
 - [ ] `v2` Desktop notifications when a turn completes
 
-## Phone — `nightly`
+## Phone (local work on `dev`)
 
-On `dev` the desktop side of pairing (Settings › Phone) is not in the designer's interface yet;
-it returns as its own draft pull request. The phone app and the server side are unchanged.
+Syntax for iPhone and iPad. Checks mark features in the code. Only simulators have been
+tried. Camera, dictation, alert delivery and Windows remain untested. iOS decides when
+background sends run. Neither those sends nor a switch from Wi-Fi to mobile data has
+been tested on a real device.
+Pair with a matching dev build. Packaged desktop pairing waits for #3148, #3149 and #3057.
 
-- [x] Pair by scanning a code in Settings › Phone, or by pasting its link; end-to-end encrypted link pinned to the computer
-- [x] Reach the computer over Wi-Fi or Tailscale, reconnecting on its own
-- [x] Every chat from the desktop, with live status (working, needs you) and search
+- [x] Pair from Settings › Phone or the command palette. Scan a code, pick a saved picture or paste a one-time link pinned to the computer
+- [x] Rename paired phones, see their route and last connection, and remove one to stop its tabs and checks and pause its schedules
+- [x] Reach the computer over Wi-Fi or Tailscale, check the connection, reconnect and catch up on missed events
+- [x] Computers. Add and switch computers in Devices or switch from a chat title. A different key with a familiar name needs confirmation. Each computer has its own saved chats, drafts, alerts and outbox. Forget removes its local data and asks the computer to remove this phone. If offline, remove it there too
+- [x] Outbox. Send a prompt and pictures offline, even for a new chat. Side chats also use the outbox. New chats can get a generated title unless you rename them. See what waits on the phone and what reached the computer. Resume an upload and check the message ID after a lost reply. Only the active computer receives waiting prompts
+- [x] Queue. Open Queue from the chat filters. Edit, move, remove or send a waiting message now. Both devices see the same computer queue. The last edit wins. Resume a paused queue or choose to continue once at the plan reset, even with the phone offline
+- [x] Needs You, pinned, unread, archived and snoozed chats. Search by title or content and filter by project, device, agent, model or status
+- [x] Set text size and font, name the computer, inspect device keys and check saved addresses
 - [x] Continue any chat; turns from either device stream on both
-- [x] One setup per chat on both devices: model, reasoning, speed (Fast) and access level, and the same queued prompts, reorderable from either
+- [x] One setup per chat on both devices: model, reasoning, speed (Fast) and access level, and shared model visibility
 - [x] Start a chat: project, provider and model, reasoning level, access level, private checkout
 - [x] Approve or deny, answer the agent's questions, queue and steer prompts, stop a turn
 - [x] Add a project by browsing the computer's folders
-- [x] Attach photos
-- [x] Review a chat's uncommitted changes
-- [ ] Push notifications when a turn needs you or finishes
+- [x] Take or attach photos, and draw on one or drop numbered notes before sending it
+- [x] Review a chat's uncommitted changes in one scroll and comment on lines
+- [x] First-run setup, and a connection check that names what is in the way
+- [x] Opens on the last chats before the computer answers; saved history is read-only and new prompts can wait offline
+- [x] Search inside chats, slash commands, on-device dictation, drafts that survive a relaunch
+- [x] Alerts while the app is open or was just left, links to a chat or a new draft, Home Screen shortcuts
+- [x] iPad layout. Show the list, chat and review together when the window is wide enough
+- [x] Chats and projects. Filter, pin, rename, archive, snooze, wake, keep active or delete chats. Archive quiet chats, start without a project, continue in another project and rename or remove projects from the sidebar
+- [x] Transcript. See current work, elapsed time, a summary and changed files with line counts. Expand steps to read commands, output and changes
+- [x] Chat tools. Start a side chat and read subagent transcripts. Preview a file change before approval when a matching live step has the full patch. Only one device can answer each question or approval request. Decisions need a live link
+- [x] Review and recovery. Keep drafts and unsent notes on this device. Check file contents against the preview before restore. Review changes by turn, keep or reject a file or block, save line notes for later or add them to a draft. Undo a review, undo or put back a turn's changes or restore a checkpoint and undo the restore. Undo history is lost when the computer restarts
+- [x] Git. Switch or create branches, select files, save a commit draft with its selected files, commit, undo a commit and push the confirmed commit ID. Older desktops refuse push and restore from this phone
+- [x] Pull requests. Browse by status, check out a confirmed revision, create a pull request, read files, checks and comments, post a comment and change reviewers. Mark ready or draft, update the branch, merge, set auto-merge, close or reopen when available. Commits open on GitHub
+- [x] Project terminals. Open and switch shells, send special keys, select text, run or repeat a script and close a tab. Watch and type in shared project tabs. See which device opened a terminal when available. Provider jobs stay private
+- [x] Schedules. Schedule once, daily or on chosen weekdays. Add steps, edit, run now, pause, resume or remove. Continue, retry or end a run. Times use the computer's clock
+- [x] Background work. List and stop tasks, set or stop Until This Passes, check a turn, stop a check or put the result in chat. Stop Everything is in Settings › General
+- [x] Parallel runs. Start the same prompt with several agents, open each chat, stop the group, keep a result or remove a checkout
+- [x] Agent settings. Choose agents, edit notes and set helper preferences
+- [x] Accounts. Add a managed or detected account, rename, select or remove it. Check plans, pool recommendations and reset times. Start or cancel sign-in, sign out or enter a provider API key. Sign in to GitHub by device code, switch accounts or sign out
+- [x] Models. Pin models and revisit recent picks per computer. Show or hide models, set new chat defaults per account and change runtime and context where offered. Check for agent updates, install or update
+- [x] Skills and MCP. Choose the account and project. Install skills from a computer folder and turn them on or off. Add or replace HTTPS servers, hide, restore, remove, reload, reconnect or start sign-in on the computer. Header values are write-only
+- [x] Settings. Search settings, choose light, dark or system appearance and mute individual chats while the app runs. Share send behavior during a turn, bullets, thinking, desktop alerts and used or remaining limits with the computer
+- [x] Prompts and usage. Save, edit and remove prompts. Read account limits and usage history
+- [ ] Encrypted alerts while the app is closed. The relay and notification extension are in the code. The relay is not deployed
 - [ ] Android
 
 ## Not doing

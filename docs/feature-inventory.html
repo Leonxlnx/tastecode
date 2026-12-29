@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-25 night/1225 d9cac19fe</span>
+        <span class="meta">2026-12-28 dev 58588b5d8</span>
       </div>
     </div>
 
@@ -537,13 +537,35 @@
                 >Subagents report their progress
                 <span
                   class="ui ui-yes"
-                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Subagents panel, which opens each one (#2714)."
                   >new UI</span
                 >
                 <span class="d"
                   >a subagent's own thread stays out of the chat; the spawning item reports its
                   name, tool count, newest tool, tokens, duration, answer and end state; a wait that
                   names no subagents reads Subagents finished instead of counting one</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Voice messages: record in the chat box and send the recording itself
+                <span
+                  class="ui ui-yes"
+                  title="A microphone by the model while it hears audio; the message plays in the chat."
+                  >new UI</span
+                >
+                <span class="d"
+                  >For models that hear audio: Codex by its model list, OpenCode by its catalog (not
+                  through its own OpenAI connection), Antigravity's Gemini models from agy 1.6.4,
+                  and ACP agents that take audio. Send while recording sends it at once; Stop puts
+                  it in the box to send with words. In the chat it has play, its waveform and its
+                  length, also after a restart. While the agent works it waits in the queue. A model
+                  that does not hear gets the recording as a file, and the box says so. Settings,
+                  General, Voice messages turns the microphone off; it is on to begin with. Not in
+                  the phone app</span
                 ></span
               ></label
             >
@@ -563,7 +585,7 @@
                   and Design hide while Plus keeps accepting files. Account credentials stay inside
                   the adapter. The button follows the provider's last voice status at once while the
                   status is read again, instead of a placeholder; Not offered in v1: the chat box
-                  has no microphone unless the interface is built with VITE_DICTATION=1</span
+                  dictates only in an interface built with VITE_DICTATION=1</span
                 ></span
               ></label
             >
@@ -743,7 +765,7 @@
                 >Subagents report their progress
                 <span
                   class="ui ui-yes"
-                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Subagents panel, which opens each one (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -772,9 +794,9 @@
                   history. The shell commands and monitors still running (a local server a turn
                   started, for instance) are listed in the right panel's Background tasks tool, one
                   row each named by its chat's title, with Stop, which asks Claude Code to stop that
-                  task (backgroundTasks.list, .changed and .stop; helpers stay in the Helpers tool);
-                  The list is read again after a reconnect and after Stop, and a row says that its
-                  task is stopping or why it could not be stopped</span
+                  task (backgroundTasks.list, .changed and .stop; subagents stay in the Subagents
+                  panel); The list is read again after a reconnect and after Stop, and a row says
+                  that its task is stopping or why it could not be stopped</span
                 ></span
               ></label
             >
@@ -1129,7 +1151,7 @@
                 >Subagents report their progress
                 <span
                   class="ui ui-yes"
-                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Subagents panel, which opens each one (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -1913,7 +1935,7 @@
                 >Queued prompts are editable and reorderable by drag handle before they fire
                 <span
                   class="ui ui-part"
-                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); each row has Edit (back into the chat box with its words and pictures, read back as pictures while the message waits; not for a message with a file attached; a row whose picture path is listed while the chat is read again still gets it) and Remove, also for rows held after a Stop or a restart (G-10); Move up and Move down (#2722) are in the code but drawn nowhere; no drag handle. After a Stop, or a turn that failed on an account the held readings show full (a plan limit; fix/queue-holds-at-limit), they wait until you send again (#2751). The card's note follows what the server says (#2973 adds an optional held to the queue state; #2975): &#8220;Waits until you send again&#8221; only while a Stop or a plan limit holds them (at once on the window's own Stop), &#8220;Sends when the agent finishes&#8221; while the server sends them one per turn."
+                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); each row has Edit (back into the chat box with its words and pictures, read back as pictures while the message waits; not for a message with a file attached; a row whose picture path is listed while the chat is read again still gets it) and Remove, also for rows held after a Stop or a restart (G-10); Move up and Move down follow the shared order on the queue card. There is no drag handle. After a Stop, or a turn that failed on an account the held readings show full (a plan limit; fix/queue-holds-at-limit), they wait until you send again, resume the queue or choose to continue at the plan reset. The card's note follows what the server says (#2973 adds an optional held to the queue state; #2975): &#8220;Waits until you send again&#8221; only while a Stop or a plan limit holds them (at once on the window's own Stop), &#8220;Sends when the agent finishes&#8221; while the server sends them one per turn."
                   >new UI: partial, gap 8</span
                 >
                 <span class="d"
@@ -2593,7 +2615,7 @@
                 >Subagent rows for Claude Code, Codex and Grok
                 <span
                   class="ui ui-yes"
-                  title="Helper rows with name, task, tools, tokens, a live clock or how it ended; each opens in the Helpers tool (#2714)."
+                  title="Subagent rows with name, task, tools, tokens, a live clock or how it ended; each opens in the Subagents panel (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -2669,21 +2691,21 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >a cold open shows the newest thirty turns (twelve on the phone) or 800 kB of
-                  them, whichever comes first, and fetches more as the reader nears the top, keeping
-                  the row being read in place; a page can begin inside a very long turn, whose
-                  prompt then stands above it; long output, long commands and the changes of a turn
-                  arrive as their first and last part and are read whole when their row is opened; a
-                  quiet pill says when earlier messages are loading and offers a retry if a page
-                  fails; find in chat and search jumps load the remaining turns in one read whose
-                  reply closing find drops (the request still completes), and find says when that
-                  read failed and offers a retry; a restore or a rewritten provider history reopens
-                  from the newest page, and so does a background chat compacted to save memory, with
-                  its earlier turns restored; the chat's place is kept when earlier turns go in by
-                  reading the column height only then, just before they are inserted, and never
-                  after a streamed piece or a step of the turn window (#3324); the ten chats that
-                  went out of sight last come back at once; an older one is let go and read again
-                  when it is opened</span
+                  >a cold open shows the newest thirty turns (up to twelve on the phone, fewer on
+                  slow links) or 800 kB of them, whichever comes first, and fetches more as the
+                  reader nears the top, keeping the row being read in place; a page can begin inside
+                  a very long turn, whose prompt then stands above it; long output, long commands
+                  and the changes of a turn arrive as their first and last part and are read whole
+                  when their row is opened; a quiet pill says when earlier messages are loading and
+                  offers a retry if a page fails; find in chat and search jumps load the remaining
+                  turns in one read whose reply closing find drops (the request still completes),
+                  and find says when that read failed and offers a retry; a restore or a rewritten
+                  provider history reopens from the newest page, and so does a background chat
+                  compacted to save memory, with its earlier turns restored; the chat's place is
+                  kept when earlier turns go in by reading the column height only then, just before
+                  they are inserted, and never after a streamed piece or a step of the turn window
+                  (#3324); the ten chats that went out of sight last come back at once; an older one
+                  is let go and read again when it is opened</span
                 ></span
               ></label
             >
@@ -2785,7 +2807,7 @@
                 >Turn navigation, jump between turns
                 <span
                   class="ui ui-new"
-                  title="Alt+Up and Alt+Down, Ctrl+G's Your messages and the rail are in the new interface (feat/ui-chat-navigator, landed; checked by verify-a)."
+                  title="Alt+Up and Alt+Down, Ctrl+G's Your messages are in the new interface (feat/ui-chat-navigator, landed; checked by verify-a)."
                   >new in his UI</span
                 >
                 <span class="d"
@@ -2811,11 +2833,9 @@
                   away stops following a streaming answer and a step past your last message goes
                   back to the end and follows it; Ctrl+G (Mac ⌃G) or the palette's "Go to a
                   message…" opens an index of your messages, newest first, with time and how each
-                  answer went, a filter, arrows, Enter and Escape; a rail at the column's right edge
-                  draws one mark per message you sent, spaced by order, marks the one at the view's
-                  top (an IntersectionObserver, no layout reads) and goes to a message on a click;
-                  opening a finished turn's work keeps the view at its line, and closing it at the
-                  end of the chat follows new text again</span
+                  answer went, a filter, arrows, Enter and Escape; opening a finished turn's work
+                  keeps the view at its line, and closing it at the end of the chat follows new text
+                  again</span
                 ></span
               ></label
             >
@@ -2840,6 +2860,23 @@
                   >Stop in the chat box, or Escape in the chat or with the focus nowhere; an Escape
                   that closes a menu, a slider or an input method's list stops nothing, and with
                   find open it closes find first</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A compaction is a line in the chat, not a message
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >/compact shows as Compacting context with its time, then as Context compacted in
+                  44s in the same place, with how many tokens are left where the agent says it; no
+                  message, no Worked for, nothing to copy. It says when it was stopped or why it did
+                  not work. Chats read from Claude Code and T3 Code, compactions an agent does by
+                  itself, the side chat and Copy as Markdown read the same; an agent that answers
+                  /compact in prose keeps the message and its answer (checked with Claude Code
+                  2.1.358, live and from its history)</span
                 ></span
               ></label
             >
@@ -2996,7 +3033,7 @@
                 >Image viewer overlay for attached and produced images
                 <span
                   class="ui ui-yes"
-                  title="Pictures attached or shown in replies open over the window, with zoom and Download (#2713). A reply's screenshot by absolute path is asked for again while the server still refuses it (it hands it out once the reply is complete), so it shows without reopening the chat (verify-a); a relative path stays words."
+                  title="Pictures in the chat box, in your messages, in the queue and in replies open in one viewer over the window, at once as the mouse goes down: the whole picture in the first frame, with its name, Copy, Download and Close; a press on it shows its own size, a pinch or + − 0 zoom, dragging moves it (#2713). A reply's screenshot by absolute path is asked for again while the server still refuses it (it hands it out once the reply is complete), so it shows without reopening the chat (verify-a); a relative path stays words."
                   >new UI</span
                 ></span
               ></label
@@ -3812,7 +3849,7 @@
                 >
                 <span class="d"
                   >compact picker for Changes, Terminal, Browser, Files, Side chat, Background
-                  tasks, Parallel runs, Helpers, Chat info and Simulator (the most used first,
+                  tasks, Parallel runs, Subagents, Chat info and Simulator (the most used first,
                   #3312) that stacks into one column in a narrow right panel. Each panel has
                   independent tool tabs, a + menu, and an upper-right X; the right panel's X hides
                   the panel and keeps every tab, Browser page and running terminal for the next
@@ -3933,10 +3970,28 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Start an independent sidebar chat with start_thread
+                <span
+                  class="ui ui-yes"
+                  title="The new chat appears in the sidebar. Its answer stays in that chat."
+                  >new UI</span
+                >
+                <span class="d"
+                  >a running chat can use list_agent_models to choose a provider, model and effort
+                  for a separate chat. It sends a new prompt and shares the current checkout. Ask
+                  first and a change to a provider the user did not name require approval. The two
+                  chats can be stopped and closed separately.</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Start subagents on another provider
                 <span
                   class="ui ui-na"
-                  title="The server gives agents the tools; the Agents tab is gap 30."
+                  title="The server gives agents the tools; the Subagents tab is gap 30."
                   >server or adapter</span
                 >
                 <span class="d"
@@ -3967,12 +4022,12 @@
                 >Subagents on other providers only with the user's word
                 <span
                   class="ui ui-yes"
-                  title="Settings › Agents › Sub-agents sets whether sub-agents may run on other agents (#2723); the first start does not ask; the server’s rule applies."
+                  title="Settings › Agents › Subagents sets whether sub-agents may run on other agents (#2723); the first start does not ask; the server’s rule applies."
                   >new UI</span
                 >
                 <span class="d"
                   >the server refuses a subagent on a provider other than the chat's own unless
-                  Settings › Agents › Sub-agents allows other providers (off until the user turns it
+                  Settings › Agents › Subagents allows other providers (off until the user turns it
                   on), or the user's newest prompt names that provider or one of its models;
                   ask-mode chats still ask before every start; only words the user typed count, and
                   only for that turn: logs, quotes, pasted files, web addresses and file names do
@@ -3987,7 +4042,7 @@
                 >Subagents on other accounts
                 <span
                   class="ui ui-yes"
-                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; Sub-agents has a switch for it, off until turned on, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview). Wording undecided."
+                  title="The Subagents row ends with the account&#8217;s address when a subagent runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; Subagents has a switch for it, off until turned on, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview). Wording undecided."
                   >new UI</span
                 >
                 <span class="d"
@@ -4025,21 +4080,21 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Agents tab lists the chat's subagents
+                >Subagents tab lists native and cross-provider subagents
                 <span
                   class="ui ui-yes"
-                  title="The Helpers tool lists the chat’s helpers, running ones first (#2714)."
+                  title="The Subagents panel shows the provider and model on a separate line."
                   >new UI</span
                 >
                 <span class="d"
-                  >the engine's own subagents and the ones TasteCode started on another provider, a
-                  Running group above a Finished group, newest first; each row shows its name, the
-                  engine and model for another provider, its task, tools, tokens and time, and
-                  "Needs approval" while it waits; a failed one's row ends with the first line of
-                  its error after "Failed · &lt;ago&gt;", cut with an ellipsis, and the whole error
-                  in the row's tooltip; rows on transcript pages not loaded yet come from
-                  thread.subagents; a hidden tab neither subscribes nor asks, and streamed text
-                  never rescans the list</span
+                  >Running appears above Done, newest first. Each row shows the name, provider,
+                  reported model, task, tools, tokens and time. A native subagent with no model
+                  information says "Model not reported". "Needs you" marks a pending question or
+                  approval. A failed subagent's row ends with the first line of its error after
+                  "Failed · &lt;ago&gt;", cut with an ellipsis, and the whole error in the row's
+                  tooltip; rows on transcript pages not loaded yet come from thread.subagents; a
+                  hidden tab neither subscribes nor asks, and streamed text never rescans the
+                  list</span
                 ></span
               ></label
             >
@@ -4047,10 +4102,10 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Open a subagent from the Agents tab
+                >Open a subagent from the Subagents tab
                 <span
                   class="ui ui-yes"
-                  title="Pressing a helper in the Helpers tool opens what it was asked and its conversation (#2714)."
+                  title="Pressing a subagent in the Subagents panel opens what it was asked and its conversation (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4080,7 +4135,7 @@
                 >Subagents on another provider follow their chat
                 <span
                   class="ui ui-yes"
-                  title="The server stops, ends and deletes them with their chat and asks through the approval card; the Helpers tool shows them, and Stop ends one TasteCode started (#2714)."
+                  title="The server stops, ends and deletes them with their chat and asks through the approval card; the Subagents panel shows them, and Stop ends one TasteCode started (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4136,7 +4191,7 @@
                 >Subagents wait for room instead of being refused
                 <span
                   class="ui ui-yes"
-                  title="The Helpers tool and the chat's row say Waiting its turn."
+                  title="The Subagents panel and the chat's row say Waiting its turn."
                   >new UI</span
                 >
                 <span class="d"
@@ -4154,7 +4209,7 @@
                 >Subagents go on after a restart
                 <span
                   class="ui ui-yes"
-                  title="Settings &gt; Agents &gt; Sub-agents &gt; Go on after a restart. Wording undecided."
+                  title="Settings &gt; Agents &gt; Subagents &gt; Go on after a restart. Wording undecided."
                   >new UI</span
                 >
                 <span class="d"
@@ -5853,9 +5908,8 @@
                   >pnpm dev sets it; every other build hides Settings › Phone and never opens the
                   phone port, even when an earlier dev build left access on, and refuses turning it
                   on or pairing with "Phone access is not part of this build."; turning it off and
-                  removing a paired phone still work; a tester of a dev installer sets
-                  HARNESS_PHONE_ACCESS=1 as a user environment variable (Windows: setx
-                  HARNESS_PHONE_ACCESS 1) and quits and restarts TasteCode</span
+                  removing a paired phone still work. Packaged desktop pairing waits for #3148,
+                  #3149 and #3057</span
                 ></span
               ></label
             >
@@ -5863,21 +5917,22 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Pair a phone from Settings › Phone with a one-time code
+                >Pair from Settings › Phone or the command palette with a one-time code
                 <span
                   class="ui ui-yes"
                   title="Pair a phone shows a QR code, Copy link and the time left (#2717)."
                   >new UI</span
                 >
                 <span class="d"
-                  >the code is a tastecode://pair link drawn as a QR code: the computer's X25519
-                  key, port, local name, Wi-Fi and Tailscale addresses and a secret that expires
-                  after ten minutes; the first phone to present it pairs and the code closes; Copy
-                  link puts the same link on the clipboard for a phone that cannot scan, and the
-                  phone finds it in whatever is pasted (a message sent to oneself) and clears the
-                  clipboard once paired; a spent or expired code is refused with the reason; phone
-                  access is off until turned on, and turning it off closes every link while phones
-                  stay paired</span
+                  >Pair a phone turns on access. The palette reuses a live code. Reach shows the
+                  listening port and addresses. The code is a tastecode://pair link drawn as a QR
+                  code: the computer's X25519 key, port, local name, Wi-Fi and Tailscale addresses
+                  and a secret that expires after ten minutes; the first phone to present it pairs
+                  and the code closes; Copy link puts the same link on the clipboard for a phone
+                  that cannot scan, and the phone finds it in whatever is pasted (a message sent to
+                  oneself) and clears an unchanged, single pasted pairing link once paired; a spent
+                  or expired code is refused with the reason; phone access is off until turned on,
+                  and turning it off closes every link while phones stay paired</span
                 ></span
               ></label
             >
@@ -5895,7 +5950,10 @@
                   accepts only private, link-local, loopback and 100.64.0.0/10 peers. It refuses an
                   Origin header and limits failed handshakes. Pairing requires proof of the new
                   session keys. Each direction rotates its key every 4,096 records. Invalid records
-                  close the link. The phone checks the link on wake and on network changes.</span
+                  close the link. The phone probes idle links and checks on wake. It can verify a
+                  new route before dropping the old one. Large replies travel in parts. Selected
+                  reads and pushes use compression. A short gap replays missed events, a longer one
+                  reloads state.</span
                 ></span
               ></label
             >
@@ -5910,8 +5968,10 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >name, paired date, Connected or last seen; Remove forgets the phone's key and
-                  closes its links</span
+                  >local name, Rename, paired date, route, Connected or last seen; Remove shows what
+                  will stop, forgets the key, closes links, clears alerts, stops its tabs and
+                  checks, cancels pending sign-ins and automatic continues and pauses its schedules.
+                  Existing chat turns and runs continue. Settings reports cleanup failures</span
                 ></span
               ></label
             >
@@ -5919,14 +5979,13 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >A phone may only read and drive chats
-                <span class="ui ui-na" title="The server’s allowlist; pairing is gap 1."
-                  >server or adapter</span
-                >
+                >A paired phone can run commands on the computer
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
-                  >phones get a method allowlist: chats, models, access levels, folders, images,
-                  change review; terminals, installs, credentials, MCP and pairing stay on the
-                  desktop, and phones never receive pairing or preview pushes</span
+                  >phone-policy.ts lists allowed calls and pushes. The computer chooses install
+                  commands. Provider keys only go in. Pairing other devices, spending resets and
+                  granting computer use stay on the computer. A shell has the computer user’s
+                  rights. No independent review of phone permissions yet</span
                 ></span
               ></label
             >
@@ -5950,18 +6009,17 @@
                 <span class="ui ui-na">phone app, unaffected</span>
                 <span class="d"
                   >Expo with every screen in UIKit (Swift, Liquid Glass), with the desktop's Tabler
-                  icons; pinned chats on top, then the chats that need you (a failed chat until it
-                  is opened on the phone), then one group per project in order of its newest chat,
-                  each by last activity; each project's bold name and chat count, rows without
-                  separators; the name folds its group away to the name and its chat count, kept on
-                  the phone, and search shows every chat again; each row names its provider by the
-                  desktop's logo and its model (the agent's default when it has none of its own),
-                  and its project where the group does not; filters by project, device, agent, model
-                  and status, search and new chat at the bottom; pin and archive by swipe, and pin,
-                  rename or archive by holding a chat, shared with the desktop at once; models
-                  offered only from the providers added on the desktop, as it adds or removes them,
-                  with each signed-in account of a provider (Claude Code (Team)); Settings ›
-                  Appearance sets the app's text size and font; reconnects on its own after sleep,
+                  icons; Needs You first, including unseen failures, then Pinned, then one group per
+                  project in order of its newest chat, each by last activity; each project's bold
+                  name and chat count, rows without separators; the name folds its group away to the
+                  name and its chat count, kept on the phone, and search shows every chat again;
+                  each row names its provider by the desktop's logo and its model (the agent's
+                  default when it has none of its own), and its project where the group does not;
+                  filters by project, device, agent, model and status, search and new chat at the
+                  bottom; pin and archive by swipe, and pin, rename or archive by holding a chat,
+                  shared with the desktop at once; models from the shared agent roster, with each
+                  signed-in account of a provider (Claude Code (Team)); Settings › Appearance sets
+                  the app's text size, font and appearance; reconnects on its own after sleep,
                   network changes and server restarts</span
                 ></span
               ></label
@@ -5987,7 +6045,7 @@
                   checkout from the new chat's title; photo attachments; rename, pin and archive
                   from the chat title; the changed lines' count opens Changes; a very long turn
                   loads in parts while scrolling up, and a long command or thought is read whole
-                  when it is opened (type check and tests only, not built with Xcode)</span
+                  when it is opened</span
                 ></span
               ></label
             >
@@ -6001,6 +6059,366 @@
                   >browses the home folder, other drives and mounted volumes without hidden folders,
                   files or links; git repositories show an Add button; search filters the open
                   folder's list by name; Changes shows the chat checkout's uncommitted diff</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >iPhone app: first run, connection help and what is in the way
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >one welcome page before the camera is asked for, then Scan Code or Other Ways for
+                  Paste and saved pictures (a link is found inside other text); a failed link names
+                  its cause and one action: Local Network off, no network, Syntax not answering,
+                  phone access off, a code that no longer works, versions that do not match; Check
+                  Connection tries each known address without touching the live link; the connection
+                  banner opens the same page</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >iPhone app: opens on saved chats
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >the last list and up to 80 rows of the last five opened chats, at most 6 MB,
+                  shown before the computer answers and marked Saved copy; new prompts can wait
+                  locally, approvals and answers need a live link. Protected and left out of
+                  backups. Desktop removal keeps saved work. Forget clears only that computer’s copy
+                  on the phone</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >iPhone app: search in chats, slash commands, dictation, drafts
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >titles at once, then words inside chats, one row per chat; / lists the agent's
+                  commands as you type; the microphone uses only Apple's on-device speech and is
+                  absent where on-device speech is unavailable; unsent text and pictures survive a
+                  relaunch, protected and left out of backups</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >iPhone app: draw on a picture, review changes line by line
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >ink in three colours and numbered notes, exported at the picture's own size,
+                  notes added to the message; changes in one scroll with line numbers, syntax
+                  colours, changed words, folding and viewed marks; tap or drag over lines to
+                  comment, Add to Message puts notes and code in the draft; approvals show the
+                  command or file first, then the folder, and cannot be tapped while the panel
+                  moves; an answer given on the computer says so</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >iPhone app: alerts, links and Home Screen shortcuts
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >two switches, a chat needs you (approval, question, error) and a chat finishes;
+                  local alerts while the app is open, shortly after it is left and when iOS
+                  refreshes it in memory; an alert carries the chat's title and never its content;
+                  tastecode://chat/&lt;id&gt; opens a known chat and tastecode://new fills a draft
+                  in a known project without sending; New Chat and up to three chats from the app
+                  icon</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Test status
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Local work on dev. Simulators only. No real device, camera, dictation, alert
+                  delivery or Windows check yet. Phone access is dev only. iOS decides when
+                  background sends run. Neither background sending nor Wi-Fi to mobile data handover
+                  has been tested on hardware</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Computers
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Add and switch computers in Devices or switch from a chat title. A different key
+                  with a familiar name needs confirmation. Each computer has its own saved chats,
+                  drafts, alerts and outbox. Forget removes its local data and asks the computer to
+                  remove this phone. If offline, remove it there too</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Outbox
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Send a prompt and pictures offline, even for a new chat. Side chats also use the
+                  outbox. New chats can get a generated title unless you rename them. See what waits
+                  on the phone and what reached the computer. Resume an upload and check the message
+                  ID after a lost reply. Only the active computer receives waiting prompts</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Queue
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Open Queue from the chat filters. Edit, move, remove or send a waiting message
+                  now. Both devices see the same computer queue. The last edit wins. Resume a paused
+                  queue or choose to continue once at the plan reset, even with the phone
+                  offline</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: iPad layout
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Show the list, chat and review together when the window is wide enough</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Chats and projects
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Filter, pin, rename, archive, snooze, wake, keep active or delete chats. Archive
+                  quiet chats, start without a project, continue in another project and rename or
+                  remove projects from the sidebar</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Transcript
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >See current work, elapsed time, a summary and changed files with line counts.
+                  Expand steps to read commands, output and changes</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Chat tools
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Start a side chat and read subagent transcripts. Preview a file change before
+                  approval when a matching live step has the full patch. Only one device can answer
+                  each question or approval request. Decisions need a live link</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Review and recovery
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Keep drafts and unsent notes on this device. Check file contents against the
+                  preview before restore. Review changes by turn, keep or reject a file or block,
+                  save line notes for later or add them to a draft. Undo a review, undo or put back
+                  a turn's changes or restore a checkpoint and undo the restore. Undo history is
+                  lost when the computer restarts</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Git
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Switch or create branches, select files, save a commit draft with its selected
+                  files, commit, undo a commit and push the confirmed commit ID. Older desktops
+                  refuse push and restore from this phone</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Pull requests
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Browse by status, check out a confirmed revision, create a pull request, read
+                  files, checks and comments, post a comment and change reviewers. Mark ready or
+                  draft, update the branch, merge, set auto-merge, close or reopen when available.
+                  Commits open on GitHub</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Project terminals
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Open and switch shells, send special keys, select text, run or repeat a script
+                  and close a tab. Watch and type in shared project tabs. See which device opened a
+                  terminal when available. Provider jobs stay private</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Schedules
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Schedule once, daily or on chosen weekdays. Add steps, edit, run now, pause,
+                  resume or remove. Continue, retry or end a run. Times use the computer's
+                  clock</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Background work
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >List and stop tasks, set or stop Until This Passes, check a turn and stop a
+                  check. Stop Everything is in Settings › General</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Parallel runs
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Start the same prompt with several agents, open each chat, stop the group, keep a
+                  result or remove a checkout</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Agent settings
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d">Choose agents, edit notes and set helper preferences</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Accounts
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Add a managed or detected account, rename, select or remove it. Check plans, pool
+                  recommendations and reset times. Start or cancel sign-in, sign out or enter a
+                  provider API key. Sign in to GitHub by device code, switch accounts or sign
+                  out</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Models
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Pin models and revisit recent picks per computer. Show or hide models, set new
+                  chat defaults per account and change runtime and context where offered. Check for
+                  agent updates, install or update</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Skills and MCP
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Choose the account and project. Install skills from a computer folder and turn
+                  them on or off. Add or replace HTTPS servers, hide, restore, remove, reload,
+                  reconnect or start sign-in on the computer. Header values are write-only</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Settings
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Search settings, choose light, dark or system appearance and mute individual
+                  chats while the app runs. Share send behavior during a turn, bullets, thinking,
+                  desktop alerts and used or remaining limits with the computer</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Prompts and usage
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >Save, edit and remove prompts. Read account limits and usage history</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Syntax for iPhone and iPad: Remote alerts
+                <span class="ui ui-na">phone app, unaffected</span>
+                <span class="d"
+                  >The computer encrypts alerts for the iOS notification extension. Delivery while
+                  the app is closed needs the relay and Apple push service. The relay is not
+                  deployed</span
                 ></span
               ></label
             >
@@ -6427,15 +6845,14 @@
                   run's chat still works, when its account is at a plan limit, or when the project's
                   folder is gone or the project was removed; nothing starts, and no run's agent is
                   prompted, while the app quits; Full access needs a confirmation on every save,
-                  edits included; only the app's own window may make, change, pause, run or remove a
-                  schedule (not a phone, a page or a local process); a run never carries computer
-                  use; Settings › Schedules lists them with the next run, the last run's time and
-                  result, Run now, Pause or Resume, Edit and Remove; a project's menu has
-                  Schedules…, which opens that list with the project's schedules alone; a schedule
-                  runs once a day also when the clock or the time zone goes back, and at the right
-                  time in the hour a clock change skips or repeats; editing its name or time keeps
-                  effort, speed, account and model; one whose project was removed shows its folder
-                  as "name (removed)"</span
+                  edits included; the app's own window or a paired phone can make, change, pause,
+                  run or remove a schedule; a run never carries computer use; Settings › Schedules
+                  lists them with the next run, the last run's time and result, Run now, Pause or
+                  Resume, Edit and Remove; a project's menu has Schedules…, which opens that list
+                  with the project's schedules alone; a schedule runs once a day also when the clock
+                  or the time zone goes back, and at the right time in the hour a clock change skips
+                  or repeats; editing its name or time keeps effort, speed, account and model; one
+                  whose project was removed shows its folder as "name (removed)"</span
                 ></span
               ></label
             >
@@ -7126,7 +7543,7 @@
                 >Snooze a chat
                 <span
                   class="ui ui-yes"
-                  title="features/sidebar/snooze.ts, ChatList.tsx. Not in the phone app’s list until it is back; no system notification when it returns."
+                  title="features/sidebar/snooze.ts, ChatList.tsx. The phone lists these under Snoozed and offers Wake Now. No system notification when a chat returns."
                   >new UI</span
                 >
                 <span class="d"
