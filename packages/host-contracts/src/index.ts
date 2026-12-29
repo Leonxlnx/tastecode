@@ -830,7 +830,15 @@ export type ChatItem =
       state: 'open' | 'answered' | 'skipped'
       answers?: Record<string, string>
     } & ChatQuestionRowExtras)
-  | { id: string; kind: 'notice'; text: string; tone?: 'warn' }
+  | {
+      id: string
+      kind: 'notice'
+      text: string
+      tone?: 'warn'
+      /** A line a long turn can have many of: the conversation was compacted, the service was
+          asked again until it answered, the chosen mode allowed a step. */
+      of?: 'compaction' | 'retry' | 'allowed'
+    }
   | { id: string; kind: 'wrap'; recap: string; ask?: string; replies?: string[]; closed?: boolean }
   | {
       id: string

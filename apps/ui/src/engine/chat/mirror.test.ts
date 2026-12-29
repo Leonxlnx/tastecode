@@ -1153,7 +1153,7 @@ describe('asks', () => {
     expect(chat.approvalOf('ask:a1')).toBeUndefined()
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'ask:a1', state: 'running' }),
-      { id: 'mode:a1', kind: 'notice', text: 'Allowed by Full access' },
+      { id: 'mode:a1', kind: 'notice', text: 'Allowed by Full access', of: 'allowed' },
     ])
     // The line names the mode that answered; a server that names none gets the plain form.
     for (const [mode, text] of [
@@ -1163,12 +1163,39 @@ describe('asks', () => {
     ] as const) {
       const one = run([started(), { type: 'approval.requested', request }])
       one.apply({ type: 'approval.resolved', id: 'a1', by: 'mode', ...(mode ? { mode } : {}) }, 10)
-      expect(one.history().items.at(-1)).toEqual({ id: 'mode:a1', kind: 'notice', text })
+      expect(one.history().items.at(-1)).toEqual({
+        id: 'mode:a1',
+        kind: 'notice',
+        text,
+        of: 'allowed',
+      })
     }
     // Answered elsewhere without a mode: no line.
     const other = run([started(), { type: 'approval.requested', request }])
     other.apply({ type: 'approval.resolved', id: 'a1' }, 10)
     expect(other.history().items.some((item) => item.kind === 'notice')).toBe(false)
+  })
+
+  it('says once that the mode allowed all that waited for a yes', () => {
+    const asks = ['a1', 'a2', 'a3'].map((id): DomainEvent => ({
+      type: 'approval.requested',
+      request: { ...request, id },
+    }))
+    const answers = ['a1', 'a2', 'a3'].map((id): DomainEvent => ({
+      type: 'approval.resolved',
+      id,
+      by: 'mode',
+      mode: 'full',
+    }))
+    const lines = (chat: ChatMirror) =>
+      chat.history().items.filter((one) => one.kind === 'notice').length
+    expect(lines(run([started(), ...asks, ...answers]))).toBe(1)
+    const read = mirror()
+    read.replay(log([started(), ...asks, ...answers]))
+    expect(lines(read)).toBe(1)
+    // One allowed later, after more work, is said there.
+    const step = begin({ id: 'c9', type: 'command', command: 'npm test' })
+    expect(lines(run([started(), asks[0]!, answers[0]!, step, asks[1]!, answers[1]!]))).toBe(2)
   })
 
   it('keeps the line when the chat is read again from its log, after a restart', () => {
@@ -1186,6 +1213,7 @@ describe('asks', () => {
       id: 'mode:a1',
       kind: 'notice',
       text: 'Allowed by Auto-approve',
+      of: 'allowed',
     })
   })
 

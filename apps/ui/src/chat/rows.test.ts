@@ -308,6 +308,46 @@ describe('chatRowsOf', () => {
     ).toEqual(['u1', 'work[steps:1,x0,steps:1]', 'q1', 'n1', 'w1', 'x1', 'turn1'])
   })
 
+  it('keeps the last of the compactions in sight, the others where they happened', () => {
+    const line = (id: string, of: string) =>
+      ({ id, kind: 'notice', text: 'x', of }) as unknown as ChatItem
+    const work = [
+      user('u1'),
+      tool('t1'),
+      line('c1', 'compaction'),
+      tool('t2'),
+      line('r1', 'retry'),
+      text('x0', 'on it'),
+      tool('t3'),
+      line('a1', 'allowed'),
+      line('c2', 'compaction'),
+      tool('t4'),
+      line('r2', 'retry'),
+    ]
+    expect(chatRowsOf([...work, text('x1', 'done'), turn('turn1')]).rows.map(name)).toEqual([
+      'u1',
+      'work[steps:1,c1,steps:1,r1,x0,steps:1,a1,steps:1]',
+      'c2',
+      'r2',
+      'x1',
+      'turn1',
+    ])
+    // The same while the turn goes on.
+    const going = [...work, text('x1', 'next'), tool('t5'), text('x2', 'and'), tool('t6')]
+    const { rows, starts } = chatRowsOf(going)
+    const folded = foldEarlier(rows, starts.at(-1)!, sightOf(rows, starts.at(-1)!))
+    expect(folded.map(name)).toEqual([
+      'u1',
+      'earlier[steps:1,c1,steps:1,r1,x0,steps:1,a1,steps:1]',
+      'c2',
+      'r2',
+      'x1',
+      'steps:1',
+      'x2',
+      'steps:1',
+    ])
+  })
+
   it('keeps a question in sight that the agent stopped waiting for', () => {
     const letGo = (id: string, how: object) =>
       ({ ...question(id, 'answered'), letGo: how }) as unknown as ChatItem

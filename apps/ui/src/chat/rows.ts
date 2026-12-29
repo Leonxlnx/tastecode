@@ -114,15 +114,25 @@ const drawsNothing = (row: Row) =>
   row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking' && !step.text)
 const hasTool = (row: Row) => row.kind === 'steps' && row.items.some((step) => step.kind === 'tool')
 
+/** Which of the lines a long turn can have many of a row is. */
+const oneOfMany = (row: Row) =>
+  row.kind === 'item' && row.item.kind === 'notice' ? row.item.of : undefined
+
 /** What of a turn's rows stays in sight when they fold: what doesn't fold, and what the agent
-    said to a message of yours sent meanwhile. */
+    said to a message of yours sent meanwhile. Of the times the conversation was compacted only
+    the last does: with the work between them folded away they would all stand in one place, and
+    each has its own in what folds. So with the times the service was asked again; what the
+    chosen mode allowed is said beside its step. */
 function stays(rows: Row[]) {
   const kept: Row[] = []
+  const last = new Map(rows.map((row) => [oneOfMany(row), row]))
   // A message sent meanwhile whose reply is still to come.
   let asked = false
   for (const row of rows) {
     if (isUserRow(row)) asked = true
-    if (!folds(row) || (asked && isAnswer(row))) kept.push(row)
+    const of = oneOfMany(row)
+    const stand = of ? of !== 'allowed' && last.get(of) === row : !folds(row)
+    if (stand || (asked && isAnswer(row))) kept.push(row)
     if (isAnswer(row)) asked = false
   }
   return kept

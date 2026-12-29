@@ -45,7 +45,7 @@ import { leadOf } from './lead'
 import { withPaths } from './images'
 import { endedWithTurn, yetToStart } from './helpers'
 import { checkOf, withCheck } from './checks'
-import { parseToolCall } from '../core/dev'
+import { joinedWaits, parseToolCall, waitKind } from '../core/dev'
 import {
   askedTool,
   askedWith,
@@ -159,6 +159,8 @@ type Dev = {
   counted?: boolean
   /** The page a command serves, as its output said it. */
   page?: string | undefined
+  /** The last row there was when it began, for a line that is drawn once it is over. */
+  after?: string | undefined
 }
 
 /** How the server names a turn it read from a chat another app saved (provider-history.ts). */
@@ -211,6 +213,8 @@ type Ask = {
 }
 
 type Question = { request: UserInputRequest; row?: string }
+
+type NoticeRow = Extract<ChatItem, { kind: 'notice' }>
 
 /** How a question ended that nobody answered (`user_input.resolved`). */
 function letGoOf(
@@ -295,6 +299,9 @@ export class ChatMirror {
   private listed = new Set<string>()
   /** The server's item behind a tool's row. */
   private readonly steps = new Map<string, string>()
+  /** What each line of a compaction or a retry tells: two of a kind with nothing to see between
+      them are one row, and either can be told again. */
+  private readonly waits = new Map<string, Array<{ item: string; text: string }>>()
   private errors = 0
   /** The row of a turn that ended on a stop just now: the server's restart notice, if it
       comes next, marks it cut off. */
@@ -594,7 +601,9 @@ export class ChatMirror {
       const notice = item.notice
       // An agent's own line in its words (a session that started without some of its tools).
       if (!notice && item.text) {
-        this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
+        const row = was?.row ?? item.id
+        const after = was ? was.after : this.items.at(-1)?.id
+        this.devs.set(item.id, { row, item, seen: was?.seen ?? this.now(), after })
         // One still open is something the agent waits for by itself: the line of the turn under
         // way says it, and the chat keeps a line of its own once it knows how it went. One the
         // turn ended in leaves none: the turn says how it ended.
@@ -602,7 +611,7 @@ export class ChatMirror {
         if (waits) this.doing.waits(item.id, item.text)
         else this.doing.ended(item.id)
         this.tellDoing()
-        if (item.status === 'completed') this.put({ id: item.id, kind: 'notice', text: item.text })
+        if (item.status === 'completed') this.lineOf(item, item.text, after)
         return
       }
       if (!notice) return
@@ -621,6 +630,52 @@ export class ChatMirror {
       return
     }
     this.did(item, was)
+  }
+
+  /** An agent's own line, where what it tells of began (there it stands in a log too), or in the
+      line before it that tells the same. */
+  private lineOf(item: Item, text: string, after: string | undefined): void {
+    const of = waitKind(text)
+    const kind = of ? { of } : {}
+    const dev = this.devs.get(item.id)!
+    if (this.at.has(dev.row)) {
+      const told = (this.waits.get(dev.row) ?? []).map((one) =>
+        one.item === item.id ? { ...one, text } : one,
+      )
+      this.waits.set(dev.row, told)
+      const all = told.map((one) => one.text)
+      const whole = all.length > 0 ? all.reduce((a, b) => joinedWaits(a, b) ?? b) : text
+      return this.put({ id: dev.row, kind: 'notice', text: whole, ...kind })
+    }
+    const place = (this.at.get(after ?? '') ?? this.items.length - 1) + 1
+    const before = of && this.lineBefore(place)
+    const joined =
+      before && this.devs.get(before.id)?.item.turnId === item.turnId
+        ? joinedWaits(before.text, text)
+        : undefined
+    if (before && joined) {
+      dev.row = before.id
+      this.waits.get(before.id)?.push({ item: item.id, text })
+      return this.put({ ...before, text: joined })
+    }
+    if (of) this.waits.set(item.id, [{ item: item.id, text }])
+    this.put({ id: item.id, kind: 'notice', text, ...kind })
+    if (place < this.items.length - 1) {
+      this.items.splice(place, 0, ...this.items.splice(this.items.length - 1, 1))
+      this.reindex()
+      if (!this.quiet) this.resetOwed = true
+    }
+    this.aboveUnsent(item.id)
+  }
+
+  /** The line that ends at `place`, with nothing to see between the two. */
+  private lineBefore(place: number): NoticeRow | undefined {
+    for (let index = place - 1; index >= 0; index -= 1) {
+      const row = this.items[index]!
+      if (row.kind === 'notice') return row
+      if ((row.kind !== 'thinking' && row.kind !== 'text') || row.live || row.text?.trim()) break
+    }
+    return undefined
   }
 
   /** Another agent's check of a turn: part of that turn's end, wherever the chat is by now. */
@@ -1402,7 +1457,12 @@ export class ChatMirror {
     if (!ask) return
     // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
     // a log too, where it stands after the step it allowed.
-    if (by !== undefined) this.note(`mode:${id}`, allowedBy(by ?? undefined), false)
+    if (by !== undefined) {
+      const text = allowedBy(by ?? undefined)
+      // Every ask that was open when the mode was chosen is answered at once: said once.
+      if (this.lineBefore(this.items.length)?.text !== text)
+        this.put({ id: `mode:${id}`, kind: 'notice', text, of: 'allowed' })
+    }
     if (!ask.row) {
       this.asks.delete(id)
       // In a log: the step it was about, if that runs, does so from the answer on.
@@ -1756,8 +1816,8 @@ export class ChatMirror {
   }
 
   /** A line of the engine's own in the chat (a message that couldn't be sent, say). */
-  note(id: string, text: string, warn = true): void {
-    this.put({ id, kind: 'notice', text, ...(warn ? { tone: 'warn' as const } : {}) })
+  note(id: string, text: string): void {
+    this.put({ id, kind: 'notice', text, tone: 'warn' })
   }
 
   /** The line a move shows while it runs, above the message it is for; the server's own line

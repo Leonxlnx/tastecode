@@ -45,6 +45,7 @@ export {
   PASSED_ON_PREFIX,
   UNTIL_PROMPT_PREFIX,
 } from '@harness/contracts'
+export { joinedWaits, waitKind } from '@harness/contracts/waits'
 export { parseToolCall, toolArgumentSnippet } from '../lib/tool-call-text.js'
 
 /** The server may have taken a request whose answer was lost (the transport's
