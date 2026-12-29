@@ -1064,6 +1064,11 @@
   color: var(--yl-error);
 }
 
+/* Why a row's own button didn't work starts where that row's words do. */
+.f-set__body .yl-set__sheet > :is(.f-dev-issue, .yl-room > .yl-acc__inner > .f-dev-issue) {
+  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
+}
+
 .f-set__body .yl-set__ask {
   gap: 8px;
   color: var(--nd-text-2);
@@ -1177,6 +1182,12 @@
   border-radius: 0;
   background: none;
   box-shadow: none;
+}
+
+/* A note is about the row over it: it stands close to that one, and clear of the next. */
+.f-set__body .yl-set__form .yl-set__note {
+  padding-top: 0;
+  padding-bottom: 8px;
 }
 
 .f-set__body .yl-np__label {
@@ -1595,6 +1606,39 @@
 /* Without an arrow after it, its dots end where the rows do. */
 .yl-set__line:not([data-arrow-free], :has(> .yl-set__row > .yl-dd__chevron)) > .f-acc-more-button {
   margin-right: -8px;
+}
+
+/* With more than one button on it, a narrow row keeps whose account it is, and the buttons stand under
+   those words; its menu and its arrow stay where every other account has them. */
+@container settings (width < 520px) {
+  .f-set__body .yl-set__account > .yl-set__line:has(> .yl-set__btn ~ .yl-set__btn) {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding-bottom: 12px;
+  }
+
+  .f-set__body .yl-set__line:has(> .yl-set__btn ~ .yl-set__btn) > .yl-set__row {
+    flex: 1 0 100%;
+    min-height: 36px;
+    padding-right: 37px;
+  }
+
+  .f-set__body .yl-set__line:has(> .yl-set__btn ~ .yl-set__btn) > .yl-set__row > .yl-dd__chevron {
+    top: 17px;
+    bottom: auto;
+    margin: 0;
+  }
+
+  .f-set__body .yl-set__row + .yl-set__btn:has(~ .yl-set__btn) {
+    margin-left: var(--f-set-lead);
+  }
+
+  .f-set__body .yl-set__line:has(> .yl-set__btn ~ .yl-set__btn) > .f-acc-more-button {
+    position: absolute;
+    top: 11px;
+    right: 32px;
+    margin: 0;
+  }
 }
 
 .f-acc-more-button:is(:hover, [aria-expanded='true']) {

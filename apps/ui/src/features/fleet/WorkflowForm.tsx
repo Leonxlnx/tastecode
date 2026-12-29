@@ -108,7 +108,7 @@ export function WorkflowForm({
       <Fold>
         {daily && (
           <>
-            <Field label="Time" value={time} placeholder="09:00" onChange={setTime} />
+            <Field label="Time" type="time" value={time} placeholder="09:00" onChange={setTime} />
             <p className="yl-set__note">
               This computer’s time, while the app is running. It runs on the last commit, and only
               when the project has no uncommitted edits.

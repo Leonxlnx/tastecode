@@ -53,6 +53,7 @@
 .f-flow-offer > input {
   flex: none;
   margin: 0;
+  accent-color: var(--yl-accent);
 }
 
 .f-flow-file > span {
