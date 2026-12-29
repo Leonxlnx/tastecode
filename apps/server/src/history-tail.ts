@@ -727,8 +727,12 @@ function shortened(entry: HistoryEntry): HistoryEntry {
   return event === entry.event ? entry : { ...entry, event }
 }
 
+/** A row a page can begin at. Not a line of the chat: two of a kind may have to be one. */
 function isStep(event: DomainEvent): boolean {
-  return event.type === 'item.started' || event.type === 'item.completed'
+  return (
+    (event.type === 'item.started' || event.type === 'item.completed') &&
+    event.item.type !== 'notice'
+  )
 }
 
 function isPrompt(event: DomainEvent, turn: string): boolean {
