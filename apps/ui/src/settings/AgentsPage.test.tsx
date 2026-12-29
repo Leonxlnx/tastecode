@@ -94,6 +94,18 @@ describe('Settings › Agents: what each account offers', () => {
     expect(lineButtons()).toEqual([[], [], ['Sign in'], ['Sign in']])
   })
 
+  it('puts an arrow only on an account that has something to open, its place kept free on the others', () => {
+    const lines = [...page.querySelectorAll('.yl-set__account > .yl-set__line')]
+    // Signed in, being checked, a failure that is said in full, and signed out: nothing more to say.
+    expect(lines.map((line) => !!line.querySelector('[aria-expanded] > .yl-dd__chevron'))).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ])
+    expect(lines.every((line) => line.hasAttribute('data-arrow-free'))).toBe(true)
+  })
+
   it('names the account in use only where there is another one, and which limit apart from its share', () => {
     const tags = () => [...page.querySelectorAll('.yl-set__tag')].map((one) => one.textContent)
     expect(tags()).toEqual(['In use'])

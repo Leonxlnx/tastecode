@@ -86,6 +86,12 @@ export function standingText(
   return { text, of: limit.label, high }
 }
 
+/** Whether its row has anything to open: its limits, or a word about them or about what is wrong. */
+const opens = (agent: Agent, account: AgentAccount) =>
+  account.limits.length > 0 ||
+  (!!account.signedIn && agent.can?.limits !== false) ||
+  (!!account.problem && isRawProblem(account.problem))
+
 /** An agent nobody is signed in to: the one thing to do, and nothing else. */
 function SignInFirst({ agent, account }: { agent: Agent; account: AgentAccount }) {
   const { problem } = account
@@ -117,17 +123,20 @@ function SignInFirst({ agent, account }: { agent: Agent; account: AgentAccount }
   )
 }
 
-/** One account. `alone`: the agent has no other, so it is always open. */
+/** One account. `alone`: the agent has no other, so it is always open. `arrows`: another one of the
+    agent's opens, so a row with nothing to open leaves the arrow's place free. */
 function Account({
   agent,
   account,
   now,
   alone,
+  arrows,
 }: {
   agent: Agent
   account: AgentAccount
   now: number
   alone: boolean
+  arrows: boolean
 }) {
   const inUse = agent.active === account.id
   const [opened, setOpen] = useState(inUse)
@@ -253,8 +262,8 @@ function Account({
       data-open={open ? '' : undefined}
       data-alone={alone || undefined}
     >
-      <div className="yl-set__line" data-big="">
-        {alone ? (
+      <div className="yl-set__line" data-big="" data-arrow-free={arrows ? '' : undefined}>
+        {alone || !opens(agent, account) ? (
           <div className="yl-set__row" data-still="">
             {words}
           </div>
@@ -437,6 +446,7 @@ export function AgentAccounts({ agent, now }: { agent: Agent; now: number }) {
     )
   const alone = agent.accounts.length === 1
   const first = alone && needsSignIn(agent.accounts[0]!)
+  const arrows = !alone && agent.accounts.some((account) => opens(agent, account))
   return (
     <div className="f-set-agent">
       {about && (
@@ -447,7 +457,7 @@ export function AgentAccounts({ agent, now }: { agent: Agent; now: number }) {
       {agent.problem && <p className="yl-set__hint yl-set__hint--high">{agent.problem}</p>}
       {agent.accounts.map((account) => (
         <div className="yl-set__sheet" key={account.id}>
-          <Account agent={agent} account={account} now={now} alone={alone} />
+          <Account agent={agent} account={account} now={now} alone={alone} arrows={arrows} />
         </div>
       ))}
       {agent.can?.accounts !== false && !first && (
