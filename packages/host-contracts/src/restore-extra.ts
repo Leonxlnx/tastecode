@@ -24,7 +24,7 @@ export type RestoreClientMessage =
   | { type: 'chat.changedSince'; id: string; chat: string; checkpoint: number }
   /** Puts the chat and its files back to a checkpoint; what's replaced is kept, so it can be
       undone (`undo` in the answer, `chat.restored`). The chat is then sent again whole. */
-  | { type: 'chat.restore'; id: string; chat: string; checkpoint: number }
+  | { type: 'chat.restore'; version?: string; id: string; chat: string; checkpoint: number }
   /** Undoes the last restore, files and chat, with the `undo` it gave: `chat.restored`. */
   | { type: 'chat.undoRestore'; id: string; chat: string; undo: string }
   /** Undoes the changes of a turn (`turn`: its end's item id), the newest that changed files,
@@ -47,6 +47,6 @@ export type RestoreHostMessage =
     }
   /** The files changed since a checkpoint (paths from the chat's folder), or why they
       couldn't be read. */
-  | { type: 'chat.changedSince'; id: string; files?: string[]; error?: string }
+  | { type: 'chat.changedSince'; version?: string; id: string; files?: string[]; error?: string }
   /** A restore, its undo or a turn's undo done (`undo`: what undoes a restore), or why not. */
   | { type: 'chat.restored'; id: string; ok: boolean; undo?: string; error?: string }

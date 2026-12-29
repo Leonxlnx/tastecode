@@ -22,6 +22,8 @@ export type AgentModel = {
   effort?: string
   /** Whether it sees attached images. Absent: the agent's `can.images` decides. */
   images?: boolean
+  /** Whether it hears a voice message as the recording itself. Absent: it doesn't. */
+  audio?: boolean
   family?: string
   /** Release date, YYYY-MM-DD. */
   released?: string

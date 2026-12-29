@@ -1590,14 +1590,18 @@ describe('protocol envelopes', () => {
       )
       expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
     }
-    // TasteCode's own project servers reach chats on every account, so these name none.
-    expect(
-      methods['mcp.add'].params.parse({
-        ...project,
-        server: { id: 'docs', enabled: false },
-        accountId: 'work-2',
-      }),
-    ).not.toHaveProperty('accountId')
+    // The account selects the inventory for an opaque phone ID. The edited server stays project-wide.
+    for (const method of ['mcp.add', 'mcp.update', 'mcp.remove'] as const) {
+      const call =
+        method === 'mcp.remove'
+          ? { ...project, serverId: 'docs' }
+          : { ...project, server: { id: 'docs', enabled: false } }
+      expect(methods[method].params.parse(call)).not.toHaveProperty('accountId')
+      expect(methods[method].params.parse({ ...call, accountId: 'work-2' }).accountId).toBe(
+        'work-2',
+      )
+      expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
+    }
     expect(methods['mcp.list'].params.safeParse({ ...project, accountId: '' }).success).toBe(false)
 
     const oauth = { ...project, serverId: 'docs', loginId: 'l1', success: true, error: null }

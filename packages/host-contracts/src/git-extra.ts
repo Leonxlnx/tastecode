@@ -26,6 +26,7 @@ export type RepoPullRequest = {
 
 /** What the folder's branch can do next. Absent fields: nothing to offer. */
 export type RepoState = {
+  headOid?: string
   /** The branch checked out; absent on a detached HEAD, before the first commit, or
       outside git. */
   branch?: string
@@ -84,7 +85,13 @@ export type RepoClientMessage =
   | { type: 'repo.branch'; id: string; path: string; inChat?: string; branch: string }
   /** Pushes the branch (publishes it on its first push). Never forces. Answered by
       `repo.pushed`. */
-  | { type: 'repo.push'; id: string; path: string; inChat?: string }
+  | {
+      type: 'repo.push'
+      expectedCheckout?: { branch: string; headOid: string }
+      id: string
+      path: string
+      inChat?: string
+    }
   /** Stops the commit or the push that runs in the folder. Not answered itself: what it
       stops answers, with an error. */
   | { type: 'repo.stop'; path: string; inChat?: string }

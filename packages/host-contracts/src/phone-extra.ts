@@ -11,6 +11,8 @@ export type PhoneAddress = { host: string; kind: 'lan' | 'tailscale' | 'hostname
 
 /** A phone paired with this computer. */
 export type PhoneDevice = {
+  path?: 'lan' | 'tailscale'
+  removalNote?: string
   id: string
   /** What the phone calls itself ("Karol’s iPhone"). */
   name: string

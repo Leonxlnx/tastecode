@@ -26,6 +26,8 @@ export const PhoneAddressSchema = z.object({
 export type PhoneAddress = z.infer<typeof PhoneAddressSchema>
 
 export const PhoneDeviceSchema = z.object({
+  path: z.enum(['lan', 'tailscale']).optional(),
+  removalNote: z.string().optional(),
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(80),
   pairedAt: z.number().int().nonnegative(),
@@ -36,6 +38,7 @@ export const PhoneDeviceSchema = z.object({
 export type PhoneDevice = z.infer<typeof PhoneDeviceSchema>
 
 export const PhoneAccessStatusSchema = z.object({
+  removalWarning: z.string().optional(),
   /**
    * False when this build keeps phone access off: the listener cannot start
    * and the desktop hides the feature. Absent (older servers) means available.
@@ -107,3 +110,15 @@ export const ProjectBrowseResultSchema = z.object({
   truncated: z.boolean(),
 })
 export type ProjectBrowseResult = z.infer<typeof ProjectBrowseResultSchema>
+
+/** Only over an authenticated phone link. Never include these in phone.status. */
+export const PhonePushSchema = z
+  .object({
+    grant: z.string().regex(/^[A-Za-z0-9_-]{80,768}$/),
+    publicKey: PhoneKeySchema,
+    binding: PhoneKeySchema,
+    needs: z.boolean(),
+    finished: z.boolean(),
+  })
+  .strict()
+export type PhonePush = z.infer<typeof PhonePushSchema>

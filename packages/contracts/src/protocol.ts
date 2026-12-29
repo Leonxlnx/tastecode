@@ -34,7 +34,12 @@ import {
   SubagentSettingsSchema,
   UsageSchema,
 } from './domain.js'
-import { PhoneAccessStatusSchema, PhonePairingSchema, ProjectBrowseResultSchema } from './phone.js'
+import {
+  PhonePushSchema,
+  PhoneAccessStatusSchema,
+  PhonePairingSchema,
+  ProjectBrowseResultSchema,
+} from './phone.js'
 import { SavedPromptSchema } from './saved-prompts.js'
 import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
@@ -201,6 +206,17 @@ export const TerminalSizeSchema = z.object({
   rows: z.number().int().min(1).max(1_000),
 })
 export type TerminalSize = z.infer<typeof TerminalSizeSchema>
+
+const TerminalScopeSchema = z.object({
+  projectPath: z.string().min(1),
+  threadId: z.string().min(1).optional(),
+})
+const TerminalStatusSchema = z.object({
+  status: z.enum(['running', 'exited', 'unknown']),
+  output: z.string(),
+  outputOffset: z.number().int().nonnegative(),
+  exitCode: z.number().int().nullable(),
+})
 
 export const ResponseSchema = z.union([
   z.object({ id: z.string(), result: z.unknown() }),
@@ -500,6 +516,9 @@ export const McpServerSchema = z.object({
    */
   origin: McpServerOriginSchema.optional(),
   enabled: z.boolean(),
+  /** A phone can replace HTTP settings without receiving the original address or secrets. */
+  httpEditable: z.boolean().optional(),
+  configuredHeaders: z.number().int().nonnegative().optional(),
   /** Vendor-global inventory may not expose its underlying transport. */
   transport: McpTransportSchema.optional(),
   /** Older live provider adapters may not report authentication state yet. */
@@ -710,6 +729,25 @@ export const AccountRuntimeSettingSchema = z.object({
   runtime: z.string().min(1),
 })
 export type AccountRuntimeSetting = z.infer<typeof AccountRuntimeSettingSchema>
+
+export const WorkPreferencesSchema = z
+  .object({
+    whileWorking: z.enum(['queue', 'now']),
+    limitDisplay: z.enum(['used', 'remaining']),
+    bullets: z.boolean(),
+    thinking: z.boolean(),
+    notify: z.enum(['all', 'needs-you', 'off']),
+  })
+  .strict()
+export type WorkPreferences = z.infer<typeof WorkPreferencesSchema>
+const GitHubLoginSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/)
+const GitHubStepSchema = z.discriminatedUnion('step', [
+  z.object({ step: z.literal('starting') }),
+  z.object({ step: z.literal('code'), code: z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/) }),
+  z.object({ step: z.literal('done') }),
+  z.object({ step: z.literal('failed') }),
+  z.object({ step: z.literal('idle') }),
+])
 
 export const SidebarSettingsSchema = z.object({
   mode: z.enum(['classic', 'inbox']),
@@ -1294,7 +1332,7 @@ export type ThreadSubagent = z.infer<typeof ThreadSubagentSchema>
  * the server so paired phones seed New Chat with the same source, model,
  * reasoning effort, service tier and access level.
  */
-export const ComposerDefaultsSchema = z.object({
+const ComposerChoiceSchema = z.object({
   provider: ProviderIdSchema,
   agent: z.string().min(1).max(200).optional(),
   connectionId: z.string().min(1).max(200).optional(),
@@ -1303,6 +1341,10 @@ export const ComposerDefaultsSchema = z.object({
   effort: z.string().min(1).max(80).optional(),
   serviceTier: z.string().min(1).max(80).optional(),
   approval: ApprovalModeSchema,
+})
+export const ComposerDefaultsSchema = ComposerChoiceSchema.extend({
+  /** Previously selected sources. The outer choice is still the next new chat. */
+  perSource: z.array(ComposerChoiceSchema).max(200).optional(),
 })
 export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
 
@@ -1430,6 +1472,22 @@ export const ProjectSessionsChangeSchema = z.object({
 })
 export type ProjectSessionsChange = z.infer<typeof ProjectSessionsChangeSchema>
 
+// A confirmation is tied to the checkout the person saw. Older clients omit it.
+const expectedCheckout = z
+  .object({
+    branch: z.string().min(1),
+    headOid: z
+      .string()
+      .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/)
+      .nullable(),
+    version: z.string().min(1).optional(),
+    targetOid: z
+      .string()
+      .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/)
+      .optional(),
+  })
+  .optional()
+
 /** Hunks of changed files that stay out of a commit, by the ids of the folder's diff. */
 const leftOutHunks = z
   .array(
@@ -1530,7 +1588,15 @@ export const methods = {
   },
   'providers.list': {
     params: z.object({}),
-    result: z.object({ providers: z.array(ProviderStatusSchema) }),
+    result: z.object({
+      providers: z.array(
+        ProviderStatusSchema.extend({
+          /** Whether the adapter accepts a key. No credential is returned. */
+          apiKey: z.boolean().optional(),
+          signOut: z.boolean().optional(),
+        }),
+      ),
+    }),
   },
   /** Context settings applied when a session launches or resumes. */
   'providers.contextSettings': {
@@ -1692,9 +1758,8 @@ export const methods = {
    * sign-ins and its own configuration are that account's, read and changed in
    * its config folder, and only the project's chats on that account answer or
    * reconnect. TasteCode's own project servers (`mcp.add`, `mcp.update`,
-   * `mcp.remove`) belong to the project and reach chats on every account, so
-   * those calls name none. Older servers ignore the field and answer for the
-   * default account.
+   * `mcp.remove`) reach chats on every account. Their optional account selects
+   * the inventory for resolving a phone's opaque ID. Older servers ignore it.
    */
   'mcp.list': {
     params: z.object({
@@ -1732,6 +1797,8 @@ export const methods = {
   'mcp.add': {
     params: z.object({
       provider: ProviderIdSchema,
+      /** Select the inventory used to resolve a phone's opaque id. The change remains project-wide. */
+      accountId: AccountIdSchema.optional(),
       projectPath: z.string().min(1),
       server: McpServerConfigSchema,
     }),
@@ -1740,6 +1807,8 @@ export const methods = {
   'mcp.update': {
     params: z.object({
       provider: ProviderIdSchema,
+      /** Select the inventory used to resolve a phone's opaque id. The change remains project-wide. */
+      accountId: AccountIdSchema.optional(),
       projectPath: z.string().min(1),
       server: McpServerConfigSchema,
     }),
@@ -1748,6 +1817,8 @@ export const methods = {
   'mcp.remove': {
     params: z.object({
       provider: ProviderIdSchema,
+      /** Select the inventory used to resolve a phone's opaque id. The change remains project-wide. */
+      accountId: AccountIdSchema.optional(),
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
     }),
@@ -1910,6 +1981,9 @@ export const methods = {
       repository: GitHubRepositoryNameSchema,
       number: z.number().int().positive(),
       action: PullRequestActionSchema,
+      expectedRevision: z
+        .object({ head: z.string().min(1), base: z.string().min(1), baseName: z.string().min(1) })
+        .optional(),
     }),
     result: PullRequestActionResultSchema,
   },
@@ -1934,6 +2008,7 @@ export const methods = {
    */
   'pullRequests.create': {
     params: PullRequestCreateSchema.extend({
+      expectedCheckout,
       projectPath: z.string().min(1),
       threadId: z.string().min(1).optional(),
     }),
@@ -1946,6 +2021,11 @@ export const methods = {
    */
   'pullRequests.checkout': {
     params: z.object({
+      expectedHeadOid: z
+        .string()
+        .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/)
+        .optional(),
+      expectedCheckout,
       path: z.string().min(1),
       repository: GitHubRepositoryNameSchema,
       number: z.number().int().positive(),
@@ -1972,7 +2052,7 @@ export const methods = {
       agent: z.string().min(1).optional(),
       accountId: AccountIdSchema.optional(),
     }),
-    result: AccountSchema,
+    result: AccountSchema.extend({ pendingLoginId: z.string().optional() }),
   },
   /**
    * Starts the vendor's real OAuth flow and returns the URL to open. The user
@@ -2102,10 +2182,13 @@ export const methods = {
   },
   'workspace.branches': {
     params: z.object({ path: z.string() }),
-    result: z.object({ branches: z.array(z.string()) }),
+    result: z.object({
+      branches: z.array(z.string()),
+      tips: z.record(z.string(), z.string()).optional(),
+    }),
   },
   'workspace.switchBranch': {
-    params: z.object({ path: z.string(), branch: z.string().min(1) }),
+    params: z.object({ expectedCheckout, path: z.string(), branch: z.string().min(1) }),
     result: z.object({
       branch: z.string().optional(),
       added: z.number(),
@@ -2128,6 +2211,7 @@ export const methods = {
    */
   'workspace.commit': {
     params: z.object({
+      expectedCheckout,
       projectPath: z.string().min(1),
       threadId: z.string().min(1).optional(),
       message: z
@@ -2153,6 +2237,7 @@ export const methods = {
    */
   'workspace.commitFiles': {
     params: z.object({
+      expectedCheckout,
       projectPath: z.string().min(1),
       threadId: z.string().min(1).optional(),
       message: z
@@ -2176,6 +2261,7 @@ export const methods = {
    */
   'workspace.undoCommit': {
     params: z.object({
+      expectedCheckout,
       projectPath: z.string().min(1),
       threadId: z.string().min(1).optional(),
       /** Full hash of the commit, as `workspace.commit` gave it. */
@@ -2190,6 +2276,7 @@ export const methods = {
    */
   'workspace.createBranch': {
     params: z.object({
+      expectedCheckout,
       projectPath: z.string().min(1),
       threadId: z.string().min(1).optional(),
       branch: z
@@ -2206,6 +2293,7 @@ export const methods = {
    */
   'workspace.push': {
     params: z.object({
+      expectedCheckout,
       projectPath: z.string().min(1),
       threadId: z.string().min(1).optional(),
     }),
@@ -2495,6 +2583,44 @@ export const methods = {
     ]),
     result: z.object({ terminalId: TerminalIdSchema }),
   },
+  /** Subscriptions are per connection. Windows still receive their usual broadcasts. */
+  'terminal.watch': {
+    params: z.object({ terminalId: TerminalIdSchema }),
+    result: TerminalStatusSchema.extend({ ...TerminalSizeSchema.shape }),
+  },
+  'terminal.unwatch': {
+    params: z.object({ terminalId: TerminalIdSchema }),
+    result: z.object({}),
+  },
+  'terminal.list': {
+    params: TerminalScopeSchema,
+    result: z.object({
+      terminals: z.array(
+        z.object({
+          terminalId: TerminalIdSchema,
+          name: z.string(),
+          running: z.boolean(),
+          foreground: z.string().optional(),
+          run: z.string().optional(),
+          openedOn: z
+            .object({ kind: z.enum(['computer', 'here', 'phone']), name: z.string().optional() })
+            .optional(),
+        }),
+      ),
+    }),
+  },
+  'terminal.run': {
+    params: TerminalScopeSchema.extend({ run: z.string().min(1), ...TerminalSizeSchema.shape }),
+    result: z.object({ terminalId: TerminalIdSchema }),
+  },
+  'terminal.scripts': {
+    params: TerminalScopeSchema,
+    result: z.object({
+      scripts: z.array(
+        z.object({ name: z.string(), run: z.string(), does: z.string().optional() }),
+      ),
+    }),
+  },
   'terminal.input': {
     params: z.object({ terminalId: TerminalIdSchema, data: z.string().max(65_536) }),
     result: z.object({}),
@@ -2510,12 +2636,7 @@ export const methods = {
   /** Recover a terminal job after output or completion was missed on reconnect. */
   'terminal.status': {
     params: z.object({ terminalId: TerminalIdSchema }),
-    result: z.object({
-      status: z.enum(['running', 'exited', 'unknown']),
-      output: z.string(),
-      outputOffset: z.number().int().nonnegative(),
-      exitCode: z.number().int().nullable(),
-    }),
+    result: TerminalStatusSchema,
   },
   /**
    * Renew short provider notification leases while a settings view is visible.
@@ -2536,13 +2657,29 @@ export const methods = {
     params: z.object({
       mimeType: z.string(),
       data: z.string().max(34_952_536),
+      piece: z
+        .object({
+          id: z.string().uuid(),
+          offset: z.number().int().min(0).max(34952536),
+          last: z.boolean(),
+        })
+        .optional(),
     }),
+    result: z.object({ path: z.string(), next: z.number().int().optional() }),
+  },
+  /**
+   * Keep a voice message where the local agents can read it: mono 16-bit PCM WAV at 24 kHz, at
+   * most two minutes. Its path goes among the turn's attachments; the file's name says how long
+   * it is (voice-message.ts).
+   */
+  'attachments.saveVoice': {
+    params: z.object({ data: z.string().min(1).max(13_981_016) }),
     result: z.object({ path: z.string() }),
   },
   /**
-   * An image one of a chat's messages attached, for a client that cannot read
-   * this computer's files (a paired phone). Only a path the chat's messages
-   * name is readable, and only as an image.
+   * An image or a voice message one of a chat's messages attached, for a client
+   * that cannot read this computer's files (a paired phone). Only a path the
+   * chat's messages name is readable, and only as one of those two.
    */
   'attachments.read': {
     params: z.object({ threadId: z.string().min(1), path: z.string().min(1).max(4096) }),
@@ -2663,7 +2800,7 @@ export const methods = {
   /** A turn's whole diff, as `thread.history` sent it shortened. */
   'thread.turnDiff': {
     params: z.object({ threadId: z.string().min(1), turnId: z.string().min(1) }),
-    result: z.object({ diff: z.string() }),
+    result: z.object({ version: z.string().optional(), diff: z.string() }),
   },
   /**
    * The sub-agents TasteCode started for a chat, newest first, including those
@@ -2740,6 +2877,7 @@ export const methods = {
   /** Reverse only the exact file patch represented by one completed turn's edit block. */
   'thread.undoTurnChanges': {
     params: z.object({
+      expectedVersion: z.string().min(1).optional(),
       threadId: z.string(),
       turnId: z.string(),
       expectedDiff: z
@@ -2907,6 +3045,10 @@ export const methods = {
   'thread.start': {
     params: z
       .object({
+        firstPrompt: z
+          .string()
+          .regex(/^local:[0-9a-f-]{36}$/i)
+          .optional(),
         provider: ProviderIdSchema,
         /**
          * Which ACP agent to launch, when `provider` is `acp`. ACP is one
@@ -3016,14 +3158,18 @@ export const methods = {
   /** What the agent has changed since a checkpoint, so a restore is informed. */
   'thread.changedSince': {
     params: z.object({ threadId: z.string(), checkpointId: z.number() }),
-    result: z.object({ files: z.array(z.string()) }),
+    result: z.object({ version: z.string().optional(), files: z.array(z.string()) }),
   },
   /**
    * Put files and conversation back to a checkpoint. Whatever is replaced is
    * itself saved first, so no restore reaches a state nobody can get back to.
    */
   'thread.restore': {
-    params: z.object({ threadId: z.string(), checkpointId: z.number() }),
+    params: z.object({
+      expectedVersion: z.string().min(1).optional(),
+      threadId: z.string(),
+      checkpointId: z.number(),
+    }),
     result: z.object({ undo: z.string().min(1) }),
   },
   /** Reverse the latest restore using the opaque token it returned. */
@@ -3182,8 +3328,12 @@ export const methods = {
   },
   /** Prompts waiting behind the turn currently in progress. */
   'thread.queue': {
-    params: z.object({ threadId: z.string() }),
+    params: z.object({ threadId: z.string(), checkSubmission: z.string().min(1).optional() }),
     result: z.object({
+      received: z.boolean().optional(),
+      queueUpdates: z.boolean().optional(),
+      resetAt: z.number().optional(),
+      scheduled: z.boolean().optional(),
       items: z.array(QueuedTurnSchema),
       canSteer: z.boolean(),
       /**
@@ -3207,6 +3357,14 @@ export const methods = {
       threadId: z.string(),
       queuedTurnId: z.string(),
       direction: z.enum(['up', 'down']),
+      // Only after thread.queue advertises queueUpdates. Otherwise use one step.
+      update: z
+        .union([
+          z.object({ text: z.string().trim().min(1).max(1000000) }),
+          z.object({ index: z.number().int().nonnegative() }),
+          z.object({ continueAt: z.number().int().nonnegative() }),
+        ])
+        .optional(),
     }),
     result: z.object({}),
   },
@@ -3220,7 +3378,7 @@ export const methods = {
       approvalId: z.string(),
       decision: ApprovalDecisionSchema,
     }),
-    result: z.object({}),
+    result: z.object({ alreadyAnswered: z.boolean().optional() }),
   },
   'thread.respondToUserInput': {
     params: z.object({
@@ -3228,7 +3386,7 @@ export const methods = {
       requestId: z.string().min(1),
       answers: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)),
     }),
-    result: z.object({}),
+    result: z.object({ alreadyAnswered: z.boolean().optional() }),
   },
   /**
    * How much longer an open question may stand unanswered (`QuestionSettings.waitMinutes`).
@@ -3294,9 +3452,76 @@ export const methods = {
     params: z.object({ threadId: z.string() }),
     result: z.object({}),
   },
+  'preferences.get': {
+    params: z.object({}).strict(),
+    result: WorkPreferencesSchema.partial(),
+  },
+  'preferences.update': {
+    params: z
+      .object({
+        changes: WorkPreferencesSchema.partial().refine((p) => Object.keys(p).length > 0),
+        initialize: z.boolean().optional(),
+      })
+      .strict(),
+    result: WorkPreferencesSchema.partial(),
+  },
+  'github.accounts': {
+    params: z.object({}).strict(),
+    result: z.object({
+      available: z.boolean(),
+      accounts: z.array(
+        z.object({
+          login: GitHubLoginSchema,
+          active: z.boolean(),
+          ok: z.boolean(),
+        }),
+      ),
+    }),
+  },
+  'github.login': { params: z.object({}).strict(), result: GitHubStepSchema },
+  'github.progress': { params: z.object({}).strict(), result: GitHubStepSchema },
+  'github.cancel': { params: z.object({}).strict(), result: z.object({}) },
+  'github.switch': {
+    params: z.object({ login: GitHubLoginSchema }).strict(),
+    result: z.object({}),
+  },
+  'github.logout': {
+    params: z.object({ login: GitHubLoginSchema }).strict(),
+    result: z.object({}),
+  },
   'sidebar.settings': {
     params: z.object({}),
     result: SidebarSettingsSchema,
+  },
+  // Only for the calling phone. Older computers have no push methods.
+  'alerts.status': {
+    params: z.object({ foreground: z.boolean() }).strict(),
+    result: z.object({
+      relay: z.string().optional(),
+      registered: z.boolean(),
+      deviceId: z.string(),
+    }),
+  },
+  'alerts.register': { params: PhonePushSchema, result: z.object({}) },
+  'alerts.unregister': {
+    params: z
+      .object({
+        proof: z
+          .string()
+          .regex(/^[A-Za-z0-9_-]{43}$/)
+          .optional(),
+      })
+      .strict(),
+    result: z.object({}),
+  },
+  'alerts.local': {
+    params: z
+      .object({
+        chat: z.string().min(1).max(512),
+        kind: z.enum(['approval', 'input', 'failed', 'finished']),
+      })
+      .strict(),
+    result: z.object({}),
   },
   /** Whether phones may connect, where they can reach this computer, and the paired phones. */
   'phone.status': {
@@ -3319,6 +3544,11 @@ export const methods = {
   'phone.cancelPairing': {
     params: z.object({}),
     result: PhoneAccessStatusSchema,
+  },
+  /** Revoke only the authenticated caller. Never return the desktop's device list. */
+  'phone.leave': {
+    params: z.object({}).strict(),
+    result: z.object({ removed: z.literal(true) }),
   },
   /** Forget a phone and close its links. It has to pair again to reconnect. */
   'phone.removeDevice': {
@@ -3694,6 +3924,8 @@ export const channels = {
     seq: z.number().optional(),
   }),
   'thread.queue': z.object({
+    resetAt: z.number().optional(),
+    scheduled: z.boolean().optional(),
     threadId: z.string(),
     items: z.array(QueuedTurnSchema),
     canSteer: z.boolean(),
@@ -3719,6 +3951,8 @@ export const channels = {
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */
   'providers.roster': z.object({ keys: z.array(z.string()) }),
+  /** Re-read agent settings. Sign-in details and credentials never travel in this push. */
+  'agentSettings.changed': z.object({}),
   /** The desktop's latest new-chat model or permission changed. */
   'composer.defaults': z.object({ defaults: ComposerDefaultsSchema }),
   /** A chat's setup changed on some client, or a turn or provider change moved it. */
@@ -3731,6 +3965,10 @@ export const channels = {
     unread: z.boolean().optional(),
     lastActiveAt: z.number().int().nonnegative().optional(),
   }),
+  'preferences.changed': WorkPreferencesSchema.partial(),
+  'github.changed': z.object({}),
+  'agentNotes.settings': AgentNoteSettingsSchema,
+  'subagents.settings': SubagentSettingsSchema,
   'sidebar.settings': SidebarSettingsSchema,
   /**
    * The project or chat list changed in a way no other push describes: a chat
@@ -3752,6 +3990,7 @@ export const channels = {
   'phone.changed': PhoneAccessStatusSchema,
   /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
   'computerUse.changed': ComputerUseStatusSchema,
+  'terminal.size': z.object({ terminalId: TerminalIdSchema, ...TerminalSizeSchema.shape }),
   'terminal.output': z.object({
     terminalId: TerminalIdSchema,
     data: z.string(),

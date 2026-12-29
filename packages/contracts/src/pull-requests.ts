@@ -142,6 +142,8 @@ export const PullRequestReviewThreadSchema = z.object({
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
 export const PullRequestDetailSchema = PullRequestListItemSchema.extend({
+  checksRevision: z.boolean().optional(),
+  checksCheckout: z.boolean().optional(),
   body: z.string(),
   createdAt: z.string().datetime({ offset: true }),
   closedAt: z.string().datetime({ offset: true }).optional(),
@@ -354,6 +356,8 @@ export type CheckoutPullRequestUnavailable = z.infer<typeof CheckoutPullRequestU
 
 export const CheckoutPullRequestResultSchema = z
   .object({
+    /** Null before the first commit. Absent on older servers. */
+    headOid: z.string().nullable().optional(),
     /** The lookup ran. False comes with a `reason`. */
     available: z.boolean(),
     reason: CheckoutPullRequestUnavailableSchema.optional(),
