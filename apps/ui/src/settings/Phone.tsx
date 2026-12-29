@@ -1,23 +1,21 @@
 /**
- * Settings › Phone: using TasteCode from an iPhone. Two groups, built from Settings' own
+ * Settings › Phone: using the app from an iPhone. Three groups, built from Settings' own
  * sheets, rows and tray:
  *
- * - Phone access: on or off (a setting's switch) and, while phones can connect, where they
- *   reach this computer; why they can't, when they can't.
- * - Paired phones: each phone a row with its state at the end (Connected, or when it was
- *   last seen), opening downwards to when it paired and Remove, asked first in place. The
- *   tray's "Pair a phone" unfolds the pairing code where it stands, as GitHub's sign-in
- *   code does: the QR code in ink on its white square, what to do beside it, Copy link,
- *   Cancel and the time it has left. The moment a phone pairs, the code gives way to its
- *   name; a code that runs out says so.
+ * - Paired phones, first, since pairing is what people come for. With no phone yet it is one
+ *   row: it turns phone access on and unfolds the code where it stands. The moment a phone
+ *   pairs, the code gives way to its name; one that runs out offers a new one in its place.
+ * - Phone access: the switch, to turn it off again. Only a press may enable access or ask for
+ *   a pairing link; opening this page never does.
+ * - Reach: only what the server knows (its addresses, whether it listens). A phone being able
+ *   to connect can't be checked from here, so the page doesn't claim it.
  *
- * The state is the engine's (features/phone/phone.ts), which answers from TasteCode's
- * server with the classic client's behaviour. Phone is in some builds only: until the
+ * The state is the engine's (features/phone/phone.ts). Phone is in some builds only: until the
  * server says this one has it, Settings leaves the page out. Styles: styles/features/phone.css.
  */
 import { Fold } from '../Fold'
 import { Gliding } from '../Gliding'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
 import {
@@ -33,6 +31,7 @@ import {
 import { modulePixels, qrPath } from '../features/phone/qr'
 import { CopyIcon, GlobeIcon, PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
+import { WINDOWS } from '../system'
 import { PRODUCT_NAME } from '../product'
 import { Heading, PageTop, Toggle } from '../Settings'
 import { SettingRow, Sign } from './parts'
@@ -45,7 +44,7 @@ const COPIED_MS = 1600
 
 const KIND: Record<PhoneAddress['kind'], string> = {
   hostname: 'Local name',
-  lan: 'Wi-Fi',
+  lan: 'Wi-Fi / LAN',
   tailscale: 'Tailscale',
 }
 
@@ -82,8 +81,10 @@ export function Phone() {
   }
   return (
     <>
-      <Access phone={phone} />
+      <PageTop title="Phone access" />
       <Phones phone={phone} />
+      <Access phone={phone} />
+      {(phone.enabled || phone.devices.length > 0) && <Reach phone={phone} />}
     </>
   )
 }
@@ -98,41 +99,18 @@ function Access({ phone }: { phone: PhoneState }) {
     phone.failed?.action === 'enable' || phone.failed?.action === 'disable'
       ? phone.failed.error
       : undefined
-  const issue = phone.error ?? failed
+  const issue = failed ?? (phone.failed?.error === phone.error ? undefined : phone.error)
   return (
     <>
-      <PageTop title="Phone access" />
-      <Gliding
-        className="yl-set__sheet"
-        of={`${phone.enabled} ${phone.addresses.length} ${issue ?? ''}`}
-      >
-        <div className="yl-set__card">
+      <Gliding className="yl-set__sheet" of={issue ?? ''}>
+        <div className="yl-set__card" inert={!!phone.busy}>
           <Toggle
             icon={<HandsetIcon />}
             label="Use your chats on your iPhone"
-            detail="Over your Wi-Fi or Tailscale, encrypted from end to end"
+            detail="End-to-end encrypted over your local network or Tailscale"
             on={on}
             onChange={setPhoneAccess}
           />
-          {phone.enabled && phone.addresses.length > 0 && (
-            <div className="f-phone-reach" data-big="">
-              <Sign>
-                <GlobeIcon />
-              </Sign>
-              <span className="yl-set__words">
-                <span className="yl-set__label">This computer’s address</span>
-                <span className="yl-set__about">Port {phone.port}</span>
-              </span>
-              <span className="f-phone-hosts">
-                {phone.addresses.map((address) => (
-                  <span key={address.host} className="f-phone-host">
-                    <span>{KIND[address.kind]}</span>
-                    <code>{address.host}</code>
-                  </span>
-                ))}
-              </span>
-            </div>
-          )}
           {issue && (
             <p className="f-phone-issue" role="alert">
               {issue}
@@ -144,41 +122,94 @@ function Access({ phone }: { phone: PhoneState }) {
   )
 }
 
+function Reach({ phone }: { phone: PhoneState }) {
+  // The server only lists addresses while listening. An empty list while off
+  // says nothing about which networks this computer is on.
+  const localName = phone.addresses.find(({ kind }) => kind === 'hostname')?.host
+  return (
+    <>
+      <Heading title="Reach" />
+      <p className="yl-set__hint">
+        Keep {PRODUCT_NAME} open. Your phone cannot reach a sleeping computer. {PRODUCT_NAME}{' '}
+        prevents idle sleep while an agent works.{' '}
+        {!WINDOWS && 'If the firewall asks, allow incoming connections for Syntax.'}
+        {WINDOWS && ` Allow ${PRODUCT_NAME} through Windows Firewall.`}
+      </p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <div className="f-phone-reach" data-big="">
+            <Sign>
+              <GlobeIcon />
+            </Sign>
+            <span className="yl-set__words">
+              <span className="yl-set__label">
+                {phone.listening
+                  ? `Listening on port ${phone.port}`
+                  : phone.enabled
+                    ? 'Not listening'
+                    : 'Phone access is off'}
+              </span>
+              <span className="yl-set__about">
+                Use the same Wi-Fi. Away from home, use Tailscale on both devices.
+              </span>
+            </span>
+            {phone.listening && (
+              <span className="f-phone-hosts">
+                {localName && (
+                  <span className="f-phone-host">
+                    <span>{KIND.hostname}</span>
+                    <code>{localName}</code>
+                  </span>
+                )}
+                {(['lan', 'tailscale'] as const).map((kind) => (
+                  <span key={kind} className="f-phone-host">
+                    <span>{KIND[kind]}</span>
+                    <code>
+                      {phone.addresses
+                        .filter((address) => address.kind === kind)
+                        .map(({ host }) => host)
+                        .join(', ') || 'None found'}
+                    </code>
+                  </span>
+                ))}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
+
 /* ---------- Paired phones ---------- */
 
 function Phones({ phone }: { phone: PhoneState }) {
   const now = useNow()
   const making = phone.busy?.action === 'pair'
   const failed =
-    phone.failed?.action === 'pair' || phone.failed?.action === 'cancel'
+    phone.failed?.action === 'pair' ||
+    phone.failed?.action === 'cancel' ||
+    (phone.failed?.action === 'remove' &&
+      !phone.devices.some((device) => device.id === phone.failed?.device))
       ? phone.failed.error
       : undefined
-  const news = phone.paired
-    ? `Paired with ${phone.paired}`
-    : phone.expired
-      ? 'The code expired'
-      : ''
+  const hasPhones = phone.devices.length > 0
+  const news =
+    hasPhones && phone.paired
+      ? `Paired with ${phone.paired}`
+      : phone.expired
+        ? 'The code expired'
+        : ''
   return (
     <>
-      <Heading title="Paired phones" />
+      {hasPhones && <Heading title="Paired phones" />}
       <Gliding
         className="yl-set__sheet"
         of={[phone.devices.map((one) => one.id), phone.pairing ? 'code' : 'add', failed].join(' ')}
       >
         <div className="yl-set__card">
-          {phone.devices.length === 0
-            ? !phone.pairing && (
-                <SettingRow
-                  icon={<HandsetIcon />}
-                  label="Pair your iPhone"
-                  info={`Scan a code with ${PRODUCT_NAME} on it, and your chats are there`}
-                >
-                  <button className="yl-set__btn" data-ink="" disabled={making} onClick={pairPhone}>
-                    {making ? 'Making a code…' : 'Show code'}
-                  </button>
-                </SettingRow>
-              )
-            : phone.devices.map((device) => (
+          {hasPhones
+            ? phone.devices.map((device) => (
                 <PhoneRow
                   key={device.id}
                   device={device}
@@ -190,7 +221,32 @@ function Phones({ phone }: { phone: PhoneState }) {
                       : undefined
                   }
                 />
-              ))}
+              ))
+            : !phone.pairing && (
+                <SettingRow
+                  icon={<HandsetIcon />}
+                  label="Pair your iPhone"
+                  info={
+                    phone.enabled
+                      ? `Scan a code with ${PRODUCT_NAME} on it, and your chats are there`
+                      : 'Turns on phone access and shows a code to scan'
+                  }
+                >
+                  {!making && news && (
+                    <span className="yl-set__about" role="status" key={news}>
+                      {news}
+                    </span>
+                  )}
+                  <button
+                    className="yl-set__btn"
+                    data-ink=""
+                    disabled={!!phone.busy}
+                    onClick={pairPhone}
+                  >
+                    {making ? 'Making a code…' : phone.expired ? 'Get a new code' : 'Show code'}
+                  </button>
+                </SettingRow>
+              )}
         </div>
         {phone.pairing ? (
           <Code
@@ -198,12 +254,18 @@ function Phones({ phone }: { phone: PhoneState }) {
             serverName={phone.serverName}
             cancelling={phone.busy?.action === 'cancel'}
           />
-        ) : phone.devices.length === 0 ? null : (
-          <button className="yl-set__add" disabled={making} onClick={pairPhone}>
+        ) : !hasPhones ? null : (
+          <button className="yl-set__add" disabled={!!phone.busy} onClick={pairPhone}>
             <span className="yl-set__icon">
               {making ? <RunningIcon kind="chase" /> : <PlusIcon />}
             </span>
-            {making ? 'Making a code…' : phone.paired ? 'Pair another phone' : 'Pair a phone'}
+            {making
+              ? 'Making a code…'
+              : phone.expired
+                ? 'Get a new code'
+                : hasPhones
+                  ? 'Pair another phone'
+                  : 'Pair a phone'}
             {!making && news && (
               <span className="yl-set__end" role="status" key={news}>
                 {news}
@@ -234,6 +296,10 @@ function PhoneRow({
 }) {
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
+  const storageKey = 'phone.label.' + device.id
+  const [label, setLabel] = useState(() => localStorage.getItem(storageKey) ?? '')
+  const [editing, setEditing] = useState(false)
+  const name = label || device.name
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -251,11 +317,17 @@ function PhoneRow({
           >
             <span className="yl-set__dot" />
           </span>
-          <span className="yl-set__name" title={device.name}>
-            {device.name}
+          <span className="yl-set__name" title={name}>
+            {name}
           </span>
           <span className="yl-set__state">
-            {device.connected ? 'Connected' : lastSeen(device.lastSeenAt, now)}
+            {device.connected
+              ? device.path === 'tailscale'
+                ? 'Connected · Tailscale'
+                : device.path === 'lan'
+                  ? 'Connected · Local network'
+                  : 'Connected'
+              : lastSeen(device.lastSeenAt, now)}
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
@@ -265,9 +337,38 @@ function PhoneRow({
           <div className="yl-set__detail">
             <p className="yl-set__note">Paired {pairedOn(device.pairedAt)}</p>
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
-            {asking || removing ? (
+            {editing && !removing ? (
+              <form
+                className="yl-set__ask"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const value = String(new FormData(event.currentTarget).get('name') ?? '').trim()
+                  if (value) localStorage.setItem(storageKey, value)
+                  else localStorage.removeItem(storageKey)
+                  setLabel(value)
+                  setEditing(false)
+                }}
+              >
+                <input
+                  className="f-phone-name"
+                  name="name"
+                  aria-label="Phone name on this computer"
+                  maxLength={80}
+                  defaultValue={label}
+                  placeholder={device.name}
+                />
+                <button className="yl-set__btn" type="button" onClick={() => setEditing(false)}>
+                  Cancel
+                </button>
+                <button className="yl-set__btn" type="submit">
+                  Save
+                </button>
+              </form>
+            ) : asking || removing ? (
               <div className="yl-set__ask">
-                <span>Remove {device.name}? It has to pair again to reach this computer.</span>
+                <span className="f-phone-confirm">
+                  Remove {name}? It has to pair again to reach this computer. {device.removalNote}
+                </span>
                 <button
                   className="yl-set__btn"
                   disabled={removing}
@@ -287,6 +388,9 @@ function PhoneRow({
               </div>
             ) : (
               <div className="yl-set__ask">
+                <button className="yl-set__btn" onClick={() => setEditing(true)}>
+                  Rename
+                </button>
                 <button className="yl-set__btn" onClick={() => setAsking(true)}>
                   Remove
                 </button>
@@ -310,7 +414,7 @@ function Code({
   serverName: string
   cancelling: boolean
 }) {
-  const qr = qrPath(pairing.uri)
+  const qr = useMemo(() => qrPath(pairing.uri), [pairing.uri])
   const pixels = modulePixels(qr.size) * qr.size
   const now = useNow(1_000)
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -343,10 +447,10 @@ function Code({
         <path className="f-phone-qr__ink" d={qr.d} />
       </svg>
       <div className="f-phone-words">
-        <p className="yl-ghsign__lead">Scan with {PRODUCT_NAME} on your iPhone</p>
+        <p className="yl-ghsign__lead">Open Syntax on your iPhone and tap Scan Code</p>
         <p className="f-phone-about">
-          It connects to <b>{serverName}</b>. No camera? Copy the link and paste it in the app. Keep
-          both to yourself: whoever has them can connect until the code expires.
+          Pair with <b>{serverName}</b>. Or choose Copy link and paste it under Other Ways on your
+          iPhone with Universal Clipboard. Keep the code and link private.
         </p>
         <div className="yl-ghsign__acts">
           <button className="yl-np__btn" data-ink="" disabled={cancelling} onClick={copyLink}>
@@ -364,8 +468,7 @@ function Code({
         <p className="yl-ghsign__wait">
           <RunningIcon kind="chase" />
           <span>
-            Waiting for your phone · expires in{' '}
-            <span className="f-phone-left">{timeLeft(pairing.expiresAt, now)}</span>
+            Expires in <span className="f-phone-left">{timeLeft(pairing.expiresAt, now)}</span>
           </span>
         </p>
         {copy === 'failed' && (

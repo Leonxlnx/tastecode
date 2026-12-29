@@ -27,6 +27,8 @@ export type Model = {
   /** The level it starts on. */
   effort?: string
   default?: boolean
+  /** It hears a voice message as the recording itself (TasteCode's, features/voice). */
+  audio?: boolean
   /** A newer generation of its family is listed: the picker folds it under "Older models". */
   older?: boolean
 }
@@ -61,6 +63,7 @@ function providerOf(agent: Agent): Provider {
     efforts: model.efforts,
     ...(model.effort ? { effort: model.effort } : {}),
     ...(model.default ? { default: true } : {}),
+    ...(model.audio ? { audio: true } : {}),
     ...(older.has(model.id) ? { older: true } : {}),
   }))
   return provider

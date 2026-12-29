@@ -56,11 +56,12 @@ export function saveChatOrder(order: ChatOrder, storage: Storage = localStorage)
  * A project's chats (newest first, as the list sorts them) in your order. A chat that
  * isn't in the order (new since, or back from Pinned or Archived) goes ahead of the first
  * one in the order that isn't newer than it, so it lands by date instead of above them all
- * (the classic interface's rule).
+ * (the classic interface's rule). `time`: the date the list sorts by.
  */
 export function applyChatOrder<T extends { id: string; created: number }>(
   chats: T[],
   order: readonly string[] | undefined,
+  time: (chat: T) => number = (chat) => chat.created,
 ): T[] {
   if (!order || order.length === 0) return chats
   const byId = new Map(chats.map((chat) => [chat.id, chat]))
@@ -76,7 +77,7 @@ export function applyChatOrder<T extends { id: string; created: number }>(
   const result: T[] = []
   let next = 0
   for (const chat of known) {
-    while (next < unknown.length && unknown[next]!.created >= chat.created)
+    while (next < unknown.length && time(unknown[next]!) >= time(chat))
       result.push(unknown[next++]!)
     result.push(chat)
   }

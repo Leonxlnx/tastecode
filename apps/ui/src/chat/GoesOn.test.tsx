@@ -52,7 +52,7 @@ describe('what a chat goes on with after its turn', () => {
       <GoesOn chat={chat({ background: helpers })} items={[]} onSay={() => {}} />,
     )
     const line = screen.getByRole('button')
-    expect(line.textContent).toContain('2 helpers and 1 background task running')
+    expect(line.textContent).toContain('2 subagents and 1 background task running')
     expect(line.textContent).toContain('1m')
     expect(container.querySelector('[data-running]')).not.toBeNull()
     fireEvent.click(line)
@@ -86,7 +86,7 @@ describe('what a chat goes on with after its turn', () => {
         onSay={() => {}}
       />,
     )
-    expect(screen.getByRole('button').textContent).toContain('1 helper needs you')
+    expect(screen.getByRole('button').textContent).toContain('1 subagent needs you')
     expect(container.querySelector('[data-waiting]')).not.toBeNull()
     expect(container.querySelector('[data-running]')).toBeNull()
     fireEvent.click(screen.getByRole('button'))
@@ -98,7 +98,7 @@ describe('what a chat goes on with after its turn', () => {
         onSay={() => {}}
       />,
     )
-    expect(screen.getByRole('button').textContent).toContain('2 helpers need you')
+    expect(screen.getByRole('button').textContent).toContain('2 subagents need you')
   })
 
   it('leaves the line to the turn while one runs', () => {
@@ -144,7 +144,7 @@ describe('what a chat goes on with after its turn', () => {
 
 describe('the words', () => {
   it('count one and many', () => {
-    expect(goesOnWords({ agents: 1, commands: 0 })).toBe('1 helper working')
+    expect(goesOnWords({ agents: 1, commands: 0 })).toBe('1 subagent working')
     expect(goesOnWords({ agents: 0, commands: 3 })).toBe('3 background tasks running')
     expect(finishedWords(undefined)).toBe('Finished')
     expect(finishedWords({ commands: 2 })).toBe('Finished, 2 background tasks still running')

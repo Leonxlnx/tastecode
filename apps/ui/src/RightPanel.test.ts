@@ -86,6 +86,7 @@ describe('the right panel tools', () => {
   afterEach(() => localStorage.clear())
 
   it('are listed by how often a person reaches for them', () => {
+    expect(panelTools().find((tool) => tool.id === 'helpers')?.label).toBe('Subagents')
     const ids = panelTools().map((tool) => tool.id)
     // The Simulator is a Mac (or server devices) tool; elsewhere it is not offered at all.
     expect(ids.filter((id) => id !== 'simulator')).toEqual([

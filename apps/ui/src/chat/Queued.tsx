@@ -19,7 +19,7 @@
  * queue rows). Ctrl Enter (⌘Enter on a Mac) in the chat box sends to the agent at once too:
  * Composer.tsx, with `steer` on the message. Styles: styles/features/chatflow.css.
  */
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChatItem, ChatPart } from '@yolren/contracts'
 import { IMAGE_NOT_ATTACHED } from '../engine/chat/words'
 import { handedBack } from '../features/answers/drafts'
@@ -239,13 +239,46 @@ export async function editQueued(chat: string, item: Said, box: HTMLElement | nu
   return true
 }
 
+const QueueMoves = memo(function QueueMoves({
+  chat,
+  item,
+  queue,
+  hints,
+}: {
+  chat: string
+  item: Said
+  queue: Queue
+  hints: boolean
+}) {
+  const place = queue.items.indexOf(item.id)
+  if (place < 0) return null
+  const move = (direction: 'up' | 'down') =>
+    host.send({ type: 'chat.moveQueued', chat, item: item.id, direction })
+
+  return (
+    <>
+      {place > 0 && (
+        <Act label="Move up" hints={hints} onClick={() => move('up')}>
+          <ChevronIcon size={14} className="f-chatflow-up" />
+        </Act>
+      )}
+      {place < queue.items.length - 1 && (
+        <Act label="Move down" hints={hints} onClick={() => move('down')}>
+          <ChevronIcon size={14} />
+        </Act>
+      )}
+    </>
+  )
+})
+
 /**
- * Edit and Remove on a row of the waiting-messages card over the chat box (ChatView.tsx), as
+ * Edit, Move and Remove on a row of the waiting-messages card over the chat box (ChatView.tsx), as
  * QueuedActs has them in the thread: shown with the row's Send now, under the pointer or the
  * keys. A row after a Stop or a restart has them too.
  */
 export function QueueRowActs({ chat, item }: { chat: string; item: Said }) {
   const [busy, setBusy] = useState(false)
+  const queue = useQueue(chat)
   const root = useRef<HTMLSpanElement>(null)
   const run = async (take: () => Promise<boolean>) => {
     if (busy) return
@@ -269,6 +302,7 @@ export function QueueRowActs({ chat, item }: { chat: string; item: Said }) {
           <PencilIcon size={14} />
         </Act>
       )}
+      <QueueMoves chat={chat} item={item} queue={queue} hints />
       <Act label="Remove" hints onClick={remove}>
         <CloseIcon size={14} />
       </Act>
@@ -293,8 +327,7 @@ export function QueuedActs({
 }) {
   const [busy, setBusy] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  const place = queue.items.indexOf(item.id)
-  const listed = place >= 0
+  const listed = queue.items.includes(item.id)
   const plain = item.parts.every((part) => 'text' in part)
 
   const takeBack = async (then?: () => void) => {
@@ -313,9 +346,6 @@ export function QueuedActs({
     void takeBack(() => putInBox(chat, box ?? null, words))
   }
 
-  const move = (direction: 'up' | 'down') =>
-    host.send({ type: 'chat.moveQueued', chat, item: item.id, direction })
-
   return (
     <div ref={root} className="yl-msg__acts" inert={busy}>
       {queue.steer && listed && (
@@ -332,16 +362,7 @@ export function QueuedActs({
           <PencilIcon size={14} />
         </Act>
       )}
-      {listed && place > 0 && (
-        <Act label="Move up" hints={hints} onClick={() => move('up')}>
-          <ChevronIcon size={14} className="f-chatflow-up" />
-        </Act>
-      )}
-      {listed && place < queue.items.length - 1 && (
-        <Act label="Move down" hints={hints} onClick={() => move('down')}>
-          <ChevronIcon size={14} />
-        </Act>
-      )}
+      <QueueMoves chat={chat} item={item} queue={queue} hints={hints} />
       {listed && (
         <Act label="Remove" hints={hints} onClick={() => void takeBack()}>
           <CloseIcon size={14} />

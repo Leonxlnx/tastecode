@@ -79,7 +79,7 @@ export function failureOf(helper: ChatHelper): { line: string; whole: string } |
 }
 
 /** Its name, or what to call one that has none. */
-export const nameOf = (helper: ChatHelper) => helper.name || 'Helper'
+export const nameOf = (helper: ChatHelper) => helper.name || 'Subagent'
 
 export const STATE_WORDS: Record<ChatHelper['state'], string> = {
   running: 'Running',

@@ -1,5 +1,7 @@
+import { voiceMessageMs } from '@harness/contracts/voice-message'
 import type { AgentId, ChatEffort, ChatMode, ChatPart, ChatSetup } from '@yolren/contracts'
 import { pathOf } from '../features/answers/paths'
+import { keepSent } from '../features/voice/recordings'
 import { listedAs } from '../listed-as'
 import { mentionWords, type Attachment, type Part } from '../message'
 import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from '../models'
@@ -115,6 +117,12 @@ async function sentAs(item: Exclude<Attachment, { kind: 'mention' }>) {
     }
   }
   if (path) return { file: { name, path } }
+  const ms = voiceMessageMs(name)
+  if (ms !== undefined) {
+    const wav = await file.arrayBuffer()
+    keepSent(name, wav, ms)
+    return { file: { name, voice: base64(new Uint8Array(wav)) } }
+  }
   if (file.size <= TEXT_MAX) return { file: { name, text: await file.text() } }
   return { file: { name } }
 }

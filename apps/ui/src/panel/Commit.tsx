@@ -436,7 +436,17 @@ export function CommitBox({
   const pushIt = async () => {
     if (step || running) return
     setFoot(path, { busy: 'push', error: null, done: null })
-    const answer = await ask((id) => ({ type: 'repo.push', id, ...place }), 'repo.pushed')
+    const answer = await ask(
+      (id) => ({
+        type: 'repo.push',
+        id,
+        ...place,
+        ...(state?.headOid && branch
+          ? { expectedCheckout: { branch, headOid: state.headOid } }
+          : {}),
+      }),
+      'repo.pushed',
+    )
     setFoot(
       path,
       answer.error || !answer.branch || !answer.remote

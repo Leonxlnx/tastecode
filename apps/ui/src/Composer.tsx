@@ -47,6 +47,7 @@ import {
   type MouseEvent,
   type RefObject,
 } from 'react'
+import { isVoiceMessage } from '@harness/contracts/voice-message'
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
@@ -164,7 +165,7 @@ import { BoxMenu } from './features/menubar/BoxMenu'
 import { shareOf, waitName, type Wait } from './features/questions/wait'
 import { WaitRing } from './features/questions/WaitRing'
 import { WaitRuler } from './features/questions/WaitRuler'
-import { onChoicesSeeded } from './features/defaults/choices'
+import { onChoicesSeeded, shareChoices } from './features/defaults/choices'
 import { notInBuild, ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
@@ -180,7 +181,14 @@ import {
   type Entry,
 } from './models'
 import { askSettings } from './settingsAsk'
-import { cantAsk, cantRun, NO_AGENT, noPictures, notInBuildNote } from './engine/agents/words'
+import {
+  cantAsk,
+  cantRun,
+  NO_AGENT,
+  noPictures,
+  notInBuildNote,
+  noVoice,
+} from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -491,9 +499,13 @@ export function Composer({
   // A new chat's box takes up the server's composer defaults when the window had chosen
   // nothing yet (features/defaults/choices.ts: an upgrade from 0.5.1).
   const newBox = !chat
+  // What you picked in this box stays, whatever a phone picks meanwhile.
+  const pickedHere = useRef(false)
   useEffect(() => {
     if (!newBox) return
+    pickedHere.current = false
     return onChoicesSeeded((seeded) => {
+      if (pickedHere.current) return
       if (seeded.effort) setEffort(seeded.effort)
       setPermission(seeded.mode)
       if (runs(seeded.model)) setModel(seeded.model)
@@ -535,6 +547,14 @@ export function Composer({
       runner?.can?.images === false &&
       parts.some(
         (part) => 'attachment' in part && goesAsPicture(attachments.current.get(part.attachment)),
+      ),
+    noVoice:
+      agent !== null &&
+      !inUse.audio &&
+      parts.some(
+        (part) =>
+          'attachment' in part &&
+          isVoiceMessage(attachments.current.get(part.attachment)?.name ?? ''),
       ),
     // The agent can't ask: say so rather than only showing another chip, or a mode that
     // promises to ask before commands.
@@ -612,7 +632,8 @@ export function Composer({
   const shown = useRef(new Set<number>())
   const empty = parts.length === 0
   const written = saysSomething(parts)
-  const ready = written && agent !== null && folder !== null && chatRead
+  const canSend = agent !== null && folder !== null && chatRead
+  const ready = written && canSend
   // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
   // chat, once the chat (its own model) is read (features/composer/held.ts).
   const readStatus = useChatReadStatus(chat?.id ?? null)
@@ -655,7 +676,7 @@ export function Composer({
       setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
   })
   useFieldGlide(field)
-  // Skills and MCP servers from $ and @, dictation (features/composer).
+  // Skills and MCP servers from $ and @, the microphone (features/composer).
   const extras = useComposerExtras({
     field,
     form,
@@ -665,6 +686,8 @@ export function Composer({
     account,
     busy: working,
     place: () => placeFor(),
+    hears: inUse.audio === true,
+    attach: (files) => attach(files),
   })
 
   useLayoutEffect(() => {
@@ -1361,6 +1384,10 @@ export function Composer({
         wait: change.wait === undefined ? kept.wait : change.wait,
       })
     }
+    if (change.model !== undefined || change.effort !== undefined || change.mode !== undefined) {
+      pickedHere.current = true
+      shareChoices()
+    }
     if (!chat) return
     if (!chatRead) {
       if (change.model !== undefined) pickedBeforeRead.current.model = true
@@ -1629,6 +1656,10 @@ export function Composer({
         <p className="yl-chat__note" role="status">
           {noPictures(runner.name)}
         </p>
+      ) : note === 'no-voice' ? (
+        <p className="yl-chat__note" role="status">
+          {noVoice(inUse.name)}
+        </p>
       ) : note === 'cant-ask' && runner ? (
         <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (
@@ -1643,6 +1674,7 @@ export function Composer({
           {parallelNote}
         </p>
       ) : null}
+      {extras.voiceNote}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
       <div className="yl-chat__card" data-aside={(stops && written) || undefined}>
         <span className="yl-chat__paper" aria-hidden />
@@ -1952,8 +1984,8 @@ export function Composer({
         </div>
         {/* Stop stands in Send's place. Something written brings Send back there, and Stop steps
             aside instead of going: it's in reach as long as the agent works, or helpers of it
-            that go on after its turn. */}
-        {chat && stops && (
+            that go on after its turn. While you record, only Send is there. */}
+        {chat && stops && !(extras.recording && !written) && (
           <button
             key="stop"
             type="button"
@@ -1968,7 +2000,7 @@ export function Composer({
             <StopIcon />
           </button>
         )}
-        {(!stops || written) && (
+        {(!stops || written || extras.recording) && (
           <button
             key="send"
             type="submit"
@@ -1977,7 +2009,7 @@ export function Composer({
             data-ink={tint === 'ink' || undefined}
             aria-label="Send"
             title={working ? whileBusy.send : undefined}
-            disabled={!ready}
+            disabled={!ready && !(extras.recording && canSend)}
           >
             <SendIcon />
           </button>
@@ -2038,6 +2070,9 @@ export function Composer({
         open={tray?.which === 'project'}
         fromKeys={tray?.fromKeys ?? false}
         anchor={projectChip}
+        // Down from its button, so what is typed stays in sight: two folders and a bit of the
+        // next are enough for that.
+        listMin={110}
         label="Project"
         width={340}
         search="Search projects"

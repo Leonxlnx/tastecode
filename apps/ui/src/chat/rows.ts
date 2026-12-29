@@ -1,9 +1,10 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
 import { joinedWaits } from '../engine/core/dev'
+import { withCompactions, type Compaction } from './compaction'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
-type Other = Exclude<ChatItem, Step>
+type Other = Exclude<ChatItem, Step> | Compaction
 
 export type Row =
   | { kind: 'steps'; id: string; items: Step[]; turn: number }
@@ -65,7 +66,7 @@ export type ChatRowOf = Row | WorkRow | EarlierRow
  * piece of streamed text comes in under them.
  */
 const runs = new WeakMap<ChatItem, Extract<Row, { kind: 'steps' }>>()
-const items = new WeakMap<ChatItem, Extract<Row, { kind: 'item' }>>()
+const items = new WeakMap<Other, Extract<Row, { kind: 'item' }>>()
 const changes = new WeakMap<ChatItem, { from: Tool[]; changed: Map<string, ChatHunk[]> }>()
 
 const same = <T>(a: readonly T[], b: readonly T[]) =>
@@ -107,6 +108,14 @@ const folds = (row: Row) =>
     row.item.letGo?.by !== 'wait')
 
 const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
+const isCompaction = (row: ChatRowOf) => row.kind === 'item' && row.item.kind === 'compact'
+/** A turn that was a compaction and nothing else, and kept its end: the row says how it went, so
+    no line stands over it. */
+function onlyCompacted(rows: ChatRowOf[], start: number) {
+  let at = rows.length
+  while (at > start && isCompaction(rows[at - 1]!)) at--
+  return at === start && start < rows.length
+}
 /** What a helper asked for that no step of the chat shows (engine/chat/mirror.ts names its row). One
     that went on after its turn leaves such rows between that turn's end and your next message. */
 const isHelpersAsk = (row: Row) =>
@@ -162,12 +171,12 @@ function stays(rows: Row[]) {
 
 /** Where a turn's own rows begin: after the message it answers (all of them, if more were sent
     before it began), which a notice may stand over, and what the helpers of the turn before asked
-    for once that had ended. A turn with no message of yours: `start`. */
+    for once that had ended; or after the compaction it goes on from. A turn with neither: `start`. */
 function afterMessage(rows: ChatRowOf[], start: number) {
   let from = start
   for (let at = start; at < rows.length; at++) {
     const row = rows[at] as Row
-    if (isUserRow(row)) from = at + 1
+    if (isUserRow(row) || isCompaction(row)) from = at + 1
     else if (!isAside(row) && !(from === start && isHelpersAsk(row))) break
   }
   return from
@@ -405,8 +414,10 @@ function lineEarly(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number)
 /** The items as rows, with each finished turn's changes by file (for its files card) and
     what the agent wrote in it (for its Copy), and where each turn's rows start (`starts`,
     the index of its first row: the column draws a long chat by turns, window.ts). */
-export function rowsOf(list: ChatItem[]) {
-  return rowsWith(list, false) as Omit<ReturnType<typeof rowsWith>, 'rows'> & { rows: Row[] }
+export function rowsOf(list: ChatItem[], working = false) {
+  return rowsWith(list, false, working) as Omit<ReturnType<typeof rowsWith>, 'rows'> & {
+    rows: Row[]
+  }
 }
 
 /** A turn whose work is folded: one that ended well, and one read from another app's saved chat
@@ -415,12 +426,13 @@ const foldsWork = (end: TurnEnd) => end.state === 'done' || end.elsewhere === tr
 
 /** rowsOf for a chat's own column: each turn that ended with an answer has its work folded into one
     row over that, each earlier one that was cut off all but its newest stretches (the
-    chat's newest turn: `foldEarlier`). A side chat and a helper's panel keep every row. */
-export function chatRowsOf(list: ChatItem[]) {
-  return rowsWith(list, true)
+    chat's newest turn: `foldEarlier`). A side chat and a helper's panel keep every row.
+    `working`: the agent is at work, for a compaction under way (compaction.ts). */
+export function chatRowsOf(list: ChatItem[], working = false) {
+  return rowsWith(list, true, working)
 }
 
-function rowsWith(list: ChatItem[], fold: boolean) {
+function rowsWith(list: ChatItem[], fold: boolean, working: boolean) {
   const rows: ChatRowOf[] = []
   const patches = new Map<string, Map<string, ChatHunk[]>>()
   const said = new Map<string, string>()
@@ -444,7 +456,7 @@ function rowsWith(list: ChatItem[], fold: boolean) {
     if (run) rows[rows.length - 1] = keptRun(run)
     run = null
   }
-  for (const item of list) {
+  for (const item of withCompactions(list, working)) {
     if (item.kind === 'tool' || item.kind === 'thinking') {
       if (item.kind === 'tool' && item.file && item.hunks?.length && item.state === 'done')
         changed.push(item)
@@ -470,7 +482,7 @@ function rowsWith(list: ChatItem[], fold: boolean) {
       rows.push(keptItem(line, turn))
       continue
     }
-    if (fold && item.kind === 'turn') {
+    if (fold && item.kind === 'turn' && !onlyCompacted(rows, starts[turn]!)) {
       const last = rows.at(-1)
       const cut = item.cut || item.limit
       const answered = item.state === 'stopped' && !cut && last?.kind === 'item' && isAnswer(last)

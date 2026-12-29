@@ -164,6 +164,21 @@ describe('keptOutbox persistence (S024 / S026 / S034)', () => {
     ])
   })
 
+  it('keeps a recording, and says in words that one too long to keep is gone', () => {
+    const voice = (data: string, path?: string) => ({
+      file: { name: 'voice-message-3200ms.wav', voice: data, ...(path ? { path } : {}) },
+    })
+    const box = keptOutbox(memoryKept())
+    box.keep(entry('local:voice', { parts: [voice('UklG')] }))
+    expect(box.all()[0]?.parts).toEqual([voice('UklG')])
+    expect(
+      compactPartsForStorage([voice('A'.repeat(1_500_001)), voice('UklG', '/a/1b-voice.wav')]),
+    ).toEqual([
+      { text: ' [Voice message 0:03] (this recording was too long to keep) ' },
+      { file: { name: 'voice-message-3200ms.wav', path: '/a/1b-voice.wav' } },
+    ])
+  })
+
   it('evicts oldest entries under extreme quota pressure and ignores corrupt JSON', () => {
     const tight = memoryKept(450)
     const box = keptOutbox(tight)

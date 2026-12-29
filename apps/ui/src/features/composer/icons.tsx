@@ -15,6 +15,16 @@ export function MicIcon({ size = 16 }: { size?: number }) {
   )
 }
 
+/** Pause: two solid bars, as wide apart as Play is heavy. */
+export function PauseIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <rect x="4.4" y="3.4" width="2.7" height="9.2" rx="1.1" />
+      <rect x="8.9" y="3.4" width="2.7" height="9.2" rx="1.1" />
+    </svg>
+  )
+}
+
 /** Throw away: a cross. */
 export function CrossIcon({ size = 16 }: { size?: number }) {
   return (

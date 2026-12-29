@@ -8,9 +8,10 @@ vi.mock('../../agents', () => ({
 }))
 
 const { readComposerDefaults, resetComposerDefaults } = await import('../../engine/agents/defaults')
-const { choseNothing, onChoicesSeeded, seedChoices, seededOf } = await import('./choices')
+const { choseNothing, onChoicesSeeded, ownDefaults, seedChoices, seededOf, shareChoices } =
+  await import('./choices')
 const { loadChoices, saveChoices } = await import('../../chat/outgoing')
-const { loadRecent, rememberModel } = await import('../../models')
+const { loadRecent, rememberChatModel, rememberModel } = await import('../../models')
 const { setFast } = await import('../agentset/fast')
 
 /** Leon's, as 0.5.1 left them on the server. */
@@ -91,6 +92,95 @@ describe('composer defaults', () => {
     await readComposerDefaults({ request } as never)
     expect(heard).toHaveLength(1)
     stop()
+  })
+
+  it('applies a live phone change even when startup found local choices', async () => {
+    saveChoices({ effort: 'high', mode: 'ask', questions: false, wait: null })
+    const on = vi.fn()
+    const changed = vi.fn()
+    const stop = onChoicesSeeded(changed)
+    await readComposerDefaults({ on, request: async () => ({ defaults: null }) } as never)
+    const [channel, notify] = on.mock.calls[0]!
+    expect(channel).toBe('composer.defaults')
+    notify({ defaults: leons })
+    expect(changed).toHaveBeenCalledWith({
+      model: 'claude-code:haiku',
+      effort: 'low',
+      mode: 'review',
+      fast: false,
+    })
+    expect(loadChoices()).toMatchObject({ effort: 'low', mode: 'review', questions: false })
+    stop()
+  })
+
+  /** A server that pushes every change back to the window, as the real one does. */
+  async function server(kept: unknown) {
+    let push = (_: unknown) => {}
+    const saved: unknown[] = []
+    await readComposerDefaults({
+      on: (_channel: string, listener: typeof push) => (push = listener),
+      request: async (method: string, params: { defaults?: unknown }) => {
+        if (method === 'composer.defaults') return { defaults: kept }
+        saved.push(params.defaults)
+        push({ defaults: { ...(params.defaults as object), accountId: 'active' } })
+        return {}
+      },
+    } as never)
+    return { saved, push: (defaults: unknown) => push({ defaults }) }
+  }
+  const mine = { provider: 'codex', model: 'gpt-a', effort: 'high', approval: 'full' } as const
+  const pickMine = () => {
+    rememberChatModel('codex:gpt-a')
+    saveChoices({ effort: 'high', mode: 'full', questions: true, wait: null })
+  }
+
+  it('tell the server what is picked here, once, and not as another device’s change', async () => {
+    const { saved } = await server(null)
+    const heard = vi.fn()
+    const stop = onChoicesSeeded(heard)
+    pickMine()
+    expect(ownDefaults()).toEqual(mine)
+    shareChoices()
+    shareChoices()
+    expect(saved).toEqual([mine])
+    expect(heard).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it('end on the pick the server took last when a phone picks at the same moment', async () => {
+    let push = (_: unknown) => {}
+    let answered = (_: unknown) => {}
+    await readComposerDefaults({
+      on: (_channel: string, listener: typeof push) => (push = listener),
+      request: (method: string) =>
+        method === 'composer.defaults'
+          ? Promise.resolve({ defaults: null })
+          : new Promise((resolve) => (answered = resolve)),
+    } as never)
+    pickMine()
+    shareChoices()
+    push({ defaults: leons })
+    expect(loadRecent()[0]).toBe('claude-code:haiku')
+    push({ defaults: mine })
+    answered({})
+    expect(loadRecent()[0]).toBe('codex:gpt-a')
+    expect(ownDefaults()).toEqual(mine)
+  })
+
+  it('bring the server up to date with a window that chose before it was told', async () => {
+    pickMine()
+    expect((await server(leons)).saved).toEqual([mine])
+    expect(loadRecent()[0]).toBe('codex:gpt-a')
+  })
+
+  it('take up what a phone picked while the window was closed', async () => {
+    pickMine()
+    await server(mine)
+    resetComposerDefaults()
+    const { saved } = await server(leons)
+    expect(saved).toEqual([])
+    expect(loadRecent()[0]).toBe('claude-code:haiku')
+    expect(loadChoices()).toMatchObject({ effort: 'low', mode: 'review' })
   })
 
   it('come to nothing where the server keeps none or cannot say', async () => {

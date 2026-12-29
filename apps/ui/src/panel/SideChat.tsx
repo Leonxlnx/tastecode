@@ -32,6 +32,7 @@ import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
+import { Compacting } from '../chat/Compacting'
 import { AGENTS_LOADING } from '../chat/composerNote'
 import { Nothing } from '../chat/Nothing'
 import { runnableMode, runs } from '../chat/outgoing'
@@ -187,7 +188,7 @@ export function SideChatPane({
   // The greeting: once a chat is up it fades where it was.
   const start = useLinger(chat ? NONE : ['start'], String, START_GONE_MS)[0]
   const working = busy(chat)
-  const { rows } = rowsOf(data.items)
+  const { rows } = rowsOf(data.items, working)
   // The agents' models arrive from the agents service: read again when they change.
   const roster = useAgents()
   // With none picked, the default of now: one kept from when the pane opened can belong to an
@@ -392,6 +393,10 @@ export function SideChatPane({
   })
 
   const writing = last?.kind === 'text' && last.live
+  // It has a line of its own, which says so.
+  const newest = rows.at(-1)
+  const compacting =
+    newest?.kind === 'item' && newest.item.kind === 'compact' && newest.item.state === 'running'
   const doing = data.info?.doing
   // Nothing to show yet, and why: it is being read, it couldn't be, or it is empty.
   const blank = isBlank(data) && (data.failed !== undefined || !working)
@@ -533,6 +538,15 @@ export function SideChatPane({
                       )
                     case 'notice':
                       return <Notice key={item.id} item={item} />
+                    case 'compact':
+                      return (
+                        <Compacting
+                          key={item.id}
+                          chat={chat.id}
+                          item={item}
+                          live={working && item.state === 'running'}
+                        />
+                      )
                     case 'turn':
                       return item.state === 'failed' ? (
                         <p key={item.id} className="yl-side__failed" style={style}>
@@ -547,7 +561,7 @@ export function SideChatPane({
                       return null
                   }
                 })}
-                {working && !writing && (
+                {working && !writing && !compacting && (
                   <div className="yl-msg yl-msg--agent" data-thinking>
                     {chat.state === 'waiting' ? <WaitingIcon /> : <RunningIcon kind="chase" />}
                     <span

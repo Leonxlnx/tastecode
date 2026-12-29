@@ -161,6 +161,36 @@ describe('organize', () => {
     expect(drawn.sections.flatMap((one) => one.chats.map((chat) => chat.id))).toEqual(['live'])
     expect(drawn.archived.map((one) => one.id)).toEqual(['away'])
   })
+
+  it('slots a chat that isn’t in your order in by the date the list sorts by', () => {
+    // An old chat with an answer just now, and a new one nothing happened in since.
+    const chats = [
+      listed(summary({ id: 'old', created: 1, updated: 90 })),
+      listed(summary({ id: 'x', created: 50, updated: 60 })),
+      listed(summary({ id: 'y', created: 40, updated: 50 })),
+    ]
+    const ids = (sort: View['sort']) =>
+      organize(chats, [], { ...VIEW, sort }, 100, null, projectsOf(chats, false), {
+        [chats[0]!.project]: ['x', 'y'],
+      }).sections.flatMap((one) => one.chats.map((chat) => chat.id))
+    expect(ids('updated')).toEqual(['old', 'x', 'y'])
+    expect(ids('created')).toEqual(['x', 'y', 'old'])
+  })
+
+  it('groups days by the calendar, also when the clocks change', () => {
+    const at = (day: number, hour: number) => new Date(2026, 9, day, hour, 30).getTime()
+    const chats = [
+      listed(summary({ id: 'today', updated: at(26, 0) })),
+      listed(summary({ id: 'yesterday', updated: at(25, 0) })),
+      listed(summary({ id: 'before', updated: at(24, 23) })),
+    ]
+    const drawn = organize(chats, [], { ...VIEW, organize: 'date' }, at(26, 12), null, [])
+    expect(drawn.sections.map((one) => [one.key, one.chats.map((chat) => chat.id)])).toEqual([
+      ['date:Today', ['today']],
+      ['date:Yesterday', ['yesterday']],
+      ['date:Previous 7 days', ['before']],
+    ])
+  })
 })
 
 describe('the project menu’s words', () => {

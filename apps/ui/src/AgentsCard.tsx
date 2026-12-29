@@ -14,6 +14,7 @@ import {
   type Agents,
 } from './agents'
 import { canRun } from './models'
+import { CloseIcon } from './pages/NavIcons'
 import { ProviderLogo } from './ProviderLogo'
 
 const SEEN_KEY = 'yolren.agents.seen'
@@ -30,7 +31,8 @@ function loadSeen() {
   }
 }
 
-/** The near limits you said OK to, by agent, account and limit, and when each starts over. */
+/** The near limits you said OK to and the reached ones you closed, by agent, account and limit,
+    and when each starts over. */
 type Told = Record<string, number>
 
 function loadTold(): Told {
@@ -48,7 +50,7 @@ type Words = {
   line: string
   action: { label: string; open: boolean }
   at?: number
-  /** What OK has been said to with it. */
+  /** What closing it, by OK or its cross, is remembered as. */
   told?: Told
 }
 
@@ -65,6 +67,13 @@ const namesOf = (named: Agent[], of: number) =>
 const short = (agent: Agent, id: string) => {
   const account = accountOf(agent, id)
   return account ? shortNameOf(agent, account) : 'another account'
+}
+
+/** Whether a limit was told of already. The same one after it started over early (a reset was
+    spent) is a new one, and so is an account held for longer than was said. */
+function heard(told: Told, key: string, resetsAt: number | undefined, now: number) {
+  const until = told[key]
+  return until !== undefined && now < until && (resetsAt ?? 0) < until + HOUR
 }
 
 /** The limits every chat of the account counts against, and has nearly used up. */
@@ -85,11 +94,7 @@ function nearFor(agent: Agent, told: Told, now: number): Words | null {
   if (!account?.signedIn || account.standing !== 'ready') return null
   const near = nearLimits(account, now)
   const keyOf = (limit: AgentLimit) => `${agent.id}/${account.id}/${limit.id}`
-  // The same limit after it started over early (a reset was spent) is a new one.
-  const known = (limit: AgentLimit) => {
-    const until = told[keyOf(limit)]
-    return until !== undefined && now < until && (limit.resetsAt ?? 0) < until + HOUR
-  }
+  const known = (limit: AgentLimit) => heard(told, keyOf(limit), limit.resetsAt, now)
   const limit = tightest({ ...account, limits: near.filter((one) => !known(one)) }, now)
   if (!limit) return null
   const roomy = agent.accounts.some(
@@ -151,14 +156,17 @@ function wordsFor(state: Agents, seen: number, told: Told, now: number): Words |
     const account = accountOf(agent)
     if (!account?.signedIn || (account.standing !== 'held' && account.standing !== 'spent'))
       continue
+    const key = `out-${agent.id}-${account.id}`
+    if (heard(told, key, account.until, now)) continue
     const full = tightest(account, now)
     const back = account.until && account.until > now ? `Back ${when(account.until, now)}.` : ''
     return {
-      key: `out-${agent.id}-${account.id}`,
+      key,
       logos: [agent.id],
       title: `${agent.name} is at its limit`,
       line: `${short(agent, account.id)} has reached its ${limitName(full?.label)}. ${back}`.trim(),
       action: { label: 'Accounts', open: true },
+      told: { [key]: account.until ?? now + 24 * HOUR },
     }
   }
   for (const agent of agents) {
@@ -178,7 +186,7 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
   if (words && (words.key !== last?.key || words.line !== last.line)) setLast(words)
   const shown = words ?? last
 
-  const press = () => {
+  const close = () => {
     if (!shown) return
     if (shown.at) {
       setSeen(shown.at)
@@ -194,7 +202,6 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
         localStorage.setItem(NEAR_KEY, JSON.stringify(next))
       } catch {}
     }
-    if (shown.action.open) onOpen()
   }
 
   return (
@@ -215,10 +222,15 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
             <button
               className="yl-agents__go"
               data-quiet={shown.action.open ? undefined : ''}
-              onClick={press}
+              onClick={shown.action.open ? onOpen : close}
             >
               {shown.action.label}
             </button>
+            {shown.action.open && shown.told && (
+              <button className="yl-agents__close yl-hov" aria-label="Dismiss" onClick={close}>
+                <CloseIcon size={14} />
+              </button>
+            )}
           </section>
         )}
       </div>

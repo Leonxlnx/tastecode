@@ -183,7 +183,17 @@ export async function ship(
   if (committed.branch) result.branch = committed.branch
 
   onStep('push')
-  const pushed = await ask((id) => ({ type: 'repo.push', id, ...place }), 'repo.pushed')
+  const pushed = await ask(
+    (id) => ({
+      type: 'repo.push',
+      id,
+      ...place,
+      ...(committed.branch && committed.commit
+        ? { expectedCheckout: { branch: committed.branch, headOid: committed.commit } }
+        : {}),
+    }),
+    'repo.pushed',
+  )
   if (pushed.error || !pushed.branch || !pushed.remote) {
     const error = pushed.error ?? SHIP_WORDS.fallback
     // No remote at all: not a failure, there is just nowhere to push.

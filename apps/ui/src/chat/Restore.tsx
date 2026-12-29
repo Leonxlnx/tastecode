@@ -194,6 +194,7 @@ export function RestoreCard({
   chat: string
   asking: NonNullable<Points['asking']>
 }) {
+  const [version, setVersion] = useState<string>()
   const [files, setFiles] = useState<string[] | null>(null)
   const [readError, setReadError] = useState('')
   const [state, setState] = useState<'ask' | 'busy'>('ask')
@@ -210,6 +211,7 @@ export function RestoreCard({
       'chat.changedSince',
     ).then((answer) => {
       if (!live) return
+      setVersion(answer.version)
       if (answer.files) setFiles(answer.files)
       else setReadError(answer.error ?? '')
     })
@@ -231,7 +233,7 @@ export function RestoreCard({
     setState('busy')
     setError('')
     const answer = await request(
-      (id) => ({ type: 'chat.restore', id, chat, checkpoint: point.id }),
+      (id) => ({ type: 'chat.restore', id, chat, checkpoint: point.id, version }),
       'chat.restored',
     )
     if (answer.ok && answer.undo)

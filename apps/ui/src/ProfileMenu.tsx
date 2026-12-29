@@ -49,6 +49,7 @@ import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './i
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
+import { useShortcutCloses } from './menuKeys'
 import { toneOf } from './logo-tones'
 import { profilePick, profileRows } from './features/entries'
 import { LimitBar } from './features/usage/LimitBar'
@@ -164,6 +165,7 @@ export function ProfileMenu({
       window.removeEventListener('resize', dismiss)
     }
   }, [open, anchor, onClose])
+  useShortcutCloses(open, sheet, anchor, () => onClose(false))
 
   const rowEl = (key: string | null) =>
     key === null ? null : (sheet.current?.querySelector<HTMLElement>(`[data-row="${key}"]`) ?? null)
@@ -237,7 +239,7 @@ export function ProfileMenu({
         const link = helpLinkOf(active)
         if (link) openLink(link)
       }
-    } else if (e.key === 'Escape' || e.key === 'Tab') onClose(true)
+    } else if (e.key === 'Escape' || (e.key === 'Tab' && !e.ctrlKey)) onClose(true)
     else handled = false
     if (handled) {
       e.preventDefault()

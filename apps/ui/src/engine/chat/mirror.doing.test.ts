@@ -107,16 +107,16 @@ describe('the line over the chat box while a step runs', () => {
     const words = { id: 'm', type: 'message' as const, role: 'assistant' as const }
     const run = { id: 'r', type: 'command' as const, command: 'npm test' }
     const three = [started, helper('h1'), helper('h2'), helper('h3')]
-    expect(doingAfter([started, helper('h1')])).toBe('Helper: Look at h1')
-    expect(doingAfter(three)).toBe('Running 3 helpers')
+    expect(doingAfter([started, helper('h1')])).toBe('Subagent: Look at h1')
+    expect(doingAfter(three)).toBe('Running 3 subagents')
     // The agent waits for them, whatever it says meanwhile.
     expect(doingAfter([...three, step(words), step(run)])).toBe('Running npm test')
     expect(doingAfter([...three, step(words), step(run), step(run, false)])).toBe(
-      'Running 3 helpers',
+      'Running 3 subagents',
     )
-    expect(doingAfter([...three, helper('h2', 'completed')])).toBe('Running 2 helpers')
+    expect(doingAfter([...three, helper('h2', 'completed')])).toBe('Running 2 subagents')
     expect(doingAfter([...three, helper('h2', 'completed'), helper('h3', 'completed')])).toBe(
-      'Helper: Look at h1',
+      'Subagent: Look at h1',
     )
   })
 
@@ -354,9 +354,15 @@ describe('the line over the chat box while a step runs', () => {
     expect(line('Grep', '{"pattern":"useState"}')).toMatch(/^Searching for "useState"/)
     expect(line('WebFetch', '{"url":"https://example.com/docs"}')).toBe('Fetching example.com/docs')
     expect(line('WebSearch', '{"query":"vite 7"}')).toBe('Searching the web for vite 7')
-    expect(line('Agent', '{"description":"Explore the repo"}')).toBe('Helper: Explore the repo')
+    expect(line('Agent', '{"description":"Explore the repo"}')).toBe('Subagent: Explore the repo')
     expect(line('Skill', '{"skill":"design-taste"}')).toBe('Using the skill design-taste')
     expect(line('mcp__github__list_issues', '{"repo":"a/b"}')).toBe('List issues · github')
+    expect(
+      line(
+        'mcp__tastecode__start_thread',
+        '{"title":"Check spacing","provider":"codex","model":"mini"}',
+      ),
+    ).toBe('Starting a new chat · Check spacing · codex · mini')
     expect(line('mcp__tastecode__browser_open', '{"url":"https://example.com"}')).toBe(
       'Opening example.com in the Browser',
     )
@@ -403,7 +409,7 @@ describe('the line over the chat box while a step runs', () => {
     const brief =
       'Explore the repository and find every place where the working line is drawn and measured'
     expect(line('Agent', JSON.stringify({ description: brief }))).toBe(
-      `Helper: ${shortDetail('agent', brief)}`,
+      `Subagent: ${shortDetail('agent', brief)}`,
     )
     // Every object is cut at a word, never inside one.
     for (const said of [run, web]) {

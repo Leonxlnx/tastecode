@@ -1625,6 +1625,89 @@ describe('chat.send', () => {
     })
   })
 
+  it('saves a voice message on the server and attaches it by its path', async () => {
+    const saved = '/data/att/1b2c-voice-message-3200ms.wav'
+    const { service, asked, of } = engine({
+      'attachments.saveVoice': () => ({ path: saved }),
+      'attachments.read': () => ({ mimeType: 'audio/wav', data: 'UklG' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const voice = { file: { name: 'voice-message-3200ms.wav', voice: 'UklG' } }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [voice], setup })
+    // One taken back from the queue is kept already.
+    const again = { file: { name: 'voice-message-3200ms.wav', path: saved } }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'as in ' }, again, { text: ' but shorter' }],
+      setup,
+    })
+    await wait()
+    expect(asked('attachments.saveVoice')).toEqual([{ data: 'UklG' }])
+    expect(asked('thread.sendTurn').map((one) => (one as { text: string }).text)).toEqual([
+      '',
+      'as in [Voice message 0:03] but shorter',
+    ])
+    expect(
+      asked('thread.sendTurn').map((one) => (one as { attachments: string[] }).attachments),
+    ).toEqual([[saved], [saved]])
+
+    service.handle({ type: 'chat.voice', id: 'v1', chat: 'th-1', path: saved })
+    service.handle({ type: 'chat.voice', id: 'v2', chat: 'th-1', path: '/etc/passwd' })
+    await wait()
+    expect(of('chat.voice')).toEqual([
+      { type: 'chat.voice', id: 'v2' },
+      { type: 'chat.voice', id: 'v1', data: 'UklG' },
+    ])
+  })
+
+  it('names a chat that began with a voice message from the first answer', async () => {
+    const { service, asked, transport } = engine({
+      'attachments.saveVoice': () => ({ path: '/data/att/1b2c-voice-message-3200ms.wav' }),
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    const voice = { file: { name: 'voice-message-3200ms.wav', voice: 'UklG' } }
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [voice], setup, cwd: 'E:/work/app' })
+    await wait()
+    expect(asked('thread.rename')).toEqual([{ threadId: 'th-new', title: 'Voice message' }])
+    expect(asked('backgroundModel.generateTitle')).toEqual([])
+    const answers = (turnId: string, text: string) => {
+      const events: DomainEvent[] = [
+        {
+          type: 'turn.started',
+          turn: { id: turnId, threadId: 'th-new', status: 'running', createdAt: 1 },
+        },
+        {
+          type: 'item.completed',
+          item: {
+            id: `${turnId}-a`,
+            turnId,
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            text,
+            createdAt: 2,
+          },
+        },
+        { type: 'turn.completed', turnId, status: 'completed' },
+      ]
+      for (const event of events)
+        transport.emit('thread.event', { threadId: 'th-new', seq: ++seq, event })
+    }
+    let seq = 0
+    answers('t1', 'The header is darker now. Anything else?')
+    answers('t2', 'And the footer too.')
+    await wait()
+    expect(asked('backgroundModel.generateTitle')).toEqual([
+      { threadId: 'th-new', prompt: 'The header is darker now.', expectedTitle: 'Voice message' },
+    ])
+  })
+
   it('names what is attached where it stands among the words', async () => {
     let saved = 0
     const { service, asked } = engine({

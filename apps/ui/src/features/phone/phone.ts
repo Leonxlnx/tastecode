@@ -10,6 +10,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { PhoneState } from '@yolren/contracts'
+import { notifyLevel, showNotification } from '../../chat/store'
 import { host } from '../../host'
 import { WORDS } from '../../locale'
 
@@ -34,7 +35,14 @@ const listeners = new Set<() => void>()
 if (host.engine) {
   host.on((message) => {
     if (message.type !== 'phone.state') return
-    state = message.phone
+    const next = message.phone
+    if (state.known && next.paired && !location.hash.startsWith('#side-chat')) {
+      const added = next.devices.find(
+        (device) => !state.devices.some((old) => old.id === device.id),
+      )
+      if (added && notifyLevel() !== 'off') showNotification('Phone paired', added.name, '')
+    }
+    state = next
     for (const listener of listeners) listener()
   })
 }

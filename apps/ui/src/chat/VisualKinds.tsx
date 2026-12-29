@@ -796,13 +796,10 @@ export function Choices({ spec }: Props) {
   const answer = useContext(VisualAnswer)
   const [picked, setPicked] = useState<number | null>(null)
   const items = list<[string, string] | string>(spec['items'], 6)
-  const said =
-    answer === undefined
-      ? -1
-      : items.findIndex(
-          (item) => words(Array.isArray(item) ? item[0] : item).trim() === answer.trim(),
-        )
-  const chosen = picked ?? (said >= 0 ? said : null)
+  const titles = items.map((item) => words(Array.isArray(item) ? item[0] : item).trim())
+  const said = answer === undefined ? -1 : titles.indexOf(answer.trim())
+  // A reply from another device carries only the title. Do not guess between duplicates.
+  const chosen = picked ?? (said >= 0 && titles.lastIndexOf(titles[said]!) === said ? said : null)
   const closed = picked !== null || answer !== undefined
   return (
     <div className="yl-vis__choices" data-picked={closed || undefined}>

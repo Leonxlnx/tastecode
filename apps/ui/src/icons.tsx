@@ -1346,6 +1346,22 @@ export function SkippedIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
+export function DownloadIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <path
+        d="M8 2v7.5M4.75 6.5 8 9.75l3.25-3.25M2.5 11.25A2.75 2.75 0 0 0 5.25 14h5.5a2.75 2.75 0 0 0 2.75-2.75"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 export function CopyIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 16
   return (

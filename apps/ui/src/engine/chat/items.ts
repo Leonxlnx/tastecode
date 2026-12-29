@@ -17,6 +17,8 @@ import { failureOf } from './failure'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
+import { withoutT3Marks } from './t3-text'
+import { fileMark } from './voice-messages'
 import { TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -162,6 +164,21 @@ function ownToolWords(
   // already open in the app's Browser.
   const opens = url && !onThisComputer(url) ? 'web' : 'other'
   switch (tool) {
+    case 'start_thread':
+      return words(
+        'other',
+        TOOL.startThread,
+        oneLine(
+          [
+            str(fields['title']),
+            str(fields['agent']) || str(fields['provider']),
+            str(fields['model']),
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          160,
+        ),
+      )
     case 'browser_open':
     case 'browser_navigate':
       return words(opens, TOOL.browserOpen, site(url))
@@ -665,7 +682,7 @@ function attached(path: string): ShownPart {
 function namesOf(parts: readonly ShownPart[]): string[] {
   let images = 0
   return parts.map((part) =>
-    'text' in part ? '' : 'image' in part ? `[Image ${++images}]` : `[File: ${part.file}]`,
+    'text' in part ? '' : 'image' in part ? `[Image ${++images}]` : fileMark(part.file),
   )
 }
 
@@ -699,7 +716,7 @@ export function sentWords(parts: readonly ShownPart[]): string {
  */
 export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
   const files = (item.attachments ?? []).map(attached)
-  const text = item.text ?? ''
+  const text = withoutT3Marks(item.text ?? '')
   const parts: ShownPart[] = []
   let from = 0
   for (const [index, name] of namesOf(files).entries()) {

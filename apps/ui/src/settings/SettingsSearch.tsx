@@ -42,6 +42,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     { label: 'Try a notification', words: 'send a test' },
     { label: 'Show thinking', words: 'thoughts reasoning steps' },
+    { label: 'Voice messages', words: 'microphone audio record speak talk listen' },
     { label: 'Bullet lists as you type', words: 'markdown formatting dashes' },
     { label: 'Saved prompts', words: 'slash templates snippets texts reuse' },
     {

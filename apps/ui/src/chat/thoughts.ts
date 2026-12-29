@@ -1,3 +1,4 @@
+import { savePreference } from '../engine/preferences'
 /**
  * Whether the chat shows what an agent thought (its "Thought for 12s" rows): one choice for
  * every chat, on this computer (Settings, General). On unless turned off.
@@ -36,6 +37,7 @@ export function setThoughtsShown(on: boolean) {
   } catch {
     // Full or refused: it lasts until the window closes.
   }
+  savePreference({ thinking: on })
   tell(on)
 }
 

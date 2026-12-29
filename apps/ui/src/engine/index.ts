@@ -1,3 +1,4 @@
+import { followPreferences } from './preferences'
 /**
  * The engine: a stand-in for the desktop host for two families of the window's messages,
  * `chat.*` and `agents.*`, backed by TasteCode's local server (its providers, its chats, its
@@ -313,6 +314,7 @@ export function startEngine(
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
+  if (isDesktop) followPreferences(connection)
 
   if (typeof window !== 'undefined') {
     // A socket can be left half-dead across a sleep: ask when the window is looked at again.

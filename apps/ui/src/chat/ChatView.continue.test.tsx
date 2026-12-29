@@ -154,6 +154,24 @@ describe('Continue after the app closed', () => {
 })
 
 describe('the messages that wait', () => {
+  it('moves a waiting message from the card in the current server order', async () => {
+    await tell({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [{ item: asked('q2', 'then ship', true) }],
+    })
+    await queue(['q1', 'q2'], true)
+    const move = (label: string) =>
+      page.querySelector<HTMLButtonElement>(`.yl-queue__row [aria-label="${label}"]`)!
+    await act(() => move('Move up').click())
+    await queue(['q2', 'q1'], true)
+    await act(() => move('Move down').click())
+    expect(sent('chat.moveQueued')).toEqual([
+      { type: 'chat.moveQueued', chat: 'c1', item: 'q2', direction: 'up' },
+      { type: 'chat.moveQueued', chat: 'c1', item: 'q2', direction: 'down' },
+    ])
+  })
+
   it('closes the place of one that went, and only then lets go of it', async () => {
     await state('running')
     await tell({

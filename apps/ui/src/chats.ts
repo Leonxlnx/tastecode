@@ -354,10 +354,15 @@ const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [
 const DAYS = ['Today', 'Yesterday', 'Previous 7 days', 'Earlier'] as const
 
 function dayOf(time: number, now: number): (typeof DAYS)[number] {
-  const today = new Date(now).setHours(0, 0, 0, 0)
-  if (time >= today) return 'Today'
-  if (time >= today - D) return 'Yesterday'
-  if (time >= today - 7 * D) return 'Previous 7 days'
+  // By the calendar: the days the clocks change have 23 or 25 hours.
+  const midnight = (daysAgo: number) => {
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    return day.setDate(day.getDate() - daysAgo)
+  }
+  if (time >= midnight(0)) return 'Today'
+  if (time >= midnight(1)) return 'Yesterday'
+  if (time >= midnight(7)) return 'Previous 7 days'
   return 'Earlier'
 }
 
@@ -401,7 +406,9 @@ export function organize(
       kind: 'project',
       key: `project:${project.id}`,
       project,
-      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id]),
+      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id], (chat) =>
+        timeOf(chat, view.sort),
+      ),
     }))
   } else if (view.organize === 'activity') {
     sections = ACTIVITY.map(({ key, label, holds }) => ({

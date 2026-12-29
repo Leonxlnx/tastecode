@@ -10,6 +10,7 @@
 .f-phone-reach {
   display: flex;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 16px;
   padding: 9px 12px 10px 14px;
 }
@@ -19,13 +20,15 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
-  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
   padding-top: 1px;
 }
 
 /* An address: what kind it is, quiet, then the address itself. */
 .f-phone-host {
   display: flex;
+  max-width: 100%;
   align-items: baseline;
   gap: 8px;
   color: var(--nd-text-3);
@@ -35,6 +38,7 @@
 .f-phone-host code {
   color: var(--nd-text);
   font: 400 12px / 16px var(--font-mono);
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
@@ -46,6 +50,7 @@
   color: var(--yl-error);
   font: 400 12px / 16px var(--font-ui);
   text-wrap: pretty;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
@@ -71,6 +76,7 @@
 .f-phone-code {
   display: flex;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 16px;
   padding: 12px;
 }
@@ -78,6 +84,9 @@
 .f-phone-qr {
   display: block;
   flex: none;
+  max-width: 100%;
+  height: auto;
+  forced-color-adjust: none;
   border-radius: calc(var(--yl-r-panel) - 12px);
   corner-shape: squircle;
   box-shadow: var(--yl-card-edge);
@@ -85,13 +94,14 @@
 }
 
 .f-phone-qr__ink {
-  fill: var(--nd-text);
+  fill: #000;
 }
 
 .f-phone-words {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  flex: 1 1 190px;
   gap: 12px;
   min-width: 0;
   padding-top: 4px;
@@ -114,9 +124,20 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A narrow window: the words go under the code. */
-@media (width < 860px) {
-  .f-phone-code {
-    flex-direction: column;
+.f-phone-name {
+  min-width: 0;
+}
+
+.f-phone-confirm {
+  overflow-wrap: anywhere;
+}
+
+.f-phone-reach .yl-set__words {
+  flex: 1 1 220px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-phone-qr {
+    animation: none;
   }
 }

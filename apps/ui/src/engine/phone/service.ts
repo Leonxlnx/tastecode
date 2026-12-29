@@ -72,13 +72,17 @@ export function createPhoneService(deps: {
       serverName: status.serverName,
       port: status.port,
       addresses: status.addresses.map(({ host, kind }) => ({ host, kind })),
-      devices: status.devices.map(({ id, name, pairedAt, lastSeenAt, connected }) => ({
-        id,
-        name,
-        pairedAt,
-        ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
-        connected,
-      })),
+      devices: status.devices.map(
+        ({ id, name, pairedAt, lastSeenAt, connected, removalNote, path }) => ({
+          ...(path && connected ? { path } : {}),
+          ...(removalNote ? { removalNote } : {}),
+          id,
+          name,
+          pairedAt,
+          ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
+          connected,
+        }),
+      ),
       ...(pairing ? { pairing: { uri: pairing.uri, expiresAt: pairing.expiresAt } } : {}),
       ...(status.enabled && status.error ? { error: status.error } : {}),
       ...extras,
@@ -214,7 +218,11 @@ export function createPhoneService(deps: {
           })
         case 'phone.remove':
           return act({ action: 'remove', device: message.device }, async () => {
-            accept(await connection.request('phone.removeDevice', { deviceId: message.device }))
+            const next = await connection.request('phone.removeDevice', {
+              deviceId: message.device,
+            })
+            if (next.removalWarning) failed = { action: 'remove', error: next.removalWarning }
+            accept(next)
           })
       }
     },

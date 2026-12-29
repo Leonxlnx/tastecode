@@ -173,7 +173,13 @@ describe('chat.helpers', () => {
   it('lists the helpers the chat’s rows show, and keeps the list current', async () => {
     const history = [
       { seq: 1, event: turn() },
-      { seq: 2, event: { type: 'item.started', item: call('c1', agent({ toolUses: 2 })) } },
+      {
+        seq: 2,
+        event: {
+          type: 'item.started',
+          item: call('c1', agent({ toolUses: 2, model: 'gpt-6-luna' })),
+        },
+      },
     ] satisfies { seq: number; event: DomainEvent }[]
     const { send, lists, transport, of } = engine({
       'thread.history': () => ({
@@ -199,6 +205,9 @@ describe('chat.helpers', () => {
         task: 'Find the token refresh',
         state: 'running',
         tools: 2,
+        agent: 'codex',
+        model: 'gpt-6-luna',
+        on: 'Codex · gpt-6-luna',
         at: 1000,
       },
     ])
@@ -213,6 +222,7 @@ describe('chat.helpers', () => {
           'c1',
           agent({
             state: 'completed',
+            model: 'gpt-6-luna',
             toolUses: 5,
             durationMs: 41_000,
             summary: 'It is in auth.ts',
@@ -229,6 +239,9 @@ describe('chat.helpers', () => {
         task: 'Find the token refresh',
         state: 'done',
         tools: 5,
+        agent: 'codex',
+        model: 'gpt-6-luna',
+        on: 'Codex · gpt-6-luna',
         at: 1000,
         ms: 41_000,
         report: 'It is in auth.ts',
@@ -315,6 +328,9 @@ describe('chat.helpers', () => {
         at: 50,
         report: 'Looks fine',
         // On another agent with several accounts, the one it runs as.
+        source: 'claude-code',
+        agent: 'claude-code',
+        model: 'sonnet',
         on: 'Claude Code · sonnet · Default',
         transcript: 'live',
       },
@@ -362,6 +378,12 @@ describe('chat.helpers', () => {
       // An ACP agent signs in by itself.
       'acp-agent': 'kimi · sonnet',
     })
+    // The logo to show: none for an agent that isn't listed (any more).
+    const logos = Object.fromEntries(
+      (lists('th-2').at(-1)?.helpers ?? []).map((one) => [one.item, one.agent]),
+    )
+    expect(logos).toMatchObject({ elsewhere: 'claude-code', 'other-agent': 'codex' })
+    expect(logos['acp-agent']).toBeUndefined()
   })
 
   it('offers an agent’s own helper’s saved conversation where the agent keeps one', async () => {
@@ -383,7 +405,12 @@ describe('chat.helpers', () => {
     send({ type: 'chat.open', chat: 'th-2' })
     send({ type: 'chat.helpers', chat: 'th-2', watch: true })
     await wait(60)
-    expect(lists('th-2').at(-1)?.helpers[0]?.transcript).toBe('saved')
+    expect(lists('th-2').at(-1)?.helpers[0]).toMatchObject({
+      transcript: 'saved',
+      // The chat's own agent: its logo, though nothing was launched elsewhere.
+      agent: 'claude-code',
+      on: 'Claude Code · Model not reported',
+    })
   })
 })
 

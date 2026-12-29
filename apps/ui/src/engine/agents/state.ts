@@ -88,6 +88,7 @@ export function modelOf(model: Model): AgentModel {
     efforts: [...model.reasoningEfforts],
     ...(effort ? { effort } : {}),
     ...(model.images !== undefined ? { images: model.images } : {}),
+    ...(model.audio ? { audio: true } : {}),
     ...(model.family ? { family: model.family } : {}),
     ...(model.released ? { released: model.released } : {}),
     ...(model.price ? { price: model.price } : {}),

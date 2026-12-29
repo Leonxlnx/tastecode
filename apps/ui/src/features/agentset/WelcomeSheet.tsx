@@ -92,7 +92,7 @@ export function WelcomeSheet({ onDone }: { onDone: () => void }) {
         <div className="yl-set__sheet">
           <div className="yl-set__card">
             <Toggle
-              label="Sub-agents on other agents"
+              label="Subagents on other providers"
               detail="An agent may hand part of a task to another agent you use"
               on={setup.helpers}
               onChange={allowHelpers}

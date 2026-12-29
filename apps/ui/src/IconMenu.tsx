@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom'
 import { atRest } from './glide'
 import { SearchIcon } from './icons'
+import { useShortcutCloses } from './menuKeys'
 import { ProjectIcon } from './pages/NavIcons'
 import { PROJECT_ICONS } from './pages/project-icons'
 import { colorValue, PROJECT_COLORS } from './projectLook'
@@ -97,6 +98,7 @@ export function IconMenu({
       removeEventListener('resize', gone)
     }
   })
+  useShortcutCloses(open, sheet, anchor, () => onClose(false))
 
   if (!shown) return null
 
@@ -147,6 +149,7 @@ export function IconMenu({
     }
     if (e.key in steps) {
       e.preventDefault()
+      e.stopPropagation()
       move(steps[e.key]!)
     } else if (e.key === 'Enter') {
       e.preventDefault()

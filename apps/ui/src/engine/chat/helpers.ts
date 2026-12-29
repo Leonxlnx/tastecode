@@ -10,6 +10,7 @@
  */
 import type { ChatEvent, ChatHelper, ChatItem } from '@yolren/contracts'
 import type { DomainEvent, Item, Subagent } from '../core/dev'
+import { sourceId } from '../core/sources'
 import { describe } from './items'
 import { doingOf } from './words'
 
@@ -32,6 +33,10 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
   const task = agent.description?.trim()
   return {
     item: item.id,
+    ...(agent.provider
+      ? { source: sourceId({ provider: agent.provider, agent: agent.agent }) }
+      : {}),
+    ...(agent.model ? { model: agent.model } : {}),
     ...(agent.name ? { name: agent.name } : {}),
     ...(task ? { task } : {}),
     state,

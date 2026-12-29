@@ -181,8 +181,11 @@ export function createCheckpoints<C extends Restorable>(deps: {
     const threadId = chat?.thread
     if (!threadId) return emit({ type: 'chat.changedSince', id, error: why(undefined) })
     try {
-      const { files } = await request('thread.changedSince', { threadId, checkpointId: checkpoint })
-      emit({ type: 'chat.changedSince', id, files })
+      const { files, version } = await request('thread.changedSince', {
+        threadId,
+        checkpointId: checkpoint,
+      })
+      emit({ type: 'chat.changedSince', id, files, ...(version ? { version } : {}) })
     } catch (error) {
       emit({ type: 'chat.changedSince', id, error: why(error) })
     }
@@ -221,6 +224,7 @@ export function createCheckpoints<C extends Restorable>(deps: {
           const { undo } = await request('thread.restore', {
             threadId,
             checkpointId: Number(message.checkpoint),
+            ...(message.version ? { expectedVersion: message.version } : {}),
           })
           return undo
         })

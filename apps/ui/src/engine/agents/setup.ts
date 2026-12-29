@@ -692,6 +692,16 @@ export function createSetupService(deps: {
     }
   }
 
+  connection.on('agentNotes.settings', (settings) => {
+    replyFirst = settings.replyFirst
+    say()
+  })
+  connection.on('subagents.settings', (settings) => {
+    helpers = settings.otherProviders === true
+    helperAccounts = settings.accounts === 'spread'
+    helpersGoOn = settings.continueAfterRestart !== false
+    say()
+  })
   connection.on('providers.roster', ({ keys }) => {
     rosterKeys = keys
     say()
@@ -699,6 +709,12 @@ export function createSetupService(deps: {
   connection.on('models.hidden', ({ keys }) => {
     hiddenKnown = true
     setHidden(keys)
+  })
+  connection.on('agentSettings.changed', () => {
+    if (!watching) return
+    void readStatuses().catch(() => undefined)
+    void readUpdates(false)
+    if (connections !== null) void readConnections()
   })
   connection.on('accounts.changed', () => {
     if (watching) void readFound()
@@ -708,6 +724,7 @@ export function createSetupService(deps: {
     if (watching) {
       void readStatuses().catch(() => undefined)
       void readHelpers()
+      void readReplyFirst()
       void readConnections()
     }
   })

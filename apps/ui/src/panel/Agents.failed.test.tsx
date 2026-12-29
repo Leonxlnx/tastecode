@@ -14,6 +14,8 @@ vi.mock('../chat/store', async (original) => ({
   ...(await original<typeof import('../chat/store')>()),
   useCurrentChat: () => 'chat-1',
 }))
+// The dots are drawn by a worker, which the test page doesn't have.
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../features/subagents/store', async (original) => ({
   ...(await original<typeof import('../features/subagents/store')>()),
   useHelpers: () => listed.helpers,
@@ -79,6 +81,35 @@ describe('a failed helper in the Helpers overview', () => {
     expect(row.querySelector('.f-subagents-when')!.textContent).toBe('Failed · 5m ago')
     expect(row.querySelector('.f-subagents-why')).toBeNull()
     expect(row.hasAttribute('title')).toBe(false)
+  })
+})
+
+describe('a subagent’s row', () => {
+  const draw = async (over: Partial<ChatHelper>) => {
+    listed.helpers = [{ item: 'call-3', state: 'done', at: Date.now(), ...over }]
+    // Mounted anew: the test page has no animations for the list to move its rows with.
+    await act(async () => root.render(<HelpersPane key={JSON.stringify(over)} active />))
+    return host.querySelector<HTMLElement>('.f-subagents-row')!
+  }
+
+  it('has its agent’s logo beside the agent’s name and model, then its work', async () => {
+    const row = await draw({ agent: 'codex', on: 'Codex · GPT-5.6 Sol', tools: 3, tokens: 2400 })
+    const source = row.querySelector('.f-subagents-source')!
+    expect(source.querySelector<HTMLElement>('.yl-logo')?.dataset['tone']).toBe('openai')
+    expect(source.textContent).toBe('Codex · GPT-5.6 Sol · 3 tools · 2.4k tokens')
+  })
+
+  it('keeps the running animation as its mark, not the logo', async () => {
+    const row = await draw({ agent: 'codex', on: 'Codex', state: 'running' })
+    const mark = row.querySelector('.f-subagents-mark')!
+    expect(mark.querySelector('.yl-run')).not.toBeNull()
+    expect(mark.querySelector('.yl-logo')).toBeNull()
+  })
+
+  it('has no logo, and no gap for one, where its agent isn’t known', async () => {
+    const row = await draw({ on: 'kimi · Model not reported' })
+    expect(row.querySelector('.yl-logo')).toBeNull()
+    expect(row.querySelector('.f-subagents-source')!.textContent).toBe('kimi · Model not reported')
   })
 })
 

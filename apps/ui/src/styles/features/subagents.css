@@ -1,13 +1,14 @@
-/* ---------- Helpers (features/subagents, panel/Agents.tsx) ----------
+/* ---------- Subagents (features/subagents, panel/Agents.tsx) ----------
    The agents a chat's agent starts for part of the work. Two places:
 
    - In the chat, the row of the call that started one says, after what it was asked to do,
      whether it went to the background, whether it waits for you, its name, its work and its
      time (ticking while it runs): quiet text at the row's end, as a step's line counts are.
-   - In the right panel, the Helpers tool lists them, running ones first, each a two-line
-     row in Background tasks' shape (its mark, its name over what it was asked, how it
-     stands at the end); pressing one opens its conversation, drawn as the side chat draws
-     one, under a header with Back and, for one that can be stopped, Stop.
+   - In the right panel, Subagents lists them, running ones first, each a two-line row in
+     Background tasks' shape: its mark, its name and what it was asked, how it stands at the
+     end; under that the logo, name and model of the agent it runs on, and its work.
+     Pressing one opens its conversation, drawn as the side chat draws one, under a header
+     with Back and, for one that can be stopped, Stop.
 
    His tokens and values only; his own classes (yl-set__tag, yl-side__*, yl-msg) where the
    look is his. */
@@ -127,19 +128,33 @@
   color: var(--nd-text-2);
 }
 
-.f-subagents-work,
+.f-subagents-task,
+.f-subagents-when,
 .f-subagents-line {
   color: var(--nd-text-3);
   font: 400 12px / 15px var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
 
-.f-subagents-work,
+.f-subagents-about,
 .f-subagents-task {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* The agent it runs on: its logo beside its name. */
+.f-subagents-source {
+  align-items: center;
+  gap: 6px;
+}
+
+.f-subagents-source > .yl-logo,
+.f-subagents-status > .yl-logo {
+  flex: none;
+  width: 13px;
+  height: 13px;
 }
 
 .f-subagents-when {
@@ -180,6 +195,7 @@
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .f-subagents-section {

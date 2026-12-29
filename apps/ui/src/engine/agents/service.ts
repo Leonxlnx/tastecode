@@ -807,6 +807,9 @@ export function createAgentsService(deps: {
     const source = roster.source(sourceId({ provider }))
     if (source) void readLimits(source, accountId ?? DEFAULT_ACCOUNT, 'background')
   })
+  connection.on('agentSettings.changed', () => {
+    if (watching) void extra.refresh().then(() => readAll(true, 'background'))
+  })
   connection.onResync(() => {
     asked.clear()
     if (watching) readAll(true, 'background')

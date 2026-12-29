@@ -1777,6 +1777,16 @@ describe('your own messages', () => {
     })
   })
 
+  it('reflects a phone edit in the same waiting bubble and keeps the picture', () => {
+    const chat = run([started()])
+    const prompt = { id: 'phone', text: 'first', attachments: ['C:/t/shot.png'], createdAt: 10 }
+    chat.setQueue([prompt])
+    expect(chat.setQueue([{ ...prompt, text: 'edited' }])).toEqual([])
+    expect(chat.history().items.filter((item) => item.id === prompt.id)).toMatchObject([
+      { queued: true, parts: [{ path: 'C:/t/shot.png' }, { text: 'edited' }] },
+    ])
+  })
+
   it('shows waiting messages from the queue, and says which left it', () => {
     const chat = run([started()])
     chat.addUser('local:1', [{ text: 'next' }], 10, true)

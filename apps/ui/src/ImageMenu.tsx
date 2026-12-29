@@ -67,7 +67,8 @@ export function useImageMenu() {
   return { menuOn, show, menu, open }
 }
 
-function CopyError({ dismiss }: { dismiss: (failed: boolean) => void }) {
+/** Says for a moment that a picture couldn’t be copied. */
+export function CopyError({ dismiss }: { dismiss: (failed: boolean) => void }) {
   useEffect(() => {
     const timer = window.setTimeout(() => dismiss(false), 2500)
     return () => clearTimeout(timer)

@@ -1,13 +1,14 @@
 /**
  * The chat box's extras, for Composer.tsx to mount: the `$` skills and `@` MCP servers menu
- * (ResourceMenu.tsx) and its start from the + menu, and dictation (Voice.tsx). Each listens to
- * the box itself where it needs to (its text, keys, sending), so the box only places them.
+ * (ResourceMenu.tsx) and its start from the + menu, and the microphone (Voice.tsx: voice
+ * messages where the model hears, and dictation). Each listens to the box itself where it needs
+ * to (its text, keys, sending), so the box only places them.
  */
-import type { RefObject } from 'react'
+import { useState, type RefObject } from 'react'
 import '../../styles/features/composer.css'
 import { useResourceMenu } from '../../ResourceMenu'
 import { Voice } from '../../Voice'
-import { DICTATION_IN_BUILD } from './voice'
+import { useVoiceMessages } from '../voice/setting'
 import { CarryNote } from '../carry/CarryNote'
 import { carriedChat, startFresh, useCarried } from '../carry/carry'
 
@@ -20,6 +21,8 @@ export function useComposerExtras({
   account,
   busy,
   place,
+  hears,
+  attach,
 }: {
   /** The box's text. */
   field: RefObject<HTMLDivElement | null>
@@ -38,9 +41,16 @@ export function useComposerExtras({
   busy: boolean
   /** Where you were last typing in the box. */
   place: () => Range
+  /** The model the message goes to hears audio. */
+  hears: boolean
+  /** Sets files in the box where you were typing. */
+  attach: (files: Iterable<File>) => void
 }) {
   const resources = useResourceMenu({ field, form, cwd, agent: agent ?? '', account, place })
   const carried = useCarried()
+  const voiceMessages = useVoiceMessages()
+  const [recording, setRecording] = useState(false)
+  const [voiceError, setVoiceError] = useState<string | null>(null)
   return {
     /** Over New chat's box when nothing else is said there: the chat it carries on. */
     carry:
@@ -56,12 +66,28 @@ export function useComposerExtras({
     /** The @ at the caret is the MCP servers row's, so the box lists no files for it. */
     serving: resources.serving,
     /** In the row, between its two ends: it takes the room there, the microphone at its end. */
-    voice: DICTATION_IN_BUILD ? (
-      <Voice agent={agent} busy={busy} field={field} form={form} place={place} />
-    ) : (
-      // Not offered in this build: the empty room the slot keeps when no agent can dictate.
-      <div className="f-composer-voice" />
+    voice: (
+      <Voice
+        agent={agent}
+        busy={busy}
+        field={field}
+        form={form}
+        place={place}
+        hears={hears && voiceMessages}
+        attach={attach}
+        onRecording={setRecording}
+        error={voiceError}
+        onError={setVoiceError}
+      />
     ),
+    /** What went wrong with a recording, among the box's notes. */
+    voiceNote: voiceError && (
+      <p className="yl-chat__note f-composer-note" role="alert">
+        {voiceError}
+      </p>
+    ),
+    /** What is being recorded can be sent: Send stands ready with nothing written. */
+    recording,
     /** New chat started a chat: the next one starts fresh. */
     started: startFresh,
   }

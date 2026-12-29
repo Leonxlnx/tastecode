@@ -15,6 +15,7 @@ import {
   type Ref,
   type RefObject,
 } from 'react'
+import { isVoiceMessage } from '@harness/contracts/voice-message'
 import type { ChatFile, ChatHunk, ChatItem, ChatSetup, ChatToolKind } from '@yolren/contracts'
 import { FilesRoot } from '../features/links/ChatLinks'
 import { useFileMenu } from '../features/links/FileMenu'
@@ -66,6 +67,8 @@ import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
+import { Compacting } from './Compacting'
+import { compactionOf } from './compaction'
 import { accountOf, shortNameOf, useAccountOut, useAccountSignedOut, useAgents } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
@@ -100,6 +103,7 @@ import { WaitRing } from '../features/questions/WaitRing'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
+import { VoiceMessage } from '../features/voice/VoiceMessage'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
 import { useCommits, useRepo } from '../features/git/where'
 
@@ -253,7 +257,7 @@ const ASKS: Record<ChatToolKind, string> = {
   run: 'Allow it to run this?',
   search: 'Allow this search?',
   web: 'Allow it to go online for this?',
-  agent: 'Allow it to start a helper?',
+  agent: 'Allow it to start a subagent?',
   other: 'Allow it to use this tool?',
 }
 
@@ -609,7 +613,7 @@ export function summary(tools: Tool[]) {
     n('search') && `searched ${plural(n('search'), 'time')}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
     n('web') && `went online ${plural(n('web'), 'time')}`,
-    n('agent') && `started ${plural(n('agent'), 'helper')}`,
+    n('agent') && `started ${plural(n('agent'), 'subagent')}`,
     tools.some(plan) && 'wrote the plan',
     n('other') && `used ${plural(n('other'), 'other tool')}`,
   ].filter(Boolean) as string[]
@@ -1277,6 +1281,8 @@ export function UserMessage({
                 />
               ) : 'image' in part ? (
                 <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
+              ) : isVoiceMessage(part.file) ? (
+                <VoiceMessage key={i} chat={chat} file={part.file} path={part.path} />
               ) : (
                 <span key={i} className="yl-msg__chip" title={part.file}>
                   <FileIcon size={13} />
@@ -1939,6 +1945,8 @@ function SwitchedAccount({ text, to }: { text: string; to: { agent: string; id: 
 
 export function Notice({ item }: { item: Of<'notice'> }) {
   if (item.account) return <SwitchedAccount text={item.text} to={item.account} />
+  const compacted = compactionOf(item)
+  if (compacted) return <Compacting chat="" item={compacted} live={false} />
   return (
     <p className="yl-note" data-tone={item.tone}>
       {item.text}

@@ -1,4 +1,4 @@
-import { lookup, number, pairs, toNumber, words } from './visualKit'
+import { lookup, number, pairs, toNumber, words } from './visualWords'
 
 export type Spec = Record<string, unknown> & {
   type: string
