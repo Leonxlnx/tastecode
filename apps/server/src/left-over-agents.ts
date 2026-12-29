@@ -12,15 +12,18 @@ let ended: Promise<void> = Promise.resolve()
  */
 export function endLeftOverAgents(
   dataFolder: string,
-  end: (dataFolder: string) => Promise<object> = reapOrphanedProcesses,
+  end: (dataFolder: string) => Promise<{ unread?: true }> = reapOrphanedProcesses,
 ): void {
-  ended = end(dataFolder).then(
-    () => undefined,
-    (error: unknown) => {
+  const look = async () => {
+    if ((await end(dataFolder)).unread) throw new Error('the running programs could not be read')
+  }
+  // On a full processor the first look may get no answer; the agents would run on beside theirs.
+  ended = look()
+    .catch(look)
+    .catch((error: unknown) => {
       const reason = error instanceof Error ? error.message : String(error)
       console.error(`[server] ending the agents of an earlier run failed: ${reason}`)
-    },
-  )
+    })
 }
 
 /** Resolves once none is left, or ending them failed; never rejects. */

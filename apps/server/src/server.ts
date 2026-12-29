@@ -30,7 +30,7 @@ import {
   updateProviderExecutablePath,
 } from './provider-executable-paths.js'
 import { AnswerBook } from './answer-book.js'
-import { endLeftOverAgents } from './left-over-agents.js'
+import { endLeftOverAgents, leftOverAgentsEnded } from './left-over-agents.js'
 import { stopModelListings } from './runtime-loader.js'
 import { readWorkspaceDiff, StaleDiffSnapshotError } from './diff-review.js'
 import { Orchestrator, resolveWorkspacePath, type LifecycleScheduleHint } from './orchestrator.js'
@@ -1156,6 +1156,8 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      // One that still runs writes on, and its turn would count as running in another app.
+      await leftOverAgentsEnded()
       history.ranHere(ownTurnsBeforeHistory)
       ownTurnsBeforeHistory.clear()
       ownTurnEnded = (threadId) => history.ranHere([threadId])

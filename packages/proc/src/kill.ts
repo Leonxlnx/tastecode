@@ -543,6 +543,8 @@ export type ReapOrphansOptions = {
 export type ReapOrphansResult = {
   reaped: Array<{ pid: number; pgid?: number | undefined; command: string }>
   skipped: Array<{ pid: number; pgid?: number | undefined; reason: string }>
+  /** The running programs could not be read: whatever was left over may still run. */
+  unread?: true
 }
 
 type ActiveTracker = {
@@ -1201,7 +1203,7 @@ export async function reapOrphanedProcesses(
   const snapshot =
     options.snapshot ??
     (needsSnapshot(request) ? await readProcessSnapshotAsync(request.platform) : [])
-  if (!snapshot) return { reaped: [], skipped: [] }
+  if (!snapshot) return { reaped: [], skipped: [], unread: true }
   const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
   const reaped: ReapOrphansResult['reaped'] = []
   await Promise.all(

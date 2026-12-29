@@ -50,6 +50,21 @@ describe('agents an earlier server left running', () => {
     expect(calls).toEqual(['listModels', 'start', 'resume', 'fork'])
   })
 
+  it('are looked for once more when Windows did not say in time what runs', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const look = vi.fn(async () => (look.mock.calls.length > 1 ? {} : { unread: true as const }))
+    endLeftOverAgents('data', look)
+    await leftOverAgentsEnded()
+    expect(look).toHaveBeenCalledTimes(2)
+    expect(said).not.toHaveBeenCalled()
+
+    endLeftOverAgents('data', async () => ({ unread: true }))
+    await leftOverAgentsEnded()
+    expect(said).toHaveBeenCalledWith(
+      '[server] ending the agents of an earlier run failed: the running programs could not be read',
+    )
+  })
+
   it('do not keep chats from starting when ending them fails', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     endLeftOverAgents('data', () => Promise.reject(new Error('no answer')))
