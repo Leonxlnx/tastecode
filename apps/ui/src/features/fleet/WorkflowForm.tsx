@@ -3,7 +3,9 @@
 import type { FleetState, FleetWorkflow } from '@harness/contracts'
 import { useState } from 'react'
 import { RunningIcon } from '../../icons'
-import { Field } from '../../Settings'
+import { Fold } from '../../Fold'
+import { Field, Toggle } from '../../Settings'
+import { SelectField } from '../../settings/DevicesParts'
 import { projectOf, useWorkspace } from '../../workspace'
 import { fleetAction } from './store'
 import {
@@ -86,42 +88,34 @@ export function WorkflowForm({
         focus
         onChange={(next) => setName(next.slice(0, NAME_LENGTH))}
       />
-      <label className="yl-np__field">
-        <span className="yl-np__label">Project</span>
-        <select
-          className="yl-np__input"
-          value={projectPath}
-          onChange={(e) => setProjectPath(e.target.value)}
-        >
-          {projectPath === '' && <option value="">Open a project first</option>}
-          {projectPath !== '' && !state.projects.some((one) => one.path === projectPath) && (
-            <option value={projectPath}>{projectPath} (removed)</option>
-          )}
-          {state.projects.map((one) => (
-            <option key={one.path} value={one.path}>
-              {one.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SelectField label="Project" value={projectPath} onChange={setProjectPath}>
+        {projectPath === '' && <option value="">Open a project first</option>}
+        {projectPath !== '' && !state.projects.some((one) => one.path === projectPath) && (
+          <option value={projectPath}>{projectPath} (removed)</option>
+        )}
+        {state.projects.map((one) => (
+          <option key={one.path} value={one.path}>
+            {one.name}
+          </option>
+        ))}
+      </SelectField>
       <WorkflowSteps state={state} steps={steps} onChange={setSteps} />
-      <p className="yl-set__about">
+      <p className="yl-set__note">
         Every step gets the same copy of the project. An agent also gets what the steps before it
         found.
       </p>
-      <label className="yl-set__form-row">
-        <input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} />
-        <span className="yl-set__about">Run every day</span>
-      </label>
-      {daily && (
-        <>
-          <Field label="Time" value={time} placeholder="09:00" onChange={setTime} />
-          <p className="yl-set__about">
-            This computer’s time, while the app is running. It runs on the last commit, and only
-            when the project has no uncommitted edits.
-          </p>
-        </>
-      )}
+      <Toggle label="Run every day" on={daily} onChange={setDaily} />
+      <Fold>
+        {daily && (
+          <>
+            <Field label="Time" type="time" value={time} placeholder="09:00" onChange={setTime} />
+            <p className="yl-set__note">
+              This computer’s time, while the app is running. It runs on the last commit, and only
+              when the project has no uncommitted edits.
+            </p>
+          </>
+        )}
+      </Fold>
       {editing?.webhook && (
         <p className="yl-set__note">Saving changes will turn off this workflow’s webhook.</p>
       )}

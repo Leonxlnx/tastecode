@@ -34,6 +34,7 @@ import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
 import { readableApiError, signedOutError } from './api-error.js'
 import { withAttachedFilePaths } from '@harness/proc/attached-files'
+import { patience, type Patience } from '@harness/proc/patience'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
@@ -2118,7 +2119,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   ): Promise<void> {
     if (this.#query || this.#promptQueue || this.#starting)
       throw new Error('Claude adapter already has a session')
-    this.#tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    const generation = this.#sessionGeneration
+    const tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    // Stopped while a long transcript was read: nothing would end a process started now.
+    if (generation !== this.#sessionGeneration) throw new Error('Claude session is closed')
+    this.#tasks = tasks
     this.#pendingTaskTools.clear()
     this.#disposed = false
     this.#sessionGeneration += 1
@@ -3943,15 +3948,14 @@ async function withTimeout<T>(
   message: string | (() => string),
   signal?: AbortSignal,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let limit: Patience | undefined
   let onAbort: (() => void) | undefined
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(typeof message === 'function' ? message() : message)),
-          timeoutMs,
+        limit = patience(timeoutMs, () =>
+          reject(new Error(typeof message === 'function' ? message() : message)),
         )
         if (signal) {
           onAbort = () => reject(new Error('Claude session is closed'))
@@ -3961,7 +3965,7 @@ async function withTimeout<T>(
       }),
     ])
   } finally {
-    if (timer) clearTimeout(timer)
+    limit?.end()
     if (onAbort) signal?.removeEventListener('abort', onAbort)
   }
 }

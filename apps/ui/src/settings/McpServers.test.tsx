@@ -28,6 +28,7 @@ vi.mock('../features/mcp/store', async (original) => ({
 }))
 
 const { McpServers } = await import('./McpServers')
+const { PRODUCT_NAME } = await import('../product')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 HTMLElement.prototype.showPopover ??= () => {}
@@ -70,6 +71,33 @@ describe('Settings › Connections: an agent without MCP', () => {
     expect(page.textContent).toContain('Pi can’t use connections')
     expect(page.textContent).not.toContain('Nothing connected yet')
     expect(page.textContent).not.toContain('can’t be shown here')
+  })
+
+  it('says once where a connection is from, and nothing that isn’t so of one added here', () => {
+    const one = (id: string, from: 'agent' | 'tastecode') => ({
+      id,
+      name: id,
+      from,
+      kind: 'http',
+      on: true,
+      state: 'ready',
+      tools: [],
+      resources: 0,
+      templates: 0,
+      can: {},
+    })
+    shown.state = {
+      ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+      servers: [one('mine', 'tastecode'), one('its', 'agent')],
+    } as unknown as AgentMcpState
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    const notes = [...page.querySelectorAll('.yl-set__detail')].map((detail) =>
+      [...detail.querySelectorAll('.yl-set__note')].map((note) => note.textContent),
+    )
+    expect(notes).toEqual([
+      [`Added in ${PRODUCT_NAME} for Claude Code, in this project only.`],
+      ['From Claude Code’s own settings, so every project gets it.'],
+    ])
   })
 
   it('offers Cancel on a sign-in under way, though no agent declares it can cancel', () => {

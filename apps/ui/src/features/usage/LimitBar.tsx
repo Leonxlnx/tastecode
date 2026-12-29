@@ -18,7 +18,7 @@ export function LimitBar({
     return (
       <div className="yl-limit">
         <div className="yl-limit__top">
-          <span>{limit.label}</span>
+          <span title={limit.label}>{limit.label}</span>
           <span className="yl-limit__value">Unknown</span>
         </div>
         <span
@@ -37,7 +37,7 @@ export function LimitBar({
   return (
     <div className="yl-limit" data-high={high ? '' : undefined}>
       <div className="yl-limit__top">
-        <span>{limit.label}</span>
+        <span title={limit.label}>{limit.label}</span>
         <span className="yl-limit__value">{text}</span>
       </div>
       <span

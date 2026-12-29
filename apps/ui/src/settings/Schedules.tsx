@@ -353,7 +353,9 @@ function ScheduleRow({
           >
             <span className="yl-set__dot" />
           </span>
-          <span className="yl-set__name">{schedule.name}</span>
+          <span className="yl-set__name" title={schedule.name}>
+            {schedule.name}
+          </span>
           <span className="yl-set__state">{state}</span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
@@ -802,7 +804,7 @@ function ScheduleForm({
         <span className="yl-set__about">
           {repeat === 'webhook'
             ? 'Once added, it has an address a program can call.'
-            : 'If Syntax is closed then, it starts when you open it.'}
+            : 'If Syntax is closed then, it starts when you open it, up to 12 hours later.'}
         </span>
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
           {saving && <RunningIcon kind="chase" />}
@@ -832,8 +834,8 @@ function StepFields({
   const row = useRef<HTMLDivElement>(null)
   const { key: _key, ...plain } = step
   return (
-    <div ref={row} className="f-sched-step" role="group" aria-label={`Step ${number}`}>
-      <div className="yl-set__option f-sched-step__head">
+    <div ref={row} className="f-set__step" role="group" aria-label={`Step ${number}`}>
+      <div className="yl-set__option f-set__step-head">
         <span className="yl-set__label">Step {number}</span>
         <button
           type="button"

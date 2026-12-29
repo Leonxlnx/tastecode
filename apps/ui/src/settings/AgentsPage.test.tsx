@@ -92,6 +92,20 @@ const lineButtons = () =>
 describe('Settings › Agents: what each account offers', () => {
   it('offers no Sign in or Use while an account’s sign-in is still being checked', () => {
     expect(lineButtons()).toEqual([[], [], ['Sign in'], ['Sign in']])
+    // Work goes on with the one in use: signing in to another one is offered quietly.
+    expect(page.querySelectorAll('.yl-set__account [data-ink]')).toHaveLength(0)
+  })
+
+  it('puts an arrow only on an account that has something to open, its place kept free on the others', () => {
+    const lines = [...page.querySelectorAll('.yl-set__account > .yl-set__line')]
+    // Signed in, being checked, a failure that is said in full, and signed out: nothing more to say.
+    expect(lines.map((line) => !!line.querySelector('[aria-expanded] > .yl-dd__chevron'))).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ])
+    expect(lines.every((line) => line.hasAttribute('data-arrow-free'))).toBe(true)
   })
 
   it('names the account in use only where there is another one, and which limit apart from its share', () => {
@@ -201,6 +215,8 @@ describe('Settings › Agents: what each account offers', () => {
     act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
     // Default built-in account with expired refusal gets Sign in and drops the "In use" tag.
     expect(lineButtons()[0]).toEqual(['Sign in'])
+    // Nothing goes on without it.
+    expect(page.querySelector('.yl-set__account .yl-set__btn')!.hasAttribute('data-ink')).toBe(true)
     expect(page.querySelectorAll('.yl-set__account')[0]!.querySelector('.yl-set__tag')).toBeNull()
     // External API key problem does not offer Sign in.
     expect(lineButtons()[1]).not.toContain('Sign in')

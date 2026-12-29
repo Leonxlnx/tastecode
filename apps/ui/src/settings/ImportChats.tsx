@@ -32,9 +32,16 @@ export function ImportChats() {
     )
     ;(copy ? copied : goOn).push(source.name)
   }
+  const archived =
+    offer.archived > 0
+      ? `${plural(offer.archived, 'archived chat')} ${offer.archived === 1 ? 'is' : 'are'} left out${
+          imports.sources.some((one) => one.workspace) ? ' of the individual picker' : ''
+        }.`
+      : ''
   const carries = [
     goOn.length ? `${listOf(goOn)} chats pick up where they left off.` : '',
     copied.length ? `${listOf(copied)} chats come in as a copy.` : '',
+    archived,
   ]
     .filter(Boolean)
     .join(' ')
@@ -42,13 +49,9 @@ export function ImportChats() {
   return (
     <>
       <PageTop title="Import chats" />
-      <ImportPicker onFinished={answerImportOffer} />
-      {carries && <p className="yl-set__hint yl-set__hint--after">{carries}</p>}
-      {offer.archived > 0 && (
-        <p className="yl-set__hint yl-set__hint--after">
-          {plural(offer.archived, 'archived chat')} {offer.archived === 1 ? 'is' : 'are'} left out
-          {imports.sources.some((one) => one.workspace) ? ' of the individual picker' : ''}.
-        </p>
+      <ImportPicker onFinished={answerImportOffer} about={offer.folders.length ? carries : ''} />
+      {offer.folders.length === 0 && archived && (
+        <p className="yl-set__hint yl-set__hint--after">{archived}</p>
       )}
     </>
   )

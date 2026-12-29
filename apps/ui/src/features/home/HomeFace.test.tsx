@@ -516,6 +516,12 @@ describe('where it stands', () => {
     expect(rule(/@font-face/)).toMatch(/mona-sans-latin-wdth-normal\.woff2/)
   })
 
+  it('gets smaller than its least size before a long line loses its ends in a narrow page', () => {
+    expect(plain).toContain(
+      '--f-home-size: max( min(26px, (100cqw - 8px) / var(--f-face-wide)), var(--f-home-low)',
+    )
+  })
+
   it('has colors that follow the look, none of them chosen by a theme for the page alone', () => {
     const own = rule(/\n\.f-home-line__text/)
     for (const name of ['text', 'faint'])

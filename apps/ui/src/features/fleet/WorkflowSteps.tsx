@@ -4,6 +4,9 @@
  * time; one that starts a group of its own can wait for you before it does.
  */
 import type { FleetState } from '@harness/contracts'
+import { PlusIcon, TrashIcon } from '../../icons'
+import { Toggle } from '../../Settings'
+import { SelectField } from '../../settings/DevicesParts'
 import {
   devicesOf,
   draftOf,
@@ -43,19 +46,20 @@ export function WorkflowSteps({
         />
       ))}
       {steps.length < MOST_STEPS && (
-        <div className="yl-set__form-row">
-          <button
-            type="button"
-            className="yl-set__btn"
-            disabled={offers.length === 0}
-            onClick={() => {
-              const offer = offers[0]
-              if (offer) onChange([...steps, draftOf(offer, nextKey(steps))])
-            }}
-          >
-            New step
-          </button>
-        </div>
+        <button
+          type="button"
+          className="yl-set__add"
+          disabled={offers.length === 0}
+          onClick={() => {
+            const offer = offers[0]
+            if (offer) onChange([...steps, draftOf(offer, nextKey(steps))])
+          }}
+        >
+          <span className="yl-set__icon">
+            <PlusIcon />
+          </span>
+          New step
+        </button>
       )}
     </>
   )
@@ -81,59 +85,63 @@ function StepFields({
   const value = offerKey(step.peerId, step.targetId)
   return (
     <div
-      className="f-flow-step"
+      className="f-set__step"
       role="group"
       aria-label={`Step ${number}`}
       data-joined={step.parallel || undefined}
     >
-      <div className="yl-set__form-row">
-        <label className="yl-np__field">
-          <span className="yl-np__label">Step {number}</span>
-          <select
-            className="yl-np__input"
-            value={value}
-            onChange={(e) => {
-              const next = offersOf(state).find(
-                (offer) => offerKey(offer.peer.id, offer.target.id) === e.target.value,
-              )
-              if (next)
-                onChange({
-                  peerId: next.peer.id,
-                  targetId: next.target.id,
-                  version: next.target.version,
-                })
-            }}
+      {!alone && (
+        <div className="yl-set__option f-set__step-head">
+          <span className="yl-set__label">Step {number}</span>
+          <button
+            type="button"
+            className="yl-set__btn"
+            aria-label={`Remove step ${number}`}
+            onClick={onRemove}
           >
-            {/* Without its own row the list would show another target than the one saved. */}
-            {!target && (
-              <option value={value}>
-                {found === 'offline' ? `On ${peer!.name}, offline` : 'No longer offered'}
-              </option>
-            )}
-            {devicesOf(state)
-              .filter((device) => device.targets.length > 0)
-              .map((device) => (
-                <optgroup
-                  key={device.id}
-                  label={device.online ? device.name : `${device.name} (offline)`}
-                >
-                  {device.targets.map((one) => (
-                    <option key={one.id} value={offerKey(device.id, one.id)}>
-                      {one.name} · {one.project}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-          </select>
-        </label>
-        {!alone && (
-          <button type="button" className="yl-set__btn" onClick={onRemove}>
+            <TrashIcon size={14} />
             Remove
           </button>
+        </div>
+      )}
+      <SelectField
+        label="Runs"
+        value={value}
+        onChange={(key) => {
+          const next = offersOf(state).find(
+            (offer) => offerKey(offer.peer.id, offer.target.id) === key,
+          )
+          if (next)
+            onChange({
+              peerId: next.peer.id,
+              targetId: next.target.id,
+              version: next.target.version,
+            })
+        }}
+      >
+        {/* Without its own row the list would show another target than the one saved. */}
+        {!target && (
+          <option value={value}>
+            {found === 'offline' ? `On ${peer!.name}, offline` : 'No longer offered'}
+          </option>
         )}
-      </div>
+        {devicesOf(state)
+          .filter((device) => device.targets.length > 0)
+          .map((device) => (
+            <optgroup
+              key={device.id}
+              label={device.online ? device.name : `${device.name} (offline)`}
+            >
+              {device.targets.map((one) => (
+                <option key={one.id} value={offerKey(device.id, one.id)}>
+                  {one.name} · {one.project}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+      </SelectField>
       {target && peer && (
-        <p className="yl-set__about f-flow-detail">
+        <p className="yl-set__note f-flow-detail">
           {[
             `On ${peer.name}`,
             target.detail,
@@ -172,24 +180,14 @@ function StepFields({
         </label>
       )}
       {number > 1 && (
-        <label className="yl-set__form-row">
-          <input
-            type="checkbox"
-            checked={step.parallel}
-            onChange={(e) => onChange({ parallel: e.target.checked })}
-          />
-          <span className="yl-set__about">Run at the same time as step {number - 1}</span>
-        </label>
+        <Toggle
+          label={`Run at the same time as step ${number - 1}`}
+          on={step.parallel}
+          onChange={(parallel) => onChange({ parallel })}
+        />
       )}
       {!step.parallel && (
-        <label className="yl-set__form-row">
-          <input
-            type="checkbox"
-            checked={step.ask}
-            onChange={(e) => onChange({ ask: e.target.checked })}
-          />
-          <span className="yl-set__about">Ask me first</span>
-        </label>
+        <Toggle label="Ask me first" on={step.ask} onChange={(ask) => onChange({ ask })} />
       )}
     </div>
   )

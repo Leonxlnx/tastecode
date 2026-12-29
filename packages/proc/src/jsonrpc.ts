@@ -2,6 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { z } from 'zod'
 import { killTree } from './kill.js'
 import { LineBuffer } from './frames.js'
+import { patience, type Patience } from './patience.js'
 
 /**
  * Newline-delimited JSON-RPC 2.0 over a child process's stdio.
@@ -83,7 +84,7 @@ export interface ParsedJsonRpcRequestOptions<Result> extends JsonRpcRequestOptio
 type PendingCall = {
   resolve: (value: JsonRpcResult) => void
   reject: (error: Error) => void
-  timer?: ReturnType<typeof setTimeout>
+  limit?: Patience
 }
 
 export type ServerRequestHandler = (
@@ -201,11 +202,11 @@ export class StdioJsonRpc {
     const promise = new Promise<JsonRpcResult>((resolve, reject) => {
       const call: PendingCall = { resolve, reject }
       if (options.timeoutMs !== undefined) {
-        call.timer = setTimeout(() => {
+        call.limit = patience(options.timeoutMs, () => {
           if (this.#pending.delete(id)) {
             reject(new Error(`${this.#label} request timed out: ${method}`))
           }
-        }, options.timeoutMs)
+        })
       }
       this.#pending.set(id, call)
     })
@@ -399,7 +400,7 @@ export class StdioJsonRpc {
     const call = this.#pending.get(id)
     if (!call) return
     this.#pending.delete(id)
-    clearTimeout(call.timer)
+    call.limit?.end()
 
     const { error } = message
     if (error) {
@@ -411,7 +412,7 @@ export class StdioJsonRpc {
 
   #failAll(error: Error): void {
     for (const [, call] of this.#pending) {
-      clearTimeout(call.timer)
+      call.limit?.end()
       call.reject(error)
     }
     this.#pending.clear()

@@ -131,7 +131,8 @@ const SKIPPED: Record<
   NonNullable<Extract<ScheduledChat['last'], { outcome: 'skipped' }>>['reason'],
   string
 > = {
-  late: 'Skipped: the app was closed when it was due',
+  // A run is still made up for when the app opens soon enough after it.
+  late: 'Skipped: the app was closed for too long',
   limit: 'Skipped: the account was at its limit',
   folderMissing: 'Skipped: the project’s folder is gone',
   running: 'Skipped: the run before was still working',

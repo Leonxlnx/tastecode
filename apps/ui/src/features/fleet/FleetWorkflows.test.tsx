@@ -36,6 +36,19 @@ vi.mock('../../Settings', () => ({
     value: string
     onChange: (value: string) => void
   }) => <input aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />,
+  Toggle: ({
+    label,
+    on,
+    onChange,
+  }: {
+    label: string
+    on: boolean
+    onChange: (on: boolean) => void
+  }) => (
+    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)}>
+      {label}
+    </button>
+  ),
 }))
 
 const { FleetWorkflows } = await import('./FleetWorkflows')
@@ -68,15 +81,22 @@ const button = (label: string) => {
 /** The saved workflow's row, opened: folded, its buttons can't be reached. */
 const unfold = () => press(saved.name)
 const press = (label: string) => act(async () => button(label).click())
-const box = (label: string | RegExp, within: ParentNode = el) => {
-  const row = [...within.querySelectorAll('label')].find((one) =>
-    typeof label === 'string' ? one.textContent === label : label.test(one.textContent ?? ''),
-  )
+/** A file's tick, found by its path. */
+const box = (label: string) => {
+  const row = [...el.querySelectorAll('label')].find((one) => one.textContent === label)
   if (!row) throw new Error(`no box ${label} in ${el.textContent}`)
   return row.querySelector<HTMLInputElement>('input[type=checkbox]')!
 }
-const tick = (label: string | RegExp, within?: ParentNode) =>
-  act(async () => box(label, within).click())
+const tick = (label: string) => act(async () => box(label).click())
+/** Presses a form's switch, found by its words. */
+const flick = (label: string, within: ParentNode = el) =>
+  act(async () => {
+    const found = [...within.querySelectorAll<HTMLElement>('[role=switch]')].find(
+      (one) => one.textContent === label,
+    )
+    if (!found) throw new Error(`no switch ${label} in ${el.textContent}`)
+    found.click()
+  })
 const type = (field: HTMLElement, value: string) =>
   act(async () => {
     const proto = Object.getPrototypeOf(field) as object
@@ -129,14 +149,14 @@ describe('the workflows', () => {
     expect(el.querySelector<HTMLSelectElement>('form > label select')!.value).toBe('/w/shop')
     await press('New step')
     await press('New step')
-    await tick(/Run at the same time as step 1/)
+    await flick('Run at the same time as step 1')
     expect(step(2).textContent).not.toContain('Ask me first')
     await type(step(3).querySelector('select')!, JSON.stringify(['p1', 't2']))
     expect(button('Add').disabled).toBe(true)
     await type(step(3).querySelector('textarea')!, 'Review it')
-    await tick('Ask me first', step(3))
+    await flick('Ask me first', step(3))
     expect(step(3).textContent).toContain('Studio approves each run')
-    await tick('Run every day')
+    await flick('Run every day')
     await type(el.querySelector('[aria-label="Time"]')!, '7:30')
     expect(button('Add').disabled).toBe(true)
     await type(el.querySelector('[aria-label="Time"]')!, '07:30')

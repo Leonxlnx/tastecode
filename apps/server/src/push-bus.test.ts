@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { once } from 'node:events'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
-import { MAX_PUSH_BUFFER_BYTES, PushBus, type PushSocket } from './push-bus.js'
+import { MAX_PUSH_BUFFER_BYTES, PushBus, STALLED_MS, type PushSocket } from './push-bus.js'
 
 /**
  * The push path had no tests at all, and its failure mode is the worst kind:
@@ -109,11 +109,11 @@ describe('PushBus', () => {
     expect(client.terminated).toBe(0)
   })
 
-  it('still bounds live output queued behind a stalled history reply', () => {
+  it('bounds live output queued behind a stalled history reply', () => {
     const bus = new PushBus<FakeSocket>()
     const stalled = socket()
     const healthy = socket()
-    stalled.send = () => {}
+    stalled.send = (payload) => void stalled.sent.push(payload)
     bus.add(stalled)
     bus.add(healthy)
     bus.reply(stalled, 'x'.repeat(MAX_PUSH_BUFFER_BYTES + 1))
@@ -124,8 +124,8 @@ describe('PushBus', () => {
         'x'.repeat(MAX_PUSH_BUFFER_BYTES / 2),
         index,
       )
-    expect(stalled.terminated).toBe(1)
-    expect(healthy.terminated).toBe(0)
+    expect(stalled.sent).toHaveLength(2)
+    expect(stalled.terminated).toBe(0)
     expect(healthy.sent).toHaveLength(2)
   })
 
@@ -144,26 +144,72 @@ describe('PushBus', () => {
     bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
     expect(sequences(client)).toEqual([1])
   })
-  it('drops a stalled client on every send path while healthy clients keep receiving', () => {
-    for (const kind of ['targeted', 'broadcast', 'recorded', 'reply'] as const) {
+  it('keeps a window that reads slowly, and shows it once what it missed', () => {
+    const bus = new PushBus<FakeSocket>()
+    const slow = socket()
+    const taken: Array<() => void> = []
+    slow.send = (payload, callback) => {
+      slow.sent.push(payload)
+      taken.push(() => callback?.())
+    }
+    bus.add(slow)
+    const text = 'x'.repeat(MAX_PUSH_BUFFER_BYTES / 2 - 200)
+    for (let seq = 1; seq <= 6; seq += 1)
+      bus.broadcastRecordedEvent('thread.event', 'task', JSON.stringify(text), seq)
+    // Two fit; an answer to what it asked still goes out.
+    expect(sequences(slow)).toEqual([1, 2])
+    bus.reply(slow, '{"id":"turn","sequence":0}')
+    taken.shift()!()
+    expect(slow.sent).toHaveLength(3)
+    taken.shift()!()
+    expect(slow.sent).toHaveLength(4)
+    expect(JSON.parse(slow.sent[3]!)).toEqual({
+      channel: 'projects.changed',
+      sequence: 7,
+      data: {},
+    })
+    bus.broadcast('usage.changed', { provider: 'codex' })
+    expect(sequences(slow).slice(3)).toEqual([7, 8])
+    expect(slow.terminated).toBe(0)
+  })
+
+  it('leaves out one push over the whole budget and says so at once', async () => {
+    const bus = new PushBus<FakeSocket>()
+    const client = socket()
+    bus.add(client)
+    bus.broadcast('usage.changed', { provider: 'codex' })
+    bus.broadcastRecordedEvent('thread.event', 'task', 'x'.repeat(MAX_PUSH_BUFFER_BYTES + 1), 1)
+    await Promise.resolve()
+    expect(sequences(client)).toEqual([1, 3])
+    expect(client.terminated).toBe(0)
+  })
+
+  it('ends a connection that takes nothing for minutes, on every send path', () => {
+    vi.useFakeTimers()
+    for (const kind of ['targeted', 'broadcast', 'recorded'] as const) {
       const bus = new PushBus<FakeSocket>()
       const slow = socket()
-      Object.defineProperty(slow, 'bufferedAmount', { value: MAX_PUSH_BUFFER_BYTES })
+      slow.send = (payload) => void slow.sent.push(payload)
       const healthy = socket()
+      const fill = () =>
+        bus.broadcastRecordedEvent('thread.event', 'task', 'x'.repeat(MAX_PUSH_BUFFER_BYTES / 2), 1)
       bus.add(slow)
+      for (let index = 0; index < 3; index += 1) fill()
+      expect(slow.terminated).toBe(0)
+      vi.advanceTimersByTime(STALLED_MS + 1)
       if (kind === 'targeted')
         bus.send(slow, 'skills.changed', { provider: 'codex', projectPath: '/repo' })
       else if (kind === 'broadcast')
         bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
-      else if (kind === 'reply') bus.reply(slow, '{"id":1,"result":{}}')
       else bus.broadcastRecordedEvent('thread.event', 'task', '{}', 1)
       expect(slow.terminated).toBe(1)
-      expect(slow.sent).toHaveLength(0)
+      expect(slow.sent).toHaveLength(1)
       bus.add(healthy)
       bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
       expect(healthy.sent).toHaveLength(1)
       expect(slow.terminated).toBe(1)
     }
+    vi.useRealTimers()
   })
   it('numbers every connection from one, independently', () => {
     const bus = new PushBus()

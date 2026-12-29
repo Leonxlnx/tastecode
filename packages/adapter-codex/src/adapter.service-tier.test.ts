@@ -92,7 +92,7 @@ describe('Codex service tier', () => {
   it.each(['priority', 'fast'])(
     'leaves a tier alone that config.toml sets itself (%s)',
     async (configured) => {
-      const { adapter, tiers } = tierAdapter({ kept: 'priority', configured })
+      const { adapter, rpc, tiers } = tierAdapter({ kept: 'priority', configured })
       try {
         await adapter.start()
         const started = await adapter.startThread('C:\\repo')
@@ -100,6 +100,8 @@ describe('Codex service tier', () => {
         const resumed = await adapter.resumeThread('thread-1', 'C:\\repo')
         await adapter.sendTurn(resumed.id, 'Normal')
         expect(tiers()).toEqual(['left out', 'left out'])
+        // Given up early on a busy computer, the tier would be cleared.
+        expect(rpc.calls.find(({ method }) => method === 'config/read')?.timeoutMs).toBe(60_000)
       } finally {
         await adapter.dispose()
       }
