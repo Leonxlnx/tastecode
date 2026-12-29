@@ -3706,6 +3706,7 @@ export class Orchestrator {
             ...(target.agent ? { agent: target.agent } : {}),
             ...(accountId === DEFAULT_ACCOUNT_ID ? {} : { accountId }),
             ...(target.model ? { model: target.model } : {}),
+            ...(accountOnly ? { accountOnly: true as const } : {}),
           },
           createdAt: Date.now(),
         },

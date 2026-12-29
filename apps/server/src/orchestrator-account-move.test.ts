@@ -290,7 +290,10 @@ function computer(
   const notices = (threadId: string) =>
     compactHistoryReplay(store.history(threadId)).flatMap(({ event }) =>
       event.type === 'item.completed' && event.item.type === 'notice'
-        ? [event.item.text ?? `moved to ${event.item.notice?.accountId ?? 'default'}`]
+        ? [
+            event.item.text ??
+              `${event.item.notice?.accountOnly ? 'moved' : 'left its agent'} to ${event.item.notice?.accountId ?? 'default'}`,
+          ]
         : [],
     )
   const on = (threadId: string) => store.thread(threadId)?.accountId ?? 'default'
