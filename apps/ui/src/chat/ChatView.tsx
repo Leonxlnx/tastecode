@@ -56,6 +56,7 @@ import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
+import { canStop } from './background-words'
 import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
 import { warmCode } from './highlight'
@@ -116,7 +117,7 @@ import {
   lineAfter,
   lineOver,
   sightOf,
-  stepsIn,
+  stepsOfTurn,
   type ChatRowOf,
   type EarlierRow,
   type Row,
@@ -775,6 +776,7 @@ export function ChatView({
   const summary = useSummary(id)
   const where = usePlaceName(summary?.cwd ?? '')
   const working = summary?.state === 'running' || summary?.state === 'waiting'
+  const stops = canStop(summary)
   // In a tab out of sight the answer is not drawn as it streams (heldChat.ts), and the working
   // line has no moving mark and no clock.
   const follows = active !== false || !working
@@ -1067,7 +1069,7 @@ export function ChatView({
   // Escape stops the agent from inside the chat (the thread's own onKeyDown) and with the focus
   // nowhere, as a click into the text leaves it. With Find open that key closes Find (FindBar).
   useEffect(() => {
-    if (!working || finding) return
+    if (!stops || finding) return
     const onKey = (e: KeyboardEvent) => {
       if (!looseEscape(e, scroller.current)) return
       e.preventDefault()
@@ -1075,7 +1077,7 @@ export function ChatView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [id, working, finding])
+  }, [id, stops, finding])
 
   // Where the view's top is for a step: below the fade at the column's top, where the chat's
   // first message sits when it's scrolled to the top.
@@ -1310,7 +1312,7 @@ export function ChatView({
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
   const lined = working || nowAfter === lineFor
-  const steps = lined ? stepsIn(rows, starts.at(-1)) : 0
+  const steps = lined ? stepsOfTurn(rows, newest) : 0
   const nowLine = lined ? (
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
@@ -1427,7 +1429,7 @@ export function ChatView({
     <div
       className="yl-thread"
       onKeyDown={(e) => {
-        if (!working || !freeEscape(e.nativeEvent)) return
+        if (!stops || !freeEscape(e.nativeEvent)) return
         // Pressed in the text (a step just clicked) with Find open, it closes Find first.
         if (finding && scroller.current?.contains(e.target as Node)) return
         e.preventDefault()
@@ -1610,7 +1612,7 @@ export function ChatView({
             <Tasks tasks={tasks} />
           </div>
         </div>
-        <ContinueRow chat={summary} info={info} items={data.items} onOpen={onFork} />
+        <ContinueRow chat={summary} info={info} items={data.items} onSay={say} onOpen={onFork} />
         <div
           className="yl-acc yl-thread__queue"
           data-open={queued.length > 0 || undefined}

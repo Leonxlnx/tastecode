@@ -153,6 +153,14 @@ export class Streamer {
   }
 
   translate(update: SessionUpdate): DomainEvent[] {
+    const events = this.#translate(update)
+    // More of a call that already ran does not say that Grok goes on.
+    if (events.length === 0 || update.sessionUpdate === 'tool_call_update') return events
+    const waited = this.#compactions.goesOn()
+    return waited.length > 0 ? [...waited, ...events] : events
+  }
+
+  #translate(update: SessionUpdate): DomainEvent[] {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':
         return this.#chunk('message', textOf(update.content))

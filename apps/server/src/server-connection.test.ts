@@ -391,6 +391,9 @@ vi.mock('./orchestrator.js', () => ({
     invalidateImportedHistory(threadId: string) {
       state.invalidated.push(threadId)
     }
+    sentBefore() {
+      return undefined
+    }
     async submitTurn(...args: unknown[]) {
       const readHistory = args[7]
       if (typeof readHistory === 'function')
@@ -2235,6 +2238,164 @@ describe('chat history during the first provider scan', () => {
       expect(state.historyLoads).toEqual(expect.arrayContaining(['local', 'external:codex:s']))
     } finally {
       viewer.client.terminate()
+    }
+  })
+
+  it('hands a prompt over once, however often its window sends it, and answers each time', async () => {
+    let start!: () => void
+    const starting = new Promise<void>((resolve) => (start = resolve))
+    const submit = vi.spyOn(Orchestrator.prototype, 'submitTurn').mockImplementation(async () => {
+      await starting
+      return { queued: false, turnId: 'turn' }
+    })
+    state.threads.set('chat', { projectPath: '/work', provider: 'codex' })
+    const { port } = await listen()
+    const params = { threadId: 'chat', text: 'hi', clientSubmissionId: 'local:1' }
+    const ask = (client: WebSocket, id: string) =>
+      client.send(JSON.stringify({ id, method: 'thread.sendTurn', params, once: 'a' }))
+    const first = await connect(port)
+    try {
+      ask(first.client, '1')
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+      // The line goes while the agent starts, and the window dials again.
+      first.client.terminate()
+      const second = await connect(port)
+      ask(second.client, '1')
+      // A window that was loaded anew knows the prompt by its own id only.
+      second.client.send(JSON.stringify({ id: '2', method: 'thread.sendTurn', params }))
+      const queue = async (id: string) => {
+        second.client.send(
+          JSON.stringify({ id, method: 'thread.queue', params: { threadId: 'chat' } }),
+        )
+        return vi.waitFor(() => {
+          const answer = second.messages.find((message) => message.id === id)
+          expect(answer).toBeDefined()
+          return answer!.result
+        })
+      }
+      // And hears that it comes, though neither the history nor the queue has it.
+      await expect(queue('coming')).resolves.toMatchObject({ starting: ['local:1'] })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      start()
+      for (const id of ['1', '2'])
+        await vi.waitFor(() =>
+          expect(second.messages).toContainEqual({ id, result: { queued: false, turnId: 'turn' } }),
+        )
+      ask(second.client, '3')
+      await vi.waitFor(() =>
+        expect(second.messages).toContainEqual({
+          id: '3',
+          result: { queued: false, turnId: 'turn' },
+        }),
+      )
+      expect(submit).toHaveBeenCalledTimes(1)
+      await expect(queue('gone')).resolves.not.toHaveProperty('starting')
+      second.client.terminate()
+    } finally {
+      submit.mockRestore()
+      first.client.terminate()
+    }
+  })
+
+  it('asks what became of a prompt that is sent again after a restart, and submits none twice', async () => {
+    const submit = vi
+      .spyOn(Orchestrator.prototype, 'submitTurn')
+      .mockResolvedValue({ queued: false, turnId: 'turn' })
+    // The chat's log outlives the server: it knows the prompt by its own id.
+    const before = vi
+      .spyOn(Orchestrator.prototype, 'sentBefore')
+      .mockImplementation(() =>
+        submit.mock.calls.length > 0
+          ? Promise.resolve({ queued: false, turnId: 'turn' })
+          : undefined,
+      )
+    state.threads.set('chat', { projectPath: '/work', provider: 'codex' })
+    const params = { threadId: 'chat', text: 'hi', clientSubmissionId: 'local:1' }
+    const prompt = JSON.stringify({ id: '1', method: 'thread.sendTurn', params, once: 'a' })
+    try {
+      for (const _server of ['first', 'after the restart']) {
+        const { client, messages } = await connect((await listen()).port)
+        client.send(prompt)
+        await vi.waitFor(() =>
+          expect(messages).toContainEqual({ id: '1', result: { queued: false, turnId: 'turn' } }),
+        )
+        client.terminate()
+        await running?.close()
+        running = undefined
+      }
+      expect(submit).toHaveBeenCalledTimes(1)
+    } finally {
+      submit.mockRestore()
+      before.mockRestore()
+    }
+  })
+
+  it('keeps two windows on one chat apart, and one prompt that both send together', async () => {
+    const submit = vi.spyOn(Orchestrator.prototype, 'submitTurn')
+    submit.mockImplementation(async (...args) => ({ queued: false, turnId: `turn of ${args[4]}` }))
+    state.threads.set('chat', { projectPath: '/work', provider: 'codex' })
+    const { port } = await listen()
+    const windows = [await connect(port), await connect(port)]
+    const send = (at: number, prompt: string, once: string) =>
+      windows[at]!.client.send(
+        JSON.stringify({
+          id: once,
+          method: 'thread.sendTurn',
+          params: { threadId: 'chat', text: 'go on', clientSubmissionId: prompt },
+          once,
+        }),
+      )
+    const answer = (at: number, id: string, prompt: string) =>
+      vi.waitFor(() =>
+        expect(windows[at]!.messages).toContainEqual({
+          id,
+          result: { queued: false, turnId: `turn of ${prompt}` },
+        }),
+      )
+    try {
+      // The same words, written in each: two prompts.
+      send(0, 'local:1', 'main/1')
+      send(1, 'local:2', 'side/1')
+      await answer(0, 'main/1', 'local:1')
+      await answer(1, 'side/1', 'local:2')
+      expect(submit).toHaveBeenCalledTimes(2)
+      // The first window's own prompt, sent by the other as well: still that one prompt.
+      send(1, 'local:1', 'side/2')
+      await answer(1, 'side/2', 'local:1')
+      expect(submit).toHaveBeenCalledTimes(2)
+    } finally {
+      submit.mockRestore()
+      for (const { client } of windows) client.terminate()
+    }
+  })
+
+  it('tells of a refusal again, and lets the same prompt be tried anew', async () => {
+    const submit = vi
+      .spyOn(Orchestrator.prototype, 'submitTurn')
+      .mockRejectedValueOnce(new Error('The agent did not start.'))
+      .mockResolvedValue({ queued: false, turnId: 'turn' })
+    state.threads.set('chat', { projectPath: '/work', provider: 'codex' })
+    const { client, messages } = await connect((await listen()).port)
+    const params = { threadId: 'chat', text: 'hi', clientSubmissionId: 'local:1' }
+    const ask = (id: string, once: string) =>
+      client.send(JSON.stringify({ id, method: 'thread.sendTurn', params, once }))
+    try {
+      ask('1', 'try')
+      const refused = () => messages.filter((message) => 'error' in message)
+      await vi.waitFor(() => expect(refused()).toHaveLength(1))
+      // Its answer was lost: the same request hears the same, and nothing starts behind it.
+      ask('1', 'try')
+      await vi.waitFor(() => expect(refused()).toHaveLength(2))
+      expect(submit).toHaveBeenCalledTimes(1)
+      // Try again is a new request, also for the very same prompt.
+      ask('2', 'try again')
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual({ id: '2', result: { queued: false, turnId: 'turn' } }),
+      )
+      expect(submit).toHaveBeenCalledTimes(2)
+    } finally {
+      submit.mockRestore()
+      client.terminate()
     }
   })
 

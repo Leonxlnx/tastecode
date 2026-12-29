@@ -9,7 +9,8 @@ import type { Agent, AgentAccount, AgentId } from '@yolren/contracts'
 import { sameSource } from '../engine/core/sources'
 
 /** Full by the readings: its short window (`held`) or its week (`spent`). */
-const FULL = new Set(['held', 'spent'])
+export const atLimit = (account: AgentAccount) =>
+  account.standing === 'held' || account.standing === 'spent'
 
 /** With less than this left of its week, an account would be full again after a turn or two. */
 const WEEK_LEFT = 5
@@ -39,12 +40,16 @@ export function roomElsewhere(
   if (!agent || agent.accounts.length < 2) return undefined
   const own = chatAccount ?? agent.active
   const mine = agent.accounts.find((account) => account.id === own)
-  if (!mine || !FULL.has(mine.standing)) return undefined
+  if (!mine || !atLimit(mine)) return undefined
   const room = (account: AgentAccount) =>
     account.id !== mine.id && account.signedIn === true && account.standing === 'ready'
-  // Between accounts whose turn is the same, the one in use, then the agent's order.
-  const [first] = agent.accounts
-    .filter(room)
+  const [first] = inTurn(agent, agent.accounts.filter(room), now)
+  return first ? { agent, account: first } : undefined
+}
+
+/** Between accounts whose turn is the same, the one in use, then the agent's order. */
+function inTurn(agent: Agent, accounts: readonly AgentAccount[], now: number): AgentAccount[] {
+  return accounts
     .map((account) => ({ account, turn: turnOf(account, now) }))
     .sort(
       (a, b) =>
@@ -52,5 +57,21 @@ export function roomElsewhere(
         (a.turn[1] === b.turn[1] ? 0 : a.turn[1] - b.turn[1]) ||
         Number(b.account.id === agent.active) - Number(a.account.id === agent.active),
     )
-  return first ? { agent, account: first.account } : undefined
+    .map(({ account }) => account)
+}
+
+/**
+ * The accounts "Switch account" offers a chat that stopped at its account's limit: the agent's
+ * other signed-in ones, those with room first, one at its limit too after all of them, the next
+ * back first. None where every other one is at its limit: the chat would only stop again.
+ */
+export function otherAccounts(agent: Agent, own: string, now = Date.now()): AgentAccount[] {
+  const others = agent.accounts.filter(
+    (account) => account.id !== own && account.signedIn === true && account.standing !== 'off',
+  )
+  const room = others.filter((account) => !atLimit(account))
+  if (room.length === 0) return []
+  const back = (account: AgentAccount) => account.until ?? Infinity
+  const full = others.filter(atLimit).sort((a, b) => (back(a) < back(b) ? -1 : 1))
+  return [...inTurn(agent, room, now), ...full]
 }

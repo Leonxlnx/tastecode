@@ -286,6 +286,8 @@ describe('the chat that’s up', () => {
       'Snooze',
       'Archive',
     ])
+    // Its helpers go on after its turn.
+    expect(off({ chat: { ...CHAT.chat!, helping: true } })).not.toContain('Stop')
   })
 
   it('keeps its rows, grey, with no chat up', () => {

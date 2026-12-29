@@ -5,7 +5,9 @@
  * it. A hold ends without sending when the box changes first (the words are no longer the
  * ones sent) or when the roster is in and the box still can't send (it says why, as before).
  * When the app's server couldn't start (`failed`) nothing is held: the words stay in the box,
- * and `unsent` says so while the server is down and they stay the same.
+ * and `unsent` says so while the server is down and they stay the same. While there is only no
+ * connection to it (`away`) they are held as long as a message in a chat waits for one, and
+ * `waits` says so.
  */
 import {
   useEffect,
@@ -16,6 +18,8 @@ import {
   type RefObject,
 } from 'react'
 import { host } from '../../host'
+import { LINE_WAIT_MS } from '../../engine/chat/outbox'
+import { patience } from '../../engine/lib/patience'
 import type { Part } from '../../message'
 import { filesComing, unfinished, wordsOfBox } from '../drafts/kept'
 
@@ -54,6 +58,9 @@ export const useChatReadStatus = (chat: string | null): ChatReadStatus =>
 
 const keyOf = (parts: readonly Part[]) => JSON.stringify(parts)
 
+/** How long a held message waits for the connection before the box says so. */
+export const SAYS_WAITING_MS = 4_000
+
 export function useHeldSend(at: {
   parts: readonly Part[]
   /** The box can send what it holds now. */
@@ -63,16 +70,25 @@ export function useHeldSend(at: {
   form: RefObject<HTMLFormElement | null>
   /** The app's server couldn't start: nothing sent now would go. */
   failed?: boolean
+  /** There is no connection to the server now, and the window tries to get one. */
+  away?: boolean
   /** The chat's history couldn't be read (or is missing): do not auto-send a held prompt. */
   readFailed?: boolean
-}): { hold: (sent: readonly Part[]) => void; unsent: boolean; readUnsent: boolean } {
-  const { parts, ready, settled, form, failed = false, readFailed = false } = at
+}): {
+  hold: (sent: readonly Part[]) => void
+  unsent: boolean
+  waits: boolean
+  readUnsent: boolean
+} {
+  const { parts, ready, settled, form, failed = false, away = false, readFailed = false } = at
   // The words that were sent (as `keyOf` has them), while they wait.
   const [held, setHeld] = useState<string | null>(null)
   // The words that were sent while the server couldn't start, while they stay.
   const [unsent, setUnsent] = useState<string | null>(null)
   // The words that were held while a chat's history read failed, while they stay.
   const [readUnsent, setReadUnsent] = useState<string | null>(null)
+  // A message is held for the connection, and has been for a moment.
+  const [waits, setWaits] = useState(false)
   const now = keyOf(parts)
 
   useEffect(() => {
@@ -102,16 +118,37 @@ export function useHeldSend(at: {
     }
   }, [held, parts, ready, settled, form, failed, readFailed])
 
+  const waiting = held !== null && away
+  useEffect(() => {
+    if (!waiting) return
+    const says = setTimeout(() => setWaits(true), SAYS_WAITING_MS)
+    // Sent long after it was written it may no longer be meant.
+    const calledOff = patience(LINE_WAIT_MS, () => {
+      setHeld(null)
+      setUnsent(held)
+    })
+    return () => {
+      clearTimeout(says)
+      calledOff()
+      setWaits(false)
+    }
+  }, [waiting, held])
+
   return {
     /** `sent`: what the box held as it was sent, which may not be drawn yet. */
     hold: (sent) => {
       if (sent.length === 0) return
       if (failed) setUnsent(keyOf(sent))
       else if (readFailed) setReadUnsent(keyOf(sent))
-      else if (!settled) setHeld(keyOf(sent))
+      else if (!settled) {
+        // Sent once more after it was said not to be: it waits again.
+        setUnsent(null)
+        setHeld(keyOf(sent))
+      }
     },
     // Only while the server is down: once it is back the words can simply be sent.
-    unsent: failed && unsent !== null && unsent === now,
+    unsent: (failed || away) && unsent !== null && unsent === now,
+    waits,
     readUnsent: readFailed && readUnsent !== null && readUnsent === now,
   }
 }

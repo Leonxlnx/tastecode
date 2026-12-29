@@ -353,6 +353,16 @@ describe('what Claude waits for in the middle of a turn', () => {
       await adapter.dispose()
     })
 
+    it('shows the words of a /compact that says only there how it went', async () => {
+      const { adapter, say, notices } = await runningTurn()
+      await say(compacting)
+      await say(system('status', { status: null }))
+      const words = 'Error: Not enough messages to compact.'
+      await say({ ...result, num_turns: 0, result: words })
+      expect(shown(notices())).toEqual([words])
+      await adapter.dispose()
+    })
+
     it('tells one that Claude Code makes while the chat rests', async () => {
       const { adapter, say, notices } = await runningTurn()
       await say(result)

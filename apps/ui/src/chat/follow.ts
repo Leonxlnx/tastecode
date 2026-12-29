@@ -1,4 +1,5 @@
 import { reducedMotion } from '../pages/motion'
+import { awayFrom, placeAt, placeStands, REWRAPPED, type Place } from './place'
 import { AFTER_STALL_MS, STALL_MS, stalls } from './reveal-clock'
 
 /** Sent to the end (Latest, a message sent), it eases there. */
@@ -74,6 +75,14 @@ export function readFrom(el: Element): boolean {
     message sent): a glide of Find's that is still under way gives way to that (FindBar.tsx). */
 export const PUT = 'yl-put'
 
+/** For this long after the column was laid out for another width, what stood at the view's top is
+    kept there while the rest settles (turns come back into the page, code is painted). */
+const REWRAP_MS = 2000
+/** For this long after the window or the column changed its width, a scroll nobody asked for is the
+    browser's: laid out wider for a moment (the shell measures where the panel and the sidebar go),
+    the column ends sooner, and the view is pulled up to that and left there. */
+const MOVING_MS = 400
+
 const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 /** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
 const UNMOVED_MS = 200
@@ -131,11 +140,71 @@ export function followEnd(
   let unmoved = 0
   // Until when what comes in late is placed at once (`redrawn`).
   let late = 0
+  // What the reader who scrolled up has at the view's top, and where the view was put for it: at
+  // another width (the window dragged, a panel beside the chat) every message above is taller or
+  // shorter, and the same scroll place shows another one. It is kept until they scroll, so a window
+  // made small and large again ends where it began.
+  let wide = inner.clientWidth
+  let spot: Place | null = null
+  let spotAt: number | null = null
+  let spotUntil = 0
+  let moving = 0
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
     put = Math.round(top)
     box.scrollTop = top
+  }
+  const forget = () => {
+    spot = null
+    spotAt = null
+  }
+  const look = () => {
+    spot = placeAt(box, inner)
+    spotAt = null
+  }
+  /** Puts what stood at the view's top back there; false: it is not in the page. */
+  const back = () => {
+    const shift = spot && awayFrom(spot, box, inner)
+    if (shift === null) return false
+    if (Math.abs(shift) >= 0.5) box.scrollTop += shift
+    seen = spotAt = box.scrollTop
+    // So near the end that a wider column ends before it: there is no way further down, so it
+    // follows until a narrower one has room for the place again.
+    stuck = end() - spotAt < 1
+    if (stuck) {
+      away = false
+      at = put = Math.round(spotAt)
+    }
+    return true
+  }
+  /** The column is laid out for another width: the view stays at its end, or at the message it
+      showed. All at once: this is no new text to glide to. The scrolls it causes (the browser holds
+      the view inside a column that got shorter) are never the reader's. */
+  const keep = () => {
+    if (spot && !back()) forget()
+    if (!spot && stuck) place(end())
+  }
+  const onMoving = () => {
+    moving = performance.now() + MOVING_MS
+  }
+  const rewrap = (tell = true) => {
+    const now = inner.clientWidth
+    if (now === wide) return false
+    // Folded away, or its rows out of the page (a tab at rest): placed once they are back.
+    if (now === 0) return true
+    if (spot && inner.querySelector(':scope > [data-space="rest"]')) return true
+    wide = now
+    speed = 0
+    walks.held = false
+    onMoving()
+    keep()
+    spotUntil = performance.now() + REWRAP_MS
+    if (tell) {
+      box.dispatchEvent(new Event(REWRAPPED))
+      keep()
+    }
+    return true
   }
   const tick = (now: number) => {
     frame = 0
@@ -188,6 +257,7 @@ export function followEnd(
       held = false
       away = false
       sent = true
+      forget()
       box.dispatchEvent(new Event(PUT))
     }
     if (!stuck) return
@@ -221,10 +291,16 @@ export function followEnd(
       toEnd()
     }, UNMOVED_MS)
   }
+  /** The reader has it in hand: what scrolls now is theirs. */
+  const onTouch = () => {
+    moving = 0
+  }
   const onWheel = (e: WheelEvent) => {
+    onTouch()
     if (e.deltaY < 0 && !e.ctrlKey && !e.shiftKey && !takesUp(e.target, box)) letGo()
   }
   const onKey = (e: KeyboardEvent) => {
+    onTouch()
     if (e.defaultPrevented || !UP_KEYS.has(e.key)) return
     const { target } = e
     if (target instanceof HTMLElement && target.closest('input, textarea, [contenteditable]'))
@@ -232,6 +308,13 @@ export function followEnd(
     if (!takesUp(target, box)) letGo()
   }
   const onScroll = () => {
+    // Told before the observer is (the window's own resize had it laid out already), or by it.
+    if (rewrap() || (spotAt !== null && Math.abs(box.scrollTop - spotAt) <= 1))
+      return onFar?.(end() - box.scrollTop)
+    if (spot && performance.now() < moving) {
+      keep()
+      return onFar?.(end() - box.scrollTop)
+    }
     if (away) {
       const down = box.scrollTop > seen
       seen = box.scrollTop
@@ -241,7 +324,8 @@ export function followEnd(
         away = false
         stuck = true
         put = Math.round(seen)
-      }
+        forget()
+      } else look()
       return onFar?.(far)
     }
     // The browser pulled the view up because the column got shorter (a line above the end went
@@ -256,14 +340,23 @@ export function followEnd(
     // the end more than NEAR away, so the follower stopped following for the rest of the answer.
     if ((frame || stuck) && Math.abs(box.scrollTop - put) <= 2)
       return onFar?.(end() - box.scrollTop)
+    if (stuck && performance.now() < moving) {
+      place(end())
+      return onFar?.(0)
+    }
     if (frame) {
       cancelAnimationFrame(frame)
       frame = 0
     }
     const far = end() - box.scrollTop
     stuck = far < NEAR
-    if (stuck) held = false
-    else walks.held = false
+    if (stuck) {
+      held = false
+      forget()
+    } else {
+      walks.held = false
+      look()
+    }
     onFar?.(far)
   }
   const settle = () => {
@@ -272,6 +365,7 @@ export function followEnd(
     held = false
     stuck = true
     at = put = Math.round(box.scrollTop)
+    forget()
     onFar?.(far)
   }
   const onGrew = (event: Event) => {
@@ -288,6 +382,18 @@ export function followEnd(
   const watch = new ResizeObserver(() => {
     const was = bottom
     bottom = end()
+    if (rewrap()) {
+      grew = 0
+      tall = box.clientHeight
+      bottom = end()
+      return onFar?.(bottom - box.scrollTop)
+    }
+    // Not where something else put the view meanwhile (Find, earlier turns that went in above).
+    const kept = spotAt !== null && Math.abs(box.scrollTop - spotAt) <= 1
+    if (spot && kept && performance.now() < spotUntil) back()
+    // At the end of a wider column since, and it goes on there: that is its place now.
+    else if (spot && stuck) forget()
+    else if (spot && !placeStands(spot)) look()
     if (held) {
       cancelAnimationFrame(settling)
       // Only once it stands still for a frame: following a fold that still closes, the view
@@ -304,6 +410,7 @@ export function followEnd(
       away = false
       stuck = true
       put = Math.round(box.scrollTop)
+      forget()
       onFar?.(0)
     }
     if (stuck && put > end() + 0.5) {
@@ -349,6 +456,8 @@ export function followEnd(
   box.addEventListener('scroll', onScroll, { passive: true })
   box.addEventListener('wheel', onWheel, { passive: true })
   box.addEventListener('keydown', onKey)
+  box.addEventListener('pointerdown', onTouch, { passive: true })
+  window.addEventListener('resize', onMoving)
   place(end())
   return {
     toEnd,
@@ -357,13 +466,16 @@ export function followEnd(
       stuck = false
       held = true
       away = false
+      forget()
       sent = false
       walks.held = false
       cancelAnimationFrame(frame)
       frame = 0
     },
     redrawn: () => {
-      if (!stuck) return
+      // As wide as another tab's panel left it meanwhile. React is still at it: the turn window
+      // looks by itself (window.ts).
+      if (rewrap(false) || !stuck) return
       late = performance.now() + LATE_MS
       place(end())
     },
@@ -376,6 +488,8 @@ export function followEnd(
       box.removeEventListener('scroll', onScroll)
       box.removeEventListener('wheel', onWheel)
       box.removeEventListener('keydown', onKey)
+      box.removeEventListener('pointerdown', onTouch)
+      window.removeEventListener('resize', onMoving)
       clearTimeout(unmoved)
       cancelAnimationFrame(frame)
       cancelAnimationFrame(settling)

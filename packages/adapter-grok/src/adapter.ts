@@ -705,6 +705,9 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
         }
         // A subagent's own steps stay out of the transcript; its row counts them.
         if (subagents.isChildFrame(frame, tools.keys())) return
+        const written = (frame.type === 'thought' || frame.type === 'text') && frame.data
+        if (written || frame.type === 'tool_call')
+          for (const event of compactions.goesOn()) this.emit('event', event)
         if (frame.type === 'thought' && frame.data !== undefined) {
           message.complete(turnId, 'message', this, 'completed', 'commentary')
           message = new StreamedItem(`${turnId}-message-${++messageCounter}`)

@@ -225,6 +225,57 @@ describe('Codex subagents', () => {
     })
   })
 
+  describe('Stop', () => {
+    const interrupts = (rpc: FakeCodexRpc) =>
+      rpc.calls.filter((call) => call.method === 'turn/interrupt').map((call) => call.params)
+    const child = { threadId: CHILD, turnId: CHILD_TURN }
+    const childStarted = {
+      method: 'turn/started',
+      params: { threadId: CHILD, turn: { id: CHILD_TURN } },
+    }
+    const childEnded = {
+      method: 'turn/completed',
+      params: { threadId: CHILD, turn: { id: CHILD_TURN, status: 'interrupted' } },
+    }
+    const parentEnded = {
+      method: 'turn/completed',
+      params: { threadId: PARENT, turn: { id: PARENT_TURN, status: 'completed' } },
+    }
+
+    it('ends the subagents that work on after the turn', async () => {
+      const { adapter, rpc, replay } = await parentTurn()
+      replay([childStarted, parentEnded])
+      expect(adapter.backgroundAgents()).toHaveLength(1)
+      await adapter.interrupt(PARENT)
+      expect(interrupts(rpc)).toEqual([child])
+      replay([childEnded])
+      expect(adapter.backgroundAgents()).toEqual([])
+      await adapter.interrupt(PARENT)
+      expect(interrupts(rpc)).toHaveLength(1)
+    })
+
+    it('ends the turn and the subagents beside it', async () => {
+      const { adapter, rpc, replay } = await parentTurn()
+      replay([childStarted])
+      await adapter.interrupt(PARENT)
+      expect(interrupts(rpc)).toEqual(
+        expect.arrayContaining([child, { threadId: PARENT, turnId: PARENT_TURN }]),
+      )
+    })
+
+    it('says why a subagent at rest could not be stopped, unless it had just ended', async () => {
+      const { adapter, rpc, replay } = await parentTurn()
+      replay([childStarted, parentEnded])
+      const refuse = vi.spyOn(rpc, 'request').mockRejectedValueOnce(new Error('no such turn'))
+      await expect(adapter.interrupt(PARENT)).rejects.toThrow('no such turn')
+      refuse.mockImplementationOnce(async () => {
+        replay([childEnded])
+        throw new Error('no such turn')
+      })
+      await expect(adapter.interrupt(PARENT)).resolves.toBeUndefined()
+    })
+  })
+
   it('ends a subagent that is still running with the app-server', async () => {
     const { adapter, events, replay } = await parentTurn()
     replay(frames.slice(0, spawned + 1))

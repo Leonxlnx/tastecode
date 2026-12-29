@@ -68,6 +68,17 @@ describe('the sidebar rows', () => {
     expect(page.querySelector('.nd-nav__count')?.textContent).toContain('1')
   })
 
+  it('keeps Waiting while its page is up, also once nothing waits any more', () => {
+    act(() => root.render(<ModuleNav active="waiting" onSelect={() => {}} />))
+    chats = []
+    act(() => root.render(<ModuleNav active="waiting" onSelect={() => {}} />))
+    const row = page.querySelector('[aria-current="page"]')
+    expect(row?.textContent).toContain('Waiting')
+    expect(row?.hasAttribute('data-gone')).toBe(false)
+    act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
+    expect(page.querySelector('[aria-current="page"]')?.textContent).toContain('New chat')
+  })
+
   it('let the mark of the page that is up fade when another kind of page comes up', () => {
     act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
     const mark = page.querySelector<HTMLElement>('.yl-nav__card')!

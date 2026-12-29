@@ -107,6 +107,10 @@ const folds = (row: Row) =>
     row.item.letGo?.by !== 'wait')
 
 const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
+/** What a helper asked for that no step of the chat shows (engine/chat/mirror.ts names its row). One
+    that went on after its turn leaves such rows between that turn's end and your next message. */
+const isHelpersAsk = (row: Row) =>
+  row.kind === 'steps' && row.items.every((step) => step.id.startsWith('ask:'))
 const isAside = (row: Row) =>
   row.kind === 'item' && (row.item.kind === 'notice' || row.item.kind === 'wrap')
 const onlyThought = (row: Row) =>
@@ -157,13 +161,14 @@ function stays(rows: Row[]) {
 }
 
 /** Where a turn's own rows begin: after the message it answers (all of them, if more were sent
-    before it began), which a notice may stand over. A turn with no message of yours: `start`. */
+    before it began), which a notice may stand over, and what the helpers of the turn before asked
+    for once that had ended. A turn with no message of yours: `start`. */
 function afterMessage(rows: ChatRowOf[], start: number) {
   let from = start
   for (let at = start; at < rows.length; at++) {
     const row = rows[at] as Row
     if (isUserRow(row)) from = at + 1
-    else if (!isAside(row)) break
+    else if (!isAside(row) && !(from === start && isHelpersAsk(row))) break
   }
   return from
 }
@@ -206,6 +211,10 @@ export function stepsIn(rows: ChatRowOf[], start = 0) {
   }
   return steps
 }
+
+/** How many steps the turn that begins at the row `start` took: those after its message. */
+export const stepsOfTurn = (rows: ChatRowOf[], start: number) =>
+  stepsIn(rows, afterMessage(rows, start))
 
 /** How many of a turn's newest stretches stay in sight while it goes on. */
 const IN_SIGHT = 2
@@ -383,7 +392,7 @@ function lineEarly(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number)
           rows: [],
           turn,
           end,
-          steps: stepsIn(rows, start),
+          steps: stepsIn(rows, from),
           open: true,
           from: [],
           reply: [],

@@ -1973,18 +1973,16 @@ describe('a chat being started', () => {
     chat: true as const,
   })
 
-  it('starts with the setup chosen meanwhile, and stops as soon as the server has it', async () => {
+  it('starts with the setup chosen meanwhile', async () => {
     let made: (value: unknown) => void = () => {}
     const { service, asked } = engine({
       'projects.createChatFolder': () => new Promise((resolve) => (made = resolve)),
       'thread.start': () => ({ threadId: 'th-new' }),
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
-      'thread.interrupt': () => ({}),
     })
     await wait()
     service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
     service.handle({ type: 'chat.setup', chat: 'ui-1', setup: { mode: 'full' } })
-    service.handle({ type: 'chat.stop', chat: 'ui-1' })
     await wait()
     expect(asked('thread.start')).toEqual([])
     made(folder())
@@ -1993,7 +1991,6 @@ describe('a chat being started', () => {
       { provider: 'codex', workspacePath: 'E:/data/chats/new', approval: 'full' },
     ])
     expect(asked('thread.sendTurn')).toHaveLength(1)
-    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-new' }])
   })
 
   /** What the window knows about a chat beside its items: its history's, then every change. */
@@ -3309,21 +3306,23 @@ describe('what else the window asks', () => {
     ])
   })
 
-  it('keeps a working chat on its account', async () => {
+  it('leaves a working chat’s move to the server, which makes it after the turn', async () => {
     const { service, asked } = engine({
       'thread.history': () => ({
         events: [{ seq: 1, event: started() }],
         running: true,
         page: { olderCursor: null, snapshotSeq: 1 },
       }),
-      'thread.changeProvider': () => ({}),
+      'thread.changeProvider': () => ({ waiting: true }),
     })
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
     service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
     await wait()
-    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', accountId: 'work', when: 'afterTurn' }),
+    ])
   })
 
   it('renames, and deletes a chat only when no work would be lost', async () => {
@@ -3604,11 +3603,26 @@ describe('a message on its way when the connection goes', () => {
   const parts = [{ text: 'fix the header ' }, { image }]
   const saved = () => ({ path: 'E:/data/att/1.png' })
   async function sendLost(answers: Answers) {
-    const made = engine({ 'attachments.saveImage': saved, ...answers })
+    /** The line goes with what the server is being asked. */
+    const goes = (method: 'thread.sendTurn' | 'attachments.saveImage'): Answers => {
+      const answer = answers[method]
+      if (!answer) return {}
+      return {
+        [method]: (params: never) => {
+          made.transport.emitState('reconnecting')
+          return answer(params)
+        },
+      }
+    }
+    const made = engine({
+      'attachments.saveImage': saved,
+      ...answers,
+      ...goes('thread.sendTurn'),
+      ...goes('attachments.saveImage'),
+    })
     await wait()
     made.service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
-    made.transport.emitState('reconnecting')
     made.service.handle({ type: 'chat.send', chat: 'th-1', parts, setup })
     await wait(FLUSH_MS)
     return made
@@ -4010,7 +4024,7 @@ describe('a message on its way before its turn starts', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
   })
 
-  it('keeps a Stop until the message has gone out, so it cannot overtake it', async () => {
+  it('sends a Stop for the move at once, and again behind a message that goes all the same', async () => {
     let made: () => void = () => {}
     const { service, asked, transport } = engine({
       'thread.changeProvider': () => new Promise((resolve) => (made = () => resolve({}))),
@@ -4028,22 +4042,25 @@ describe('a message on its way before its turn starts', () => {
     service.handle({ type: 'chat.stop', chat: 'th-1' })
     await wait()
     expect(asked('thread.changeProvider')).toHaveLength(1)
-    expect(asked('thread.interrupt')).toEqual([])
+    expect(asked('thread.interrupt')).toHaveLength(1)
 
+    // The next agent was up before the Stop got there.
     made()
     await wait()
     const order = transport.requests
       .map((request) => request.method)
       .filter((method) => method === 'thread.sendTurn' || method === 'thread.interrupt')
-    expect(order).toEqual(['thread.sendTurn', 'thread.interrupt'])
+    expect(order).toEqual(['thread.interrupt', 'thread.sendTurn', 'thread.interrupt'])
   })
 
   it('shows the turn running again when the kept Stop is refused', async () => {
     let take: () => void = () => {}
+    let refuse: () => void = () => {}
     const { service, of, transport } = engine({
       'thread.sendTurn': () =>
         new Promise((resolve) => (take = () => resolve({ queued: false, turnId: 't1' }))),
-      'thread.interrupt': () => Promise.reject(new Error('the agent refused')),
+      'thread.interrupt': () =>
+        new Promise((_, reject) => (refuse = () => reject(new Error('the agent refused')))),
     })
     service.handle({ type: 'chat.watch' })
     await wait()
@@ -4055,6 +4072,7 @@ describe('a message on its way before its turn starts', () => {
     transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
     await wait()
     expect(stateOf(of, 'th-1')).toBe('idle')
+    refuse()
     take()
     await wait(FLUSH_MS)
     expect(stateOf(of, 'th-1')).toBe('running')

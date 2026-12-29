@@ -97,8 +97,9 @@ export function ModuleNav({
     waiting: waitingCount(useChats(), useFleet()),
     'pull-requests': usePullRequestNeeds(),
   }
-  // The user: "i dont like that waiting is there". With nothing to answer it isn't.
-  const rows = order.filter((id) => id !== 'waiting' || needs[id])
+  // The user: "i dont like that waiting is there". With nothing to answer it isn't,
+  // unless its page is up: a row never goes while you are on it.
+  const rows = order.filter((id) => id !== 'waiting' || needs[id] || active === id)
   const drawn = useLinger(rows, (id) => id, ROW_GONE_MS)
   const [drag, setDrag] = useState<Drag | null>(null)
   const card = useRef<HTMLSpanElement>(null)

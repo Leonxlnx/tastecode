@@ -23,6 +23,8 @@ export type Chat = {
   /** What the chat itself is at, whatever its row shows: `status` also says what goes on after
       its turn, and what was lost. None (an example): `status` says it. */
   state?: ChatState
+  /** Helpers of its agent work, also after its turn. */
+  helping?: true
   /** What its row's menu marks it as. None: nothing to mark while it works, waits or failed, or
       once its turn was cut. */
   marks?: 'read' | 'unread'
@@ -74,6 +76,7 @@ export function listed(chat: ChatSummary): Chat {
     updated: chat.updated,
     status: statusOf(chat),
     state: chat.state,
+    ...(chat.background?.agents ? { helping: true as const } : {}),
     ...(marks ? { marks } : {}),
     unread: chat.unread,
     ...(chat.agent ? { agent: chat.agent } : {}),

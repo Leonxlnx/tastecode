@@ -266,3 +266,19 @@ describe('the scenes', () => {
     expect(completedTurn(threadId)).toHaveLength(1)
   })
 })
+
+it('has the accounts it was asked for, each with its sign-in and its limits', async () => {
+  const many = new DemoTransport({ latencyMs: 1, timing: TIMING, platform: 'linux', accounts: 3 })
+  many.connect()
+  const { accounts } = await call(many.request('accounts.list', { provider: 'claude-code' }))
+  expect(accounts.map((one) => one.id)).toEqual(['default', 'work', 'studio'])
+  const account = { provider: 'claude-code', accountId: 'studio' } as const
+  await expect(call(many.request('auth.status', account))).resolves.toMatchObject({
+    signedIn: true,
+    email: 'studio@example.com',
+  })
+  const { limits } = await call(many.request('usage.summary', account))
+  expect(limits).toMatchObject([{ usedPercent: 100 }])
+  many.close()
+  many.server.dispose()
+})

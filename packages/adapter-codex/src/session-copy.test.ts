@@ -1,7 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { JsonRpcValue } from '@harness/proc'
 import { CodexAdapter } from './adapter.js'
 import { FakeCodexRpc } from './fake-rpc.test-support.js'
 import { copyCodexThread } from './session-copy.js'
@@ -42,7 +50,17 @@ function saveRollout(home: string, day: string, threadId: string, forkedFrom?: s
   return file
 }
 
+/** The names of every file in a home. */
+const rollouts = (root: string): string[] =>
+  readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .sort()
+
 const home = () => mkdtempSync(path.join(tmpdir(), 'harness-codex-home-'))
+
+const carriedLineage = async (threadId: string, from: string, to: string) =>
+  (await copyCodexThread(threadId, from, to))?.lineage
 
 describe('carrying a Codex thread to another home', () => {
   it('copies the thread with the threads it was forked from, at the same places', async () => {
@@ -51,7 +69,7 @@ describe('carrying a Codex thread to another home', () => {
     const parent = saveRollout(from, '2026/10/20', PARENT)
     const child = saveRollout(from, '2026/10/21', CHILD, PARENT)
 
-    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
+    expect(await carriedLineage(CHILD, from, to)).toEqual([CHILD, PARENT])
     for (const file of [parent, child]) {
       const copy = path.join(to, path.relative(from, file))
       expect(readFileSync(copy, 'utf8')).toBe(readFileSync(file, 'utf8'))
@@ -63,15 +81,15 @@ describe('carrying a Codex thread to another home', () => {
     const to = home()
     saveRollout(from, '2026/10/21', CHILD, PARENT)
 
-    expect(await copyCodexThread(PARENT, from, to)).toBeUndefined()
-    expect(await copyCodexThread(CHILD, from, to)).toBeUndefined()
+    expect(await carriedLineage(PARENT, from, to)).toBeUndefined()
+    expect(await carriedLineage(CHILD, from, to)).toBeUndefined()
   })
 
   it('finds the thread in place when it stays in the same home', async () => {
     const same = home()
     saveRollout(same, '2026/10/21', PARENT)
 
-    expect(await copyCodexThread(PARENT, same, same)).toEqual([PARENT])
+    expect(await carriedLineage(PARENT, same, same)).toEqual([PARENT])
   })
 
   it('keeps an ancestor the other home holds more of', async () => {
@@ -84,7 +102,7 @@ describe('carrying a Codex thread to another home', () => {
     writeFileSync(original, '{"type":"event_msg","payload":{"turn":5}}\n', { flag: 'a' })
     const ranOn = readFileSync(original, 'utf8')
 
-    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
+    expect(await carriedLineage(CHILD, from, to)).toEqual([CHILD, PARENT])
     expect(readFileSync(original, 'utf8')).toBe(ranOn)
     const copy = path.join(to, path.relative(from, child))
     expect(readFileSync(copy, 'utf8')).toBe(readFileSync(child, 'utf8'))
@@ -98,12 +116,13 @@ describe('carrying a Codex thread to another home', () => {
     saveRollout(from, '2026/10/21', CHILD, PARENT)
     const earlier = saveRollout(to, '2026/10/20', PARENT)
 
-    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
+    expect(await carriedLineage(CHILD, from, to)).toEqual([CHILD, PARENT])
     expect(readFileSync(earlier, 'utf8')).toBe(readFileSync(parent, 'utf8'))
   })
 
-  it('keeps an ancestor whose copy in the other home went another way, though shorter', async () => {
-    // Neither rollout begins with the other, so replacing the shorter one would lose its turns.
+  it('refuses when an ancestor went another way in the other home', async () => {
+    // Neither rollout begins with the other: replacing the one there would lose its turns, and
+    // the fork would read them as its own beginning if it stayed.
     const from = home()
     const to = home()
     const parent = saveRollout(from, '2026/10/20', PARENT)
@@ -116,12 +135,38 @@ describe('carrying a Codex thread to another home', () => {
     const ranOn = readFileSync(other, 'utf8')
     expect(ranOn.length).toBeLessThan(readFileSync(parent, 'utf8').length)
 
-    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
+    await expect(copyCodexThread(CHILD, from, to)).rejects.toThrow('another version')
+    expect(rollouts(to)).toEqual([path.basename(other)])
     expect(readFileSync(other, 'utf8')).toBe(ranOn)
   })
 })
 
 describe('Codex fork of a saved thread', () => {
+  it('waits for a slow fork as long as Codex says something', async () => {
+    const from = home()
+    saveRollout(from, '2026/10/21', CHILD)
+    const answer = Promise.withResolvers<JsonRpcValue>()
+    const rpc = new FakeCodexRpc((method) => (method === 'thread/fork' ? answer.promise : {}))
+    peers.queued.push(rpc)
+    const adapter = new CodexAdapter({ accountHome: home() })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await adapter.start()
+      const thread = adapter.forkThread('/repo', { threadId: CHILD, accountHome: from })
+      while (!rpc.calls.some((call) => call.method === 'thread/fork'))
+        await new Promise((resolve) => setImmediate(resolve))
+      for (let waited = 0; waited < 3; waited += 1) {
+        await vi.advanceTimersByTimeAsync(110_000)
+        rpc.emitStderr('still starting MCP servers\n')
+      }
+      answer.resolve({ thread: { id: 'forked' }, model: 'gpt-6.1-sol' })
+      await expect(thread).resolves.toMatchObject({ id: 'forked' })
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
   it("opens the copied thread's ancestors before it forks it with the new chat's settings", async () => {
     const from = home()
     const accountHome = home()

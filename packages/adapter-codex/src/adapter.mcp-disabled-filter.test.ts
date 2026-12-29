@@ -127,6 +127,9 @@ describe('Codex disabled MCP server filtering (S088)', () => {
     await adapter.start()
     await adapter.forkThread('/project', { threadId: 'thread-src', accountHome: fromHome })
 
+    // Given up early on a busy computer, the overrides would go out unfiltered.
+    expect(rpc.calls.find((c) => c.method === 'config/read')?.timeoutMs).toBe(60_000)
+
     const forkParams = rpc.calls.find((c) => c.method === 'thread/fork')?.params as {
       config?: { mcp_servers?: Record<string, unknown> }
     }

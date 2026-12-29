@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { statSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   CanUseTool,
@@ -34,6 +34,7 @@ import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
 import { readableApiError, signedOutError } from './api-error.js'
 import { withAttachedFilePaths } from '@harness/proc/attached-files'
+import { patience, type Patience } from '@harness/proc/patience'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
@@ -62,7 +63,7 @@ import {
 import { scanClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
 import { PartialPath } from './partial-path.js'
-import { copyClaudeSession } from './session-copy.js'
+import { carryClaudeSession } from './session-copy.js'
 import {
   claudeSdkSpawner,
   createClaudeQuery,
@@ -1012,11 +1013,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     | undefined
   /** The names the person knows the session's MCP servers by, by id. */
   #mcpNames = new Map<string, string>()
-  readonly #stopTimeoutMs: number
+  readonly #stopLimits: ClaudeStopLimits
   #workspacePath = ''
   /** The first command of this process: its shell starts in the project, wherever the last one stood. */
   #firstCommand: string | undefined
   #threadId = ''
+  /** See `savedThrough`. */
+  #savedThrough: string | undefined
+  readonly #saveWaitMs: number | undefined
   #options: ClaudeStartOptions = {}
   #reportedModel: string | undefined
   #sessionId: string | undefined
@@ -1127,6 +1131,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #stoppableTasks: BackgroundRow[] = []
   /** The live background helpers and workflows. */
   #backgroundAgents: BackgroundRow[] = []
+  /** Those a Stop at rest ended: Claude starts no turn about them. */
+  #stoppedAgents: ReadonlySet<string> = new Set()
   /**
    * A background helper finished outside an active turn and Claude's follow-up turn has not
    * emitted its opening frame yet. Bounded by a timer so a silent finish never stalls callers.
@@ -1159,7 +1165,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       /** How long a started session waits for its MCP servers (MCP_ACTIVATE_MS). */
       mcpActivateMs?: number
       /** How long a Stop may wait for the stopped run's result before the turn ends without it. */
-      stopTimeoutMs?: number
+      stopTimeoutMs?: number | ClaudeStopLimits
+      /** How long `forkThread` waits for the end of the conversation to be saved. */
+      saveWaitMs?: number
       /**
        * The config folder of the account this adapter runs as. Its sessions,
        * models and plan are that account's. Absent: the default one.
@@ -1180,9 +1188,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#mcpActivateMs = options.mcpActivateMs ?? MCP_ACTIVATE_MS
     if (!Number.isFinite(this.#startupTimeoutMs) || this.#startupTimeoutMs <= 0)
       throw new Error('Claude startup timeout must be a positive number')
-    this.#stopTimeoutMs = options.stopTimeoutMs ?? CLAUDE_STOP_TIMEOUT_MS
-    if (!Number.isFinite(this.#stopTimeoutMs) || this.#stopTimeoutMs <= 0)
+    const stop = options.stopTimeoutMs ?? CLAUDE_STOP_LIMITS
+    this.#stopLimits =
+      typeof stop === 'number' ? { unanswered: stop, ending: stop, background: stop } : stop
+    if (Object.values(this.#stopLimits).some((ms) => !Number.isFinite(ms) || ms <= 0))
       throw new Error('Claude stop timeout must be a positive number')
+    this.#saveWaitMs = options.saveWaitMs
   }
 
   get capabilities(): Capabilities {
@@ -1222,14 +1233,31 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   }
 
   /**
+   * The newest message of the main conversation, by the id its record in the session's
+   * transcript has too (Agent SDK 0.3.296: `resumeSessionAt` takes `SDKAssistantMessage.uuid`).
+   * Claude Code writes the transcript a little after it streams a message, so a copy of the
+   * session is whole only once it holds this one. Kept when the session ends; undefined while
+   * this process added nothing to the conversation.
+   */
+  savedThrough(): string | undefined {
+    return this.#savedThrough
+  }
+
+  /**
    * Starts a new session that already holds the conversation of a saved one.
    * The saved session may belong to another account: `from.accountHome` is
    * that account's config folder, absent for the default one. It stays as it
-   * was; the new session is a copy of it in this account's folder.
+   * was; the new session is a copy of it in this account's folder. It rejects
+   * when the saved session does not come to hold `from.through`, what the
+   * session it was saved by named last (`savedThrough`).
    */
   async forkThread(
     workspacePath: string,
-    from: { threadId: string; accountHome?: string | undefined },
+    from: {
+      threadId: string
+      accountHome?: string | undefined
+      through?: string | undefined
+    },
     options: ClaudeStartOptions = {},
   ): Promise<Thread> {
     const sessionId = crypto.randomUUID()
@@ -1237,10 +1265,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const source = from.threadId.startsWith('claude-')
       ? from.threadId.slice('claude-'.length)
       : from.threadId
-    const copy = await copyClaudeSession(
+    const copy = await carryClaudeSession(
       source,
       from.accountHome ?? CLAUDE_ACCOUNT_HOME.defaultHome(),
       { configDir: this.#configDir, sessionId, cwd: workspacePath },
+      { through: from.through, waitMs: this.#saveWaitMs },
     )
     if (!copy) throw new Error('Claude Code has no saved conversation to carry on.')
     // The copy carries the source's total on, as a resumed session does.
@@ -1249,8 +1278,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     try {
       await this.#openSession(threadId, sessionId, workspacePath, options, 'fork')
     } catch (error) {
-      // Claude Code would list a copy that no chat runs on among its sessions.
-      await rm(copy, { force: true }).catch(() => undefined)
+      await copy.remove()
       throw error
     }
     return {
@@ -1299,6 +1327,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     // An unsolicited reply may have arrived while reading the attachments.
     if (this.#activeTurnId) throw new Error('Claude already has a running turn')
     queue.push(message)
+    this.#savedThrough = message.uuid
     const turnId = this.#startTurn(true)
     if (message.uuid) this.#waitingPrompt = { uuid: message.uuid, queued: false }
     return turnId
@@ -1491,8 +1520,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   async interrupt(): Promise<void> {
     this.#interruptCount++
     const turnId = this.#activeTurnId
-    if (!turnId || !this.#query) return
     const query = this.#query
+    if (!query) return
+    if (!turnId) return this.#stopBackgroundAgents(query)
     const redactor = this.#redactor
     this.#interruptRequested = true
     const abandoned = this.#awaitStoppedRun(query, turnId)
@@ -1540,6 +1570,33 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   }
 
   /**
+   * A Stop at rest: background helpers work on after the turn that started them. An interrupt
+   * ends them too, with the requests they wait on, and leaves the shell commands beside them
+   * running; its answer comes once the last one is reported, and neither a result nor a turn
+   * about them follows (claude 2.1.354). That is so for a client that does not declare
+   * `perTaskStopAffordance`: with it an interrupt would spare them.
+   */
+  async #stopBackgroundAgents(query: ClaudeQueryRuntime): Promise<void> {
+    if (this.#backgroundAgents.length === 0) return
+    this.#stoppedAgents = new Set(this.#backgroundAgents.map((agent) => agent.id))
+    const limit = this.#stopLimits.unanswered
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const silent = new Promise<true>((resolve) => {
+      timer = setTimeout(() => resolve(true), limit)
+      timer.unref?.()
+    })
+    try {
+      const unanswered = await Promise.race([query.interrupt().then(() => false), silent])
+      if (unanswered) this.#abandonStoppedTurn(query, undefined, limit)
+    } catch (error) {
+      this.#stoppedAgents = new Set()
+      throw new Error(this.#redactor.redact(error instanceof Error ? error.message : String(error)))
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
    * Starts the wait for the stopped run's result. The returned promise settles once the
    * stop is over: the run reported, the turn ended, or the deadline ended it. A second Stop
    * keeps the first deadline.
@@ -1552,15 +1609,33 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const ended = new Promise<void>((resolve) => {
       end = resolve
     })
-    const timer = setTimeout(() => {
-      if (this.#stopDeadline?.timer !== timer) return
-      this.#stopDeadline = undefined
-      this.#abandonStoppedTurn(query, turnId)
-      end()
-    }, this.#stopTimeoutMs)
-    timer.unref?.()
+    const since = Date.now()
+    const wait = (ms: number, lastRead: boolean) => {
+      const timer = setTimeout(() => {
+        const deadline = this.#stopDeadline
+        if (deadline?.timer !== timer) return
+        const limit = this.#stopLimit(deadline.accepted === true)
+        const left = since + limit - Date.now()
+        // On a busy machine this can run late, before what Claude said meanwhile was read.
+        if (left > 0 || !lastRead) {
+          deadline.timer = left > 0 ? wait(left, false) : wait(Math.min(limit, 250), true)
+          return
+        }
+        this.#stopDeadline = undefined
+        this.#abandonStoppedTurn(query, turnId, limit)
+        end()
+      }, ms)
+      timer.unref?.()
+      return timer
+    }
+    const timer = wait(this.#stopLimit(false), false)
     this.#stopDeadline = { query, turnId, timer, ended, end, asking: 0 }
     return ended
+  }
+
+  #stopLimit(accepted: boolean): number {
+    if (this.hasBackgroundWork()) return this.#stopLimits.background
+    return accepted ? this.#stopLimits.ending : this.#stopLimits.unanswered
   }
 
   /**
@@ -1581,15 +1656,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * End the turn as stopped and the process with it. The owner starts a new process for
    * the next prompt, which resumes the session.
    */
-  #abandonStoppedTurn(query: ClaudeQueryRuntime, turnId: string): void {
+  #abandonStoppedTurn(query: ClaudeQueryRuntime, turnId: string | undefined, limit: number): void {
     if (this.#disposed || this.#query !== query || this.#activeTurnId !== turnId) return
     this.#log(
-      `Claude did not end the stopped turn within ${describeDuration(this.#stopTimeoutMs)}; ending its process`,
+      `Claude did not end the stopped ${turnId ? 'turn' : 'helpers'} within ${describeDuration(limit)}; ending its process`,
     )
     this.#settleHeldApiError(false)
     this.#completeStreamingItems('failed', 'interrupted')
     // Before the disconnect: the owner detaches this session then and drops its events.
-    this.emit('event', { type: 'turn.completed', turnId, status: 'interrupted' })
+    if (turnId) this.emit('event', { type: 'turn.completed', turnId, status: 'interrupted' })
     this.#activeTurnId = undefined
     this.#interruptRequested = false
     this.#turnSteers.clear()
@@ -1926,6 +2001,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#pendingAgentFollowUpTimer = setTimeout(() => {
       this.#pendingAgentFollowUpTimer = undefined
       this.#pendingAgentFollowUp = false
+      // What waited for that report, such as a move to another account, goes on without it.
+      this.emit('backgroundTasksChanged')
     }, 30_000)
     this.#pendingAgentFollowUpTimer.unref?.()
   }
@@ -1939,7 +2016,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #setBackgroundLists(tasks: BackgroundRow[], agents: BackgroundRow[]): void {
     if (sameRows(tasks, this.#stoppableTasks) && sameRows(agents, this.#backgroundAgents)) return
     const nextIds = new Set(agents.map((row) => row.id))
-    const helperFinished = this.#backgroundAgents.some((row) => !nextIds.has(row.id))
+    const helperFinished = this.#backgroundAgents.some(
+      (row) => !nextIds.has(row.id) && !this.#stoppedAgents.has(row.id),
+    )
     this.#stoppableTasks = tasks
     this.#backgroundAgents = agents
     if (helperFinished && !this.#activeTurnId && !this.#disposed) {
@@ -2118,12 +2197,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   ): Promise<void> {
     if (this.#query || this.#promptQueue || this.#starting)
       throw new Error('Claude adapter already has a session')
-    this.#tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    const generation = this.#sessionGeneration
+    const tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    // Stopped while a long transcript was read: nothing would end a process started now.
+    if (generation !== this.#sessionGeneration) throw new Error('Claude session is closed')
+    this.#tasks = tasks
     this.#pendingTaskTools.clear()
     this.#disposed = false
     this.#sessionGeneration += 1
     this.#sessionFiles.clear()
     this.#threadId = threadId
+    this.#savedThrough = undefined
     this.#lastTurnId = undefined
     this.#sessionId = sessionId
     this.#resumeOnRestart = resume !== false
@@ -2601,6 +2685,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#subagents.onChildMessage(message)
         return
       }
+      this.#savedThrough = message.uuid
       if (message.error) this.#log(`Claude assistant error: ${message.error}`)
       const parsed = ClaudeEventSchema.safeParse(message)
       if (!parsed.success) {
@@ -2664,6 +2749,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#subagents.onChildMessage(message)
         return
       }
+      this.#savedThrough = message.uuid ?? this.#savedThrough
       if (!this.#activeTurnId) return
       const parsed = ClaudeEventSchema.safeParse(message)
       if (!parsed.success) {
@@ -2865,9 +2951,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
 
     if (message.type === 'system' && this.#subagents.onTaskMessage(message)) {
-      if (message.subtype === 'task_notification' && !this.#activeTurnId) {
+      if (
+        message.subtype === 'task_notification' &&
+        !this.#activeTurnId &&
+        !this.#stoppedAgents.has(message.task_id)
+      )
         this.#markPendingAgentFollowUp()
-      }
       return
     }
 
@@ -2875,6 +2964,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // A helper compacts a conversation of its own.
       const own = !('parent_tool_use_id' in message && message.parent_tool_use_id)
       if (own && message.subtype === 'compact_boundary') {
+        this.#savedThrough = message.uuid
         // What the context holds from here on: the turn's end tells it.
         const left = message.compact_metadata?.post_tokens
         if (left) this.#contextTokens = left
@@ -2884,8 +2974,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       if (rested !== undefined) this.#showNotice(message.uuid, rested)
       const turnId = this.#interruptRequested ? undefined : this.#activeTurnId
       if (own && turnId && this.#waits.onSystem(message, turnId)) {
-        // The result of a /compact can say the same once more.
-        if (message.subtype !== 'api_retry') this.#turnSpoke = true
+        // The result of a /compact can say the same once more. Where no line says how it went,
+        // the result alone does.
+        if (this.#waits.toldIn(turnId)) this.#turnSpoke = true
         return
       }
     }
@@ -3798,12 +3889,21 @@ const CLAUDE_STARTUP_TIMEOUT_MS = 180_000
 /** A server id something other than this app holds: a guard, so it still ends the start. */
 const MCP_RESERVATION_FAILURE = /could not reserve MCP server|duplicate MCP server/
 
-/**
- * How long a Stop may take before the turn ends without Claude. A stopped run normally
- * reports its result within a second or two; this leaves room for a busy machine and for
- * the commands the run must end first.
- */
-const CLAUDE_STOP_TIMEOUT_MS = 15_000
+/** How long a Stop may take before the turn ends without Claude, and its process with it. */
+export interface ClaudeStopLimits {
+  /** Claude has not even answered the Stop, which it does at once: it hangs. */
+  unanswered: number
+  /** It has, and normally reports the run's end within a second or two. This leaves room for
+      a busy machine and for the commands the run must end first. */
+  ending: number
+  /** Work the user did not stop runs in the same process, and would end with it. */
+  background: number
+}
+const CLAUDE_STOP_LIMITS: ClaudeStopLimits = {
+  unanswered: 5_000,
+  ending: 10_000,
+  background: 15_000,
+}
 
 /**
  * The SDK's and the CLI runtime's words for a process that ended with an exit code. The SDK
@@ -3942,15 +4042,14 @@ async function withTimeout<T>(
   message: string | (() => string),
   signal?: AbortSignal,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let limit: Patience | undefined
   let onAbort: (() => void) | undefined
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(typeof message === 'function' ? message() : message)),
-          timeoutMs,
+        limit = patience(timeoutMs, () =>
+          reject(new Error(typeof message === 'function' ? message() : message)),
         )
         if (signal) {
           onAbort = () => reject(new Error('Claude session is closed'))
@@ -3960,7 +4059,7 @@ async function withTimeout<T>(
       }),
     ])
   } finally {
-    if (timer) clearTimeout(timer)
+    limit?.end()
     if (onAbort) signal?.removeEventListener('abort', onAbort)
   }
 }

@@ -1,6 +1,6 @@
 import type { Agent, AgentAccount } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { roomElsewhere } from './accountRoom'
+import { otherAccounts, roomElsewhere } from './accountRoom'
 
 const account = (id: string, over: Partial<AgentAccount> = {}): AgentAccount => ({
   id,
@@ -98,5 +98,35 @@ describe('the other account a failed chat could carry on in', () => {
     // A week that has started over since it was read, or none at all, has nothing to lose yet.
     expect(pick([account('over', week(90, -1)), late])).toBe('late')
     expect(pick([account('metered', { metered: true }), late])).toBe('late')
+  })
+})
+
+describe('the accounts a chat at its limit can switch to', () => {
+  const own = account('default', { standing: 'held' })
+  const ids = (accounts: AgentAccount[]) =>
+    otherAccounts(agent(accounts), 'default').map((one) => one.id)
+
+  it('puts those with room first, and one at its limit after them, the next back first', () => {
+    const late = account('late', { standing: 'spent', until: 9_000 })
+    const soon = account('soon', { standing: 'held', until: 5_000 })
+    const unread = account('unread', { standing: 'unknown' })
+    expect(ids([own, late, soon, unread, account('work')])).toEqual([
+      'unread',
+      'work',
+      'soon',
+      'late',
+    ])
+  })
+
+  it('offers none where every other one is at its limit, signed out or not known to be signed in', () => {
+    expect(ids([own])).toEqual([])
+    expect(
+      ids([
+        own,
+        account('full', { standing: 'held' }),
+        account('gone', { signedIn: false, standing: 'off' }),
+        account('unsure', { signedIn: null }),
+      ]),
+    ).toEqual([])
   })
 })

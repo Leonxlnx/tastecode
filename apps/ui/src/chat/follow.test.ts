@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { followEnd, GREW, keepViews, MEASURED, walks } from './follow'
+import { REWRAPPED } from './place'
 import { stalls } from './reveal-clock'
 
 /** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
@@ -480,6 +481,202 @@ describe('followEnd', () => {
     follower.toEnd(true)
     frame()
     expect(size.top).toBeGreaterThan(500)
+    follower.stop()
+  })
+})
+
+/** A chat of ten messages of two paragraphs each: at `width` px its words need as many lines as
+    they do there. What it measures is what it would be laid out as; the browser holds the view
+    inside it, as it does. */
+function wrapped(width: number) {
+  const box = document.createElement('div')
+  const inner = document.createElement('div')
+  box.append(inner)
+  document.body.append(box)
+  const size = { width, view: 500, top: 0 }
+  const long = (words: number) => Math.ceil(words / size.width) * 20
+  const rows = Array.from({ length: 10 }, (_, i) => {
+    const turn = document.createElement('div')
+    turn.dataset['turn'] = `turn ${i}`
+    const row = document.createElement('section')
+    row.dataset['item'] = `item ${i}`
+    const texts = [6000 + i * 700, 9000 - i * 500].map((words) => {
+      const text = document.createElement('p')
+      text.dataset['words'] = String(words)
+      return text
+    })
+    row.append(...texts)
+    turn.append(row)
+    inner.append(turn)
+    return { turn, row, texts }
+  })
+  const heightOf = (el: HTMLElement) =>
+    [...el.querySelectorAll('p')].reduce((sum, p) => sum + long(Number(p.dataset['words'])), 0)
+  const tall = () => heightOf(inner)
+  const most = () => Math.max(0, tall() - size.view)
+  Object.defineProperty(box, 'scrollHeight', { get: tall })
+  Object.defineProperty(box, 'clientHeight', { get: () => size.view })
+  Object.defineProperty(inner, 'clientWidth', { get: () => size.width })
+  Object.defineProperty(box, 'scrollTop', {
+    get: () => Math.min(size.top, most()),
+    set: (top: number) => {
+      size.top = Math.max(0, Math.min(top, most()))
+    },
+  })
+  box.getBoundingClientRect = () => new DOMRect(0, 0, size.width, size.view)
+  const put = (el: HTMLElement, before: () => number, height: () => number) => {
+    el.getBoundingClientRect = () => new DOMRect(0, before() - box.scrollTop, size.width, height())
+    el.getClientRects = () => [el.getBoundingClientRect()] as unknown as DOMRectList
+  }
+  const place = ({ turn, row, texts }: (typeof rows)[number], i: number) => {
+    const above = () => rows.slice(0, i).reduce((sum, one) => sum + heightOf(one.row), 0)
+    // The box a turn's rows sit in is none in the layout.
+    turn.getClientRects = () => [] as unknown as DOMRectList
+    put(row, above, () => heightOf(row))
+    const first = texts[0]!
+    const second = texts[1]!
+    const one = () => long(Number(first.dataset['words']))
+    put(first, above, one)
+    put(
+      second,
+      () => above() + one(),
+      () => long(Number(second.dataset['words'])),
+    )
+  }
+  rows.forEach(place)
+  /** The message at the view's top, and how much of it is above that. */
+  const top = () => {
+    const at = rows.find(({ row }) => row.getBoundingClientRect().bottom > 0)!
+    const text = at.texts.find((one) => one.getBoundingClientRect().bottom > 0)!
+    const { top: from, height } = text.getBoundingClientRect()
+    return { item: at.row.dataset['item'], text: at.texts.indexOf(text), above: -from / height }
+  }
+  const scroll = (to: number) => {
+    box.scrollTop = to
+    box.dispatchEvent(new Event('scroll'))
+  }
+  return { box, inner, size, rows, top, scroll, most, place }
+}
+
+describe('a chat laid out for another width', () => {
+  it('stays at its end, whether the browser tells of the scroll or of the new size first', () => {
+    for (const told of ['size', 'scroll']) {
+      const { box, inner, size, most } = wrapped(700)
+      const follower = followEnd(box, inner)
+      for (const width of [400, 46, 700, 300, 900]) {
+        size.width = width
+        // Narrower, the end is far below; wider, the browser pulls the view up to the new one.
+        if (told === 'scroll') box.dispatchEvent(new Event('scroll'))
+        layout()
+        expect(box.scrollTop, `${told}, ${width} px`).toBe(most())
+        box.dispatchEvent(new Event('scroll'))
+      }
+      follower.toEnd()
+      expect(box.scrollTop).toBe(most())
+      follower.stop()
+    }
+  })
+
+  it('keeps the message at the top of the view, and is where it began at the first width', () => {
+    const { box, inner, size, top, scroll } = wrapped(700)
+    const follower = followEnd(box, inner)
+    scroll(1090)
+    const began = box.scrollTop
+    const was = top()
+    expect(was.above).toBeGreaterThan(0)
+    for (const width of [640, 560, 420, 46, 420, 900, 1400, 700]) {
+      size.width = width
+      layout()
+      box.dispatchEvent(new Event('scroll'))
+      const now = top()
+      expect([now.item, now.text], `${width} px`).toEqual([was.item, was.text])
+      expect(now.above, `${width} px`).toBeCloseTo(was.above, 1)
+    }
+    expect(Math.abs(box.scrollTop - began)).toBeLessThan(2)
+    follower.stop()
+  })
+
+  it('comes back from the end of a wider column to the message that was at the top', () => {
+    const { box, inner, size, top, scroll, most } = wrapped(700)
+    const follower = followEnd(box, inner)
+    scroll(most() - 120)
+    const was = top()
+    // All that is under it fits the view there.
+    size.width = 1400
+    layout()
+    box.dispatchEvent(new Event('scroll'))
+    expect(box.scrollTop).toBe(most())
+    size.width = 700
+    layout()
+    expect(top().item).toBe(was.item)
+    expect(top().above).toBeCloseTo(was.above, 1)
+    follower.stop()
+  })
+
+  it('finds the message again when it is drawn anew meanwhile', () => {
+    const { box, inner, size, rows, top, scroll, place } = wrapped(700)
+    const follower = followEnd(box, inner)
+    scroll(1090)
+    const was = top()
+    const at = rows.findIndex(({ row }) => row.dataset['item'] === was.item)
+    const old = rows[at]!
+    const row = old.row.cloneNode(true) as HTMLElement
+    old.row.replaceWith(row)
+    rows[at] = { turn: old.turn, row, texts: [...row.querySelectorAll('p')] }
+    place(rows[at], at)
+    size.width = 420
+    layout()
+    expect(top()).toMatchObject({ item: was.item, text: was.text })
+    follower.stop()
+  })
+
+  it('has the turn window draw what is on the screen now', () => {
+    const { box, inner, size } = wrapped(700)
+    const told = vi.fn()
+    box.addEventListener(REWRAPPED, told)
+    const follower = followEnd(box, inner)
+    layout()
+    expect(told).not.toHaveBeenCalled()
+    size.width = 420
+    layout()
+    expect(told).toHaveBeenCalledTimes(1)
+    follower.stop()
+  })
+
+  it('is not left where a wider layout of a moment pulled it to', () => {
+    const { box, inner, size, scroll, most } = wrapped(700)
+    const follower = followEnd(box, inner)
+    // The shell measures where the sidebar goes as the window is dragged: laid out wider in
+    // between, then as wide as before, and only the scroll of it is heard.
+    const measure = () => {
+      window.dispatchEvent(new Event('resize'))
+      size.width = 1400
+      box.scrollTop = most()
+      size.width = 700
+      expect(most() - box.scrollTop).toBeGreaterThan(48)
+      box.dispatchEvent(new Event('scroll'))
+    }
+    measure()
+    expect(box.scrollTop).toBe(most())
+    // The reader takes it up from there, in the same moment.
+    box.dispatchEvent(new Event('pointerdown'))
+    scroll(1090)
+    expect(box.scrollTop).toBe(1090)
+    measure()
+    expect(box.scrollTop).toBe(1090)
+    follower.stop()
+  })
+
+  it('goes where it is sent right after, not back', () => {
+    const { box, inner, size, scroll } = wrapped(700)
+    const follower = followEnd(box, inner)
+    scroll(1090)
+    size.width = 420
+    layout()
+    follower.hold()
+    box.scrollTop = 200
+    layout()
+    expect(box.scrollTop).toBe(200)
     follower.stop()
   })
 })

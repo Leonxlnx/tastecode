@@ -67,6 +67,7 @@ import { useKeys } from '../features/shortcuts/keys'
 import { windowKeysFromPages } from '../features/browser/shell'
 import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
+import { canStop } from '../chat/background-words'
 import { MessageIndexHost } from '../chat/MessageIndex'
 import { INDEX_KEYS, openIndex } from '../chat/navigator'
 import { shellBridge } from '../shell'
@@ -1140,7 +1141,6 @@ export function NewDesign() {
 
   const searchItems = (): PaletteItem[] => {
     const here = chat ? chats.find((one) => one.id === chat) : undefined
-    const working = here?.state === 'running' || here?.state === 'waiting'
     const fresh = () => {
       go('new-chat')
       focusBox()
@@ -1180,13 +1180,14 @@ export function NewDesign() {
         icon: <YouIcon />,
         run: () => openIndex(here.id),
       },
-      working && {
-        id: 'stop',
-        label: 'Stop the agent',
-        keys: MAC ? '⌘.' : 'Ctrl .',
-        icon: <StopIcon />,
-        run: () => stopChat(here.id),
-      },
+      here !== undefined &&
+        canStop(here) && {
+          id: 'stop',
+          label: 'Stop the agent',
+          keys: MAC ? '⌘.' : 'Ctrl .',
+          icon: <StopIcon />,
+          run: () => stopChat(here.id),
+        },
       {
         id: 'new-project',
         label: 'New project…',
@@ -1450,7 +1451,7 @@ export function NewDesign() {
           })
       } else if (key === '.' && chat) {
         const here = chats.find((one) => one.id === chat)
-        if (here?.state === 'running' || here?.state === 'waiting') {
+        if (canStop(here)) {
           e.preventDefault()
           stopChat(chat)
         }
@@ -1568,6 +1569,7 @@ export function NewDesign() {
       data-peek={peek || undefined}
       data-panel={panel.open ? 'open' : 'closed'}
       data-wide={wideShown || undefined}
+      data-cramped={cramped || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
     >

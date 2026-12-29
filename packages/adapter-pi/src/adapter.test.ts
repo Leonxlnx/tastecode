@@ -1,7 +1,7 @@
 import { ChildProcess } from 'node:child_process'
 import { PassThrough } from 'node:stream'
-import type { DomainEvent } from '@harness/contracts'
-import { describe, expect, it } from 'vitest'
+import type { DomainEvent, Item } from '@harness/contracts'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { PiAdapter } from './adapter.js'
 
@@ -174,6 +174,49 @@ describe('Pi adapter', () => {
     expect(
       events.flatMap((event) => (event.type === 'item.completed' ? [event.item.text] : [])),
     ).toEqual(['read\n{"path":"a.ts"}\nlet a = 1'])
+  })
+
+  it('starts a Pi that needs two minutes for its first answer', async () => {
+    const child = new FakeChild()
+    const adapter = new PiAdapter({ spawn: () => child })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const starting = adapter.startThread('/repo')
+      await vi.advanceTimersByTimeAsync(120_000)
+      attachRpc(child)
+      await expect(starting).resolves.toMatchObject({ provider: 'pi' })
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
+  it('waits a minute, not three, once Pi has answered', async () => {
+    const child = new FakeChild()
+    attachRpc(child)
+    const adapter = new PiAdapter({ spawn: () => child })
+    const thread = await adapter.startThread('/repo')
+    // It hangs from here on: a Stop waits for this answer.
+    child.stdin.removeAllListeners('data')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const failed = expect(adapter.sendTurn(thread.id, 'Go')).rejects.toThrow('did not answer')
+      await vi.advanceTimersByTimeAsync(60_000)
+      await failed
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
+  it('says at once that Pi ended while it was starting', async () => {
+    const child = new FakeChild()
+    const adapter = new PiAdapter({ spawn: () => child })
+    const failed = expect(adapter.startThread('/repo')).rejects.toThrow('exited with code 3')
+    await vi.waitFor(() => expect(child.listenerCount('close')).toBeGreaterThan(0))
+    child.emit('close', 3)
+    await failed
+    await adapter.dispose()
   })
 
   it('launches a custom executable in RPC mode and maps streamed events', async () => {
@@ -489,6 +532,47 @@ describe('Pi adapter', () => {
     )
     expect(lines.splice(0).at(-1)).toBe('failed: Compacting the conversation')
     expect(ids.size).toBe(3)
+    await adapter.dispose()
+  })
+
+  it('no longer waits for a compaction once Pi goes on, and does not say that it worked', async () => {
+    const child = new FakeChild()
+    attachRpc(child, [{ type: 'agent_start' }])
+    const adapter = new PiAdapter({ spawn: () => child })
+    const items: Item[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'item.started' || event.type === 'item.completed') items.push(event.item)
+    })
+    const send = async (...sent: object[]) => {
+      child.stdout.write(sent.map((event) => JSON.stringify(event)).join('\n') + '\n')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Go')
+    const written = (type: string) => ({
+      type: 'message_update',
+      assistantMessageEvent: { type, delta: 'On with it.' },
+    })
+    for (const on of [
+      written('text_delta'),
+      written('thinking_delta'),
+      { type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'read', args: {} },
+    ]) {
+      items.length = 0
+      await send({ type: 'compaction_start' }, on)
+      expect(items.slice(0, 2).map((item) => [item.type, item.status])).toEqual([
+        ['notice', 'started'],
+        ['notice', 'failed'],
+      ])
+      // Pi says it later after all: of the same line.
+      await send({ type: 'compaction_end', willRetry: true })
+      expect(items.at(-1)).toMatchObject({
+        id: items[0]!.id,
+        status: 'completed',
+        text: 'Compacted the conversation',
+      })
+      await send({ type: 'message_end' })
+    }
     await adapter.dispose()
   })
 

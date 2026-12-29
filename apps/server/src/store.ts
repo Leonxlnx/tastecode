@@ -14,6 +14,7 @@ import {
 import path from 'node:path'
 import {
   AccountContextSettingsSchema,
+  AccountIdSchema,
   AccountRuntimeSettingSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
@@ -826,6 +827,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   // or account later. Rows indexed before these columns, or rebuilt, read the chat's own.
   { table: 'usage_events', column: 'provider', definition: 'TEXT' },
   { table: 'usage_events', column: 'account_id', definition: 'TEXT' },
+  // The account a chat moves to once its turn has ended (`ThreadSettings.nextAccountId`).
+  { table: 'thread_settings', column: 'next_account_id', definition: 'TEXT' },
   { table: 'projects', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pin_order', definition: 'TEXT' },
@@ -1156,6 +1159,7 @@ export class Store {
   #deleteThreadInboxEvents: StatementSync
   #insertUserSubmission: StatementSync
   #hasUserSubmission: StatementSync
+  #userSubmissionEvent: StatementSync
   #itemSnapshot: StatementSync
   #insertTurnDiffEvent: StatementSync
   #readTurnDiff: StatementSync
@@ -1377,6 +1381,10 @@ export class Store {
     )
     this.#hasUserSubmission = this.#db.prepare(
       `SELECT 1 FROM user_submission_items WHERE thread_id = ? AND item_id = ?`,
+    )
+    this.#userSubmissionEvent = this.#db.prepare(
+      `SELECT e.payload FROM user_submission_items s JOIN events e ON e.seq = s.event_seq
+       WHERE s.thread_id = ? AND s.item_id = ?`,
     )
     // Rows from the item's first one on (`seq >= ?`), and only those whose text holds its
     // JSON-quoted id (`instr`), are parsed as JSON at all.
@@ -3761,7 +3769,9 @@ export class Store {
   /** The chat's setup with its access level; empty when no client has chosen one. */
   threadSettings(threadId: string): ThreadSettings {
     const row = this.#db
-      .prepare('SELECT model, effort, service_tier FROM thread_settings WHERE thread_id = ?')
+      .prepare(
+        'SELECT model, effort, service_tier, next_account_id FROM thread_settings WHERE thread_id = ?',
+      )
       .get(threadId)
     const approval = this.threadApproval(threadId)
     const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
@@ -3769,13 +3779,33 @@ export class Store {
     const effort = text(row?.['effort'])
     const serviceTier = text(row?.['service_tier'])
     const questions = this.threadQuestions(threadId)
+    const nextAccountId = text(row?.['next_account_id'])
     return {
       ...(model !== undefined ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(serviceTier ? { serviceTier } : {}),
       ...(approval ? { approval } : {}),
       ...(questions ? { questions } : {}),
+      ...(nextAccountId ? { nextAccountId } : {}),
     }
+  }
+
+  /** The account a chat moves to once its turn has ended, if one was picked meanwhile. */
+  nextAccount(threadId: string): AccountId | undefined {
+    const row = this.#db
+      .prepare('SELECT next_account_id FROM thread_settings WHERE thread_id = ?')
+      .get(threadId)
+    return AccountIdSchema.safeParse(row?.['next_account_id']).data
+  }
+
+  /** Keeps that pick, or takes it back, whatever else the chat is set to. */
+  setNextAccount(threadId: string, accountId: AccountId | undefined): void {
+    this.#db
+      .prepare(
+        `INSERT INTO thread_settings (thread_id, next_account_id) VALUES (?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET next_account_id = excluded.next_account_id`,
+      )
+      .run(threadId, accountId ?? null)
   }
 
   /** What becomes of the agent's questions in a chat; undefined while nobody has said. */
@@ -5453,6 +5483,16 @@ export class Store {
   hasUserSubmission(threadId: string, itemId: string): boolean {
     if (this.#deleting(threadId)) return false
     return this.#hasUserSubmission.get(threadId, itemId) !== undefined
+  }
+
+  /** The turn a message of the user went to its agent with; undefined for one that did not. */
+  userSubmissionTurn(threadId: string, itemId: string): string | undefined {
+    if (this.#deleting(threadId)) return undefined
+    const row = sqliteRow<PayloadRow>(this.#userSubmissionEvent, threadId, itemId)
+    if (!row) return undefined
+    const event = JSON.parse(row.payload) as { item?: { turnId?: unknown } }
+    const turnId = event.item?.turnId
+    return typeof turnId === 'string' ? turnId : undefined
   }
 
   /**
@@ -7177,6 +7217,21 @@ export class Store {
 
   clearThreadHandover(threadId: string): void {
     this.#db.prepare('UPDATE threads SET handover_pending = 0 WHERE id = ?').run(threadId)
+  }
+
+  /**
+   * Keeps a session that got a copy of a chat's conversation, but not the chat, out of history
+   * imports. It is entered as its own, for the chat has left nothing.
+   */
+  leaveCopiedSession(provider: ProviderId, sessionId: string): void {
+    this.#db
+      .prepare(
+        `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+         SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM threads WHERE provider = ? AND COALESCE(provider_session_id, id) = ?)
+         ON CONFLICT(provider, session_id) DO NOTHING`,
+      )
+      .run(provider, sessionId, sessionId, Date.now(), provider, sessionId)
   }
 
   /** The handover did not reach the new session after all; the next prompt carries it again. */

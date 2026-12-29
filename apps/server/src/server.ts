@@ -21,11 +21,7 @@ import {
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { commandEnvironment } from '@harness/proc/cli'
-import {
-  disableOwnedProcessTracking,
-  enableOwnedProcessTracking,
-  reapOrphanedProcessesSync,
-} from '@harness/proc/kill'
+import { disableOwnedProcessTracking, enableOwnedProcessTracking } from '@harness/proc/kill'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import { agentHistoryHome, historyHome } from './signed-out-start.js'
 import {
@@ -33,6 +29,8 @@ import {
   selectedProviderShellCommand,
   updateProviderExecutablePath,
 } from './provider-executable-paths.js'
+import { AnswerBook } from './answer-book.js'
+import { endLeftOverAgents, leftOverAgentsEnded } from './left-over-agents.js'
 import { stopModelListings } from './runtime-loader.js'
 import { readWorkspaceDiff, StaleDiffSnapshotError } from './diff-review.js'
 import { Orchestrator, resolveWorkspacePath, type LifecycleScheduleHint } from './orchestrator.js'
@@ -226,6 +224,20 @@ export function sideReclaimScope(requestId: string): string | undefined {
   const view = /^side-reclaim:([\w-]+)\/\d+$/.exec(requestId)?.[1]
   return view ? `side-view:${view}` : undefined
 }
+/** The name a window gave the chat it starts, by which a Stop calls the start off: the chat has
+    no id of the server's yet. */
+export function startedChat(requestId: string): string | undefined {
+  return /^(.+)\/\d+$/.exec(requestId)?.[1]
+}
+
+/** What `start` gives, or a refusal as soon as it is called off; what it began then ends itself. */
+function unlessCalledOff<Started>(start: Promise<Started>, off: AbortSignal): Promise<Started> {
+  return new Promise((resolve, reject) => {
+    const stopped = () => reject(new Error('turn cancelled while resuming'))
+    off.addEventListener('abort', stopped, { once: true })
+    start.then(resolve, reject).finally(() => off.removeEventListener('abort', stopped))
+  })
+}
 export { DEFAULT_PORT } from './server-config.js'
 
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
@@ -300,8 +312,8 @@ export function startServer(
   let store: Store
   try {
     if (ownedProcessRoot) {
-      // End this database's verified orphan sessions before recovering interrupted chats.
-      reapOrphanedProcessesSync(ownedProcessRoot)
+      // Ends this database's verified orphan sessions; a chat that starts or resumes waits for it.
+      endLeftOverAgents(ownedProcessRoot)
       enableOwnedProcessTracking(ownedProcessRoot)
     }
     store = new Store(databasePath)
@@ -692,6 +704,10 @@ export function startServer(
     // Its next message names the model the chat shows, so the chat must show this one.
     onModelSwitched: (threadId, model) =>
       adoptTurnSettings(threadId, { ...store.threadSettings(threadId), model }),
+    onAccountPick: (threadId, moved) => {
+      if (moved) chatMoved(threadId)
+      announceSettings(threadId)
+    },
     providerBinary: async (provider) => (await providerService()).providerBinary(provider),
     defaultSkillsRoot: defaultSkillsRoot(),
     onModelsChanged: (provider, agent, accountId) =>
@@ -1063,7 +1079,8 @@ export function startServer(
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
             worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
-            canImport: () => historySessionStarts === 0,
+            // Nor while a chat moves: the copy of its session belongs to no chat until it has.
+            canImport: () => historySessionStarts === 0 && !orchestrator.isMovingChat(),
             attachmentsDir: importedAttachments,
             changed: (threadIds) => {
               if (!historyClosing) {
@@ -1158,6 +1175,8 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      // One that still runs writes on, and its turn would count as running in another app.
+      await leftOverAgentsEnded()
       history.ranHere(ownTurnsBeforeHistory)
       ownTurnsBeforeHistory.clear()
       ownTurnEnded = (threadId) => history.ranHere([threadId])
@@ -1623,6 +1642,17 @@ export function startServer(
     }
   }
 
+  /**
+   * The saved copy of the session a chat left stays its own; the new session's copy is linked
+   * by the next scan. That scan is scheduled, not run now: it reads every saved session, and
+   * the first turn on the new provider is about to start.
+   */
+  function chatMoved(threadId: string): void {
+    providerHistoryReady?.forget(threadId)
+    store.markThreadThisRun(threadId, 'started')
+    historySchedule.activity()
+  }
+
   /** Tells every client a chat's setup, after any change to it. */
   function announceSettings(threadId: string): ThreadSettings {
     const settings = store.threadSettings(threadId)
@@ -1685,6 +1715,12 @@ export function startServer(
     )
   }
 
+  /** The chats being started, by the name their window gave them (`startedChat`). */
+  const chatStarts = new Map<string, AbortController>()
+
+  /** What was asked for and may be asked for again (`once`), and every prompt by its own id. */
+  const answers = new AnswerBook()
+
   async function handleMessage(socket: ClientSocket, raw: string): Promise<void> {
     let parsed: unknown
     try {
@@ -1698,7 +1734,7 @@ export function startServer(
       console.warn('[server] dropped malformed request')
       return
     }
-    const { id, method, params } = envelope
+    const { id, method, params, once } = envelope
 
     // hasOwn, not truthiness: `methods` is a plain object, so 'constructor',
     // 'toString' and friends pass a truthy check and then blow up on
@@ -1772,7 +1808,11 @@ export function startServer(
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
     if (createsSession) historySessionStarts += 1
     try {
-      const answer = route(socket, method, params, id)
+      const work = () => route(socket, method, params, id)
+      const answer =
+        once === undefined
+          ? work()
+          : answers.once(`${clientKind(socket)} ${method} ${once}`, work, { failures: true })
       if (method === 'thread.history') {
         openingChats.add(answer)
         void answer.catch(() => undefined).finally(() => openingChats.delete(answer))
@@ -2649,6 +2689,22 @@ export function startServer(
         return {}
       }
 
+      case 'thread.prepare': {
+        const p = parseParams(method, params)
+        // A chat whose turn runs in the agent's own app stays with that.
+        if (!providerHistoryReady?.runningElsewhere(p.threadId))
+          void orchestrator
+            .prepareThread(p.threadId, async () => {
+              await loadProviderHistory(p.threadId)
+            })
+            .catch((error: unknown) =>
+              console.log(
+                `[prepare] ${p.threadId}: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            )
+        return {}
+      }
+
       case 'thread.settle': {
         const p = parseParams(method, params)
         return { lifecycle: orchestrator.settleThread(p.threadId) }
@@ -2950,7 +3006,10 @@ export function startServer(
 
       case 'thread.start': {
         const p = parseParams(method, params)
-        const thread = await orchestrator.startThread(p.provider, p.workspacePath, {
+        const name = startedChat(requestId)
+        const off = new AbortController()
+        if (name) chatStarts.set(name, off)
+        const start = orchestrator.startThread(p.provider, p.workspacePath, {
           baseRef: p.baseRef,
           model: p.model,
           serviceTier: p.serviceTier,
@@ -2960,6 +3019,10 @@ export function startServer(
           accountId: p.accountId,
           continueFrom: p.continueFrom,
           isolate: p.isolate,
+          ...(name ? { cancel: off.signal } : {}),
+        })
+        const thread = await unlessCalledOff(start, off.signal).finally(() => {
+          if (name && chatStarts.get(name) === off) chatStarts.delete(name)
         })
         store.markThreadThisRun(thread.id, 'started')
         store.setThreadSettings(thread.id, p)
@@ -2970,24 +3033,16 @@ export function startServer(
 
       case 'thread.changeProvider': {
         const p = parseParams(method, params)
-        await orchestrator.changeProvider(p.threadId, {
-          provider: p.provider,
-          agent: p.agent,
-          accountId: p.accountId,
-          model: p.model,
-          serviceTier: p.serviceTier,
-          effort: p.effort,
-          approval: p.approval,
-        })
-        // The saved copy of the session the chat left stays its own; the new
-        // session's copy is linked by the next scan. That scan is scheduled,
-        // not run now: it reads every saved session, and the first turn on
-        // the new provider is about to start.
-        providerHistoryReady?.forget(p.threadId)
-        store.markThreadThisRun(p.threadId, 'started')
-        historySchedule.activity()
-        store.setThreadSettings(p.threadId, p)
-        announceSettings(p.threadId)
+        const { threadId, when, ...target } = p
+        const before = store.thread(threadId)?.accountId
+        if (when && (await orchestrator.switchAccount(threadId, target, when)))
+          return { waiting: true }
+        if (!when) await orchestrator.changeProvider(threadId, target)
+        // Taking a pick back leaves the chat where it is.
+        else if (store.thread(threadId)?.accountId === before) return {}
+        chatMoved(threadId)
+        store.setThreadSettings(threadId, p)
+        announceSettings(threadId)
         return {}
       }
 
@@ -3121,23 +3176,40 @@ export function startServer(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
           )
         // A Stop sent right behind the prompt waits for it, history read included.
-        const result = await orchestrator.submitTurn(
-          p.threadId,
-          p.text,
-          p.attachments,
-          {
-            model: p.model,
-            effort: p.effort,
-            serviceTier: p.serviceTier,
-            ...(p.plan ? { plan: true } : {}),
-          },
-          p.clientSubmissionId,
-          origin,
-          p.ahead,
-          async () => {
-            await loadProviderHistory(p.threadId)
-          },
-        )
+        const submit = () =>
+          orchestrator.submitTurn(
+            p.threadId,
+            p.text,
+            p.attachments,
+            {
+              model: p.model,
+              effort: p.effort,
+              serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
+            },
+            p.clientSubmissionId,
+            origin,
+            p.ahead,
+            async () => {
+              await loadProviderHistory(p.threadId)
+            },
+          )
+        // The same prompt again: its client did not hear what became of it. It counts as on its
+        // way before anything is awaited: a Stop can be read right behind it.
+        const { clientSubmissionId } = p
+        const sendOnce = (id: string) =>
+          orchestrator.trackSubmission(p.threadId, async () => {
+            const before = orchestrator.sentBefore(p.threadId, id)
+            return (before && (await before)) ?? (await submit())
+          })
+        const result =
+          clientSubmissionId === undefined
+            ? await submit()
+            : await answers.once(
+                `prompt ${p.threadId} ${clientSubmissionId}`,
+                () => sendOnce(clientSubmissionId),
+                { failures: false },
+              )
         // A client that names its model sent with that setup; the others follow it.
         if (p.model !== undefined) adoptTurnSettings(p.threadId, p)
         return result
@@ -3145,7 +3217,8 @@ export function startServer(
 
       case 'thread.queue': {
         const p = parseParams(method, params)
-        return orchestrator.queue(p.threadId)
+        const starting = answers.underWay(`prompt ${p.threadId} `)
+        return { ...orchestrator.queue(p.threadId), ...(starting.length > 0 ? { starting } : {}) }
       }
 
       case 'backgroundTasks.list':
@@ -3190,6 +3263,11 @@ export function startServer(
 
       case 'thread.interrupt': {
         const p = parseParams(method, params)
+        const start = chatStarts.get(p.threadId)
+        if (start) {
+          start.abort()
+          return {}
+        }
         if (providerHistoryReady?.runningElsewhere(p.threadId))
           throw new Error(`This turn runs in ${elsewhereName(p.threadId)}. Stop it there.`)
         await orchestrator.interrupt(p.threadId)

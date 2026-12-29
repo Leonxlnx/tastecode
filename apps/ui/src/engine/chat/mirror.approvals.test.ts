@@ -301,6 +301,65 @@ describe('S055: re-announced sub-agent approvals stay visible after turn end & h
     }
   })
 
+  it('ends what helpers were allowed with the last of them, when they went on after the turn', () => {
+    const helper = (id: string, state: 'running' | 'completed' | 'interrupted') =>
+      itemCompleted({
+        id,
+        type: 'tool_call',
+        subagent: { id: `sub-${id}`, name: 'Scout', state, background: true },
+      })
+    const chat = applyAll([
+      turnStarted(),
+      itemCompleted({ id: 'u1', type: 'message', role: 'user', text: 'Run helpers' }),
+      helper('h1', 'running'),
+      helper('h2', 'running'),
+      turnCompleted('t1', 'completed', 1003),
+      cmdAsk('r1', 'node a.mjs', 1004),
+      cmdAsk('r2', 'node b.mjs', 1005),
+      cmdAsk('r3', 'node c.mjs', 1006),
+      approvalResolved('r1', 1007),
+      approvalResolved('r2', 1008),
+    ])
+    const states = () =>
+      ['r1', 'r2', 'r3'].map((id) => {
+        const row = chat.history().items.find((one) => one.id === `ask:${id}`)
+        return row?.kind === 'tool' ? row.state : undefined
+      })
+    expect(states()).toEqual(['running', 'running', 'asking'])
+    chat.apply(helper('h1', 'interrupted'), 11)
+    // Nothing says whose they are: another helper may still be at it.
+    expect(states()).toEqual(['running', 'running', 'asking'])
+    chat.apply(helper('h2', 'interrupted'), 12)
+    // One still open waits for the server, which takes it back.
+    expect(states()).toEqual(['done', 'done', 'asking'])
+    chat.apply(approvalResolved('r3', 1009), 13)
+    expect(states()).toEqual(['done', 'done', 'done'])
+    expect(chat.history().info.doing ?? '').toBe('')
+  })
+
+  it('leaves what helpers were allowed to the end of a turn that goes on', () => {
+    const helper = (state: 'running' | 'completed') =>
+      itemCompleted({
+        id: 'h1',
+        type: 'tool_call',
+        subagent: { id: 'sub-1', name: 'Scout', state, background: true },
+      })
+    const chat = applyAll([
+      turnStarted(),
+      helper('running'),
+      cmdAsk('r1', 'node a.mjs', 1004),
+      approvalResolved('r1', 1007),
+      helper('completed'),
+    ])
+    const state = () => {
+      const row = chat.history().items.find((one) => one.id === 'ask:r1')
+      return row?.kind === 'tool' ? row.state : undefined
+    }
+    expect(state()).toBe('running')
+    chat.apply(turnCompleted('t1', 'completed', 1010), 6)
+    expect(state()).toBe('done')
+  })
+
   it('proves upstream helper attention routes to Waiting for a running helper even after parent turn ends', () => {
     const waiting = createWaiting({ cwdOf: () => '/w/app' })
     waiting.heard(

@@ -29,6 +29,8 @@ export class GrokCompactions {
   readonly #turnId: string
   #count = 0
   #open: Item | undefined
+  /** One Grok went on after without a word of how it went. */
+  #left: Item | undefined
 
   constructor(turnId: string) {
     this.#turnId = turnId
@@ -38,15 +40,22 @@ export class GrokCompactions {
     if (name === 'auto_compact_started') {
       if (this.#open) return []
       this.#open = this.#next()
+      this.#left = undefined
       return [{ type: 'item.started', item: this.#open }]
     }
     // The person stopped it.
     if (name === 'auto_compact_cancelled') return this.end()
-    const item = this.#open ?? this.#next()
-    this.#open = undefined
+    const item = this.#open ?? this.#left ?? this.#next()
+    this.#open = this.#left = undefined
     const text =
       name === 'auto_compact_failed' ? notCompactedLine(reasonOf(error)) : compactedLine()
     return [{ type: 'item.completed', item: { ...item, status: 'completed', text } }]
+  }
+
+  /** Grok writes or works again, so it no longer compacts. How it went it can still say. */
+  goesOn(): DomainEvent[] {
+    if (this.#open) this.#left = this.#open
+    return this.end()
   }
 
   /** The turn is over: one still under way leaves no line. */

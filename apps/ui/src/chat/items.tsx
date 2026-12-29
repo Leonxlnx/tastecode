@@ -66,7 +66,7 @@ import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
-import { useAccountOut, useAccountSignedOut } from '../agents'
+import { accountOf, shortNameOf, useAccountOut, useAccountSignedOut, useAgents } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
@@ -1928,7 +1928,17 @@ export function WrapBox({
   )
 }
 
+/** The chat moved to another account of its agent: the line names it as the chat box does. One
+    that is not there any more leaves the words alone. */
+function SwitchedAccount({ text, to }: { text: string; to: { agent: string; id: string } }) {
+  const { agents } = useAgents()
+  const agent = agents.find((one) => one.id === to.agent)
+  const account = agent && accountOf(agent, to.id)
+  return <p className="yl-note">{account ? `${text} to ${shortNameOf(agent, account)}` : text}</p>
+}
+
 export function Notice({ item }: { item: Of<'notice'> }) {
+  if (item.account) return <SwitchedAccount text={item.text} to={item.account} />
   return (
     <p className="yl-note" data-tone={item.tone}>
       {item.text}

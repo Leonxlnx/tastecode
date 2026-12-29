@@ -56,7 +56,8 @@ import { insertInField, isInserting } from './features/composer/insert'
 import { WorkflowButton } from './features/fleet/WorkflowButton'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { useEngineState } from './features/sidebar/store'
-import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
+import { WAITS_FOR_LINE } from './engine/chat/words'
+import { useLimitDisplay } from './features/usage/limitDisplay'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
@@ -66,7 +67,8 @@ import { useSlowFiles } from './features/composer/slowFiles'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { usePromptCommands } from './features/prompts/prompts'
-import { logoFor, planName, shortNameOf, tightest, useAgents } from './agents'
+import { accountChoices } from './accountChoices'
+import { logoFor, shortNameOf, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
   goesAsPicture,
@@ -85,6 +87,7 @@ import {
   renameChat,
   sendMessage,
   setChatSetup,
+  prepareChat,
   stopChat,
   takeDraft,
   useBullets,
@@ -92,6 +95,7 @@ import {
   useWhileWorking,
   whileWorking,
 } from './chat/store'
+import { canStop } from './chat/background-words'
 import { ChoiceMenu } from './ChoiceMenu'
 import {
   askLost,
@@ -247,6 +251,8 @@ const reading = new Map<string, Promise<void>>()
 const repoSeen = new Map<string, boolean>()
 /** On the branch chip while a tag or a commit is checked out. */
 const NO_BRANCH = 'No branch'
+/** After the name of an account picked while a turn runs: the chat moves there when it has ended. */
+const AFTER_TURN = ' · after this turn'
 
 /** Blank model entry shown for an existing chat while its history and setup are still loading. */
 const LOADING_MODEL: Entry = {
@@ -417,6 +423,8 @@ export function Composer({
   const runner = agents.find((one) => one.id === inUse.provider.id)
   // The signed-in accounts of the agent in use, where it takes several: a chat names the one
   // it runs on, a new one the account in use or the one picked here.
+  const working = chat?.state === 'running' || chat?.state === 'waiting'
+  const stops = canStop(chat)
   const accounts =
     runner && runner.can?.accounts !== false ? runner.accounts.filter((one) => one.signedIn) : []
   const [ownAccount, setOwnAccount] = useState('')
@@ -425,7 +433,13 @@ export function Composer({
     : accounts.some((one) => one.id === ownAccount)
       ? ownAccount
       : ''
-  const onAccount = accounts.find((one) => one.id === (account || runner?.active))
+  // Another one picked for the chat shows at once. A turn under way ends on its own account
+  // first, which the box says, and the menu can stop it and move the chat now.
+  const nextAccount = info?.nextAccount || ''
+  const shownAccount = nextAccount || account
+  const switchesLater = nextAccount !== '' && nextAccount !== account && working
+  const later = switchesLater ? AFTER_TURN : ''
+  const onAccount = accounts.find((one) => one.id === (shownAccount || runner?.active))
   const accountName = (id: string) => {
     const one = accounts.find((each) => each.id === id)
     return one && runner ? shortNameOf(runner, one) : 'Account'
@@ -529,7 +543,6 @@ export function Composer({
     notInBuild: !runner && !!withheld,
     gone,
   })
-  const working = chat?.state === 'running' || chat?.state === 'waiting'
   const whileBusy = whileWorkingWords(useWhileWorking(), canSteer)
   const [dropping, setDropping] = useState(false)
   // A chat in its own checkout reads its files, commands and skills there.
@@ -606,14 +619,13 @@ export function Composer({
   const readFailed = Boolean(chat && readStatus.failed)
   const serverFailed = useServerStartFailure() !== null
   const engineState = useEngineState()
-  // While disconnected from the server (after startup, or whenever the box would otherwise
-  // send), keep the words in the box instead of clearing the draft into an offline queue (S024).
+  const dialling = engineState === 'connecting' || engineState === 'reconnecting'
+  // No server comes by itself: the words stay in the box (S024). While the line only went, a
+  // message goes to its chat, waits there and is back here if the line stays away too long.
   const serverDown =
-    serverFailed ||
-    (real() &&
-      engineState !== null &&
-      engineState !== 'open' &&
-      (engineState !== 'connecting' || ready))
+    serverFailed || (real() && engineState !== null && engineState !== 'open' && !dialling)
+  // Never connected yet: what the window knows of the chats is from last time, so it is held here.
+  const unopened = real() && engineState === 'connecting'
   // The attachments that kept the last message from going, by name, until the next send.
   const [unread, setUnread] = useState<string[]>([])
   // Why a command did nothing, until the words change or are sent.
@@ -621,12 +633,18 @@ export function Composer({
   const firstText = parts[0] && 'text' in parts[0] ? parts[0].text.trimStart() : ''
   const heldCommandReady =
     chatRead && roster.complete && written && /^\/(model|effort|parallel)\b/i.test(firstText)
-  const { hold, unsent, readUnsent } = useHeldSend({
+  const { hold, unsent, waits, readUnsent } = useHeldSend({
     parts,
-    ready: (ready || heldCommandReady) && !worktreePending && !worktreeBlocked && !serverDown,
-    settled: roster.complete && (chatRead || readFailed) && !worktreePending,
+    ready:
+      (ready || heldCommandReady) &&
+      !worktreePending &&
+      !worktreeBlocked &&
+      !serverDown &&
+      !unopened,
+    settled: roster.complete && (chatRead || readFailed) && !worktreePending && !unopened,
     form,
     failed: serverDown,
+    away: real() && dialling,
     readFailed,
   })
   const waitsForFiles = useFilesFirst({
@@ -1223,6 +1241,7 @@ export function Composer({
       folder === null ||
       !chatRead ||
       serverDown ||
+      unopened ||
       worktreePending ||
       worktreeBlocked
     ) {
@@ -1247,8 +1266,9 @@ export function Composer({
     const before = chat ? reading.get(chat.id) : undefined
     const go = (message: ChatPart[]) => {
       letGo(files)
-      // Send now: before the message, so the Stop is only for what was sent before it.
-      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
+      // Send now: before the message, so the Stop is only for what was sent before it. A new chat
+      // is still made with that: the agent knows what this message goes on from.
+      if (chat && working && whileWorking() === 'now') stopChat(chat.id, true)
       const id = sendMessage(
         chat?.id ?? null,
         message,
@@ -1443,8 +1463,8 @@ export function Composer({
       ref={accountChip}
       type="button"
       className="yl-chat__chip yl-chat__chip--account"
-      aria-label={`Account: ${onAccount ? accountName(onAccount.id) : 'in use'}`}
-      title={account ? accountName(account) : 'Account in use'}
+      aria-label={`Account: ${onAccount ? accountName(onAccount.id) + later : 'in use'}`}
+      title={shownAccount ? accountName(shownAccount) + later : 'Account in use'}
       aria-haspopup="dialog"
       aria-expanded={tray?.which === 'account' || undefined}
       onClick={openTray('account')}
@@ -1457,7 +1477,7 @@ export function Composer({
           WebkitMaskImage: `url("${logoFor(runner)}")`,
         }}
       />
-      <SwapText text={account ? accountName(account) : 'Account in use'} />
+      <SwapText text={shownAccount ? accountName(shownAccount) + later : 'Account in use'} />
     </button>
   )
   const workspaceButton = (
@@ -1550,6 +1570,10 @@ export function Composer({
             ? `This message wasn’t sent: ${PRODUCT_NAME}’s server isn’t running.`
             : `This message wasn’t sent: ${PRODUCT_NAME} isn’t connected to its server.`}
         </p>
+      ) : waits ? (
+        <p className="yl-chat__note" role="status">
+          {WAITS_FOR_LINE}
+        </p>
       ) : worktreeBlocked ? (
         <p className="yl-chat__note" role="alert">
           {repo?.failed
@@ -1620,7 +1644,7 @@ export function Composer({
         </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
-      <div className="yl-chat__card">
+      <div className="yl-chat__card" data-aside={(stops && written) || undefined}>
         <span className="yl-chat__paper" aria-hidden />
         <div className="yl-chat__input">
           <div
@@ -1642,6 +1666,8 @@ export function Composer({
               if (isInserting(e.currentTarget)) return
               // Typed in: from here on the words are your own, not one put back.
               recalled.current = null
+              // Not for a draft that only came back with its chat: nobody may send that.
+              if (chat && !working) prepareChat(chat.id)
               const typed = e.nativeEvent as InputEvent
               if (
                 bullets &&
@@ -1924,8 +1950,12 @@ export function Composer({
             )}
           </div>
         </div>
-        {chat && working && !written ? (
+        {/* Stop stands in Send's place. Something written brings Send back there, and Stop steps
+            aside instead of going: it's in reach as long as the agent works, or helpers of it
+            that go on after its turn. */}
+        {chat && stops && (
           <button
+            key="stop"
             type="button"
             className="yl-chat__send"
             data-stop=""
@@ -1937,8 +1967,10 @@ export function Composer({
           >
             <StopIcon />
           </button>
-        ) : (
+        )}
+        {(!stops || written) && (
           <button
+            key="send"
             type="submit"
             className="yl-chat__send"
             data-tint={wornBy(inUse.id, tint)}
@@ -2088,31 +2120,24 @@ export function Composer({
                     : 'Follows Settings',
                 },
               ]),
-          ...accounts.map((one) => {
-            const limit = tightest(one)
-            return {
-              id: one.id,
-              icon: (
-                <span
-                  className="yl-logo"
-                  data-tone={toneOf(logoFor(runner))}
-                  style={{
-                    maskImage: `url("${logoFor(runner)}")`,
-                    WebkitMaskImage: `url("${logoFor(runner)}")`,
-                  }}
-                />
-              ),
-              label: accountName(one.id),
-              detail:
-                [planName(one.plan), limit && showLimit(limit, limitDisplay).text]
-                  .filter(Boolean)
-                  .join(' · ') || 'Signed in',
-            }
-          }),
+          ...(runner ? accountChoices(runner, accounts, limitDisplay) : []),
         ]}
-        value={account}
+        value={shownAccount}
+        {...(chat && switchesLater
+          ? {
+              actions: [
+                {
+                  id: 'now',
+                  label: 'Stop this turn and switch now',
+                  icon: <StopIcon />,
+                  onSelect: () =>
+                    setChatSetup(chat.id, { account: nextAccount, accountWhen: 'now' }),
+                },
+              ],
+            }
+          : {})}
         onPick={(id) => {
-          if (id === account) return
+          if (id === shownAccount) return
           if (!chat) return setOwnAccount(id)
           setChatSetup(chat.id, { account: id })
         }}

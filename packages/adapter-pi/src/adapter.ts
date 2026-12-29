@@ -21,6 +21,7 @@ import {
   spawnCli,
   type JsonRpcValue,
 } from '@harness/proc'
+import { patience, type Patience } from '@harness/proc/patience'
 import { z } from 'zod'
 import { PI_CAPABILITIES } from './capabilities.js'
 import { preparePiMcpExtension } from './mcp-extension.js'
@@ -125,6 +126,12 @@ const PartialTruncationSchema = z.object({
   details: z.object({ truncation: z.object({ totalBytes: z.number() }).nullish() }).nullish(),
 })
 
+/** How long Pi may take to answer a command. A process that ends is noticed at once. */
+const REQUEST_TIMEOUT_MS = 60_000
+/** The first one also waits for the program itself to start, which takes far longer than usual
+    once the processor is full. */
+const FIRST_REQUEST_TIMEOUT_MS = 180_000
+
 type PiResponse = z.infer<typeof PiResponseSchema>
 type PiMessage = z.infer<typeof PiMessageSchema>
 type PiEvent = z.infer<typeof PiEventSchema>
@@ -159,12 +166,14 @@ export class PiAdapter extends EventEmitter<Events> {
   #turnCounter = 0
   #itemCounter = 0
   #requestCounter = 0
+  /** Whether the process that runs has answered anything yet. */
+  #answered = false
   #pending = new Map<
     string,
     {
       resolve: (value: JsonRpcValue | undefined) => void
       reject: (error: Error) => void
-      timer: NodeJS.Timeout
+      limit: Patience
     }
   >()
   #items = new Map<string, OpenItem>()
@@ -173,6 +182,8 @@ export class PiAdapter extends EventEmitter<Events> {
   #interrupting = false
   #sendsAgentSettled = false
   #compacting = false
+  /** One Pi went on after without a word of how it went. */
+  #leftCompaction: OpenItem | undefined
   /** The agent stopped, and has not started again since. */
   #agentEnded = false
   /** Pi's agent has begun on the prompt of this turn. */
@@ -421,6 +432,7 @@ export class PiAdapter extends EventEmitter<Events> {
 
   async #startProcess(cwd: string, ephemeral = false): Promise<void> {
     if (this.#child) return
+    this.#answered = false
     this.#intentionalStop = false
     const mcpExtension = ephemeral
       ? undefined
@@ -478,17 +490,18 @@ export class PiAdapter extends EventEmitter<Events> {
     if (!child) return Promise.reject(new Error(`${this.#displayName} is not running`))
     const id = `harness-${++this.#requestCounter}`
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const ms = this.#answered ? REQUEST_TIMEOUT_MS : FIRST_REQUEST_TIMEOUT_MS
+      const limit = patience(ms, () => {
         this.#pending.delete(id)
         reject(new Error(`${this.#displayName} did not answer ${type}`))
-      }, 20_000)
-      this.#pending.set(id, { resolve, reject, timer })
+      })
+      this.#pending.set(id, { resolve, reject, limit })
       child.stdin.write(`${JSON.stringify({ id, type, ...fields })}\n`, (error) => {
         if (!error) return
         const pending = this.#pending.get(id)
         if (!pending) return
         this.#pending.delete(id)
-        clearTimeout(pending.timer)
+        pending.limit.end()
         pending.reject(error)
       })
     })
@@ -536,7 +549,8 @@ export class PiAdapter extends EventEmitter<Events> {
     const pending = this.#pending.get(response.id)
     if (!pending) return
     this.#pending.delete(response.id)
-    clearTimeout(pending.timer)
+    this.#answered = true
+    pending.limit.end()
     if (response.success) pending.resolve(response.data)
     else pending.reject(new Error(response.error || `${response.command} failed`))
   }
@@ -575,6 +589,7 @@ export class PiAdapter extends EventEmitter<Events> {
     if (event.type === 'message_update') {
       this.#agentRunSeq += 1
       const update = event.assistantMessageEvent
+      if (update?.delta) this.#endCompaction()
       if (update?.type === 'text_delta' && update.delta) {
         this.#deltaItem('message', 'assistant', update.delta)
       } else if (update?.type === 'thinking_delta' && update.delta) {
@@ -593,6 +608,7 @@ export class PiAdapter extends EventEmitter<Events> {
     }
     if (event.type === 'tool_execution_start' && event.toolCallId) {
       this.#agentRunSeq += 1
+      this.#endCompaction()
       this.#startTool(event.toolCallId, event.toolName ?? 'tool', event.args)
       return
     }
@@ -691,14 +707,17 @@ export class PiAdapter extends EventEmitter<Events> {
       createdAt: Date.now(),
     }
     this.#items.set(COMPACTION, { item, text: COMPACTING })
+    this.#leftCompaction = undefined
     this.emit('event', { type: 'item.started', item })
   }
 
-  /** Without a word of how it went (`event`) the turn ended in it, and says itself how. */
+  /** Without a word of how it went (`event`) Pi went on, or the turn ended in it: no line. Pi can
+      still say it after it went on. */
   #endCompaction(event?: PiEvent): void {
-    const open = this.#items.get(COMPACTION)
+    const open = this.#items.get(COMPACTION) ?? (event && this.#leftCompaction)
     if (!open) return
     this.#items.delete(COMPACTION)
+    this.#leftCompaction = event ? undefined : open
     const why = event?.errorMessage?.trim().split('\n', 1)[0]
     const item: Item =
       !event || event.aborted
@@ -828,6 +847,7 @@ export class PiAdapter extends EventEmitter<Events> {
     const turnId = this.#activeTurnId
     if (!turnId) return
     this.#endCompaction()
+    this.#leftCompaction = undefined
     for (const key of this.#items.keys()) this.#completeItem(key)
     if (this.#pendingError) {
       this.#turnFailed = true
@@ -850,6 +870,7 @@ export class PiAdapter extends EventEmitter<Events> {
     if (!turnId) return
     this.emit('event', { type: 'thread.error', threadId: this.#threadId!, message })
     this.#activeTurnId = undefined
+    this.#leftCompaction = undefined
     this.#items.clear()
     this.emit('event', { type: 'turn.completed', turnId, status: 'failed' })
   }
@@ -861,7 +882,7 @@ export class PiAdapter extends EventEmitter<Events> {
 
   #rejectPending(error: Error): void {
     for (const pending of this.#pending.values()) {
-      clearTimeout(pending.timer)
+      pending.limit.end()
       pending.reject(error)
     }
     this.#pending.clear()

@@ -6,7 +6,7 @@
  * carries this one's conversation (`thread.start` with `continueFrom`) and sends your last
  * message again, and shows it in a tab of its own. This chat stays as it was. Where the
  * readings say the chat's account is full and another account of its agent has room
- * (accountRoom.ts), the menu first offers to carry it on there, as the same agent.
+ * (accountRoom.ts), the menu first offers that: this chat itself moves there and carries on.
  */
 import { useRef, useState } from 'react'
 import type { ChatInfo, ChatItem, ChatSummary } from '@yolren/contracts'
@@ -20,9 +20,9 @@ import { tierFor } from '../features/agentset/fast'
 import { runnableMode } from './outgoing'
 import { roomElsewhere } from './accountRoom'
 import { asSent, type Said } from './again'
-import { withTier } from './setupTier'
+import { CONTINUE } from './resume'
 import './tierResolver'
-import { sendMessage } from './store'
+import { sendMessage, setChatSetup } from './store'
 import '../styles/features/agentset.css'
 
 /** Your last non-queued message, if the chat's last turn failed after it. */
@@ -43,11 +43,14 @@ export function ContinueRow({
   chat,
   info,
   items,
+  onSay,
   onOpen,
 }: {
   chat: ChatSummary | undefined
   info: ChatInfo | null | undefined
   items: ChatItem[]
+  /** Sends to this chat. */
+  onSay: (text: string) => void
   /** Shows the new chat (in a tab of its own). */
   onOpen: (chat: string) => void
 }) {
@@ -98,27 +101,12 @@ export function ContinueRow({
     where: source.branch ? { isolate: true as const, base: source.branch } : undefined,
   })
 
-  /** Carries the chat on as the agent's other account, with the setup it has. */
-  const goOn = async () => {
-    if (!chat || !said || !room || !info) return
-    const { cwd, where } = targetPlace(chat)
-    const made = sendMessage(
-      null,
-      await asSent(chat.id, [said]),
-      withTier({ ...info.setup, agent: room.agent.id }),
-      cwd,
-      undefined,
-      undefined,
-      where,
-      undefined,
-      chat.id,
-      room.account.id,
-    )
-    onOpen(made)
-  }
-
   const go = async (agent: string) => {
-    if (agent === ACCOUNT_CHOICE) return goOn()
+    if (agent === ACCOUNT_CHOICE) {
+      if (!chat || !room) return
+      setChatSetup(chat.id, { account: room.account.id })
+      return onSay(CONTINUE)
+    }
     const provider = others.find((one) => one.id === agent)
     const model = provider?.models.find((one) => one.default) ?? provider?.models[0]
     if (!chat || !said || !provider || !model) return

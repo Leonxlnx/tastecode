@@ -36,6 +36,7 @@ const ChildItemNotificationSchema = z.object({ item: ChildItemSchema })
 const ChildUsageSchema = z.object({
   tokenUsage: z.object({ total: z.object({ totalTokens: z.number().int().nonnegative() }) }),
 })
+const ChildTurnStartSchema = z.object({ turn: z.object({ id: z.string() }) })
 const ChildTurnSchema = z.object({
   turn: z.object({
     status: z.string(),
@@ -48,6 +49,8 @@ type Run = {
   subagent: Subagent
   /** The spawning item, as last sent without its snapshot. */
   item: Item | undefined
+  /** The turn it works in, by which it can be stopped. */
+  turnId: string | undefined
   /** Time the subagent's finished turns took; a subagent given more input runs again. */
   finishedMs: number
   sentAt: number
@@ -80,6 +83,13 @@ export class CodexSubagents {
       active.push({ id: run.subagent.id, description })
     }
     return active
+  }
+
+  /** The turns the running subagents work in, by their threads. */
+  runningTurns(): Array<{ threadId: string; turnId: string }> {
+    return [...this.#runs.values()].flatMap(({ subagent, turnId }) =>
+      subagent.state === 'running' && turnId ? [{ threadId: subagent.id, turnId }] : [],
+    )
   }
 
   /**
@@ -147,6 +157,8 @@ export class CodexSubagents {
       case 'turn/started': {
         // Input sent to a finished subagent starts it again.
         const run = this.#run(threadId)
+        const started = ChildTurnStartSchema.safeParse(params)
+        if (started.success) run.turnId = started.data.turn.id
         if (run.subagent.state === 'running') return
         run.subagent = { ...run.subagent, state: 'running' }
         this.#onChange?.()
@@ -190,6 +202,7 @@ export class CodexSubagents {
         if (!parsed.success) return
         const { turn } = parsed.data
         const run = this.#run(threadId)
+        run.turnId = undefined
         run.finishedMs += turn.durationMs ?? 0
         const answer = (turn.items ?? [])
           .map((entry) => {
@@ -233,6 +246,7 @@ export class CodexSubagents {
       run = {
         subagent: { id: threadId, state: 'running' },
         item: undefined,
+        turnId: undefined,
         finishedMs: 0,
         sentAt: 0,
         timer: undefined,

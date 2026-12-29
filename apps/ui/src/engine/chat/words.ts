@@ -7,6 +7,7 @@
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
 import { shortDetail, verbAndObject } from '../../chat/step-text'
+import { PRODUCT_NAME } from '../../product'
 import type { ApprovalMode } from '../core/dev'
 
 /** What a tool row is called. The host's words (host/chat/describe.ts). A tool with none of
@@ -196,14 +197,21 @@ export const switchedTo = (where: string) => `Switched to ${where}`
     New; the words are the owner's call (report w21-handoff). */
 export const switchingTo = (where: string, afterTurn: boolean) =>
   afterTurn ? `Switching to ${where} after this turn` : `Switching to ${where}…`
+/** The chat goes on with another account of its agent; the window adds which one. New. */
+export const SWITCHED_ACCOUNT = 'Switched account'
 export const newSession = (where: string) =>
   `New ${where} session: the saved one could not be reopened, so the chat so far was carried over`
 
 /** What the chat's line says while its agent's program is not up yet. New. */
 export const startingUp = (agent: string) => `Starting ${agent}`
 
+/** The same line while the connection is down: the message goes by itself once it is back. New. */
+export const WAITS_FOR_LINE = 'Waiting for the connection'
+/** Why what waited for the connection is back in its box: it did not come back in time. New. */
+export const NO_LINE = `${PRODUCT_NAME} isn’t connected to its server.`
+
 /** A Stop before the agent was up for the message, as the server says it. */
-const STOPPED_AT_START = 'turn cancelled while resuming'
+export const STOPPED_AT_START = 'turn cancelled while resuming'
 /** A message the server didn't take, with what it said. New. */
 export const notSent = (why: string) =>
   `That message wasn’t sent: ${why === STOPPED_AT_START ? 'the chat was stopped while its agent was starting.' : why}`
@@ -227,9 +235,6 @@ export const notStopped = (why: string) => `The turn wasn’t stopped: ${why}`
 /** A chat on an agent can't move to an API connection (the server has no way to). New. */
 export const NO_MOVE_TO_CONNECTION =
   'a chat can’t move to an API connection. Start a new chat to use it.'
-/** A chat can't move to another account while a turn runs. New. */
-export const ACCOUNT_LATER =
-  'The chat stays on its account while a turn is under way. Pick the other one again when it has ended.'
 /** Sending an earlier message again in other words isn't there on the server yet. New. */
 export const NO_EDIT = 'Changing an earlier message isn’t available yet.'
 /** What an answered question shows for an answer typed hidden (a password, a key). New. */

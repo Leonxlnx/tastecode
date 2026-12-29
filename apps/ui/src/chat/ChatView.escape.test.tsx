@@ -79,7 +79,7 @@ const press = async (key: string, more: KeyboardEventInit = {}) => {
 const find = () =>
   press('f', /Mac/.test(navigator.userAgent) ? { metaKey: true } : { ctrlKey: true })
 
-const chat = (state: string) => ({
+const chat = (state: string, background?: object) => ({
   type: 'chat.list',
   chats: [
     {
@@ -91,6 +91,7 @@ const chat = (state: string) => ({
       updated: 0,
       state,
       unread: false,
+      ...(background ? { background } : {}),
     },
   ],
 })
@@ -144,6 +145,18 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount())
   document.body.innerHTML = ''
+})
+
+describe('Escape after the turn', () => {
+  it('stops the helpers that go on, and nothing else', async () => {
+    const goesOn = { agents: 0, commands: 1, since: 0, busy: true }
+    await tell(chat('idle', goesOn))
+    await press('Escape')
+    expect(stops()).toBe(0)
+    await tell(chat('idle', { ...goesOn, agents: 2 }))
+    await press('Escape')
+    expect(stops()).toBe(1)
+  })
 })
 
 describe('Escape while the agent works', () => {

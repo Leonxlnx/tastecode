@@ -103,6 +103,8 @@ const VIEW = 900
 const placed = new WeakMap<Element, { top: number; height: number }>()
 const scrolled = new WeakMap<Element, number>()
 let total = 0
+/** How wide the column is, and how much taller a reply is there than at its full width. */
+let across = { width: 720, taller: 1 }
 const isBox = (el: Element) => el.classList.contains('yl-thread__scroll')
 const isCol = (el: Element) => el.classList.contains('yl-thread__col')
 const box = () => document.querySelector<HTMLElement>('.yl-thread__scroll')!
@@ -112,7 +114,7 @@ function heightOf(el: HTMLElement) {
   // A picture in it loaded after it came back.
   if (el.dataset.grown) return 40 + Number(el.dataset.grown)
   const words = el.tagName === 'P' ? el : el.querySelector('p')
-  if (words) return 80 + ((words.textContent ?? '').length % 5) * 37
+  if (words) return (80 + ((words.textContent ?? '').length % 5) * 37) * across.taller
   return 40
 }
 
@@ -170,6 +172,12 @@ beforeAll(() => {
       return isBox(this) ? VIEW : 0
     },
   })
+  Object.defineProperty(proto, 'clientWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isCol(this) ? across.width : 0
+    },
+  })
   Object.defineProperty(proto, 'scrollTop', {
     configurable: true,
     get(this: HTMLElement) {
@@ -189,6 +197,7 @@ afterAll(() => {
     'getClientRects',
     'scrollHeight',
     'clientHeight',
+    'clientWidth',
     'scrollTop',
   ])
     delete proto[name]
@@ -300,6 +309,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  across = { width: 720, taller: 1 }
   await act(() => root?.unmount())
   root = null
   document.body.replaceChildren()
@@ -544,6 +554,100 @@ describe('what came back into the page', () => {
     expect(atTop()).not.toEqual(seen)
     await act(() => resized.forEach((then) => then()))
     expect(atTop()).toEqual(seen)
+  })
+})
+
+describe('a chat laid out for another width', () => {
+  /** The column gets another width: the browser lays it out, holds the view inside what there is
+      now, says so to who watches its size, and tells of the scroll a frame later. */
+  const turnTo = async (width: number, taller: number) => {
+    across = { width, taller }
+    const top = scrollTopNow()
+    box().scrollTop = top
+    await act(() => resized.forEach((then) => then()))
+    await act(() => {
+      box().dispatchEvent(new Event('scroll'))
+    })
+  }
+  /** Whether a message is on the screen, and not only the space around the drawn ones. */
+  const shows = () => {
+    layout()
+    const top = scrollTopNow()
+    return [...document.querySelectorAll('.yl-thread__col [data-turn] > *')].some((el) => {
+      const at = placed.get(el)
+      return at !== undefined && at.top + at.height > top && at.top < top + VIEW
+    })
+  }
+
+  it('is never empty, and has the message at the top that was there', async () => {
+    await open(turns(1, 120))
+    await settle()
+    for (let i = 0; i < 4; i++) {
+      await scrollTo(scrollTopNow() - 1500)
+      await settle()
+    }
+    const before = atTop()!
+    // Squeezed to a sliver and back, and as a window dragged smaller and larger does it.
+    for (const [width, taller] of [
+      [46, 14],
+      [720, 1],
+      [480, 1.5],
+      [300, 2.4],
+      [560, 1.2],
+      [720, 1],
+    ] as const) {
+      await turnTo(width, taller)
+      expect(shows(), `${width} px`).toBe(true)
+      expect(atTop()?.row, `${width} px`).toBe(before.row)
+      await wait()
+      expect(shows(), `${width} px, a moment later`).toBe(true)
+    }
+    expect(atTop()!.offset).toBeCloseTo(before.offset, 0)
+  })
+
+  it('stays at its end', async () => {
+    await open(turns(1, 120))
+    await settle()
+    for (const [width, taller] of [
+      [46, 14],
+      [720, 1],
+      [480, 1.5],
+      [720, 1],
+    ] as const) {
+      await turnTo(width, taller)
+      expect(shows(), `${width} px`).toBe(true)
+      expect(scrollTopNow(), `${width} px`).toBe(box().scrollHeight - VIEW)
+      await wait()
+    }
+  })
+
+  it('has its place when its tab comes back from a rest at another width', async () => {
+    const draw = (resting: boolean) =>
+      act(() =>
+        root!.render(
+          <ChatView
+            id="c1"
+            resting={resting}
+            onInfo={() => {}}
+            onChanges={() => {}}
+            onNew={() => {}}
+            onFork={() => {}}
+          />,
+        ),
+      )
+    await open(turns(1, 20))
+    await settle()
+    await scrollTo(scrollTopNow() - 1500)
+    await settle()
+    const before = atTop()!
+    await draw(true)
+    await wait(1100)
+    expect(drawn()).toHaveLength(0)
+    await turnTo(480, 1.5)
+    await draw(false)
+    await act(() => resized.forEach((then) => then()))
+    expect(shows()).toBe(true)
+    expect(atTop()?.row).toBe(before.row)
   })
 })
 

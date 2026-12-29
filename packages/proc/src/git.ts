@@ -11,6 +11,7 @@ import {
 } from './git-config.js'
 import { killTree, leaveRunning, spawnOwned } from './kill.js'
 import { nativeOnly, programFolders } from './locate.js'
+import { patience, type Patience } from './patience.js'
 
 /**
  * The one place the app starts git (git-callers.test.ts fails when another appears).
@@ -391,16 +392,16 @@ export async function outputOf(
   const words = (run: Run) => Buffer.concat(run.stderr).toString('utf8')
   return new Promise((resolve, reject) => {
     const runs: Run[] = []
-    let limit: NodeJS.Timeout | undefined
-    let quiet: NodeJS.Timeout | undefined
+    let limit: Patience | undefined
+    let quiet: Patience | undefined
     let again: NodeJS.Timeout | undefined
     let settled = false
     /** True once: for whatever decides the outcome. */
     const settle = () => {
       if (settled) return false
       settled = true
-      clearTimeout(limit)
-      clearTimeout(quiet)
+      limit?.end()
+      quiet?.end()
       clearTimeout(again)
       options.signal?.removeEventListener('abort', callOff)
       return true
@@ -433,10 +434,7 @@ export async function outputOf(
     }
     const callOff = () => cutShort(`${name} was called off`, false)
     const late = (what: string, ms: number, silent = false) =>
-      setTimeout(
-        () => cutShort(`${name} ${what} ${Math.round(ms / 1000)} seconds`, true, silent),
-        ms,
-      )
+      patience(ms, () => cutShort(`${name} ${what} ${Math.round(ms / 1000)} seconds`, true, silent))
     const launch = () => {
       const run: Run = { child: start(), stdout: [], stderr: [], size: 0, said: 0 }
       const { child, stdout, stderr } = run

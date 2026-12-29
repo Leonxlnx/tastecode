@@ -165,6 +165,22 @@ describe('where the working line stands', () => {
     expect(steps()).toBe('· 2 steps')
   })
 
+  it('does not count what helpers of the turn before were allowed after its end', async () => {
+    await history([
+      asked('u0', 'Start helpers'),
+      said('x0', 'They are on it'),
+      ended('turn:t0'),
+      step('ask:a1'),
+      step('ask:a2'),
+      asked('u1', 'Fix it'),
+    ])
+    await draw()
+    expect(page.querySelector('.yl-now__steps')).toBeNull()
+    await event({ item: step('t1', { state: 'running' }) })
+    expect(page.querySelector('.yl-now__steps')?.textContent).toBe('· 1 step')
+    expect(rows()).toEqual(['steps', 'u1', 'line', 'steps'])
+  })
+
   it('holds the words of a step for a moment, so quick steps do not flicker', async () => {
     vi.useFakeTimers()
     try {

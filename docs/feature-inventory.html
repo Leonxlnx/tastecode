@@ -2697,7 +2697,9 @@
                   >"Reading this chat…" while it is read, "This chat couldn’t be read" with the
                   reason and Try again, and "No messages in this chat" when it is empty; a side chat
                   says the same; one that could not be read is read again when it is opened and
-                  after a reconnect</span
+                  after a reconnect; a server that is only busy is not reconnected to: a silent
+                  connection is replaced only when a second one is answered, or when nothing answers
+                  any more, and a window that falls behind skips pushes and reads them again</span
                 ></span
               ></label
             >
@@ -2884,10 +2886,88 @@
                   confirm, records none of that turn's late output, holds a prompt sent meanwhile in
                   the queue until the agent has ended the turn, stops new work the agent starts in
                   it after accepting the Stop, and ends the agent process when it refuses the Stop
-                  or has not ended the turn within 30 s (the next send resumes the session); an
-                  agent that never answers a turn's start is ended by a Stop after the same 30 s; a
-                  message that was not sent comes back to its box with its words and attachments,
-                  also after a lost connection</span
+                  or has not ended the turn within 12 s, 30 s beside work in the background (Claude
+                  Code 5 s without any answer, 10 s with one; the next send resumes the session); an
+                  agent that never answers a turn's start is ended by a Stop in the same time; Stop
+                  stays beside Send while something is written in the box; a message sent while the
+                  connection drops or the server restarts goes on by itself and reaches the agent
+                  once (#3403), and without a connection it waits in the chat, can be changed or
+                  removed, and Stop holds it; after five minutes without a connection it is back in
+                  its box with why (#3410); Stop also ends the helpers that go on after a turn
+                  (Claude Code, Codex, Grok; seen with the real Claude Code), and leaves commands in
+                  the background running; Stop ends the start of a new chat too (#3410); one that
+                  really failed comes back to its box with its words and attachments</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A chat's agent gets ready while its next message is written
+                <span class="ui ui-yes" title="The first letter typed in a chat at rest (#3406)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >the first letter typed in a chat without an agent brings it back; the agent is
+                  asked nothing; at most one unused agent exists, and it ends after two minutes
+                  without a letter, when another chat is prepared or with the server; an agent, a
+                  model, a mode or an account changed before Send counts for the message</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >One line for each compaction of the conversation, where it happened
+                <span class="ui ui-yes" title="chat/rows.ts and engine/chat/mirror.ts (#3405)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >retries and several in a row are one line with a count, a failed one stays in
+                  sight, and the line ends when the agent goes on without saying that it is over;
+                  the same for a service asked again, moves to another agent and repeated errors;
+                  live, after a reload and in chats that are already saved; Claude Code, Codex,
+                  Grok, OpenCode 1 and Pi, while Cursor, Antigravity and OpenCode 2 report
+                  none</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Another account in an open chat
+                <span
+                  class="ui ui-yes"
+                  title="The account in the chat box, and Switch account on the message that a limit is reached (#3407)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >at rest at once, during a turn after it or now; from the chat box and from the
+                  limit message, where a menu shows how much of each account is used; never by
+                  itself; Claude Code and Codex take their saved session along, Grok gets the
+                  conversation as text; waiting messages go on with the new account, a held one
+                  stays held; one quiet line says it; also while an agent still starts (#3410). Not
+                  proven between two real accounts</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Small windows, down to 560 x 480
+                <span class="ui ui-yes" title="styles/desktop.css and features/sidebar (#3404)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >the chat box stays on one row at every width: the effort's second word goes
+                  first, then the names of the account and the mode and the small arrows, and the
+                  model's name is cut last; the sidebar folds by itself under 720 px (980 px beside
+                  the right panel) and comes back as it was; the right panel covers the chat under
+                  700 px, and the chat keeps its place beside it (#3411)</span
                 ></span
               ></label
             >

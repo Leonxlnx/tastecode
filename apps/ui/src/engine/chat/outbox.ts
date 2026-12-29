@@ -18,6 +18,10 @@ const PASTED_STORAGE_MAX = 200_000
 /** Aggressive pasted text cap when storage quota is tight. */
 const PASTED_COMPACT_MAX = 16_000
 
+/** How long a message waits for the connection. Then its words are back in the box: one that goes
+    by itself long after it was written may no longer be meant. */
+export const LINE_WAIT_MS = 5 * 60_000
+
 /** Notice shown when a message did not reach the server before the window closed. */
 export const NOT_SENT_BEFORE_CLOSE =
   'That message wasn’t sent before the app closed. Send it again when you’re ready.'

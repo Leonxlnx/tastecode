@@ -1034,6 +1034,76 @@ describe('Send now, while the agent works', () => {
     expect(
       sent.map((one) => one.type).filter((one) => one === 'chat.send' || one === 'chat.stop'),
     ).toEqual(['chat.stop', 'chat.send'])
+    // A new chat whose agent still starts goes on with it.
+    expect(sent.find((one) => one.type === 'chat.stop')).toMatchObject({ keep: true })
+  })
+})
+
+describe('the account of an open chat', () => {
+  const two = {
+    ...agent,
+    accounts: [
+      { ...agent.accounts[0]!, email: 'me@example.com' },
+      { ...agent.accounts[0]!, id: 'work', builtIn: false, label: 'Work', email: 'w@example.com' },
+    ],
+  } as Agent
+  const show = async (state: ChatSummary['state'], over: Partial<ChatInfo>) => {
+    await draw({ state }, { info: { ...info, account: 'default', ...over } })
+    await tell({ type: 'agents.state', complete: true, agents: [two] })
+    await wait()
+  }
+  const chip = () => shell.querySelector<HTMLButtonElement>('.yl-chat__chip--account')!
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+  const action = () =>
+    [...document.querySelectorAll<HTMLElement>('.yl-dd__item')].find((one) =>
+      one.textContent?.includes('Stop this turn and switch now'),
+    )
+  const setups = () => sent.filter((one) => one.type === 'chat.setup')
+  const choose = async (on: HTMLElement) => {
+    await act(async () => on.click())
+    await wait()
+  }
+
+  it('picks another one from the box, also while the chat works', async () => {
+    await show('running', {})
+    expect(chip().title).toBe('me')
+    await choose(chip())
+    expect(action()).toBeUndefined()
+    await choose(rows().find((row) => row.textContent?.includes('Work'))!)
+    expect(setups()).toEqual([
+      { type: 'chat.setup', chat: expect.any(String), setup: { account: 'work' } },
+    ])
+  })
+
+  it('says that a picked one waits for the turn, and offers to stop it and switch now', async () => {
+    await show('running', { nextAccount: 'work' })
+    expect(chip().title).toBe('Work · after this turn')
+    expect(chip().getAttribute('aria-label')).toBe('Account: Work · after this turn')
+    await choose(chip())
+    await choose(action()!)
+    expect(setups()).toEqual([
+      {
+        type: 'chat.setup',
+        chat: expect.any(String),
+        setup: { account: 'work', accountWhen: 'now' },
+      },
+    ])
+  })
+
+  it('takes a pick back with the account the chat is on', async () => {
+    await show('running', { nextAccount: 'work' })
+    await choose(chip())
+    await choose(rows()[0]!)
+    expect(setups()).toEqual([
+      { type: 'chat.setup', chat: expect.any(String), setup: { account: 'default' } },
+    ])
+  })
+
+  it('shows the new one at once where nothing runs', async () => {
+    await show('idle', { nextAccount: 'work' })
+    expect(chip().title).toBe('Work')
+    await choose(chip())
+    expect(action()).toBeUndefined()
   })
 })
 

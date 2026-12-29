@@ -22,8 +22,14 @@ import { callText, exitCode, toolKind } from './events.js'
  */
 const DATABASE = 'opencode.db'
 
+/**
+ * How soon after a summary OpenCode puts the prompt below it that no longer fitted: it writes both
+ * in one go. Nobody starts it again and types the prompt once more in that time.
+ */
+const REPEATED_WITHIN_MS = 1_000
+
 /** Counted up when this reader reads more of a session, so chats read before are read again. */
-const READER = 4
+const READER = 5
 
 const SYSTEM_INSTRUCTIONS_OPEN = '<system-instructions>\n'
 const SYSTEM_INSTRUCTIONS_CLOSE = '\n</system-instructions>\n\n'
@@ -263,9 +269,11 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
     if (owner) byMessage.set(owner, [...(byMessage.get(owner) ?? []), part])
   }
   const turns: Turn[] = []
-  /** The words of the last prompt, and how far a compaction is that it no longer fitted in. */
+  /** The words of the last prompt, whether a compaction runs that it no longer fitted in, and
+      when one was over. */
   let asked = ''
-  let tooLarge: 'compacting' | 'compacted' | undefined
+  let tooLarge = false
+  let summedUpAt: number | undefined
   for (const row of messages) {
     const id = text(row['id'])
     const data = parsed(row['data'])
@@ -279,15 +287,19 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
       })
       const compaction = sent.find((part) => part['type'] === 'compaction')
       if (compaction) {
-        tooLarge = compaction['overflow'] === true ? 'compacting' : undefined
+        tooLarge = compaction['overflow'] === true
+        summedUpAt = undefined
         continue
       }
       const words = sent.flatMap((part): string[] =>
         part['type'] === 'text' && text(part['text']) ? [text(part['text'])!] : [],
       )
       const files = sent.filter((part) => part['type'] === 'file')
-      const again = tooLarge === 'compacted' && withoutAttachedNames(words) === asked
-      tooLarge = undefined
+      const since = summedUpAt === undefined ? -1 : createdAt - summedUpAt
+      const again =
+        since >= 0 && since < REPEATED_WITHIN_MS && withoutAttachedNames(words) === asked
+      tooLarge = false
+      summedUpAt = undefined
       if (again) continue
       asked = withoutAttachedNames(words)
       // One OpenCode wrote itself (what a sub-agent's end is told with) starts no turn: the
@@ -303,7 +315,8 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
     if (data['summary'] === true) {
       const line = compactionItem(`${id}-compaction`, turn, data, createdAt)
       if (line) turn.items.push(line)
-      if (tooLarge) tooLarge = line?.text === compactedLine() ? 'compacted' : undefined
+      if (tooLarge && line?.text === compactedLine())
+        summedUpAt = number((data['time'] as Row | undefined)?.['completed'])
       continue
     }
     for (const part of owned) {
