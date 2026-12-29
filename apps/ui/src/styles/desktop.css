@@ -5045,7 +5045,13 @@ html[data-away] .yl-working {
   visibility: hidden;
 }
 
+/* No room beside the sheet in the chat's column (SlashMenu sets the mark, and the width). */
+.yl-slash__side[data-no-room] {
+  display: none;
+}
+
 .yl-slash__side-in {
+  container: yl-slash-side / inline-size;
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: var(--yl-menu-tray);
@@ -5137,6 +5143,12 @@ html[data-away] .yl-working {
 .yl-slash__about-whose {
   margin-left: auto;
   color: var(--nd-text-3);
+}
+
+@container yl-slash-side (width < 230px) {
+  .yl-slash__about-whose {
+    display: none;
+  }
 }
 
 .yl-slash__none {
