@@ -6,7 +6,8 @@
  */
 import type { FleetAnswer, FleetPlan } from '@harness/contracts'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronIcon, RunningIcon } from '../../icons'
+import { RunningIcon } from '../../icons'
+import { ChevronIcon } from '../../pages/NavIcons'
 import { fleetAction } from './store'
 import { threadOfChat } from './WorkflowThread'
 import { MOST_FILES, reasonOf, shortBase } from './WorkflowPlan'
