@@ -28,8 +28,14 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
   return needsHistoryCompaction(entries) ? compactOrderedReplay(entries) : entries.slice()
 }
 
-/** The same for part of a replay, whose rows are in the order they are shown in. */
-export function compactOrderedReplay(entries: readonly HistoryEntry[]): HistoryEntry[] {
+/**
+ * The same for part of a replay, whose rows are in the order they are shown in. `older`: the log
+ * goes on after it, so a turn without an end there is not one that still runs.
+ */
+export function compactOrderedReplay(
+  entries: readonly HistoryEntry[],
+  { older = false }: { older?: boolean } = {},
+): HistoryEntry[] {
   if (entries.length === 0) return []
   const finalItems = new Map(projectHistoryItems(entries).map((item) => [item.id, item]))
   const firstItemEvent = new Map<string, { index: number; type: DomainEvent['type'] }>()
@@ -91,7 +97,7 @@ export function compactOrderedReplay(entries: readonly HistoryEntry[]): HistoryE
   // that coverage visible to reconnecting clients even when the final source
   // event was folded into an earlier item boundary.
   const sourceTailSeq = entries.at(-1)!.seq
-  const joined = joinLines(compacted)
+  const joined = joinLines(compacted, older ? undefined : runningTurn(compacted))
   const compactedTail = joined.at(-1)
   if (compactedTail && compactedTail.seq !== sourceTailSeq) {
     joined[joined.length - 1] = { ...compactedTail, seq: sourceTailSeq }
@@ -103,9 +109,10 @@ export function compactOrderedReplay(entries: readonly HistoryEntry[]): HistoryE
  * One line for what the log tells more than once: a compaction, a service that was asked again,
  * a move to another agent that was moved on at once, the same error again. Two with nothing to
  * see between them are the first, saying what both say. Ones with work between them stay where
- * they were.
+ * they were, and so do those of a turn that still runs: either can be told again, and one that
+ * is not in the replay any more would then be a new line.
  */
-function joinLines(entries: readonly HistoryEntry[]): HistoryEntry[] {
+function joinLines(entries: readonly HistoryEntry[], running: string | undefined): HistoryEntry[] {
   const joined: HistoryEntry[] = []
   /** The last such line, while nothing to see came after it. */
   let last: { at: number; item: Item } | undefined
@@ -127,7 +134,7 @@ function joinLines(entries: readonly HistoryEntry[]): HistoryEntry[] {
       joined.push(entry)
       continue
     }
-    const both = last && joinedLine(last.item, item)
+    const both = last && item.turnId !== running && joinedLine(last.item, item)
     if (last && both) {
       last.item = both
       joined[last.at] = { ...joined[last.at]!, event: { type: 'item.completed', item: both } }
@@ -137,6 +144,16 @@ function joinLines(entries: readonly HistoryEntry[]): HistoryEntry[] {
     }
   }
   return joined
+}
+
+/** The turn at the end of a replay that has not ended. */
+function runningTurn(entries: readonly HistoryEntry[]): string | undefined {
+  const began = entries.findLast(({ event }) => event.type === 'turn.started')?.event
+  if (began?.type !== 'turn.started') return undefined
+  const { id } = began.turn
+  return entries.some(({ event }) => event.type === 'turn.completed' && event.turnId === id)
+    ? undefined
+    : id
 }
 
 /** The one line two of them are, in the place of the first; undefined when both stay. */

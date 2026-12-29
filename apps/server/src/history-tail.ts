@@ -495,7 +495,7 @@ class PageReader {
     }
     if (this.#inOrder) rows = this.#withLaterDiffs(rows, continued)
     await this.pause()
-    const events = compactOrderedReplay(rows).map(shortened)
+    const events = compactOrderedReplay(rows, { older: true }).map(shortened)
     await this.pause()
     return this.#answer(cut, events, opening)
   }

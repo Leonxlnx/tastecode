@@ -446,6 +446,7 @@ describe('a page read from the end of the log', () => {
         item(`first-${index}`, 'notice', 'Compacted the conversation'),
         item(`again-${index}`, 'notice', 'Compacted the conversation: 168k tokens are now 21k'),
       )
+    events.push(completed('big'))
     store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
 
     const pages = await allPages(store, 30, { bytes: 30_000 })

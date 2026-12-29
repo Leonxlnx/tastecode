@@ -230,7 +230,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
       [
         'user',
         'worked, 0 steps',
-        `  ${DONE}`,
+        DONE,
         'The conversation could not be compacted.',
         'Stuck.',
         'turn',
@@ -243,6 +243,79 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     expectSame(
       [begin, prompt, ...runs('a'), wait[0]!, ...runs('b'), wait[1]!, ...says('m', 'Ok.'), finish],
       ['user', 'worked, 2 steps', '  1 steps', '  1 steps', DONE, 'Ok.', 'turn'],
+    )
+  })
+
+  it('keeps a failure in sight that a later one mended', () => {
+    const failed = 'The conversation could not be compacted: Too long.'
+    expectSame(
+      [
+        begin,
+        prompt,
+        ...runs('a'),
+        ...line('c1', failed),
+        ...runs('b'),
+        ...line('c2', DONE),
+        ...runs('d'),
+        ...says('m', 'Ok.'),
+        finish,
+      ],
+      [
+        'user',
+        'worked, 3 steps',
+        '  1 steps',
+        '  1 steps',
+        '  1 steps',
+        failed,
+        DONE,
+        'Ok.',
+        'turn',
+      ],
+    )
+  })
+
+  it('keeps the order two began in that ran at the same time', () => {
+    const answered = 'Codex could not be reached. It answered on try 2.'
+    const [c, r] = [line('c1', DONE), line('r1', answered, "Codex can't be reached")]
+    const tail = [...line('c2', DONE), ...says('m', 'Ok.'), finish]
+    const expected = ['user', 'worked, 0 steps', `  ${DONE}`, answered, DONE, 'Ok.', 'turn']
+    expectSame([begin, prompt, c[0]!, r[0]!, c[1]!, r[1]!, ...tail], expected)
+    expectSame([begin, prompt, c[0]!, r[0]!, r[1]!, c[1]!, ...tail], expected)
+  })
+
+  it('takes one apart again that turns out to have failed, or to have been stopped', () => {
+    const failed = 'The conversation could not be compacted: Too long.'
+    const again = (text: string, status: 'completed' | 'failed' = 'completed') =>
+      over(item('c2', 'notice', text, { status }))
+    const events = (end: DomainEvent) => [
+      begin,
+      prompt,
+      ...line('c1', DONE),
+      ...line('c2', DONE),
+      end,
+      ...says('m', 'Ok.'),
+      finish,
+    ]
+    expectSame(events(again(failed)), ['user', 'worked, 0 steps', DONE, failed, 'Ok.', 'turn'])
+    expectSame(events(again(COMPACTING, 'failed')), [
+      'user',
+      'worked, 0 steps',
+      DONE,
+      'Ok.',
+      'turn',
+    ])
+    // Its sizes come after the answer began.
+    expectSame(
+      [
+        begin,
+        prompt,
+        ...line('c1', DONE),
+        ...line('c2', DONE),
+        ...says('m', 'Ok.'),
+        again(`${DONE}: 168k tokens are now 21k`),
+        finish,
+      ],
+      ['user', 'worked, 0 steps', `${DONE}: 168k tokens are now 21k`, 'Ok.', 'turn'],
     )
   })
 
@@ -342,6 +415,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
       prompt,
       ...line('c1', DONE),
       ...line('c2', `${DONE}: 168k tokens are now 21k`),
+      finish,
     ])
     const replay = compactHistoryReplay(log)
     const lines = replay.flatMap(({ event }) =>
