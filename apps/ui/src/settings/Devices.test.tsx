@@ -125,17 +125,17 @@ const choose = async (kind: string) => {
       .click(),
   )
 }
-const field = <T extends HTMLElement = HTMLInputElement>(label: string) => {
-  const found = [...el.querySelectorAll('label')].find((one) =>
+const field = <T extends HTMLElement = HTMLInputElement>(label: string, within = el) => {
+  const found = [...within.querySelectorAll('label')].find((one) =>
     one.querySelector('.yl-np__label')?.textContent?.startsWith(label),
   )
   const input = found?.querySelector<T>('input, textarea, select')
   if (!input) throw new Error(`No field "${label}"`)
   return input
 }
-const type = (label: string, value: string) =>
+const type = (label: string, value: string, within = el) =>
   act(async () => {
-    const input = field(label)
+    const input = field(label, within)
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value)
     input.dispatchEvent(
       new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }),
@@ -416,12 +416,12 @@ describe('Settings › Devices: sharing', () => {
   it('warns about starting without asking, and turns it off for another recipe', async () => {
     await draw(hosting())
     await press('Share a check')
-    const box = () => el.querySelector<HTMLInputElement>('form input[type="checkbox"]')!
-    expect(box().checked).toBe(false)
+    const box = () => el.querySelector<HTMLElement>('form [role="switch"]')!
+    expect(box().getAttribute('aria-checked')).toBe('false')
     await act(async () => box().click())
     expect(text()).toContain('Laptop can then run this at any time')
     await choose('Agent')
-    expect(box().checked).toBe(false)
+    expect(box().getAttribute('aria-checked')).toBe('false')
   })
 
   it('shares an agent on this device’s own sign-in, or an API connection', async () => {
@@ -511,7 +511,7 @@ describe('Settings › Devices: on this device alone', () => {
     await draw(fleet())
     await press('Add a check or an agent')
     expect(form()!.textContent).not.toMatch(/shar/i)
-    expect(form()!.querySelector('input[type="checkbox"]')).toBeNull()
+    expect(form()!.querySelector('[role="switch"]')).toBeNull()
     expect(() => field('Device')).toThrow()
     expect(submit().textContent).toBe('Add')
     expect(submit().disabled).toBe(true)
@@ -583,7 +583,7 @@ describe('Settings › Devices: on this device alone', () => {
     expect([...field<HTMLSelectElement>('Device').options].map((one) => one.value)).toEqual([
       'laptop',
     ])
-    expect(el.querySelector<HTMLInputElement>('form input[type="checkbox"]')!.checked).toBe(false)
+    expect(el.querySelector('form [role="switch"]')!.getAttribute('aria-checked')).toBe('false')
   })
 
   it('removes one only when asked again, and says when a workflow uses it', async () => {
@@ -623,7 +623,8 @@ describe('Settings › Devices: on this device alone', () => {
     await press('New workflow')
     await type('Name', 'Everywhere')
     await press('New step')
-    await type('Step 2', JSON.stringify(['mini', 't9']))
+    const second = el.querySelector<HTMLElement>('[role="group"][aria-label="Step 2"]')!
+    await type('Runs', JSON.stringify(['mini', 't9']), second)
     // Only the other device has somebody of its own to ask.
     expect(text()).toContain('Mini approves each run')
     expect(text()).not.toContain('This computer approves each run')

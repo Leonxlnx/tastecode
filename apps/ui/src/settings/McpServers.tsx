@@ -150,7 +150,9 @@ function ServerRow({
               <span className="yl-set__dot" />
             )}
           </span>
-          <span className="yl-set__name">{server.name}</span>
+          <span className="yl-set__name" title={server.name}>
+            {server.name}
+          </span>
           {server.detail && <span className="yl-set__plan">{server.detail}</span>}
           <span className="yl-set__state" data-high={end.high || undefined}>
             {end.text}
@@ -206,14 +208,18 @@ function ServerRow({
             )}
             {server.description && <p className="yl-set__note">{server.description}</p>}
             <p className="yl-set__note">
-              {server.kind === 'stdio'
-                ? `Runs ${server.detail ?? 'a command'} on this computer.`
-                : server.detail
-                  ? `Calls ${server.detail}.`
-                  : setText(ours ? undefined : server.origin, agentName)}{' '}
-              {ours
-                ? `Added in ${PRODUCT_NAME} for ${agentName}, in this project only.`
-                : fromText(server.origin, agentName)}
+              {[
+                server.kind === 'stdio'
+                  ? `Runs ${server.detail ?? 'a command'} on this computer.`
+                  : server.detail
+                    ? `Calls ${server.detail}.`
+                    : !ours && setText(server.origin),
+                ours
+                  ? `Added in ${PRODUCT_NAME} for ${agentName}, in this project only.`
+                  : fromText(server.origin, agentName),
+              ]
+                .filter(Boolean)
+                .join(' ')}
             </p>
             {open && server.tools.length > 0 && (
               <ul className="f-mcp-tools" aria-label={`${possessive(server.name)} tools`}>

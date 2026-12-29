@@ -57,6 +57,7 @@ export function AddAgentsTool() {
         anchor={button}
         label="Add agents"
         width={288}
+        toEnd
         choices={choices}
         value=""
         twoLine

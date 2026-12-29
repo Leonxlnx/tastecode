@@ -127,10 +127,6 @@
   padding: 2px 10px;
 }
 
-.f-dev-wrap {
-  flex-wrap: wrap;
-}
-
 /* What sharing allows, said before it is done. */
 .f-dev-warn {
   display: flex;
