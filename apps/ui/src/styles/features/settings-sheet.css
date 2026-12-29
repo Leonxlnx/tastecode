@@ -1652,7 +1652,8 @@
 }
 
 /* Without an arrow after it, its dots end where the rows do. */
-.yl-set__line:not([data-arrow-free], :has(> .yl-set__row > .yl-dd__chevron)) > .f-acc-more-button {
+.yl-set__line:not([data-arrow-free]):not(:has(> .yl-set__row > .yl-dd__chevron))
+  > .f-acc-more-button {
   margin-right: -8px;
 }
 
