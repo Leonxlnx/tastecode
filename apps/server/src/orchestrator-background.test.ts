@@ -752,7 +752,8 @@ describe('a new chat whose provider would name it', () => {
     chat.hold = new Promise<void>((resolve) => (release = resolve))
     const sending = orchestrator.submitTurn(threadId, request, attachments)
     const titling = orchestrator.generateBackgroundTitle(threadId, request, standIn)
-    await vi.waitFor(() => expect(chat.sent).toHaveLength(1))
+    // The restore point before it runs git, which takes its time on a busy computer.
+    await vi.waitFor(() => expect(chat.sent).toHaveLength(1), { timeout: 15_000 })
     release()
     await sending
     chat.answer()
@@ -772,6 +773,15 @@ describe('a new chat whose provider would name it', () => {
     await expect(titling).resolves.toEqual({ title: 'Generated title', applied: true })
     expect(started).toHaveLength(1)
   })
+
+  it('does not wait for a second word when the agent has already begun to answer', async () => {
+    const { orchestrator, threadId, chat, started } = await newChat('codex')
+    await orchestrator.submitTurn(threadId, request)
+    chat.answer()
+    const titling = orchestrator.generateBackgroundTitle(threadId, request, standIn)
+    await expect(titling).resolves.toEqual({ title: 'Generated title', applied: true })
+    expect(started).toHaveLength(1)
+  }, 10_000)
 
   /** A project with a Design brief: every prompt goes out behind the follow-up notice. */
   function addDesignBrief(root: string) {

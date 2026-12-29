@@ -1799,6 +1799,8 @@ export class Orchestrator {
    */
   async #untilAnswering(threadId: string): Promise<void> {
     if (!this.#incomingSubmissions.has(threadId) && !this.isTurnRunning(threadId)) return
+    // It may have begun before anything waited here; its next word can be a long command away.
+    if (this.#store.history(threadId).some(({ event }) => saysSomething(event))) return
     const answered = untilEnded()
     const waiting = this.#untilAnswered.get(threadId) ?? new Set()
     this.#untilAnswered.set(threadId, waiting.add(answered.end))
