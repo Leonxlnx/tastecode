@@ -693,6 +693,16 @@ describe('another account picked for an open chat', () => {
     })
     expect(h.latestInfo()).toMatchObject({ account: 'default', nextAccount: 'work' })
   })
+
+  it('shows a pick made in another window while this one had no connection', async () => {
+    let now: ResultOf<'thread.settings'> = settings
+    const h = await openReady({ 'thread.settings': () => now })
+    h.transport.emitState('reconnecting')
+    now = { ...settings, nextAccountId: 'work' }
+    h.transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(h.latestInfo()).toMatchObject({ account: 'default', nextAccount: 'work' })
+  })
 })
 
 describe('S035: Pending cross-agent move stays intact for PlanCard, remounts, and queued turns', () => {

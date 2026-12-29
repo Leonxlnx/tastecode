@@ -1712,10 +1712,9 @@ export function createChatService(deps: {
       const [tail, asked, settings] = await Promise.all([
         request('thread.history', { threadId, ...unseen(chat), afterSeq: cursor }),
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
-        // The chat may have moved to its picked account meanwhile, or the pick is gone.
-        chat.settings.nextAccountId
-          ? request('thread.settings', { threadId }).catch(() => undefined)
-          : undefined,
+        // The chat may have moved to another account meanwhile, or have one picked: by itself
+        // after its turn, or in another window.
+        request('thread.settings', { threadId }).catch(() => undefined),
       ])
       const queue = newestQueue(chat, asked)
       const pushedSettings = takeSettingsWhileRead(chat)
