@@ -209,13 +209,20 @@
 
 /* Its foot is clear of Send, which stands a little over the tray. */
 .f-onboard__step {
+  --f-step-height: 258px;
   box-sizing: border-box;
-  min-height: 258px;
+  min-height: var(--f-step-height);
   padding-bottom: 16px;
 }
 
 .f-onboard__step[data-step='welcome'] {
   min-height: 96px;
+}
+
+/* A message about unread sources can take several lines below the list. Keep Send in place. */
+.f-onboard__step[data-step='chats'] {
+  max-height: var(--f-step-height);
+  overflow: hidden auto;
 }
 
 .f-onboard__step[data-out] {

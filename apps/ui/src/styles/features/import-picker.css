@@ -108,7 +108,7 @@
 .yl-ip[data-surface='bare'] .yl-ip__workspace {
   flex-wrap: nowrap;
   gap: 9px;
-  height: 32px;
+  height: var(--yl-ip-row);
   margin: 0 6px;
   padding: 0 10px;
   border: 0;
@@ -154,6 +154,9 @@
 }
 
 .yl-ip[data-surface='bare'] .yl-ip__rows-box {
+  /* The list ends between rows. Reach past the padding to show there is more. */
+  --yl-fade-size: var(--yl-ip-row);
+  overflow: hidden auto;
   padding: 0 6px;
   border-radius: 0;
   background: none;
@@ -161,6 +164,7 @@
 }
 
 .yl-ip[data-surface='bare'] .yl-ip__agent {
+  flex: none;
   gap: 9px;
   padding: 0 10px;
   border-radius: var(--yl-r-control);
