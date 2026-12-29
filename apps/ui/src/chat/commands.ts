@@ -45,6 +45,7 @@ export const OWN: (ChatCommand & { chat?: boolean; aliases?: readonly string[] }
     hints of /model and /effort). Absent: as before (fork offered, generic hints). */
 export type CommandContext = {
   fork?: boolean
+  feedback?: boolean
   /** The server runs groups of runs (TASTECODE_PARALLEL_RUNS=1); /parallel exists only then. */
   parallel?: boolean
   models?: readonly string[]
@@ -62,6 +63,7 @@ function ownFor(inChat: boolean, context: CommandContext = {}) {
     (command) =>
       (inChat || !command.chat) &&
       !(command.name === 'fork' && context.fork === false) &&
+      !(command.name === 'feedback' && context.feedback !== true) &&
       !(command.name === 'parallel' && context.parallel !== true) &&
       !(command.name === 'effort' && efforts !== undefined && efforts.length < 2),
   ).map((command) => {
@@ -87,6 +89,7 @@ const HIDDEN = new Set([
   'rename',
   'model',
   'effort',
+  'feedback',
   'config',
   'color',
   'focus',

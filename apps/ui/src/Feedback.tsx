@@ -20,6 +20,7 @@ import type { FeedbackDraft, FeedbackKind } from '@yolren/contracts'
 import { ChoiceMenu } from './ChoiceMenu'
 import {
   FEEDBACK_MAX,
+  FEEDBACK_OFF,
   closeFeedback,
   keepFeedback,
   keptFeedback,
@@ -191,7 +192,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
   })
 
   const paused = status.reason === 'paused'
-  /** This build can't send feedback (only `/feedback` opens the sheet then). */
+  /** The inbox may have gone away while the sheet was open. */
   const off = status.known && !status.enabled && !paused
   const emailOk = trimmed === '' || EMAIL.test(trimmed)
   const something = message.trim() !== '' || (includeError && error !== undefined)
@@ -244,7 +245,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
     : off
       ? status.reason === 'unavailable'
         ? 'The feedback inbox can’t be reached from this build.'
-        : 'This build can’t send feedback.'
+        : FEEDBACK_OFF
       : !emailOk
         ? 'Enter a full email address, or leave it empty.'
         : failure

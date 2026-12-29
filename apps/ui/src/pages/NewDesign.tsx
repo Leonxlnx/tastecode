@@ -157,6 +157,7 @@ import { onSettingsAsk } from '../settingsAsk'
 import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
+import { useCanSendFeedback } from '../features/feedback/feedback'
 import { onHomeEditAsk } from '../features/home/askEdit'
 import { HomeFace } from '../features/home/HomeFace'
 import { FeedbackSheet } from '../Feedback'
@@ -1139,6 +1140,7 @@ export function NewDesign() {
     })
   }
 
+  const feedback = useCanSendFeedback()
   const searchItems = (): PaletteItem[] => {
     const here = chat ? chats.find((one) => one.id === chat) : undefined
     const fresh = () => {
@@ -1229,7 +1231,7 @@ export function NewDesign() {
         icon: <SettingsIcon />,
         run: openSettings,
       },
-      ...paletteActions(),
+      ...paletteActions(feedback),
       {
         id: 'appearance',
         label: shownLook() === 'dark' ? 'Light appearance' : 'Dark appearance',

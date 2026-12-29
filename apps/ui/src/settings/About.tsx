@@ -22,7 +22,8 @@ import { Fold } from '../Fold'
 import type { SourceCheck } from '@yolren/contracts'
 import { openLink } from '../chat/store'
 import { host } from '../host'
-import { HELP_LINKS } from '../help'
+import { helpRows } from '../help'
+import { openFeedback, useCanSendFeedback } from '../features/feedback/feedback'
 import logo from '../assets/logo.png'
 import { NewsIcon } from './RowIcons'
 import { GoRow, PageTop, SettingRow } from './parts'
@@ -115,6 +116,7 @@ function Diagnostics() {
 const SAID_MS = 2600
 
 export function About() {
+  const feedback = useCanSendFeedback()
   const update = useUpdate()
   const install = useInstall()
   const [checking, setChecking] = useState(false)
@@ -340,14 +342,14 @@ export function About() {
       </div>
       <div className="yl-set__sheet">
         {/* The repository keeps its name (installed copies update from it). */}
-        {HELP_LINKS.map(({ label, url }) => (
+        {helpRows(feedback).map(({ label, url }) => (
           <GoRow
             key={label}
             icon={HELP[label].icon}
             label={label}
             about={HELP[label].about}
-            out
-            onClick={() => openLink(url)}
+            out={!!url}
+            onClick={() => (url ? openLink(url) : openFeedback('account_menu'))}
           />
         ))}
         <GoRow

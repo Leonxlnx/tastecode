@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { HELP_LINKS, helpLinkOf } from './help'
+import { FEEDBACK_ROW, helpLinkOf, helpRows } from './help'
 
 describe('help links', () => {
-  it('gives every Help row a real https page', () => {
-    for (const [at, link] of HELP_LINKS.entries()) {
-      expect(link.url).toMatch(/^https:\/\/github\.com\/Leonxlnx\/tastecode[#/]/)
-      expect(helpLinkOf(`help-${at}`)).toBe(link.url)
-    }
+  it('keeps the public links on their own keys with or without the feedback sheet', () => {
+    expect(helpRows(false).map((row) => row.key)).toEqual(['help-0', 'help-2'])
+    expect(helpRows(true).map((row) => row.key)).toEqual(['help-0', FEEDBACK_ROW, 'help-2'])
+    expect(helpLinkOf('help-0')).toBe('https://github.com/Leonxlnx/tastecode#readme')
+    expect(helpLinkOf(FEEDBACK_ROW)).toBeUndefined()
+    expect(helpLinkOf('help-2')).toBe('https://github.com/Leonxlnx/tastecode/releases')
   })
 
   it('has no link for the menu’s other rows', () => {
     expect(helpLinkOf('shortcuts')).toBeUndefined()
     expect(helpLinkOf('help')).toBeUndefined()
-    expect(helpLinkOf(`help-${HELP_LINKS.length}`)).toBeUndefined()
+    expect(helpLinkOf('help-3')).toBeUndefined()
     expect(helpLinkOf(null)).toBeUndefined()
   })
 })

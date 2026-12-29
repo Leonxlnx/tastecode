@@ -3,8 +3,18 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const listeners = vi.hoisted(() => new Set<(message: unknown) => void>())
 vi.mock('../host', () => ({
-  host: { available: true, engine: true, demo: false, send: () => {}, on: () => () => {} },
+  host: {
+    available: true,
+    engine: true,
+    demo: false,
+    send: () => {},
+    on: (listen: (message: unknown) => void) => {
+      listeners.add(listen)
+      return () => listeners.delete(listen)
+    },
+  },
   shellName: () => 'Explorer',
   request: () => new Promise(() => {}),
   revealEntry: () => {},
@@ -81,6 +91,14 @@ describe('Settings search index', () => {
     expect(searchSettings('schedules', pages).map((hit) => hit.section)).toContain('schedules')
   })
 
+  it('omits the update check in a test build', ({ onTestFinished }) => {
+    const checks = () => searchSettings('Check for updates', pages)
+    expect(checks()).toHaveLength(1)
+    vi.stubGlobal('harness', { testBuild: true })
+    onTestFinished(() => void vi.unstubAllGlobals())
+    expect(checks()).toEqual([])
+  })
+
   it('finds a setting by the words a person would type', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
@@ -91,14 +109,6 @@ describe('Settings search index', () => {
     expect(where('clock')).toContain('appearance:Headline')
     // New chat has no background to set.
     expect(where('wallpaper')).toEqual([])
-  it('omits the update check in a test build', ({ onTestFinished }) => {
-    const checks = () => searchSettings('Check for updates', pages)
-    expect(checks()).toHaveLength(1)
-    vi.stubGlobal('harness', { testBuild: true })
-    onTestFinished(() => void vi.unstubAllGlobals())
-    expect(checks()).toEqual([])
-  })
-
     expect(where('mcp')).toContain('connections:Connections')
     expect(where('sign in')[0]).toMatch(/^(agents:Sign in|github:GitHub)/)
     // What is called that comes before what has only to do with it.
@@ -122,6 +132,29 @@ describe('Settings search index', () => {
 })
 
 describe('Settings search field', () => {
+  it('updates About and an open search when the feedback inbox changes', () => {
+    const inbox = (enabled: boolean) =>
+      act(() => {
+        for (const listen of listeners)
+          listen({ type: 'feedback.status', status: { known: true, enabled } })
+      })
+    expect(page.textContent).not.toContain('Send feedback')
+    inbox(true)
+    expect(page.textContent).toContain('Send feedback')
+    type('report bug')
+    expect(found()).toEqual(['Send feedback'])
+    inbox(false)
+    expect(found()).toEqual([])
+    press('Enter')
+    expect(picked).toEqual([])
+    inbox(true)
+    expect(found()).toEqual(['Send feedback'])
+    press('Enter')
+    expect(picked).toEqual(['about'])
+    inbox(false)
+    expect(page.textContent).not.toContain('Send feedback')
+  })
+
   it('lists matches grouped by page and never moves the page by typing', () => {
     type('theme')
     expect(found()).toContain('Theme')

@@ -2,8 +2,8 @@
  * Feedback as the window knows it: whether this build can send it, and the sheet when it's
  * open (Feedback.tsx). A small store outside React, read with useFeedback(), fed by the
  * engine's `feedback.*` answers (engine/feedback/service.ts), which come from TasteCode's
- * server. The sheet opens from Help › Send feedback in the profile menu, search's
- * "Send feedback…" and the chat box's `/feedback`, each only when this build can send it.
+ * server. Help, Settings, search and the chat box's `/feedback` offer the sheet only
+ * when this build can send feedback.
  *
  * Without a server to ask (a plain browser with no engine) there's no feedback, and nothing
  * offers it.
@@ -61,6 +61,7 @@ let kept: readonly KeptFeedback[] = []
 let sending: { answer: Promise<Sent>; shownBy: number | undefined } | undefined
 
 export const NOT_SENT = 'Your feedback wasn’t sent. Your text is still in Send feedback.'
+export const FEEDBACK_OFF = 'This build can’t send feedback.'
 
 const changed = () => {
   snapshot = { status, request }
@@ -93,17 +94,14 @@ export const useFeedback = () => useSyncExternalStore(subscribe, () => snapshot)
 
 /** This build can send feedback: the ways in show. */
 export const canSendFeedback = () => status.enabled
+export const useCanSendFeedback = () => useSyncExternalStore(subscribe, canSendFeedback)
 
-/**
- * Opens the sheet, when this build can send feedback. Says whether it did. `/feedback` is
- * the one way in that's always listed (the chat box's commands are fixed), so typed in a build
- * that can't send feedback it opens the sheet anyway, to say so.
- */
+/** Check again on pick: the inbox may have gone away since the menu opened. */
 export function openFeedback(
   from: FeedbackFrom,
   start: Omit<FeedbackRequest, 'id' | 'from'> = {},
 ): boolean {
-  if (!host.engine || (!status.enabled && from !== 'slash_command')) return false
+  if (!host.engine || !canSendFeedback()) return false
   request = { id: ++opened, from, ...start }
   changed()
   // A wait that started earlier is counted from the server's newest word.

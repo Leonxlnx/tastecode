@@ -6,7 +6,7 @@
  * this build can send it.
  */
 import type { ReactNode } from 'react'
-import { HELP_LINKS } from '../help'
+import { FEEDBACK_ROW } from '../help'
 import { ChatIcon } from '../icons'
 import type { PaletteItem } from '../Palette'
 import { askSettings } from '../settingsAsk'
@@ -17,9 +17,6 @@ import { canSendFeedback, openFeedback } from './feedback/feedback'
 type Row = (key: string, content: ReactNode) => ReactNode
 
 const USAGE_ROW = 'usage-history'
-/** Help's Send feedback row (the menu keys Help's rows `help-<n>`, in help.ts' order). Taken
-    over here when this build can send feedback; otherwise it keeps its link. */
-const FEEDBACK_ROW = `help-${HELP_LINKS.findIndex((link) => link.label === 'Send feedback')}`
 
 /** The rows added to the profile menu's usage card: the usage page. */
 export function profileRows(row: Row): ReactNode {
@@ -37,7 +34,7 @@ export function profileRows(row: Row): ReactNode {
 
 /**
  * Does what a profile menu row added or taken over here does: the usage page, or the
- * feedback sheet for Help's Send feedback (its second row). Says whether it was one of
+ * feedback sheet for Help's Send feedback. Says whether it was one of
  * these, so the menu's own action for the row doesn't run too.
  */
 export function profilePick(row: string | null): boolean {
@@ -49,12 +46,12 @@ export function profilePick(row: string | null): boolean {
 }
 
 /** Search's actions: the usage page, and Send feedback… when this build can send it. */
-export function paletteActions(): Omit<PaletteItem, 'group'>[] {
+export function paletteActions(feedback = canSendFeedback()): Omit<PaletteItem, 'group'>[] {
   return [
     ...(usageAvailable
       ? [{ id: 'usage', label: 'Usage', icon: <UsageNavIcon />, run: () => askSettings('usage') }]
       : []),
-    ...(canSendFeedback()
+    ...(feedback
       ? [
           {
             id: 'feedback',

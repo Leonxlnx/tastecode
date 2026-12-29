@@ -17,7 +17,7 @@
  *
  * The usage is real: every signed-in account of every agent (agents.ts), the one each
  * agent is using first; with nobody signed in, one row that opens Settings to connect.
- * The gear opens Settings. Help's rows open TasteCode's pages on GitHub (help.ts).
+ * The gear opens Settings. Help's rows open the public pages or the feedback sheet (help.ts).
  */
 import {
   useEffect,
@@ -42,7 +42,7 @@ import {
 } from './agents'
 import { openLink } from './chat/store'
 import { accountCanReadLimits, lastReset } from './engine/agents/limits'
-import { HELP_LINKS, helpLinkOf } from './help'
+import { helpLinkOf, helpRows } from './help'
 import { faceOf, shownName, useMe } from './me'
 import { useKeys } from './features/shortcuts/keys'
 import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './icons'
@@ -52,10 +52,9 @@ import { light } from './menu'
 import { useShortcutCloses } from './menuKeys'
 import { toneOf } from './logo-tones'
 import { profilePick, profileRows } from './features/entries'
+import { useCanSendFeedback } from './features/feedback/feedback'
 import { LimitBar } from './features/usage/LimitBar'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
-
-const HELP = HELP_LINKS.map((link) => link.label)
 
 const MAC = navigator.userAgent.includes('Mac')
 const EXIT_MS = 100
@@ -96,6 +95,7 @@ export function ProfileMenu({
   const display = useLimitDisplay()
   const now = useNow()
   const keys = useKeys()
+  const feedback = useCanSendFeedback()
   const usage = agents.flatMap((agent) => {
     const signedIn = agent.accounts.filter((account) => account.signedIn)
     return signedIn
@@ -486,8 +486,8 @@ export function ProfileMenu({
         )}
         {below(
           'help',
-          HELP.map((label, i) =>
-            row(`help-${i}`, <span className="yl-dd__label">{label}</span>, { within: 'help' }),
+          helpRows(feedback).map(({ label, key }) =>
+            row(key, <span className="yl-dd__label">{label}</span>, { within: 'help' }),
           ),
         )}
       </div>

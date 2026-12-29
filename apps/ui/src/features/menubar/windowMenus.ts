@@ -29,6 +29,7 @@ export type WindowState = {
   look: ThemeChoice
   zoom: { level: number; in: boolean; out: boolean }
   usage: boolean
+  feedback: boolean
   /** Closing the tab or a tool of the panel would do something. */
   closable: boolean
 }
@@ -437,7 +438,9 @@ export function windowMenus(now: WindowState, act: WindowActs): Menus {
     help: [
       { id: 'docs', label: 'Documentation', icon: 'book', run: () => act.help('docs') },
       { id: 'news', label: 'What’s New', icon: 'sparkles', run: () => act.help('news') },
-      { id: 'feedback', label: 'Send Feedback…', icon: 'envelope', run: act.feedback },
+      ...(now.feedback
+        ? [{ id: 'feedback', label: 'Send Feedback…', icon: 'envelope', run: act.feedback }]
+        : []),
     ],
   }
 }

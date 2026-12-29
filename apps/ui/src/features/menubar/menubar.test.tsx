@@ -83,6 +83,7 @@ const WINDOW: WindowState = {
   look: 'dark',
   zoom: { level: 1, in: true, out: true },
   usage: true,
+  feedback: true,
   closable: true,
 }
 
@@ -150,6 +151,16 @@ describe('a key as the menus take it', () => {
 })
 
 describe('the rows', () => {
+  it('offers Send Feedback in Help only with an inbox', () => {
+    const { acts, calls } = noted<never>()
+    const links = windowMenus({ ...WINDOW, feedback: false }, acts).help!
+    expect(flat(links).map((row) => row.label)).toEqual(['Documentation', 'What’s New'])
+    named(links, 'Documentation').run()
+    named(links, 'What’s New').run()
+    named(windowMenus(WINDOW, acts).help!, 'Send Feedback…').run()
+    expect(calls).toEqual([['help', 'docs'], ['help', 'news'], ['feedback']])
+  })
+
   it('are ones main takes, each with an id of its own', () => {
     const { acts } = noted<never>()
     const menus = windowMenus(WINDOW, acts)
@@ -255,6 +266,15 @@ describe('the rows', () => {
     expect(menus.go).not.toContainEqual({ title: 'Recent Chats' })
   })
 
+  it('omit the update check and its separator in a test build', ({ onTestFinished }) => {
+    const { acts } = noted<never>()
+    const state = { ...WINDOW, update: { status: 'unsupported', currentVersion: '1' } as const }
+    expect(windowMenus(state, acts).app![0]).toMatchObject({ id: 'update' })
+    vi.stubGlobal('harness', { testBuild: true })
+    onTestFinished(() => void vi.unstubAllGlobals())
+    expect(windowMenus(state, acts).app![0]).toMatchObject({ id: 'settings' })
+  })
+
   it('follow an update', () => {
     const { acts } = noted<never>()
     const first = (status: string) =>
@@ -266,15 +286,6 @@ describe('the rows', () => {
       )[0]!.label
     expect(['current', 'checking', 'downloading', 'ready'].map(first)).toEqual([
       'Check for Updates…',
-  it('omit the update check and its separator in a test build', ({ onTestFinished }) => {
-    const { acts } = noted<never>()
-    const state = { ...WINDOW, update: { status: 'unsupported', currentVersion: '1' } as const }
-    expect(windowMenus(state, acts).app![0]).toMatchObject({ id: 'update' })
-    vi.stubGlobal('harness', { testBuild: true })
-    onTestFinished(() => void vi.unstubAllGlobals())
-    expect(windowMenus(state, acts).app![0]).toMatchObject({ id: 'settings' })
-  })
-
       'Checking for Updates…',
       'Getting Version 2.0.0…',
       'Update to 2.0.0…',

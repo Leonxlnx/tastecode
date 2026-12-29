@@ -22,6 +22,7 @@ import { light as lightRow } from '../menu'
 import { shellBridge } from '../shell'
 import type { SettingsSection } from '../Settings'
 import { SearchIcon } from '../icons'
+import { canSendFeedback, useCanSendFeedback } from '../features/feedback/feedback'
 
 export type SearchEntry = {
   label: string
@@ -212,6 +213,7 @@ export function searchSettings(
   query: string,
   pages: readonly Page[],
   index: Record<SettingsSection, SearchEntry[]> = SEARCH_INDEX,
+  feedback = canSendFeedback(),
 ): Hit[] {
   const phrase = query.trim().toLowerCase()
   const words = tokens(phrase)
@@ -227,9 +229,10 @@ export function searchSettings(
     if (own > 0)
       found.push({ hit: { section: page.id, label: page.label, where: page.label }, rank: own + 2 })
     for (const entry of index[page.id] ?? []) {
+      if (entry.label === 'Check for updates' && shellBridge()?.testBuild) continue
+      if (entry.label === 'Send feedback' && !feedback) continue
       if (entry.label === page.label) continue
       const named = score(words, phrase, entry.label)
-      if (entry.label === 'Check for updates' && shellBridge()?.testBuild) continue
       const rank =
         named > 0 ? named + 2 : score(words, phrase, `${entry.words ?? ''} ${page.label}`)
       const { label, behind } = entry
@@ -328,6 +331,9 @@ const useLit = () =>
 
 const LIST = 'yl-settings-found'
 
+const useHits = (query: string, sections: readonly Page[]) =>
+  searchSettings(query, sections, SEARCH_INDEX, useCanSendFeedback())
+
 /** The field the words are typed into. */
 export function SettingsSearch({
   field,
@@ -348,7 +354,7 @@ export function SettingsSearch({
   onEnd: () => void
 }) {
   const at = useLit()
-  const hits = searchSettings(query, sections)
+  const hits = useHits(query, sections)
   useEffect(() => () => stopLooking(), [])
   const step = (by: number) => {
     if (!hits.length) return
@@ -412,7 +418,7 @@ export function FoundSettings({
   onGo: (section: SettingsSection) => void
 }) {
   const at = useLit()
-  const hits = searchSettings(query, sections)
+  const hits = useHits(query, sections)
   const list = useRef<HTMLDivElement>(null)
   const ground = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
