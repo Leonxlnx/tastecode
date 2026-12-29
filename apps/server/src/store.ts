@@ -1881,20 +1881,14 @@ export class Store {
       recovery: !completedMigrations.has(RECOVERY_STATE_VERSION),
     }
     if (Object.values(rebuild).some(Boolean)) this.#rebuildDerivedIndexes(rebuild)
-    if (!completedMigrations.has(CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION)) {
+    for (const version of [
+      CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION,
+      TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION,
+    ]) {
+      if (completedMigrations.has(version)) continue
       this.#transaction(() => {
         this.#db.exec('DELETE FROM thread_replay_snapshots')
-        this.#db
-          .prepare('INSERT INTO schema_migrations (name) VALUES (?)')
-          .run(CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION)
-      })
-    }
-    if (!completedMigrations.has(TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION)) {
-      this.#transaction(() => {
-        this.#db.exec('DELETE FROM thread_replay_snapshots')
-        this.#db
-          .prepare('INSERT OR REPLACE INTO schema_migrations (name) VALUES (?)')
-          .run(TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION)
+        this.#db.prepare('INSERT OR REPLACE INTO schema_migrations (name) VALUES (?)').run(version)
       })
     }
     if (!completedMigrations.has(BOUNDED_REPLAY_SNAPSHOTS_VERSION)) {
