@@ -88,6 +88,11 @@ export class ClaudeWaits {
     return false
   }
 
+  /** Whether a line of the turn says how a compaction went. */
+  toldIn(turnId: string): boolean {
+    return this.#compacted?.item.turnId === turnId
+  }
+
   /**
    * The line of a compaction in a chat that rests, which has no turn to wait in: undefined while
    * there is nothing to say, or when the message belongs to the turn that just ended.
