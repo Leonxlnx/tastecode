@@ -9,7 +9,14 @@
  * Without TasteCode's server there's no usage, and Settings leaves the page out. State:
  * features/usage/usage.ts. Styles: styles/features/usage.css.
  */
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import type { Agent, AgentAccount, UsageAgent, UsageHistory, UsagePeriod } from '@yolren/contracts'
 import { logoFor, nameOf, planName, useAgents, useNow } from '../agents'
 import { sameSource } from '../engine/core/sources'
@@ -41,6 +48,7 @@ import {
   rangeText,
   sayFigure,
 } from '../features/usage/format'
+import { fitResets } from '../features/usage/fitResets'
 import { LimitRing } from '../features/usage/LimitRing'
 import { setLimitDisplay, useLimitDisplay, type LimitDisplay } from '../features/usage/limitDisplay'
 import {
@@ -235,7 +243,7 @@ function PlanLimits({ now }: { now: number }) {
           ]}
         />
       </Heading>
-      <div className="yl-set__sheet f-usage-plans" style={columns}>
+      <PlanList columns={columns}>
         {plans.map(({ agent, account }) => (
           <Plan
             key={`${agent.id}:${account.id}`}
@@ -245,8 +253,29 @@ function PlanLimits({ now }: { now: number }) {
             now={now}
           />
         ))}
-      </div>
+      </PlanList>
     </>
+  )
+}
+
+/** The box of the plans: what stands under its rings is as long as all of them have room for. */
+function PlanList({ columns, children }: { columns: CSSProperties; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null)
+  // The times and the names change with what is drawn, the room with the window.
+  useLayoutEffect(() => {
+    if (list.current) fitResets(list.current)
+  })
+  useLayoutEffect(() => {
+    const box = list.current
+    if (!box) return
+    const sizes = new ResizeObserver(() => fitResets(box))
+    sizes.observe(box)
+    return () => sizes.disconnect()
+  }, [])
+  return (
+    <div className="yl-set__sheet f-usage-plans" style={columns} ref={list}>
+      {children}
+    </div>
   )
 }
 

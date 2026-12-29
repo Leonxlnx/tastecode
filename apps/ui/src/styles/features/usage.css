@@ -85,8 +85,21 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
-  max-width: 154px;
+  max-width: 190px;
   padding-left: 7px;
+}
+
+/* Where "Resets" has no room under one ring, no ring of the list says it (fitResets.ts). */
+.f-usage-plans[data-short] .f-ring {
+  max-width: 154px;
+}
+
+.f-usage-plans[data-short] .f-ring__resets {
+  display: none;
+}
+
+.f-usage-plans[data-short] .f-ring__words > span + span::first-letter {
+  text-transform: uppercase;
 }
 
 .f-ring__mark {

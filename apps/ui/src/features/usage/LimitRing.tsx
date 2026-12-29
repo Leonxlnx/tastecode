@@ -24,12 +24,7 @@ export function LimitRing({
   const over = isElapsed(limit, now)
   const { percent, text, high } = showLimit(limit, display)
   const when = over ? 'Its reset has passed. Refresh to read it.' : resets(limit.resetsAt, now)
-  // Under a ring there is room for the time alone: "Sun 12:00 AM", "In 11h 10m".
-  const short = over
-    ? 'Unknown'
-    : resets(limit.resetsAt, now, true)
-        .replace(/^Resets /, '')
-        .replace(/^in /, 'In ')
+  const time = over ? '' : resets(limit.resetsAt, now, true).replace(/^Resets /, '')
   return (
     <div className="f-ring" data-high={(!over && high) || undefined}>
       <span
@@ -58,7 +53,13 @@ export function LimitRing({
       </span>
       <span className="f-ring__words">
         <span title={limit.label}>{limit.label}</span>
-        {short && <span title={when}>{short}</span>}
+        {(over || time) && (
+          <span title={when}>
+            {/* Left out in every ring of the list where one has no room for it (fitResets.ts). */}
+            {!over && <span className="f-ring__resets">Resets </span>}
+            {over ? 'Unknown' : time}
+          </span>
+        )}
       </span>
     </div>
   )

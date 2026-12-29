@@ -114,7 +114,7 @@ describe('Settings › Usage: the plans', () => {
     expect(page.querySelectorAll('.f-ring')).toHaveLength(4)
   })
 
-  it('says under a ring only when it starts anew, the whole sentence on hover', () => {
+  it('says under a ring when it starts anew, the whole sentence on hover', () => {
     show([
       agent('one', 'Agent one', [
         account('default', {
@@ -129,8 +129,9 @@ describe('Settings › Usage: the plans', () => {
     const under = [...page.querySelectorAll('.f-ring__words')].map((one) =>
       [...one.children].slice(1).map((line) => [line.textContent, line.getAttribute('title')]),
     )
+    expect(page.querySelector('.f-usage-plans')!.hasAttribute('data-short')).toBe(false)
     expect(under).toEqual([
-      [['In 11h 10m', 'Resets in 11h 10m']],
+      [['Resets in 11h 10m', 'Resets in 11h 10m']],
       [['Unknown', 'Its reset has passed. Refresh to read it.']],
       [],
     ])
