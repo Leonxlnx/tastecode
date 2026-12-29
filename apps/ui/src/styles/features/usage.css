@@ -327,7 +327,7 @@
   grid-template-columns: 122px minmax(0, 1fr) 94px;
   gap: 14px;
   min-height: 28px;
-  padding-left: calc(var(--f-set-pad) + var(--f-set-big));
+  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
 }
 
 .f-set__body .f-usage-share:last-child {
@@ -384,7 +384,7 @@
 }
 
 .f-set__body .yl-set__add.f-usage-more {
-  padding-left: calc(var(--f-set-pad) + var(--f-set-big));
+  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
   color: var(--nd-text-3);
   font-size: 13px;
 }

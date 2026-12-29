@@ -686,7 +686,7 @@ function GitHub() {
                     <div className="yl-set__row" data-still="">
                       <Sign>
                         {one.active && status.avatar ? (
-                          <Avatar who={one.login} src={status.avatar} size={30} />
+                          <Avatar who={one.login} src={status.avatar} size={20} />
                         ) : (
                           <GitHubIcon />
                         )}
