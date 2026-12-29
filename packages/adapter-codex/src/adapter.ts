@@ -20,7 +20,7 @@ import type {
   Usage,
   UserInputRequest,
 } from '@harness/contracts'
-import { UserInputRequestSchema, PRODUCT_NAME } from '@harness/contracts'
+import { UserInputRequestSchema, PRODUCT_NAME, isVoiceMessage } from '@harness/contracts'
 import { patience, type Patience } from '@harness/proc/patience'
 import { mapThreadItem, type CodexThreadItem } from './map-item.js'
 import { codexLineage, orderCodexModels } from './model-order.js'
@@ -830,6 +830,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   /** Configured server names, read once per status load. */
   #mcpConfigured = new Map<string, Promise<ConfiguredMcpServer[]>>()
   #threadModels = new Map<string, string>()
+  /** The models that hear a recording, as Codex last listed them. Undefined: not listed yet. */
+  #hearing: Set<string> | undefined
   /** Threads whose last turn ran in Plan mode: their next turn sets the default mode back. */
   #planThreads = new Set<string>()
   /**
@@ -1322,6 +1324,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
    */
   async listModels(): Promise<Model[]> {
     const response = await this.#callParsed('model/list', {}, ModelListResponseSchema)
+    this.#hearing = new Set(
+      response.data.filter((model) => model.inputModalities?.includes('audio')).map(({ id }) => id),
+    )
     const models: Model[] = response.data
       .filter((model) => !model.hidden && model.id !== 'gpt-5.2')
       .map((model) => ({
@@ -1348,6 +1353,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
               defaultServiceTier: String(model.defaultServiceTier),
             }
           : {}),
+        ...(model.inputModalities?.includes('audio') ? { audio: true } : {}),
         ...codexLineage(model.id),
       }))
 
@@ -1930,6 +1936,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     if (attachments.length === 0) text = codexPromptCommand(text) ?? text
     const rpc = this.#rpc
     const serviceTier = await this.#turnTier(threadId, options.serviceTier)
+    const hears = await this.#hears(options.model ?? this.#threadModels.get(threadId), attachments)
     if (this.#rpc !== rpc)
       throw new Error('Codex disconnected while starting the turn; resume the thread')
     const planning = options.plan === true
@@ -1973,7 +1980,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           ...(serviceTier === undefined ? {} : { serviceTier }),
           ...(options.effort ? { effort: options.effort } : {}),
           ...(collaborationMode ? { collaborationMode } : {}),
-          input: codexTurnInput(text, attachments),
+          input: codexTurnInput(text, attachments, hears),
         },
         TurnStartResponseSchema,
       )
@@ -2187,11 +2194,22 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   async steer(threadId: string, text: string, attachments: string[] = []): Promise<void> {
     const expectedTurnId = this.#activeTurns.get(threadId)
     if (!expectedTurnId) throw new Error('there is no running Codex turn to steer')
+    const hears = await this.#hears(this.#threadModels.get(threadId), attachments)
     await this.#call('turn/steer', {
       threadId,
       expectedTurnId,
-      input: codexTurnInput(text, attachments),
+      input: codexTurnInput(text, attachments, hears),
     })
+  }
+
+  /**
+   * Whether a turn's voice messages go to `model` as sound. Codex's own list says which models
+   * hear; it is read here only for a turn that has one, in a session that never listed them.
+   */
+  async #hears(model: string | undefined, attachments: readonly string[]): Promise<boolean> {
+    if (!model || !attachments.some(isVoiceMessage)) return false
+    if (!this.#hearing) await this.listModels().catch(() => undefined)
+    return this.#hearing?.has(model) ?? false
   }
 
   dispose(): Promise<void> {

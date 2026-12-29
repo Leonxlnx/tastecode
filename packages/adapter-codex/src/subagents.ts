@@ -104,8 +104,12 @@ export class CodexSubagents {
         case 'started': {
           const run = this.#run(threadId)
           const name = raw.agentPath ? pathName(raw.agentPath) : undefined
-          if (name && !run.subagent.name) {
-            run.subagent = { ...run.subagent, name }
+          if ((name && !run.subagent.name) || (raw.model && raw.model !== run.subagent.model)) {
+            run.subagent = {
+              ...run.subagent,
+              ...(name && !run.subagent.name ? { name } : {}),
+              ...(raw.model ? { model: raw.model } : {}),
+            }
             this.#onChange?.()
           }
           return this.#attach(run, item)
@@ -129,6 +133,7 @@ export class CodexSubagents {
     // One snapshot per item: a call that started several agents stays a plain row.
     if (spawned.size !== 1) return item
     const run = this.#run([...spawned][0]!)
+    if (raw.model) run.subagent = { ...run.subagent, model: raw.model }
     if (raw.prompt && !run.subagent.description) {
       run.subagent = { ...run.subagent, description: raw.prompt }
       this.#onChange?.()

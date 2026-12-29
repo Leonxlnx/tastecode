@@ -259,7 +259,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
       workspacePath: moved,
       createdAt: AT + 1000,
     })
-    expect(session?.updatedAt).toBe(Math.max((await stat(f.file)).mtimeMs, AT + 201_000))
+    expect(session?.updatedAt).toBe(AT + 201_000)
   })
 
   it.each(['customTitle', 'aiTitle'])(
@@ -536,6 +536,44 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     // The server reads a chat again whose revision is another than the one it loaded.
     expect(listed?.revision).not.toBe(revision)
     expect(kept.get(f.file)?.session).toEqual(listed)
+  })
+
+  it('dates a session by its last message, not by what Claude Code writes as it closes', async () => {
+    const said = AT + 5_000
+    const f = await fixture([
+      row('u1', 'user', 'Prompt', null, { timestamp: new Date(AT).toISOString() }),
+      row('a1', 'assistant', 'Answer', 'u1', { timestamp: new Date(said).toISOString() }),
+    ])
+    const [before] = await f.source.list()
+    expect(before?.updatedAt).toBe(said)
+
+    await appendFile(
+      f.file,
+      [
+        { type: 'last-prompt', lastPrompt: 'Prompt', sessionId: SESSION },
+        { type: 'cost-state', sessionId: SESSION, totalCostUSD: 1 },
+      ]
+        .map((line) => JSON.stringify(line) + '\n')
+        .join(''),
+    )
+    const closed = new Date(AT + 3 * 3_600_000)
+    await utimes(f.file, closed, closed)
+    expect((await f.source.list())[0]?.updatedAt).toBe(said)
+    expect((await createClaudeHistorySource({ configDir: f.configDir }).list())[0]?.updatedAt).toBe(
+      said,
+    )
+  })
+
+  it('dates a session again that a server kept with its file’s time, at the same revision', async () => {
+    const f = await fixture([row('u1', 'user', 'Prompt'), row('a1', 'assistant', 'Answer', 'u1')])
+    const [now] = await f.source.list()
+    const kept = { ...now!, updatedAt: now!.updatedAt + 3_600_000 }
+    const options: ProviderHistoryListOptions = {
+      cached: (_locator, asked) => (asked === now!.revision ? kept : undefined),
+      remember: () => {},
+    }
+    const [listed] = await createClaudeHistorySource({ configDir: f.configDir }).list(options)
+    expect(listed).toEqual(now)
   })
 
   it('lists a session again when its sessions index entry changes', async () => {

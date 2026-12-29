@@ -91,6 +91,19 @@ describe('Codex models', () => {
     ])
   })
 
+  it('says which models hear, as codex-cli 0.180 lists their input', async () => {
+    const models = await listedModels([
+      { ...providerModel, id: 'gpt-6.3-astra', inputModalities: ['text', 'image', 'audio'] },
+      { ...providerModel, id: 'gpt-6.2-sol', inputModalities: ['text', 'image'], isDefault: false },
+      { ...providerModel, id: 'codex-auto', isDefault: false },
+    ] as (typeof providerModel)[])
+    expect(models.map((model) => [model.id, model.audio])).toEqual([
+      ['gpt-6.3-astra', true],
+      ['gpt-6.2-sol', undefined],
+      ['codex-auto', undefined],
+    ])
+  })
+
   it('places a new generation of a tier without being told about it', async () => {
     const models = await listedModels([
       ...modelList163.data,

@@ -66,6 +66,32 @@ describe('ACP image prompts', () => {
     }
   })
 
+  it('sends a voice message as sound only when the agent negotiated audio', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'harness-acp-voice-'))
+    const voice = join(directory, '1b2c-voice-message-3200ms.wav')
+    const song = join(directory, 'song.wav')
+    try {
+      writeFileSync(voice, Buffer.from([1, 2, 3]))
+      writeFileSync(song, Buffer.from([1, 2, 3]))
+      const link = (file: string, name: string) => ({
+        type: 'resource_link',
+        name,
+        uri: pathToFileURL(file).href,
+        size: 3,
+      })
+      expect(await acpPromptContent('', [voice, song], true, undefined, true)).toEqual([
+        { type: 'text', text: '' },
+        { type: 'audio', data: 'AQID', mimeType: 'audio/wav' },
+        link(song, 'song.wav'),
+      ])
+      expect((await acpPromptContent('', [voice], true))[1]).toEqual(
+        link(voice, '1b2c-voice-message-3200ms.wav'),
+      )
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it('declares image files for every agent and pixels only after negotiation', () => {
     expect(ACP_CAPABILITIES).toMatchObject({ images: false, imageFiles: true })
   })

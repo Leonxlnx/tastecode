@@ -19,6 +19,7 @@ import {
   isPrompt,
   object,
   promptText,
+  withoutT3Context,
   slashCommandOutput,
   slashCommandPrompt,
   string,
@@ -914,7 +915,8 @@ function observe(digest: Digest, row: SavedRecord): void {
           promptText(
             // The paths of attached files are not part of what the user wrote.
             contentBlocks(row).map(
-              (block) => splitAttachedFilePaths(string(block.text) ?? '').text,
+              (block) =>
+                withoutT3Context(splitAttachedFilePaths(string(block.text) ?? '').text).text,
             ),
             ' ',
           ),
@@ -953,7 +955,9 @@ function metadata(
       'Claude Code conversation',
     ...(name && titleText(name) ? { named: true } : {}),
     createdAt: timestamp(digest.firstAt) ?? timestamp(index.created) ?? mtime,
-    updatedAt: Math.max(mtime, timestamp(digest.lastAt) ?? 0),
+    // Not the file's own time: Claude Code writes in it as a session closes, and a copy or a
+    // backup touches it, with nothing said in the chat.
+    updatedAt: timestamp(digest.lastAt) ?? mtime,
     ...(digest.approval ? { approval: digest.approval } : {}),
   }
 }
@@ -1573,7 +1577,10 @@ export function createClaudeHistorySource(
             const id = path.basename(locator).slice(0, -6)
             const index = byId.get(id)
             // A sessions index entry can name a session without its transcript changing.
-            const key = index ? `${revision}:${fingerprintIndex(index)}` : revision
+            // The listing has a version of its own (`d1`: dated by its last message), which lists
+            // a session again without its chat being read again.
+            const listing = `${revision}:d1`
+            const key = index ? `${listing}:${fingerprintIndex(index)}` : listing
             // Asking for every transcript also tells the server which ones still exist.
             const stored = options?.cached?.(locator, key)
             let cached = cache.get(locator)

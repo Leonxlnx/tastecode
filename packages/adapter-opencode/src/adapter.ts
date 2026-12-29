@@ -27,7 +27,7 @@ import {
   type JsonRpcValue,
 } from '@harness/proc'
 import { patience } from '@harness/proc/patience'
-import { PRODUCT_NAME } from '@harness/contracts'
+import { PRODUCT_NAME, isVoiceMessage } from '@harness/contracts'
 import { mapOpenCodeCommands, mapOpenCodeMcpServers, mapOpenCodeSkills } from './inventory.js'
 import { z } from 'zod'
 import {
@@ -255,10 +255,12 @@ const ConnectedModelSchema = z.object({
   capabilities: z
     .object({
       toolcall: z.boolean().optional(),
-      input: z.object({ image: z.boolean().optional() }).optional(),
+      input: z.object({ image: z.boolean().optional(), audio: z.boolean().optional() }).optional(),
       output: z.object({ text: z.boolean().optional() }).optional(),
     })
     .optional(),
+  /** The package OpenCode calls the model with. */
+  api: z.object({ npm: z.string().optional() }).optional().catch(undefined),
   status: z.string().optional(),
   release_date: z.string().optional(),
   variants: JsonRpcValueSchema.optional(),
@@ -471,6 +473,15 @@ type OpenCodeV2CatalogModel = z.infer<typeof OpenCodeV2CatalogModelSchema>
 type ConnectedProviders = z.infer<typeof ConnectedProvidersSchema>
 type ConnectedModel = z.infer<typeof ConnectedModelSchema>
 
+/**
+ * Whether a recording reaches this model as sound. The catalog's word is not enough: opencode
+ * 1.18.31 lists audio for OpenAI's GPT 6.3 Astra, and the package it calls OpenAI with then ends
+ * the turn ("'file part media type audio/wav' functionality not supported").
+ */
+function hearsAudio(model: ConnectedModel): boolean {
+  return model.capabilities?.input?.audio === true && model.api?.npm !== '@ai-sdk/openai'
+}
+
 export class OpenCodeAdapter extends EventEmitter<Events> {
   #processStop: Promise<void> = Promise.resolve()
   readonly #spawn: Spawn
@@ -483,6 +494,8 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #baseUrl: string | undefined
   /** Context sizes read for this server, by `provider/model`. */
   readonly #contextWindows = new Map<string, number | undefined>()
+  /** Whether a model hears a recording, read once per model. */
+  readonly #hearing = new Map<string, boolean>()
   #server: { close(): Promise<void> } | undefined
   #starting: Promise<void> | undefined
   /** Stops a serve that has not printed its URL yet; #server cannot reach it. */
@@ -816,11 +829,13 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
           })
         return
       }
+      const hears = attachments.some(isVoiceMessage) && (await this.#hears(selection.model))
+      if (startState.aborted || this.#turnId !== turnId) return
       startState.sent = true
       await client.session.promptAsync({
         path: { id: sessionId },
         body: {
-          parts: openCodePromptParts(text, attachments),
+          parts: openCodePromptParts(text, attachments, hears),
           ...(model ? { model } : {}),
           ...(variant ? { variant } : {}),
           ...(this.#instructions ? { system: this.#instructions } : {}),
@@ -1024,6 +1039,23 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     return context
   }
 
+  /** Whether a voice message goes to `model` as sound; one OpenCode can't describe gets the file. */
+  async #hears(model: string | undefined): Promise<boolean> {
+    const slash = model?.indexOf('/') ?? -1
+    if (!model || slash <= 0) return false
+    const known = this.#hearing.get(model)
+    if (known !== undefined) return known
+    const connected = await this.#readConnectedProviders(
+      this.#workspacePath || process.cwd(),
+    ).catch(() => undefined)
+    if (!connected) return false
+    const listed = connected.providers.find((provider) => provider.id === model.slice(0, slash))
+      ?.models[model.slice(slash + 1)]
+    const hears = listed !== undefined && hearsAudio(listed)
+    this.#hearing.set(model, hears)
+    return hears
+  }
+
   /**
    * The models of the providers OpenCode reports as connected, newest first.
    * A model of a provider without a credential cannot run, so it is never
@@ -1056,6 +1088,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
               toolCall: model.capabilities?.toolcall,
               textOutput: model.capabilities?.output?.text,
               imageInput: model.capabilities?.input?.image,
+              audioInput: hearsAudio(model),
               isDefault: v2
                 ? v2.defaultModel === id
                 : connected.default?.[provider.id] === model.id,
