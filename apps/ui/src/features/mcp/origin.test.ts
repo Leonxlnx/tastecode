@@ -5,7 +5,7 @@ import { fromText, originTag, removeText, setText } from './origin'
 describe('where one of the agent’s own servers comes from', () => {
   it('tags a project’s shared server Project, and says it is the project’s, not every project’s', () => {
     expect(originTag('project', 'Claude Code')).toBe('Project')
-    expect(setText('project', 'Claude Code')).toBe(`Set outside ${PRODUCT_NAME}.`)
+    expect(setText('project')).toBe(`Set outside ${PRODUCT_NAME}.`)
     expect(fromText('project', 'Claude Code')).not.toContain('every project')
     expect(fromText('project', 'Claude Code')).toContain('Shared with the project')
     expect(removeText('project', 'docs', 'Claude Code')).toBe(
@@ -24,7 +24,8 @@ describe('where one of the agent’s own servers comes from', () => {
   it('keeps the agent’s own settings, for every project, for a user one and one it doesn’t place', () => {
     for (const origin of ['user', undefined] as const) {
       expect(originTag(origin, 'Codex')).toBe('Codex’s own')
-      expect(setText(origin, 'Codex')).toBe('Set in Codex’s own settings.')
+      // Said once: where it comes from is where it is set.
+      expect(setText(origin)).toBe('')
       expect(fromText(origin, 'Codex')).toBe('From Codex’s own settings, so every project gets it.')
       expect(removeText(origin, 'docs', 'Codex')).toContain('Every project loses it')
     }

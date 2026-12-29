@@ -80,6 +80,13 @@ export const AgainIcon = () => (
   </Solid>
 )
 
+/** Something newer than what is here. */
+export const NewerIcon = () => (
+  <Solid cut={<path d="M8 11V5.4M5.6 7.6 8 5.2l2.4 2.4" />}>
+    <Disc />
+  </Solid>
+)
+
 export const ClockIcon = () => (
   <Solid cut={<path d="M8 4.8V8l2.2 1.4" />}>
     <Disc />

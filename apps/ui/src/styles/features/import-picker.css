@@ -949,6 +949,14 @@
   gap: 8px;
 }
 
+.yl-ip__about {
+  flex: 1;
+  min-width: 0;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
 .yl-ip__foot .yl-set__btn {
   display: inline-flex;
   align-items: center;

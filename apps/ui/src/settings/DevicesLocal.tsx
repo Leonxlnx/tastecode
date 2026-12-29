@@ -90,7 +90,9 @@ function LocalRow({
           <span className="yl-set__icon">
             {recipe.kind === 'check' ? <TaskDoneIcon /> : <AgentsIcon />}
           </span>
-          <span className="yl-set__name">{name}</span>
+          <span className="yl-set__name" title={name}>
+            {name}
+          </span>
           <span className="yl-set__tag">{KIND_NAME[recipe.kind]}</span>
           <span className="yl-set__state">
             <span className="yl-set__state-text">

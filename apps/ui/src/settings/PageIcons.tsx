@@ -1,24 +1,18 @@
 /**
- * The icons of Settings' pages (Settings.tsx): a tile in its colour, a little lighter at its top than
- * at its foot and with a rim all round it, and on it one solid white shape. Plain flat tiles were
- * "boring"; a gloss along the top and pictures in two tones were turned down before. Nothing moves.
- * The tiles keep their colour in the dark; GitHub's turns with it, as GitHub's own mark does.
+ * The icons of Settings' pages (Settings.tsx): one solid shape each, in the tone of the words beside it,
+ * as the app's own icons are: no colour, no tile, no gloss. They are drawn on 18 at the size they are
+ * shown, all about as heavy, with what belongs into them cut out in one width. Nothing moves.
  */
 import type { ReactNode } from 'react'
 import { useMaskId } from '../icons'
 import type { SettingsSection } from '../Settings'
 import '../styles/features/settings-icons.css'
 
-/** A square with corners that begin early, drawn on 24. */
-const TILE =
-  'M0 12C0 6.45 0 3.98 1.43 2.33 3.15.15 5.7 0 12 0s8.85.15 10.58 2.33C24 3.98 24 6.45 24 12s0 8.02-1.42 9.67C20.85 23.85 18.3 24 12 24s-8.85-.15-10.57-2.33C0 20.02 0 17.55 0 12'
-
 /** The logo's left brace (features/home/BracesFace.tsx); the right one is its mirror. */
 const BRACE =
   'M392.19 253.44H496.64V357.89H434.18L467.97 482.3 430.08 512 467.97 541.7 434.18 666.11H496.64V770.56H392.19L310.27 676.35 344.06 547.33H300.03V476.67H344.06L310.27 347.65Z'
 
 type Picture = {
-  tile: string
   shape: ReactNode
   /** What is taken out of the shape. */
   cut?: ReactNode
@@ -26,7 +20,6 @@ type Picture = {
 
 const PICTURES: Record<SettingsSection, Picture> = {
   general: {
-    tile: '#6c6c78',
     cut: <circle cx="12" cy="12" r="2.5" />,
     shape: (
       <>
@@ -46,12 +39,10 @@ const PICTURES: Record<SettingsSection, Picture> = {
     ),
   },
   appearance: {
-    tile: '#a34fd4',
     cut: <path d="M12 6.7a5.3 5.3 0 0 0 0 10.6Z" />,
     shape: <circle cx="12" cy="12" r="7.2" />,
   },
   agents: {
-    tile: '#2f74ec',
     cut: (
       <>
         <rect x="8.5" y="11" width="2.2" height="4" rx="1.1" />
@@ -67,7 +58,6 @@ const PICTURES: Record<SettingsSection, Picture> = {
     ),
   },
   models: {
-    tile: '#0d92a6',
     shape: (
       <g className="f-pi__soft">
         <path d="m12 5.3 5.7 2.9L12 11.1 6.3 8.2Z" />
@@ -77,7 +67,6 @@ const PICTURES: Record<SettingsSection, Picture> = {
     ),
   },
   usage: {
-    tile: '#1f9d57',
     shape: (
       <>
         <rect x="5.2" y="12.6" width="3.6" height="6" rx="1.2" />
@@ -87,7 +76,6 @@ const PICTURES: Record<SettingsSection, Picture> = {
     ),
   },
   connections: {
-    tile: '#e8761a',
     shape: (
       <>
         <rect x="8" y="4.6" width="2.2" height="5" rx="1.1" />
@@ -100,7 +88,6 @@ const PICTURES: Record<SettingsSection, Picture> = {
     ),
   },
   skills: {
-    tile: '#dc3f8d',
     shape: (
       <g className="f-pi__soft">
         <path d="M11 7.9C9.6 6.9 7.7 6.5 5.4 6.5v9.6c2.3 0 4.2.4 5.6 1.4Z" />
@@ -109,24 +96,20 @@ const PICTURES: Record<SettingsSection, Picture> = {
     ),
   },
   schedules: {
-    tile: '#e2453f',
     cut: <path className="f-pi__line" d="M12 8.2V12l2.7 1.7" />,
     shape: <circle cx="12" cy="12" r="7.2" />,
   },
   github: {
-    tile: 'light-dark(#25252a, #f2f2f4)',
     shape: (
       <path
-        className="f-pi__turned"
         transform="translate(4.4 4.5) scale(.95)"
         d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
       />
     ),
   },
   browser: {
-    tile: '#1d8fe0',
     cut: (
-      <g className="f-pi__line f-pi__line--thin">
+      <g className="f-pi__line">
         <ellipse cx="12" cy="12" rx="3.1" ry="7.6" />
         <path d="M4 12h16" />
       </g>
@@ -134,12 +117,10 @@ const PICTURES: Record<SettingsSection, Picture> = {
     shape: <circle cx="12" cy="12" r="7.2" />,
   },
   phone: {
-    tile: '#1f9d57',
     cut: <rect x="10.2" y="16.4" width="3.6" height="1.3" rx=".65" />,
     shape: <rect x="7.4" y="4.2" width="9.2" height="15.6" rx="2.6" />,
   },
   devices: {
-    tile: '#5560e0',
     shape: (
       <>
         <rect x="5.8" y="5.8" width="12.4" height="8.8" rx="2" />
@@ -148,16 +129,14 @@ const PICTURES: Record<SettingsSection, Picture> = {
     ),
   },
   import: {
-    tile: '#0d92a6',
-    shape: (
+    cut: (
       <g className="f-pi__line">
-        <path d="M12 5.2v7.4M8.9 9.8l3.1 3.1 3.1-3.1" />
-        <path d="M5.9 14.1v1.8a2.4 2.4 0 0 0 2.4 2.4h7.4a2.4 2.4 0 0 0 2.4-2.4v-1.8" />
+        <path d="M12 8v5M9.4 10.9l2.6 2.6 2.6-2.6M8.7 16.2h6.6" />
       </g>
     ),
+    shape: <rect x="4.8" y="4.8" width="14.4" height="14.4" rx="4" />,
   },
   shortcuts: {
-    tile: '#6c6c78',
     cut: (
       <>
         {[8, 10.67, 13.33, 16].map((x) => (
@@ -169,7 +148,6 @@ const PICTURES: Record<SettingsSection, Picture> = {
     shape: <rect x="4.2" y="6.8" width="15.6" height="10.4" rx="2.8" />,
   },
   about: {
-    tile: '#7754ea',
     shape: (
       <>
         <path transform="translate(5.5 5.2) scale(.0263) translate(-300 -253)" d={BRACE} />
@@ -179,21 +157,14 @@ const PICTURES: Record<SettingsSection, Picture> = {
   },
 }
 
-export function PageIcon({ of, size = 24 }: { of: SettingsSection; size?: number }) {
+export function PageIcon({ of, size = 18 }: { of: SettingsSection; size?: number }) {
   const id = useMaskId('page')
-  const ground = `${id}-ground`
-  const { tile, shape, cut } = PICTURES[of]
+  const { shape, cut } = PICTURES[of]
   return (
-    <svg className="f-pi" data-page={of} width={size} height={size} viewBox="0 0 24 24" aria-hidden>
-      <linearGradient id={ground} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" style={{ stopColor: `color-mix(in oklab, ${tile} 80%, #fff)` }} />
-        <stop offset="1" style={{ stopColor: `color-mix(in oklab, ${tile} 88%, #000)` }} />
-      </linearGradient>
-      <path d={TILE} fill={`url(#${ground})`} />
-      <path className="f-pi__rim" d={TILE} transform="translate(0.5 0.5) scale(0.9583)" />
+    <svg className="f-pi" data-page={of} width={size} height={size} viewBox="3 3 18 18" aria-hidden>
       {cut && (
-        <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
-          <rect width="24" height="24" fill="#fff" />
+        <mask id={id} maskUnits="userSpaceOnUse" x="3" y="3" width="18" height="18">
+          <rect x="3" y="3" width="18" height="18" fill="#fff" />
           <g className="f-pi__cut">{cut}</g>
         </mask>
       )}

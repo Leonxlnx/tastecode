@@ -434,7 +434,9 @@ function PeerRow({
           >
             <span className="yl-set__dot" />
           </span>
-          <span className="yl-set__name">{peer.name}</span>
+          <span className="yl-set__name" title={peer.name}>
+            {peer.name}
+          </span>
           {peer.platform && <span className="yl-set__plan">{platformName(peer.platform)}</span>}
           <span className="yl-set__tag">
             {count > 0

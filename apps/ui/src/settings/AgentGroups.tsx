@@ -19,7 +19,7 @@ import { Fold } from '../Fold'
 import { useState } from 'react'
 import type { FoundAccount } from '@yolren/contracts'
 import { logoFor, useAgents } from '../agents'
-import { ChatIcon, RunningIcon, YouIcon } from '../icons'
+import { ChatIcon, ProfileIcon, RunningIcon } from '../icons'
 import { AgainIcon, HandOnIcon } from './RowIcons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Heading, Toggle } from '../Settings'
@@ -34,6 +34,7 @@ import {
 } from '../features/agentset/store'
 import { ApiConnections } from './ApiConnection'
 import { ComputerUse } from './ComputerUse'
+import { Sign } from './parts'
 import '../styles/features/agentset.css'
 
 /** When a folder was last used, as "used 3 days ago" (in the interface's own words, not the
@@ -49,24 +50,23 @@ function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string
   const [error, setError] = useState('')
   const agents = useAgents()
   const agent = agents.agents.find((one) => one.id === found.agent)
+  const about = `Found in ${found.home}${usedAgo(found.usedAt, Date.now())}`
   return (
     <>
-      <div className="f-agentset-found">
-        <span className="yl-set__icon">
+      <div className="f-set__row f-agentset-found" data-big="">
+        <Sign>
           <ProviderLogo src={logoFor(agent ?? { id: found.agent })} />
-        </span>
+        </Sign>
         <span className="yl-set__words">
           <span className="yl-set__label">
             {agentName} · {found.name}
           </span>
-          <span className="yl-set__about">
-            Found in {found.home}
-            {usedAgo(found.usedAt, Date.now())}
+          <span className="yl-set__about" title={about}>
+            {about}
           </span>
         </span>
         <button
           className="yl-set__btn"
-          data-ink=""
           disabled={busy}
           onClick={() => {
             setBusy(true)
@@ -147,7 +147,7 @@ function HowTheyWork({
             />
             {accounts !== undefined && (
               <Toggle
-                icon={<YouIcon />}
+                icon={<ProfileIcon />}
                 label="Hand work to your other accounts"
                 info="Check that its terms allow it"
                 on={accounts}

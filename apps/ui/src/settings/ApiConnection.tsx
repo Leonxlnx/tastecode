@@ -116,7 +116,9 @@ function ConnectionRow({ connection }: { connection: Connection }) {
           <span className="yl-set__icon">
             <ProviderLogo src={logoFor({ id: `api:${connection.id}`, logo: connection.service })} />
           </span>
-          <span className="yl-set__name">{connection.name}</span>
+          <span className="yl-set__name" title={connection.name}>
+            {connection.name}
+          </span>
           <span className="yl-set__plan">{serviceOf(connection.service).label}</span>
           <span className="yl-set__state" data-high={state.high ? '' : undefined}>
             {state.text}
@@ -284,9 +286,10 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                   placeholder="https://api.example.com/v1"
                   onChange={(url) => setForm({ ...form, url })}
                 />
+                <KeyField value={form.key} onChange={(key) => setForm({ ...form, key })} />
               </div>
               <div className="yl-set__form-row yl-set__form-row--foot">
-                <KeyField value={form.key} onChange={(key) => setForm({ ...form, key })} />
+                <span className="yl-set__about">Your own key, kept on this computer</span>
                 <button
                   className="yl-set__btn yl-set__submit"
                   data-ink=""
