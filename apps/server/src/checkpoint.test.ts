@@ -1368,6 +1368,8 @@ it.runIf(process.platform === 'win32')(
     git('init', independent)
     expect(await checkpointRepository(independent)).not.toBe(common)
   },
+  // Only PowerShell tells the short name, and on a busy runner it alone took over 40 s to start.
+  120_000,
 )
 
 it.each(['checkout', 'git-directory'])(
