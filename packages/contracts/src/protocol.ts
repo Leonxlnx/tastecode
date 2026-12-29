@@ -174,6 +174,11 @@ export const ThreadSettingsSchema = z.object({
   approval: ApprovalModeSchema.optional(),
   /** Absent: the agent asks, and a question waits for as long as it takes. */
   questions: QuestionSettingsSchema.optional(),
+  /**
+   * Another account of its agent the user picked while a turn ran: the chat moves there once
+   * that turn has ended, before its next message (`thread.changeProvider` with `when`).
+   */
+  nextAccountId: AccountIdSchema.optional(),
 })
 export type ThreadSettings = z.infer<typeof ThreadSettingsSchema>
 
@@ -2981,8 +2986,15 @@ export const methods = {
       serviceTier: z.string().optional(),
       effort: z.string().optional(),
       approval: ApprovalModeSchema.optional(),
+      /**
+       * For another account of the chat's own agent while a turn runs: `afterTurn` keeps the
+       * pick and moves the chat when the turn has ended, `stop` stops the turn and then moves
+       * it. The account the chat is on takes such a pick back. Absent, a running turn refuses.
+       */
+      when: z.enum(['afterTurn', 'stop']).optional(),
     }),
-    result: z.object({}),
+    /** `waiting`: the chat moves by itself once its turn has ended. */
+    result: z.object({ waiting: z.literal(true).optional() }),
   },
   /**
    * Points this session can be returned to. One is taken before every turn
