@@ -385,6 +385,7 @@ export function NewDesign() {
       done()
       return
     }
+    slideRailWith(railTo, WITH_PANEL_WIDE)
     panelSliding.current = tween(from, to, WIDE_MS, easePanelIn, frame, done)
   }
 
@@ -471,7 +472,17 @@ export function NewDesign() {
     slideRail(open)
   }
 
+  // Where the sidebar is, or is on its way to.
+  const railGoes = useRef(railOpen)
+  /** The panel comes or goes, and the sidebar with it: off in the same frame, so that the page
+      between them only ever gets narrower, or wider. */
+  const slideRailWith = (railTo: number, pace: Pace) => {
+    const open = railTo > 0
+    if (!peek && open !== railOpen) slideRail(open, pace)
+  }
+
   const slideRail = (open: boolean, pace: Pace | null = DRAWER) => {
+    railGoes.current = open
     const root = shell.current
     const aside = rail.current
     if (!root || !aside) return
@@ -606,6 +617,7 @@ export function NewDesign() {
     peeking.current?.()
     peeking.current = null
     pinning.current = true
+    railGoes.current = true
     hold(false)
     const full = railWidth()
     const inset = cssPx('--nd-card-inset', 8)
@@ -636,17 +648,16 @@ export function NewDesign() {
 
   // Room for the sidebar again, or none any more. Another tab's panel folds it or gives it back at
   // once, as that panel comes up.
-  const tightWas = useRef<{ tight: boolean; on: string; beside: boolean } | null>(null)
+  const tightWas = useRef<{ tight: boolean; on: string } | null>(null)
   useLayoutEffect(() => {
     const was = tightWas.current
-    tightWas.current = { tight, on: pages.on, beside }
+    tightWas.current = { tight, on: pages.on }
     if (!was) {
       if (!railOpen) shell.current?.style.setProperty('--nd-rail-now', '0px')
       return
     }
-    if (was.tight === tight || !railKept) return
-    const withPanel = beside ? WITH_PANEL_IN : kept.open ? WITH_PANEL_WIDE : WITH_PANEL_OUT
-    const pace = was.on !== pages.on ? null : was.beside === beside ? DRAWER : withPanel
+    if (was.tight === tight || !railKept || railGoes.current === !tight) return
+    const pace = was.on === pages.on ? DRAWER : null
     if (tight) return slideRail(false, pace)
     window.clearTimeout(peekTimer.current)
     if (peek) pinPeek()
@@ -960,9 +971,10 @@ export function NewDesign() {
       done()
       return
     }
-    const whole = open ? PANEL_IN_MS : PANEL_OUT_MS
-    const duration = Math.max(140, (whole * Math.abs(to - from)) / full)
-    panelSliding.current = tween(from, to, duration, open ? easePanelIn : easePanelOut, frame, done)
+    const pace = open ? WITH_PANEL_IN : WITH_PANEL_OUT
+    const duration = Math.max(140, (pace.ms * Math.abs(to - from)) / full)
+    slideRailWith(railTo, pace)
+    panelSliding.current = tween(from, to, duration, pace.ease, frame, done)
   }
 
   const toggleRightPanel = () => setPanelOpen(!panel.open)
