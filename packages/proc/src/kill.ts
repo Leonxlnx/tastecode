@@ -804,6 +804,9 @@ function parseWindowsStartTimes(stdout: string): Map<number, string> {
   return result
 }
 
+/** How long PowerShell may take where nothing stands still meanwhile: seconds on a busy PC. */
+const WINDOWS_BACKGROUND_QUERY_MS = 30_000
+
 /** A filtered query only needs start times. A full snapshot also identifies the tree. */
 function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
   const options = {
@@ -815,8 +818,7 @@ function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
     return {
       program: path.win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
       args: ['-NoProfile', '-NonInteractive', '-Command', script],
-      // Nobody waits for the start times, and PowerShell alone can need seconds on a busy PC.
-      options: { ...options, timeout: pids ? 30_000 : 5_000 },
+      options: { ...options, timeout: 5_000 },
       parseSnapshot: parseWindowsProcessSnapshot,
       parseStartTimes: parseWindowsStartTimes,
     }
@@ -840,11 +842,12 @@ function runProcessQuery(
   { program, args, options }: ReturnType<typeof processQuery>,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
+  const timeout = process.platform === 'win32' ? WINDOWS_BACKGROUND_QUERY_MS : options.timeout
   return new Promise((resolve) => {
     execFile(
       systemProgram(program),
       args,
-      { ...options, windowsHide: true, ...(signal ? { signal } : {}) },
+      { ...options, timeout, windowsHide: true, ...(signal ? { signal } : {}) },
       (error, stdout) => resolve(error ? undefined : stdout),
     )
   })
