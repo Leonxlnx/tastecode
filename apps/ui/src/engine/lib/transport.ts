@@ -7,6 +7,7 @@ import {
   reportStartupMilestone,
 } from './server-bridge.js'
 import { clientCapabilities } from './browser-capability.js'
+import { patience } from './patience.js'
 import { parseStartupMethodResult } from './transport-startup-validation.js'
 
 type WireError = { message?: string; detail?: string }
@@ -140,11 +141,19 @@ export interface Transport {
 type Pending = {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
+  /** Ends the wait for its answer; none while one that is sent again waits for the line. */
+  stopWaiting?: (() => void) | undefined
+  /** How long its answer is waited for, and what giving up does. */
+  waitMs: number
+  giveUp: () => void
   sent: boolean
+  /** The whole request, for one that is sent again when the line went before its answer came. */
+  again?: string
   validating?: boolean
   validationBytes?: number
 }
+
+type Queued = { id: string | undefined; payload: string }
 
 export const TRANSPORT_LIMITS = {
   requests: 512,
@@ -153,7 +162,11 @@ export const TRANSPORT_LIMITS = {
   validationFrames: 2_048,
   validationBytes: 16 * 1024 * 1024,
   responseValidationBytes: 128 * 1024 * 1024,
-  connectTimeoutMs: 10_000,
+  /** To this computer: a server that listens and does not answer yet is busy, and dialling
+      anew puts the window at the end of the line. */
+  connectTimeoutMs: 60_000,
+  /** To another one, which may simply not be there. */
+  remoteConnectTimeoutMs: 10_000,
   requestTimeoutMs: 120_000,
   /** A little over the ten minutes the server gives git to write or delete a checkout. */
   checkoutTimeoutMs: 11 * 60_000,
@@ -211,19 +224,45 @@ function timeoutOf(method: MethodName, params: unknown): number {
  */
 export const HEALTHY_TRAFFIC_MS = 5_000
 /**
- * How long the liveness probe may go unanswered, with no other frame either,
- * before the socket counts as dead. The server stops answering while Windows
- * starts a process for it (0.2-3.5 s each, stalls of 5.7 s measured on a busy
- * machine); 500 ms replaced a busy server's socket and failed every request
- * in flight. A server that really went away closes the socket, which
+ * How long the liveness probe may go unanswered, with no other frame either, before a second
+ * socket asks the server whether it answers at all. Silence alone says nothing: on a computer
+ * whose processor is full the server had no turn for 15 s and more, and replacing its socket
+ * then failed every request in flight. A server that really went away closes the socket, which
  * reconnects without this check.
  */
 export const HEALTH_CHECK_TIMEOUT_MS = 10_000
+/** How long the silent socket has once the server has answered the second one: what was asked on
+    it lay there first, so a live one speaks about now. */
+export const PROVEN_SILENCE_MS = 5_000
 
 /** The simulator's first setup may install for ten minutes, and a device then boot for three. */
 const DEVICE_TIMEOUT_MS = 15 * 60_000
-/** An agent may take three minutes to start before the server says that it did not. */
-const AGENT_START_TIMEOUT_MS = 4 * 60_000
+/** An agent may take a quarter of an hour to start on a busy computer before the server says that
+    it did not. The chat says meanwhile that it is starting, and Stop ends the wait. */
+const AGENT_START_TIMEOUT_MS = 20 * 60_000
+
+/**
+ * Requests that do something for the person and that the server does once however often they are
+ * sent (`once` in the protocol): when the line goes before the answer came, they are sent again
+ * on the next one, in their order, and wait for it as long as it takes.
+ */
+const SENT_AGAIN: ReadonlySet<MethodName> = new Set<MethodName>([
+  'thread.start',
+  'thread.sendTurn',
+  'thread.changeProvider',
+  'thread.interrupt',
+  'thread.steerQueuedTurn',
+  'thread.respondToApproval',
+  'thread.respondToUserInput',
+  'thread.setApproval',
+  'thread.setQuestions',
+  'thread.setSettings',
+  'projects.add',
+  'projects.createChatFolder',
+  'attachments.saveImage',
+])
+
+const THIS_COMPUTER = /^wss?:\/\/(127\.|localhost\b|\[::1\])/i
 
 type SlowRequests = { readonly [Method in MethodName]?: number }
 
@@ -277,6 +316,8 @@ export class IndeterminateRequestError extends Error {
 
 class WebSocketTransport implements Transport {
   #url: string
+  /** Names this window's requests across its connections. */
+  #window = crypto.randomUUID()
   /** Set when the desktop started this window's server; no other server is used. */
   #ownProtocol: string | undefined
   #missingServer: MissingServer | undefined
@@ -287,19 +328,23 @@ class WebSocketTransport implements Transport {
   #pending = new Map<string, Pending>()
   /** Ids actually transmitted on the current socket — lost if it drops. */
   #inFlight = new Set<string>()
-  #queue: Array<{ id: string | undefined; payload: string }> = []
+  #queue: Queued[] = []
   #queuedBytes = 0
   #nextId = 1
   #lastSequence = 0
   #state: ConnectionState = 'closed'
   #closedByUs = false
-  #connectTimer: ReturnType<typeof setTimeout> | undefined
+  #stopConnecting: (() => void) | undefined
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined
   #reconnectDelayMs = 0
   #hasOpened = false
   #healthCheck: Promise<void> | undefined
   /** When the current socket last delivered a frame; 0 until it has. */
   #lastFrameAt = 0
+  /** Told when the socket speaks, or is not the socket any more. */
+  #heard = new Set<() => void>()
+  /** Pushes that came before they could be checked and were too many to keep. */
+  #pushesDropped = false
   #validation: TransportValidation | undefined
   #validationLoad: Promise<void> | undefined
   #validationQueue: Array<{ source: WebSocket; channel: string; data: unknown }> = []
@@ -404,7 +449,7 @@ class WebSocketTransport implements Transport {
     // answer in-flight calls. A request left pending here kept its caller's
     // await hanging (and the composer stuck on Stop) until a reload.
     for (const pending of this.#pending.values()) {
-      clearTimeout(pending.timer)
+      pending.stopWaiting?.()
       pending.reject(
         pending.sent
           ? new IndeterminateRequestError(
@@ -421,13 +466,15 @@ class WebSocketTransport implements Transport {
     this.#validationBytes = 0
     this.#responseValidationBytes = 0
     this.#setState('closed')
+    this.#tellHeard()
   }
 
   /**
    * Browser sockets can remain OPEN after a laptop wakes even though the TCP
    * connection underneath is gone. Recent traffic, or a cheap loopback request,
-   * confirms liveness; only a socket that stays silent for the whole timeout is
-   * replaced, instead of leaving every later request stranded on it.
+   * confirms liveness. One that stays silent is replaced only when the server
+   * answers a second socket and not this one, or is not there at all: a server
+   * that is only busy answers neither, and its socket still holds every answer.
    */
   ensureHealthy(timeoutMs = HEALTH_CHECK_TIMEOUT_MS): Promise<void> {
     if (this.#closedByUs || this.#state === 'closed' || this.#state === 'connecting') {
@@ -442,27 +489,70 @@ class WebSocketTransport implements Transport {
 
     const socket = this.#socket
     const frameBefore = this.#lastFrameAt
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let checking!: Promise<void>
-    checking = Promise.race([
-      this.request('system.info', {}).then(() => undefined),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Connection health check timed out.')), timeoutMs)
-      }),
-    ])
-      .catch(() => {
-        // Any frame during the wait, a stream delta or another reply, shows a
-        // live socket on a server that is only slow to answer this one.
-        if (!this.#closedByUs && this.#socket === socket && this.#lastFrameAt === frameBefore) {
-          this.#restartSocket()
-        }
+    // Any frame, a stream delta or another reply, shows a live socket.
+    const silent = () =>
+      !this.#closedByUs && this.#socket === socket && this.#lastFrameAt === frameBefore
+    void this.request('system.info', {}).catch(() => undefined)
+    const checking = this.#silence(silent, (over) => patience(timeoutMs, over))
+      .then(() => (silent() ? this.#silence(silent, (over) => this.#askBeside(over)) : undefined))
+      .then(() => {
+        if (silent()) this.#restartSocket()
       })
       .finally(() => {
-        clearTimeout(timer)
         if (this.#healthCheck === checking) this.#healthCheck = undefined
       })
     this.#healthCheck = checking
     return checking
+  }
+
+  /** Waits until the socket is no longer silent, or what `wait` starts says that it is over. */
+  #silence(silent: () => boolean, wait: (over: () => void) => () => void): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        this.#heard.delete(heard)
+        stop()
+        resolve()
+      }
+      const heard = () => {
+        if (!silent()) done()
+      }
+      this.#heard.add(heard)
+      const stop = wait(done)
+    })
+  }
+
+  /**
+   * Asks the server on a second socket whether it answers at all, and calls `over` once the
+   * silent one is known to be dead: the server spoke here and still not there, or nothing takes
+   * the call. While it is busy neither happens, and nothing is given up.
+   */
+  #askBeside(over: () => void): () => void {
+    let stopWaiting: (() => void) | undefined
+    const beside = this.#dial()
+    const stop = () => {
+      beside.onmessage = null
+      beside.onclose = null
+      stopWaiting?.()
+      beside.close()
+    }
+    beside.onmessage = () => {
+      // The server speaks first on a new connection.
+      stopWaiting ??= patience(PROVEN_SILENCE_MS, over)
+    }
+    beside.onclose = () => {
+      if (!stopWaiting) over()
+    }
+    return stop
+  }
+
+  #dial(): WebSocket {
+    return this.#ownProtocol
+      ? new WebSocket(this.#url, [UNCHECKED_PROTOCOL, this.#ownProtocol])
+      : new WebSocket(this.#url)
+  }
+
+  #tellHeard(): void {
+    for (const listener of this.#heard) listener()
   }
 
   onState(listener: (state: ConnectionState) => void): () => void {
@@ -536,6 +626,10 @@ class WebSocketTransport implements Transport {
     }
     const sequence = String(this.#nextId++)
     const id = scope ? `${scope}/${sequence}` : sequence
+    const again = SENT_AGAIN.has(method)
+    const payload = JSON.stringify(
+      again ? { id, method, params, once: `${this.#window}/${id}` } : { id, method, params },
+    )
     const promise = new Promise<ResultOf<M>>((resolve, reject) => {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return
@@ -548,21 +642,20 @@ class WebSocketTransport implements Transport {
         this.#announceAnswer()
         reject(error)
       }
-      this.#pending.set(id, {
+      const pending: Pending = {
         sent: false,
-        timer: setTimeout(
-          () => {
-            const sent = this.#pending.get(id)?.sent
-            this.#removePending(id)
-            const message = sent
-              ? 'The server did not reply. The operation may have completed; refresh before trying again.'
-              : 'The request expired before it could be sent. Try again when connected.'
-            this.#announceAnswer()
-            reject(sent ? new IndeterminateRequestError(message) : new Error(message))
-            if (sent && !this.#closedByUs) void this.#afterLostAnswer()
-          },
-          timeoutOf(method, params),
-        ),
+        waitMs: timeoutOf(method, params),
+        giveUp: () => {
+          const sent = this.#pending.get(id)?.sent
+          this.#removePending(id)
+          const message = sent
+            ? 'The server did not reply. The operation may have completed; refresh before trying again.'
+            : 'The request expired before it could be sent. Try again when connected.'
+          this.#announceAnswer()
+          reject(sent ? new IndeterminateRequestError(message) : new Error(message))
+          if (sent && !this.#closedByUs) void this.#afterLostAnswer()
+        },
+        ...(again ? { again: payload } : {}),
         resolve: (value) => {
           if (method === 'projects.list') reportStartupMilestone('projects-frame-parsed')
           const startupResult = parseStartupMethodResult(method, value)
@@ -592,11 +685,14 @@ class WebSocketTransport implements Transport {
           this.#loadValidation()
         },
         reject: fail,
-      })
+      }
+      // One that is sent again counts from when it is on the line.
+      if (!again) pending.stopWaiting = patience(pending.waitMs, pending.giveUp)
+      this.#pending.set(id, pending)
     })
     if (this.#pending.size === 1) reportStartupMilestone('requests-busy')
     try {
-      this.#send(JSON.stringify({ id, method, params }), id)
+      this.#send(payload, id)
     } catch (error) {
       const pending = this.#pending.get(id)
       this.#removePending(id)
@@ -607,7 +703,7 @@ class WebSocketTransport implements Transport {
 
   #removePending(id: string): void {
     const pending = this.#pending.get(id)
-    clearTimeout(pending?.timer)
+    pending?.stopWaiting?.()
     this.#responseValidationBytes -= pending?.validationBytes ?? 0
     this.#responses.delete(id)
     this.#pending.delete(id)
@@ -634,7 +730,10 @@ class WebSocketTransport implements Transport {
       if (id) {
         this.#inFlight.add(id)
         const pending = this.#pending.get(id)
-        if (pending) pending.sent = true
+        if (pending) {
+          pending.sent = true
+          if (pending.again) pending.stopWaiting = patience(pending.waitMs, pending.giveUp)
+        }
       }
       return
     }
@@ -656,15 +755,18 @@ class WebSocketTransport implements Transport {
     // to ignore the one warning that actually matters.
     this.#lastSequence = 0
     this.#lastFrameAt = 0
-    const socket = this.#ownProtocol
-      ? new WebSocket(this.#url, [UNCHECKED_PROTOCOL, this.#ownProtocol])
-      : new WebSocket(this.#url)
+    const socket = this.#dial()
     this.#socket = socket
     let opened = false
-    this.#connectTimer = setTimeout(() => {
-      if (this.#socket === socket && socket.readyState === WebSocket.CONNECTING)
-        this.#restartSocket(false)
-    }, TRANSPORT_LIMITS.connectTimeoutMs)
+    this.#stopConnecting = patience(
+      THIS_COMPUTER.test(this.#url)
+        ? TRANSPORT_LIMITS.connectTimeoutMs
+        : TRANSPORT_LIMITS.remoteConnectTimeoutMs,
+      () => {
+        if (this.#socket === socket && socket.readyState === WebSocket.CONNECTING)
+          this.#restartSocket(false)
+      },
+    )
 
     socket.onopen = () => {
       // Same replaced-socket guard as onmessage/onclose: an orphan socket
@@ -709,17 +811,20 @@ class WebSocketTransport implements Transport {
       // reconnect in a zero-delay loop forever.
       this.#reconnectDelayMs = 0
       this.#lastFrameAt = Date.now()
+      this.#tellHeard()
       this.#receive(String(event.data), socket)
     }
 
     socket.onclose = (event) => {
       if (this.#socket !== socket) return
       this.#clearConnectTimer()
-      // Calls already transmitted on this socket can never be answered — the
-      // server's reply died with the connection. Leaving them pending is how
-      // a session got stuck at "starting" forever. Requests still queued
-      // survive and flush on reconnect.
+      // Calls already transmitted on this socket can never be answered on it —
+      // the server's reply died with the connection. Leaving them pending is
+      // how a session got stuck at "starting" forever. Those the server does
+      // once are sent again; requests still queued survive and flush on
+      // reconnect.
       this.#socket = undefined
+      this.#tellHeard()
       this.#rejectInFlight(closeRejectionError(event))
       if (this.#closedByUs) return
       if (!opened && this.#ownServerGone()) return
@@ -744,6 +849,7 @@ class WebSocketTransport implements Transport {
     const socket = this.#socket
     this.#socket = undefined
     if (socket && socket.readyState !== WebSocket.CLOSED) socket.close()
+    this.#tellHeard()
     this.#rejectInFlight()
     if (this.#closedByUs) return
     // A connect that timed out. While the reason is set no socket has opened with the
@@ -756,13 +862,25 @@ class WebSocketTransport implements Transport {
     this.#cancelCaptures()
     this.#validationQueue = []
     this.#validationBytes = 0
-    for (const id of this.#inFlight) {
-      const call = this.#pending.get(id)
-      if (call) {
-        call.reject(error ?? new IndeterminateRequestError('Connection to the server was lost.'))
-      }
-    }
+    const inFlight = [...this.#inFlight]
     this.#inFlight.clear()
+    const again: Queued[] = []
+    for (const id of inFlight) {
+      const call = this.#pending.get(id)
+      if (!call) continue
+      if (!error && call.again) {
+        // Its answer is here and waits for the validators only.
+        if (call.validating) continue
+        call.stopWaiting?.()
+        call.stopWaiting = undefined
+        call.sent = false
+        again.push({ id, payload: call.again })
+        this.#queuedBytes += call.again.length * 2
+      } else
+        call.reject(error ?? new IndeterminateRequestError('Connection to the server was lost.'))
+    }
+    // Before anything asked since, as they were.
+    this.#queue.unshift(...again)
   }
 
   #cancelCaptures(): void {
@@ -794,8 +912,8 @@ class WebSocketTransport implements Transport {
   }
 
   #clearConnectTimer(): void {
-    clearTimeout(this.#connectTimer)
-    this.#connectTimer = undefined
+    this.#stopConnecting?.()
+    this.#stopConnecting = undefined
   }
 
   #receive(raw: string, source: WebSocket): void {
@@ -849,13 +967,7 @@ class WebSocketTransport implements Transport {
     // resync instead of only logging state divergence it cannot repair.
     if (this.#lastSequence !== 0 && sequence !== expected) {
       console.warn(`[transport] push gap: expected ${expected}, got ${sequence}`)
-      for (const listener of this.#sequenceGapListeners) {
-        try {
-          listener(expected, sequence)
-        } catch (error) {
-          console.error('[transport] sequence gap listener failed', error)
-        }
-      }
+      this.#tellGap(expected, sequence)
     }
     this.#lastSequence = sequence
 
@@ -870,16 +982,31 @@ class WebSocketTransport implements Transport {
       this.#dispatchPush(validation, source, channel, data)
       return
     }
+    if (this.#pushesDropped) return
     if (
       this.#validationQueue.length >= TRANSPORT_LIMITS.validationFrames ||
       this.#validationBytes + raw.length * 2 > TRANSPORT_LIMITS.validationBytes
     ) {
-      this.#restartSocket()
+      // All of them are read again once pushes can be checked. A new connection would bring
+      // them no sooner, and fail what is under way on this one.
+      this.#validationQueue = []
+      this.#validationBytes = 0
+      this.#pushesDropped = true
       return
     }
     this.#validationQueue.push({ source, channel, data })
     this.#validationBytes += raw.length * 2
     this.#loadValidation()
+  }
+
+  #tellGap(expected: number, received: number): void {
+    for (const listener of this.#sequenceGapListeners) {
+      try {
+        listener(expected, received)
+      } catch (error) {
+        console.error('[transport] sequence gap listener failed', error)
+      }
+    }
   }
 
   #dispatchPush(
@@ -947,6 +1074,10 @@ class WebSocketTransport implements Transport {
         this.#validationBytes = 0
         for (const push of queued) {
           this.#dispatchPush(validation, push.source, push.channel, push.data)
+        }
+        if (this.#pushesDropped) {
+          this.#pushesDropped = false
+          this.#tellGap(1, this.#lastSequence)
         }
         // Timeout, disconnect and close remove entries from this map. The
         // one loader continuation only parses replies that still have owners.

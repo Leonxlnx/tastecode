@@ -44,7 +44,10 @@ describe('connection handshake deadline', () => {
     transport.connect()
     const first = Socket.instances[0]!
     const pending = transport.request('projects.list', {})
-    await vi.advanceTimersByTimeAsync(10_001)
+    // A server that is only busy takes the call late: dialling anew would lose its place.
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.connectTimeoutMs - 1)
+    expect(Socket.instances).toEqual([first])
+    await vi.advanceTimersByTimeAsync(2)
     expect(first.readyState).toBe(Socket.CLOSED)
     const replacement = Socket.instances.at(-1)!
     expect(replacement).not.toBe(first)
@@ -61,7 +64,8 @@ describe('connection handshake deadline', () => {
   })
 
   it('bounds reconnect handshakes too and cancels the timer after opening or closing', async () => {
-    const transport = new Transport('ws://127.0.0.1:4311')
+    // Another computer may simply not be there, so it is dialled again sooner.
+    const transport = new Transport('ws://192.168.1.20:4311')
     transport.connect()
     Socket.instances[0]!.open()
     await vi.advanceTimersByTimeAsync(10_001)
