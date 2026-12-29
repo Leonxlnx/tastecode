@@ -1932,7 +1932,8 @@ hidden; elsewhere, and where that window can't be had, in the main one. In his f
   folder.
 - `styles/chat.css`: the mark of the message in view is 12 px long where the column reaches to it
   (was 16 at every width: 2 px off the cards); the changes chip's icon stands on the others' line
-  when its words are gone.
+  when its words are gone; in a window under 500 px high the working line scrolls with the chat (it
+  stood on the question of the card that waits).
 
 ### Removed here (13)
 

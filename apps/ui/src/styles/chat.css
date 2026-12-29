@@ -408,6 +408,15 @@ html[data-render='soft'] .yl-thread__scroll {
   padding: 0 0 0 0;
 }
 
+/* In a low window it scrolls away with the rest: held there, it stood on the question or the
+   buttons of the very card that waits for you. */
+@media (height < 500px) {
+  .yl-thread__now {
+    position: relative;
+    top: auto;
+  }
+}
+
 /* The page's own ground behind it, only while it stands over something. */
 @container yl-now scroll-state(stuck: top) {
   .yl-thread__now > .yl-now::before {
