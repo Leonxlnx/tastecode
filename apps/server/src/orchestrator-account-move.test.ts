@@ -47,6 +47,7 @@ type StandIn = AgentSession & {
   knows: () => string[]
   finish(answer?: string, status?: 'completed' | 'interrupted' | 'failed'): void
   ask(id: string): void
+  question(id: string): void
   helper(running: boolean): void
   /** The agent begins a turn nobody asked for, as at the report of a helper. */
   begins(): void
@@ -183,6 +184,27 @@ function computer(
           type: 'approval.requested',
           request: { id: approvalId, kind: 'command', command: 'pnpm test', createdAt: Date.now() },
         }),
+      question: (id) =>
+        emit({
+          type: 'user_input.requested',
+          request: {
+            id,
+            turnId: running!,
+            questions: [
+              {
+                id: 'which',
+                header: 'Tests',
+                question: 'Which tests?',
+                allowOther: true,
+                secret: false,
+                options: null,
+              },
+            ],
+            autoResolutionMs: null,
+            createdAt: Date.now(),
+          },
+        }),
+      respondToUserInput: (id, answers) => log.push(`answered ${id}: ${answers['which']?.join()}`),
       backgroundAgents: () => agents,
       backgroundTasks: () => [],
       onBackgroundTasksChanged: (listener) => {
@@ -559,6 +581,26 @@ describe('switching the account of an open chat', () => {
     },
   )
 
+  it('still moves when what was written after the Stop is taken back by another one', async () => {
+    const { id, move, send, sessions, behaviour, log, orchestrator, on } = await chatWithATurn()
+    behaviour.slowStop = true
+    await send(id, 'Now the tests')
+    await orchestrator.interrupt(id)
+    const written = send(id, 'Only the unit tests')
+    void written.catch(() => undefined)
+    await settle()
+    await expect(move(id, 'work')).resolves.toBe(true)
+    await orchestrator.interrupt(id)
+    await expect(written).rejects.toThrow('cancelled')
+    expect(sessions).toHaveLength(1)
+
+    sessions[0]!.finish('Half of the tests', 'interrupted')
+    await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
+    await settle()
+    expect(sessions.map(({ disposed }) => disposed)).toEqual([true, false])
+    expect(log.filter((line) => line.includes('Only the unit tests'))).toEqual([])
+  })
+
   it('sends a held message where the chat moves to when the user picks it out', async () => {
     const database = path.join(mkdtempSync(path.join(root, 'store-')), 'app.db')
     const before = await chatWithATurn({ store: new Store(database) })
@@ -614,6 +656,21 @@ describe('switching the account of an open chat', () => {
     orchestrator.respondToApproval(id, 'ask-1', 'approve')
 
     expect(log).toContain(`answered ask-1 for ${id}`)
+    expect(on(id)).toBe('default')
+    sessions[0]!.finish('Tests done')
+    await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
+  })
+
+  it('leaves an open question answerable until the turn has ended', async () => {
+    const { id, move, send, sessions, log, orchestrator, on } = await chatWithATurn()
+    await send(id, 'Now the tests')
+    sessions[0]!.question('question-1')
+    await settle()
+
+    await expect(move(id, 'work')).resolves.toBe(true)
+    orchestrator.respondToUserInput(id, 'question-1', { which: ['The unit tests'] })
+
+    expect(log).toContain('answered question-1: The unit tests')
     expect(on(id)).toBe('default')
     sessions[0]!.finish('Tests done')
     await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
@@ -968,6 +1025,65 @@ describe('a chat that is busy with something else than its turn', () => {
     expect(after.sessions.filter(({ disposed }) => !disposed)).toHaveLength(1)
     await closeAll()
     after.store.close()
+  })
+})
+
+describe('a chat whose agent is brought back while its next message is written', () => {
+  /** The app was closed after one turn, and the chat is open again. */
+  async function reopened(pick = false) {
+    const database = path.join(mkdtempSync(path.join(root, 'store-')), 'app.db')
+    const before = await chatWithATurn({ store: new Store(database) })
+    if (pick) {
+      await before.send(before.id, 'Now the tests')
+      await before.move(before.id, 'work')
+    }
+    await closeAll()
+    before.store.close()
+    const after = computer({ store: new Store(database), homes: before.homes })
+    open.push(after.orchestrator)
+    after.store.recoverInterruptedThreads()
+    const prepare = () => after.orchestrator.prepareThread(before.id, async () => undefined)
+    return { ...after, id: before.id, prepare }
+  }
+
+  it.each(['is there', 'still starts'])(
+    'ends that agent when the account is changed right after the first letter (it %s)',
+    async (how) => {
+      const { id, prepare, move, send, sessions, behaviour, log, on, store } = await reopened()
+      let go!: () => void
+      if (how === 'still starts') behaviour.resumeGate = new Promise((resolve) => (go = resolve))
+      else go = () => undefined
+      const prepared = prepare().catch(() => undefined)
+      await settle()
+
+      const moved = move(id, 'work')
+      await settle()
+      go()
+      await prepared
+      await expect(moved).resolves.toBe(false)
+
+      expect(on(id)).toBe('work')
+      await vi.waitFor(
+        () => expect(sessions.filter(({ disposed }) => !disposed)).toHaveLength(1),
+        PATIENT,
+      )
+      await send(id, 'Go on')
+      expect(sessions.at(-1)!.knows()).toEqual(['Rename the loader', 'Renamed it', 'Go on'])
+      expect(log.filter((line) => line.includes(': '))).toEqual(['work: Go on'])
+      expect(log.filter((line) => line.startsWith('BESIDE'))).toEqual([])
+      await closeAll()
+      store.close()
+    },
+  )
+
+  it('brings back the one of the account picked before the app was closed', async () => {
+    const { id, prepare, send, log, on, store } = await reopened(true)
+    await prepare()
+    await vi.waitFor(() => expect(on(id)).toBe('work'), PATIENT)
+    await send(id, 'Go on')
+    expect(log).toEqual(['work opened', 'work: Go on'])
+    await closeAll()
+    store.close()
   })
 })
 
