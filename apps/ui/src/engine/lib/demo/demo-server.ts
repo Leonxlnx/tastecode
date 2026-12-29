@@ -1235,6 +1235,7 @@ export class DemoServer {
               id,
               provider: 'claude-code',
               label,
+              home: `/accounts/${id}`,
               managed: true,
               email,
               plan,
