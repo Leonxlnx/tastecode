@@ -44,6 +44,10 @@
       "types": "./dist/network-links.d.ts",
       "default": "./dist/network-links.js"
     },
+    "./patience": {
+      "types": "./dist/patience.d.ts",
+      "default": "./dist/patience.js"
+    },
     "./priority": {
       "types": "./dist/priority.d.ts",
       "default": "./dist/priority.js"

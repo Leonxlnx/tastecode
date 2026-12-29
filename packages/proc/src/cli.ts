@@ -12,6 +12,7 @@ import {
   resolveWindowsExecutableAsync,
   systemProgram,
 } from './locate.js'
+import { patience } from './patience.js'
 
 export { invalidateCommandCache } from './locate.js'
 
@@ -402,7 +403,7 @@ function capture(
     const finish = (result: CapturedCli | Error, leave = false) => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
+      limit.end()
       // Handlers keep draining pipes but cannot retain more output after failure.
       stdout = ''
       stderr = ''
@@ -416,12 +417,12 @@ function capture(
         else resolve(result)
       }, reject)
     }
-    const timer = setTimeout(() => {
+    const limit = patience(timeoutMs, () => {
       finish(
         new Error(`${label ?? 'The CLI'} did not answer within ${timeLimit(timeoutMs)}.`),
         onTimeout === 'leave',
       )
-    }, timeoutMs)
+    })
     const append = (chunk: string, stream: 'stdout' | 'stderr') => {
       if (settled) return
       const size = Buffer.byteLength(chunk)
