@@ -439,11 +439,25 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
     expect(commands).toHaveLength(4)
   })
 
+  it('only confirms it while the index says the same', async () => {
+    const take = () => gitCommands(() => takeSnapshot(repo, { retainIn: 'turns' }))
+    const { result: first } = await take()
+    expect(first.clean).toBe(true)
+
+    const again = await take()
+    expect(again.commands.sort()).toEqual(['rev-parse', 'status'])
+    expect(again.result).toEqual(first)
+
+    // An edit the status does not name, as the index was told to leave it out.
+    git('update-index', '--assume-unchanged', 'tracked.txt')
+    write('tracked.txt', 'kept out of git status\n')
+    const { result: marked } = await take()
+    expect(git('show', `${marked.commit}:tracked.txt`)).toBe('kept out of git status\n')
+  })
+
   describe('that has changes', () => {
     /** HEAD and the status, the index steps, the tree, the commit and its ref. */
     const WHOLE = 8
-    /** HEAD, the status and the ref. */
-    const CONFIRMED = 3
     const take = () => gitCommands(() => takeSnapshot(repo, { retainIn: 'turns' }))
 
     it('takes few git runs, and only confirms the last one while nothing changed', async () => {
@@ -454,9 +468,38 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
       expect(treeOf(first.result.commit)).toBe(fullSnapshotTree())
 
       const again = await take()
-      expect(again.commands.sort()).toEqual(['rev-parse', 'status', 'update-ref'])
-      expect(again.commands).toHaveLength(CONFIRMED)
+      // The refs that keep it are there already: nothing is written.
+      expect(again.commands.sort()).toEqual(['rev-parse', 'status'])
       expect(again.result).toEqual(first.result)
+    })
+
+    it('keeps the last one for a namespace that has none of it yet, or lost it', async () => {
+      write('tracked.txt', 'changed\n')
+      const { result: first } = await gitCommands(() => takeSnapshot(repo))
+      const ref = `refs/harness/checkpoints/turns/${first.commit}`
+      expect(git('for-each-ref', ref)).toBe('')
+
+      expect((await take()).commands.sort()).toEqual(['rev-parse', 'status', 'update-ref'])
+      expect(git('rev-parse', ref).trim()).toBe(first.commit)
+
+      // In a pack, where git reads it but no file of its own says so.
+      git('pack-refs', '--all')
+      expect((await take()).commands).toContain('update-ref')
+      expect(git('rev-parse', ref).trim()).toBe(first.commit)
+    })
+
+    it('builds one for two that ask at once', async () => {
+      write('tracked.txt', 'changed\n')
+      write('new.txt', 'new\n')
+      const { result, commands } = await gitCommands(() =>
+        Promise.all([
+          takeSnapshot(repo, { retainIn: 'turns' }),
+          takeSnapshot(repo, { retainIn: 'turns' }),
+        ]),
+      )
+      expect(result[1]).toEqual(result[0])
+      expect(treeOf(result[0].commit)).toBe(fullSnapshotTree())
+      expect(commands.filter((command) => command === 'write-tree')).toHaveLength(1)
     })
 
     it.each([

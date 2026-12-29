@@ -1610,7 +1610,7 @@ export function ChatView({
             <Tasks tasks={tasks} />
           </div>
         </div>
-        <ContinueRow chat={summary} info={info} items={data.items} onOpen={onFork} />
+        <ContinueRow chat={summary} info={info} items={data.items} onSay={say} onOpen={onFork} />
         <div
           className="yl-acc yl-thread__queue"
           data-open={queued.length > 0 || undefined}

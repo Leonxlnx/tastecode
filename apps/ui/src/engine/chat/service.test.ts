@@ -3309,21 +3309,23 @@ describe('what else the window asks', () => {
     ])
   })
 
-  it('keeps a working chat on its account', async () => {
+  it('leaves a working chat’s move to the server, which makes it after the turn', async () => {
     const { service, asked } = engine({
       'thread.history': () => ({
         events: [{ seq: 1, event: started() }],
         running: true,
         page: { olderCursor: null, snapshotSeq: 1 },
       }),
-      'thread.changeProvider': () => ({}),
+      'thread.changeProvider': () => ({ waiting: true }),
     })
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
     service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
     await wait()
-    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', accountId: 'work', when: 'afterTurn' }),
+    ])
   })
 
   it('renames, and deletes a chat only when no work would be lost', async () => {
@@ -4055,10 +4057,12 @@ describe('a message on its way before its turn starts', () => {
 
   it('shows the turn running again when the kept Stop is refused', async () => {
     let take: () => void = () => {}
+    let refuse: () => void = () => {}
     const { service, of, transport } = engine({
       'thread.sendTurn': () =>
         new Promise((resolve) => (take = () => resolve({ queued: false, turnId: 't1' }))),
-      'thread.interrupt': () => Promise.reject(new Error('the agent refused')),
+      'thread.interrupt': () =>
+        new Promise((_, reject) => (refuse = () => reject(new Error('the agent refused')))),
     })
     service.handle({ type: 'chat.watch' })
     await wait()
@@ -4070,6 +4074,7 @@ describe('a message on its way before its turn starts', () => {
     transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
     await wait()
     expect(stateOf(of, 'th-1')).toBe('idle')
+    refuse()
     take()
     await wait(FLUSH_MS)
     expect(stateOf(of, 'th-1')).toBe('running')

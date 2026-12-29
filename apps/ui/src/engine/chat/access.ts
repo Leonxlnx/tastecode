@@ -18,6 +18,8 @@ export type PendingMove = {
 /** An account move started by `chat.setup { account }`, tracked so messages behind it abort on failure. */
 export type AccountMove = {
   target: string
+  /** Stops the turn under way instead of waiting for its end. */
+  now?: true
   failed?: unknown
   /** The later pick that took its place before it was made: refused, it is refused too. */
   by?: AccountMove

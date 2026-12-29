@@ -388,7 +388,7 @@ describe('chat.helpers', () => {
 })
 
 describe('chat.helper', () => {
-  async function live() {
+  async function live(interrupt = () => ({})) {
     const child: { seq: number; event: DomainEvent }[] = [
       {
         seq: 1,
@@ -428,7 +428,7 @@ describe('chat.helper', () => {
           ? { events: child, running: true }
           : { events: [], running: false, page: { olderCursor: null, snapshotSeq: 0 } },
       'thread.respondToApproval': () => ({}),
-      'thread.interrupt': () => ({}),
+      'thread.interrupt': interrupt,
     })
     setup.send({ type: 'chat.watch' })
     await wait()
@@ -515,6 +515,51 @@ describe('chat.helper', () => {
       { threadId: 'child-1', approvalId: 'ap-1', decision: 'approve' },
     ])
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'child-1' }])
+  })
+
+  it('ends its turn at the press on Stop, and shows nothing it still says after that', async () => {
+    const { send, transport, of } = await live()
+    const says = (id: string, seq: number) =>
+      transport.emit('subagent.event', {
+        threadId: 'child-1',
+        parentThreadId: 'th-1',
+        seq,
+        event: {
+          type: 'item.completed',
+          item: {
+            id,
+            turnId: 'k1',
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            text: `Words of ${id}`,
+            createdAt: 5,
+          },
+        },
+      })
+    says('before', 3)
+    await wait(30)
+    send({ type: 'chat.stop', chat: 'h:c1' })
+    const told = () => JSON.stringify(of('chat.events').filter(({ chat }) => chat === 'h:c1'))
+    // At once, not with the next look at what came in.
+    await wait()
+    expect(told()).toContain('"state":"stopped"')
+    says('after', 4)
+    await wait(60)
+    expect(told()).toContain('Words of before')
+    expect(told()).not.toContain('Words of after')
+  })
+
+  it('shows it going on again when it could not be stopped', async () => {
+    const { send, of } = await live(() => {
+      throw new Error('no such chat')
+    })
+    send({ type: 'chat.stop', chat: 'h:c1' })
+    await wait(60)
+    const last = of('chat.history').filter(({ chat }) => chat === 'h:c1')
+    expect(last).toHaveLength(2)
+    expect(JSON.stringify(last.at(-1)?.items)).not.toContain('"state":"stopped"')
+    expect(JSON.stringify(of('chat.events').at(-1))).toContain('no such chat')
   })
 
   it('answers what a helper of the helper asks, in the chat that asks', async () => {

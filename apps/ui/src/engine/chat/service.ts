@@ -108,7 +108,6 @@ import { commandAskKey, commandEcho, resolveCommandTarget, type CommandsAsk } fr
 import { collectSearchHits } from './search-hits'
 import { createWaiting } from './waiting'
 import {
-  ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
   IMAGE_NOT_ATTACHED,
   MAYBE_NOT_SENT,
@@ -128,6 +127,7 @@ import {
   notStopped,
   SECRET_ANSWER,
   tooBig,
+  SWITCHED_ACCOUNT,
   switchedTo,
   switchingTo,
 } from './words'
@@ -323,6 +323,8 @@ type Open = {
   asking: boolean
   /** That Stop, once the server was asked for it: done when it answered. */
   stopAsked?: Promise<void> | undefined
+  /** The last Stop the server was asked for, until it answers. */
+  stopSent?: Promise<unknown> | undefined
   /** How many messages to it are on their way: sent from the window, not yet answered by the
       server. */
   onTheWay: number
@@ -346,6 +348,8 @@ type Open = {
   /** Stop was pressed while such a message waited: it and those behind it stay until you send
       again (`stopped`), or until the turn starts of a waiting one you sent (`picked`). */
   held?: 'stopped' | 'picked' | undefined
+  /** Stop ended the turn under way here, and the server has not said yet that it has ended. */
+  cutting?: boolean
   /** This window asked for the end of the turn under way, by Stop or by Send now. */
   endsTurn?: boolean
   /** That request, until a turn starts or ends: a message sent on it waits for this one. */
@@ -773,8 +777,19 @@ export function createChatService(deps: {
   function applySettings(chat: Open, threadId: string, settings: ThreadSettings) {
     chat.settings = settings
     if (settings.approval) chat.confirmedMode = modeOf(settings.approval)
-    chat.mirror.patchInfo({ setup: setupOf(chat, projects.session(threadId)) })
+    chat.mirror.patchInfo({
+      setup: setupOf(chat, projects.session(threadId)),
+      ...nextAccountOf(chat),
+    })
     schedule(chat)
+  }
+
+  /** The account picked for the chat that it is not on yet, as the server has it, where that is
+      not what the window shows. A pick on its way to the server stays as it was picked. */
+  function nextAccountOf(chat: Open): Pick<ChatInfo, 'nextAccount'> {
+    if (chat.account || chat.accountMove) return {}
+    const next = chat.settings.nextAccountId ?? null
+    return (chat.mirror.info.nextAccount ?? null) === next ? {} : { nextAccount: next }
   }
 
   /** Reconciles an open chat when another client (or a lost-reply move) moved it on the server. */
@@ -855,6 +870,7 @@ export function createChatService(deps: {
       "Switched to Claude Code · fable"). Until the agents' list has come, the agent's proper
       name and the model's id; `renameNotices` words the line again when the list comes. */
   function noticeText(notice: ProviderNotice): string {
+    if (notice.accountOnly) return SWITCHED_ACCOUNT
     const where = whereOf(notice)
     return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
   }
@@ -1075,7 +1091,14 @@ export function createChatService(deps: {
     }
     const eventAt = Date.now()
     if (touchesActivity(event)) activityAt.set(threadId, eventAt)
+    // Stopped here before it ended: a message sent since is still on its way.
+    const sentSince =
+      event.type === 'turn.completed' &&
+      event.turnId === chat?.mirror.cutting &&
+      lives.get(threadId)?.starting === true
     let changed = track(lives, threadId, event, eventAt)
+    if (sentSince) sending(lives, threadId, true)
+    if (event.type === 'turn.completed' && chat) chat.cutting = false
     if (
       event.type === 'approval.resolved' &&
       waited &&
@@ -1134,7 +1157,11 @@ export function createChatService(deps: {
         }
       }
       if (chat.returned.size > 0) arrived(chat)
+      // Stop was pressed for the message this turn is for: it ends here as it starts.
+      if (event.type === 'turn.started' && lives.get(threadId)?.stopping) cut(chat)
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
+        // Read again once somebody looks at it anew: nothing is added under the eye.
+        if (chat.mirror.short) chat.stale = 'whole'
         chat.elsewhere = false
         // Stopped from the phone, another window or before an update: what waits here stays too.
         turnEnded(chat, event)
@@ -1501,13 +1528,23 @@ export function createChatService(deps: {
       chat.settings = { ...chat.settings, approval: history.approval }
     if (chat.settings.approval) chat.confirmedMode = modeOf(chat.settings.approval)
     chat.elsewhere = !history.running && history.runningElsewhere === true
-    const under = history.running || chat.elsewhere
+    // Still the turn that Stop ended here: the server is at it, or never heard of that Stop.
+    const cutHere = history.running && chat.mirror.cutting !== undefined
+    if (cutHere) {
+      // One it has yet to answer is that Stop: a second would be for what was sent since.
+      if (!chat.stopSent) {
+        chat.stopAsked = undefined
+        void askStop(chat, chat.thread!)
+      }
+    } else cutDone(chat, history.running)
+    const under = (history.running && !cutHere) || chat.elsewhere
     // The log can end mid-turn with nothing under way (the app was closed on it).
     if (!under && chat.mirror.running) chat.mirror.stopped()
     const info: Partial<ChatInfo> = {
       setup: setupOf(chat, entry),
       can: canOf(sourceOf(chat.source), chat.elsewhere),
       older: chat.older !== null,
+      ...nextAccountOf(chat),
     }
     if (!chat.movedLocally) info.account = entry?.session.accountId || 'default'
     if (under && !chat.mirror.info.since) info.since = Date.now()
@@ -1535,6 +1572,8 @@ export function createChatService(deps: {
     else if (waitList.rests(chat)) notPicked(chat)
     rested(chat)
     if (chat.stale) behind(chat)
+    // A turn that Stop cut short ended in what was read: as after its end heard live.
+    else if (chat.mirror.short) chat.stale = 'whole'
     if (chat.wantAll) askOlder(chat, true)
   }
 
@@ -1615,7 +1654,9 @@ export function createChatService(deps: {
       // the server too when it didn't say its queue just now.
       for (const said of chat.mirror.unsaid(!queue))
         if (!mirror.has(said.id)) mirror.addUser(said.id, said.parts, said.at, said.queued === true)
+      const cutHere = chat.mirror.cutting !== undefined && mirror.goesOn(chat.mirror.cutting)
       chat.mirror = mirror
+      if (cutHere) mirror.cutTurn()
       chat.unread = undefined
       chat.settings = newestSettings(chat, askedSettings)
       chat.older = olderCursor
@@ -1745,9 +1786,12 @@ export function createChatService(deps: {
     chat.queueWhileRead = undefined
     chat.settingsWhileRead = undefined
     try {
-      const [tail, asked] = await Promise.all([
+      const [tail, asked, settings] = await Promise.all([
         request('thread.history', { threadId, ...unseen(chat), afterSeq: cursor }),
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
+        // The chat may have moved to another account meanwhile, or have one picked: by itself
+        // after its turn, or in another window.
+        request('thread.settings', { threadId }).catch(() => undefined),
       ])
       const queue = newestQueue(chat, asked)
       const pushedSettings = takeSettingsWhileRead(chat)
@@ -1755,6 +1799,7 @@ export function createChatService(deps: {
       // The server found the conversation changed under it: what's here is no longer it.
       if (tail.reset) return load(chat)
       if (pushedSettings) chat.settings = pushedSettings.settings
+      else if (settings) chat.settings = settings
       const missed = [...tail.events, ...chat.buffer.splice(0)]
       for (const { seq, event } of missed) chat.mirror.apply(event, seq)
       endedUnheard(chat, missed)
@@ -2187,6 +2232,7 @@ export function createChatService(deps: {
     const before = chat.move
     const pendingMove = before?.agent !== chat.source ? before : undefined
     const account = pendingMove ? pendingMove.account : chat.account
+    const now = chat.accountMove?.now
     chat.account = undefined
     chat.move = undefined
     if (before && !pendingMove) keepPick(chat, before)
@@ -2275,14 +2321,18 @@ export function createChatService(deps: {
         effectiveMode = activeMove ? runnableModeFor(sourceOf(to), activeMove.mode ?? mode) : mode
         chosen = choice(moveSetup, to)
         try {
-          await request('thread.changeProvider', {
+          const { waiting } = await request('thread.changeProvider', {
             threadId,
             provider: ref.provider,
             ...(ref.agent ? { agent: ref.agent } : {}),
             ...(account ? { accountId: account } : {}),
             approval: MODES[effectiveMode] ?? 'ask',
             ...chosen,
+            // Another account waits for the turn under way on the server, which says when the
+            // chat has moved.
+            ...(pendingMove ? {} : { when: now ? ('stop' as const) : ('afterTurn' as const) }),
           })
+          if (waiting) return
           break
         } catch (error) {
           uncertain = isIndeterminate(error)
@@ -2386,9 +2436,19 @@ export function createChatService(deps: {
     else if (last) turnEnded(chat, last.event)
   }
 
+  function sendStop(chat: Open, threadId: string): Promise<unknown> {
+    const sent = request('thread.interrupt', { threadId })
+    chat.stopSent = sent
+    const answered = () => {
+      if (chat.stopSent === sent) chat.stopSent = undefined
+    }
+    sent.then(answered, answered)
+    return sent
+  }
+
   /** Asks the server to end the turn under way. */
   function endTurn(chat: Open, threadId: string): Promise<unknown> {
-    const asked = request('thread.interrupt', { threadId })
+    const asked = sendStop(chat, threadId)
     chat.endsTurn = true
     chat.ending = asked
     // Not taken: the next one asks anew.
@@ -2398,6 +2458,40 @@ export function createChatService(deps: {
       if (!isIndeterminate(error)) chat.endsTurn = false
     })
     return asked
+  }
+
+  /** Stop ends the turn in the window from the press on: the server hears of it only as soon as
+      it gets to it, seconds later on a busy computer, and words went on coming until then. */
+  function cut(chat: Open) {
+    if (!chat.thread || chat.elsewhere) return
+    const runs = chat.mirror.cutTurn() || lives.get(chat.thread)?.running === true
+    if (!runs) return
+    chat.cutting = true
+    restsNow(chat.thread)
+    flush(chat)
+  }
+
+  /** The list shows a chat whose turn runs at rest from the press on. */
+  function restsNow(threadId: string) {
+    if (!lives.has(threadId)) lives.set(threadId, renewed(undefined, true))
+    if (stopping(lives, threadId, true)) tellList()
+  }
+
+  /** The server is done with that Stop: the chat stands as it says from here. `runs`: its turn
+      goes on after all. */
+  function stopOver(threadId: string, runs: boolean) {
+    const live = lives.get(threadId)
+    if (!live?.stopping) return
+    Object.assign(live, { stopping: false, running: runs, heard: projects.heard() })
+    tellList()
+  }
+
+  function cutDone(chat: Open, runs = false) {
+    if (!chat.cutting) return
+    chat.cutting = false
+    chat.mirror.cutOver()
+    if (chat.thread) stopOver(chat.thread, runs)
+    schedule(chat)
   }
 
   /** Stop holds what waits here as the server holds its own queue. A message under way to
@@ -2574,6 +2668,7 @@ export function createChatService(deps: {
           throw error
         } finally {
           if (accountMove && chat.accountMove === accountMove) chat.accountMove = undefined
+          if (accountMove) accountSettled(chat)
         }
         if (item.yielded) return pending.yieldActive(chat.ui, id)
         if (item.cancelled) return finishPending()
@@ -2874,9 +2969,11 @@ export function createChatService(deps: {
       target.mirror.patchInfo({ since: Date.now() })
       tellList()
     }
+    // A turn that Stop ended is none to wait for: this one goes next, and looks it.
+    const live = lives.get(target.thread ?? '')
     const waits =
       target.mirror.running ||
-      lives.get(target.thread ?? '')?.running === true ||
+      (live?.running === true && !live.stopping) ||
       connection.state !== 'open' ||
       target.held !== undefined
     const at = Date.now()
@@ -2924,15 +3021,31 @@ export function createChatService(deps: {
   function askStop(chat: Open, threadId: string): Promise<void> {
     // Asked before: that turn may have ended since, and the next one's end is not this Stop's.
     if (!chat.stopAsked) chat.endsTurn = true
-    chat.stopAsked ??= request('thread.interrupt', { threadId }).then(
-      () => undefined,
+    const { stops } = chat
+    chat.stopAsked ??= sendStop(chat, threadId).then(
+      () => {
+        if (chat.stops === stops) cutDone(chat)
+      },
       (error: unknown) => {
         // The message it was for may still go: then it is asked for once more.
         chat.stopAsked = undefined
-        note(chat, notStopped(why(error)))
+        return stopFailed(chat, error)
       },
     )
     return chat.stopAsked
+  }
+
+  /** The Stop was refused: the turn runs on, and the chat shows it again as the server has it.
+      With the connection gone the reconnect asks for the Stop once more (finishRead). */
+  async function stopFailed(chat: Open, error: unknown): Promise<void> {
+    const refused = !isIndeterminate(error)
+    if (refused && chat.cutting) {
+      cutDone(chat, true)
+      await reread(chat)
+    }
+    if (refused && chat.mirror.running) release(chat)
+    waitList.stopRefused(chat)
+    note(chat, notStopped(why(error)))
   }
 
   function stop(ui: string) {
@@ -2976,15 +3089,23 @@ export function createChatService(deps: {
     if (chat) {
       hold(chat)
       waitList.stopping(chat)
-      chat.mirror.stopAsked()
+      cut(chat)
     }
+    // One that is not open here: only the list shows it.
+    if (!chat && projects.session(threadId)?.session.running) restsNow(threadId)
+    const stops = chat?.stops
     const asked = chat && ends ? endTurn(chat, threadId) : request('thread.interrupt', { threadId })
-    asked.catch((error: unknown) => {
-      if (!chat) return
-      if (!isIndeterminate(error) && chat.mirror.running) release(chat)
-      waitList.stopRefused(chat)
-      note(chat, notStopped(why(error)))
-    })
+    asked.then(
+      () => {
+        if (!chat) stopOver(threadId, false)
+        // The server ends a stopped turn before it answers.
+        else if (chat.stops === stops) cutDone(chat)
+      },
+      (error: unknown) => {
+        if (chat) void stopFailed(chat, error)
+        else stopOver(threadId, true)
+      },
+    )
   }
 
   /**
@@ -3216,6 +3337,14 @@ export function createChatService(deps: {
     keepPick(chat, pick)
   }
 
+  /** A picked account is with the server, or was refused: the box shows what the server has. */
+  function accountSettled(chat: Open) {
+    const next = nextAccountOf(chat)
+    if (next.nextAccount === undefined) return
+    chat.mirror.patchInfo(next)
+    flush(chat)
+  }
+
   function applyChoice(target: ChatSetup | PendingMove, change: Partial<ChatSetup>) {
     if (change.model !== undefined) target.model = change.model
     if (change.effort !== undefined) target.effort = change.effort
@@ -3297,25 +3426,29 @@ export function createChatService(deps: {
       flush(chat)
     }
 
-    // Another account of its agent: the chat moves there now. The server refuses while a
-    // turn runs or messages wait; any message queued behind a failed move aborts.
-    if (change.account && change.account !== chat.mirror.info.account && !chat.move) {
-      if (chat.mirror.running) {
-        note(chat, ACCOUNT_LATER)
-        // What was written after it, while the log was read, waits for the account it named.
-        const owed = laterWaits.get(change)?.account
-        if (owed) owed.failed = new Error(ACCOUNT_LATER)
-      } else if (fromLoad && chat.onTheWay > 0) {
+    // Another account of its agent: the chat moves there now, or by itself once the turn under
+    // way has ended (`accountWhen`: that turn is stopped for it). The account it is on takes such
+    // a pick back. Any message queued behind a refused move aborts.
+    const goingTo = chat.account ?? chat.accountMove?.target ?? chat.settings.nextAccountId
+    if (
+      change.account &&
+      !chat.move &&
+      (change.account !== (goingTo ?? chat.mirror.info.account) || (goingTo && change.accountWhen))
+    ) {
+      const now = change.accountWhen === 'now' ? { now: true as const } : {}
+      chat.mirror.patchInfo({ nextAccount: change.account })
+      schedule(chat)
+      if (fromLoad && chat.onTheWay > 0) {
         // A send is already waiting in chat.chain behind chat.reading: let deliver()'s own
         // moveIfAsked() perform the account move before thread.sendTurn.
         chat.account = change.account
-        const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
+        const accountMove = laterWaits.get(change)?.account ?? { target: change.account, ...now }
         // A message can wait for the pick before this one, which is not made any more.
         if (chat.accountMove && chat.accountMove !== accountMove) chat.accountMove.by = accountMove
         chat.accountMove = accountMove
       } else {
         chat.account = change.account
-        const accountMove = laterWaits.get(change)?.account ?? { target: change.account }
+        const accountMove = laterWaits.get(change)?.account ?? { target: change.account, ...now }
         chat.accountMove = accountMove
         chat.chain = chat.chain.then(() => {
           // It moves to the newest pick, and is refused for that one too.
@@ -3328,6 +3461,7 @@ export function createChatService(deps: {
             })
             .finally(() => {
               if (chat.accountMove === accountMove) chat.accountMove = undefined
+              accountSettled(chat)
             })
         })
       }
@@ -3779,6 +3913,12 @@ export function createChatService(deps: {
           info: blankInfo(DEFAULT_SETUP),
           missing: true,
         })
+      case 'chat.prepare': {
+        const threadId = threadOf(message.chat)
+        // A server from before this has no such request; the chat then starts as it did.
+        if (threadId) void request('thread.prepare', { threadId }).catch(() => undefined)
+        return
+      }
       case 'chat.stop':
         return stop(message.chat)
       case 'chat.queued':

@@ -2582,6 +2582,38 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   bottom: 5px;
 }
 
+/* While the agent works and something is written, Send has its place back and Stop stands beside
+   it, quietly. The model makes room at the same pace, so nothing jumps. */
+.yl-chat[data-docked] {
+  --yl-aside: 0px;
+}
+
+.yl-chat[data-docked] .yl-chat__card[data-aside] {
+  --yl-aside: calc(var(--yl-send) + var(--yl-send-gap));
+}
+
+.yl-chat[data-docked] .yl-chat__send[data-stop] {
+  right: calc(var(--yl-send-gap) + var(--yl-aside));
+  transition:
+    right 320ms var(--nd-glide),
+    color 180ms ease;
+}
+
+.yl-chat[data-docked] .yl-chat__card[data-aside] > .yl-chat__send[data-stop] {
+  --yl-send-fill: var(--yl-chat-hover);
+  color: var(--nd-text);
+}
+
+.yl-chat[data-docked] .yl-chat__model {
+  transition: margin-right 320ms var(--nd-glide);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-chat[data-docked] :is(.yl-chat__send[data-stop], .yl-chat__model) {
+    transition: none;
+  }
+}
+
 .yl-chat__note {
   position: absolute;
   right: 4px;

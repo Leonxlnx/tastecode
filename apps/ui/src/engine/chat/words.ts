@@ -196,6 +196,8 @@ export const switchedTo = (where: string) => `Switched to ${where}`
     New; the words are the owner's call (report w21-handoff). */
 export const switchingTo = (where: string, afterTurn: boolean) =>
   afterTurn ? `Switching to ${where} after this turn` : `Switching to ${where}…`
+/** The chat goes on with another account of its agent; the window adds which one. New. */
+export const SWITCHED_ACCOUNT = 'Switched account'
 export const newSession = (where: string) =>
   `New ${where} session: the saved one could not be reopened, so the chat so far was carried over`
 
@@ -230,9 +232,6 @@ export const notStopped = (why: string) => `The turn wasn’t stopped: ${why}`
 /** A chat on an agent can't move to an API connection (the server has no way to). New. */
 export const NO_MOVE_TO_CONNECTION =
   'a chat can’t move to an API connection. Start a new chat to use it.'
-/** A chat can't move to another account while a turn runs. New. */
-export const ACCOUNT_LATER =
-  'The chat stays on its account while a turn is under way. Pick the other one again when it has ended.'
 /** Sending an earlier message again in other words isn't there on the server yet. New. */
 export const NO_EDIT = 'Changing an earlier message isn’t available yet.'
 /** What an answered question shows for an answer typed hidden (a password, a key). New. */

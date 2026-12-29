@@ -690,6 +690,10 @@ export function startServer(
     // Its next message names the model the chat shows, so the chat must show this one.
     onModelSwitched: (threadId, model) =>
       adoptTurnSettings(threadId, { ...store.threadSettings(threadId), model }),
+    onAccountPick: (threadId, moved) => {
+      if (moved) chatMoved(threadId)
+      announceSettings(threadId)
+    },
     providerBinary: async (provider) => (await providerService()).providerBinary(provider),
     defaultSkillsRoot: defaultSkillsRoot(),
     onModelsChanged: (provider, agent, accountId) =>
@@ -1061,7 +1065,8 @@ export function startServer(
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
             worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
-            canImport: () => historySessionStarts === 0,
+            // Nor while a chat moves: the copy of its session belongs to no chat until it has.
+            canImport: () => historySessionStarts === 0 && !orchestrator.isMovingChat(),
             attachmentsDir: importedAttachments,
             changed: (threadIds) => {
               if (!historyClosing) {
@@ -1621,6 +1626,17 @@ export function startServer(
       console.warn(`[server] project list change sent without its chats: ${messageOf(error)}`)
       return {}
     }
+  }
+
+  /**
+   * The saved copy of the session a chat left stays its own; the new session's copy is linked
+   * by the next scan. That scan is scheduled, not run now: it reads every saved session, and
+   * the first turn on the new provider is about to start.
+   */
+  function chatMoved(threadId: string): void {
+    providerHistoryReady?.forget(threadId)
+    store.markThreadThisRun(threadId, 'started')
+    historySchedule.activity()
   }
 
   /** Tells every client a chat's setup, after any change to it. */
@@ -2656,6 +2672,22 @@ export function startServer(
         return {}
       }
 
+      case 'thread.prepare': {
+        const p = parseParams(method, params)
+        // A chat whose turn runs in the agent's own app stays with that.
+        if (!providerHistoryReady?.runningElsewhere(p.threadId))
+          void orchestrator
+            .prepareThread(p.threadId, async () => {
+              await loadProviderHistory(p.threadId)
+            })
+            .catch((error: unknown) =>
+              console.log(
+                `[prepare] ${p.threadId}: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            )
+        return {}
+      }
+
       case 'thread.settle': {
         const p = parseParams(method, params)
         return { lifecycle: orchestrator.settleThread(p.threadId) }
@@ -2977,24 +3009,16 @@ export function startServer(
 
       case 'thread.changeProvider': {
         const p = parseParams(method, params)
-        await orchestrator.changeProvider(p.threadId, {
-          provider: p.provider,
-          agent: p.agent,
-          accountId: p.accountId,
-          model: p.model,
-          serviceTier: p.serviceTier,
-          effort: p.effort,
-          approval: p.approval,
-        })
-        // The saved copy of the session the chat left stays its own; the new
-        // session's copy is linked by the next scan. That scan is scheduled,
-        // not run now: it reads every saved session, and the first turn on
-        // the new provider is about to start.
-        providerHistoryReady?.forget(p.threadId)
-        store.markThreadThisRun(p.threadId, 'started')
-        historySchedule.activity()
-        store.setThreadSettings(p.threadId, p)
-        announceSettings(p.threadId)
+        const { threadId, when, ...target } = p
+        const before = store.thread(threadId)?.accountId
+        if (when && (await orchestrator.switchAccount(threadId, target, when)))
+          return { waiting: true }
+        if (!when) await orchestrator.changeProvider(threadId, target)
+        // Taking a pick back leaves the chat where it is.
+        else if (store.thread(threadId)?.accountId === before) return {}
+        chatMoved(threadId)
+        store.setThreadSettings(threadId, p)
+        announceSettings(threadId)
         return {}
       }
 

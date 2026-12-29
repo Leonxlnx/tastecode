@@ -16,8 +16,8 @@ export type Live = {
       starting (seconds, on a chat's first message after the app starts). It counts as
       working, so the working line and Stop show from the moment it's sent. */
   starting: boolean
-  /** Stop was pressed while a message of yours was on its way: the chat is at rest at once,
-      and the turn that message starts is stopped as soon as it does (service.ts). */
+  /** Stop was pressed: the chat is at rest at once. Its turn has not ended on the server yet, or,
+      where a message of yours was on its way, is stopped as soon as it starts (service.ts). */
   stopping: boolean
   failed: boolean
   /** Asks and questions waiting for you. */
@@ -31,7 +31,7 @@ export type Live = {
 }
 
 /** App asks (`app-ask-`) intentionally outlive their turn until explicitly resolved. */
-const isAppAsk = (id: string) => id.startsWith('app-ask-')
+export const isAppAsk = (id: string) => id.startsWith('app-ask-')
 
 const clearTurnApprovals = (approvals: Set<string>) => {
   for (const id of [...approvals]) if (!isAppAsk(id)) approvals.delete(id)
@@ -135,13 +135,11 @@ export function answered(lives: Map<string, Live>, threadId: string): { ended: b
   return { ended: false }
 }
 
+const asks = (live: Live) => live.approvals.size > 0 || live.inputs.size > 0
+
 /** Whether what's noted for a chat says nothing the server's own list doesn't. */
 export const atRest = (live: Live) =>
-  !live.running &&
-  !live.starting &&
-  !live.stopping &&
-  live.approvals.size === 0 &&
-  live.inputs.size === 0
+  !live.running && !live.starting && !live.stopping && !asks(live)
 
 /** A message of yours is on its way to a chat (`on`), or no longer (the turn started, it
     waits in the queue, or it wasn't sent). Whether the chat's state changed. */
@@ -171,7 +169,8 @@ export function stopping(lives: Map<string, Live>, threadId: string, on: boolean
  */
 export function stateOf(session: ServerSession, live: Live | undefined): ChatState {
   if (live) {
-    if (live.approvals.size > 0 || live.inputs.size > 0) return 'waiting'
+    // What a stopped turn still asks goes with it; the app's own asks stay.
+    if (live.stopping ? [...live.approvals].some(isAppAsk) : asks(live)) return 'waiting'
     if (!live.stopping && (live.running || live.starting)) return 'running'
     if (live.failed) return 'failed'
     return 'idle'

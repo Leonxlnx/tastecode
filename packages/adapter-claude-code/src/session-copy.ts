@@ -1,11 +1,10 @@
-import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
-import { createReadStream, createWriteStream, realpathSync } from 'node:fs'
-import { mkdir, rename, rm } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { finished } from 'node:stream/promises'
-import { findClaudeSessionFile, LineSplitter } from './history.js'
-import { CARRIED_FROM } from './usage-history.js'
+import { setTimeout as delay } from 'node:timers/promises'
+import { copyRecords, recordCarrier } from './carried-records.js'
+import { findClaudeSessionFile } from './history.js'
+import { carrySessionFiles, planNames } from './session-files.js'
 
 /** Claude Code 2.1.306 shortens a longer folder name with a hash of its own. */
 const PROJECT_FOLDER_LENGTH = 200
@@ -27,6 +26,19 @@ export function claudeProjectFolder(cwd: string): string | undefined {
   return name.length <= PROJECT_FOLDER_LENGTH ? name : undefined
 }
 
+/** How long a move waits for Claude Code to save the end of the conversation. */
+export const CLAUDE_SAVE_WAIT_MS = 10_000
+const LOOK_AGAIN_MS = 200
+
+export type ClaudeSessionTarget = { configDir: string; sessionId: string; cwd: string }
+
+export type ClaudeCopyOptions = {
+  /** The `uuid` of a record the copy has to hold, as `ClaudeCodeAdapter.savedThrough` names it. */
+  through?: string | undefined
+  /** How long to wait for that record. */
+  waitMs?: number | undefined
+}
+
 /**
  * Writes a saved session into a config folder as a new session for `to.cwd`,
  * as `claude --resume <id> --fork-session --session-id <new>` does: the same
@@ -36,66 +48,71 @@ export function claudeProjectFolder(cwd: string): string | undefined {
  * be the same folder, or two accounts' folders. The answers it copies are
  * marked, because their usage counts where they were given.
  *
+ * Claude Code writes a transcript a little after it says that a turn ended, on
+ * a busy computer seconds after: with `through`, the copy waits for that record
+ * and rejects when it does not come.
+ *
  * Resolves the copy's path, or undefined when `from` holds no transcript of
  * the session.
  */
 export async function copyClaudeSession(
   sessionId: string,
   from: string,
-  to: { configDir: string; sessionId: string; cwd: string },
+  to: ClaudeSessionTarget,
+  { through, waitMs = CLAUDE_SAVE_WAIT_MS }: ClaudeCopyOptions = {},
+  /** Sees every record as it is saved in `from`. */
+  visit?: (line: Buffer) => void,
 ): Promise<string | undefined> {
-  const source = await findClaudeSessionFile(sessionId, { configDir: from })
+  const deadline = performance.now() + waitMs
+  let source = await findClaudeSessionFile(sessionId, { configDir: from })
+  while (!source && through !== undefined && performance.now() < deadline) {
+    await delay(LOOK_AGAIN_MS)
+    source = await findClaudeSessionFile(sessionId, { configDir: from })
+  }
   if (!source) return undefined
   const project = claudeProjectFolder(to.cwd)
   if (project === undefined) throw new Error('The working folder path is too long to carry on.')
   const folder = path.join(path.resolve(to.configDir), 'projects', project)
   const target = path.join(folder, `${to.sessionId}.jsonl`)
-  // Written beside its final name, so a reader never meets half a transcript.
-  const partial = path.join(folder, `.${to.sessionId}.${randomUUID()}.partial`)
   await mkdir(folder, { recursive: true })
-  // Read raw bytes and split on LF/CR only: Node 24's readline also splits on U+2028/U+2029,
-  // which JSON.stringify leaves unescaped and would slice a transcript record in two.
-  const input = createReadStream(source)
-  const output = createWriteStream(partial, { encoding: 'utf8', flags: 'wx', mode: 0o600 })
-  const named = `"sessionId":"${sessionId}"`
-  const renamed = (line: string): string => {
-    if (!line.includes(named)) return line
-    try {
-      const record: unknown = JSON.parse(line)
-      if (
-        record !== null &&
-        typeof record === 'object' &&
-        'sessionId' in record &&
-        record.sessionId === sessionId
-      )
-        return JSON.stringify({
-          ...record,
-          sessionId: to.sessionId,
-          ...('type' in record && record.type === 'assistant' ? { [CARRIED_FROM]: sessionId } : {}),
-        })
-    } catch {
-      // A record cut short by a concurrent write is copied as it is; Claude Code skips it.
-    }
-    return line
-  }
-  const writeLine = async (bytes: Buffer): Promise<void> => {
-    const line = bytes.toString('utf8')
-    if (!output.write(`${renamed(line)}\n`)) await once(output, 'drain')
-  }
-  try {
-    const lines = new LineSplitter()
-    for await (const chunk of input as AsyncIterable<Buffer>) {
-      for (const line of lines.push(chunk)) await writeLine(line)
-    }
-    for (const line of lines.end()) await writeLine(line)
-    output.end()
-    await finished(output)
-    await rename(partial, target)
-  } catch (error) {
-    input.destroy()
-    output.destroy()
-    await rm(partial, { force: true })
-    throw error
-  }
+  const carry = recordCarrier(sessionId, to.sessionId)
+  await copyRecords(
+    source,
+    target,
+    (line) => {
+      visit?.(line)
+      return carry(line)
+    },
+    through === undefined ? undefined : { uuid: through, deadline },
+  )
   return target
+}
+
+/**
+ * Copies a saved session as `copyClaudeSession` does, and with it what Claude Code keeps
+ * beside the transcript and reads by the session (see `carrySessionFiles`). `remove` takes
+ * all of it back, for a copy that could not be opened: Claude Code would list one that no chat
+ * runs on among its sessions.
+ */
+export async function carryClaudeSession(
+  sessionId: string,
+  from: string,
+  to: ClaudeSessionTarget,
+  options: ClaudeCopyOptions = {},
+): Promise<{ remove: () => Promise<void> } | undefined> {
+  const plans = planNames()
+  const copy = await copyClaudeSession(sessionId, from, to, options, plans.observe)
+  if (!copy) return undefined
+  const source = await findClaudeSessionFile(sessionId, { configDir: from })
+  const removeFiles = await carrySessionFiles(
+    { configDir: path.resolve(from), sessionId, ...(source ? { transcript: source } : {}) },
+    { configDir: path.resolve(to.configDir), sessionId: to.sessionId, transcript: copy },
+    plans.names,
+  )
+  return {
+    remove: async () => {
+      await rm(copy, { force: true }).catch(() => undefined)
+      await removeFiles()
+    },
+  }
 }
