@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { Item, ItemStatus } from '@harness/contracts'
+import { COMPACTING, compactedLine, type Item, type ItemStatus } from '@harness/contracts'
 import { z } from 'zod'
 import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { jsonWithoutBinary } from './binary-content.js'
@@ -363,10 +363,7 @@ export function mapThreadItem(
       return {
         ...base,
         type: 'notice',
-        text:
-          context.status === 'started'
-            ? 'Compacting the conversation'
-            : 'Compacted the conversation',
+        text: context.status === 'started' ? COMPACTING : compactedLine(),
       }
     case 'unknown':
       return { ...base, type: 'unknown', text: `[${item.wireType}]` }

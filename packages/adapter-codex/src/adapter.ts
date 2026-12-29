@@ -2699,7 +2699,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     for (const item of open.values()) {
       // Without text, so the output and answer that streamed in stay as they arrived.
       const { text: _streamed, ...started } = item
-      this.emit('event', { type: 'item.completed', item: { ...started, status } })
+      // A compaction Codex never finished: the turn says itself how it ended.
+      const ended = item.type === 'notice' ? 'failed' : status
+      this.emit('event', { type: 'item.completed', item: { ...started, status: ended } })
     }
   }
 
