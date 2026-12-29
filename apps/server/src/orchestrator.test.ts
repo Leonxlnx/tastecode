@@ -6862,8 +6862,12 @@ describe('several sessions at once', () => {
     await expect(stopping).resolves.toBeUndefined()
     expect(sessions[0]!.interrupted).toBe(true)
 
+    // It starts once the agent has ended what it was told to stop.
     prepared()
-    await expect(later).resolves.toMatchObject({ queued: true })
+    sessions[0]!.turnIds.push('s2-turn')
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+    await expect(later).resolves.toEqual({ queued: false, turnId: 's2-turn' })
+    expect(sessions[0]!.sent).toEqual(['running', 'later'])
   })
 
   it('leaves alone a turn that a prompt sent after the Stop started', async () => {
@@ -11810,6 +11814,26 @@ describe('rolling a session back', () => {
       } finally {
         take.mockRestore()
         await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('leaves no git at work in the folder once the server has stopped', async () => {
+      const { orchestrator, store } = harness()
+      const take = watched()
+      try {
+        writeFileSync(path.join(repo, 'file.txt'), 'nobody will send this\n')
+        await orchestrator.startThread('codex', repo)
+        let over = false
+        const taken = take.mock.results[0]!.value as Promise<unknown>
+        void taken.then(
+          () => (over = true),
+          () => (over = true),
+        )
+        await orchestrator.disposeAll()
+        expect(over).toBe(true)
+      } finally {
+        take.mockRestore()
         store.close()
       }
     })

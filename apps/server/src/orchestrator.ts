@@ -882,6 +882,9 @@ export class Orchestrator {
   #turnStartSnapshots = new Map<string, { repoPath: string; commit: string }>()
   /** Restore points begun beside the start of the agent whose turn they are for. */
   #earlySnapshots = new Map<string, EarlySnapshot>()
+  /** The git runs behind those and behind `prepareThread`, which end with the server. */
+  #readingAhead = new Set<Promise<void>>()
+  #snapshotsAhead = new AbortController()
   /**
    * The files each chat's running turn reported changing, as the agent named them, by the item
    * that reported each: an edit that then failed or was refused leaves the list again.
@@ -7652,14 +7655,29 @@ export class Orchestrator {
   #snapshotEarly(repoPath: string): EarlySnapshot | undefined {
     const mark = existsSync(repoPath) ? this.#checkoutAccess.mark(repoPath) : undefined
     if (mark === undefined) return undefined
-    const taken = takeSnapshot(repoPath, { retainIn: this.#store.checkpointNamespace })
-    // Its failure is the checkpoint's to report.
-    const over = taken.then(
+    const taken = takeSnapshot(repoPath, {
+      retainIn: this.#store.checkpointNamespace,
+      signal: this.#snapshotsAhead.signal,
+    })
+    return {
+      repoPath,
+      mark,
+      taken,
+      over: this.#readsAhead(repoPath, taken),
+      goodUntil: Number.POSITIVE_INFINITY,
+    }
+  }
+
+  /** Git reads a checkout before anybody waits for it. Its failure is for the checkpoint to report. */
+  #readsAhead(repoPath: string, snapshot: Promise<Snapshot>): Promise<void> {
+    const over = snapshot.then(
       () => undefined,
       () => undefined,
     )
     this.#checkoutAccess.reading(repoPath, over)
-    return { repoPath, mark, taken, over, goodUntil: Number.POSITIVE_INFINITY }
+    this.#readingAhead.add(over)
+    void over.then(() => this.#readingAhead.delete(over))
+    return over
   }
 
   /** The restore point begun for this chat's next turn, if it still says how the folder stood
@@ -9379,8 +9397,10 @@ export class Orchestrator {
     this.#cancelResumingPrompts('turn cancelled by panic stop or shutdown')
     // An agent still starting belongs to no session yet, so nothing below would end it.
     for (const generation of this.#resumeGenerations.values()) generation.stop.abort()
-    // Their git runs work in the checkouts.
-    await Promise.allSettled(this.#turnDiffBuilds.values())
+    // Their git runs work in the checkouts. What was only read ahead is of no use any more.
+    this.#snapshotsAhead.abort()
+    await Promise.allSettled([...this.#turnDiffBuilds.values(), ...this.#readingAhead])
+    this.#snapshotsAhead = new AbortController()
     this.#subagents.dispose()
     this.#until.dispose()
     this.#questions.dispose()

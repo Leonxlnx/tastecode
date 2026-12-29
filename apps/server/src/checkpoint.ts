@@ -143,6 +143,8 @@ export async function takeSnapshot(
     ignoredFiles?: readonly string[]
     maxUntrackedBytes?: number
     timeoutMs?: number
+    /** Calls off the runs that read and store files; the snapshot then fails. */
+    signal?: AbortSignal
   } = {},
 ): Promise<Snapshot> {
   const retainIn = options.retainIn
@@ -160,6 +162,7 @@ export async function takeSnapshot(
   // prompt. A checkout that matches HEAD needs only a status, and so does one that has not
   // changed since its last snapshot (Taken).
   const [base, status] = await Promise.all([snapshotBase(repoPath), cleanStatus(repoPath, scope)])
+  options.signal?.throwIfAborted()
   // Before the first commit there is no HEAD; snapshots then start from the empty tree.
   const head = base.head
   const backoff = timedOutSnapshots.get(place)
@@ -231,7 +234,12 @@ export async function takeSnapshot(
         .filter(Boolean)
         .join(path.delimiter)
     }
-    const temporary = { cwd: repoPath, env, timeoutMs } satisfies GitOptions
+    const temporary = {
+      cwd: repoPath,
+      env,
+      timeoutMs,
+      ...(options.signal ? { signal: options.signal } : {}),
+    } satisfies GitOptions
     // Seed from HEAD so the snapshot is a diff against it rather than a tree
     // built from nothing.
     const seeded =
