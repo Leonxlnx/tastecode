@@ -1,14 +1,17 @@
 import { EventEmitter } from 'node:events'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type {
-  ApprovalDecision,
-  ApprovalMode,
-  Capabilities,
-  DomainEvent,
-  Item,
-  McpServerConfig,
-  Model,
-  Thread,
+import {
+  COMPACTING,
+  compactedLine,
+  notCompactedLine,
+  type ApprovalDecision,
+  type ApprovalMode,
+  type Capabilities,
+  type DomainEvent,
+  type Item,
+  type McpServerConfig,
+  type Model,
+  type Thread,
 } from '@harness/contracts'
 import {
   JsonRpcValueSchema,
@@ -94,6 +97,9 @@ const PiEventSchema = z.object({
   result: JsonRpcValueSchema.optional(),
   partialResult: JsonRpcValueSchema.optional(),
   isError: z.boolean().optional(),
+  /** Of a compaction's end. */
+  aborted: z.boolean().optional(),
+  errorMessage: z.string().optional(),
 })
 
 const ExtensionUiRequestSchema = z.object({
@@ -122,6 +128,9 @@ const PartialTruncationSchema = z.object({
 type PiResponse = z.infer<typeof PiResponseSchema>
 type PiMessage = z.infer<typeof PiMessageSchema>
 type PiEvent = z.infer<typeof PiEventSchema>
+
+/** The open item of a compaction. */
+const COMPACTION = 'compaction'
 
 /** A tool's `text` is its row as Pi last sent it, and `total` the UTF-8 bytes its output ends. */
 type OpenItem = { item: Item; text: string; total?: number }
@@ -548,10 +557,12 @@ export class PiAdapter extends EventEmitter<Events> {
       // Before 0.80.4 nothing follows its end, so this alone promises no agent_settled.
       this.#compacting = true
       this.#agentRunSeq += 1
+      this.#startCompaction(turnId)
       return
     }
     if (event.type === 'compaction_end' || event.type === 'auto_compaction_end') {
       this.#compacting = false
+      this.#endCompaction(event)
       if (event.willRetry === true) {
         this.#pendingError = undefined
         this.#agentRunSeq += 1
@@ -666,6 +677,34 @@ export class PiAdapter extends EventEmitter<Events> {
       type: 'item.completed',
       item: { ...open.item, status: 'completed', text: open.text },
     })
+  }
+
+  /** A line of the chat, as every agent's compaction is one. */
+  #startCompaction(turnId: string): void {
+    if (this.#items.has(COMPACTION)) return
+    const item: Item = {
+      id: `${turnId}-compaction-${++this.#itemCounter}`,
+      turnId,
+      type: 'notice',
+      status: 'started',
+      text: COMPACTING,
+      createdAt: Date.now(),
+    }
+    this.#items.set(COMPACTION, { item, text: COMPACTING })
+    this.emit('event', { type: 'item.started', item })
+  }
+
+  /** Without a word of how it went (`event`) the turn ended in it, and says itself how. */
+  #endCompaction(event?: PiEvent): void {
+    const open = this.#items.get(COMPACTION)
+    if (!open) return
+    this.#items.delete(COMPACTION)
+    const why = event?.errorMessage?.trim().split('\n', 1)[0]
+    const item: Item =
+      !event || event.aborted
+        ? { ...open.item, status: 'failed' }
+        : { ...open.item, status: 'completed', text: why ? notCompactedLine(why) : compactedLine() }
+    this.emit('event', { type: 'item.completed', item })
   }
 
   #startTool(toolCallId: string, name: string, args: JsonRpcValue | undefined): void {
@@ -788,6 +827,7 @@ export class PiAdapter extends EventEmitter<Events> {
   #finishTurn(): void {
     const turnId = this.#activeTurnId
     if (!turnId) return
+    this.#endCompaction()
     for (const key of this.#items.keys()) this.#completeItem(key)
     if (this.#pendingError) {
       this.#turnFailed = true

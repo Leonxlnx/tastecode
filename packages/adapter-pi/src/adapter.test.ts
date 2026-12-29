@@ -448,6 +448,50 @@ describe('Pi adapter', () => {
     await adapter.dispose()
   })
 
+  it('tells a compaction as one line of the chat, and how it went', async () => {
+    const child = new FakeChild()
+    attachRpc(child, [{ type: 'agent_start' }, { type: 'compaction_start' }])
+    const adapter = new PiAdapter({ spawn: () => child })
+    const lines: string[] = []
+    const ids = new Set<string>()
+    adapter.on('event', (event) => {
+      if (event.type !== 'item.started' && event.type !== 'item.completed') return
+      if (event.item.type !== 'notice') return
+      ids.add(event.item.id)
+      lines.push(`${event.item.status}: ${event.item.text}`)
+    })
+    const send = async (...sent: object[]) => {
+      child.stdout.write(sent.map((event) => JSON.stringify(event)).join('\n') + '\n')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Go')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(lines).toEqual(['started: Compacting the conversation'])
+    await send({ type: 'compaction_end', willRetry: true })
+    expect(lines.splice(0)).toEqual([
+      'started: Compacting the conversation',
+      'completed: Compacted the conversation',
+    ])
+    expect(ids.size).toBe(1)
+
+    await send(
+      { type: 'auto_compaction_start' },
+      { type: 'auto_compaction_end', willRetry: true, errorMessage: 'No API key\nat run' },
+    )
+    expect(lines.splice(0).at(-1)).toBe(
+      'completed: The conversation could not be compacted: No API key',
+    )
+    // One it was stopped in did not happen, nor one the turn ended in.
+    await send(
+      { type: 'compaction_start' },
+      { type: 'compaction_end', willRetry: true, aborted: true },
+    )
+    expect(lines.splice(0).at(-1)).toBe('failed: Compacting the conversation')
+    expect(ids.size).toBe(3)
+    await adapter.dispose()
+  })
+
   it('ends the turn of an older Pi that compacts and sends no agent_settled', async () => {
     const child = new FakeChild()
     const frames: object[] = [
