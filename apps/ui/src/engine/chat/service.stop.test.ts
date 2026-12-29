@@ -1,0 +1,209 @@
+// Stop ends the turn in the window from the press, however long the server takes to hear it.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  approvalRequested,
+  approvalResolved,
+  createChatHarness,
+  deferred,
+  itemCompleted,
+  itemStarted,
+  makeModel,
+  makeProject,
+  makeRoster,
+  makeSession,
+  makeSource,
+  runningHistory,
+  turnCompleted,
+  turnStarted,
+  type Answers,
+} from './chat.test-support'
+import { FLUSH_MS } from './service'
+
+const roster = makeRoster(
+  [makeSource('codex', 'Codex', {}, [makeModel('gpt-5.5', 'GPT-5.5', true)])],
+  { source: 'codex', model: 'gpt-5.5' },
+)
+const PROJECTS = [
+  makeProject([
+    makeSession({ id: 'th-1', running: true, status: 'working' }),
+    makeSession({ id: 'th-2', running: true, status: 'working' }),
+  ]),
+]
+const wait = (ms = FLUSH_MS) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => void vi.useRealTimers())
+
+/** A chat in the middle of a turn, on a server that answers a Stop when told. */
+async function working(answers: Answers = {}) {
+  const heard = deferred()
+  const h = createChatHarness({
+    roster,
+    projects: PROJECTS,
+    connect: true,
+    defaultSetup: { agent: 'codex', model: 'gpt-5.5', effort: '', mode: 'ask' },
+    defaults: {
+      'thread.history': () => runningHistory(),
+      'thread.interrupt': () => heard.promise,
+      'thread.sendTurn': () => new Promise(() => {}),
+      ...answers,
+    },
+  })
+  await wait()
+  h.watch()
+  h.open()
+  h.service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+  await wait()
+  let seq = 1
+  const push = (event: Parameters<typeof h.pushEvent>[0]) => h.pushEvent(event, ++seq)
+  push(itemStarted({ id: 'm1', type: 'message', role: 'assistant' }))
+  push({ type: 'item.delta', turnId: 't1', itemId: 'm1', textDelta: 'It ' })
+  push(itemStarted({ id: 'c1', type: 'command', command: 'npm test' }))
+  await wait()
+  const stop = (chat = 'th-1') => h.service.handle({ type: 'chat.stop', chat })
+  const state = (chat = 'th-1') =>
+    h
+      .of('chat.list')
+      .at(-1)
+      ?.chats.find((one) => one.id === chat)?.state
+  /** What the window heard of the chat since: its rows, and pieces of text. */
+  const since = (from: number) =>
+    h.out.slice(from).flatMap((m) => (m.type === 'chat.events' ? m.events : []))
+  return { ...h, heard, push, stop, state, since }
+}
+
+describe('Stop', () => {
+  it('shows the turn stopped before the server has answered, and nothing of it after', async () => {
+    const h = await working()
+    const pressed = h.out.length
+    h.stop()
+    await Promise.resolve()
+    expect(h.since(pressed)).toContainEqual({
+      item: expect.objectContaining({ id: 'turn:t1', kind: 'turn', state: 'stopped' }),
+    })
+    expect(h.latestInfo().since).toBe(0)
+    expect(h.state()).toBe('idle')
+
+    const after = h.out.length
+    h.push({ type: 'item.delta', turnId: 't1', itemId: 'm1', textDelta: 'went on' })
+    h.push(itemStarted({ id: 'c2', type: 'command', command: 'npm run build' }))
+    h.push(itemCompleted({ id: 'c1', type: 'command', command: 'npm test', text: 'ok' }))
+    h.push(itemCompleted({ id: 'm1', type: 'message', role: 'assistant', text: 'It went on' }))
+    h.push({ ...turnCompleted('t1', 'interrupted'), stoppedByUser: true } as never)
+    h.heard.resolve({})
+    await wait()
+    expect(h.since(after).filter((event) => 'item' in event || 'add' in event)).toEqual([])
+    expect(h.state()).toBe('idle')
+    expect(h.asked('thread.history')).toHaveLength(1)
+
+    // What was left out is there once the chat is looked at again.
+    h.service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    h.service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    expect(h.asked('thread.history')).toHaveLength(2)
+  })
+
+  it('takes a message at once, which is not one that waits', async () => {
+    const h = await working()
+    h.stop()
+    const pressed = h.out.length
+    h.send('do this instead')
+    await wait()
+    expect(h.asked('thread.sendTurn')).toHaveLength(1)
+    const said = h
+      .since(pressed)
+      .flatMap((event) => ('item' in event && event.item.kind === 'user' ? [event.item] : []))
+    expect(said).toHaveLength(1)
+    expect(said[0]).not.toHaveProperty('queued')
+    expect(h.state()).toBe('running')
+
+    // The stopped turn's own end says nothing about the message sent since.
+    h.push(turnCompleted('t1', 'interrupted'))
+    await wait()
+    expect(h.state()).toBe('running')
+    h.push(turnStarted('t2'))
+    h.push(itemStarted({ id: 'm2', turnId: 't2', type: 'message', role: 'assistant' }))
+    h.push({ type: 'item.delta', turnId: 't2', itemId: 'm2', textDelta: 'Sure' })
+    await wait()
+    expect(h.since(pressed)).toContainEqual({ add: 'm2', text: 'Sure' })
+  })
+
+  it('does not say that the chat waits for you over what the stopped turn still asked', async () => {
+    const h = await working()
+    h.stop()
+    h.push(approvalRequested({ id: 'a1', kind: 'command', command: 'rm -r build' }))
+    await wait()
+    expect(h.state()).toBe('idle')
+    h.push(approvalResolved('a1'))
+    h.push(turnCompleted('t1', 'interrupted'))
+    await wait()
+    expect(h.state()).toBe('idle')
+    expect(JSON.stringify(h.since(0))).not.toContain('rm -r build')
+  })
+
+  it('shows what is still asked once the turn has ended: a helper that goes on', async () => {
+    const h = await working()
+    h.stop()
+    h.push(approvalRequested({ id: 'a1', kind: 'command', command: 'npm publish' }))
+    h.push(turnCompleted('t1', 'interrupted'))
+    await wait()
+    expect(JSON.stringify(h.since(0))).toContain('npm publish')
+  })
+
+  it('shows the turn running again when the server refuses it', async () => {
+    const h = await working()
+    h.stop()
+    await wait()
+    expect(h.state()).toBe('idle')
+    h.heard.reject(new Error('the agent refused'))
+    await wait()
+    expect(h.state()).toBe('running')
+    const shown = h.of('chat.history').at(-1)!
+    expect(shown.items.some((item) => item.kind === 'turn')).toBe(false)
+    expect(shown.info.since).toBeGreaterThan(0)
+    expect(JSON.stringify(h.since(0))).toContain('the agent refused')
+  })
+
+  it('asks once more when the connection went before the server heard it', async () => {
+    const h = await working()
+    h.stop()
+    await wait()
+    expect(h.asked('thread.interrupt')).toHaveLength(1)
+    h.transport.emitState('reconnecting')
+    h.transport.emitState('open')
+    await wait(500)
+    expect(h.asked('thread.interrupt')).toHaveLength(2)
+    expect(h.state()).toBe('idle')
+    // The turn it is for goes on meanwhile, unseen.
+    const later = h.out.length
+    h.push({ type: 'item.delta', turnId: 't1', itemId: 'm1', textDelta: 'went on' })
+    await wait()
+    expect(h.since(later)).toEqual([])
+  })
+
+  it('puts a chat at rest at once that is not open here', async () => {
+    const h = await working()
+    expect(h.state('th-2')).toBe('running')
+    h.stop('th-2')
+    await Promise.resolve()
+    expect(h.state('th-2')).toBe('idle')
+    expect(h.asked('thread.interrupt')).toEqual([{ threadId: 'th-2' }])
+  })
+
+  it('ends the turn as it starts when it was pressed for the message on its way', async () => {
+    const h = await working()
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.send('go on')
+    await wait()
+    h.stop()
+    const pressed = h.out.length
+    h.push(turnStarted('t2'))
+    h.push(itemStarted({ id: 'm2', turnId: 't2', type: 'message', role: 'assistant' }))
+    h.push({ type: 'item.delta', turnId: 't2', itemId: 'm2', textDelta: 'Sure' })
+    await wait()
+    expect(h.state()).toBe('idle')
+    expect(h.since(pressed).some((event) => 'add' in event)).toBe(false)
+    expect(h.latestInfo().since).toBe(0)
+  })
+})

@@ -41,6 +41,7 @@ import type {
 import { PRODUCT_NAME } from '../../product'
 import { dropFiles, filesOf, headerPaths, mergeFiles, parseDiff } from './diff'
 import { Doing, overdueFrom } from './doing'
+import { CutTurn } from './cut'
 import { leadOf } from './lead'
 import { withPaths } from './images'
 import { endedWithTurn, yetToStart } from './helpers'
@@ -255,6 +256,8 @@ export class ChatMirror {
   cursor: number | undefined
   /** An event came with no place in the log: a later read can't ask for "what's after". */
   lost = false
+  /** The log has more of a stopped turn than is shown here: what came after the press. */
+  short = false
   /** The checks of turns whose end isn't among the rows (yet), by its row. */
   private readonly checks = new Map<string, ChatCheck[]>()
   /** The newest change a turn reported (a patch; empty once undone), for its Undo. `whole`:
@@ -283,6 +286,8 @@ export class ChatMirror {
   /** While a log is replayed, the place in it read before (what's at or before it is in). */
   private replayFrom: number | undefined | null = null
   private turn: Turn | undefined
+  /** The turn a Stop ended here (`cutTurn`), until the server says it has ended too. */
+  private cut: CutTurn | undefined
   private readonly asks = new Map<string, Ask>()
   private readonly askRows = new Map<string, string>()
   private readonly questions = new Map<string, Question>()
@@ -357,6 +362,10 @@ export class ChatMirror {
   /** A piece of streamed text for an item. */
   delta(itemId: string, turnId: string, text: string, seq?: number): void {
     if (!this.fresh(seq)) return
+    if (this.cut?.id === turnId) {
+      this.cut.missed = true
+      return
+    }
     let dev = this.devs.get(itemId)
     if (!dev) {
       // Text for an item that hasn't been announced: an answer the agent began writing.
@@ -439,6 +448,9 @@ export class ChatMirror {
     if (event.type === 'item.delta')
       return this.delta(event.itemId, event.turnId, event.textDelta, seq)
     if (!this.fresh(seq)) return
+    const { cut } = this
+    if (cut?.late(event, this.devs, (id) => this.rowAt(id))) return
+    if (cut?.endedBy(event)) this.cut = undefined
     const ended = this.endedOnStop
     this.endedOnStop = undefined
     switch (event.type) {
@@ -514,6 +526,7 @@ export class ChatMirror {
       case 'thread.started':
         break
     }
+    if (cut && !this.cut) this.cutEnds(cut)
   }
 
   /* ---------- Rows ---------- */
@@ -1868,6 +1881,46 @@ export class ChatMirror {
   stopAsked(): void {
     if (this.turn && !this.turn.failedBeforeStop)
       this.turn.failedBeforeStop = [...(this.turn.lastFailed ?? [])]
+  }
+
+  /**
+   * The user pressed Stop in this window: the turn under way ends in it now. The server takes
+   * its own time to hear that (seconds on a busy computer), and until it says the turn has ended,
+   * what its agent still wrote and did changes nothing on screen (cut.ts). Whether a turn was
+   * under way.
+   */
+  cutTurn(): boolean {
+    const { turn } = this
+    if (!turn) return false
+    this.stopAsked()
+    const running = new Set([...this.open.values()].flatMap((item) => (item ? [item] : [])))
+    this.endTurn(turn.id, 'interrupted', this.now())
+    this.cut = new CutTurn(turn.id, running)
+    return true
+  }
+
+  /** Whether this turn is the one under way. */
+  goesOn(id: string): boolean {
+    return this.turn?.id === id
+  }
+
+  /** The turn a Stop ended here that the server has not said the end of. */
+  get cutting(): string | undefined {
+    return this.cut?.id
+  }
+
+  /** That Stop is over, though the server said no end of the turn. */
+  cutOver(): void {
+    const { cut } = this
+    this.cut = undefined
+    if (cut) this.cutEnds(cut)
+  }
+
+  private cutEnds(cut: CutTurn): void {
+    if (cut.missed) this.short = true
+    for (const late of cut.asked.values())
+      if (late.type === 'approval.requested') this.asked(late.request)
+      else this.questioned(late.request)
   }
 
   /** Nothing is under way after all (the server says so), though the log ends mid-turn. It
