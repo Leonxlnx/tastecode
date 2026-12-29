@@ -148,7 +148,10 @@ const CONTROL_READ_TIMEOUT_MS = 10_000
  * so the second gets longer.
  */
 const INITIALIZE_TIMEOUTS_MS = [90_000, 180_000]
-/** Reading the settings a new chat starts with; without them Codex may refuse the chat. */
+/**
+ * Reading the settings a chat or a turn starts with. Without them Codex may refuse the chat, or
+ * the turn runs without the speed config.toml sets.
+ */
 const START_READ_TIMEOUT_MS = 60_000
 /** Codex 0.164+ answers thread/resume this way when it has no saved rollout for the thread. */
 const MISSING_ROLLOUT = /no rollout found for thread id/i
@@ -1839,7 +1842,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       'config/read',
       { includeLayers: false, ...(cwd ? { cwd } : {}) },
       ConfiguredServiceTierSchema,
-      CONTROL_READ_TIMEOUT_MS,
+      START_READ_TIMEOUT_MS,
     ).then(
       ({ config }) => config.service_tier ?? null,
       () => null,
