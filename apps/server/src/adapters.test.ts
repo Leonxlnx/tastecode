@@ -641,7 +641,10 @@ describe('resumable provider setup', () => {
       runtime.resume!('existing-thread', '/repo', { agent: 'custom-source' }),
     ).rejects.toThrow('Custom timed out while trying to resume its session')
     await vi.waitFor(() => expect(resume).toHaveBeenCalled())
-    await vi.advanceTimersByTimeAsync(25_000)
+    // As long as the adapter's own limits: a busy computer needs minutes, not 25 seconds.
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(constructed.at(-1)?.disposed).toBe(false)
+    await vi.advanceTimersByTimeAsync(300_000)
     await failed
     expect(constructed.at(-1)?.disposed).toBe(true)
   })
@@ -789,7 +792,7 @@ describe('Pi runtime setup', () => {
           : runtime.listModels(harness.id),
       ).rejects.toThrow(`Custom Pi timed out while trying to ${phase}`)
       await vi.waitFor(() => expect(pending).toHaveBeenCalled())
-      await vi.advanceTimersByTimeAsync(25_000)
+      await vi.advanceTimersByTimeAsync(600_000)
       await failed
       expect(turnAdapters.at(-1)!.disposed).toBe(true)
     },

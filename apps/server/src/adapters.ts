@@ -26,6 +26,7 @@ import {
   runCustomHarness,
 } from './custom-harness-launch.js'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { patience, type Patience } from '@harness/proc/patience'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
 import {
@@ -552,22 +553,27 @@ function modelProbeCheck(
       }
 }
 
+/** Someone waits on the check of a harness they are setting up. */
+const CUSTOM_HARNESS_CHECK_MS = 120_000
+/**
+ * The last resort around a chat's start. The adapters notice an agent that ends, and give up on
+ * one that hangs, by themselves; this only has to be longer than what they allow a slow one.
+ */
+const CUSTOM_HARNESS_START_MS = 600_000
+
 function customHarnessDeadline<T>(
   harness: CustomHarness,
   phase: string,
   operation: Promise<T>,
-  timeoutMs = 25_000,
+  timeoutMs = CUSTOM_HARNESS_CHECK_MS,
 ): Promise<T> {
-  let timer: NodeJS.Timeout | undefined
+  let limit: Patience | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${harness.displayName} timed out while trying to ${phase}`)),
-      timeoutMs,
+    limit = patience(timeoutMs, () =>
+      reject(new Error(`${harness.displayName} timed out while trying to ${phase}`)),
     )
   })
-  return Promise.race([operation, timeout]).finally(() => {
-    if (timer) clearTimeout(timer)
-  })
+  return Promise.race([operation, timeout]).finally(() => limit?.end())
 }
 
 async function customHarnessOperation<T>(
@@ -576,7 +582,7 @@ async function customHarnessOperation<T>(
   operation: Promise<T>,
 ): Promise<T> {
   try {
-    return await customHarnessDeadline(harness, phase, operation)
+    return await customHarnessDeadline(harness, phase, operation, CUSTOM_HARNESS_START_MS)
   } catch (cause) {
     const error = actionableLaunchError(harness, cause)
     const told = new Error(`${harness.displayName} could not ${phase}: ${error.message}`, { cause })
