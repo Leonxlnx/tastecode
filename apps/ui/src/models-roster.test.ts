@@ -9,9 +9,17 @@ vi.mock('./agents', () => ({
   logoFor: () => '',
 }))
 
-const { loadRecent, modelById, rememberChatModel, rememberModel, startModel, usable } =
-  await import('./models')
+const {
+  loadRecent,
+  modelById,
+  modelEntries,
+  rememberChatModel,
+  rememberModel,
+  startModel,
+  usable,
+} = await import('./models')
 const { runs } = await import('./chat/outgoing')
+const about = await import('./features/agentset/about')
 
 const account = (signedIn: boolean | null): Agent['accounts'][number] => ({
   id: 'default',
@@ -49,6 +57,66 @@ beforeEach(() => {
 
 const lastUsed = (key: string) =>
   localStorage.setItem('yolren.models.recent', JSON.stringify([key]))
+
+describe('the shared model roster', () => {
+  it('shares the roster without formatting the model facts again', ({ onTestFinished }) => {
+    const facts = vi.spyOn(about, 'factsOf')
+    onTestFinished(() => facts.mockRestore())
+    const one = agent('a', true, ['m'])
+    one.models![0]!.released = '2026-09-22'
+    roster.agents = [one]
+    roster.complete = true
+
+    const providers = usable(roster.agents, true)
+    const entries = modelEntries(providers)
+    const entry = modelById('a:m')
+    expect(entry.provider).toBe(providers[0])
+    expect(entry.facts).toContainEqual({
+      id: 'released',
+      label: 'Released',
+      value: 'September 2026',
+    })
+    expect(usable(roster.agents, true)).toBe(providers)
+    expect(modelEntries(providers)).toBe(entries)
+    expect(modelById('a:m')).toBe(entry)
+    expect(facts).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates prices and hidden models with the next agent and drops signed-out accounts', () => {
+    roster.complete = true
+    const one = agent('a', true, ['new', 'old'])
+    roster.agents = [one]
+    const before = usable(roster.agents, true)
+    const old = modelById('a:old')
+    const changed = {
+      ...one,
+      models: one.models!.map((model) => ({
+        ...model,
+        hidden: model.id === 'new',
+        price: { input: 1, output: 20 },
+      })),
+    }
+    roster.agents = [changed]
+    const after = usable(roster.agents, true)
+    expect(after).not.toBe(before)
+    expect(after[0]!.models.map((model) => model.id)).toEqual(['a:old'])
+    expect(modelById('a:old')).not.toBe(old)
+    expect(modelById('a:old').facts).toContainEqual({ id: 'cost', label: 'Cost', bars: 4 })
+    expect(modelById('a:new').id).toBe('a:new')
+    roster.agents = [{ ...changed, accounts: [account(false)] }]
+    expect(usable(roster.agents, true)).toEqual([])
+  })
+
+  it('checks the active account until the full roster arrives', () => {
+    const one = agent('a', true, ['m'])
+    one.accounts.push({ ...account(false), id: 'other', builtIn: false })
+    expect(usable([one], true, false)).toHaveLength(1)
+    const switched = [{ ...one, active: 'other' }]
+    expect(usable(switched, true, false)).toEqual([])
+    expect(usable(switched, true, true)).toHaveLength(1)
+    expect(usable(switched, false)).toEqual([])
+  })
+})
 
 describe('the chat box before the first full roster', () => {
   it('sends nothing and picks no model while no sign-in has answered, even with models listed', () => {

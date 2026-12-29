@@ -9,7 +9,7 @@
  * A model's `id` here is the picker's key for it: its agent and the agent's own id for it
  * (`model`), since two agents can list a model by the same id.
  */
-import type { Agent, AgentId } from '@yolren/contracts'
+import type { Agent, AgentId, AgentModel } from '@yolren/contracts'
 import { agentsNow, logoFor } from './agents'
 import { sameSource } from './engine/core/sources'
 import { factsOf, type Fact } from './features/agentset/about'
@@ -51,15 +51,31 @@ export function parseModelKey(key: string): { agent: AgentId; model: string } | 
   }
 }
 
+// Each agents.state brings a new array and new agents. Share the derived lists across the
+// chat box and picker until then, without keeping past snapshots alive.
+function cached<K extends object, V>(build: (key: K) => V) {
+  const cache = new WeakMap<K, V>()
+  return (key: K) => {
+    const saved = cache.get(key)
+    if (saved !== undefined) return saved
+    const value = build(key)
+    cache.set(key, value)
+    return value
+  }
+}
+
+// The full list and the one with hidden models removed share the same model facts.
+const modelFacts = cached((model: AgentModel) => factsOf(model))
+
 /** An agent as the picker lists it. */
-function providerOf(agent: Agent): Provider {
+const providerOf = cached((agent: Agent): Provider => {
   const provider: Provider = { id: agent.id, name: agent.name, logo: logoFor(agent), models: [] }
   const older = olderOnes(agent.models ?? [])
   provider.models = (agent.models ?? []).map((model) => ({
     id: modelKey(agent.id, model.id),
     model: model.id,
     name: model.name,
-    facts: factsOf(model),
+    facts: modelFacts(model),
     efforts: model.efforts,
     ...(model.effort ? { effort: model.effort } : {}),
     ...(model.default ? { default: true } : {}),
@@ -67,7 +83,7 @@ function providerOf(agent: Agent): Provider {
     ...(older.has(model.id) ? { older: true } : {}),
   }))
   return provider
-}
+})
 
 /** The ids of an agent's models that a newer generation of their family replaced. The agent
     lists its models newest first, so the first of each family it reports is the current one;
@@ -84,11 +100,12 @@ export function olderOnes(models: readonly { id: string; family?: string; defaul
 }
 
 /** Every agent's models, in the agents' order. */
-const providersOf = (agents: Agent[]) => agents.map(providerOf)
+const providersOf = cached((agents: Agent[]) => agents.map(providerOf))
 
 /** Every model, with its provider. */
-const entriesOf = (providers: Provider[]): Entry[] =>
-  providers.flatMap((provider) => provider.models.map((model) => ({ ...model, provider })))
+export const modelEntries = cached((providers: Provider[]): Entry[] =>
+  providers.flatMap((provider) => provider.models.map((model) => ({ ...model, provider }))),
+)
 
 /** Whether an agent can take a chat now: it's there, nothing is wrong with it, and you're
     signed in to it. Read only once the first full roster is in (`usable`), so an account
@@ -114,10 +131,8 @@ export const readyNow = (agent: Agent) =>
     (`canRun`). Without the models you hid (Settings › Models). None while nothing is known;
     with nothing signed in the picker says so. */
 export function usable(agents: Agent[], known: boolean, complete = true): Provider[] {
-  if (!known) return []
-  return providersOf(agents.filter(complete ? canRun : readyNow).map(shownOnly)).filter(
-    (provider) => provider.models.length > 0,
-  )
+  if (!known) return noProviders
+  return complete ? available(agents) : earlyProviders(agents)
 }
 
 /** An agent with only the models you left in the picker (Settings › Models). */
@@ -125,6 +140,17 @@ const shownOnly = (agent: Agent): Agent =>
   agent.models?.some((model) => model.hidden)
     ? { ...agent, models: agent.models.filter((model) => !model.hidden) }
     : agent
+
+const forPicker = (ready: (agent: Agent) => boolean) =>
+  cached((agents: Agent[]) =>
+    agents
+      .filter(ready)
+      .map((agent) => providerOf(shownOnly(agent)))
+      .filter((provider) => provider.models.length > 0),
+  )
+const noProviders: Provider[] = []
+const available = forPicker(canRun)
+const earlyProviders = forPicker(readyNow)
 
 /** An agent as last heard, by any of its names (`claude` is Claude Code's older one). */
 export function agentOf(id: AgentId): Agent | undefined {
@@ -163,13 +189,13 @@ export function modelById(id: string): Entry {
   if (!known) return standIn(id, '', undefined)
   if (!complete)
     return (
-      entriesOf(usable(agents, true, false)).find((model) => model.id === id) ??
+      modelEntries(usable(agents, true, false)).find((model) => model.id === id) ??
       standIn(id, '', undefined)
     )
-  const all = entriesOf(providersOf(agents))
+  const all = modelEntries(providersOf(agents))
   const found = all.find((model) => model.id === id)
   if (found) return found
-  const usableOnes = entriesOf(usable(agents, true))
+  const usableOnes = modelEntries(usable(agents, true))
   const fallback =
     usableOnes.find((model) => model.id === defaultModel()) ?? usableOnes[0] ?? all[0]
   if (fallback) return fallback
@@ -211,7 +237,7 @@ export function startModel({ agents, known, complete } = agentsNow()): string {
   if (!complete) {
     const used = lastChatModel()
     const early = used
-      ? entriesOf(usable(agents, true, false)).find((m) => m.id === used)
+      ? modelEntries(usable(agents, true, false)).find((m) => m.id === used)
       : undefined
     return early?.id ?? ''
   }
