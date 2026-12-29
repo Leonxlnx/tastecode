@@ -3483,6 +3483,8 @@ export class Orchestrator {
       // After a Stop there is nothing more to stop: what was written since goes along.
       if (this.isTurnRunning(threadId) || this.#drainingQueues.has(threadId))
         await this.interrupt(threadId)
+      // Its agent is only being brought back: that ends, and the prompt it is for goes along.
+      else if (this.#resumingThreads.has(threadId)) this.#runtimeGenerations.invalidate(threadId)
     }
     const waits = this.#moveToPicked(threadId)
     const now = this.#store.thread(threadId)
@@ -5997,7 +5999,12 @@ export class Orchestrator {
       const ensured = this.#subagentCheckout(threadId)
         ? this.#reopenSubagentCheckout(threadId).then(() => this.#ensureThread(threadId, options))
         : this.#ensureThread(threadId, options)
-      await (stop.cancelled ? Promise.race([ensured, stop.cancelled]) : ensured)
+      await (stop.cancelled ? Promise.race([ensured, stop.cancelled]) : ensured).catch(
+        (error: unknown) => {
+          // The chat leaves that agent now (`switchAccount`): the prompt goes on with the next.
+          if (!this.#leavesHelpers.has(threadId)) throw error
+        },
+      )
       stoppedOnTheWay()
       // An access mode change that came while the chat resumed. sendTurn would
       // wait for it after the queue check below, and a prompt sent meanwhile

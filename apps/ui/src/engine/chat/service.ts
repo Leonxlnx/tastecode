@@ -3546,7 +3546,7 @@ export function createChatService(deps: {
         chat.account = change.account
         const accountMove = laterWaits.get(change)?.account ?? { target: change.account, ...now }
         chat.accountMove = accountMove
-        chat.chain = chat.chain.then(() => {
+        const go = () => {
           // It moves to the newest pick, and is refused for that one too.
           const newest = chat.accountMove
           return moveIfAsked(chat, threadId, next)
@@ -3559,7 +3559,11 @@ export function createChatService(deps: {
               if (chat.accountMove === accountMove) chat.accountMove = undefined
               accountSettled(chat)
             })
-        })
+        }
+        // The server may be starting an agent for a message, for minutes, before it answers that:
+        // the pick is for this message too, so it does not wait for the answer.
+        if (chat.asking) void go()
+        else chat.chain = chat.chain.then(go)
       }
     }
 

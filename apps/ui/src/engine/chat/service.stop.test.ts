@@ -355,6 +355,38 @@ describe('Stop', () => {
     expect(h.since(from).some((event) => 'add' in event)).toBe(true)
   })
 
+  it('tells an account picked while the agent starts for a message at once', async () => {
+    const taken = deferred()
+    const h = await working({
+      'thread.changeProvider': () => ({ waiting: true }),
+      'thread.sendTurn': () => taken.promise,
+    })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.send('go on')
+    await wait()
+    h.service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(h.asked('thread.changeProvider')).toMatchObject([
+      { accountId: 'work', when: 'afterTurn' },
+    ])
+    h.service.handle({
+      type: 'chat.setup',
+      chat: 'th-1',
+      setup: { account: 'work', accountWhen: 'now' },
+    })
+    await wait()
+    expect(h.asked('thread.changeProvider').at(-1)).toMatchObject({
+      accountId: 'work',
+      when: 'stop',
+    })
+    // The message is with the server, which sends it on there: nothing comes back or goes twice.
+    taken.resolve({ queued: false, turnId: 't2' })
+    await wait()
+    expect(h.asked('thread.sendTurn')).toHaveLength(1)
+    expect(h.of('chat.draft')).toEqual([])
+  })
+
   it('ends the start of the next account’s agent that a message waits for', async () => {
     const moved = deferred()
     const h = await working({

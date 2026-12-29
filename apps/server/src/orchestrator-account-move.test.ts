@@ -255,12 +255,15 @@ function computer(
     accountHome?: string,
   ): ProviderRuntime => {
     const home = accountHome ?? homes['default']!
-    const start = async (workspacePath: string, options: StartOptions, lines: Line[]) => {
-      // As every adapter: a start that is called off ends its process and fails.
+    /** As at every adapter, a start that is called off ends its process and fails. */
+    const pass = async (gate: Promise<void> | undefined, { cancel }: StartOptions) => {
       const calledOff = new Promise<never>((_resolve, reject) =>
-        options.cancel?.addEventListener('abort', () => reject(new Error('called off'))),
+        cancel?.addEventListener('abort', () => reject(new Error('called off'))),
       )
-      if (behaviour.gate) await Promise.race([behaviour.gate, calledOff])
+      if (gate) await Promise.race([gate, calledOff])
+    }
+    const start = async (workspacePath: string, options: StartOptions, lines: Line[]) => {
+      await pass(behaviour.gate, options)
       const broken = behaviour.broken[accountOf(home)]
       if (broken) throw new Error(broken)
       count += 1
@@ -275,7 +278,7 @@ function computer(
       start: (workspacePath, options) => start(workspacePath, options, []),
       async resume(threadId, workspacePath, options) {
         const id = options.providerSessionId ?? threadId
-        await behaviour.resumeGate
+        await pass(behaviour.resumeGate, options)
         if (!existsSync(file(home, id))) throw new Error(`No saved session ${id}`)
         return {
           thread: { id: threadId, provider, workspacePath, createdAt: Date.now() },
@@ -402,6 +405,51 @@ async function chatWithATurn(given: Parameters<typeof computer>[0] = {}) {
 }
 
 describe('switching the account of an open chat', () => {
+  it('takes a message along whose agent was still coming back when it left at once', async () => {
+    const database = path.join(mkdtempSync(path.join(root, 'store-')), 'app.db')
+    const before = await chatWithATurn({ store: new Store(database) })
+    await closeAll()
+    before.store.close()
+    const after = computer({ store: new Store(database), homes: before.homes })
+    open.push(after.orchestrator)
+    after.behaviour.resumeGate = new Promise(() => {})
+    const sent = after.orchestrator.submitTurn(before.id, 'Go on', [], {}, 'go-on')
+    await settle()
+
+    await expect(after.move(before.id, 'work', 'stop')).resolves.toBe(true)
+
+    await expect(sent).resolves.toMatchObject({ queued: false })
+    expect(after.on(before.id)).toBe('work')
+    expect(after.log).toEqual(['work opened', 'work: Go on'])
+    expect(after.sessions[0]!.knows()).toEqual(['Rename the loader', 'Renamed it', 'Go on'])
+    await closeAll()
+    after.store.close()
+  })
+
+  it('takes nothing along that a Stop called off meanwhile', async () => {
+    const database = path.join(mkdtempSync(path.join(root, 'store-')), 'app.db')
+    const before = await chatWithATurn({ store: new Store(database) })
+    await closeAll()
+    before.store.close()
+    const after = computer({ store: new Store(database), homes: before.homes })
+    open.push(after.orchestrator)
+    after.behaviour.resumeGate = new Promise(() => {})
+    after.behaviour.gate = new Promise(() => {})
+    const sent = after.orchestrator
+      .submitTurn(before.id, 'Go on', [], {}, 'go-on')
+      .catch((error: Error) => error.message)
+    await settle()
+    await after.move(before.id, 'work', 'stop')
+    await settle()
+    await after.orchestrator.interrupt(before.id)
+
+    await expect(sent).resolves.toBe('The move was stopped.')
+    expect(after.log).toEqual([])
+    expect(after.on(before.id)).toBe('default')
+    await closeAll()
+    after.store.close()
+  })
+
   it.each([
     ['the conversation carried on', {}],
     ['a new session', { noCarry: true }],
