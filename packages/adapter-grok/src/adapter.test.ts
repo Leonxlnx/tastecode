@@ -428,6 +428,40 @@ describe('Grok adapter', () => {
     await adapter.dispose()
   })
 
+  it('no longer waits for a compaction once it goes on, and does not say that it worked', async () => {
+    for (const on of [
+      { type: 'text', data: 'On with it.' },
+      { type: 'thought', data: 'On with it.' },
+      { type: 'tool_call', toolCallId: 'call-1', toolName: 'read_file', title: 'read_file' },
+    ]) {
+      const child = new FakeChild()
+      const adapter = new GrokAdapter({ spawn: () => child })
+      const items: Item[] = []
+      adapter.on('event', (event) => {
+        if (event.type === 'item.started' || event.type === 'item.completed') items.push(event.item)
+      })
+      const thread = await adapter.startThread('C:\\repo')
+      await adapter.sendTurn(thread.id, 'Go on')
+      const say = async (frame: object) => {
+        child.stdout.write(`${JSON.stringify(frame)}\n`)
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      await say({ type: 'auto_compact_started' })
+      await say({ type: 'text', data: '' })
+      expect(items.map((item) => item.status)).toEqual(['started'])
+      await say(on)
+      expect(items[1]).toMatchObject({ id: items[0]!.id, type: 'notice', status: 'failed' })
+      // Grok says it later after all: of the same line.
+      await say({ type: 'auto_compact_completed' })
+      expect(items.at(-1)).toMatchObject({
+        id: items[0]!.id,
+        status: 'completed',
+        text: 'Compacted the conversation',
+      })
+      await adapter.dispose()
+    }
+  })
+
   it('keeps sequential tool and authored-text lifecycles distinct', async () => {
     const child = new FakeChild()
     const adapter = new GrokAdapter({

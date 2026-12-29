@@ -173,6 +173,8 @@ export class PiAdapter extends EventEmitter<Events> {
   #interrupting = false
   #sendsAgentSettled = false
   #compacting = false
+  /** One Pi went on after without a word of how it went. */
+  #leftCompaction: OpenItem | undefined
   /** The agent stopped, and has not started again since. */
   #agentEnded = false
   /** Pi's agent has begun on the prompt of this turn. */
@@ -575,6 +577,7 @@ export class PiAdapter extends EventEmitter<Events> {
     if (event.type === 'message_update') {
       this.#agentRunSeq += 1
       const update = event.assistantMessageEvent
+      if (update?.delta) this.#endCompaction()
       if (update?.type === 'text_delta' && update.delta) {
         this.#deltaItem('message', 'assistant', update.delta)
       } else if (update?.type === 'thinking_delta' && update.delta) {
@@ -593,6 +596,7 @@ export class PiAdapter extends EventEmitter<Events> {
     }
     if (event.type === 'tool_execution_start' && event.toolCallId) {
       this.#agentRunSeq += 1
+      this.#endCompaction()
       this.#startTool(event.toolCallId, event.toolName ?? 'tool', event.args)
       return
     }
@@ -691,14 +695,17 @@ export class PiAdapter extends EventEmitter<Events> {
       createdAt: Date.now(),
     }
     this.#items.set(COMPACTION, { item, text: COMPACTING })
+    this.#leftCompaction = undefined
     this.emit('event', { type: 'item.started', item })
   }
 
-  /** Without a word of how it went (`event`) the turn ended in it, and says itself how. */
+  /** Without a word of how it went (`event`) Pi went on, or the turn ended in it: no line. Pi can
+      still say it after it went on. */
   #endCompaction(event?: PiEvent): void {
-    const open = this.#items.get(COMPACTION)
+    const open = this.#items.get(COMPACTION) ?? (event && this.#leftCompaction)
     if (!open) return
     this.#items.delete(COMPACTION)
+    this.#leftCompaction = event ? undefined : open
     const why = event?.errorMessage?.trim().split('\n', 1)[0]
     const item: Item =
       !event || event.aborted
@@ -828,6 +835,7 @@ export class PiAdapter extends EventEmitter<Events> {
     const turnId = this.#activeTurnId
     if (!turnId) return
     this.#endCompaction()
+    this.#leftCompaction = undefined
     for (const key of this.#items.keys()) this.#completeItem(key)
     if (this.#pendingError) {
       this.#turnFailed = true
@@ -850,6 +858,7 @@ export class PiAdapter extends EventEmitter<Events> {
     if (!turnId) return
     this.emit('event', { type: 'thread.error', threadId: this.#threadId!, message })
     this.#activeTurnId = undefined
+    this.#leftCompaction = undefined
     this.#items.clear()
     this.emit('event', { type: 'turn.completed', turnId, status: 'failed' })
   }

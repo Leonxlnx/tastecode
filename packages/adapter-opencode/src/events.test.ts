@@ -266,6 +266,24 @@ describe('lines of what OpenCode does by itself', () => {
     expect(notices(mapper.finish('failed')).map((item) => item.status)).toEqual(['failed'])
   })
 
+  it('no longer waits for a compaction once the answer goes on, and does not say it worked', () => {
+    const mapper = new OpenCodeEventMapper('turn-1')
+    mapper.translate(reply('sum', { created: 5 }))
+    expect(notices(mapper.translate(text('sum', '## Goal')))).toEqual([])
+    const events = mapper.translate(text('next', 'On with it.'))
+    expect(events.map((event) => event.type).slice(0, 2)).toEqual([
+      'item.completed',
+      'item.started',
+    ])
+    expect(notices(events).map((item) => item.status)).toEqual(['failed'])
+    expect(notices(mapper.translate(text('next', 'On with it. And on.')))).toEqual([])
+    // OpenCode says it later after all: of the same line.
+    expect(notices(mapper.translate(reply('sum', { created: 5, completed: 9 })))).toMatchObject([
+      { id: 'turn-1-sum-compaction', status: 'completed', text: 'Compacted the conversation' },
+    ])
+    expect(notices(mapper.finish())).toEqual([])
+  })
+
   it('gives every wait for the service a line of its own', () => {
     const asked = (attempt: number): OpenCodeWireEvent => ({
       type: 'session.status',

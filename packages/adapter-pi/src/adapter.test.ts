@@ -1,6 +1,6 @@
 import { ChildProcess } from 'node:child_process'
 import { PassThrough } from 'node:stream'
-import type { DomainEvent } from '@harness/contracts'
+import type { DomainEvent, Item } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { PiAdapter } from './adapter.js'
@@ -489,6 +489,47 @@ describe('Pi adapter', () => {
     )
     expect(lines.splice(0).at(-1)).toBe('failed: Compacting the conversation')
     expect(ids.size).toBe(3)
+    await adapter.dispose()
+  })
+
+  it('no longer waits for a compaction once Pi goes on, and does not say that it worked', async () => {
+    const child = new FakeChild()
+    attachRpc(child, [{ type: 'agent_start' }])
+    const adapter = new PiAdapter({ spawn: () => child })
+    const items: Item[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'item.started' || event.type === 'item.completed') items.push(event.item)
+    })
+    const send = async (...sent: object[]) => {
+      child.stdout.write(sent.map((event) => JSON.stringify(event)).join('\n') + '\n')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Go')
+    const written = (type: string) => ({
+      type: 'message_update',
+      assistantMessageEvent: { type, delta: 'On with it.' },
+    })
+    for (const on of [
+      written('text_delta'),
+      written('thinking_delta'),
+      { type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'read', args: {} },
+    ]) {
+      items.length = 0
+      await send({ type: 'compaction_start' }, on)
+      expect(items.slice(0, 2).map((item) => [item.type, item.status])).toEqual([
+        ['notice', 'started'],
+        ['notice', 'failed'],
+      ])
+      // Pi says it later after all: of the same line.
+      await send({ type: 'compaction_end', willRetry: true })
+      expect(items.at(-1)).toMatchObject({
+        id: items[0]!.id,
+        status: 'completed',
+        text: 'Compacted the conversation',
+      })
+      await send({ type: 'message_end' })
+    }
     await adapter.dispose()
   })
 
