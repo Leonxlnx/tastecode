@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { ANTIGRAVITY_CAPABILITIES } from './capabilities.js'
 import { ANTIGRAVITY_ENVIRONMENT, antigravityCommand, spawnAgy, type AgySpawn } from './command.js'
 import { AGY_ANSWERED_COMMANDS, isAgyAnsweredCommand } from './commands.js'
-import { lastJsonObject } from './limits.js'
+import { agyTakesAudio, lastJsonObject } from './limits.js'
 import {
   collapseAntigravityModels,
   getAntigravityIndex,
@@ -242,6 +242,15 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
    * custom harness launches its own binary and never borrows that answer.
    */
   async listModels(): Promise<Model[]> {
+    const models = await this.#readModels()
+    // `agy models` says nothing about sound, so its Gemini models are told by their slug: asked
+    // with a recording, Gemini heard it and Claude said it can't (agy 1.6.4).
+    const gemini = ({ id }: Model) => id.startsWith('gemini-')
+    if (!models.some(gemini) || !(await agyTakesAudio(this.#spawn))) return models
+    return models.map((model) => (gemini(model) ? { ...model, audio: true } : model))
+  }
+
+  async #readModels(): Promise<Model[]> {
     const result =
       this.#spawn === spawnAgy ? await sharedAgyModels() : await readAgyModels(this.#spawn)
     if (antigravitySignIn(result) === false) throw new Error(ANTIGRAVITY_SIGN_IN_REQUIRED)
@@ -293,7 +302,7 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     if (!model) return { effort }
     if (effort && !getAntigravityIndex()) {
       try {
-        await this.listModels()
+        await this.#readModels()
       } catch (error) {
         this.emit('log', `Antigravity effort discovery failed: ${String(error)}`)
       }

@@ -110,6 +110,9 @@ const ModelSchema = z.object({
   defaultReasoningEffort: z.string().nullable(),
   serviceTiers: z.array(z.object({ id: z.string(), name: z.string(), description: z.string() })),
   defaultServiceTier: z.string().nullable(),
+  /** `audio` since codex-cli 0.180. An open list: a kind this build does not know is no reason to
+   *  drop the model. */
+  inputModalities: z.array(z.string()).nullish(),
   isDefault: z.boolean(),
 })
 

@@ -14,6 +14,7 @@ import type {
   ProviderId,
   Thread,
 } from '@harness/contracts'
+import { isVoiceMessage, VOICE_MESSAGE_MIME } from '@harness/contracts/voice-message'
 import {
   JsonRpcError,
   spawnCli,
@@ -291,7 +292,8 @@ export type AcpPromptBlock = ContentBlock & { name?: string; size?: number }
 
 /**
  * Builds a session/prompt body. Images go as pixels when the agent negotiated
- * image prompts; otherwise, and for every other file, as resource links,
+ * image prompts, and voice messages as sound when it negotiated audio;
+ * otherwise, and for every other file, as resource links,
  * which ACP requires every agent to accept ("Baseline agent functionality
  * requires support for ContentBlock::Text and ContentBlock::ResourceLink").
  */
@@ -300,13 +302,20 @@ export async function acpPromptContent(
   attachments: string[] = [],
   images = false,
   signal?: AbortSignal,
+  audio = false,
 ): Promise<AcpPromptBlock[]> {
   const blocks: AcpPromptBlock[] = [{ type: 'text', text }]
   for (const file of attachments) {
     signal?.throwIfAborted()
     const mimeType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
     const uri = pathToFileURL(file).href
-    if (images && mimeType) {
+    if (audio && isVoiceMessage(file)) {
+      blocks.push({
+        type: 'audio',
+        data: await readFile(file, { encoding: 'base64', signal }),
+        mimeType: VOICE_MESSAGE_MIME,
+      })
+    } else if (images && mimeType) {
       blocks.push({
         type: 'image',
         data: await readFile(file, { encoding: 'base64', signal }),
@@ -376,6 +385,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   /** The turn under way, or the last one, only plans: every write is held (#autoDecision). */
   #planTurn = false
   #images = false
+  #audio = false
   #loadSession = false
   /**
    * Permission requests waiting on the user.
@@ -638,6 +648,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       attachments,
       this.#images,
       reservation.signal,
+      this.#audio,
     )
     if (
       reservation.signal.aborted ||
@@ -858,7 +869,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
           { cwd: folder, mcpServers: [] },
           { result: NewSessionResultSchema },
         )
-        return { signedIn: true, models: sessionModels(session) }
+        const models = sessionModels(session)
+        // ACP names no model that hears: the agent answers for all of its own.
+        return {
+          signedIn: true,
+          models: this.#audio ? models.map((model) => ({ ...model, audio: true })) : models,
+        }
       } catch (cause) {
         if (isAuthRequired(cause)) return { signedIn: false, models: [] }
         throw cause
@@ -1077,6 +1093,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       )
     }
     this.#images = init.agentCapabilities?.promptCapabilities?.image ?? false
+    this.#audio = init.agentCapabilities?.promptCapabilities?.audio ?? false
     this.#loadSession = init.agentCapabilities?.loadSession ?? false
     const capMeta = init.agentCapabilities?._meta
     this.#hasXaiExtensions =

@@ -18,6 +18,8 @@ export type OpenCodeCatalogEntry = {
   textOutput?: boolean | undefined
   /** Whether the model takes image input; absent when OpenCode does not say. */
   imageInput?: boolean | undefined
+  /** Whether a voice message reaches the model as sound; absent when OpenCode does not say. */
+  audioInput?: boolean | undefined
   isDefault: boolean
   reasoningEfforts: string[]
   defaultReasoningEffort?: string | undefined
@@ -330,6 +332,7 @@ export function openCodeModels(entries: readonly OpenCodeCatalogEntry[]): Model[
         : {}),
       serviceTiers: [],
       ...(entry.imageInput !== undefined ? { images: entry.imageInput } : {}),
+      ...(entry.audioInput ? { audio: true } : {}),
       ...(lab ? { lab } : {}),
       ...(lineage &&
       family &&

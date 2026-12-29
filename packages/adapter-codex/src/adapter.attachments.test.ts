@@ -28,8 +28,25 @@ afterEach(async () => {
   await Promise.all(adapters.splice(0).map((adapter) => adapter.dispose()))
 })
 
+/** Models as codex-cli 0.180.0 lists them, cut to what a turn with a recording needs. */
+const MODELS = [
+  ['gpt-6.3', ['text', 'image', 'audio']],
+  ['gpt-6.2', ['text', 'image']],
+].map(([id, inputModalities]) => ({
+  id,
+  displayName: id,
+  hidden: false,
+  supportedReasoningEfforts: [],
+  defaultReasoningEffort: null,
+  serviceTiers: [],
+  defaultServiceTier: null,
+  isDefault: false,
+  inputModalities,
+}))
+
 async function startedAdapter() {
   const rpc = new FakeCodexRpc((method) => {
+    if (method === 'model/list') return { data: MODELS, nextCursor: null } as never
     if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: 'gpt-6.3' }
     if (method === 'turn/start') return { turn: { id: 'turn-1' } }
     return {}
@@ -89,6 +106,30 @@ describe('Codex file attachments (S028)', () => {
       },
       { type: 'localImage', path: '/Users/alice/Pictures/chart.webp' },
     ])
+  })
+
+  it('sends a voice message as sound to a model that hears, and as a file to one that does not', async () => {
+    const { adapter, rpc } = await startedAdapter()
+    const voice = '/data/attachments/1b2c-voice-message-3200ms.wav'
+    const song = '/Users/alice/Music/song.wav'
+    const inputs = (method: string) =>
+      rpc.calls
+        .filter((call) => call.method === method)
+        .map((call) => (call.params as { input: unknown[] }).input)
+
+    await adapter.sendTurn('thread-1', '', [voice, song])
+    await adapter.steer('thread-1', 'and this', [voice])
+    await adapter.sendTurn('thread-1', 'Listen', [voice], { model: 'gpt-6.2' })
+    const sound = { type: 'localAudio', path: voice }
+    expect(inputs('turn/start')).toEqual([
+      [{ type: 'text', text: withAttachedFilePaths('', [song]), text_elements: [] }, sound],
+      [{ type: 'text', text: withAttachedFilePaths('Listen', [voice]), text_elements: [] }],
+    ])
+    expect(inputs('turn/steer')).toEqual([
+      [{ type: 'text', text: 'and this', text_elements: [] }, sound],
+    ])
+    // Read once, and only because a turn had a recording.
+    expect(rpc.calls.filter((call) => call.method === 'model/list')).toHaveLength(1)
   })
 
   it('sends a non-empty prompt with the file path even when the user typed no words', () => {

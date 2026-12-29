@@ -130,6 +130,22 @@ describe('ACP session probe', () => {
     expect(probe.models.map((model) => model.id)).toEqual(['devstral-2', 'devstral-small', 'local'])
   })
 
+  it('says the models hear when the agent takes sound in a prompt', async () => {
+    const vibe = fixture('session-new-vibe-acp-2.7.2.json')
+    const hears = async (audio: boolean) => {
+      answers = {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: { promptCapabilities: { audio } },
+        }),
+        'session/new': () => vibe as JsonRpcValue,
+      }
+      return (await new AcpAdapter('vibe').probeSession()).models.map((model) => model.audio)
+    }
+    expect(await hears(true)).toEqual([true, true, true])
+    expect(await hears(false)).toEqual([undefined, undefined, undefined])
+  })
+
   it('reports signed out when the agent refuses the session with auth_required', async () => {
     answers = {
       initialize,

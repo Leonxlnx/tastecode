@@ -19,6 +19,15 @@ describe('OpenCode attachments', () => {
     expect(openCodePromptParts('Plain', [])).toEqual([{ type: 'text', text: 'Plain' }])
   })
 
+  it('sends a voice message as sound to a model that hears, else for the Read tool', () => {
+    const voice = path.resolve(folder, '1b2c-voice-message-3200ms.wav')
+    const song = path.resolve(folder, 'song.wav')
+    const kinds = (hears?: boolean) =>
+      openCodePromptParts('', [voice, song], hears).map((part) => 'mime' in part && part.mime)
+    expect(kinds(true)).toEqual([false, 'audio/wav', 'text/plain'])
+    expect(kinds()).toEqual([false, 'text/plain', 'text/plain'])
+  })
+
   it('adds v2 files only when there are attachments', () => {
     const image = path.resolve(folder, 'shot.png')
     expect(openCodeV2Files([])).toEqual({})

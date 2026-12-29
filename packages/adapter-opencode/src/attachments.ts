@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isVoiceMessage, VOICE_MESSAGE_MIME } from '@harness/contracts/voice-message'
 import type { FilePartInput, TextPartInput } from '@opencode-ai/sdk'
 
 const MIME_TYPES: ReadonlyMap<string, string> = new Map([
@@ -17,17 +18,22 @@ const MIME_TYPES: ReadonlyMap<string, string> = new Map([
  * PDF becomes a `data:` part the model receives as pixels, and any other file
  * goes through its Read tool, which is why other files are sent as
  * `text/plain` (opencode 1.18.13: the `case"file:"` branch of its prompt
- * builder).
+ * builder). A voice message goes as sound the same way when the model `hears`
+ * it (1.18.31, answered by Gemini and MiMo through OpenRouter).
  */
 export function openCodePromptParts(
   text: string,
   attachments: readonly string[],
+  hears = false,
 ): Array<TextPartInput | FilePartInput> {
   return [
     { type: 'text', text },
     ...attachments.map((file): FilePartInput => ({
       type: 'file',
-      mime: MIME_TYPES.get(path.extname(file).toLowerCase()) ?? 'text/plain',
+      mime:
+        hears && isVoiceMessage(file)
+          ? VOICE_MESSAGE_MIME
+          : (MIME_TYPES.get(path.extname(file).toLowerCase()) ?? 'text/plain'),
       filename: path.basename(file),
       url: pathToFileURL(file).href,
     })),

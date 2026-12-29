@@ -12,6 +12,7 @@ const SUMMARY_LIMIT = 1_000
 
 const AgentInputSchema = z.object({
   subagent_type: z.string().optional(),
+  model: z.string().optional(),
   description: z.string().optional(),
   run_in_background: z.boolean().optional(),
 })
@@ -19,6 +20,7 @@ const AgentInputSchema = z.object({
 const ChildMessageSchema = z.object({
   parent_tool_use_id: z.string(),
   agent_id: z.string(),
+  message: z.object({ model: z.string().optional() }).optional(),
 })
 
 const TaskUsageSchema = z.object({
@@ -109,6 +111,7 @@ export class ClaudeSubagents {
     run.subagent = {
       ...run.subagent,
       ...(fields.subagent_type ? { name: fields.subagent_type } : {}),
+      ...(fields.model && !run.subagent.model ? { model: fields.model } : {}),
       ...(fields.description ? { description: fields.description } : {}),
       ...(fields.run_in_background ? { background: true } : {}),
     }
@@ -155,8 +158,19 @@ export class ClaudeSubagents {
     const parsed = ChildMessageSchema.safeParse(message)
     if (!parsed.success) return
     const run = this.#runs.get(parsed.data.parent_tool_use_id)
-    if (!run || run.subagent.transcriptId === parsed.data.agent_id) return
-    run.subagent = { ...run.subagent, transcriptId: parsed.data.agent_id }
+    // The launcher may only name a family. The child's own assistant message has the model id.
+    const model = parsed.data.message?.model
+    if (
+      !run ||
+      (run.subagent.transcriptId === parsed.data.agent_id &&
+        (!model || run.subagent.model === model))
+    )
+      return
+    run.subagent = {
+      ...run.subagent,
+      transcriptId: parsed.data.agent_id,
+      ...(model ? { model } : {}),
+    }
     this.#schedule(run)
   }
 

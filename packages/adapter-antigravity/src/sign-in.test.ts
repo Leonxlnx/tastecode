@@ -6,6 +6,8 @@ type HeldCli = { finish(answer: Answer): void }
 
 const fake = vi.hoisted(() => ({
   spawns: [] as Array<{ command: string; args: string[]; options: unknown }>,
+  /** What `agy --version` answers. */
+  version: '1.4.0',
   /** What the next `agy models` answers; null holds the process open. */
   answer: null as Answer | null,
   held: [] as HeldCli[],
@@ -42,7 +44,8 @@ vi.mock('@harness/proc', async (importOriginal) => {
     spawnOwned: vi.fn((command: string, args: string[], options: unknown) => {
       fake.spawns.push({ command, args, options })
       const child = new FakeCli()
-      const answer = fake.answer
+      const answer =
+        args[0] === '--version' ? { stdout: `${fake.version}\n`, stderr: '', code: 0 } : fake.answer
       if (answer === null) fake.held.push(child)
       else queueMicrotask(() => child.finish(answer))
       return child
@@ -170,6 +173,22 @@ describe('one agy read for the sign-in check and the model list', () => {
     fake.answer = SIGNED_IN
     await expect(antigravityAccount()).resolves.toEqual({ signedIn: true })
     expect(modelReads()).toBe(3)
+  })
+
+  it('says its Gemini models hear, from the first agy that takes sound', async () => {
+    fake.answer = SIGNED_IN
+    const hearing = async (version: string) => {
+      fake.version = version
+      const models = await new AntigravityAdapter().listModels()
+      return [...new Set(models.map(({ id, audio }) => `${id.split('-')[0]} ${audio === true}`))]
+    }
+    expect(await hearing('1.5.14')).toEqual(
+      expect.arrayContaining(['gemini false', 'claude false']),
+    )
+    const now = await hearing('1.6.4')
+    expect(now).toEqual(expect.arrayContaining(['gemini true', 'claude false']))
+    expect(now).not.toContain('gemini false')
+    fake.version = '1.4.0'
   })
 
   it('reads again after a read that failed', async () => {

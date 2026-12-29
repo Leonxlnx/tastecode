@@ -108,6 +108,36 @@ export function slashCommandOutput(row: SavedRecord): string | undefined {
 const LEADING_REMINDERS =
   /^\s*(?:<(system-reminder|ide_opened_file|ide_selection|ide_diagnostics)>[\s\S]*?<\/\1>\s*)+/
 
+// T3 Code ends a prompt that had pictures or files with what it tells the model about them, and
+// marks in the text where each was. Captured from its rows of claude 2.1.3xx:
+//   sure [Image: image.png; ref=image_1]
+//
+//   <t3_context version="1">
+//   <context kind="image" id="image_1"> … </context>
+//   </t3_context>
+//
+//   [Attached image "image.png" is saved at: /path/of/the.png]
+const T3_CONTEXT =
+  /\s*<t3_context version="\d+">([\s\S]*?)<\/t3_context>\s*((?:\[Attached (?:image|file) "[^"\n]*" is saved at: [^\n]*\]\s*)*)$/
+const T3_REFERENCE = /[^\S\n]?\[[^\]\n]*; ref=([^\]\s]+)\]/g
+const T3_FILE = /^\[Attached file "[^"\n]*" is saved at: ([^\n]*)\]\s*$/gm
+
+/** A prompt as it was typed in T3 Code, and the files it had. Its pictures are saved with the row. */
+export function withoutT3Context(text: string): SavedPromptParts {
+  const context = T3_CONTEXT.exec(text)
+  if (!context) return { text, files: [] }
+  const named = new Set(
+    [...context[1]!.matchAll(/<context [^>]*\bid="([^"]+)"/g)].map((m) => m[1]!),
+  )
+  return {
+    text: text
+      .slice(0, context.index)
+      .replace(T3_REFERENCE, (mark, id: string) => (named.has(id) ? '' : mark))
+      .trim(),
+    files: [...context[2]!.matchAll(T3_FILE)].map((m) => m[1]!),
+  }
+}
+
 /**
  * A prompt's text blocks joined as the user wrote them: reminders a client put in front
  * of a block are left out, and so is a block that held nothing else. A prompt of only
@@ -205,8 +235,12 @@ export function historyItems(
       command === undefined
         ? splitAttachedFilePaths(promptText(blocks.flatMap((block) => string(block.text) ?? [])))
         : splitCommandAttachedFilePaths(command)
-    const text = written.text
-    const attachments = [...blocks.flatMap((block) => sentWith(block) ?? []), ...written.files]
+    const { text, files } = withoutT3Context(written.text)
+    const attachments = [
+      ...blocks.flatMap((block) => sentWith(block) ?? []),
+      ...written.files,
+      ...files,
+    ]
     rowItems.push({
       ...base,
       id: rowId,

@@ -209,13 +209,32 @@ function versionParts(text: string): [number, number, number] | undefined {
 
 /** Whether this agy answers `-p "/usage"` itself; undefined when it named no version. */
 export function agyAnswersUsage(versionOutput: string): boolean | undefined {
+  return atLeast(versionOutput, AGY_USAGE_MIN_VERSION)
+}
+
+function atLeast(versionOutput: string, wanted: string): boolean | undefined {
   const version = versionParts(versionOutput)
   if (!version) return undefined
-  const minimum = versionParts(AGY_USAGE_MIN_VERSION)!
+  const minimum = versionParts(wanted)!
   for (let index = 0; index < 3; index += 1) {
     if (version[index]! !== minimum[index]!) return version[index]! > minimum[index]!
   }
   return true
+}
+
+/**
+ * The first agy known to take sound in a prompt: `agy acp` 1.6.4 declares
+ * `promptCapabilities.audio: true`, and Gemini Carbon answered a recording. 1.5.14 declared false.
+ */
+export const AGY_AUDIO_MIN_VERSION = '1.6.4'
+
+/** Whether this agy takes voice messages. One that names no version is taken not to. */
+export async function agyTakesAudio(spawn: AgySpawn = spawnAgy): Promise<boolean> {
+  const version = await runAgy(spawn, ['--version'], VERSION_TIMEOUT_MS).catch(() => undefined)
+  return (
+    version !== undefined &&
+    atLeast(`${version.stdout}\n${version.stderr}`, AGY_AUDIO_MIN_VERSION) === true
+  )
 }
 
 /** One agy run with stdin closed: agy waits forever on a piped stdin that stays open. */

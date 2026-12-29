@@ -182,6 +182,7 @@ describe('Codex subagents', () => {
       subagent: {
         id: CHILD,
         name: 'read_first_line',
+        model: 'gpt-6-luna',
         state: 'completed',
         toolUses: 1,
         lastTool: 'shell',
