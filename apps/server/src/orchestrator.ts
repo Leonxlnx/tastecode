@@ -482,10 +482,10 @@ type OperationGeneration = {
   stop: AbortController
 }
 
-/** A cancelled operation keeps its token, even if another starts for the same key. */
 /** Why a chat stays where it is after a Stop while its next agent started. */
 const MOVE_STOPPED = 'The move was stopped.'
 
+/** A cancelled operation keeps its token, even if another starts for the same key. */
 class OperationGenerations {
   #current = new Map<string, OperationGeneration & { readers: number }>()
 
@@ -994,7 +994,8 @@ export class Orchestrator {
     string,
     { to: AccountId | undefined; done: Promise<string | undefined> }
   >()
-  /** Chats that leave without waiting for their agent's helpers: the user said now. */
+  /** Chats that leave without waiting for their agent's helpers, or for its start: the user
+      said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
   /**

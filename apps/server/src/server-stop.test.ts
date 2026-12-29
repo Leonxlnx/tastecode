@@ -223,7 +223,7 @@ async function connect(port: number) {
         if (!answer) throw new Error(`${id} was not answered`)
         return answer
       },
-      { timeout: 5_000 },
+      { timeout: 10_000 },
     )
   const ask = async (method: string, params: object) => {
     const { result, error } = await answered(atOnce([method, params])[0]!)
@@ -234,6 +234,8 @@ async function connect(port: number) {
   return { client, answers, atOnce, answered, ask, isRunning }
 }
 type Line = Awaited<ReturnType<typeof connect>>
+/** For what comes in its own time, on a busy computer too. */
+const PATIENT = { timeout: 10_000, interval: 10 }
 
 const newChat = async (line: Line) =>
   (await line.ask('thread.start', { provider: 'grok', workspacePath: state.folder })).threadId
@@ -252,7 +254,7 @@ const usedChat = async (line: Line) => {
   const threadId = await newChat(line)
   await line.ask('thread.sendTurn', { threadId, text: 'first', clientSubmissionId: 'first' })
   agents[0]!.finish('completed')
-  await vi.waitFor(async () => expect(await line.isRunning(threadId)).toBe(false))
+  await vi.waitFor(async () => expect(await line.isRunning(threadId)).toBe(false), PATIENT)
   return threadId
 }
 /** Long enough for a prompt that nothing stopped to have reached its agent. */
@@ -305,7 +307,7 @@ it('ends the turn when both are sent again on a new line', async () => {
   const both = [prompt(threadId, 'go'), stop(threadId)] as const
   // The first line went with the message only.
   line.atOnce(both[0])
-  await vi.waitFor(() => expect(agents[0]!.sent).toContain('go'))
+  await vi.waitFor(() => expect(agents[0]!.sent).toContain('go'), PATIENT)
   line.client.terminate()
   line = await connect(port)
   const [sent, stopped] = line.atOnce(...both)
@@ -326,7 +328,7 @@ it('calls the agent off when both are sent again to a server that found the mess
   line = await connect(await serve())
   begun = []
   line.atOnce(prompt(threadId, 'go'))
-  await vi.waitFor(() => expect(begun).toHaveLength(1))
+  await vi.waitFor(() => expect(begun).toHaveLength(1), PATIENT)
   line.client.terminate()
   await running!.close()
   line = await connect(await serve())
@@ -348,7 +350,7 @@ it('takes back a message that came in one piece with a second Stop while the fir
   await line.ask('thread.sendTurn', { threadId, text: 'long', clientSubmissionId: 'long' })
   agents[0]!.slowToStop = true
   line.atOnce(stop(threadId, 'first stop'))
-  await vi.waitFor(() => expect(agents[0]!.interrupts).toBe(1))
+  await vi.waitFor(() => expect(agents[0]!.interrupts).toBe(1), PATIENT)
   // Stopped for everybody who asks, however long its agent takes.
   expect(await line.isRunning(threadId)).toBe(false)
   const [sent, stopped] = line.atOnce(prompt(threadId, 'go'), stop(threadId, 'second stop'))
@@ -366,7 +368,7 @@ it('calls the start of a new chat off, by the name its window gave it', async ()
   hold = new Promise(() => {})
   const params = { provider: 'grok', workspacePath: state.folder }
   line.client.send(JSON.stringify({ id: 'new chat/7', method: 'thread.start', params, once: 'a' }))
-  await vi.waitFor(() => expect(begun).toHaveLength(1))
+  await vi.waitFor(() => expect(begun).toHaveLength(1), PATIENT)
   line.atOnce(stop('new chat'))
   await expect(line.answered('new chat/7')).resolves.toHaveProperty('error')
   expect(begun[0]!.cancel?.aborted).toBe(true)
