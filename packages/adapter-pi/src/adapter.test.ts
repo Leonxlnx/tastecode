@@ -1,7 +1,7 @@
 import { ChildProcess } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import type { DomainEvent } from '@harness/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { PiAdapter } from './adapter.js'
 
@@ -174,6 +174,31 @@ describe('Pi adapter', () => {
     expect(
       events.flatMap((event) => (event.type === 'item.completed' ? [event.item.text] : [])),
     ).toEqual(['read\n{"path":"a.ts"}\nlet a = 1'])
+  })
+
+  it('starts a Pi that needs two minutes for its first answer', async () => {
+    const child = new FakeChild()
+    const adapter = new PiAdapter({ spawn: () => child })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const starting = adapter.startThread('/repo')
+      await vi.advanceTimersByTimeAsync(120_000)
+      attachRpc(child)
+      await expect(starting).resolves.toMatchObject({ provider: 'pi' })
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
+  it('says at once that Pi ended while it was starting', async () => {
+    const child = new FakeChild()
+    const adapter = new PiAdapter({ spawn: () => child })
+    const failed = expect(adapter.startThread('/repo')).rejects.toThrow('exited with code 3')
+    await vi.waitFor(() => expect(child.listenerCount('close')).toBeGreaterThan(0))
+    child.emit('close', 3)
+    await failed
+    await adapter.dispose()
   })
 
   it('launches a custom executable in RPC mode and maps streamed events', async () => {
