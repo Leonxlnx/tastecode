@@ -6099,6 +6099,21 @@ html[data-away] .yl-working {
   .yl-pr__repo {
     display: none;
   }
+
+  /* On Waiting it is the chat that asks: its name stays longer than its folder. */
+  .yl-waiting__item .yl-pr__repo {
+    display: block;
+  }
+
+  .yl-waiting__item .yl-pr__repo > span {
+    display: none;
+  }
+}
+
+@container prs (width < 400px) {
+  .yl-waiting__item .yl-pr__repo {
+    display: none;
+  }
 }
 
 .yl-pr__ghost {

@@ -1927,6 +1927,9 @@ hidden; elsewhere, and where that window can't be had, in the main one. In his f
   where it must be. Why: in a small window it stood outside of it.
 - `styles/desktop.css`: the side chat's fade ends at its list's padding (the list scrolled 9 px
   sideways); the profile menu's Usage heading has its rule again.
+- `Composer.tsx`, `styles/desktop.css`: the Mode menu is 304 px wide (was 288: "Ask me questions" was
+  cut beside its time limit); a row on Waiting keeps its chat's name in a narrow window, without the
+  folder.
 
 ### Removed here (13)
 
