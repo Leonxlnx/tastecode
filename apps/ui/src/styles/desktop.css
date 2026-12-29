@@ -1956,7 +1956,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* The row is one line at every width. Where its buttons do not all fit, what they say gives way in
    one order: what an effort says after its mode, the account's name, the access mode's, the
-   model's name (cut with a fade), then the arrows and the gaps, last the effort's word. The
+   arrows and the gaps, then the model's name (cut with a fade), last the effort's word. The
    widths it happens at are the row's own words, kept on it as they change
    (features/composer/row-fit.ts); each is in force at once, in the layout of the resize itself.
    The box is measured as a container (its width never came from what's in it). A name that is
@@ -2103,7 +2103,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: inline;
 }
 
-/* The arrows go once the names have no more to give. */
+/* The arrows go before a name is cut. */
 .yl-chat__model .nd-chevron {
   width: clamp(0px, var(--yl-roomy), 14px);
   margin-left: clamp(-3px, var(--yl-roomy), 0px);

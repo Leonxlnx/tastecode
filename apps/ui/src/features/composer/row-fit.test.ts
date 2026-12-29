@@ -1,18 +1,18 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fitOf, LEAST_NAME, measureRow } from './row-fit'
+import { fitOf, measureRow } from './row-fit'
 
 // What the chat box's one row gives way by, and in which order (desktop.css reads it). The layout
 // itself is measured in a real browser, at every width.
 const parts = { rest: 260, mode: 80, account: 70, tail: 76, model: 58 }
 
 describe('the order the row gives way in', () => {
-  it('is the rest of the effort, the account, the access mode, then the model’s name', () => {
+  it('is the rest of the effort, the account, the access mode, then the arrows', () => {
     const fit = fitOf(parts)
     expect(fit.effort).toBe(260 + 80 + 70 + 76 + 58)
     expect(fit.account).toBe(fit.effort - 76)
     expect(fit.mode).toBe(fit.account - 70)
-    expect(fit.tight).toBe(fit.mode - 80 - (58 - LEAST_NAME))
+    expect(fit.tight).toBe(fit.mode - 80)
   })
 
   it('takes out just enough each time: what is left fits the width the next one starts at', () => {
@@ -25,11 +25,6 @@ describe('the order the row gives way in', () => {
     const fit = fitOf({ ...parts, tail: 0, account: 0 })
     expect(fit.effort).toBe(fit.account)
     expect(fit.account).toBe(fit.mode)
-  })
-
-  it('leaves a short model name whole until everything is tight', () => {
-    const fit = fitOf({ ...parts, model: 30 })
-    expect(fit.tight).toBe(fit.mode - 80)
   })
 })
 

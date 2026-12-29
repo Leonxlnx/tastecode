@@ -3,15 +3,12 @@ import { useLayoutEffect, type RefObject } from 'react'
 /**
  * The chat box keeps its buttons on one row at every width. Where they do not all fit, they give
  * way in one order: what an effort says beyond its mode ("Ultracode · Extra high" to "Ultracode"),
- * the account's name, the access mode's name, the model's name (cut with a fade), then the arrows
- * and the gaps, and last the effort's word. Names are of any length, so no fixed width can say when:
+ * the account's name, the access mode's name, the arrows and the gaps, then the model's name (cut with
+ * a fade), and last the effort's word. Names are of any length, so no fixed width can say when:
  * the row's words are measured, and only when a word changes. What gives way at which width is
  * then the stylesheet's (desktop.css, `100cqi` against these), in the same layout as the resize:
  * nothing is measured while a panel is dragged, and no width stands between two states.
  */
-
-/** Of a cut model's name, this much stays: about four letters under the fade. */
-export const LEAST_NAME = 40
 
 /** Widths in px. A word's costs what goes with it: the word, and its room beside its icon. */
 export type RowParts = {
@@ -26,7 +23,7 @@ export type RowParts = {
   model: number
 }
 
-/** The box's widths under which each gives way; `tight`: under it the model's name has none left. */
+/** The box's widths under which each gives way; `tight`: the arrows and the gaps. */
 export type RowFit = { effort: number; account: number; mode: number; tight: number }
 
 export function fitOf({ rest, mode, account, tail, model }: RowParts): RowFit {
@@ -35,7 +32,7 @@ export function fitOf({ rest, mode, account, tail, model }: RowParts): RowFit {
     effort: Math.ceil(whole),
     account: Math.ceil(whole - tail),
     mode: Math.ceil(whole - tail - account),
-    tight: Math.ceil(whole - tail - account - mode - Math.max(0, model - LEAST_NAME)),
+    tight: Math.ceil(whole - tail - account - mode),
   }
 }
 

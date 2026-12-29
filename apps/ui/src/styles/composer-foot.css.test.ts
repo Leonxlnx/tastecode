@@ -69,9 +69,8 @@ describe("the box's row", () => {
   })
 
   it("cuts what an effort says after its mode's name, the name staying whole", () => {
-    const effort = rule(/\n\.yl-chat__model \.nd-effort-trigger > \.nd-swap/)
-    expect(effort?.replace(/\s+/g, ' ')).toMatch(
-      /max-width: max\( var\(--yl-w-effort, 100cqi\), clamp\(0px, \(100cqi - var\(--yl-fit-effort, 0px\)\) \* 1000, 100cqi\) \)/,
+    expect(css.replace(/\s+/g, ' ')).toContain(
+      '.yl-chat__model .nd-effort-trigger > .nd-swap { max-width: max( var(--yl-w-effort, 100cqi), clamp(0px, (100cqi - var(--yl-fit-effort, 0px)) * 1000, 100cqi) );',
     )
   })
 
