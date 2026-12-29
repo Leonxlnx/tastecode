@@ -279,6 +279,24 @@ describe('Stop', () => {
     expect(h.asked('thread.history')).toHaveLength(read + 1)
   })
 
+  it('stops the helpers that go on after the turn, and says so when they cannot be', async () => {
+    const h = await working()
+    h.push(turnCompleted('t1'))
+    await wait()
+    expect(h.state()).toBe('idle')
+    h.stop()
+    expect(h.asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+    const from = h.out.length
+    h.heard.reject(new Error('not now'))
+    await wait()
+    expect(JSON.stringify(h.since(from))).toContain('not now')
+    expect(h.state()).toBe('idle')
+    // The next message is not held back by it.
+    h.send('go on')
+    await wait()
+    expect(h.asked('thread.sendTurn')).toMatchObject([{ text: 'go on' }])
+  })
+
   it('puts a chat at rest at once that is not open here', async () => {
     const h = await working()
     expect(h.state('th-2')).toBe('running')

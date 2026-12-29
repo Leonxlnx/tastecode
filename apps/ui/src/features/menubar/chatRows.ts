@@ -36,6 +36,8 @@ export function chatRows(now: ChatNow, act: ChatActs): Row[] {
   const { chat } = now
   const at = chat && (chat.state ?? chat.status)
   const working = at === 'running' || at === 'waiting'
+  // Its helpers can go on after its turn, and Stop ends them.
+  const helping = chat?.helping === true
   const real = chat?.real === true
   const away = archivable(chat, now.pinned)
   const kept = chat?.archived !== undefined
@@ -46,7 +48,7 @@ export function chatRows(now: ChatNow, act: ChatActs): Row[] {
       label: 'Stop',
       icon: 'stop.circle',
       keys: '⌘.',
-      off: !working || !real,
+      off: !(working || helping) || !real,
       run: act.stop,
     },
     'line',

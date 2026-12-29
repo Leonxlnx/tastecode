@@ -95,6 +95,7 @@ import {
   useWhileWorking,
   whileWorking,
 } from './chat/store'
+import { canStop } from './chat/background-words'
 import { ChoiceMenu } from './ChoiceMenu'
 import {
   askLost,
@@ -423,6 +424,7 @@ export function Composer({
   // The signed-in accounts of the agent in use, where it takes several: a chat names the one
   // it runs on, a new one the account in use or the one picked here.
   const working = chat?.state === 'running' || chat?.state === 'waiting'
+  const stops = canStop(chat)
   const accounts =
     runner && runner.can?.accounts !== false ? runner.accounts.filter((one) => one.signedIn) : []
   const [ownAccount, setOwnAccount] = useState('')
@@ -1642,7 +1644,7 @@ export function Composer({
         </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
-      <div className="yl-chat__card" data-aside={(chat && working && written) || undefined}>
+      <div className="yl-chat__card" data-aside={(stops && written) || undefined}>
         <span className="yl-chat__paper" aria-hidden />
         <div className="yl-chat__input">
           <div
@@ -1949,8 +1951,9 @@ export function Composer({
           </div>
         </div>
         {/* Stop stands in Send's place. Something written brings Send back there, and Stop steps
-            aside instead of going: it's in reach as long as the agent works. */}
-        {chat && working && (
+            aside instead of going: it's in reach as long as the agent works, or helpers of it
+            that go on after its turn. */}
+        {chat && stops && (
           <button
             key="stop"
             type="button"
@@ -1965,7 +1968,7 @@ export function Composer({
             <StopIcon />
           </button>
         )}
-        {(!(chat && working) || written) && (
+        {(!stops || written) && (
           <button
             key="send"
             type="submit"

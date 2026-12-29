@@ -90,10 +90,26 @@ it('keeps Stop in reach while something is written and the agent works', async (
   // What was written stays, to be sent next.
   expect(host.querySelector('.yl-chat__field')?.textContent).toBe('And then this')
 
-  // At rest there is nothing to stop.
+  // At rest there is nothing to stop, but the helpers that go on after the turn.
   await draw('idle', false)
   expect(button('Stop')).toBeNull()
   expect(button('Send')).not.toBeNull()
+  const goesOn = (agents: number, commands: number) =>
+    act(async () =>
+      root.render(
+        <Composer
+          chat={{ ...chat('idle'), background: { agents, commands, since: 1, busy: true } }}
+          canSteer={false}
+        />,
+      ),
+    )
+  await goesOn(0, 1)
+  expect(button('Stop')).toBeNull()
+  await goesOn(2, 0)
+  expect(button('Send')).not.toBeNull()
+  sent.length = 0
+  await act(async () => button('Stop')!.click())
+  expect(sent).toContainEqual({ type: 'chat.stop', chat: 'c1' })
 })
 
 it('lets the agent get ready with the first letter, once, and only in a chat at rest', async () => {

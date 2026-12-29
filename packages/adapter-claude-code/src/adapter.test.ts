@@ -5000,6 +5000,86 @@ describe('Claude scheduled wake-ups', () => {
     expect(told).toEqual([[{ id: 'b1', description: 'python -m http.server 8765' }], []])
   })
 
+  describe('a Stop while only background helpers work', () => {
+    const report = (query: FakeQuery, ...tasks: Array<[id: string, type: string]>) =>
+      query.emitMessage({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: tasks.map(([task_id, task_type]) => ({ task_id, task_type, description: task_id })),
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      } as unknown as SDKMessage)
+
+    it('ends them with an interrupt, and waits for no turn about them', async () => {
+      const { adapter, query } = await looping()
+      report(query, ['a1', 'local_agent'], ['b1', 'local_bash'])
+      await tick()
+      // As claude 2.1.354 does it: the helpers go, the shell command stays, then the answer.
+      vi.spyOn(query, 'interrupt').mockImplementationOnce(async () => {
+        query.interrupts += 1
+        query.emitMessage({
+          type: 'system',
+          subtype: 'task_notification',
+          task_id: 'a1',
+          status: 'stopped',
+          output_file: '',
+          summary: '',
+          uuid: crypto.randomUUID(),
+          session_id: 'session-1',
+        } as unknown as SDKMessage)
+        report(query, ['b1', 'local_bash'])
+        return { still_queued: [] }
+      })
+      await adapter.interrupt()
+      await tick()
+      expect(query.interrupts).toBe(1)
+      expect(query.closed).toBe(false)
+      expect(adapter.backgroundAgentList()).toEqual([])
+      expect(adapter.backgroundTaskList().map((task) => task.id)).toEqual(['b1'])
+      expect(adapter.hasPendingBackgroundAgentReport()).toBe(false)
+    })
+
+    it('asks nothing of a Claude at rest, or beside shell commands alone', async () => {
+      const { adapter, query } = await looping()
+      await adapter.interrupt()
+      report(query, ['b1', 'local_bash'])
+      await tick()
+      await adapter.interrupt()
+      expect(query.interrupts).toBe(0)
+    })
+
+    it('says why when Claude refuses it, and still expects a report of one that ends later', async () => {
+      const { adapter, query } = await looping()
+      report(query, ['a1', 'local_agent'])
+      await tick()
+      vi.spyOn(query, 'interrupt').mockRejectedValueOnce(new Error('not now'))
+      await expect(adapter.interrupt()).rejects.toThrow('not now')
+      report(query)
+      await tick()
+      expect(adapter.hasPendingBackgroundAgentReport()).toBe(true)
+    })
+
+    it('ends a Claude that does not answer it', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery, stopTimeoutMs: 30 })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        await adapter.startThread('/repo')
+        const query = fake.queries[0]!
+        report(query, ['a1', 'local_agent'])
+        await tick()
+        vi.spyOn(query, 'interrupt').mockReturnValueOnce(new Promise(() => {}))
+        await adapter.interrupt()
+        expect(query.closed).toBe(true)
+        expect(adapter.backgroundAgentList()).toEqual([])
+        expect(events.filter((event) => event.type === 'turn.completed')).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+  })
+
   it('tells when only a background helper starts or ends, and counts a workflow as one', async () => {
     const { adapter, query } = await looping()
     let told = 0

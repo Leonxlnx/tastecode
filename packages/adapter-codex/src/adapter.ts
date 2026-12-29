@@ -2092,9 +2092,34 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
 
   async interrupt(threadId: string): Promise<void> {
     const turnId = this.#activeTurns.get(threadId)
-    // A Stop pressed as the turn ends finds nothing left to stop; that is not the user's error.
-    if (!turnId) return
+    // The helpers of the chat work in threads of their own, and go on after its turn.
+    const helpers = this.#interruptSubagents()
+    if (!turnId) {
+      // A Stop pressed as the turn ends finds nothing left to stop; that is not the user's error.
+      const [failed] = await helpers
+      if (failed) throw failed
+      return
+    }
     await this.#interruptTurn(threadId, turnId)
+    for (const error of await helpers)
+      this.emit('log', `Codex helper not stopped: ${error.message}`)
+  }
+
+  /** Ends the turns of the subagents that run; answers with why those that go on could not be. */
+  async #interruptSubagents(): Promise<Error[]> {
+    const turns = this.#subagents.runningTurns()
+    if (turns.length === 0) return []
+    const rpc = await this.#readyRpc()
+    const answers = await Promise.allSettled(
+      turns.map((turn) => rpc.request('turn/interrupt', turn)),
+    )
+    // One refused because it had just ended is none that goes on.
+    const going = new Set(this.#subagents.runningTurns().map((turn) => turn.turnId))
+    return answers.flatMap((answer, i) =>
+      answer.status === 'rejected' && going.has(turns[i]!.turnId)
+        ? [answer.reason instanceof Error ? answer.reason : new Error(String(answer.reason))]
+        : [],
+    )
   }
 
   async #interruptTurn(threadId: string, turnId: string): Promise<void> {

@@ -1131,6 +1131,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #stoppableTasks: BackgroundRow[] = []
   /** The live background helpers and workflows. */
   #backgroundAgents: BackgroundRow[] = []
+  /** Those a Stop at rest ended: Claude starts no turn about them. */
+  #stoppedAgents: ReadonlySet<string> = new Set()
   /**
    * A background helper finished outside an active turn and Claude's follow-up turn has not
    * emitted its opening frame yet. Bounded by a timer so a silent finish never stalls callers.
@@ -1518,8 +1520,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   async interrupt(): Promise<void> {
     this.#interruptCount++
     const turnId = this.#activeTurnId
-    if (!turnId || !this.#query) return
     const query = this.#query
+    if (!query) return
+    if (!turnId) return this.#stopBackgroundAgents(query)
     const redactor = this.#redactor
     this.#interruptRequested = true
     const abandoned = this.#awaitStoppedRun(query, turnId)
@@ -1563,6 +1566,33 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     } finally {
       if (deadline) deadline.asking -= 1
       if (receipt && this.#stopReceipt === receipt) this.#stopReceipt = undefined
+    }
+  }
+
+  /**
+   * A Stop at rest: background helpers work on after the turn that started them. An interrupt
+   * ends them too, with the requests they wait on, and leaves the shell commands beside them
+   * running; its answer comes once the last one is reported, and neither a result nor a turn
+   * about them follows (claude 2.1.354). That is so for a client that does not declare
+   * `perTaskStopAffordance`: with it an interrupt would spare them.
+   */
+  async #stopBackgroundAgents(query: ClaudeQueryRuntime): Promise<void> {
+    if (this.#backgroundAgents.length === 0) return
+    this.#stoppedAgents = new Set(this.#backgroundAgents.map((agent) => agent.id))
+    const limit = this.#stopLimits.unanswered
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const silent = new Promise<true>((resolve) => {
+      timer = setTimeout(() => resolve(true), limit)
+      timer.unref?.()
+    })
+    try {
+      const unanswered = await Promise.race([query.interrupt().then(() => false), silent])
+      if (unanswered) this.#abandonStoppedTurn(query, undefined, limit)
+    } catch (error) {
+      this.#stoppedAgents = new Set()
+      throw new Error(this.#redactor.redact(error instanceof Error ? error.message : String(error)))
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -1626,15 +1656,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * End the turn as stopped and the process with it. The owner starts a new process for
    * the next prompt, which resumes the session.
    */
-  #abandonStoppedTurn(query: ClaudeQueryRuntime, turnId: string, limit: number): void {
+  #abandonStoppedTurn(query: ClaudeQueryRuntime, turnId: string | undefined, limit: number): void {
     if (this.#disposed || this.#query !== query || this.#activeTurnId !== turnId) return
     this.#log(
-      `Claude did not end the stopped turn within ${describeDuration(limit)}; ending its process`,
+      `Claude did not end the stopped ${turnId ? 'turn' : 'helpers'} within ${describeDuration(limit)}; ending its process`,
     )
     this.#settleHeldApiError(false)
     this.#completeStreamingItems('failed', 'interrupted')
     // Before the disconnect: the owner detaches this session then and drops its events.
-    this.emit('event', { type: 'turn.completed', turnId, status: 'interrupted' })
+    if (turnId) this.emit('event', { type: 'turn.completed', turnId, status: 'interrupted' })
     this.#activeTurnId = undefined
     this.#interruptRequested = false
     this.#turnSteers.clear()
@@ -1986,7 +2016,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #setBackgroundLists(tasks: BackgroundRow[], agents: BackgroundRow[]): void {
     if (sameRows(tasks, this.#stoppableTasks) && sameRows(agents, this.#backgroundAgents)) return
     const nextIds = new Set(agents.map((row) => row.id))
-    const helperFinished = this.#backgroundAgents.some((row) => !nextIds.has(row.id))
+    const helperFinished = this.#backgroundAgents.some(
+      (row) => !nextIds.has(row.id) && !this.#stoppedAgents.has(row.id),
+    )
     this.#stoppableTasks = tasks
     this.#backgroundAgents = agents
     if (helperFinished && !this.#activeTurnId && !this.#disposed) {
@@ -2919,9 +2951,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
 
     if (message.type === 'system' && this.#subagents.onTaskMessage(message)) {
-      if (message.subtype === 'task_notification' && !this.#activeTurnId) {
+      if (
+        message.subtype === 'task_notification' &&
+        !this.#activeTurnId &&
+        !this.#stoppedAgents.has(message.task_id)
+      )
         this.#markPendingAgentFollowUp()
-      }
       return
     }
 

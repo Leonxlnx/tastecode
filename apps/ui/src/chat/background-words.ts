@@ -12,6 +12,11 @@ export const helpersAsking = (chat: Pick<ChatSummary, 'waiting'>): number =>
 export const asksWords = (count: number) =>
   `${counted(count, 'helper')} ${count === 1 ? 'needs' : 'need'} you`
 
+/** Stop has something to end: the chat's turn, or the helpers of its agent, which can go on
+    after it. A command left running is no such thing: it is stopped on its own (Background tasks). */
+export const canStop = (chat: Pick<ChatSummary, 'state' | 'background'> | null | undefined) =>
+  chat?.state === 'running' || chat?.state === 'waiting' || (chat?.background?.agents ?? 0) > 0
+
 /** "2 helpers working", "1 background task running", "2 helpers and 1 background task running". */
 export function goesOnWords({ agents, commands }: Pick<ChatBackground, 'agents' | 'commands'>) {
   const helpers = counted(agents, 'helper')
