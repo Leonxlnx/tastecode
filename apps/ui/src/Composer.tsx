@@ -61,6 +61,7 @@ import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
+import { useRowFit } from './features/composer/row-fit'
 import { useSlowFiles } from './features/composer/slowFiles'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
@@ -591,6 +592,8 @@ export function Composer({
   const steering = useRef(false)
   const field = useRef<HTMLDivElement>(null)
   const plus = useRef<HTMLButtonElement>(null)
+  const row = useRef<HTMLDivElement>(null)
+  useRowFit(row)
   const fileInput = useRef<HTMLInputElement>(null)
   const caret = useRef<Range | null>(null)
   const shown = useRef(new Set<number>())
@@ -1837,7 +1840,7 @@ export function Composer({
             </span>
           </div>
         </div>
-        <div className="yl-chat__row">
+        <div className="yl-chat__row" ref={row}>
           <div className="yl-chat__group">
             <button
               ref={plus}
@@ -1859,6 +1862,7 @@ export function Composer({
               className="yl-chat__btn yl-chat__btn--mode"
               data-mode={mode.id}
               aria-label={`Permissions: ${mode.label}`}
+              title={mode.label}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'permission' || undefined}
               onClick={openTray('permission')}

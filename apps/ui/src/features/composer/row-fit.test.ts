@@ -1,0 +1,115 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fitOf, LEAST_NAME, measureRow } from './row-fit'
+
+// What the chat box's one row gives way by, and in which order (desktop.css reads it). The layout
+// itself is measured in a real browser, at every width.
+const parts = { rest: 260, mode: 80, account: 70, tail: 76, model: 58 }
+
+describe('the order the row gives way in', () => {
+  it('is the rest of the effort, the account, the access mode, then the model’s name', () => {
+    const fit = fitOf(parts)
+    expect(fit.effort).toBe(260 + 80 + 70 + 76 + 58)
+    expect(fit.account).toBe(fit.effort - 76)
+    expect(fit.mode).toBe(fit.account - 70)
+    expect(fit.tight).toBe(fit.mode - 80 - (58 - LEAST_NAME))
+  })
+
+  it('takes out just enough each time: what is left fits the width the next one starts at', () => {
+    const { rest, mode, model } = parts
+    // Under `account` the account's name is gone, and all the others still fit until `mode`.
+    expect(fitOf(parts).mode).toBe(rest + mode + model)
+  })
+
+  it('has no step of its own for what is not there', () => {
+    const fit = fitOf({ ...parts, tail: 0, account: 0 })
+    expect(fit.effort).toBe(fit.account)
+    expect(fit.account).toBe(fit.mode)
+  })
+
+  it('leaves a short model name whole until everything is tight', () => {
+    const fit = fitOf({ ...parts, model: 30 })
+    expect(fit.tight).toBe(fit.mode - 80)
+  })
+})
+
+/** The widths the browser would answer; happy-dom lays nothing out. */
+const WIDTH = 'data-w'
+const rects = () =>
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return new DOMRect(Number(this.dataset['x'] ?? 0), 0, Number(this.getAttribute(WIDTH) ?? 0), 0)
+  })
+
+const word = (text: string, whole: number, now: number, style = '') =>
+  `<span class="nd-swap" data-w="${now}" style="${style}">` +
+  `<span class="nd-swap__measure" data-w="${whole}">${[...text]
+    .map((ch, at) => `<span data-x="${(whole / text.length) * at}">${ch}</span>`)
+    .join('')}</span></span>`
+
+/** The row of a chat: `shown` with every word, else as the narrowest box has it. */
+const rowOf = (shown: boolean) => {
+  const gone = 'margin-left: -6px;'
+  document.body.innerHTML = `
+    <div class="yl-chat__row" data-w="${shown ? 720 : 340}" style="padding: 4px 8px">
+      <div class="yl-chat__group">
+        <button class="yl-chat__btn" data-w="32"></button>
+        <button class="yl-chat__btn yl-chat__btn--mode" data-w="${shown ? 114 : 32}">
+          ${word('Full access', 74, shown ? 74 : 0, shown ? '' : `${gone} margin-right: -2px`)}
+        </button>
+      </div>
+      <div class="yl-chat__group">
+        <button class="yl-chat__chip" data-w="${shown ? 93 : 33}">
+          ${word('studio', 54, shown ? 54 : 0, shown ? '' : gone)}
+        </button>
+      </div>
+      <div class="f-composer-voice" data-w="${shown ? 90 : 0}"></div>
+      <div class="yl-chat__model" data-w="200" style="margin-right: 37px">
+        <button class="yl-chat__part--model" data-w="90" style="padding: 0 7px 0 10px">
+          ${word('Opus 5.5', 56, 56)}
+        </button>
+        <button class="nd-effort-trigger" data-keep="9" data-w="90" style="padding: 0 7px 0 9px">
+          ${word('Ultracode · High', 112, shown ? 112 : 63)}
+        </button>
+      </div>
+    </div>`
+  return document.querySelector<HTMLElement>('.yl-chat__row')!
+}
+
+describe('the row as it is measured', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  it('is the same with its words shown and with them gone, so no width flickers between two', () => {
+    rects()
+    const all = measureRow(rowOf(true))
+    const least = measureRow(rowOf(false))
+    expect(least).toEqual(all)
+  })
+
+  it('says how wide the effort is up to its mode’s name', () => {
+    rects()
+    expect(measureRow(rowOf(true))?.short).toBe(63)
+  })
+
+  it('counts the least a recording’s bar needs, not all it takes now', () => {
+    rects()
+    const row = rowOf(true)
+    const before = measureRow(row)!
+    const voice = row.querySelector<HTMLElement>('.f-composer-voice')!
+    voice.dataset['state'] = 'recording'
+    voice.style.minWidth = '130px'
+    voice.innerHTML = '<button data-w="32"></button><span data-w="110"></span>'
+    expect(measureRow(row)!.effort).toBe(before.effort + 130)
+  })
+
+  it('says nothing for a row that is not laid out', () => {
+    rects()
+    const row = rowOf(true)
+    row.setAttribute(WIDTH, '0')
+    expect(measureRow(row)).toBeNull()
+  })
+})

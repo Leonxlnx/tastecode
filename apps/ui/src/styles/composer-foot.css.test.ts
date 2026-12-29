@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // jsdom lays nothing out, so this reads the rules themselves: in a narrow chat box nothing in
-// the tray or the model's line runs into a neighbour or into send's column (QA round 10). The
-// layout itself is measured in a real browser (the PR's sweep).
+// the tray or the row runs into a neighbour or into send's column. The layout itself is measured
+// in a real browser, at every width.
 const css = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), 'desktop.css'),
   'utf8',
@@ -47,36 +47,45 @@ describe("a tray chip's word", () => {
   })
 })
 
-describe("the model's line's words", () => {
-  it('are cut in the model’s name alone, the effort’s word whole and the chevron staying', () => {
-    const buttons = rule(
-      /\n\.yl-chat__model \.yl-chat__part--model,\n\.yl-chat__model \.nd-effort-trigger/,
-    )
-    expect(buttons).toMatch(/flex-direction:\s*row-reverse/)
-    expect(buttons).toMatch(/flex-wrap:\s*wrap/)
-    expect(buttons).toMatch(/overflow:\s*hidden/)
-    expect(rule(/\n\.yl-chat__model > \.yl-chat__part--model/)).toMatch(/flex:\s*0 1 auto/)
-    expect(rule(/\n\.yl-chat__model > \.nd-effort-trigger/)).toMatch(/flex:\s*none/)
-    // The effort's own padding rule comes later and must not reset the gap between lines.
-    expect(rule(/\n\.yl-chat__model \.nd-effort-trigger/)).toBeDefined()
-    expect(css).toMatch(/\.yl-chat__model \.nd-effort-trigger \{\s*row-gap:\s*20px;/)
+describe("the box's row", () => {
+  const wordRule = rule(
+    /\n\.yl-chat__row > \.yl-chat__group > button > :is\(\.nd-swap, \.yl-chat__word\)/,
+  )
+  const modeRule = rule(/\n\.yl-chat__row > \.yl-chat__group > \.yl-chat__btn--mode > \.nd-swap/)
+
+  it('never goes to a second line, at any width', () => {
+    expect(rule(/\n\.yl-chat__row/)).not.toMatch(/flex-wrap/)
+    expect(rule(/\n\.yl-chat__model/)).not.toMatch(/flex-wrap/)
+    // No fixed width decides what is shown: names are of any length.
+    expect(css).not.toMatch(/@container yl-chat/)
   })
 
-  it('take the whole row in a narrow box, the line ending above Send', () => {
-    const narrow = css.slice(css.indexOf('@container yl-chat (width < 300px)'))
-    expect(narrow).toMatch(/\.yl-chat__model \{\s*max-width:\s*100%;\s*margin-right:\s*0;/)
-    expect(narrow).toMatch(/\.yl-chat__row \{\s*padding-bottom:\s*11px;/)
+  it('takes a word out whole at the width the row says, in one layout', () => {
+    expect(wordRule).toMatch(/--yl-room: calc\(\(100cqi - var\(--yl-fit-account, 0px\)\) \* 1000\)/)
+    expect(wordRule).toMatch(/max-width: clamp\(0px, var\(--yl-room\), 100cqi\)/)
+    expect(wordRule).not.toMatch(/transition/)
+    // The access mode's word has a width of its own to go at: after the account's.
+    expect(modeRule).toMatch(/--yl-fit-mode/)
   })
-})
 
-describe("the model's line in a narrow box", () => {
-  it("never reaches into send's column: the model's name gives way", () => {
-    const model = css.match(/\n\.yl-chat__model \{([^}]*max-width[^}]*)\}/)?.[1]
-    expect(model).toMatch(
-      /max-width:\s*calc\(100% - var\(--yl-send\) - var\(--yl-send-gap\) \+ 2px\)/,
+  it("cuts what an effort says after its mode's name, the name staying whole", () => {
+    const effort = rule(/\n\.yl-chat__model \.nd-effort-trigger > \.nd-swap/)
+    expect(effort?.replace(/\s+/g, ' ')).toMatch(
+      /max-width: max\( var\(--yl-w-effort, 100cqi\), clamp\(0px, \(100cqi - var\(--yl-fit-effort, 0px\)\) \* 1000, 100cqi\) \)/,
     )
-    expect(rule(/\n\.yl-chat__model > \.yl-chat__part--model/)).toMatch(/flex:\s*0 1 auto/)
-    const name = rule(/\n\.yl-chat__part--model > \.nd-swap/)
-    expect(name).toMatch(/text-overflow:\s*ellipsis/)
+  })
+
+  it("gives up the model's name before the effort's word, cut in a fade", () => {
+    expect(rule(/\n\.yl-chat__model > \.yl-chat__part--model/)).toMatch(/flex: 0 100000 auto/)
+    expect(rule(/\n\.yl-chat__model > \.nd-effort-trigger/)).toMatch(/flex: 0 1 auto/)
+    expect(css).toMatch(
+      /#000 calc\(100% - clamp\(0px, \(var\(--yl-w, 0px\) - 100%\) \* 4, 16px\)\),\s*transparent/,
+    )
+  })
+
+  it("keeps the model and its effort out of send's column", () => {
+    expect(rule(/\n\.yl-chat__model/)).toMatch(
+      /margin-right: calc\(var\(--yl-send\) \+ var\(--yl-send-gap\) - 2px\)/,
+    )
   })
 })

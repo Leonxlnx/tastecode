@@ -85,7 +85,11 @@ export function SwapText({
     const wasSeen = within(el?.querySelector('.nd-swap__word:not([data-out])'), room)
     if (el) {
       const from = el.getBoundingClientRect()
-      const to = measure.current?.getBoundingClientRect().width ?? from.width
+      const whole = measure.current?.getBoundingClientRect().width ?? from.width
+      // A place that shows less of it than the whole (the chat box's row where it is narrow).
+      const { maxWidth } = getComputedStyle(el)
+      const most = maxWidth.endsWith('px') ? parseFloat(maxWidth) : Infinity
+      const to = Math.min(whole, most)
       el.style.transition = 'none'
       el.style.width = `${to}px`
       // Its new place as it ends up in: at rest some boxes give way to the word that is still in
@@ -97,7 +101,11 @@ export function SwapText({
       if (Math.abs(to - from.width) > 0.1) {
         // Only what grew to the left is held on the right: with no room to grow neither side moves.
         const now = el.getBoundingClientRect()
-        if (Math.abs(now.right - from.right) < 0.1 && Math.abs(now.left - from.left) > 0.1) {
+        if (
+          whole <= most &&
+          Math.abs(now.right - from.right) < 0.1 &&
+          Math.abs(now.left - from.left) > 0.1
+        ) {
           el.dataset['anchor'] = 'end'
         } else delete el.dataset['anchor']
       }
