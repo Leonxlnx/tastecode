@@ -219,6 +219,8 @@ describe('a window with no room for a chat beside the panel', () => {
     await size(683)
     expect(shell().getAttribute('data-chat')).toBe('hidden')
     expect(shell().hasAttribute('data-wide')).toBe(true)
+    // The chat keeps its width under it (desktop.css).
+    expect(shell().hasAttribute('data-cramped')).toBe(true)
     // From where it stood, not at once.
     expect(slides()).toBe(true)
     await slid()
@@ -227,6 +229,7 @@ describe('a window with no room for a chat beside the panel', () => {
     expect(localStorage.getItem('yolren.tabs')).not.toContain('"wide":true')
     await size(900)
     expect(shell().hasAttribute('data-chat')).toBe(false)
+    expect(shell().hasAttribute('data-cramped')).toBe(false)
     expect(slides()).toBe(true)
     await slid()
     expect(slides()).toBe(false)
@@ -507,6 +510,20 @@ describe('the width a hidden chat page is laid out at (desktop.css)', () => {
     const open = rule(`${hidden}[data-panel-open]:not([data-on])`)
     expect(open?.replace(/\s+/g, ' ')).toMatch(
       /right: calc\( ?var\(--yl-panel-fit\) \+ var\(--nd-card-inset\) - var\(--yl-panel-now, var\(--yl-panel-col\)\) ?\)/,
+    )
+  })
+
+  it('is never less than the chat has once the panel is off it', () => {
+    const flat = (selector: string) => rule(selector)?.replace(/\s+/g, ' ')
+    const page = ".nd-main > .yl-page[data-page='chat']"
+    // All the window has beside the sidebar where the panel covers it, a small window.
+    expect(flat(`.nd > ${page}`)).toContain(
+      '--yl-page-room: calc( 100vw - var(--nd-rail-now, var(--nd-rail-w)) - var(--nd-card-left, 0px) - var(--nd-card-inset) )',
+    )
+    expect(flat(`.nd.nd[data-cramped] > ${page}`)).toContain('min-width: var(--yl-page-room);')
+    // Beside the panel, where Hide chat brought that over it, and as the panel goes from there.
+    expect(css.replace(/\s+/g, ' ')).toContain(
+      `.nd:is([data-wide], [data-chat='hidden']) > ${page}, .nd[data-panel='closed'] > ${page}[data-on] { min-width: calc(var(--yl-page-room) - var(--yl-panel-fit) - var(--nd-card-inset)); }`,
     )
   })
 

@@ -1643,8 +1643,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* The right panel belongs to a tab, but it narrows the main card that every page sits in: a
    chat page out of sight keeps the width it has in front (its own tab's panel open or not),
-   so its rows are not laid out again for another width on every switch. While the chat is
-   hidden behind a wide panel the main card has no width to keep: pages follow it as before. */
+   so its rows are not laid out again for another width on every switch. */
 .nd:not([data-wide]) > .nd-main > .yl-page[data-page='chat']:not([data-on]) {
   --yl-panel-now: inherit;
   --yl-panel-fit: inherit;
@@ -1663,6 +1662,35 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   right: calc(
     var(--yl-panel-fit) + var(--nd-card-inset) - var(--yl-panel-now, var(--yl-panel-col))
   );
+}
+
+/* A panel that lies over the chat (Hide chat, or any panel in a small window) covers it and never
+   squeezes it: the main card gives up its width, the page in it stays as wide as it is once the
+   panel is off it again. Without that every row of a long chat was laid out for no width at all,
+   and its place was lost. */
+.nd > .nd-main > .yl-page[data-page='chat'] {
+  --nd-rail-now: inherit;
+  --nd-card-left: inherit;
+  --yl-panel-fit: inherit;
+  --yl-page-room: calc(
+    100vw - var(--nd-rail-now, var(--nd-rail-w)) - var(--nd-card-left, 0px) - var(--nd-card-inset)
+  );
+}
+
+.nd[data-rail='closed'] > .nd-main > .yl-page[data-page='chat'] {
+  --yl-page-room: calc(
+    100vw - var(--nd-rail-now, 0px) - var(--nd-card-left, var(--nd-card-inset)) -
+      var(--nd-card-inset)
+  );
+}
+
+.nd:is([data-wide], [data-chat='hidden']) > .nd-main > .yl-page[data-page='chat'],
+.nd[data-panel='closed'] > .nd-main > .yl-page[data-page='chat'][data-on] {
+  min-width: calc(var(--yl-page-room) - var(--yl-panel-fit) - var(--nd-card-inset));
+}
+
+.nd.nd[data-cramped] > .nd-main > .yl-page[data-page='chat'] {
+  min-width: var(--yl-page-room);
 }
 
 @media (prefers-reduced-motion: reduce) {

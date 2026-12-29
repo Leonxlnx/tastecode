@@ -1923,6 +1923,10 @@ hidden; elsewhere, and where that window can't be had, in the main one. In his f
 - `pages/NewDesign.tsx`: the sidebar folds by itself where the window has no room for it, or none
   beside the right panel (`pages/room.ts`, ours), and comes back as the person had it; until then its
   button brings it over the page. The least window is 560 x 480 (`luneri-window.ts`, was 900 x 560).
+- `styles/desktop.css`: a panel that lies over the chat (Hide chat, or any in a small window) no longer
+  makes the page under it narrower. Why: its rows were laid out for no width at all, twice each time.
+- `chat/follow.ts`, `chat/window.ts`: a chat laid out for another width stays at its end, or at the
+  message at the top of the view (`chat/place.ts`, ours). Why: it lost its place, or stood empty.
 - `SlashMenu.tsx`, `styles/desktop.css`: the sheet's side card stays inside the chat's column, narrower
   where it must be. Why: in a small window it stood outside of it.
 - `styles/desktop.css`: the side chat's fade ends at its list's padding (the list scrolled 9 px
