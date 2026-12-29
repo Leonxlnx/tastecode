@@ -731,9 +731,12 @@
   :is(
     .yl-set__sheet > [data-big]:first-child,
     .yl-set__card > [data-big]:first-child,
-    .yl-set__sheet > .yl-room:first-child > .yl-acc__inner > [data-big]:first-child,
+    :is(.yl-set__sheet, .yl-set__card)
+      > .yl-room:first-child
+      > .yl-acc__inner
+      > [data-big]:first-child,
     .f-set-agent:first-child > [data-big],
-    .yl-set__account:first-child > [data-big]
+    .yl-set__account:first-child:not(.yl-room:not(:first-child) > .yl-acc__inner > *) > [data-big]
   )::after {
   content: none;
 }
@@ -1317,6 +1320,31 @@
 
 .f-set .yl-set__submit {
   min-width: 60px;
+}
+
+/* A step of something that runs in several, set off from what is before it by a line of its own; one
+   that runs together with the step before it has none. */
+.f-set__step {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--f-set-seam);
+}
+
+.f-set__step[data-joined] {
+  margin-top: 0;
+  border-top-color: transparent;
+}
+
+.f-set__body .f-set__step-head > .yl-set__label {
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+}
+
+.f-set__body .f-set__step-head > .yl-set__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 
 /* ---------- Appearance: the page as it looks, and what changes it ---------- */

@@ -41,25 +41,6 @@
   outline-offset: 1.5px;
 }
 
-/* A further step, set off from what is before it by a line of its own. */
-.f-sched-step {
-  margin-top: 8px;
-  padding-top: 4px;
-  border-top: 1px solid var(--f-set-seam);
-}
-
-.f-set__body .f-sched-step__head > .yl-set__label {
-  color: var(--nd-text-2);
-  font: 500 12px / 16px var(--font-ui);
-}
-
-.f-set__body .f-sched-step__head > .yl-set__btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
 .f-sched-hook {
   display: flex;
   flex-direction: column;

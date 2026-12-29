@@ -834,8 +834,8 @@ function StepFields({
   const row = useRef<HTMLDivElement>(null)
   const { key: _key, ...plain } = step
   return (
-    <div ref={row} className="f-sched-step" role="group" aria-label={`Step ${number}`}>
-      <div className="yl-set__option f-sched-step__head">
+    <div ref={row} className="f-set__step" role="group" aria-label={`Step ${number}`}>
+      <div className="yl-set__option f-set__step-head">
         <span className="yl-set__label">Step {number}</span>
         <button
           type="button"

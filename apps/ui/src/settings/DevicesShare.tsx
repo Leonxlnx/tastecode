@@ -18,9 +18,9 @@ import { ModelPicker } from '../ModelPicker'
 import { modelKey, parseModelKey, usable } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName } from '../places'
-import { Field, Heading } from '../Settings'
+import { Field, Heading, Toggle } from '../Settings'
 import { Command, Issue, KIND_NAME, LOCAL, SelectField, useFleetDo } from './DevicesParts'
-import { Pick, SettingRow } from './parts'
+import { Arrows, Pick, SettingRow } from './parts'
 import { useEscapeCloses } from './escape'
 
 type AgentRecipe = Extract<FleetRecipe, { kind: 'agent' }>
@@ -361,22 +361,22 @@ export function ShareForm({
         </>
       ) : (
         <>
-          <div className="yl-set__form-row f-dev-wrap">
+          <SettingRow label="Model">
             <button
               ref={modelButton}
               type="button"
-              className="yl-set__btn"
+              className="yl-set__btn yl-set__pick"
               aria-haspopup="listbox"
               aria-expanded={picking}
               onClick={() => setPicking(!picking)}
             >
-              {agent ? recipeName(agents, agent) : 'Choose a model'}
-              <ChevronIcon className="yl-dd__chevron" />
+              <span>{agent ? recipeName(agents, agent) : 'Choose a model'}</span>
+              <Arrows />
             </button>
-            <span className="yl-set__about">
-              Uses the sign-ins and API keys saved on this device. They stay here.
-            </span>
-          </div>
+          </SettingRow>
+          <p className="yl-set__about f-dev-line">
+            Uses the sign-ins and API keys saved on this device. They stay here.
+          </p>
           <ModelPicker
             open={picking}
             fromKeys={false}
@@ -405,14 +405,11 @@ export function ShareForm({
         </span>
       </p>
       {!here && (
-        <label className="yl-set__form-row f-dev-line">
-          <input
-            type="checkbox"
-            checked={form.autoApprove}
-            onChange={(e) => change({ autoApprove: e.target.checked })}
-          />
-          <span className="yl-set__about">Start its runs without asking me here</span>
-        </label>
+        <Toggle
+          label="Start its runs without asking me here"
+          on={form.autoApprove}
+          onChange={(autoApprove) => change({ autoApprove })}
+        />
       )}
       {form.autoApprove && (
         <p className="f-dev-warn" role="status">
