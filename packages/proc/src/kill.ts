@@ -484,9 +484,9 @@ async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolea
 const OWNED_PROCESSES_SUBDIR = 'owned-processes'
 const OWNER_FILE_PATTERN = /^owner-(\d+)-[0-9a-f]+\.json$/
 /** On Windows each question starts a PowerShell, so only what still runs after a while is asked
-    about: a short git or version call has ended by then. Until then a child is known by its
-    program and when it was started. */
-const START_TIME_BATCH_MS = process.platform === 'win32' ? 4_000 : 15
+    about: a short git or version call has ended by then, on a busy computer too. Until then a
+    child is known by its program and when it was started. */
+const START_TIME_BATCH_MS = process.platform === 'win32' ? 15_000 : 15
 const START_TIME_TOLERANCE_MS = 3_000
 const BOOT_TOLERANCE_MS = 10_000
 /** A `.cmd` shim starts the real program well within this, on a slow computer too. */
@@ -588,13 +588,6 @@ export function enableOwnedProcessTracking(dataDir: string): () => void {
     disposed: false,
   }
   activeTracker = tracker
-  void readProcessStartTimesAsync([process.pid], tracker.asking.signal).then((times) => {
-    if (tracker.disposed) return
-    const own = times.get(process.pid)
-    if (!own) return
-    tracker.ownerStartedAt = own
-    if (tracker.entries.size > 0) flushTracker(tracker)
-  })
   return () => disableOwnedProcessTracking(tracker)
 }
 
@@ -675,9 +668,13 @@ async function populateTrackedStartTimes(tracker: ActiveTracker): Promise<void> 
   tracker.pendingStartTime.clear()
   const pids = batch.map((child) => tracker.entries.get(child)?.pid).filter(isPid)
   if (pids.length === 0) return
+  // This process's own start is asked with the first child that lasts: one program for both.
+  if (tracker.ownerStartedAt === undefined) pids.push(process.pid)
   const times = await readProcessStartTimesAsync(pids, tracker.asking.signal)
   if (tracker.disposed || times.size === 0) return
-  let changed = false
+  const own = times.get(process.pid)
+  let changed = own !== undefined && tracker.ownerStartedAt === undefined
+  if (changed) tracker.ownerStartedAt = own
   for (const child of batch) {
     const entry = tracker.entries.get(child)
     if (!entry) continue
