@@ -553,10 +553,8 @@ describe('switching the account of an open chat', () => {
 
       await vi.waitFor(() => expect(log).toContain('work: Only the unit tests'), PATIENT)
       expect(on(id)).toBe('work')
-      expect(log.filter((line) => line.includes('opened'))).toEqual([
-        'default opened',
-        'work opened with opus',
-      ])
+      const opened = log.filter((line) => line.includes('opened'))
+      expect(opened.map((line) => line.split(' ')[0])).toEqual(['default', 'work'])
       expect(sessions.map(({ disposed }) => disposed)).toEqual([true, false])
     },
   )

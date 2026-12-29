@@ -3414,7 +3414,9 @@ export class Orchestrator {
     this.#pickAccount(threadId, accountId)
     if (when === 'stop') {
       this.#leavesHelpers.add(threadId)
-      await this.interrupt(threadId)
+      // After a Stop there is nothing more to stop: what was written since goes along.
+      if (this.isTurnRunning(threadId) || this.#drainingQueues.has(threadId))
+        await this.interrupt(threadId)
     }
     const waits = this.#moveToPicked(threadId)
     const now = this.#store.thread(threadId)
