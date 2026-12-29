@@ -15,6 +15,7 @@ export * from './schedules.js'
 export * from './simulator.js'
 export * from './themes.js'
 export * from './usage-history.js'
+export * from './waits.js'
 export type {
   ProviderHistoryListOptions,
   ProviderHistorySession,
