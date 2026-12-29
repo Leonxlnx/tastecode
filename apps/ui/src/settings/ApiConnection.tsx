@@ -286,9 +286,10 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                   placeholder="https://api.example.com/v1"
                   onChange={(url) => setForm({ ...form, url })}
                 />
+                <KeyField value={form.key} onChange={(key) => setForm({ ...form, key })} />
               </div>
               <div className="yl-set__form-row yl-set__form-row--foot">
-                <KeyField value={form.key} onChange={(key) => setForm({ ...form, key })} />
+                <span className="yl-set__about">Your own key, kept on this computer</span>
                 <button
                   className="yl-set__btn yl-set__submit"
                   data-ink=""

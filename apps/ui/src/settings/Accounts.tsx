@@ -180,7 +180,8 @@ function Account({
       ? null
       : signedOut
         ? agent.login
-          ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+          ? // Loud only where work waits for it: on the account in use.
+            { label: 'Sign in', ink: inUse, run: () => signIn(agent.id, account.id) }
           : null
         : !inUse && account.signedIn
           ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
@@ -262,7 +263,12 @@ function Account({
       data-open={open ? '' : undefined}
       data-alone={alone || undefined}
     >
-      <div className="yl-set__line" data-big="" data-arrow-free={arrows ? '' : undefined}>
+      <div
+        className="yl-set__line"
+        data-big=""
+        data-arrow-free={arrows ? '' : undefined}
+        data-signs-in={signedOut && act ? '' : undefined}
+      >
         {alone || !opens(agent, account) ? (
           <div className="yl-set__row" data-still="">
             {words}

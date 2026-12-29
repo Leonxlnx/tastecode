@@ -6,7 +6,7 @@
  */
 import type { FleetAnswer, FleetPlan } from '@harness/contracts'
 import { useEffect, useRef, useState } from 'react'
-import { RunningIcon } from '../../icons'
+import { ChevronIcon, RunningIcon } from '../../icons'
 import { fleetAction } from './store'
 import { threadOfChat } from './WorkflowThread'
 import { MOST_FILES, reasonOf, shortBase } from './WorkflowPlan'
@@ -148,7 +148,10 @@ export function WorkflowRun({
           />
           {scan.excluded.length > 0 && (
             <details className="f-flow-left">
-              <summary>{files(scan.excluded.length)} never sent</summary>
+              <summary>
+                {files(scan.excluded.length)} never sent
+                <ChevronIcon className="yl-dd__chevron" />
+              </summary>
               <ul className="f-flow-files">
                 {scan.excluded.map((path) => (
                   <li key={path} className="f-flow-file" title={path}>

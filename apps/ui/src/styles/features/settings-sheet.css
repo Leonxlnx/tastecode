@@ -776,6 +776,11 @@
   color: var(--nd-text-3);
 }
 
+/* Over a row that adds one it starts where that row's words do. */
+.f-set__body .yl-set__sheet:has(> .yl-set__add) .yl-set__loading:not(:has(.yl-run)) {
+  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
+}
+
 .f-set__body .yl-set__loading:has(.yl-run) {
   animation: f-set-page 160ms ease 320ms backwards;
 }
@@ -830,7 +835,15 @@
   font: 400 12px / 16px var(--font-ui);
 }
 
-.f-set__body :is(.yl-set__option, .yl-set__toggle, .yl-set__line):has(.yl-set__about:not(:empty)) {
+.f-set__body .yl-set__about[data-high] {
+  color: var(--yl-warn);
+}
+
+/* With a line under its name a row is as high on every page. */
+.f-set__body
+  :is(.yl-set__option, .yl-set__toggle, .yl-set__line, .yl-set__agent, .f-set__go):has(
+    .yl-set__about:not(:empty)
+  ) {
   padding-block: 9px;
 }
 
@@ -1082,10 +1095,7 @@
 /* What it is for goes under its name where the two don't fit beside each other. "Sign in" says by
    itself that nobody is, and leaves the room to whose account it is. */
 @container settings (width < 520px) {
-  .f-set__body
-    .yl-set__line:has(> .yl-set__btn[data-ink])
-    > .yl-set__row
-    > .yl-set__state:not([data-high]) {
+  .f-set__body .yl-set__line[data-signs-in] > .yl-set__row > .yl-set__state:not([data-high]) {
     display: none;
   }
 
@@ -1185,9 +1195,10 @@
 }
 
 /* A note is about the row over it: it stands close to that one, and clear of the next. */
-.f-set__body .yl-set__form .yl-set__note {
+.f-set__body .yl-set__form :is(.yl-set__note, .f-dev-line, .f-dev-warn) {
   padding-top: 0;
   padding-bottom: 8px;
+  font: 400 13px / 18px var(--font-ui);
 }
 
 .f-set__body .yl-np__label {
@@ -1316,6 +1327,11 @@
   gap: 6px;
   min-height: 38px;
   padding: 5px var(--f-set-pad) 5px calc(var(--f-set-pad) + var(--f-set-lead));
+}
+
+/* What unfolds under a row has that room before and after it already. */
+.f-set__body .yl-set__detail .yl-set__form-row--foot {
+  padding-inline: 0;
 }
 
 .f-set__body .yl-set__form-row--foot > .yl-set__btn {
@@ -1623,7 +1639,7 @@
   }
 
   .f-set__body .yl-set__line:has(> .yl-set__btn ~ .yl-set__btn) > .yl-set__row > .yl-dd__chevron {
-    top: 17px;
+    top: 19px;
     bottom: auto;
     margin: 0;
   }
@@ -1634,7 +1650,7 @@
 
   .f-set__body .yl-set__line:has(> .yl-set__btn ~ .yl-set__btn) > .f-acc-more-button {
     position: absolute;
-    top: 11px;
+    top: 13px;
     right: 32px;
     margin: 0;
   }
@@ -1775,13 +1791,28 @@
 /* Its Sign in is on the row in the list, before the sign that the row goes somewhere. */
 .f-set-agent[data-signs-in] > .yl-set__btn {
   position: absolute;
-  top: 11px;
+  top: 12px;
   right: var(--f-set-act);
 }
 
 /* Its words end before it. */
 .f-set-agent[data-signs-in] > .f-set__go > .yl-set__words {
   margin-right: 76px;
+}
+
+/* Whose account it is has the room that its state leaves. A state that is a whole sentence gives way
+   as well, and leaves the name two fifths of the row. */
+.f-set__body .yl-set__row > .yl-set__words:has(+ .yl-set__state) {
+  flex: 1 1000 auto;
+  min-width: 40%;
+}
+
+.f-set__body .yl-set__row > .yl-set__words + .yl-set__state {
+  flex: 0 1 auto;
+}
+
+.f-set__body .yl-set__row > .yl-set__words + .yl-set__state[data-whole] {
+  flex: none;
 }
 
 /* A name, and beside it that it is the one in use. */
@@ -1894,8 +1925,22 @@
   padding: 7px var(--f-set-pad);
 }
 
+/* The kinds under each other, and the addresses, which end where the switches do. */
 .f-set__body .f-phone-hosts {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  column-gap: 12px;
   margin-left: auto;
+}
+
+.f-set__body .f-phone-host {
+  display: contents;
+}
+
+.f-set__body .f-phone-host code {
+  color: var(--nd-text-2);
+  text-align: right;
 }
 
 .f-set__body
@@ -1972,7 +2017,7 @@
 
 /* Its button ends where the switches over it do. */
 .f-set__body .yl-ip__foot {
-  padding-right: var(--f-set-in);
+  padding-inline: var(--f-set-in);
 }
 
 .f-set__body .yl-ip :is(.yl-ip__nothing, .yl-ip__unread, .yl-ip__note) {
@@ -2048,6 +2093,7 @@
     & .f-set__group-name {
       height: 12px;
       padding: 0;
+      overflow: hidden;
       visibility: hidden;
     }
 

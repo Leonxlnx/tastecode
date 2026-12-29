@@ -42,7 +42,7 @@
   align-items: center;
   gap: 6px;
   /* Drawn up to the line over it, as that one is to the name. */
-  margin-top: -4px;
+  margin-top: -6px;
   padding: 0 var(--f-set-end) 9px calc(var(--f-set-pad) + var(--f-set-lead));
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
@@ -260,6 +260,11 @@
 
 .f-agentset-key > .yl-np__field {
   flex: 1;
+}
+
+/* The menu of the agents: each one's mark and switch in the middle of its two lines. */
+.yl-dd__item--two:has(> .yl-switch) {
+  align-items: center;
 }
 
 /* An account folder found on this computer: where it is, when it was used, Add. */

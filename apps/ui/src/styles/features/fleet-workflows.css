@@ -68,6 +68,22 @@
   font: 400 12px / 18px var(--font-ui);
 }
 
+.f-flow-left > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  list-style: none;
+}
+
+.f-flow-left > summary::-webkit-details-marker {
+  display: none;
+}
+
+.f-flow-left[open] > summary > .yl-dd__chevron {
+  rotate: 180deg;
+}
+
 .f-flow-offers {
   display: flex;
   flex-direction: column;

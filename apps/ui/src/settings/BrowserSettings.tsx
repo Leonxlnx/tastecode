@@ -67,7 +67,11 @@ function ExtensionRow({
               {extension.name}
             </span>
             {about && (
-              <span className="yl-set__about" title={about}>
+              <span
+                className="yl-set__about"
+                data-high={extension.error ? '' : undefined}
+                title={about}
+              >
                 {about}
               </span>
             )}

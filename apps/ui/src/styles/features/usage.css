@@ -212,6 +212,11 @@
   opacity: 0.55;
 }
 
+/* Its first box is as close to the heading as every other one is. */
+.f-set__body .f-usage > .yl-set__sheet:first-child {
+  margin-top: 0;
+}
+
 .f-usage-head {
   display: flex;
   align-items: flex-start;

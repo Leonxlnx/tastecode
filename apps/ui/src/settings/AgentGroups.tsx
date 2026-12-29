@@ -19,7 +19,7 @@ import { Fold } from '../Fold'
 import { useState } from 'react'
 import type { FoundAccount } from '@yolren/contracts'
 import { logoFor, useAgents } from '../agents'
-import { ChatIcon, RunningIcon, YouIcon } from '../icons'
+import { ChatIcon, ProfileIcon, RunningIcon } from '../icons'
 import { AgainIcon, HandOnIcon } from './RowIcons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Heading, Toggle } from '../Settings'
@@ -147,7 +147,7 @@ function HowTheyWork({
             />
             {accounts !== undefined && (
               <Toggle
-                icon={<YouIcon />}
+                icon={<ProfileIcon />}
                 label="Hand work to your other accounts"
                 info="Check that its terms allow it"
                 on={accounts}
