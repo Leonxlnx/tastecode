@@ -127,17 +127,17 @@ feature: a build offers it only when the server runs with `HARNESS_PHONE_ACCESS=
 `pnpm dev` sets. Without it nothing can open the phone listener (resuming a state an earlier dev
 build stored as on, turning access on and pairing all refuse with "Phone access is not part of
 this build."), `phone.status` answers `available: false`, and the desktop hides Settings › Phone.
-The packaged desktop passes its own environment to the server it starts, so a tester of a dev
-installer turns it on with a user environment variable (on Windows `setx HARNESS_PHONE_ACCESS 1`
-or System Properties › Environment Variables) and then quits and restarts TasteCode. Where it is
-offered, phone access is off until the user turns it on in Settings › Phone. Then a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
+Use a matching dev checkout on the computer. Pairing with the packaged desktop still waits
+for #3148, #3149 and #3057. Access starts off. Pair a phone in Settings or the command palette
+turns it on. Then a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
 reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_ChaChaPoly_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
 `tastecode://pair` link holding the computer's static X25519 key, its port, its addresses (local
 name, Wi-Fi, Tailscale) and a one-time secret that expires after ten minutes. The code must
-come from the intended computer. Its public key is pinned. A link cannot replace another
-computer's pin until the user forgets it.
+come from the intended computer. Its public key is pinned. The phone keeps several computers by key. A familiar name
+with a new key needs confirmation and gets a separate entry. Switching keeps each computer's
+saved chats, drafts, review notes, alerts and waiting messages separate.
 
 Both IK handshake payloads are empty. The first IK message can be replayed, so it cannot
 register a device or spend a pairing code. The phone sends its name and any one-time secret
@@ -147,30 +147,119 @@ any refusal reason, is encrypted. Both apps must be updated together. The QR for
 keys stay the same. The WebSocket upgrade, timing and traffic sizes remain visible on the
 network. The protection for app data comes from [Noise IK](https://noiseprotocol.org/noise.html).
 
-Each binary WebSocket message holds a single app frame of up to 64 MiB. It consists of
-zero or more full 65,535-byte Noise records followed by one shorter authenticated record.
-An exact multiple of 65,519 plaintext bytes ends with an encrypted empty record. A missing
-terminator, invalid tag, out-of-order record or invalid UTF-8 closes the link. Each direction
-applies Noise REKEY after 4,096 records, retaining its counter. The server tests check the
-published cacophony vector. On macOS they also run the Swift client against the Node listener.
+**Framing.** A binary WebSocket message carries up to 64 MiB of plaintext in full
+65,535-byte Noise records and a shorter authenticated final record. An exact multiple of
+65,519 plaintext bytes needs an empty final record. Bad tags, order or termination close
+the link. Each direction rekeys after 4,096 records and keeps its counter.
 
-The last working address leads the next connection attempt. Other addresses start 180 ms
-apart, or immediately after a failure. A verified refusal ends the race. Network changes
-and foregrounding probe the live session first. Requests already sent have an unknown
-outcome on disconnect and are never queued for automatic replay.
+The encrypted hello negotiates `parts1`, DEFLATE and batching. Without parts, one message
+carries one frame. With parts, the computer can split a large reply or push into 4 KiB
+pieces before encryption. It waits for receipts after 32 outstanding pieces on a route
+under 150 ms round trip, four otherwise. Short replies can pass between pieces. Pushes
+keep their order.
+The phone joins the pieces before decoding the text. The 64 MiB limit also applies after
+inflation. A cancelled transfer can discard the partial frame.
+
+[The transport](../apps/server/src/phone-transport.ts) can shorten fixed JSON property
+names or use a fresh raw DEFLATE stream per frame of at least 1 KiB. Only successful
+project, search, history, item, queue, diff, subagent, branch, pull request file, model
+and attachment reads and selected chat, queue and project pushes qualify. Requests,
+handshakes, errors, write replies, account and sign-in records, key settings, MCP and
+terminal traffic never use DEFLATE. Compressed sizes round up to 256 bytes and must save
+space. An observer still sees timing, counts and approximate lengths. Repeated inputs
+can reveal a change across a size boundary. Chat text itself can contain secrets.
+
+**Keeping the link.** The phone refreshes the address list from the authenticated
+computer. The last good address for this network leads. Others start 180 ms
+apart or sooner after failure. A verified refusal ends the race. The phone can authenticate
+a new route while the old one still works, switch pushes to it and let old replies finish.
+The server pings every 20 seconds. The active phone checks every 20 seconds, skips busy
+links and probes with `system.info` on wake. A failed probe only restarts a still silent
+link. Wi-Fi to mobile data handover has not been tested on a real phone.
+
+A reconnect proves the key again. A token and the last sequence number request missed
+pushes from one buffer per device (512 frames or 256 KiB, discarded two minutes after
+the last link closes). Greetings and terminal streams stay out. The phone skips duplicates
+and refreshes state on gaps or a failed resume. Reads can repeat. Replay never runs
+commands, approvals or answers again. Only the first answer to a pending request wins.
+
+**Phone chat state.** The outbox checks a temporary side chat against its listed parent
+and sends to the side chat ID. A generated title replaces only the initial title.
+File approvals preview a complete patch from a matching live step in the active turn.
+A changed preview requires a new decision. Terminal lists can identify the opening
+device without exposing its ID. Local commit drafts save the selected paths with the message.
+
+**Delivery and confirmation.** Send first saves the prompt, pictures, destination and
+submission ID in a protected outbox on the phone. Only the active computer's outbox drains.
+iOS decides whether to give it background time. This is untested on a real device.
+Picture uploads resume at the offset the computer reports. After a lost reply the phone
+checks the ID with `thread.queue`. A receipt settles the send, a definite miss permits
+retry with the same ID and an unknown result waits for review. The computer also reserves
+a new chat by its first prompt ID and keeps receipts for removed prompts. Exactly-once
+delivery here means accepting a submission once on a matching computer. It cannot
+guarantee exactly one provider run. If the computer crashes after the provider accepts
+work but before the start is recorded, check the chat before resuming. An older host
+that ignores the first prompt ID can create a second empty chat or checkout on retry.
+
+Once accepted, a waiting prompt belongs to one SQLite queue per chat. Either device sees
+edits, moves and removals. If both edit one message, the last edit wins. The computer
+can work through the queue with the phone offline. Stop, a plan limit or a restart can
+leave it paused. A person can resume it or opt in to continue at the reported plan reset.
+The computer saves that choice, restores the timer on startup and consumes it once.
+This never spends a reset.
+
+A Git push from a phone names the branch and commit ID the person confirmed. Branch changes and
+commit undo check the local checkout. Pull request checkout checks both the displayed
+remote head and the local snapshot. A checkpoint restore includes the version from the preview, so a change to a file's contents invalidates the
+preview even when the file list is unchanged. An older desktop cannot supply these checks.
+The new phone cannot push or restore there. It never falls back to an unchecked write.
 
 The server's private key lives in the OS credential store, one per data folder; paired phones
-are stored as public keys in `app_settings`. A phone may call only `PHONE_METHODS`: reading and
-driving chats, choosing models and access levels, browsing folders to add a project, attaching
-images. Terminals, installs, credentials, MCP and further pairing stay on the desktop, and
-phone links never receive `phone.*` or preview pushes. A paired phone sees every push the
-desktop sees, so a turn started on either streams on both; `projects.changed` tells every client
-when another one started, renamed or moved a chat. A chat's setup (model, reasoning effort,
+are stored as public keys in `app_settings`.
+
+**What a phone can do.** [The phone policy](../apps/server/src/phone-policy.ts) is the
+only source for `PHONE_METHODS` and `PHONE_CHANNELS`. Entries classify reads, changes,
+decisions, terminals, incoming keys and actions on the device itself. Dispatch rejects
+unlisted calls before parsing arguments and checks the named rule for listed calls.
+`isPerson` means a proven app window or paired phone. **There has been no independent
+security review of the phone's permissions.** A shell runs with the computer user's
+rights. Pair only a device you trust with those rights.
+
+A phone can manage accounts, start and cancel sign-in, choose models and defaults,
+install or update agents, manage skills and HTTPS MCP servers and sign in to GitHub.
+Project paths must match a listed project or checkout. Chat file checks follow links.
+Folder browsing, adding a project and installing a skill can select a new folder.
+Account homes must be managed or offered by the computer. The computer picks provider
+commands and opens MCP sign-in pages. The phone gets a cancellation handle. A person
+can type commands in a watched shell or set Until This Passes in the chat folder. API keys and private header values only go in.
+The link filters structured credential fields from replies and pushes. It cannot scrub
+arbitrary terminal output or chat text. This server has no separate API connection service.
+Pairing others, enabling access, program paths, custom launch commands, browser imports,
+schedule webhook addresses, spending resets and granting computer use stay on the computer.
+
+**Bounds and removal.** Each phone can have 32 requests in flight. Requests fit in 4 MiB
+except `attachments.saveImage` (35,000,000 bytes). A prompt can have 32 attachments.
+Pictures up to 25 MiB travel in pieces of up to 128 KiB of base64. The computer keeps
+eight partial uploads per phone, 24 total, in memory for ten minutes after the last piece.
+A restart loses the partial copies. Project shells and scripts have the same eight and
+24 limits. A phone can watch 16 tabs and type into or resize watched project terminals
+even when opened elsewhere. Provider jobs stay private to their owner. Leaving a screen
+does not close a shell.
+
+`phone.leave` removes only the calling phone. As with desktop removal, the server revokes
+its links, clears alerts and partial uploads, stops its checks, cancels scheduled continues
+and tries to cancel pending logins, stop its tabs and pause its schedules. Watching a tab
+does not transfer ownership. Existing turns and runs continue. Turning access off keeps
+pairings. Desktop removal keeps local work on the phone for pairing again. Forget on
+the phone deletes that computer's local work even if offline. If removal was not confirmed,
+remove the entry on the computer too.
+
+A chat's setup (model, reasoning effort,
 service tier, access level) is kept by the server, not by each client: `thread.settings` reads
 it, `thread.setSettings` and `thread.setApproval` change it, and the `thread.settings` push
-carries every change, so a pick on one device shows on the other at once. The desktop publishes
-the choice keys its picker hides (`models.hidden`) and the phone offers only the rest, because
-the desktop never runs a chat on a hidden model.
+carries every change, so a pick on one device shows on the other at once. Both devices share hidden models,
+composer defaults and five preferences (send during work, bullets, thinking, desktop
+alerts and how to show limits). The window imports missing preferences from local storage.
 
 The phone app is Expo with its interface written in Swift: UIKit view controllers (iOS 26, Liquid
 Glass) under one native view that the React root fills the screen with, in the local
@@ -184,10 +273,50 @@ row's exact height, rows laid out on a background queue from Markdown blocks
 measured once and cached, and in a long reply only the blocks near the screen built. Text is
 drawn off the main thread into IOSurfaces (also a screen and a half ahead of a scroll), which the
 main thread hands to Core Animation as they are; a streaming row moves only itself and the rows
-below it. An Android build replaces the two native modules with Kotlin and Compose and keeps
-everything else. The phone app has its own npm install, outside the pnpm workspace.
+below it. On a wide iPad, review can open beside the chat. Drafts and unsent review notes
+stay on the device. Android can bundle the shared code but lacks both native modules. The phone app has its own npm install, outside the pnpm workspace.
 
-_Rejected:_ the earlier phone design's bearer tokens in a plaintext WebSocket URL (safe only on
+**Shared transcript.** `apps/mobile/src/view/steps.ts` imports tool rows, step wording,
+file changes and word differences from `apps/ui/src/engine/chat` and `apps/ui/src/chat`.
+The phone's `didWhat` still computes the work summary locally. Its test compares the result
+with the desktop's `summary` in `chat/items.tsx`. Metro watches the UI and contracts source
+folders. For imports from the UI it resolves relative JavaScript paths to TypeScript, maps
+the product name to the contracts source and uses `src/view/engine-dev.ts` for the two tool
+helpers so the app does not load all protocol schemas.
+
+iOS protects the recent chat list and rows (`ViewCache`) and unsent drafts (`Drafts`).
+Both stay out of backups and are cleared when the computer is forgotten. Saved history is
+read-only. A new prompt can wait in the outbox. Links can open a known chat or fill a draft in a known project. They cannot send
+or approve. Local alerts compare chat states while the app can run.
+
+**Remote alerts.** The relay in `apps/relay` is written but not deployed. iOS can suspend the
+app and its direct link. Apple Push Notification service (APNs) can deliver an alert then.
+Only the relay holds the Apple signing key. Shipping that key to every computer would give
+every installation authority to send for the app. Routing chat traffic through the relay
+would expose more metadata. The direct link remains separate.
+
+The phone registers its device token and APNs environment. The relay seals the registration
+and issue time with AES-256-GCM. It sends this 14-day grant by silent push to that device.
+Returning it to the HTTP caller would let someone with a token obtain the grant. The phone
+passes it to the computer over the paired link. The relay opens the grant on each send.
+It keeps no device registry, message store or queue. Rate counters and APNs connections
+live in memory. Removal stops new sends from the computer. A copied grant expires on its
+own and cannot be revoked at the relay.
+
+The computer pads the chat ID, title, event, time, sequence when present and alert kind
+together to 512 or 2,048 bytes. Each send uses a fresh X25519 key pair, the phone's alert
+public key and HKDF-SHA256 with a random salt and a secret shared over the paired link.
+AES-256-GCM protects the result. The notification extension opens it on the device.
+The relay can see network addresses, device tokens, environment, time, size class and
+whether a send withdraws an alert. An HMAC-SHA256 tag lets APNs group alerts. The relay
+can tell when the same chat recurs within a pairing. The proxy must not log addresses.
+An alert opens the chat. Allow and Deny stay there so the person can read the request.
+
+_Rejected:_ one large transfer ahead of every reply (slow links stall small actions),
+a shared compression history (later lengths could reveal earlier secrets), blind retries
+(a lost reply could run a command twice) and separate queues (the phone could miss an
+edit or go to sleep before the next turn). The earlier phone design put bearer tokens in a
+plaintext WebSocket URL (safe only on
 Tailscale, readable by anyone on a café Wi-Fi). TLS with a pinned self-signed certificate
 (React Native's WebSocket cannot pin, and Node needs a certificate generator). A relay server
 (traffic and metadata would leave the user's machines; a relay can come later, carrying the same
@@ -672,10 +801,36 @@ _Rejected:_ ACP-only (gives up Codex's richest-in-class surface) · native-only 
 4 engines) · a TasteCode agent loop as the only integration path (throws away richer vendor
 agent features) · a `switch` on provider in the orchestrator.
 
+### A voice message goes to the model as the recording
+
+The chat box has a microphone while the model picked hears audio (`Model.audio`) and Settings ›
+General › Voice messages is on (it is unless turned off; kept in the window, `yolren.chat.voiceMessages`).
+What is recorded is sent as sound, never as a transcript: `attachments.saveVoice` keeps the WAV (mono
+16-bit, 24 kHz, at most two minutes) beside the chat's other attachments, and it travels by its path
+like any of them. Its file name says that it is a voice message and how long
+(`voice-message-3200ms.wav`, `@harness/contracts/voice-message`), so a queue, a draft or a history read
+back shows it as one with nothing else stored. `attachments.read` hands it back to play it.
+
+Each adapter says which of its models hear, and turns the path into sound for those only; every
+other model gets the recording as a file, as it gets any other:
+
+- Codex: `inputModalities` in `model/list`, sent as `localAudio` (codex-cli 0.180.0).
+- OpenCode: `capabilities.input.audio`, sent as an `audio/wav` file part (1.18.31). Not for models it
+  calls with `@ai-sdk/openai`: the catalog claims audio there and the turn then fails.
+- Antigravity: its Gemini models from `agy` 1.6.4, whose `agy acp` first declares audio. Its listing
+  names no input kinds, so they are told by their slug.
+- ACP agents: `promptCapabilities.audio`, for all of the agent's models, sent as an `audio` block.
+
+Other audio files a person attaches stay files: an agent is asked to work on those, not to listen.
+Phones can't record one yet (`attachments.saveVoice` is not in the phone policy).
+
+_Rejected:_ transcribing first (loses what the model can hear, and needs a second provider) and a
+provider list in the interface (`Model.audio` says it).
+
 ### Voice dictation uses the signed-in Codex account
 
-Desktop Codex chats offer dictation immediately to the left of Send. It is not offered in v1:
-the interface shows the microphone only when built with `VITE_DICTATION=1`
+Desktop Codex chats offer dictation immediately to the left of Send, where the model does not hear
+voice messages itself. It is not offered in v1: the interface dictates only when built with `VITE_DICTATION=1`
 (`DICTATION_IN_BUILD` in `apps/ui/src/features/composer/voice.ts`). The renderer records
 bounded mono 24 kHz PCM WAV and sends audio through the existing local voice protocol.
 The Codex adapter obtains account authorization through app-server `getAuthStatus` and
@@ -1483,10 +1638,26 @@ written, for people and agents alike).
 
 ---
 
-## Sub-agents TasteCode starts
+## Independent chats started by agents
+
+The `start_thread` agent tool creates an ordinary sidebar chat with `startThread` and sends
+its first prompt with `submitTurn`. It shares the current checkout. A chat without a project
+gets a fresh folder. The new chat has its own history, lifetime, access checks and account
+selection. Its answer stays there. The tool returns its id and title to the calling agent.
+
+Only a running user chat can start one. Side chats and subagents do not get the tool.
+Plan mode blocks it. Ask first requires approval, as does a change to a provider the user
+did not name. The subagent preference is separate. The first prompt carries
+`PASSED_ON_PREFIX` so model-written text cannot authorize another launch.
+
+## Subagents Syntax starts
 
 A chat's agent starts sub-agents on any provider with the agent tools (`agent-tools-mcp.ts`,
 `subagent-broker.ts`). Each is a hidden chat of its own that belongs to the chat that started it.
+
+The Subagents panel uses the launch choice and the model reported in usage. Native subagents
+can report a different model from the chat. The adapters keep that id on the item so the panel
+can show it after a reload. When no model was reported the panel says so.
 
 - **Results start the chat again.** An agent need not wait: once none of a chat's sub-agents
   works any more, the results its agent has not read start a turn (`wakeParent`). The prompt holds
@@ -1522,7 +1693,7 @@ wants of it). A fixed number at once (too many for a small laptop, too few for a
 ## Schedules
 
 A schedule (`schedules.ts`) starts a chat with nobody there: at a set time, or when a program
-calls its webhook. Only the app's own window changes one.
+calls its webhook. The app's own window or a paired phone can change one.
 
 - **Steps.** After its prompt a run can have up to nine steps: the next message of the same chat, or
   a new chat on another agent that gets the earlier answers as data. A step starts when the chat
@@ -1700,5 +1871,10 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-24 | Added paired computers, host-approved checks and agent workflows with a durable record of each run.                                                                                                                                                                                                       |
 | 2026-12-25 | The installed app starts its server from a few bundled files beside the compiled ones instead of more than 300 modules (`apps/desktop/scripts/build-server.js`): half the processor time until it listens. `pnpm dev` runs the compiled files.                                                            |
 | 2026-12-25 | A chat whose agent works in a tab out of sight keeps what it drew (`chat/heldChat.ts`), and the engine tells text of a chat nothing shows once a second: a tenth of the main thread's time for three such chats.                                                                                          |
+| 2026-12-26 | The phone app keeps a protected copy of its last chats and drafts, raises local alerts, and takes links that open a chat or fill a draft. The optional alert relay is not deployed.                                                                                                                       |
+| 2026-12-26 | Added message receipt checks, one answer across devices, commit checks on push and content checks on restore.                                                                                                                                                                                             |
+| 2026-12-26 | Expanded paired phone access to Git, review, project terminals and schedules. Added cleanup on removal, shared step wording, an iPad layout and encrypted alerts through an optional relay.                                                                                                               |
+| 2026-12-26 | Added link resume, a separate outbox per computer, a shared queue with optional continuation at the plan reset and a single policy for phone requests and events.                                                                                                                                         |
+| 2026-12-28 | Voice messages: a recording from the chat box goes to a model that hears audio as the recording itself, on by default with a setting.                                                                                                                                                                     |
 | 2026-12-29 | A silent connection is given up only when the server answers on a second one; prompts are sent again by name and done once (`AnswerBook`), and time limits count the time the app really ran.                                                                                                             |
 | 2026-12-29 | Stop ends the turn in the window at once and counts from a prompt's arrival; `thread.prepare` brings a chat's agent back while its next message is written; a chat's account can change during a turn.                                                                                                    |

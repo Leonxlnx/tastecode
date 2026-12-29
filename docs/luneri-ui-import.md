@@ -515,9 +515,8 @@ the comments in his files are mostly gone; the code was checked to be the same.
   `workspace.test.ts` import them.
 - `chat/items.tsx` (#2775, #2792): a sent message's picture is still `PictureChip`
   (`chat/Lightbox.tsx`, ours), numbered by his `imageNumber` instead of the counter he removed,
-  and without his `data-peek`. Why: the chip opens our viewer (zoom, Download, the full picture
-  from the server); with `data-peek` one click would also open his. His peek works on the chat
-  box's chips and in the queued-messages card.
+  and without his `data-peek`. Why: the chip reads the full picture from the server; `data-peek`
+  has only the thumbnail. His peek works on the chat box's chips and in the queued-messages card.
 - `engine/chat/service.ts` (#2792): his 400,000-character thumbnail cap (`THUMB_MAX`) inside
   our filter that leaves Creatify's marker out of a message.
 - `chat/Markdown.tsx` (#2778): our `closed` flag and `CodeBlock` stay; a `visual` fence that is
@@ -1404,7 +1403,9 @@ fixed colour of his gets the same treatment.
   and of the chat a start leaves out (`leaveChatsAhead`, `leaveCrashedChat`).
 - `chat/accountRoom.ts`: of the accounts with room, the one whose week ends first.
 - `AgentsCard.tsx`: a word when the account in use nears its limit and no other has room, once for
-  each time the limit fills (`yolren.agents.near`).
+  each time the limit fills (`yolren.agents.near`). The card of an account at its limit has a cross
+  (`.yl-agents__close` in `styles/desktop.css`, drawn as `.yl-wrap__close` is) that closes it until
+  that limit starts over, kept in the same place.
 - `Settings.tsx`: Saved prompts under General (`settings/SavedPrompts.tsx`, ours), the Waiting
   group among the shortcuts, and a row for sending into the running turn.
 
@@ -1468,6 +1469,10 @@ fixed colour of his gets the same treatment.
   `PullRequests.tsx`
   distinguishes reviews from follow-up comments. `Settings.tsx`, `agents.ts`, `AgentsCard.tsx`,
   `OverCards.tsx` and `ProfileMenu.tsx` show sign-in problems and refresh expired limits.
+- `ImagePeek.tsx` and `message.ts`: a pressed chip opens our `PictureViewer.tsx` in place of his
+  `.yl-view` (its styles are gone from `styles/desktop.css`), and carries the picture's name
+  (`data-peek-name`). Why: there were two viewers, and both were drawn before the picture's size was
+  known, so each flashed as it opened. The hover preview is still his.
 
 ### `apps/ui/src`: the side panel polished (2026-12-25)
 
@@ -1646,6 +1651,87 @@ His files use them, with no other change to what they show:
 - `ChatList.tsx`: a chat name that is cut says itself in full on hover.
 - `panel/Files.tsx`: a new file opens in the chat it was made in. `panel/Changes.tsx` tells the
   commit form which folder its list is of, so that a drafted message outlives a change of chat.
+
+### `apps/ui/src` phone and desktop changes since `58588b5d8` (2026-12-26, local)
+
+- `Palette.tsx` and new `features/phone/palette.tsx` open pairing without replacing
+  a live code. `features/phone/phone.ts` reports a new pairing. `features/phone/qr.ts`
+  keeps QR squares on whole pixels for scanning.
+- `settings/Phone.tsx` and `styles/features/phone.css` fit pairing, route, last seen,
+  local names and removal warnings in a narrow window, in the rows of the rebuilt Settings:
+  pairing first, then the switch, then where phones reach this computer. New `features/phone/Phone.test.tsx`
+  checks the palette, codes, aliases and removal. `engine/phone/service.ts` carries the
+  route and keeps warnings after removal. `engine/phone/service.test.ts` covers both.
+- `engine/index.ts` starts new `engine/preferences.ts` in desktop windows. It imports
+  missing settings and follows changes without echoing writes. New `engine/preferences.test.ts`
+  covers import, pushes, writes and older servers. `Settings.tsx` and `chat/store.ts` keep
+  alerts, send behavior and bullets current. `chat/thoughts.ts` and `features/usage/limitDisplay.ts`
+  share thinking visibility and used or remaining limits.
+- `engine/agents/service.ts` refreshes agents and accounts. `engine/agents/setup.ts`
+  follows agent settings, notes and helpers. `engine/agents/defaults.ts` ignores stale
+  reads after a push. `features/defaults/choices.ts` and `features/defaults/choices.test.ts`
+  apply and check remote composer defaults, and share what is picked here (`shareChoices`), so
+  a new chat starts on the last pick on the desktop and on a phone. `Composer.tsx` calls it from
+  `choose` and leaves a new chat's box alone once you picked in it (`pickedHere`).
+  `features/agentset/fast.tsx` gains `isFast` and `onFast`.
+- `chat/VisualKinds.tsx`: a choices card answered on another device marks no option when two have the
+  same title (it marked the first). `chat/Visual.test.tsx` covers it.
+- `chat/visualKit.ts`: `lookup`, `number`, `pairs`, `toNumber` and `words` moved to new
+  `chat/visualWords.ts` (re-exported here). `chat/visualSpec.ts` reads them there. Why: the phone
+  turns visuals into text with `visualsAsMarkdown` and has no React DOM.
+- `chat/Queued.tsx` puts move buttons on the queue card. `chat/ChatView.continue.test.tsx`
+  checks them after a remote move. `engine/chat/mirror.ts` and `engine/chat/mirror.test.ts`
+  replace edited rows with the same ID while keeping unchanged previews.
+- `chat/Restore.tsx` and `engine/chat/checkpoints.ts` carry the restore preview version.
+  `panel/Commit.tsx`, `features/commit/ship.ts` and `engine/git/write.ts` pass the branch
+  and commit ID so a push cannot silently switch targets.
+- `engine/chat/service.ts` and `engine/helpers/service.ts` refresh after another device
+  answers first. `engine/chat/service.waiting.test.ts` checks that a stale decision
+  reloads the chat without showing a spurious failure.
+
+### `apps/ui/src`: dates in the chat list (2026-12-27)
+
+- `chats.ts`: in a project whose chats you moved, a chat that isn't in your order lands by the
+  date the list sorts by (`features/sidebar/order.ts`, ours), not always by when it was made.
+  Date groups count calendar days, so the days the clocks change are right too.
+
+### `apps/ui/src`: menus and shortcuts (2026-12-27)
+
+- `Composer.tsx`, `ChoiceMenu.tsx`, `menuPlace.ts`: New chat's folder menu opens down from its
+  button, which keeps what is typed in sight without standing away from the button, over the whole
+  box (`placeOver` is gone). It settles for a shorter list there (`listMin`); in a window too low
+  even for that it opens above the button.
+- New `menuKeys.ts` (ours), used by `ChoiceMenu.tsx`, `ModelPicker.tsx`, `AttachMenu.tsx`,
+  `ProfileMenu.tsx`, `IconMenu.tsx` and `pages/EffortPicker.tsx`: an open menu closes once a
+  shortcut did something elsewhere in the window. It stayed on top of Settings or the new tab. Ctrl+Tab
+  goes to the next tab from an open menu instead of only closing it.
+
+### `apps/ui/src`: a compaction is a line, not a message (2026-12-28)
+
+- `chat/compaction.ts` (ours) makes one row of a `/compact`, the agent's words about it and its
+  turn's end, and of a compaction the agent did by itself. `chat/rows.ts` builds its rows from that.
+  `chat/Compacting.tsx` (ours) draws it, with `.yl-compact` in `styles/chat.css` beside `.yl-note`:
+  "Compacting context 12s", then "Context compacted in 44s" in the same place.
+- `chat/ChatView.tsx`, `panel/SideChat.tsx` and `panel/Agents.tsx` draw the row. While one runs, the
+  working line gives way to it.
+- One the agent did by itself keeps its place as a notice (`of`), so that several become one line
+  and only the last stays in sight when the turn folds (`chat/rows.ts`); `Notice` in `chat/items.tsx`
+  draws it the same way through `compactionOf`, with how many tries it stands for.
+- `chat/navigator.ts` leaves it out of your messages, and `chat/copy-markdown.ts` copies it as a note.
+- Why: the chat read as if you had said "/compact" and been answered "Compacted", with a time over it
+  and a Copy under it. A `/compact` an agent answers in prose is still a message.
+
+### `apps/ui/src`: voice messages (2026-12-28)
+
+- New `features/voice/` (ours: the setting, the recordings, how one looks in a chat) and
+  `styles/features/voice.css`; `engine/chat/voice-messages.ts` reads one back and names it in words.
+- `Composer.tsx`: the microphone's slot takes the model's `audio` and the box's `attach`, Send stands
+  ready while something is recorded (also in place of Stop), a note when the model can't listen to
+  what is in the box, and what went wrong with a recording among the box's notes.
+- `message.ts`: a voice message's chip has a microphone and its length. `chat/items.tsx`: it plays in
+  your message. `chat/ChatView.tsx`: its chip in the queue. `chat/outgoing.ts`, `chat/store.ts`,
+  `models.ts`: it goes as the recording, names a new chat "Voice message", and a model's `audio`.
+- `Settings.tsx`: the Voice messages switch under Chats.
 
 ### `apps/ui/src`: the Mode menu, and a question nobody answers (2026-12-26)
 
