@@ -970,7 +970,8 @@ describe('turns that moving an imported chat hid', () => {
       () => {},
     )
     expect(saved('old.ndjson')).toEqual({ texts: both('one', 'two', 'three'), hidden: [] })
-  })
+    // Two databases, an export and an archive: 2 s, and over 20 on a runner with a slow disk.
+  }, 60_000)
 
   it('still finds them after the chat moved on or its session changed first', async () => {
     const moved = opened(movedOnce).store
