@@ -86,18 +86,23 @@ final class ChatController: UIViewController {
   }
 
   /// What the bars were last drawn from.
-  private var applied: (meta: ThreadMetaView?, open: Bool)?
+  private var applied: (meta: ThreadMetaView?, phase: LinkView.Phase?)?
 
   /// UIKit runs this again whenever the chat's setup or the link changes, and
   /// on its own passes: the bars change only when those did.
   override func updateProperties() {
     super.updateProperties()
     let meta = store.meta
-    let open = model.link?.phase == .open
-    if let applied, applied.meta == meta, applied.open == open { return }
-    applied = (meta, open)
+    let phase = model.link?.phase
+    if let applied, applied.meta == meta, applied.phase == phase { return }
+    applied = (meta, phase)
     title = meta?.title ?? ""
-    navigationItem.subtitle = open ? meta?.projectName ?? "" : "Reconnecting…"
+    navigationItem.subtitle = switch phase {
+    case .open: meta?.projectName ?? ""
+    // The computer turned the phone away: no attempt is under way, as the banner says.
+    case .refused: "Not paired"
+    default: "Reconnecting…"
+    }
     if let counts = meta?.changes {
       let font = UIFont.app(.subheadline, weight: .medium, traits: traitCollection)
       let text = NSMutableAttributedString(
