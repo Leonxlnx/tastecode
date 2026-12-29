@@ -26,6 +26,7 @@ import {
   spawnCli,
   type JsonRpcValue,
 } from '@harness/proc'
+import { patience } from '@harness/proc/patience'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { mapOpenCodeCommands, mapOpenCodeMcpServers, mapOpenCodeSkills } from './inventory.js'
 import { z } from 'zod'
@@ -68,16 +69,17 @@ export type OpenCodeTurnOptions = Pick<OpenCodeStartOptions, 'model' | 'effort'>
 const OPENCODE_DEFAULT_VARIANT = 'default'
 /**
  * `opencode serve` took 9-36 s to print its URL on a loaded PC. The old 7 s limit
- * failed three of four such starts, each of which then had to be killed.
+ * failed three of four such starts, each of which then had to be killed. One that ends
+ * instead is noticed at once, so this only has to end one that hangs.
  */
-export const OPENCODE_SERVER_START_TIMEOUT_MS = 30_000
+export const OPENCODE_SERVER_START_TIMEOUT_MS = 180_000
 /**
  * `opencode serve` answers v1's `/session/status` only once its first instance
  * has loaded: 3.1 and 5.7 s after it printed its URL with the CPU at 100%
  * (1.18.13), while v2's health check answered within 0.1 s. The old 1.5 s
  * limit then chose v2, which that version refuses for every prompt.
  */
-const OPENCODE_PROTOCOL_PROBE_TIMEOUT_MS = 30_000
+const OPENCODE_PROTOCOL_PROBE_TIMEOUT_MS = 120_000
 /**
  * How long the v2 catalog may take to settle. A configured provider arrives
  * with its own package, which is resolved after the bundled ones, so the list
@@ -2142,7 +2144,7 @@ async function launchOpenCodeServer(
     const finish = (error?: Error, url?: string) => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
+      limit.end()
       signal?.removeEventListener('abort', stop)
       if (error || !url) {
         void killTree(child).then(
@@ -2153,9 +2155,8 @@ async function launchOpenCodeServer(
       }
       resolve({ url, authorization, close: () => killTree(child) })
     }
-    const timer = setTimeout(
-      () => finish(new Error('OpenCode server did not start')),
-      OPENCODE_SERVER_START_TIMEOUT_MS,
+    const limit = patience(OPENCODE_SERVER_START_TIMEOUT_MS, () =>
+      finish(new Error('OpenCode server did not start')),
     )
     signal?.addEventListener('abort', stop, { once: true })
     child.stdout.setEncoding('utf8')

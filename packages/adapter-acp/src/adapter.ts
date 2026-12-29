@@ -24,6 +24,7 @@ import {
   type ServerRequestHandler,
 } from '@harness/proc'
 import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
+import { patience, type Patience } from '@harness/proc/patience'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
 import { askedFor, effectiveToolKind, optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
@@ -198,12 +199,12 @@ export type AcpSessionProbe = { signedIn: boolean; models: Model[] }
 /**
  * How long a starting agent may say nothing before it counts as stuck. The first answer is only
  * the program's own start, which took 36 s on a busy PC; opening a chat also starts its tools.
+ * One that ends instead is noticed at once.
  */
-const INITIALIZE_QUIET_MS = 60_000
-const SESSION_QUIET_MS = 120_000
+const START_QUIET_MS = 180_000
 
 /** Longest wait for an agent to start and open a probe session. */
-const PROBE_TIMEOUT_MS = 30_000
+const PROBE_TIMEOUT_MS = 120_000
 /**
  * How long a signed-in probe answers the next sign-in check or model list,
  * which the app asks for together. A signed-out answer is never reused, so a
@@ -475,7 +476,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         { cwd: workspacePath, mcpServers: this.#sessionMcpServers() },
         { result: NewSessionResultSchema },
       ),
-      SESSION_QUIET_MS,
+      START_QUIET_MS,
     ).catch((cause) => {
       // Agents report an expired or missing login as a bare protocol error,
       // and Grok packs API/auth reasons inside JsonRpcError.data while leaving
@@ -522,7 +523,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   ): Promise<Thread> {
     this.#threadId = `acp-${this.#spec.id}-${sessionId}`
     this.#recordConfigOptions(session)
-    await this.#answered(this.#selectStartSettings(options), SESSION_QUIET_MS)
+    await this.#answered(this.#selectStartSettings(options), START_QUIET_MS)
     return { id: this.#threadId, provider: this.#provider, workspacePath, createdAt: Date.now() }
   }
 
@@ -540,7 +541,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
           cwd: workspacePath,
           mcpServers: this.#sessionMcpServers(),
         }),
-        SESSION_QUIET_MS,
+        START_QUIET_MS,
       )
       this.#sessionId = sessionId
       const parsed = NewSessionResultSchema.safeParse(loaded ?? {})
@@ -843,11 +844,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   async probeSession(): Promise<AcpSessionProbe> {
     const folder = path.join(tmpdir(), 'tastecode-acp-probe')
     mkdirSync(folder, { recursive: true })
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let limit: Patience | undefined
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`${this.#spec.name} did not open a session in time`)),
-        PROBE_TIMEOUT_MS,
+      limit = patience(PROBE_TIMEOUT_MS, () =>
+        reject(new Error(`${this.#spec.name} did not open a session in time`)),
       )
     })
     const probe = async (): Promise<AcpSessionProbe> => {
@@ -867,7 +867,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     try {
       return await Promise.race([probe(), deadline])
     } finally {
-      clearTimeout(timer)
+      limit?.end()
       await this.dispose()
     }
   }
@@ -1056,7 +1056,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         },
         { result: InitializeResultSchema },
       ),
-      INITIALIZE_QUIET_MS,
+      START_QUIET_MS,
     )
     this.#initialize = init
     if (init.protocolVersion !== undefined && init.protocolVersion !== PROTOCOL_VERSION) {
@@ -1091,22 +1091,19 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * a long chat it replays, gives it the full time again.
    */
   async #answered<T>(answer: Promise<T>, quietMs: number): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let silence: Patience | undefined
     let stuck = false
     const quiet = new Promise<never>((_, reject) => {
-      this.#heard = () => {
-        clearTimeout(timer)
-        timer = setTimeout(() => {
-          stuck = true
-          reject(new Error(`${this.#spec.name} did not answer in time. Try again.`))
-        }, quietMs)
-      }
+      silence = patience(quietMs, () => {
+        stuck = true
+        reject(new Error(`${this.#spec.name} did not answer in time. Try again.`))
+      })
     })
-    this.#heard?.()
+    this.#heard = () => silence?.refresh()
     try {
       return await Promise.race([answer, quiet])
     } finally {
-      clearTimeout(timer)
+      silence?.end()
       this.#heard = undefined
       if (stuck) await this.dispose()
     }
@@ -1333,6 +1330,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         break
       case 'turn_completed':
         this.#onXaiTurnCompleted(data)
+        return
+      default:
+        for (const event of this.#streamer?.compaction(data.sessionUpdate, data.error) ?? [])
+          this.emit('event', event)
         return
     }
     this.#emitBackgroundState()

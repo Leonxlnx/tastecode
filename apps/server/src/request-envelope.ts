@@ -11,7 +11,13 @@ export function parseRequestEnvelope(value: unknown): Request | undefined {
   ) {
     return undefined
   }
-  return { id: envelope['id'], method: envelope['method'], params: envelope['params'] }
+  const once = envelope['once']
+  return {
+    id: envelope['id'],
+    method: envelope['method'],
+    params: envelope['params'],
+    ...(typeof once === 'string' && once.length > 0 && once.length <= 256 ? { once } : {}),
+  }
 }
 
 type FrequentMethod = 'terminal.input' | 'terminal.resize'

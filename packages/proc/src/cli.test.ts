@@ -1,7 +1,9 @@
+import { ChildProcess } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { PassThrough } from 'node:stream'
+import { describe, expect, it, vi } from 'vitest'
 import { argumentPromptLimit, captureCli, quoteCmdArgument, spawnCli } from './cli.js'
 
 const argumentsToPreserve = [
@@ -183,4 +185,33 @@ describe('command overrides', () => {
       }
     },
   )
+})
+
+/** A program that only does what the test makes it do. */
+class QuietChild extends ChildProcess {
+  override stdin = new PassThrough()
+  override stdout = new PassThrough()
+  override stderr = new PassThrough()
+  override stdio: [PassThrough, PassThrough, PassThrough, null, null] = [
+    this.stdin,
+    this.stdout,
+    this.stderr,
+    null,
+    null,
+  ]
+}
+
+it('waits for the answer of a short command on a busy computer', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const child = new QuietChild()
+    const answer = captureCli(child)
+    await vi.advanceTimersByTimeAsync(15_000)
+    child.stdout.end('1.2.3')
+    await new Promise((resolve) => child.stdout.once('end', resolve))
+    child.emit('close', 0, null)
+    await expect(answer).resolves.toMatchObject({ code: 0, stdout: '1.2.3' })
+  } finally {
+    vi.useRealTimers()
+  }
 })

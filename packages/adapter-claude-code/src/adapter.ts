@@ -34,6 +34,7 @@ import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
 import { readableApiError, signedOutError } from './api-error.js'
 import { withAttachedFilePaths } from '@harness/proc/attached-files'
+import { patience, type Patience } from '@harness/proc/patience'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
@@ -2144,7 +2145,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   ): Promise<void> {
     if (this.#query || this.#promptQueue || this.#starting)
       throw new Error('Claude adapter already has a session')
-    this.#tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    const generation = this.#sessionGeneration
+    const tasks = resume ? await tasksFromClaudeTranscript(sessionId, this.#configDir) : []
+    // Stopped while a long transcript was read: nothing would end a process started now.
+    if (generation !== this.#sessionGeneration) throw new Error('Claude session is closed')
+    this.#tasks = tasks
     this.#pendingTaskTools.clear()
     this.#disposed = false
     this.#sessionGeneration += 1
@@ -2901,14 +2906,23 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
 
     if (message.type === 'system') {
-      if (message.subtype === 'compact_boundary') {
+      // A helper compacts a conversation of its own.
+      const own = !('parent_tool_use_id' in message && message.parent_tool_use_id)
+      if (own && message.subtype === 'compact_boundary') {
         this.#savedThrough = message.uuid
         // What the context holds from here on: the turn's end tells it.
         const left = message.compact_metadata?.post_tokens
         if (left) this.#contextTokens = left
       }
+      // Claude Code also compacts a chat that rests.
+      const rested = own && !this.#activeTurnId ? this.#waits.atRest(message) : undefined
+      if (rested !== undefined) this.#showNotice(message.uuid, rested)
       const turnId = this.#interruptRequested ? undefined : this.#activeTurnId
-      if (turnId && this.#waits.onSystem(message, turnId)) return
+      if (own && turnId && this.#waits.onSystem(message, turnId)) {
+        // The result of a /compact can say the same once more.
+        if (message.subtype !== 'api_retry') this.#turnSpoke = true
+        return
+      }
     }
 
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
@@ -3963,15 +3977,14 @@ async function withTimeout<T>(
   message: string | (() => string),
   signal?: AbortSignal,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let limit: Patience | undefined
   let onAbort: (() => void) | undefined
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(typeof message === 'function' ? message() : message)),
-          timeoutMs,
+        limit = patience(timeoutMs, () =>
+          reject(new Error(typeof message === 'function' ? message() : message)),
         )
         if (signal) {
           onAbort = () => reject(new Error('Claude session is closed'))
@@ -3981,7 +3994,7 @@ async function withTimeout<T>(
       }),
     ])
   } finally {
-    if (timer) clearTimeout(timer)
+    limit?.end()
     if (onAbort) signal?.removeEventListener('abort', onAbort)
   }
 }

@@ -43,6 +43,7 @@ import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { dataFolder } from '@harness/proc/data-folder'
 import { killTree, reapOrphanedProcesses } from '@harness/proc/kill'
 import { surviveClosedOutput } from '@harness/proc/output'
+import { answerFirst } from '@harness/proc/priority'
 import {
   ATTACHMENT_PREVIEW_SCHEME,
   attachmentByteRange,
@@ -996,6 +997,8 @@ function launchUtilityServer(
   child.on('spawn', () => {
     lastPid = child.pid
     serverPid = child.pid
+    // Before it loads its modules: on a full processor that alone takes ten seconds and more.
+    if (child.pid !== undefined) answerFirst(child.pid)
   })
   child.on('exit', (code) => {
     server.exitCode = code

@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   nodeModeAtStart: undefined as unknown,
   token: undefined as unknown,
   tokenAtStart: undefined as unknown,
+  answerFirst: vi.fn(),
+}))
+vi.mock('@harness/proc/priority', () => ({
+  answerFirst: mocks.answerFirst,
 }))
 vi.mock('./server.js', () => ({
   DEFAULT_PORT: 4311,
@@ -133,6 +137,12 @@ describe('server main shutdown', () => {
 })
 
 describe('server main startup', () => {
+  it('runs ahead of the programs that keep the processor full', async () => {
+    mocks.answerFirst.mockClear()
+    await import('./main.js')
+    expect(mocks.answerFirst).toHaveBeenCalledOnce()
+  })
+
   it('drops the Node-mode switch of a legacy desktop launch before starting', async () => {
     vi.stubEnv('ELECTRON_RUN_AS_NODE', '1')
     mocks.nodeModeAtStart = 'not started'

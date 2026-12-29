@@ -155,6 +155,24 @@ describe('Codex slash commands', () => {
     }
   })
 
+  it('waits for a compaction that a busy computer starts late', async () => {
+    const { adapter, rpc, events } = await commandAdapter()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const sent = adapter.sendTurn('thread-1', '/compact')
+      await vi.advanceTimersByTimeAsync(40_000)
+      rpc.emitNotification('turn/started', {
+        threadId: 'thread-1',
+        turn: { id: 'compact-turn', items: [], status: 'inProgress', error: null },
+      })
+      await expect(sent).resolves.toBe('compact-turn')
+      expect(JSON.stringify(events)).not.toContain('reported no progress')
+    } finally {
+      vi.useRealTimers()
+      await adapter.dispose()
+    }
+  })
+
   it('ends a compaction at once, without a made-up turn, when Codex exits before it starts', async () => {
     const { adapter, events } = await commandAdapter((method) => {
       // Codex accepts the compaction, then its process exits before turn/started.
@@ -167,7 +185,7 @@ describe('Codex slash commands', () => {
       await expect(adapter.sendTurn('thread-1', '/compact')).rejects.toThrow(
         'Codex disconnected while starting the turn',
       )
-      // Before, it waited for the 15 s turn-start limit.
+      // Before, it waited for the turn-start limit.
       expect(Date.now() - sentAt).toBeLessThan(3_000)
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(events.some((event) => event.type === 'turn.started')).toBe(false)

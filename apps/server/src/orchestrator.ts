@@ -5568,6 +5568,46 @@ export class Orchestrator {
     })
   }
 
+  /**
+   * The answer to a prompt this server has already, for a client that sends it again because the
+   * line went before it heard: its turn, or its place in the queue. Undefined for a new one.
+   * After a restart the queue waits for the user (see #queueWaitsForUser), and sending is what
+   * it waits for: it goes on in its order, as with a new prompt.
+   */
+  async sentBefore(
+    threadId: string,
+    clientSubmissionId: string,
+  ): Promise<
+    { queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn } | undefined
+  > {
+    const turnId = this.#store.userSubmissionTurn(threadId, clientSubmissionId)
+    if (turnId !== undefined) return { queued: false, turnId }
+    const item = this.#queueEntries(threadId).find(
+      (turn) => turn.clientSubmissionId === clientSubmissionId,
+    )
+    if (!item) {
+      // Claimed from the queue, it is on its way to the agent: that has to end first.
+      const draining = this.#drainingQueues.get(threadId)
+      if (!draining || !this.#store.hasQueuedSubmission(threadId, clientSubmissionId))
+        return undefined
+      await draining.ended.done
+      return this.sentBefore(threadId, clientSubmissionId)
+    }
+    const disposed = this.#disposeGeneration
+    try {
+      await this.trackSubmission(threadId, async () => {
+        await this.#ensureThread(threadId)
+        // Goes nowhere while a turn runs or a Stop holds the queue.
+        void this.#drainQueue(threadId)
+      })
+    } catch (error) {
+      // Refused, its words go back to the client: they must not wait here as well.
+      if (disposed === this.#disposeGeneration) this.deleteQueuedTurn(threadId, item.id)
+      throw error
+    }
+    return { queued: true, queuedTurn: this.#publicQueuedTurn(item) }
+  }
+
   /** Stop can withdraw an older chat's prompt before even starting its provider. */
   async #readBeforeResume(threadId: string, read: () => Promise<void>): Promise<void> {
     let cancel!: (error: Error) => void

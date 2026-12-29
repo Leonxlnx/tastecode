@@ -641,7 +641,10 @@ describe('resumable provider setup', () => {
       runtime.resume!('existing-thread', '/repo', { agent: 'custom-source' }),
     ).rejects.toThrow('Custom timed out while trying to resume its session')
     await vi.waitFor(() => expect(resume).toHaveBeenCalled())
-    await vi.advanceTimersByTimeAsync(25_000)
+    // As long as the adapter's own limits: a busy computer needs minutes, not 25 seconds.
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(constructed.at(-1)?.disposed).toBe(false)
+    await vi.advanceTimersByTimeAsync(300_000)
     await failed
     expect(constructed.at(-1)?.disposed).toBe(true)
   })
@@ -650,10 +653,18 @@ describe('resumable provider setup', () => {
     ['grok', {}, 'acp-grok-session'],
     ['acp', { agent: 'gemini' }, 'acp-gemini-session'],
     ['antigravity', {}, 'acp-antigravity-session'],
+    ['codex', {}, 'codex-session'],
+    ['claude-code', {}, 'claude-session'],
   ] as const)(
     'ends a %s agent that never answers its resume when the resume is cancelled',
     async (provider, options, threadId) => {
-      const adapter = provider === 'antigravity' ? FakeAntigravityAdapter : FakeAcpAdapter
+      const adapter = {
+        antigravity: FakeAntigravityAdapter,
+        codex: FakeCodexAdapter,
+        'claude-code': FakeClaudeCodeAdapter,
+        grok: FakeAcpAdapter,
+        acp: FakeAcpAdapter,
+      }[provider]
       const resume = vi
         .spyOn(adapter.prototype, 'resumeThread')
         .mockImplementation(() => new Promise(() => {}))
@@ -789,7 +800,7 @@ describe('Pi runtime setup', () => {
           : runtime.listModels(harness.id),
       ).rejects.toThrow(`Custom Pi timed out while trying to ${phase}`)
       await vi.waitFor(() => expect(pending).toHaveBeenCalled())
-      await vi.advanceTimersByTimeAsync(25_000)
+      await vi.advanceTimersByTimeAsync(600_000)
       await failed
       expect(turnAdapters.at(-1)!.disposed).toBe(true)
     },

@@ -204,6 +204,9 @@ export const newSession = (where: string) =>
 /** What the chat's line says while its agent's program is not up yet. New. */
 export const startingUp = (agent: string) => `Starting ${agent}`
 
+/** The same line while the connection is down: the message goes by itself once it is back. New. */
+export const WAITS_FOR_LINE = 'Waiting for the connection'
+
 /** A Stop before the agent was up for the message, as the server says it. */
 const STOPPED_AT_START = 'turn cancelled while resuming'
 /** A message the server didn't take, with what it said. New. */

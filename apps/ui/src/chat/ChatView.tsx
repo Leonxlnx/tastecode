@@ -453,6 +453,7 @@ function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boo
     return <Steps chat={chat} items={row.items} live={false} flat={!stood} />
   const item = row.item
   if (item.kind === 'question') return <Question chat={chat} item={item} />
+  if (item.kind === 'notice') return <Notice item={item} />
   if (item.kind !== 'text') return null
   if (stood) return <SayRow item={item} chat={chat} />
   return (

@@ -1,4 +1,5 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
+import { joinedWaits } from '../engine/core/dev'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
@@ -9,6 +10,7 @@ export type Row =
   | { kind: 'item'; item: Other; turn: number }
 
 type TurnEnd = Extract<ChatItem, { kind: 'turn' }>
+type NoticeItem = Extract<ChatItem, { kind: 'notice' }>
 
 /** An ended turn's work, folded into one row over its answer: the steps and the short
     texts the agent wrote on the way, in order (`rows`), under one "Worked for" line. */
@@ -114,15 +116,41 @@ const drawsNothing = (row: Row) =>
   row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking' && !step.text)
 const hasTool = (row: Row) => row.kind === 'steps' && row.items.some((step) => step.kind === 'tool')
 
+/** Which of the lines a long turn can have many of a row is. */
+const oneOfMany = (row: Row) =>
+  row.kind === 'item' && row.item.kind === 'notice' ? row.item.of : undefined
+
+const joins = new WeakMap<NoticeItem, { above: NoticeItem; line: NoticeItem }>()
+
+/** Two such lines as one, or none when each says something of its own. */
+function joined(above: Row, item: NoticeItem): NoticeItem | undefined {
+  if (above.kind !== 'item' || above.item.kind !== 'notice' || !above.item.of) return undefined
+  if (above.item.text === item.text && item.of === 'allowed') return item
+  const text = joinedWaits(above.item.text, item.text)
+  if (text === undefined || text === item.text) return text === undefined ? undefined : item
+  const was = joins.get(item)
+  if (was?.above === above.item) return was.line
+  const line = { ...item, text }
+  joins.set(item, { above: above.item, line })
+  return line
+}
+
 /** What of a turn's rows stays in sight when they fold: what doesn't fold, and what the agent
-    said to a message of yours sent meanwhile. */
+    said to a message of yours sent meanwhile. Of the times the conversation was compacted only
+    the last does: with the work between them folded away they would all stand in one place, and
+    each has its own in what folds. So with the times it could not be, which a later one that
+    worked does not hide, and the times the service was asked again; what the chosen mode allowed
+    is said beside its step. */
 function stays(rows: Row[]) {
   const kept: Row[] = []
+  const last = new Map(rows.map((row) => [oneOfMany(row), row]))
   // A message sent meanwhile whose reply is still to come.
   let asked = false
   for (const row of rows) {
     if (isUserRow(row)) asked = true
-    if (!folds(row) || (asked && isAnswer(row))) kept.push(row)
+    const of = oneOfMany(row)
+    const stand = of ? of !== 'allowed' && last.get(of) === row : !folds(row)
+    if (stand || (asked && isAnswer(row))) kept.push(row)
     if (isAnswer(row)) asked = false
   }
   return kept
@@ -420,6 +448,19 @@ function rowsWith(list: ChatItem[], fold: boolean) {
     }
     endRun()
     begin()
+    // Two that nothing drawn stands between any more (what it thought is hidden) can be one line,
+    // too. The server and the mirror join the others.
+    if (item.kind === 'notice' && item.of) {
+      let line: NoticeItem = item
+      for (let above = rows.at(-1); above?.turn === turn; above = rows.at(-1)) {
+        const both = joined(above as Row, line)
+        if (!both) break
+        line = both
+        rows.pop()
+      }
+      rows.push(keptItem(line, turn))
+      continue
+    }
     if (fold && item.kind === 'turn') {
       const last = rows.at(-1)
       const cut = item.cut || item.limit

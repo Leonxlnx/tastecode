@@ -721,9 +721,9 @@ describe('an ACP agent that does not answer while a chat starts', () => {
     try {
       const { remote, resumed } = resuming(method)
       const failed = expect(resumed).rejects.toThrow('Grok did not answer in time. Try again.')
-      await vi.advanceTimersByTimeAsync(50_000)
+      await vi.advanceTimersByTimeAsync(170_000)
       expect(remote.disposed).toBe(false)
-      await vi.advanceTimersByTimeAsync(80_000)
+      await vi.advanceTimersByTimeAsync(20_000)
       await failed
       expect(remote.disposed).toBe(true)
     } finally {
@@ -740,7 +740,7 @@ describe('an ACP agent that does not answer while a chat starts', () => {
       const failed = expect(current.startThread('C:\\repo')).rejects.toThrow(
         'Grok did not answer in time. Try again.',
       )
-      await vi.advanceTimersByTimeAsync(130_000)
+      await vi.advanceTimersByTimeAsync(190_000)
       await failed
       expect(remote.disposed).toBe(true)
     } finally {
