@@ -11692,6 +11692,91 @@ describe('rolling a session back', () => {
     expect(checkpoints[0]?.label).toBe('change the file')
   })
 
+  describe('beside the start of the agent', () => {
+    const show = (commit: string, file: string) =>
+      execFileSync('git', ['show', `${commit}:${file}`], {
+        cwd: repo,
+        windowsHide: true,
+      }).toString()
+    function saved(store: Store) {
+      store.addProject(repo)
+      store.addThread({ id: 'saved', projectPath: repo, provider: 'codex', title: 'Saved' })
+    }
+
+    it('is taken while a saved chat’s agent comes back, once, as the folder was sent', async () => {
+      const { orchestrator, store, sessions, resumeBarriers } = harness()
+      let comeBack!: () => void
+      resumeBarriers.push(new Promise<void>((resolve) => (comeBack = resolve)))
+      const take = vi.spyOn(checkpoint, 'takeSnapshot')
+      try {
+        saved(store)
+        writeFileSync(path.join(repo, 'file.txt'), 'as it was sent\n')
+        const sending = orchestrator.submitTurn('saved', 'change the file')
+        // Nothing of the agent is there yet.
+        await vi.waitFor(() => expect(take).toHaveBeenCalledOnce())
+        await take.mock.results[0]!.value
+        expect(sessions).toHaveLength(0)
+        comeBack()
+        await expect(sending).resolves.toMatchObject({ queued: false })
+
+        expect(take).toHaveBeenCalledOnce()
+        const [point] = orchestrator.checkpoints('saved')
+        expect(show(point!.commit, 'file.txt')).toBe('as it was sent\n')
+      } finally {
+        take.mockRestore()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('is taken with a new chat’s start, and again for its next message', async () => {
+      const { orchestrator, store, sessions } = harness()
+      const take = vi.spyOn(checkpoint, 'takeSnapshot')
+      try {
+        const thread = await orchestrator.startThread('codex', repo)
+        expect(take).toHaveBeenCalledOnce()
+        await orchestrator.submitTurn(thread.id, 'first')
+        expect(take).toHaveBeenCalledOnce()
+        expect(orchestrator.checkpoints(thread.id)).toHaveLength(1)
+
+        await vi.waitFor(() => expect(orchestrator.isTurnRunning(thread.id)).toBe(false))
+        writeFileSync(path.join(repo, 'file.txt'), 'after the first\n')
+        await orchestrator.submitTurn(thread.id, 'second')
+        expect(sessions[0]!.sent).toHaveLength(2)
+        const last = orchestrator.checkpoints(thread.id).find((one) => one.label === 'second')
+        expect(show(last!.commit, 'file.txt')).toBe('after the first\n')
+      } finally {
+        take.mockRestore()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('is looked at again when another chat worked in the folder meanwhile', async () => {
+      const { orchestrator, store, resumeBarriers } = harness()
+      let comeBack!: () => void
+      const take = vi.spyOn(checkpoint, 'takeSnapshot')
+      try {
+        const other = await orchestrator.startThread('codex', repo)
+        saved(store)
+        resumeBarriers.push(new Promise<void>((resolve) => (comeBack = resolve)))
+        const sending = orchestrator.submitTurn('saved', 'change the file')
+        await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(2))
+        await take.mock.results[1]!.value
+        await orchestrator.submitTurn(other.id, 'work beside it')
+        writeFileSync(path.join(repo, 'file.txt'), 'by the other chat\n')
+        comeBack()
+        await sending
+        const [point] = orchestrator.checkpoints('saved')
+        expect(show(point!.commit, 'file.txt')).toBe('by the other chat\n')
+      } finally {
+        take.mockRestore()
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+  })
+
   it('stores a checkpoint label that stops before an emoji split at 60 code units', async () => {
     const { orchestrator } = harness()
     const thread = await orchestrator.startThread('codex', repo)

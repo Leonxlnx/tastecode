@@ -36,6 +36,7 @@ import {
   filesRestored,
   patchSince,
   restoreSnapshot,
+  type Snapshot,
   takeSnapshot,
   releaseCheckpoints,
   retainCheckpoints,
@@ -430,6 +431,14 @@ type TurnStartBarrier = {
   abandonedTurnId?: string
   turnCompleted?: boolean
 }
+/** A folder's snapshot begun before the turn it is for, and where the checkout stood then. */
+type EarlySnapshot = {
+  repoPath: string
+  mark: number
+  taken: Promise<Snapshot>
+  /** Until when it is the state the prompt was sent in; afterwards it is only confirmed faster. */
+  goodUntil: number
+}
 /** A Stop's limit on how long it waits for the turn it is for to start. */
 type OverdueStart = {
   /** Set once the limit has ended the agent: the end of its process. */
@@ -664,6 +673,8 @@ const PANIC_STOP_TIMEOUT_MS = 5_000
  * decides first.
  */
 const STOP_SETTLE_TIMEOUT_MS = 30_000
+/** How long after a chat's start its first prompt still counts as the one it was started for. */
+const FIRST_PROMPT_FOLLOWS_MS = 10_000
 const IDLE_RUNTIME_PRUNE_RETRY_MS = 30_000
 /** How long after hearing that the disk is full the user hears it again. */
 const DISK_FULL_AGAIN_MS = 10 * 60_000
@@ -854,6 +865,8 @@ export class Orchestrator {
   #userStoppedTurns = new Map<string, string>()
   /** The checkpoint each chat's latest turn started from, for agents that report no turn diff. */
   #turnStartSnapshots = new Map<string, { repoPath: string; commit: string }>()
+  /** Restore points begun beside the start of the agent whose turn they are for. */
+  #earlySnapshots = new Map<string, EarlySnapshot>()
   /**
    * The files each chat's running turn reported changing, as the agent named them, by the item
    * that reported each: an edit that then failed or was refused leaves the list again.
@@ -3157,7 +3170,7 @@ export class Orchestrator {
         })
       if (options.isolate) return start()
       const owner = `start-${crypto.randomUUID()}`
-      this.#checkoutAccess.beginTurn(resolved, owner)
+      this.#checkoutAccess.beginStart(resolved, owner)
       try {
         if (!options.baseRef) return await start()
         if (options.baseRef !== 'HEAD') {
@@ -3692,6 +3705,7 @@ export class Orchestrator {
         : undefined
     let started
     let carried = false
+    const early = this.#snapshotEarly(directory)
     try {
       started = await this.#carryOn(runtime, directory, saved, runtimeOptions)
       carried = started !== undefined
@@ -3701,6 +3715,7 @@ export class Orchestrator {
         // The agent may still be running in the new checkout. Keep the session
         // for shutdown to retry, and remove the checkout only after it stops.
         void this.#stopFailedStartup(threadId, directory, error)
+          .then(() => early?.taken.catch(() => undefined))
           .then(() => (worktree ? removeWorktree(worktree, true) : undefined))
           .catch((stopError: unknown) =>
             this.#onLog(`[startup] agent still not stopped: ${errorMessage(stopError)}`),
@@ -3708,8 +3723,11 @@ export class Orchestrator {
         throw error.startError
       }
       // A worktree for a session that never started is litter, and the next
-      // attempt would trip over it.
-      if (worktree) await removeWorktree(worktree, true).catch(() => undefined)
+      // attempt would trip over it. Windows removes no folder that git still reads.
+      if (worktree) {
+        await early?.taken.catch(() => undefined)
+        await removeWorktree(worktree, true).catch(() => undefined)
+      }
       throw error
     }
 
@@ -3763,6 +3781,11 @@ export class Orchestrator {
     // Attach before any further storage read so a failure there leaves the
     // session owned by the thread rather than by nobody.
     this.#attachThread(thread, session, projectPath, runtime.resume !== undefined, worktree)
+    if (early)
+      this.#earlySnapshots.set(thread.id, {
+        ...early,
+        goodUntil: Date.now() + FIRST_PROMPT_FOLLOWS_MS,
+      })
     if (carried) {
       // Its session already holds the earlier conversation.
       this.#store.clearThreadContinueContext(thread.id)
@@ -5037,10 +5060,11 @@ export class Orchestrator {
     const disposeGeneration = this.#disposeGeneration
     let lostWork: readonly LostWork[] | undefined
     try {
+      const early = this.#earlySnapshot(threadId)
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
       // record the damage rather than the state worth returning to.
-      await this.#checkpoint(threadId, text)
+      await this.#checkpoint(threadId, text, early)
       if (panicGeneration !== this.#panicGeneration) {
         throw new Error('turn cancelled by panic stop')
       }
@@ -5234,6 +5258,7 @@ export class Orchestrator {
     return this.trackSubmission(threadId, async () => {
       const generation = this.#disposeGeneration
       const panic = this.#panicGeneration
+      const early = this.#threads.has(threadId) ? undefined : this.#snapshotForPrompt(threadId)
       // Save before the first wait. The store puts dispatching rows back in the queue
       // on startup. A successful turn records the message and deletes its row atomically.
       if (loadHistory && thread && thread.closedAt === undefined && !this.#threads.has(threadId)) {
@@ -5269,8 +5294,21 @@ export class Orchestrator {
         if (claim && generation === this.#disposeGeneration && panic === this.#panicGeneration)
           this.#store.completeQueuedTurn(threadId, claim)
         throw error
+      } finally {
+        if (early && this.#earlySnapshots.get(threadId) === early)
+          this.#earlySnapshots.delete(threadId)
       }
     })
+  }
+
+  /** The restore point of a prompt whose chat has no agent yet, begun as the prompt comes in. */
+  #snapshotForPrompt(threadId: string): EarlySnapshot | undefined {
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.closedAt !== undefined || this.#earlySnapshots.has(threadId))
+      return undefined
+    const early = this.#snapshotEarly(this.#repoPath(threadId))
+    if (early) this.#earlySnapshots.set(threadId, early)
+    return early
   }
 
   /** Stop can withdraw an older chat's prompt before even starting its provider. */
@@ -6802,6 +6840,7 @@ export class Orchestrator {
     // Deletion also retires the owned children. A surviving unrelated writer
     // fails the ownership check before consulting the deleted chat's paths.
     this.#turnStartSnapshots.delete(threadId)
+    this.#earlySnapshots.delete(threadId)
     this.#turnWrittenPaths.delete(threadId)
     this.#lastTurnWrittenPaths.delete(threadId)
     this.#chatShells.delete(threadId)
@@ -7493,8 +7532,35 @@ export class Orchestrator {
     return cached ? cached.length > 0 : this.#store.queuedThreadIds().has(threadId)
   }
 
+  /**
+   * Begins a prompt's restore point beside the start of the agent it is for. The two ran one
+   * after the other: up to eight git runs, each of up to seconds on a busy computer, while the
+   * agent was already waiting for its prompt. What it holds is the folder as the prompt was
+   * sent. Undefined where that cannot be said: another chat works in the checkout, or its files
+   * are being replaced.
+   */
+  #snapshotEarly(repoPath: string): EarlySnapshot | undefined {
+    const mark = existsSync(repoPath) ? this.#checkoutAccess.mark(repoPath) : undefined
+    if (mark === undefined) return undefined
+    const taken = takeSnapshot(repoPath, { retainIn: this.#store.checkpointNamespace })
+    // Its failure is the checkpoint's to report.
+    taken.catch(() => undefined)
+    this.#checkoutAccess.reading(repoPath, taken)
+    return { repoPath, mark, taken, goodUntil: Number.POSITIVE_INFINITY }
+  }
+
+  /** The restore point begun for this chat's next turn, if it still says how the folder stood
+      when the prompt was sent: no other chat has worked in the checkout since. */
+  #earlySnapshot(threadId: string): Promise<Snapshot> | undefined {
+    const early = this.#earlySnapshots.get(threadId)
+    this.#earlySnapshots.delete(threadId)
+    if (!early || early.repoPath !== this.#repoPath(threadId) || Date.now() > early.goodUntil)
+      return undefined
+    return this.#checkoutAccess.mark(early.repoPath) === early.mark ? early.taken : undefined
+  }
+
   /** Where the working tree stood before a turn. Silent when there is no repo. */
-  async #checkpoint(threadId: string, label: string): Promise<void> {
+  async #checkpoint(threadId: string, label: string, early?: Promise<Snapshot>): Promise<void> {
     const stored = this.#store.thread(threadId)
     if (!stored) return
     const repoPath = this.#repoPath(threadId)
@@ -7502,9 +7568,8 @@ export class Orchestrator {
     await this.#turnDiffBuilds.get(threadId)
 
     try {
-      const snapshot = await takeSnapshot(repoPath, {
-        retainIn: this.#store.checkpointNamespace,
-      })
+      const snapshot = await (early ??
+        takeSnapshot(repoPath, { retainIn: this.#store.checkpointNamespace }))
       if (snapshot.skippedUntracked?.length) {
         this.#onLog(
           `Skipped ${snapshot.skippedUntracked.length} large untracked file(s) when saving a checkpoint.`,

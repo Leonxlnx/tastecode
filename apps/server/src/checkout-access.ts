@@ -38,12 +38,44 @@ export class CheckoutAccess {
   /** For each owner's current or last turn: the other writers that shared its checkout. */
   #coWriters = new Map<string, Set<string>>()
   #reads = new Map<string, Set<Promise<unknown>>>()
+  /** Those that hold a checkout while an agent starts in it: they keep it, and write nothing. */
+  #starting = new Set<string>()
+  /** How often a checkout got a new writer, or its files were replaced. */
+  #changes = new Map<string, number>()
+
+  /**
+   * Where a checkout stands: two equal marks say that no turn began in it between them and that
+   * nothing replaced its files. Undefined while a turn runs in it or its files are replaced.
+   */
+  mark(directory: string): number | undefined {
+    const root = canonicalCheckoutRoot(directory)
+    if (this.#exclusive.has(root)) return undefined
+    for (const owner of this.#writers.get(root) ?? [])
+      if (!this.#starting.has(owner)) return undefined
+    return this.#changes.get(root) ?? 0
+  }
+
+  #noteChange(root: string): void {
+    this.#changes.set(root, (this.#changes.get(root) ?? 0) + 1)
+  }
+
+  /** Keeps the checkout as `beginTurn` does, for an agent that starts and has no prompt yet. */
+  beginStart(directory: string, owner: string): void {
+    this.#starting.add(owner)
+    try {
+      this.beginTurn(directory, owner)
+    } catch (error) {
+      this.#starting.delete(owner)
+      throw error
+    }
+  }
 
   beginTurn(directory: string, owner: string): void {
     const root = canonicalCheckoutRoot(directory)
     if (this.#exclusive.has(root))
       throw new Error('cannot start a turn while this checkout is being restored or switched')
     const owners = this.#writers.get(root) ?? new Set<string>()
+    if (!owners.has(owner) && !this.#starting.has(owner)) this.#noteChange(root)
     this.#coWriters.set(owner, new Set())
     owners.add(owner)
     this.#meet(owners, owner)
@@ -98,6 +130,7 @@ export class CheckoutAccess {
   }
 
   endTurn(owner: string): void {
+    this.#starting.delete(owner)
     for (const [root, owners] of this.#writers) {
       owners.delete(owner)
       if (owners.size === 0) this.#writers.delete(root)
@@ -129,6 +162,7 @@ export class CheckoutAccess {
         'Chats are still working in this folder. Wait for them to finish or stop them, then try again.',
       )
     this.#exclusive.add(root)
+    this.#noteChange(root)
     try {
       const reads = this.#reads.get(root)
       if (reads) await Promise.allSettled(reads)
