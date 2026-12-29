@@ -4024,7 +4024,7 @@ describe('a message on its way before its turn starts', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
   })
 
-  it('keeps a Stop until the message has gone out, so it cannot overtake it', async () => {
+  it('sends a Stop for the move at once, and again behind a message that goes all the same', async () => {
     let made: () => void = () => {}
     const { service, asked, transport } = engine({
       'thread.changeProvider': () => new Promise((resolve) => (made = () => resolve({}))),
@@ -4042,14 +4042,15 @@ describe('a message on its way before its turn starts', () => {
     service.handle({ type: 'chat.stop', chat: 'th-1' })
     await wait()
     expect(asked('thread.changeProvider')).toHaveLength(1)
-    expect(asked('thread.interrupt')).toEqual([])
+    expect(asked('thread.interrupt')).toHaveLength(1)
 
+    // The next agent was up before the Stop got there.
     made()
     await wait()
     const order = transport.requests
       .map((request) => request.method)
       .filter((method) => method === 'thread.sendTurn' || method === 'thread.interrupt')
-    expect(order).toEqual(['thread.sendTurn', 'thread.interrupt'])
+    expect(order).toEqual(['thread.interrupt', 'thread.sendTurn', 'thread.interrupt'])
   })
 
   it('shows the turn running again when the kept Stop is refused', async () => {

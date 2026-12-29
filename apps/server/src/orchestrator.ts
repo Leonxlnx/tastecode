@@ -483,6 +483,9 @@ type OperationGeneration = {
 }
 
 /** A cancelled operation keeps its token, even if another starts for the same key. */
+/** Why a chat stays where it is after a Stop while its next agent started. */
+const MOVE_STOPPED = 'The move was stopped.'
+
 class OperationGenerations {
   #current = new Map<string, OperationGeneration & { readers: number }>()
 
@@ -981,6 +984,8 @@ export class Orchestrator {
   #stopCounts = new Map<string, number>()
   /** Chats whose provider session is being replaced; nothing may start a turn meanwhile. */
   #changingProvider = new Set<string>()
+  /** Those of them whose next agent may still be starting, for a Stop to call that off. */
+  #moveStarts = new Map<string, AbortController>()
   /**
    * The moves to another account of the same agent under way: why one failed, or undefined. A
    * prompt sent meanwhile waits for it, and the queue goes on after it.
@@ -3690,6 +3695,8 @@ export class Orchestrator {
     // Taken before the first wait: a second move that came in meanwhile passed the check
     // above, then stopped this one's new session and took the chat.
     this.#changingProvider.add(threadId)
+    const off = new AbortController()
+    this.#moveStarts.set(threadId, off)
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
     try {
@@ -3743,21 +3750,25 @@ export class Orchestrator {
             ).options
           : this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId)),
         ...this.#contextRuntimeOptions(target.provider, target.agent, accountId),
+        cancel: off.signal,
       }
       // Another account of the same provider can take the session itself.
       const saved = accountOnly ? this.#savedSession(threadId, leaving) : undefined
       let started
       let carried = false
       try {
+        if (off.signal.aborted) throw new Error(MOVE_STOPPED)
         started = await this.#carryOn(runtime, workspacePath, saved, startOptions)
         carried = started !== undefined
+        if (!started && off.signal.aborted) throw new Error(MOVE_STOPPED)
         started ??= await runtime.start(workspacePath, startOptions)
       } catch (error) {
-        if (!(error instanceof StartupCleanupError)) throw error
+        const why = off.signal.aborted ? new Error(MOVE_STOPPED) : undefined
+        if (!(error instanceof StartupCleanupError)) throw why ?? error
         void this.#stopFailedStartup(threadId, workspacePath, error).catch((stopError: unknown) =>
           this.#onLog(`[startup] agent still not stopped: ${errorMessage(stopError)}`),
         )
-        throw error.startError
+        throw why ?? error.startError
       }
       const nativeId = started.thread.id
       const moved = mapProviderSession(threadId, started)
@@ -3772,6 +3783,7 @@ export class Orchestrator {
       if (panicGeneration !== this.#panicGeneration || this.#panicStopping) {
         return await stopStarted('The move was cancelled by panic stop.')
       }
+      if (off.signal.aborted) return await stopStarted(MOVE_STOPPED)
       const current = this.#store.thread(threadId)
       if (
         disposeGeneration !== this.#disposeGeneration ||
@@ -3850,6 +3862,7 @@ export class Orchestrator {
       return thread
     } finally {
       this.#changingProvider.delete(threadId)
+      if (this.#moveStarts.get(threadId) === off) this.#moveStarts.delete(threadId)
     }
   }
 
@@ -8972,6 +8985,8 @@ export class Orchestrator {
     // Every Stop of the chat ends its computer use, "Always" included.
     this.#computerUse.stopped(threadId)
     this.#appAsks.withdrawAll(threadId)
+    // The chat stays where it is, and what waited for its next agent goes back to who sent it.
+    this.#moveStarts.get(threadId)?.abort()
     // A chat's sub-agents stop with it, a background one included. A chat
     // without any keeps the exact timing it had.
     const children = this.#subagents.stopFor(threadId)

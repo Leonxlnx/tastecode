@@ -321,6 +321,8 @@ type Open = {
   stopTo: number
   /** The server was asked to start the chat and hasn't answered yet. */
   starting?: boolean
+  /** The server was asked to move the chat and hasn't answered yet. */
+  changing?: boolean
   /** The server was asked to take a message and hasn't answered yet. */
   asking: boolean
   /** That Stop, once the server was asked for it: done when it answered. */
@@ -2340,6 +2342,7 @@ export function createChatService(deps: {
         effectiveMode = activeMove ? runnableModeFor(sourceOf(to), activeMove.mode ?? mode) : mode
         chosen = choice(moveSetup, to)
         try {
+          chat.changing = true
           const { waiting } = await request('thread.changeProvider', {
             threadId,
             provider: ref.provider,
@@ -2350,7 +2353,7 @@ export function createChatService(deps: {
             // Another account waits for the turn under way on the server, which says when the
             // chat has moved.
             ...(pendingMove ? {} : { when: now ? ('stop' as const) : ('afterTurn' as const) }),
-          })
+          }).finally(() => (chat.changing = false))
           if (waiting) return
           break
         } catch (error) {
@@ -3166,7 +3169,8 @@ export function createChatService(deps: {
       chat.stopTo = chat.written
       // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
       if (stopping(lives, chat.thread, true)) tellList()
-      if (chat.asking) void askStop(chat, chat.thread)
+      // Also one that waits for the chat's move: the start of its next agent ends there.
+      if (chat.asking || chat.changing) void askStop(chat, chat.thread)
       return
     }
     const threadId = chat?.thread ?? threadOf(ui)

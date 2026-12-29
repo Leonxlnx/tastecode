@@ -354,6 +354,28 @@ describe('Stop', () => {
     await wait()
     expect(h.since(from).some((event) => 'add' in event)).toBe(true)
   })
+
+  it('ends the start of the next account’s agent that a message waits for', async () => {
+    const moved = deferred()
+    const h = await working({
+      'thread.changeProvider': () => moved.promise,
+      'thread.interrupt': () => ({}),
+    })
+    h.push(turnCompleted('t1'))
+    await wait()
+    h.service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    h.send('go on')
+    await wait()
+    expect(h.asked('thread.changeProvider')).toHaveLength(1)
+    h.stop()
+    await Promise.resolve()
+    expect(h.state()).toBe('idle')
+    expect(h.asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+    moved.reject(new Error('The move was stopped.'))
+    await wait()
+    expect(h.asked('thread.sendTurn')).toEqual([])
+    expect(h.of('chat.draft')).toMatchObject([{ chat: 'th-1', parts: [{ text: 'go on' }] }])
+  })
 })
 
 describe('Stop in a new chat, before the server has it', () => {

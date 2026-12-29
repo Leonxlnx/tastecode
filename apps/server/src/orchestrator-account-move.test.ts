@@ -256,7 +256,11 @@ function computer(
   ): ProviderRuntime => {
     const home = accountHome ?? homes['default']!
     const start = async (workspacePath: string, options: StartOptions, lines: Line[]) => {
-      await behaviour.gate
+      // As every adapter: a start that is called off ends its process and fails.
+      const calledOff = new Promise<never>((_resolve, reject) =>
+        options.cancel?.addEventListener('abort', () => reject(new Error('called off'))),
+      )
+      if (behaviour.gate) await Promise.race([behaviour.gate, calledOff])
       const broken = behaviour.broken[accountOf(home)]
       if (broken) throw new Error(broken)
       count += 1
@@ -398,6 +402,34 @@ async function chatWithATurn(given: Parameters<typeof computer>[0] = {}) {
 }
 
 describe('switching the account of an open chat', () => {
+  it.each([
+    ['the conversation carried on', {}],
+    ['a new session', { noCarry: true }],
+  ])('ends the start of the next agent at a Stop, and goes on where it is (%s)', async (_, how) => {
+    const { id, move, say, on, behaviour, orchestrator, sessions, log } = await chatWithATurn(how)
+    behaviour.gate = new Promise(() => {})
+    const moving = move(id, 'work').catch((error: Error) => error.message)
+    await settle()
+    const sent = orchestrator
+      .submitTurn(id, 'Then the docs', [], {}, 'docs')
+      .catch((error: Error) => error.message)
+    await settle()
+
+    await orchestrator.interrupt(id)
+
+    await expect(moving).resolves.toBe('The move was stopped.')
+    await expect(sent).resolves.toBe('The move was stopped.')
+    expect(on(id)).toBe('default')
+    // The next message waits for nothing.
+    await say(id, 'Now the tests', 'Done')
+    expect(sessions).toHaveLength(1)
+    expect(log.at(-1)).toBe('default: Now the tests')
+    // The account can be picked again.
+    behaviour.gate = undefined
+    await expect(move(id, 'work')).resolves.toBe(false)
+    expect(on(id)).toBe('work')
+  })
+
   it('moves an idle chat at once, with its whole conversation and one line about it', async () => {
     const { id, move, say, sessions, shown, notices, on, log } = await chatWithATurn()
 
