@@ -1,5 +1,5 @@
-import { answerFirst } from './priority.js'
+import { answerFirst } from '@harness/proc/priority'
 
-// Imported before everything else by the entry point: reading the rest of the server is most of
-// its start.
+// Imported before everything else by the entry point, for a server nobody raised when it was
+// started (headless, development): setting up the rest of it is most of its start.
 answerFirst()

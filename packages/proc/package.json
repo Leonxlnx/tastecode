@@ -44,6 +44,10 @@
       "types": "./dist/network-links.d.ts",
       "default": "./dist/network-links.js"
     },
+    "./priority": {
+      "types": "./dist/priority.d.ts",
+      "default": "./dist/priority.js"
+    },
     "./output": {
       "types": "./dist/output.d.ts",
       "default": "./dist/output.js"
