@@ -504,7 +504,13 @@ export function createHelpersService(deps: {
   function stop(talk: Talk) {
     const threadId = talk.child
     if (talk.kind !== 'live' || !threadId) return
-    request('thread.interrupt', { threadId }).catch((error: unknown) => {
+    // It ends in the window from the press on, as a chat does (`cut` in chat/service.ts).
+    if (talk.mirror.cutTurn()) flush(talk)
+    request('thread.interrupt', { threadId }).catch(async (error: unknown) => {
+      if (talk.closed) return
+      // Not stopped after all: it is shown again as it stands.
+      talk.mirror.cutOver()
+      await readLive(talk)
       if (!talk.closed) note(talk, notStopped(why(error)))
     })
   }
