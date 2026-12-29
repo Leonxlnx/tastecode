@@ -1930,6 +1930,9 @@ hidden; elsewhere, and where that window can't be had, in the main one. In his f
 - `Composer.tsx`, `styles/desktop.css`: the Mode menu is 304 px wide (was 288: "Ask me questions" was
   cut beside its time limit); a row on Waiting keeps its chat's name in a narrow window, without the
   folder.
+- `styles/chat.css`: the mark of the message in view is 12 px long where the column reaches to it
+  (was 16 at every width: 2 px off the cards); the changes chip's icon stands on the others' line
+  when its words are gone.
 
 ### Removed here (13)
 

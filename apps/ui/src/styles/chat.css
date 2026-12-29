@@ -119,7 +119,7 @@
   flex-shrink: 100000;
 }
 
-.yl-thread__chip > .nd-icon {
+.yl-thread__chip > :is(.nd-icon, .nd-hicon) {
   margin-block: 2px;
 }
 
@@ -5306,8 +5306,8 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-navrail {
   position: absolute;
   right: 14px;
+  left: 0;
   z-index: 4;
-  width: 28px;
   pointer-events: none;
 }
 
@@ -5337,8 +5337,10 @@ html[data-render='soft'] .yl-thread__scroll {
   inset: -8px -8px -8px -12px;
 }
 
+/* Shorter where the column reaches to the marks (a narrow chat): at 16px it stood against the
+   cards. The rail is as wide as the chat, so its own width says so. */
 .yl-navrail__mark[data-on] {
-  width: 16px;
+  width: clamp(12px, (100% - 778px) * 1000, 16px);
   background: var(--th-mark, var(--nd-text));
   opacity: 0.85;
 }
