@@ -4964,6 +4964,27 @@ describe('Claude scheduled wake-ups', () => {
     expect(told).toBe(3)
   })
 
+  it('tells when it stops waiting for the report of a helper that never came', async () => {
+    const { adapter, query } = await looping()
+    let told = 0
+    adapter.on('backgroundTasksChanged', () => void (told += 1))
+    for (const tasks of [[{ task_id: 'a1', task_type: 'local_agent', description: 'a1' }], []]) {
+      query.emitMessage({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks,
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      } as unknown as SDKMessage)
+      await tick()
+    }
+    expect(adapter.hasPendingBackgroundAgentReport()).toBe(true)
+    expect(told).toBe(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(adapter.hasPendingBackgroundAgentReport()).toBe(false)
+    expect(told).toBe(3)
+  })
+
   it('cuts a background task’s description to the contract’s 2000 characters, and lists no id past 200', async () => {
     const { adapter, query } = await looping()
     const long = `node serve.js ${'--flag=value '.repeat(400)}`

@@ -1950,6 +1950,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#pendingAgentFollowUpTimer = setTimeout(() => {
       this.#pendingAgentFollowUpTimer = undefined
       this.#pendingAgentFollowUp = false
+      // What waited for that report, such as a move to another account, goes on without it.
+      this.emit('backgroundTasksChanged')
     }, 30_000)
     this.#pendingAgentFollowUpTimer.unref?.()
   }
