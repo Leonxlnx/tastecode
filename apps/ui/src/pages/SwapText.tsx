@@ -13,6 +13,9 @@ const stepOf = (letters: number) => Math.min(STAGGER_MS, RUN_MS / letters)
 
 export const SWAP_WIDTH_MS = 460
 
+/** Told by a box as its word changes, before it goes over to its new width. */
+export const WORD_CHANGED = 'yl-word'
+
 /** `seen`: its letters from this one on lie past what its place shows (`room`). */
 type Item = { text: string; key: number; out: boolean; dir: number; seen: number }
 
@@ -85,7 +88,13 @@ export function SwapText({
     const wasSeen = within(el?.querySelector('.nd-swap__word:not([data-out])'), room)
     if (el) {
       const from = el.getBoundingClientRect()
-      const to = measure.current?.getBoundingClientRect().width ?? from.width
+      const whole = measure.current?.getBoundingClientRect().width ?? from.width
+      // A place that shows less of it than the whole (the chat box's row where it is narrow), told
+      // first that the word is another one: how much it shows of it depends on that.
+      el.dispatchEvent(new Event(WORD_CHANGED, { bubbles: true }))
+      const { maxWidth } = getComputedStyle(el)
+      const most = maxWidth.endsWith('px') ? parseFloat(maxWidth) : Infinity
+      const to = Math.min(whole, most)
       el.style.transition = 'none'
       el.style.width = `${to}px`
       // Its new place as it ends up in: at rest some boxes give way to the word that is still in
@@ -97,7 +106,11 @@ export function SwapText({
       if (Math.abs(to - from.width) > 0.1) {
         // Only what grew to the left is held on the right: with no room to grow neither side moves.
         const now = el.getBoundingClientRect()
-        if (Math.abs(now.right - from.right) < 0.1 && Math.abs(now.left - from.left) > 0.1) {
+        if (
+          whole <= most &&
+          Math.abs(now.right - from.right) < 0.1 &&
+          Math.abs(now.left - from.left) > 0.1
+        ) {
           el.dataset['anchor'] = 'end'
         } else delete el.dataset['anchor']
       }

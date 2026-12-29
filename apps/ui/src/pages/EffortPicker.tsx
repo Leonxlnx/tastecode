@@ -233,6 +233,7 @@ export function EffortPicker(props: EffortProps) {
     row.setAttribute('data-effort-covered', '')
     return () => row.removeAttribute('data-effort-covered')
   }, [covered])
+  const words = named(levels[shown]!, (name) => `${name} · ${levels[shown]}`)
   const seatOf = () => (mode ? seatWidth(mode.name, trigger.current?.closest('.nd')) : 0)
   // A model can tell its mode while its slider is open (an agent's list just read).
   useLayoutEffect(() => {
@@ -249,7 +250,10 @@ export function EffortPicker(props: EffortProps) {
         aria-expanded={open || undefined}
         aria-label={`Effort: ${named(levels[value]!, (name) => `${levels[value]}, ${name} on`)}`}
         data-covered={covered || undefined}
+        title={words}
         data-mode={mode?.on || undefined}
+        // In a narrow chat box the mode's name stays, the level after it goes (row-fit.ts).
+        data-keep={mode?.on && !mode.instead ? mode.name.length : undefined}
         data-tint={tint}
         onClick={(e) => {
           if (open) return
@@ -266,11 +270,7 @@ export function EffortPicker(props: EffortProps) {
         }}
       >
         {/* While the mode is on the chip says so, before the level it runs at (if any). */}
-        <SwapText
-          text={named(levels[shown]!, (name) => `${name} · ${levels[shown]}`)}
-          dir={moved.current.dir}
-          still={covered}
-        />
+        <SwapText text={words} dir={moved.current.dir} still={covered} />
         <ChevronIcon size={14} />
       </button>
       {open &&

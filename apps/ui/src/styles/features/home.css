@@ -247,8 +247,9 @@
     (var(--f-home-room) - var(--f-home-day)) / var(--f-home-lines)
   );
   --f-home-low: min(var(--f-home-least), var(--f-home-top));
+  /* Never too small to be read, but a long line in a narrow page still keeps both its ends. */
   --f-home-size: max(
-    26px,
+    min(26px, (100cqw - 8px) / var(--f-face-wide)),
     var(--f-home-low) + (var(--f-home-top) - var(--f-home-low)) * var(--f-face-size)
   );
 

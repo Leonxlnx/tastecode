@@ -53,6 +53,22 @@ describe('a word that isn’t there', () => {
   })
 })
 
+it('goes to the width its place shows of it, not past it', async () => {
+  const rect = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.classList.contains('nd-swap__measure') ? 138 : 62, 20)
+    })
+  const style = document.createElement('style')
+  style.textContent = '.nd-swap { max-width: 62px }'
+  document.head.append(style)
+  await act(async () => root.render(<SwapText text="Ultracode" />))
+  await act(async () => root.render(<SwapText text="Ultracode · Extra high" />))
+  expect(page.querySelector<HTMLElement>('.nd-swap')!.style.width).toBe('62px')
+  style.remove()
+  rect.mockRestore()
+})
+
 describe('a long text', () => {
   const pace = async (from: string, to: string) => {
     await act(async () => root.render(<SwapText text={from} />))

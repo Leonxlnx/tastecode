@@ -1913,6 +1913,28 @@ hidden; elsewhere, and where that window can't be had, in the main one. In his f
   that come with the app, whose files still name a wallpaper.
 - Why: the user is taking the backgrounds out of the product.
 
+### `apps/ui/src`: a small window (2026-12-29)
+
+- `styles/desktop.css`, `Composer.tsx`, `pages/EffortPicker.tsx`, `pages/SwapText.tsx`: the chat box's
+  buttons stay on one row at every width (`features/composer/row-fit.ts`, ours, measures the words;
+  the stylesheet decides at which width each gives way). The rules of 14 December that put the model
+  on a line of its own under 300, 256 and 460 px are gone. Why: with the right panel open the box
+  broke into two rows.
+- `pages/NewDesign.tsx`: the sidebar folds by itself where the window has no room for it, or none
+  beside the right panel (`pages/room.ts`, ours), and comes back as the person had it; until then its
+  button brings it over the page. The least window is 560 x 480 (`luneri-window.ts`, was 900 x 560).
+- `SlashMenu.tsx`, `styles/desktop.css`: the sheet's side card stays inside the chat's column, narrower
+  where it must be. Why: in a small window it stood outside of it.
+- `styles/desktop.css`: the side chat's fade ends at its list's padding (the list scrolled 9 px
+  sideways); the profile menu's Usage heading has its rule again.
+- `Composer.tsx`, `styles/desktop.css`: the Mode menu is 304 px wide (was 288: "Ask me questions" was
+  cut beside its time limit); a row on Waiting keeps its chat's name in a narrow window, without the
+  folder.
+- `styles/chat.css`: the mark of the message in view is 12 px long where the column reaches to it
+  (was 16 at every width: 2 px off the cards); the changes chip's icon stands on the others' line
+  when its words are gone; in a window under 500 px high the working line scrolls with the chat (it
+  stood on the question of the card that waits).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

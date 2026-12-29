@@ -10,6 +10,8 @@ import { PRODUCT_NAME } from './product'
 const SHOWN = 60
 const WIDTH = 340
 const SIDE = 248
+/** Narrower than this its words would stand one under the other: the card is left out then. */
+const SIDE_LEAST = 150
 const GAP = 8
 const LEAVE_MS = 130
 const RESIZE = { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
@@ -147,8 +149,14 @@ export function SlashMenu({
     }
     const was = sideAt.current
     const box = atRest(sheet.current)
-    const right = box.right + GAP + SIDE <= innerWidth - 8
+    // Over the chat's own column and never past it, as the model's card (ModelPicker): in a small
+    // window as wide as what is left beside the sheet.
+    const column = anchor.current?.closest('.nd-main')?.getBoundingClientRect()
+    const room = (column?.right ?? innerWidth) - GAP - (box.right + GAP)
+    const right = room >= SIDE_LEAST
+    el.toggleAttribute('data-no-room', !right && box.left - GAP - SIDE < (column?.left ?? 0) + GAP)
     el.dataset['side'] = right ? 'right' : 'left'
+    el.style.width = `${Math.floor(right ? Math.min(SIDE, room) : SIDE)}px`
     el.style.left = `${Math.round(right ? box.right + GAP : box.left - GAP - SIDE)}px`
     const aboutRest =
       was && was.name === litName ? was.about : glideHeight(about, was?.about ?? 0, ALONG)
