@@ -14,6 +14,7 @@ import {
 import path from 'node:path'
 import {
   AccountContextSettingsSchema,
+  AccountIdSchema,
   AccountRuntimeSettingSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
@@ -824,6 +825,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   // or account later. Rows indexed before these columns, or rebuilt, read the chat's own.
   { table: 'usage_events', column: 'provider', definition: 'TEXT' },
   { table: 'usage_events', column: 'account_id', definition: 'TEXT' },
+  // The account a chat moves to once its turn has ended (`ThreadSettings.nextAccountId`).
+  { table: 'thread_settings', column: 'next_account_id', definition: 'TEXT' },
   { table: 'projects', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pin_order', definition: 'TEXT' },
@@ -3764,7 +3767,9 @@ export class Store {
   /** The chat's setup with its access level; empty when no client has chosen one. */
   threadSettings(threadId: string): ThreadSettings {
     const row = this.#db
-      .prepare('SELECT model, effort, service_tier FROM thread_settings WHERE thread_id = ?')
+      .prepare(
+        'SELECT model, effort, service_tier, next_account_id FROM thread_settings WHERE thread_id = ?',
+      )
       .get(threadId)
     const approval = this.threadApproval(threadId)
     const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
@@ -3772,13 +3777,33 @@ export class Store {
     const effort = text(row?.['effort'])
     const serviceTier = text(row?.['service_tier'])
     const questions = this.threadQuestions(threadId)
+    const nextAccountId = text(row?.['next_account_id'])
     return {
       ...(model !== undefined ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(serviceTier ? { serviceTier } : {}),
       ...(approval ? { approval } : {}),
       ...(questions ? { questions } : {}),
+      ...(nextAccountId ? { nextAccountId } : {}),
     }
+  }
+
+  /** The account a chat moves to once its turn has ended, if one was picked meanwhile. */
+  nextAccount(threadId: string): AccountId | undefined {
+    const row = this.#db
+      .prepare('SELECT next_account_id FROM thread_settings WHERE thread_id = ?')
+      .get(threadId)
+    return AccountIdSchema.safeParse(row?.['next_account_id']).data
+  }
+
+  /** Keeps that pick, or takes it back, whatever else the chat is set to. */
+  setNextAccount(threadId: string, accountId: AccountId | undefined): void {
+    this.#db
+      .prepare(
+        `INSERT INTO thread_settings (thread_id, next_account_id) VALUES (?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET next_account_id = excluded.next_account_id`,
+      )
+      .run(threadId, accountId ?? null)
   }
 
   /** What becomes of the agent's questions in a chat; undefined while nobody has said. */

@@ -607,6 +607,21 @@ function privateCheckoutPath(worktreePath: string): string {
   return marker?.isFile() ? root : worktreePath
 }
 
+/** Where a chat moves to; what is absent stays the chat's own or the provider's default. */
+type MoveTarget = {
+  provider: ProviderId
+  agent?: string | undefined
+  accountId?: AccountId | undefined
+  model?: string | undefined
+  serviceTier?: string | undefined
+  effort?: string | undefined
+  approval?: ApprovalMode | undefined
+}
+
+/** Whether a move changes nothing but the account. */
+const sameAgent = (thread: StoredThread, target: MoveTarget): boolean =>
+  thread.provider === target.provider && thread.agent === target.agent
+
 const projectTerminalKey = (projectPath: string): string => `project:${projectPath}`
 
 /** Limits read for another account say whose they are. */
@@ -930,6 +945,14 @@ export class Orchestrator {
   /** Chats whose provider session is being replaced; nothing may start a turn meanwhile. */
   #changingProvider = new Set<string>()
   /**
+   * The moves to another account of the same agent under way: why one failed, or undefined. A
+   * prompt sent meanwhile waits for it, and the queue goes on after it.
+   */
+  #accountMoves = new Map<string, Promise<string | undefined>>()
+  /** Chats that leave without waiting for their agent's helpers: the user said now. */
+  #leavesHelpers = new Set<string>()
+  #onAccountPick: (threadId: string, moved: boolean) => void
+  /**
    * The turn that carried a chat's handover, until it ends. An engine that
    * runs a process per turn accepts the prompt before it reads it, so a turn
    * that ends without any answer may never have delivered the handover.
@@ -1126,6 +1149,8 @@ export class Orchestrator {
       ) => void
       /** An agent moved a chat to another model of its list by itself. */
       onModelSwitched?: (threadId: string, model: string) => void
+      /** The account picked for a chat during its turn changed; `moved`: the chat runs on it now. */
+      onAccountPick?: (threadId: string, moved: boolean) => void
       onLifecycle?: (threadId: string, lifecycle: ThreadLifecycle) => void
       onLifecycleScheduleChanged?: (hint?: LifecycleScheduleHint) => void
       mcpConfig?: McpConfigStore
@@ -1357,6 +1382,7 @@ export class Orchestrator {
     this.#onLimitsChanged = handlers.onLimitsChanged ?? (() => {})
     this.#onModelsChanged = handlers.onModelsChanged ?? (() => {})
     this.#onModelSwitched = handlers.onModelSwitched ?? (() => {})
+    this.#onAccountPick = handlers.onAccountPick ?? (() => {})
     this.#onLifecycle = handlers.onLifecycle ?? (() => {})
     this.#onLifecycleScheduleChanged = handlers.onLifecycleScheduleChanged ?? (() => {})
     this.#mcpConfig = handlers.mcpConfig ?? new McpConfigStore()
@@ -2801,6 +2827,7 @@ export class Orchestrator {
       running.add(subagent.id)
     } else if (running?.delete(subagent.id) && running.size === 0) {
       this.#engineSubagents.delete(threadId)
+      this.#moveToPicked(threadId)
     }
   }
 
@@ -3310,18 +3337,206 @@ export class Orchestrator {
    * sends the conversation with the next prompt (see `#handoverPrompt`). A
    * notice in the transcript marks the move.
    */
-  async changeProvider(
+  async changeProvider(threadId: string, target: MoveTarget): Promise<Thread> {
+    const stored = this.#store.thread(threadId)
+    if (!stored || !sameAgent(stored, target) || this.#accountMoves.has(threadId))
+      return this.#moveThread(threadId, target)
+    const queueWaited = this.#queueWaitsForUser(threadId)
+    const move = this.#moveThread(threadId, target)
+    this.#accountMoves.set(
+      threadId,
+      move.then(() => undefined, errorMessage),
+    )
+    let thread: Thread
+    try {
+      thread = await move
+    } catch (error) {
+      this.#accountMoves.delete(threadId)
+      // Whoever made a pick that failed decides about the queue (see #goToPicked).
+      const picked = this.#store.nextAccount(threadId)
+      if (picked === undefined || picked !== target.accountId) void this.#drainQueue(threadId)
+      throw error
+    }
+    this.#accountMoves.delete(threadId)
+    // Prompts that waited for the user still do: he changed the account, and sent nothing.
+    if (queueWaited && !this.#incomingSubmissions.has(threadId))
+      this.#holdQueue(threadId, 'a move to another account')
+    void this.#drainQueue(threadId)
+    this.#subagents.resultsReady(threadId)
+    return thread
+  }
+
+  /**
+   * Another account of its agent, picked for a chat whose turn may still run. An idle chat moves
+   * now. Otherwise the pick is kept, over a restart too, and the chat moves by itself once the
+   * turn has ended, before its queue goes on; `stop` ends the turn for it. The account the chat
+   * is on takes a pick back. Resolves whether the chat still waits to move.
+   */
+  async switchAccount(
     threadId: string,
-    target: {
-      provider: ProviderId
-      agent?: string | undefined
-      accountId?: AccountId | undefined
-      model?: string | undefined
-      serviceTier?: string | undefined
-      effort?: string | undefined
-      approval?: ApprovalMode | undefined
-    },
-  ): Promise<Thread> {
+    target: MoveTarget,
+    when: 'afterTurn' | 'stop',
+  ): Promise<boolean> {
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.closedAt !== undefined) throw new Error(`no such thread: ${threadId}`)
+    if (!sameAgent(stored, target))
+      throw new Error('Wait for the current turn to finish, or stop it, before the chat moves.')
+    const accountId = accountForNewThread(
+      this.#accounts,
+      target.provider,
+      target.agent,
+      target.accountId,
+    )
+    const moving = this.#accountMoves.has(threadId)
+    if (!moving && this.#onAccount(stored, accountId)) {
+      this.#pickAccount(threadId, undefined)
+      return false
+    }
+    if (!moving && !this.#holdsMove(threadId)) {
+      this.#pickAccount(threadId, undefined)
+      await this.changeProvider(threadId, target)
+      return false
+    }
+    // Said now rather than when the turn has ended and nobody looks.
+    await this.#assertAccountTakes(stored, accountId, target.model)
+    this.#pickAccount(threadId, accountId)
+    if (when === 'stop') {
+      this.#leavesHelpers.add(threadId)
+      await this.interrupt(threadId)
+    }
+    return this.#moveToPicked(threadId)
+  }
+
+  #pickAccount(threadId: string, accountId: AccountId | undefined, moved = false): void {
+    this.#leavesHelpers.delete(threadId)
+    if (this.#store.nextAccount(threadId) === accountId && !moved) return
+    this.#store.setNextAccount(threadId, accountId)
+    this.#onAccountPick(threadId, moved)
+  }
+
+  /** What a chat finishes on its account before it moves to the one picked for it. */
+  #holdsMove(threadId: string): boolean {
+    return (
+      this.#panicStopping ||
+      this.isTurnRunning(threadId) ||
+      this.#drainingQueues.has(threadId) ||
+      this.#restoringThreads.has(threadId) ||
+      this.#reviewingDiffs.has(threadId) ||
+      // The agent's helpers end with its process; their report starts a turn of its own.
+      (this.hasBackgroundAgents(threadId) && !this.#leavesHelpers.has(threadId))
+    )
+  }
+
+  /**
+   * Whether the chat has an account picked that it is not on yet. Begins the move when nothing
+   * holds it any more, so the queue and a new prompt go on there.
+   */
+  #moveToPicked(threadId: string): boolean {
+    const accountId = this.#store.nextAccount(threadId)
+    if (accountId === undefined) return false
+    if (!this.#accountMoves.has(threadId) && !this.#holdsMove(threadId))
+      void this.#goToPicked(threadId, accountId, true)
+    return true
+  }
+
+  /** Makes a picked move; resolves why the chat stays where it is, if it does. */
+  async #goToPicked(
+    threadId: string,
+    accountId: AccountId,
+    /** Nobody waits for the answer: the chat says why it stays. */
+    say: boolean,
+  ): Promise<string | undefined> {
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.closedAt !== undefined || this.#onAccount(stored, accountId)) {
+      if (stored) this.#pickAccount(threadId, undefined)
+      return undefined
+    }
+    const { model, effort, serviceTier } = this.#store.threadSettings(threadId)
+    const { provider, agent } = stored
+    const generations = [this.#panicGeneration, this.#disposeGeneration]
+    try {
+      await this.changeProvider(threadId, {
+        provider,
+        agent,
+        accountId,
+        model,
+        effort,
+        serviceTier,
+      })
+      return undefined
+    } catch (error) {
+      // Stop all and the app's end cancel the move, not the pick: the next prompt makes it.
+      if (generations[0] !== this.#panicGeneration || generations[1] !== this.#disposeGeneration)
+        return errorMessage(error)
+      // Another account was picked meanwhile, and the chat goes there.
+      if (!this.#store.thread(threadId) || this.#store.nextAccount(threadId) !== accountId)
+        return errorMessage(error)
+      // What waits was meant for the other account, so it stays for the user to send.
+      this.#holdQueue(threadId, 'a move to another account that failed')
+      this.#pickAccount(threadId, undefined)
+      if (say)
+        this.#record(threadId, {
+          type: 'item.completed',
+          item: {
+            id: `notice-${crypto.randomUUID()}`,
+            turnId: '',
+            type: 'notice',
+            status: 'completed',
+            text: `The chat stays on its account. ${errorMessage(error)}`,
+            createdAt: Date.now(),
+          },
+        })
+      return errorMessage(error)
+    }
+  }
+
+  /** Lets a prompt wait for the chat's move to another account; undefined when there is none. */
+  #movedFirst(threadId: string): Promise<void> | undefined {
+    const accountId = this.#store.nextAccount(threadId)
+    const move =
+      this.#accountMoves.get(threadId) ??
+      (accountId === undefined || this.#holdsMove(threadId)
+        ? undefined
+        : this.#goToPicked(threadId, accountId, false))
+    return move?.then((failed) => {
+      if (failed !== undefined) throw new Error(failed)
+    })
+  }
+
+  /**
+   * An account can take a chat on only while it is signed in and offers the chat's model. Read
+   * from what is held; only a held "signed out" is asked again, as the user may just have signed
+   * in. An account that is at its limit takes it: the reading may be old, and it says so itself.
+   */
+  async #assertAccountTakes(
+    stored: StoredThread,
+    accountId: AccountId,
+    model: string | undefined,
+  ): Promise<void> {
+    const { provider, agent } = stored
+    if (agent !== undefined) return
+    if (this.#heldSignIn(provider, accountId) === false) {
+      const signedIn = await withTimeout(
+        this.account(provider, undefined, accountId),
+        SUBAGENT_ACCOUNT_CHECK_MS,
+      ).then(
+        (account) => account.signedIn,
+        () => false,
+      )
+      if (!signedIn)
+        throw new Error('That account is signed out. Sign in to it in Settings, then switch again.')
+    }
+    if (
+      model !== undefined &&
+      this.#heldOffersModel(provider, accountId, model) === false &&
+      this.#heldOffersModel(provider, stored.accountId ?? DEFAULT_ACCOUNT_ID, model) === true
+    )
+      throw new Error(
+        'That account does not offer the model of this chat. Pick another model, then switch again.',
+      )
+  }
+
+  async #moveThread(threadId: string, target: MoveTarget): Promise<Thread> {
     if (this.#panicStopping) throw new Error('The move was cancelled by panic stop.')
     const stored = this.#store.thread(threadId)
     if (!stored || stored.closedAt !== undefined) throw new Error(`no such thread: ${threadId}`)
@@ -3347,7 +3562,8 @@ export class Orchestrator {
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is already moving to another provider.')
     }
-    this.#assertCanChangeProvider(threadId)
+    const accountOnly = sameAgent(stored, target)
+    this.#assertCanChangeProvider(threadId, accountOnly)
     // Taken before the first wait: a second move that came in meanwhile passed the check
     // above, then stopped this one's new session and took the chat.
     this.#changingProvider.add(threadId)
@@ -3361,8 +3577,9 @@ export class Orchestrator {
         const current = this.#store.thread(threadId)
         if (!current || current.closedAt !== undefined)
           throw new Error(`no such thread: ${threadId}`)
-        this.#assertCanChangeProvider(threadId)
+        this.#assertCanChangeProvider(threadId, accountOnly)
       }
+      if (accountOnly) await this.#assertAccountTakes(stored, accountId, target.model)
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       // The next agent is told the whole conversation, also what an earlier move hid.
@@ -3398,10 +3615,7 @@ export class Orchestrator {
         ...this.#contextRuntimeOptions(target.provider, target.agent, accountId),
       }
       // Another account of the same provider can take the session itself.
-      const saved =
-        stored.provider === target.provider && stored.agent === target.agent
-          ? this.#savedSession(threadId)
-          : undefined
+      const saved = accountOnly ? this.#savedSession(threadId) : undefined
       let started
       let carried = false
       try {
@@ -3435,7 +3649,7 @@ export class Orchestrator {
         return await stopStarted('The chat was closed while it moved.')
       }
       try {
-        this.#assertCanChangeProvider(threadId)
+        this.#assertCanChangeProvider(threadId, accountOnly)
       } catch (error) {
         return await stopStarted(errorMessage(error))
       }
@@ -3497,6 +3711,9 @@ export class Orchestrator {
         },
       })
       if (approval) await this.#subagentsFollowApproval(threadId)
+      // A pick of this account is made; one made meanwhile, of any other, comes next.
+      if (!accountOnly || this.#store.nextAccount(threadId) === accountId)
+        this.#pickAccount(threadId, undefined, accountOnly)
       return thread
     } finally {
       this.#changingProvider.delete(threadId)
@@ -3536,12 +3753,16 @@ export class Orchestrator {
     }
   }
 
-  /** What has to be settled before a chat may move to another provider. */
-  #assertCanChangeProvider(threadId: string): void {
-    if (this.isTurnRunning(threadId)) {
+  /**
+   * What has to be settled before a chat may move to another provider. Prompts that wait name a
+   * model of the agent they were written for, so they go along only to another account of it.
+   */
+  #assertCanChangeProvider(threadId: string, accountOnly: boolean): void {
+    // A prompt on its way out of the queue is a turn that has not begun yet.
+    if (this.isTurnRunning(threadId) || this.#drainingQueues.has(threadId)) {
       throw new Error('Wait for the current turn to finish, or stop it, before the chat moves.')
     }
-    if (this.#hasQueuedTurns(threadId)) {
+    if (!accountOnly && this.#hasQueuedTurns(threadId)) {
       throw new Error('Send or remove the queued prompts before the chat moves.')
     }
     if (this.#restoringThreads.has(threadId) || this.#reviewingDiffs.has(threadId)) {
@@ -4533,6 +4754,7 @@ export class Orchestrator {
       this.#settlingStops.has(threadId) ||
       this.#incomingSubmissions.has(threadId) ||
       this.#changingProvider.has(threadId) ||
+      this.#store.nextAccount(threadId) !== undefined ||
       this.#restoringThreads.has(threadId) ||
       this.#reviewingDiffs.has(threadId) ||
       // A turn nobody asked for would end the Undo, and with it the messages taken back.
@@ -5361,6 +5583,12 @@ export class Orchestrator {
     const sentBeforeAStop =
       tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
     const first = (ahead && this.#queueWaitsForUser(threadId)) || this.#refusedHead(threadId)
+    // It goes to the account picked for the chat; should the move fail, it is not sent at all.
+    const moved = this.#movedFirst(threadId)
+    if (moved) {
+      await moved
+      stoppedOnTheWay()
+    }
     if (!sentBeforeAStop) this.#releaseHeldQueue(threadId, 'a new prompt')
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
@@ -5440,7 +5668,9 @@ export class Orchestrator {
       this.#startingTurns.has(threadId) ||
       this.#drainingQueues.has(threadId) ||
       // The agent is still ending a turn the user stopped and cannot take a prompt yet.
-      this.#settlingStops.has(threadId)
+      this.#settlingStops.has(threadId) ||
+      // It goes to the account picked for the chat, which waits for the agent's helpers.
+      this.#store.nextAccount(threadId) !== undefined
     const enqueue = (before: boolean) => {
       const currentQueue = this.#queueEntries(threadId)
       // Whatever came first takes the results along.
@@ -6187,13 +6417,19 @@ export class Orchestrator {
       // A turn that failed on an account its readings now show full stopped at a plan or rate
       // limit: what waits would go to the same full account and be refused one after another,
       // so it is held as after a Stop, until the user sends again or sends one of them.
-      if (event.status === 'failed' && this.#accountFullNow(threadId))
+      // Not where the user picked another account meanwhile: what waits goes there.
+      if (
+        event.status === 'failed' &&
+        this.#store.nextAccount(threadId) === undefined &&
+        this.#accountFullNow(threadId)
+      )
         this.#holdQueue(threadId, 'a plan limit')
       // A held queue does not drain; its prompts can now be sent on their own instead.
       if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
       void this.#drainQueue(threadId)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
+      this.#moveToPicked(threadId)
       const attached = this.#threads.get(threadId)
       if (
         attached &&
@@ -6676,6 +6912,11 @@ export class Orchestrator {
       this.#acceptedTurnStarts.has(threadId) ||
       this.#startingTurns.has(threadId)
     )
+  }
+
+  /** Whether a chat is on its way to another account or agent, whose session no chat has yet. */
+  isMovingChat(): boolean {
+    return this.#changingProvider.size > 0
   }
 
   /** Whether a prompt for the chat was accepted and has not started or queued yet. */
@@ -7255,6 +7496,8 @@ export class Orchestrator {
    * when the picked one has left the queue meanwhile.
    */
   async #drainQueueOnce(threadId: string, queuedTurnId?: string, explicit = false): Promise<void> {
+    // The queue goes on once the chat has moved.
+    if (this.#moveToPicked(threadId)) return
     const entry = this.#threads.get(threadId)
     const skipped = !entry
       ? 'no agent runtime attached'
@@ -7262,17 +7505,19 @@ export class Orchestrator {
         // must not start the turn it grabbed before the panic landed.
         this.#panicStopping
         ? 'Stop all under way'
-        : this.#drainingQueues.has(threadId)
-          ? 'another queued prompt is being sent'
-          : this.isTurnRunning(threadId)
-            ? 'a turn runs'
-            : // A Stop holds what was queued before it until the user sends again.
-              this.#heldQueues.has(threadId)
-              ? 'held by a Stop'
-              : // The agent is still ending a stopped turn; the queue drains once it has.
-                this.#settlingStops.has(threadId)
-                ? 'the agent still ends a stopped turn'
-                : undefined
+        : this.#changingProvider.has(threadId)
+          ? 'the chat is moving'
+          : this.#drainingQueues.has(threadId)
+            ? 'another queued prompt is being sent'
+            : this.isTurnRunning(threadId)
+              ? 'a turn runs'
+              : // A Stop holds what was queued before it until the user sends again.
+                this.#heldQueues.has(threadId)
+                ? 'held by a Stop'
+                : // The agent is still ending a stopped turn; the queue drains once it has.
+                  this.#settlingStops.has(threadId)
+                  ? 'the agent still ends a stopped turn'
+                  : undefined
     if (!entry || skipped) {
       if (skipped && this.#hasQueuedTurns(threadId))
         this.#logQueue(
@@ -10131,6 +10376,7 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session || !this.#store.thread(thread.id))
         return
       this.#noteBackground(thread.id, session)
+      this.#moveToPicked(thread.id)
     })
     // A final loss report also counts during dispose, after the runtime has been detached.
     const disposeGeneration = this.#disposeGeneration
