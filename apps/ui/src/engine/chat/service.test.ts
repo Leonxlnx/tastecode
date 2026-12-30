@@ -15,7 +15,7 @@ import {
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
 import { COMMAND_HOLDS_MS } from '../shell/background'
-import { AWAY_MS, createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
+import { AWAY_MS, createChatService, FLUSH_MS, picks, STARTED_MS, firstWords } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -189,6 +189,20 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+})
+
+describe('the first name of a chat', () => {
+  it('ends with a whole word', () => {
+    const asked = 'Run exactly this command with the Bash tool in the foreground and wait for it'
+    expect(firstWords(asked)).toBe('Run exactly this command with the Bash tool in the foreground')
+    expect(firstWords('Fix the queue,\n  then\ttell me')).toBe('Fix the queue, then tell me')
+    expect(firstWords(`${'word '.repeat(12)}one, two`)).toBe(`${'word '.repeat(12)}one`)
+  })
+
+  it('cuts an address where it must, and no emoji in two', () => {
+    expect(firstWords('x'.repeat(80))).toBe('x'.repeat(64))
+    expect(firstWords(`${'x'.repeat(63)}🌊${'x'.repeat(9)}`)).toBe('x'.repeat(63))
+  })
 })
 
 describe('a second window of the app', () => {
