@@ -365,7 +365,9 @@ describe('the Background tasks tool in the app', () => {
     const box = pane()
     expect(read(box)).toEqual(['Running now 1', 'python -m http.server 8765', 'To do 1 of 3'])
     expect(box.querySelector('[aria-current="step"]')!.textContent).toBe('Fix it')
-    expect(box.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('1')
+    // The bar draws what the line says: read out too, its number would stand in the line's name.
+    expect(box.querySelector<HTMLElement>('.yl-limit__fill')!.style.width).toMatch(/^33/)
+    expect(box.querySelector('.yl-limit__track')!.getAttribute('aria-hidden')).toBe('true')
   })
 
   it('says that it is stopping one, and why a Stop did nothing', () => {
