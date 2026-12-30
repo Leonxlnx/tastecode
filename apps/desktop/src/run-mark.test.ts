@@ -78,3 +78,12 @@ it('is taken away when Windows shuts down, which asks no app to quit', () => {
   listeners.get('session-end')!()
   expect(runMark.quit).toHaveBeenCalledOnce()
 })
+
+it('is looked for as the app starts its own server, and kept fresh', () => {
+  const start = main.indexOf('function startOwnedServer(): boolean {')
+  const source = main.slice(start, main.indexOf('\n}\n', start))
+  expect(source).toContain('afterCrash: runMark.begin(),')
+  // The server of `pnpm dev` is nobody's to go on with.
+  expect(source.indexOf('if (devServer || serverSupervisor) return true')).toBeGreaterThan(0)
+  expect(main).toMatch(/setInterval\(\(\) => \{\s+sampleServerMemory\(\)\s+runMark\.alive\(\)/)
+})
