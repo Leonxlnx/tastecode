@@ -411,7 +411,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
   // While an edit outside the chat's folder is asking, show its full path on the row too
   // (and always inside the opened part) so the folder is never hidden before Allow.
-  const short =
+  const said =
     full && rowDetail(item.tool, full, pathy && !(asking && outsideEdit) ? full : undefined)
   // All of a command replaces the row's one line of it; anything else a step has to say in full
   // (what an ask wants to be allowed) comes under it.
@@ -420,12 +420,12 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well. A
   // reason that is asked about takes the lines it needs, so it is not said again below; a file is.
   const cut =
-    short !== whole ||
-    ((!asking || pathy) && short !== shortDetail(item.tool, full, pathy ? full : undefined))
+    said !== whole ||
+    ((!asking || pathy) && said !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
   // The card of a command that asks says it once, all of it, under the row: its start stood in
   // the row as well, three lines of the same.
-  const inRow = asking && showWhole && item.tool === 'run' ? undefined : short
+  const short = asking && showWhole && item.tool === 'run' ? undefined : said
   // What a step that asks says beside it is why the agent wants it, not something it printed.
   const why = asking ? item.output : undefined
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
@@ -458,9 +458,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </span>
           <span className="yl-tl__words">
             <span className="yl-tl__title">{verb}</span>
-            {inRow && (
+            {short && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
-                {inRow}
+                {short}
               </span>
             )}
           </span>
