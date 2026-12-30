@@ -36,6 +36,8 @@ const desktop = vi.hoisted(() => ({
   on: () => () => {},
   send: () => {},
 }))
+/** What git says of a folder; of one that is not in here, that it is no repository. */
+const git = new Map<string, object>()
 /** A disk that takes its time, and how often it was asked for a folder. */
 const slow = { ms: 0, asked: 0 }
 vi.mock('../host', () => ({
@@ -66,7 +68,13 @@ vi.mock('../host', () => ({
       .map((path) => path.slice(dir.length + 1)),
     truncated: false,
   }),
-  readChanges: async (root: string) => ({ repo: false, root, branch: null, files: [] }),
+  readChanges: async (root: string) => ({
+    repo: false,
+    root,
+    branch: null,
+    files: [],
+    ...git.get(root),
+  }),
   readFile: async (path: string) => {
     const now = disk.get(path)
     return now ? { path, size: now.text?.length ?? 0, ...now } : { path, kind: 'missing', size: 0 }
@@ -188,6 +196,7 @@ beforeEach(() => {
   disk.clear()
   written.length = 0
   delete answers.write
+  git.clear()
   chat.cwd = A
   chat.state = 'idle'
   chat.items = []
@@ -494,6 +503,21 @@ describe('back in a folder', () => {
     expect(row(`${A}/src/lib`)!.getAttribute('aria-expanded')).toBe('true')
     expect(row(`${A}/src/lib/one.ts`)).not.toBeNull()
     expect(row(`${A}/src/lib/new.ts`)).not.toBeNull()
+  })
+
+  it('says how much changed there, and not in the folder before where git gives no answer', async () => {
+    const changed = () => place.querySelector('.yl-filter__changed')?.textContent
+    const one = { file: 'readme.md', status: 'modified', added: 1, removed: 0 }
+    git.set(A, { repo: true, files: [one] })
+    git.set(B, { git: 'failed' })
+    await draw()
+    expect(changed()).toBe('Changed1')
+    await turnTo(B)
+    expect(changed()).toBeUndefined()
+    // Back, and git gives none here either now: what it said last stands.
+    git.set(A, { git: 'failed' })
+    await turnTo(A)
+    expect(changed()).toBe('Changed1')
   })
 
   it('has the file open that was read there, or the tree where that is gone', async () => {
