@@ -187,6 +187,7 @@ type AcpLaunchSpec = Pick<
   | 'name'
   | 'command'
   | 'args'
+  | 'env'
   | 'supportedVersion'
   | 'modelArg'
   | 'modelConfigId'
@@ -691,11 +692,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /** What the user can do when the agent says it has no login. */
   #notSignedIn(): string {
-    const login = [this.#spec.command, ...(this.#spec.loginArgs ?? [])].join(' ')
-    return (
-      `${this.#spec.name} is not signed in. Sign in under Settings › Providers, or run ` +
-      `\`${login}\` in a terminal — we deliberately never handle its credentials.`
-    )
+    const { name, command, loginArgs = [] } = this.#spec
+    // One the user added by its command signs in however it does: nothing here knows how.
+    if (this.#provider === 'acp' && !findAgentSpec(this.#spec.id))
+      return `${name} is not signed in. Sign in with it in a terminal, then try again.`
+    const login = [command, ...loginArgs].join(' ')
+    return `${name} is not signed in. Sign in under Settings › Agents, or run \`${login}\` in a terminal.`
   }
 
   async interrupt(): Promise<void> {
@@ -1028,7 +1030,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const rpc = new StdioJsonRpc(
       this.#spawn(this.#spec.command, args, {
         cwd: workspacePath,
-        ...(this.#env ? { env: this.#env } : {}),
+        ...(this.#spec.env || this.#env ? { env: { ...this.#spec.env, ...this.#env } } : {}),
       }),
       this.#spec.name,
       {

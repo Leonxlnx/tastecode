@@ -1180,17 +1180,16 @@ function acpRuntime(
       if (!agent) return []
       const harness = harnessFor('acp', agent, resolveHarness)
       const { AcpAdapter } = await loadAcpAdapter()
-      return new AcpAdapter(
-        agent,
-        harness
-          ? {
-              name: harness.displayName,
-              command: harness.command,
-              args: [],
-              spawn: customHarnessSpawn(harness),
-            }
-          : undefined,
-      ).listModels()
+      if (!harness) return new AcpAdapter(agent).listModels()
+      const adapter = new AcpAdapter(agent, {
+        name: harness.displayName,
+        command: harness.command,
+        args: [],
+        spawn: customHarnessSpawn(harness),
+      })
+      // Nothing is known of it but its command: what models it has, a session says.
+      return (await customHarnessOperation(harness, 'open a session', adapter.probeSession()))
+        .models
     },
   }
 }

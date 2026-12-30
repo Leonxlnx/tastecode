@@ -28,6 +28,10 @@ function scriptInstall(
   return vendorInstallCommand({ posix: urls.posix, windows: urls.windows ?? urls.posix }, platform)
 }
 
+/** Where GitLab keeps its CLI's install scripts, by their ending. */
+const GITLAB_DUO_SCRIPTS =
+  'https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/raw/main/packages/cli/app/scripts/install_duo_cli'
+
 const KimiModelsSchema = z.object({
   models: z
     .record(
@@ -88,6 +92,8 @@ export type AcpAgentSpec = {
    * state stays unknown.
    */
   credentialProbe?: string | ((home: string, env: NodeJS.ProcessEnv) => string)
+  /** Set for the agent alone, for one that speaks ACP only when asked this way too. */
+  env?: Readonly<Record<string, string>>
   /** Who makes the agent, as the vendor names itself. Shown in the library. */
   maker?: string
   /** The CLI's own sign-in command; without one, its first interactive run signs in. */
@@ -185,7 +191,7 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     verified: true,
     sessionModels: true,
     setup: cliSetup(
-      'https://docs.factory.ai/cli/getting-started/quickstart',
+      'https://docs.factory.com/droid-cli/quickstart',
       scriptInstall({
         posix: 'https://app.factory.ai/cli',
         windows: 'https://app.factory.ai/cli/windows',
@@ -275,7 +281,7 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     loginArgs: ['--setup'],
     sessionModels: true,
     setup: cliSetup(
-      'https://docs.mistral.ai/vibe/code/cli/install-setup',
+      'https://docs.mistral.ai/vibe/code/cli',
       // Windows installs uv first and then the tool; that is the guide's job.
       scriptInstall({ posix: 'https://mistral.ai/vibe/install.sh' }),
     ),
@@ -292,7 +298,11 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     verified: true,
     loginArgs: ['auth', 'login'],
     sessionModels: true,
-    setup: cliSetup('https://kilo.ai/docs/cli', 'npm install -g @kilocode/cli', true),
+    setup: cliSetup(
+      'https://kilo.ai/docs/code-with-ai/platforms/cli',
+      'npm install -g @kilocode/cli',
+      true,
+    ),
   },
   {
     id: 'qoder',
@@ -333,7 +343,9 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
   },
   {
     id: 'kimi',
-    name: 'Kimi CLI',
+    // The Kimi CLI of before is archived; Kimi Code took its command and its place.
+    name: 'Kimi Code',
+    maker: 'Moonshot AI',
     command: 'kimi',
     args: ['acp'],
     verified: true,
@@ -346,13 +358,124 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     // the configured endpoints (kimi-auth.ts). Captured 2026-08-07 and
     // 2026-12-09.
     credentialProbe: kimiCredentialFile,
-    install: 'npm install -g @moonshot-ai/kimi-code',
-    setup: {
-      installUrl: 'https://moonshotai.github.io/kimi-code/en/guides/getting-started.html',
-      installCommand: 'npm install -g @moonshot-ai/kimi-code',
-      login: 'provider',
-    },
-    maker: 'Moonshot AI',
+    // A device code in the terminal, with a link to its page.
+    loginArgs: ['login'],
+    setup: cliSetup(
+      'https://moonshotai.github.io/kimi-code/en/guides/getting-started.html',
+      // The npm package asks for Node 24.15 or newer; the script brings its own.
+      scriptInstall({
+        posix: 'https://code.kimi.ai/kimi-code/install.sh',
+        windows: 'https://code.kimi.ai/kimi-code/install.ps1',
+      }),
+    ),
+  },
+  {
+    id: 'kiro',
+    name: 'Kiro',
+    maker: 'Amazon',
+    command: 'kiro-cli',
+    args: ['acp'],
+    verified: false,
+    loginArgs: ['login'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://kiro.dev/docs/cli/',
+      scriptInstall({
+        posix: 'https://cli.kiro.dev/install',
+        windows: 'https://cli.kiro.dev/install.ps1',
+      }),
+      true,
+    ),
+  },
+  {
+    id: 'bob',
+    name: 'IBM Bob',
+    maker: 'IBM',
+    command: 'bob',
+    args: ['acp'],
+    verified: false,
+    // No login command: the first interactive run signs in.
+    sessionModels: true,
+    setup: cliSetup('https://bob.ibm.com/docs/shell', 'npm install -g @ibm/bob', true),
+  },
+  {
+    id: 'muse',
+    name: 'Muse Code',
+    maker: 'Meta',
+    command: 'muse',
+    args: ['acp'],
+    // As the registry starts it: ACP is still behind this switch.
+    env: { MUSE_EXPERIMENTAL_ACP: 'on' },
+    verified: false,
+    // No login command: the first interactive run asks, and `/login` in it.
+    sessionModels: true,
+    setup: cliSetup(
+      'https://dev.meta.ai/docs/muse-code',
+      scriptInstall({
+        posix: 'https://dev.meta.ai/install.sh',
+        windows: 'https://dev.meta.ai/install.ps1',
+      }),
+      true,
+    ),
+  },
+  {
+    id: 'minimax',
+    name: 'MiniMax Code',
+    maker: 'MiniMax',
+    command: 'mcode',
+    args: ['acp'],
+    verified: false,
+    // No login command: `/login` in its interactive run.
+    sessionModels: true,
+    setup: cliSetup('https://agent.minimax.io', 'npm install -g @minimax-ai/code', true),
+  },
+  {
+    id: 'gitlab-duo',
+    name: 'GitLab Duo',
+    maker: 'GitLab',
+    command: 'duo',
+    args: ['acp'],
+    verified: false,
+    // No login command: the first interactive run signs in.
+    sessionModels: true,
+    setup: cliSetup(
+      'https://docs.gitlab.com/user/gitlab_duo_cli/',
+      scriptInstall({ posix: `${GITLAB_DUO_SCRIPTS}.sh`, windows: `${GITLAB_DUO_SCRIPTS}.ps1` }),
+      true,
+    ),
+  },
+  {
+    id: 'poolside',
+    name: 'Poolside',
+    maker: 'Poolside',
+    command: 'pool',
+    args: ['acp'],
+    verified: false,
+    loginArgs: ['login'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/poolsideai/pool',
+      scriptInstall({
+        posix: 'https://downloads.poolside.ai/pool/install.sh',
+        windows: 'https://downloads.poolside.ai/pool/install.ps1',
+      }),
+      true,
+    ),
+  },
+  {
+    id: 'stakpak',
+    name: 'Stakpak',
+    maker: 'Stakpak',
+    command: 'stakpak',
+    args: ['acp'],
+    verified: false,
+    loginArgs: ['auth', 'login'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/stakpak/agent',
+      // Windows has a download of its own; that is the guide's job.
+      scriptInstall({ posix: 'https://stakpak.dev/install.sh' }),
+    ),
   },
   {
     id: 'qwen',
