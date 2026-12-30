@@ -53,11 +53,19 @@ type Source = {
    */
   resumes?: boolean
 }
+/** `packages/contracts` has none of these: older builds and other sources go without them. */
+type SavedSession = ProviderHistorySession & {
+  /** Its source says that a program ran it and no person asked for it: no chat by itself. */
+  startedByProgram?: true
+  /** Only that keeps it out, and nobody chose so (`#missedByImport`). */
+  missedByImport?: true
+  /** A person brought its chat in, so it stays. */
+  chosen?: true
+}
 type Imported = {
   provider: ProviderId
   threadId: string
-  /** `missedByImport`: only that keeps it out, and nobody chose so (`#missedByImport`). */
-  session: ProviderHistorySession & { missedByImport?: true }
+  session: SavedSession
   loadedRevision: string | null
 }
 
@@ -96,6 +104,8 @@ export class ProviderHistory {
   #byThread = new Map<string, Imported>()
   #refreshing: Promise<boolean> | undefined
   #reading = new Map<string, Promise<boolean>>()
+  /** Chats somebody opened since the start, also those that could not be read. */
+  #opened = new Set<string>()
   /**
    * Readings from a session's beginning, between two parts, by their chats. A turn that starts
    * in the chat ends one; the next goes on from there, or a busy chat never got to its end.
@@ -119,7 +129,7 @@ export class ProviderHistory {
   #closed = false
   #accountSources = new Map<string, Promise<ProviderHistorySource>>()
   /** What each source listed at its last scan, project or not, for the import list. */
-  #listed = new Map<ProviderId, ProviderHistorySession[]>()
+  #listed = new Map<ProviderId, SavedSession[]>()
   /** Sources whose latest scan failed, so nobody waits on a listing that is not coming. */
   #listFailed = new Set<ProviderId>()
   /**
@@ -185,10 +195,11 @@ export class ProviderHistory {
    * Resolves once this provider's saved sessions were scanned for the first
    * time. A chat of one provider needs only its own scan before it is read or
    * continued; a large Claude history took 30-180 s, and a Codex turn waited
-   * for all of it.
+   * for all of it. `threadId`: the chat somebody opened, which that scan must not take away.
    */
-  scanned(provider: ProviderId): Promise<void> {
+  scanned(provider: ProviderId, threadId?: string): Promise<void> {
     if (this.#closed) return Promise.resolve()
+    if (threadId !== undefined) this.#opened.add(threadId)
     return this.#scanned.get(provider)?.done ?? Promise.resolve()
   }
 
@@ -473,7 +484,10 @@ export class ProviderHistory {
     const created = !this.store.thread(threadId)
     // A chat this service already links keeps what it read; adopting it again would mark its
     // transcript unread, and opening it would then depend on the source being readable.
-    if (!created && this.#byThread.has(threadId)) return { threadId, created }
+    if (!created && this.#byThread.has(threadId)) {
+      this.choose(threadId)
+      return { threadId, created }
+    }
     if (created) {
       this.store.addProviderThread(
         threadId,
@@ -495,9 +509,62 @@ export class ProviderHistory {
     }
     if (session.approval && this.store.threadApproval(threadId) === undefined)
       this.store.setThreadApproval(threadId, session.approval)
-    this.store.saveProviderHistory(provider, threadId, session)
-    this.#remember({ provider, threadId, session, loadedRevision: null })
+    const chosen: SavedSession = { ...session, chosen: true }
+    this.store.saveProviderHistory(provider, threadId, chosen)
+    this.#remember({ provider, threadId, session: chosen, loadedRevision: null })
     return { threadId, created }
+  }
+
+  /** A person brought this chat in, also when a scan had shown it before. */
+  choose(threadId: string): void {
+    const entry = this.#byThread.get(threadId)
+    if (!entry || entry.session.chosen) return
+    entry.session = { ...entry.session, chosen: true }
+    this.store.noteProviderSession(threadId, entry.session)
+  }
+
+  /**
+   * Whether a chat is as the listing of its session made it: no person did anything with it here,
+   * as far as the server can know. In doubt one did. A chat that was opened counts as used: an
+   * older build noted of the chats an import brought in only that it had read them, and unsent
+   * text can be in a window that the server knows nothing of.
+   */
+  #untouched({ provider, threadId, session, loadedRevision }: Imported): boolean {
+    if (session.chosen || loadedRevision !== null || this.#opened.has(threadId)) return false
+    const thread = this.store.thread(threadId)
+    if (!thread || threadId !== `external:${provider}:${session.id}`) return false
+    const { lifecycle } = thread
+    return (
+      // Set aside for its age alone, or not at all.
+      (lifecycle.state === 'active'
+        ? !lifecycle.keepActive && lifecycle.wokeAt === undefined
+        : lifecycle.state === 'settled' && lifecycle.reason === 'inactivity') &&
+      (thread.closedAt === undefined || session.archived === true) &&
+      thread.provider === provider &&
+      (thread.providerSessionId ?? session.id) === session.id &&
+      thread.accountId === undefined &&
+      thread.title === session.title &&
+      thread.lastActiveAt <= session.updatedAt &&
+      !thread.pinned &&
+      !thread.unread &&
+      !thread.ephemeral &&
+      !thread.worktreePath &&
+      !thread.worktreeBranch &&
+      this.store.lastSeq(threadId) === 0 &&
+      Object.entries(this.store.threadSettings(threadId)).every(
+        ([key, value]) => key === 'approval' && value === session.approval,
+      )
+    )
+  }
+
+  /** Whether the app is about to do something in a chat, or does. */
+  #atWork(threadId: string): boolean {
+    return (
+      this.hooks.isBusy(threadId) ||
+      !!this.hooks.awaitsTurn?.(threadId) ||
+      !!this.hooks.worksInBackground?.(threadId) ||
+      this.store.queuedThreadIds().has(threadId)
+    )
   }
 
   /**
@@ -724,7 +791,7 @@ export class ProviderHistory {
               // The app's own background writing, saved by a provider that saves everything.
               // Asked once: the default reads the environment again for every session.
               const temporary = os.tmpdir()
-              return sessions.map((session) =>
+              return sessions.map((session: SavedSession) =>
                 !session.internal && isBackgroundWorkspace(session.workspacePath, temporary)
                   ? { ...session, internal: true }
                   : session,
@@ -766,6 +833,7 @@ export class ProviderHistory {
           const resolve = (id: string) => history.resolveSessionId?.(id) ?? id
           const changed: string[] = []
           const imported: Imported[] = []
+          const unused: string[] = []
           const repair = new Set<string>()
           for (const session of sessions) {
             if (!session.internal) continue
@@ -820,6 +888,18 @@ export class ProviderHistory {
               const key = `${provider}:${session.id}`
               const previous = this.#entries.get(key)
               if (previous?.session.internal) continue
+              // It waits in the import list for somebody to choose it. An older build made it a
+              // chat, which goes again unless a person did something with it. Then it is theirs
+              // for good, also when the pin that says so is taken off again.
+              let chosen = previous?.session.chosen
+              if (session.startedByProgram && !native) {
+                if (!previous || !this.store.thread(previous.threadId)) continue
+                if (!this.#untouched(previous)) chosen = true
+                else if (!this.#atWork(previous.threadId)) {
+                  unused.push(previous.threadId)
+                  continue
+                }
+              }
               const duplicateId = `external:${provider}:${session.id}`
               const duplicate = native && this.store.thread(duplicateId)
               if (
@@ -840,8 +920,14 @@ export class ProviderHistory {
                 previous?.session.revision === session.revision &&
                 previous.session.title === session.title &&
                 previous.session.updatedAt === session.updatedAt
-              )
+              ) {
+                if (chosen && !previous.session.chosen) {
+                  const entry = { ...previous, session: { ...previous.session, chosen } }
+                  this.store.noteProviderSession(entry.threadId, entry.session)
+                  imported.push(entry)
+                }
                 continue
+              }
               // Retain a tombstone when a user deletes the local copy. One that only an import
               // had missed comes in once somebody goes on in it.
               if (
@@ -898,6 +984,7 @@ export class ProviderHistory {
               // there, until the chat has one of its own.
               if (session.approval && this.store.threadApproval(threadId) === undefined)
                 this.store.setThreadApproval(threadId, session.approval)
+              const saved: SavedSession = chosen ? { ...session, chosen } : session
               // An archived chat is imported closed, because its provider will
               // not resume it. Once unarchived there, it can be continued again.
               if (
@@ -912,13 +999,13 @@ export class ProviderHistory {
               const entry = {
                 provider,
                 threadId,
-                session,
+                session: saved,
                 loadedRevision:
                   !repairing && previous?.threadId === threadId ? previous.loadedRevision : null,
               }
               // A chat that went on in a new session is linked to that one from now on. The
               // session it left is skipped from here on, also later in this listing.
-              const gone = this.store.linkProviderHistory(provider, threadId, session, resolve)
+              const gone = this.store.linkProviderHistory(provider, threadId, saved, resolve)
               for (const id of gone) left.add(resolve(id))
               imported.push(entry)
               changed.push(threadId)
@@ -933,6 +1020,16 @@ export class ProviderHistory {
               if (this.#entries.get(key) === before) this.#entries.delete(key)
             }
             this.#remember(entry)
+          }
+          if (unused.length) {
+            // What the listing brought in is saved and stays, whatever happens here.
+            try {
+              this.store.unlistThreads(unused)
+              for (const threadId of unused) this.forget(threadId)
+              changed.push(...unused)
+            } catch {
+              this.hooks.log(`${provider} history: unused chats could not be removed; will retry`)
+            }
           }
           if (changed.length) {
             anyChanged = true
@@ -976,6 +1073,7 @@ export class ProviderHistory {
    */
   async load(threadId: string, options: { toShow?: boolean } = {}): Promise<boolean> {
     if (this.#closed || this.hooks.isBusy(threadId)) return false
+    this.#opened.add(threadId)
     const pending = this.#reading.get(threadId)
     if (pending) return pending
     let entry = this.#byThread.get(threadId)

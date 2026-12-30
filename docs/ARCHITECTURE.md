@@ -972,6 +972,11 @@ imported turns by their original time and replaces stale partial client historie
 Provider files stay read-only. Local names, pins, project removal, and deletion remain local
 choices; a deleted chat or closed Side chat keeps an import marker, so a rescan does not bring
 it back. Cloud-only chats and missing native transcript files are outside this local reader.
+A session that a program started and no person asked for (`codex exec`) is marked by its reader
+(`startedByProgram`). The scan makes no chat of it, and takes away one that an older build made
+unless somebody used it: opened, changed or answered it, or chose it in an import. A scan that
+keeps one for that notes it as chosen, so taking a pin off later does not remove it. It stays in
+the import list.
 **Importing chats is a user's explicit step on top of that discovery.** The background scan
 still adds nothing outside projects. Settings lists every saved session, and what apps that are
 not history sources saved (T3 Code, OpenCode), through read-only readers that know one store

@@ -525,6 +525,7 @@ export class ChatImportService {
             job.done += 1
             continue
           }
+          if (existing) history.choose(existing)
           const thread = existing ?? (await this.#importChat(listed, history))
           if (saved?.pinOrder) store.setThreadPinned(thread, true, saved.pinOrder)
           // Legacy copies were closed and invisible. Archived chats belong in the

@@ -1511,7 +1511,7 @@ export function startServer(
     // the chat's own provider: a turn waited for every provider's first scan,
     // which took 30-180 s on a large Claude history.
     const provider = historyProvider(threadId)
-    if (provider) await history.scanned(provider)
+    if (provider) await history.scanned(provider, threadId)
     const changed = await (options.forTurn
       ? history.loadForTurn(threadId)
       : history.load(threadId, options))

@@ -193,6 +193,8 @@ pasted into the release body of v0.6.0.
 - Codex sessions that Codex has compressed, which it does with those nobody used for a week, can
   be brought in, read, continued and moved to another account. In a project whose sessions
   you chose in an earlier import, they wait in the next import's list.
+- Runs that other programs start through Codex no longer show up as chats. They can still be
+  brought in from Settings, Import chats.
 - Going back to before a message in a very long chat holds up your other chats far less. Moving
   such a chat to another agent, or opening a side chat from it, no longer takes all of it into
   memory: the agent gets the newest part, and what you asked first.
@@ -591,6 +593,7 @@ from the notes if it is not seen working before the release.
 | Soft edges                                                              | tester feedback, 2026-12-30; `apps/ui/vite.config.ts` (`cssTarget`)                        |
 | Known problems read again; Cursor and Ask first                         | `packages/adapter-cursor/src/capabilities.ts`; `apps/ui/src/panel/Browser.tsx`             |
 | Compressed Codex sessions                                               | tester feedback, 2026-12-30; `packages/adapter-codex/src/compressed-rollout.ts`            |
+| Runs that other programs start through Codex                            | tester feedback, 2026-12-30; `apps/server/src/provider-history.ts`                         |
 | Agents only the terminal knew                                           | tester feedback, 2026-12-30; `packages/proc/src/login-path.ts`                             |
 | Many small things                                                       | tester feedback, 2026-12-30; `apps/ui/src/features/composer`, `settings`, `when.ts`        |
 
