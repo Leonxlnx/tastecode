@@ -4,7 +4,9 @@
  * to what the task printed last, and leads to its place in the chat.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { shownCommand } from '../chat/command-words'
 import { askJump } from '../chat/navigator'
+import { shortPaths } from '../chat/step-text'
 import { took, useChatInfo, useCurrentChat, useSummary } from '../chat/store'
 import { runningLook } from '../chats'
 import { Clock } from '../features/subagents/parts'
@@ -15,12 +17,12 @@ import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { askTab } from '../tabAsk'
 import { doingNow } from '../taskSteps'
-import { usefulCommand } from '../usefulCommand'
 import { Empty } from './parts'
 import { endedGroups, runningFirst } from './taskOrder'
 import { Todos } from './Todos'
 import {
   clearFinished,
+  oneLine,
   shownLine,
   stopTask,
   useTasks,
@@ -31,6 +33,13 @@ import {
 import '../styles/features/tasks.css'
 
 const NONE: ReadonlySet<string> = new Set()
+/** A line longer than this has its paths by their ends. */
+const LONG = 64
+/** What a task runs, in one bounded line: the hint and the opened row carry all of it. */
+function lineOf(task: Task, cwd: string): string {
+  const line = oneLine(shownCommand(task.command, cwd))
+  return shownLine(line.length > LONG ? shortPaths(line) : line)
+}
 const clockOf = (at: number) => new Date(at).toLocaleTimeString(WORDS, CLOCK)
 
 export function TasksPane({ active, chat }: PaneProps) {
@@ -71,6 +80,7 @@ export function TasksPane({ active, chat }: PaneProps) {
       key={task.id}
       task={task}
       here={here}
+      cwd={task.chat === here ? (summary?.cwd ?? '') : ''}
       open={openIds.has(task.id)}
       onToggle={() => toggle(task)}
     />
@@ -185,17 +195,18 @@ function endWords(task: Task): string {
 function TaskRow({
   task,
   here,
+  cwd,
   open,
   onToggle,
 }: {
   task: Task
   here: string | null
+  cwd: string
   open: boolean
   onToggle: () => void
 }) {
   const live = task.status === 'running'
-  // A bounded line; the hint and the opened row carry all of it.
-  const command = shownLine(usefulCommand(task.command))
+  const command = lineOf(task, cwd)
   const from = task.chat !== undefined && task.chat === here ? '' : task.from
   const doing = live ? doingNow(task.output) : ''
   const said = live ? (doing ? [from, doing] : [task.from]) : [from]
