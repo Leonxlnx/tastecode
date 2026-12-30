@@ -38,6 +38,8 @@ export type Task = {
   stopping?: boolean
   /** Why the last Stop did nothing, in the server's or the agent's words. */
   problem?: string
+  /** Its row was opened, and what it printed is being read from its chat. */
+  reading?: boolean
   /** It ended while the app was closed: `ended` is when it was last seen. */
   unseen?: boolean
   code?: number
@@ -166,16 +168,22 @@ const listeners = new Set<() => void>()
 let feeds: number[] = []
 let watching = false
 
-const withoutWords = ({ output: _output, problem: _problem, ...task }: Task) => ({
+const withoutWords = ({
+  output: _output,
+  problem: _problem,
+  reading: _reading,
+  ...task
+}: Task) => ({
   ...task,
   command: task.command.slice(0, 2_000),
   ...(task.runs ? { runs: task.runs.slice(0, 2_000) } : {}),
 })
 
+let keptAt = 0
 function keep() {
   if (host.demo) return
+  const at = (keptAt = Date.now())
   try {
-    const at = Date.now()
     localStorage.setItem(KEPT, JSON.stringify({ at, tasks: [...left, ...tasks].map(withoutWords) }))
   } catch {}
 }
@@ -256,8 +264,6 @@ const GRACE_MS = 3_000
 /** How long after its end a task's step may still say how it went. */
 const SETTLES_MS = 30_000
 const seenAt = new Map<string, number>()
-/** Ended ones whose row was opened: their output is read once their chat is here. */
-const wanted = new Set<string>()
 
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.at(-1) === b.at(-1) && a.every((line, at) => line === b[at])
@@ -267,12 +273,12 @@ function told(task: Task, now: number): Task {
   if (!task.chat) return task
   const open = running(task)
   const settles = !open && now - (task.ended ?? 0) < SETTLES_MS
-  if (!open && !settles && !wanted.has(task.id)) return task
+  if (!open && !settles && !task.reading) return task
   const { data, summary } = chatNow(task.chat)
   const step = data?.loaded ? stepOf(data.items, task.step ?? task.live?.taskId ?? '') : undefined
   if (!step) {
     // Its step is further up than what is here of the chat.
-    if (data?.loaded) wanted.delete(task.id)
+    if (data?.loaded && task.reading) return { ...task, reading: false }
     // A command of a turn whose chat was let go: it ended with its turn.
     if (!open || task.live) return task
     const busy = summary?.state === 'running' || summary?.state === 'waiting'
@@ -280,12 +286,12 @@ function told(task: Task, now: number): Task {
     const last = seenAt.get(task.id) ?? task.started
     return busy || now - last < GRACE_MS ? task : { ...task, status: 'done', ended: last }
   }
-  wanted.delete(task.id)
   const own = step.id === (task.live?.taskId ?? task.step)
   let next = task
   const put = (to: Partial<Task>) => {
     next = { ...next, ...to }
   }
+  if (task.reading) put({ reading: false })
   if (task.step !== step.id) put({ step: step.id })
   const words = oneLine(commandOf(step))
   if (words && words !== task.command && !task.runs) put({ runs: words })
@@ -305,7 +311,8 @@ function told(task: Task, now: number): Task {
   if (task.status !== 'stopped' && step.state === 'failed') {
     if (task.status !== 'failed') put({ status: 'failed' })
     if (step.exit !== undefined && step.exit !== task.code) put({ code: step.exit })
-    if (step.why && step.why !== task.why) put({ why: oneLine(step.why) })
+    const why = oneLine(step.why ?? '')
+    if (why && why !== task.why) put({ why })
   } else if (open) {
     // Cut off with its turn, a step has no length of its own.
     const cut =
@@ -342,6 +349,8 @@ export function look(now = Date.now()) {
       })
     }
   if (next.length !== tasks.length || next.some((task, at) => task !== tasks[at])) set(next)
+  // An app that is killed says no goodbye: when it was last here is known to the minute.
+  if (now - keptAt > 60_000 && tasks.some(running)) keep()
 }
 
 /** An ended task's row was opened: what it printed is read from its chat, if that is there. */
@@ -350,7 +359,7 @@ export function wantOutput(id: string) {
   if (!task?.chat || host.demo || task.output.length) return
   const { data, summary } = chatNow(task.chat)
   if (!summary) return
-  wanted.add(id)
+  set(tasks.map((one) => (one.id === id ? { ...one, reading: true } : one)))
   if (data?.loaded) return look()
   if (summary.state === 'running') openChat(task.chat)
   else readAhead(task.chat)

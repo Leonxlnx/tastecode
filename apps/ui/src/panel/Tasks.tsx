@@ -140,7 +140,7 @@ export function TasksPane({ active, chat }: PaneProps) {
         )}
         {groups.flatMap((group, at) => [
           <h3 key={group.key} className="yl-tasks__head" data-flip={`head ${group.key}`}>
-            {group.whose ?? group.day}
+            {group.whose ?? group.day}{' '}
             {group.whose && <span className="yl-tasks__note">{group.day}</span>}
             {at === 0 && (
               <button className="yl-textbtn yl-tasks__clear" onClick={clearFinished}>
@@ -291,6 +291,8 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
   const listed = useSummary(task.chat ?? null) !== null
   const all = task.runs ?? task.command
   const last = task.output.at(-1)
+  // Its step is the task itself, not just the one that left it running.
+  const prints = task.step !== undefined && task.step === (task.live?.taskId ?? task.step)
 
   useLayoutEffect(() => {
     const el = out.current
@@ -313,9 +315,11 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
           ))}
         </div>
       ) : (
-        <p className="yl-task__none">
-          {task.status === 'running' ? 'Nothing to show yet.' : 'Its output is not kept here.'}
-        </p>
+        !task.reading && (
+          <p className="yl-task__none">
+            {task.status === 'running' && prints ? 'No output yet.' : 'Its output isn’t kept here.'}
+          </p>
+        )
       )}
       <div className="yl-task__facts">
         <span>

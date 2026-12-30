@@ -144,7 +144,7 @@ describe('the Background tasks tool in the app', () => {
       return main.closest('.yl-task')!
     }
     const opened = press('pnpm dev')
-    expect(opened.querySelector('.yl-task__detail')!.textContent).toContain('Nothing to show yet.')
+    expect(opened.querySelector('.yl-task__detail')!.textContent).toContain('isn’t kept here')
     act(() => opened.querySelector<HTMLButtonElement>('.yl-task__show')!.click())
     expect(tabs).toEqual([{ page: 'chat:th1' }])
     expect(press('left behind').querySelector('.yl-task__show')).toBeNull()
@@ -273,7 +273,8 @@ describe('the Background tasks tool in the app', () => {
     const box = pane()
     act(() => box.querySelector<HTMLButtonElement>('.yl-task__main')!.click())
     expect(chats.asked).toEqual(['ahead th1'])
-    expect(box.querySelector('.yl-task__none')).not.toBeNull()
+    // Until it was read, nothing is claimed about it.
+    expect(box.querySelector('.yl-task__none')).toBeNull()
     chats.held = {
       th1: {
         state: 'idle',
@@ -332,7 +333,7 @@ describe('the Background tasks tool in the app', () => {
     chats.held = { th1: { state: 'running', items: [], tasks: items } }
     tell({ type: 'tasks.list', tasks: [row] })
     const box = pane()
-    expect(read(box)).toEqual(['Running now 1', 'python -m http.server 8765', 'To do1 of 3'])
+    expect(read(box)).toEqual(['Running now 1', 'python -m http.server 8765', 'To do 1 of 3'])
     expect(box.querySelector('[aria-current="step"]')!.textContent).toBe('Fix it')
     expect(box.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('1')
   })

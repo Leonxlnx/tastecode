@@ -32,7 +32,7 @@ export function Todos({ tasks, busy }: { tasks: ChatTask[]; busy: boolean }) {
   return (
     <section className="yl-todos" aria-label="To do" data-flip="todos">
       <button className="yl-tasks__head" aria-expanded={open} onClick={() => setChosen(!open)}>
-        To do
+        To do{' '}
         <span className="yl-tasks__note">
           {done} of {tasks.length}
         </span>
