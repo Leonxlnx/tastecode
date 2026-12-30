@@ -136,25 +136,31 @@ describe('quit during an app update', () => {
   })
 
   it('lets chats go on in the new build only when the person pressed Update', async () => {
-    const stop = () => Promise.resolve()
-    const updating = fixture(
-      () => {},
-      'ready',
-      { stop },
-      1,
-      undefined,
-      'win32',
-      undefined,
-      undefined,
-      {
-        installingUpdate: true,
-      },
-    )
-    updating.app.quit()
-    await flush()
-    expect(updating.runMark.quit).not.toHaveBeenCalled()
-    // Fresh, however long the last sign of life was ago.
-    expect(updating.runMark.alive).toHaveBeenCalledOnce()
+    const stop = vi.fn(() => Promise.resolve())
+    // On macOS the system has the update by then and asks the app to quit; elsewhere it is ours.
+    for (const platform of ['win32', 'darwin', 'linux'] as const) {
+      stop.mockClear()
+      const asked = { installingUpdate: true }
+      const updating = fixture(
+        () => {},
+        'ready',
+        { stop },
+        2,
+        undefined,
+        platform,
+        undefined,
+        undefined,
+        asked,
+      )
+      updating.app.quit()
+      await flush()
+      expect(updating.runMark.quit).not.toHaveBeenCalled()
+      // Fresh, however long the last sign of life was ago.
+      expect(updating.runMark.alive).toHaveBeenCalledOnce()
+      // The chats at work end with the server, in order, and the quit goes through.
+      expect(stop).toHaveBeenCalledOnce()
+      expect(updating.finishQuitting).toHaveBeenCalledOnce()
+    }
 
     // A ready update that installs unseen while the person quits: they wanted an end.
     const quitting = fixture(() => {}, 'ready', { stop })
