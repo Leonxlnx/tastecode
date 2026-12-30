@@ -14,7 +14,7 @@
  * With the sidebar closed nobody would see any of it (the server gone, no editor found, an Undo), so
  * it floats over the page then (`float`), at the top in its middle: the foot is the chat box's.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Gliding } from '../../Gliding'
 import { host } from '../../host'
@@ -111,6 +111,14 @@ export function ConnectionLine({ float = false }: { float?: boolean }) {
   // holds nothing any more.
   const [over, setOver] = useState<number | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
+  // As the sidebar opens or closes the line is drawn anew in its other place, and the one that was
+  // under the pointer or had the focus goes without a word: it would hold the notice for good.
+  const [floated, setFloated] = useState(float)
+  if (floated !== float) {
+    setFloated(float)
+    setOver(null)
+    setFocused(null)
+  }
   const held = noticed !== null && (over === noticed || focused === noticed)
   const stays = undoable ? UNDO_MS : NOTICE_MS
   useEffect(() => {
@@ -134,6 +142,11 @@ export function ConnectionLine({ float = false }: { float?: boolean }) {
   const [last, setLast] = useState<Line | null>(null)
   if (line && (line.key !== last?.key || line.text !== last.text)) setLast(line)
   const shown = line ?? last
+
+  // The window it floats over. In a window that comes up with the sidebar closed it isn't in the
+  // document while this is first drawn.
+  const [page, setPage] = useState<Element | null>(null)
+  useLayoutEffect(() => setPage(document.querySelector('.nd') ?? document.body), [])
 
   const drawn = (
     <>
@@ -195,5 +208,5 @@ export function ConnectionLine({ float = false }: { float?: boolean }) {
     </>
   )
   // Drawn elsewhere, but the same line still: its time runs on while the sidebar opens or closes.
-  return float ? createPortal(drawn, document.querySelector('.nd') ?? document.body) : drawn
+  return float && page ? createPortal(drawn, page) : drawn
 }
