@@ -69,6 +69,7 @@ import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
 import { Compacting } from './Compacting'
 import { compactionOf } from './compaction'
+import { directionOf } from './direction'
 import { accountOf, shortNameOf, useAccountOut, useAccountSignedOut, useAgents } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
@@ -1353,7 +1354,7 @@ function PromptFold({ long, children }: { long: boolean; children: ReactNode }) 
     the space that kept them apart in the box would only push them in. */
 export function PromptWords({ text, under }: { text: string; under: boolean }) {
   const words = under ? text.trimStart() : text
-  return words || !under ? <span>{promptLines(words)}</span> : null
+  return words || !under ? <span dir={directionOf(words)}>{promptLines(words)}</span> : null
 }
 
 /** A prompt this long folds to its first lines, with Show more under it (after Sable: more

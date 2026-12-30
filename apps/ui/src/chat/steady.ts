@@ -135,7 +135,7 @@ function steadyWords(line: string): string | null {
         return code.trim() ? end(at, ticks + code + ticks) : end(at)
       }
     } else if (char === '[') {
-      const close = line.indexOf(']', at)
+      const close = labelEnd(line, at + 1)
       const picture = line[at - 1] === '!'
       const start = picture ? at - 1 : at
       const target = close < 0 ? '' : line.slice(close + 1)
@@ -167,8 +167,19 @@ function steadyWords(line: string): string | null {
 }
 
 /** A link's address in its parentheses, whole or as far as it has come. */
-const LINK = /^\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/
-const LINK_BEGUN = /^\((?:[^()\s]|\([^()\s]*\))*(?:\([^()\s]*|\s+(?:"[^"]*"?)?)?$/
+const LINK = /^\((?:<[^<>]+>|(?:[^()\s<]|\([^()\s]*\))(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"]*")?\)/
+const LINK_BEGUN =
+  /^\((?:<[^<>]*|(?:<[^<>]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\([^()\s]*|\s+(?:"[^"]*"?)?)?)$/
+
+/** Where a link's words end: at the bracket that closes the one before `from`, past any pair
+    between them (`[app/[slug]/page.tsx](…)`); -1 while it hasn't come. */
+function labelEnd(line: string, from: number): number {
+  const inner = line.indexOf('[', from)
+  const close = line.indexOf(']', from)
+  // A link that stands in brackets itself (`[a [b](…)`) is the one these words are of.
+  if (inner < 0 || close < inner || line[close + 1] === '(') return close
+  return line.indexOf(']', close + 1)
+}
 
 /** Whether marks at a place open something: they stand before a word, not in or after one
     (`2*3`, `src/*.ts`), and what they open hasn't stayed open for too long. */

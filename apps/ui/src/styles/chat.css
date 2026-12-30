@@ -655,8 +655,13 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-msg__li {
   display: block;
-  padding-left: 1.05em;
+  padding-inline-start: 1.05em;
   text-indent: -1.05em;
+}
+
+/* Words that read from the right (chat/direction.ts) start at that side of the bubble. */
+.yl-msg__bubble span[dir='rtl'] {
+  display: block;
 }
 
 /* A long prompt folds to its first seven lines, its words fading out within the last line and a
@@ -1000,12 +1005,12 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-md :is(ul, ol) {
   margin: 0 0 12px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 
 .yl-md li {
   margin: 4px 0;
-  padding-left: 2px;
+  padding-inline-start: 2px;
 }
 
 .yl-md ol > li::marker {
@@ -1038,7 +1043,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-md__box {
   position: absolute;
   top: 5px;
-  left: -19px;
+  inset-inline-start: -19px;
   width: 12px;
   height: 12px;
   border-radius: 4px;
@@ -1063,7 +1068,37 @@ html[data-render='soft'] .yl-thread__scroll {
 /* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
    after a word, instead of a pill's padding away. */
 .yl-md :not(pre) > code[data-tight] {
-  margin-right: -3px;
+  margin-inline-end: -3px;
+}
+
+/* A key, as code is shown; small letters above and below leave the line as high as it was. */
+.yl-md kbd {
+  padding: 2px 5px;
+  border-radius: calc(5px * var(--th-round, 1));
+  background: rgb(var(--yl-fg) / 6.5%);
+  color: var(--nd-text);
+  font: 500 12px / 1 var(--font-ui);
+}
+
+.yl-md :is(sub, sup) {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+/* Words that read from the right (chat/direction.ts). Code in them, and what is no text (a block
+   of code, a formula, a drawing), keeps reading from the left. */
+.yl-md [dir='rtl'] :is(code, kbd) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.yl-md [dir='rtl'] :is(.yl-md__code, .yl-md__math, .yl-glide, .yl-math) {
+  direction: ltr;
+}
+
+/* A step in another script stays by its number. */
+.yl-md :is(ul, ol)[dir='rtl'] > li > p[dir='ltr'] {
+  text-align: right;
 }
 
 .yl-md__code {
@@ -1113,8 +1148,9 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-md blockquote {
   margin: 0 0 12px;
-  padding: 1px 0 1px 15px;
-  border-left: 2px solid rgb(var(--yl-fg) / 16%);
+  padding: 1px 0;
+  padding-inline-start: 15px;
+  border-inline-start: 2px solid rgb(var(--yl-fg) / 16%);
   color: color-mix(in oklab, var(--nd-text) 72%, var(--nd-text-2));
 }
 
@@ -1178,6 +1214,39 @@ html[data-render='soft'] .yl-thread__scroll {
   overflow-x: auto;
 }
 
+/* A wider one ended at the column's edge as if that were all of it (its scroll bar shows under the
+   pointer only): it fades out on a side with more to see, as the row of tabs does (panel.css). */
+@supports (animation-timeline: scroll()) {
+  .yl-md__table {
+    --yl-fade-top: 0px;
+    --yl-fade-end: 0px;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--yl-fade-top),
+      #000 calc(100% - var(--yl-fade-end)),
+      transparent
+    );
+    animation:
+      yl-tabs-start linear both,
+      yl-tabs-end linear both;
+    animation-timeline: scroll(self x), scroll(self x);
+    animation-range:
+      0 24px,
+      calc(100% - 24px) 100%;
+  }
+
+  .yl-md__sheet[dir='rtl'] > .yl-md__table {
+    mask-image: linear-gradient(
+      to left,
+      transparent,
+      #000 var(--yl-fade-top),
+      #000 calc(100% - var(--yl-fade-end)),
+      transparent
+    );
+  }
+}
+
 /* The table and, under the pointer or the keys, its Copy (the code block's): right beside its
    head row where there's room, else over its corner. */
 .yl-md__sheet {
@@ -1194,7 +1263,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-md__sheet-end > .f-code-pill {
   position: absolute;
   top: -2px;
-  right: 0;
+  inset-inline-end: 0;
   background: var(--yl-paper);
   opacity: 0;
 }
@@ -1218,15 +1287,21 @@ html[data-render='soft'] .yl-thread__scroll {
    at once. A column is never narrower than its longest word, and what is too wide scrolls in the
    table's own box. */
 .yl-md :is(th, td) {
-  padding: 6px 24px 6px 0;
+  padding: 6px 0;
+  padding-inline-end: 24px;
   border-bottom: 1px solid var(--yl-menu-line);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
   overflow-wrap: break-word;
 }
 
 .yl-md :is(th, td)[data-align='end'] {
-  text-align: right;
+  text-align: end;
+}
+
+/* A figure keeps its unit beside it ("1.2 ms"), also where a wide column takes the room. */
+.yl-md td[data-short] {
+  white-space: nowrap;
 }
 
 .yl-md :is(th, td)[data-align='center'] {
@@ -1234,7 +1309,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-md :is(th, td):last-child {
-  padding-right: 8px;
+  padding-inline-end: 8px;
 }
 
 .yl-md tr:last-child > td {
