@@ -33,7 +33,7 @@ const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
 describe('where the newest stretches of a running turn begin', () => {
   function Sight({ chat, sight, ready }: { chat: string; sight?: string; ready: boolean }) {
     const column = useRef<HTMLDivElement>(null)
-    return <div ref={column}>{useSight(chat, sight, ready, column) ?? 'all'}</div>
+    return <div ref={column}>{useSight(chat, sight, ready, column).sight ?? 'all'}</div>
   }
   const show = (chat: string, sight?: string, ready = true) =>
     act(() => root.render(<Sight chat={chat} sight={sight} ready={ready} />))
@@ -88,5 +88,25 @@ describe('the line over the earlier work of a running turn', () => {
     expect(said()).toEqual([])
     await act(() => page.querySelector('button')!.click())
     expect(said()).toEqual(['small 0', 'small 1', 'small 2'])
+  })
+
+  it('stays shut as rows from before those it has come in', async () => {
+    const of = (...names: string[]) => {
+      const rows = names.map((name) => <p key={name}>{name}</p>)
+      return act(() =>
+        root.render(
+          <Earlier id="work:u1" steps={9} gather={false} stood={rows}>
+            {rows}
+          </Earlier>,
+        ),
+      )
+    }
+    await of('c', 'd')
+    expect(said()).toEqual([])
+    await of('a', 'b', 'c', 'd')
+    expect(said()).toEqual([])
+    // One that leaves meanwhile is the only one that folds.
+    await of('a', 'b', 'c', 'd', 'e')
+    expect(said()).toEqual(['e'])
   })
 })

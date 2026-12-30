@@ -754,7 +754,7 @@ export function ChatView({
   )
   const column = useRef<HTMLDivElement>(null)
   const newest = starts.at(-1) ?? 0
-  const sight = useSight(id, sightOf(every, newest), data.loaded, column)
+  const { sight, moved } = useSight(id, sightOf(every, newest), data.loaded, column)
   const rows = foldEarlier(every, newest, sight)
   // What of the turn under way has folded for the reader, kept as it ends: its work folds up
   // from there (WorkView).
@@ -1353,7 +1353,7 @@ export function ChatView({
           sawWorking === id &&
           (row.kind === 'work'
             ? row.end.id === lastTurn
-            : row.kind === 'earlier' && row.turn === starts.length - 1)
+            : row.kind === 'earlier' && row.turn === starts.length - 1 && moved)
         }
         under={
           row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
