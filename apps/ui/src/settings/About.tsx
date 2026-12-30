@@ -27,6 +27,7 @@ import { openFeedback, useCanSendFeedback } from '../features/feedback/feedback'
 import logo from '../assets/logo.png'
 import { NewsIcon } from './RowIcons'
 import { Acts } from './Acts'
+import { useEscapeCloses } from './escape'
 import { GoRow, PageTop, SettingRow } from './parts'
 import { ChatIcon, CheckDiscIcon, FileIcon, GitHubIcon, WarningIcon } from '../icons'
 import { SwapText } from '../pages/SwapText'
@@ -136,6 +137,9 @@ export function About() {
   const asking = ready && install.phase === 'confirming'
   const waiting = ready && install.phase === 'waiting'
   const stopping = ready && install.phase === 'stopping'
+  // As every question in Settings: Escape is its Not now, and its Keep waiting.
+  useEscapeCloses(asking, () => updates.cancelInstall())
+  useEscapeCloses(waiting && confirmStop, () => setConfirmStop(false))
   const restarting = ready && (install.phase === 'checking' || install.phase === 'installing')
   const running = 'running' in install ? install.running : 0
   const one = running === 1
