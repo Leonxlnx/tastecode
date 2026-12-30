@@ -1,0 +1,269 @@
+/* Background tasks in the right panel (panel/Tasks.tsx, panel/Todos.tsx): what runs now, the chat's
+   to-do list, what ended by day. A task's row itself is with the panel's (panel.css, .yl-task). */
+
+/* Rows that come in above what is read are made up for by the list itself. */
+.yl-tasks__body {
+  overflow-anchor: none;
+}
+
+.yl-tasks__body > .yl-tasks {
+  padding-top: 6px;
+}
+
+/* ---------- A group's line ---------- */
+
+.yl-tasks__head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  min-height: 24px;
+  margin: 0;
+  padding: 10px 10px 3px;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  text-align: left;
+}
+
+.yl-tasks > .yl-tasks__head:first-child,
+.yl-tasks > .yl-todos:first-child > .yl-tasks__head {
+  padding-top: 4px;
+}
+
+.yl-tasks__note {
+  color: var(--nd-text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-tasks__clear {
+  height: 24px;
+  margin: -4px -4px -4px auto;
+  padding: 0 7px;
+  color: var(--nd-text-3);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.yl-tasks__more {
+  align-self: flex-start;
+  margin-left: 27px;
+  color: var(--nd-text-3);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+/* ---------- A row ---------- */
+
+.yl-task__first {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.yl-task__first > .yl-task__command {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* The agent's own words for it, not a command. */
+.yl-task__command[data-words] {
+  font-family: var(--font-ui);
+}
+
+.yl-task__first > .yl-task__when {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-task[data-status='running'] .yl-task__when {
+  color: var(--nd-text-2);
+}
+
+.yl-tasks .yl-task__meta {
+  gap: 0;
+  min-height: 15px;
+}
+
+.yl-task__part {
+  flex: none;
+}
+
+.yl-task__part--long {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-task__part + .yl-task__part::before {
+  content: '·';
+  margin: 0 5px;
+  font-family: var(--font-ui);
+}
+
+.yl-task__part[data-doing] {
+  font: 400 11.5px / 15px var(--font-mono);
+}
+
+/* The chat gives way to what it does. */
+.yl-task__part--long:not([data-doing]):has(+ [data-doing]) {
+  max-width: 45%;
+}
+
+.yl-task__part[data-end='failed'],
+.yl-task__bad {
+  color: var(--yl-error);
+}
+
+.yl-task__bad {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The end of the line is where a row's Stop stands, there or not. */
+.yl-tasks .yl-task[data-status='running'] .yl-task__main {
+  padding-right: 38px;
+}
+
+.yl-tasks .yl-task__stop {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  margin: 0;
+}
+
+/* ---------- What it opens to ---------- */
+
+.yl-task__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 10px 10px 36px;
+  color: var(--nd-text-3);
+  font: 400 12px / 17px var(--font-ui);
+}
+
+.yl-task__detail > .yl-task__out {
+  margin: 0;
+}
+
+.yl-task__detail .yl-task__line {
+  min-height: 17px;
+  animation: none;
+}
+
+.yl-task__all {
+  max-height: 119px;
+  overflow: auto;
+  color: var(--nd-text-2);
+  font: 400 11.5px / 17px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.yl-task__none {
+  margin: 0;
+}
+
+.yl-task__facts {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-task__show {
+  flex: none;
+  height: 24px;
+  margin-right: -7px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+/* ---------- The chat's to-do list ---------- */
+
+.yl-todos__bar {
+  flex: 0 1 96px;
+  height: 3px;
+  margin: 0 0 0 auto;
+}
+
+.yl-todos__bar > .yl-limit__fill {
+  background: var(--nd-text-2);
+}
+
+.yl-todos__chevron {
+  color: var(--nd-text-3);
+  rotate: -90deg;
+  transition: rotate 220ms var(--nd-glide);
+}
+
+[aria-expanded='true'] > .yl-todos__chevron {
+  rotate: 0deg;
+}
+
+/* A long list shows some rows of it, the one it is at in the middle. */
+.yl-todos__list {
+  max-height: 238px;
+  margin: 0;
+  padding: 2px 0 4px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.yl-todos__item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 4px 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+  transition: color 200ms ease;
+}
+
+.yl-todos__item[data-state='done'] {
+  color: var(--nd-text-3);
+}
+
+.yl-todos__item[aria-current] {
+  background: rgb(var(--yl-fg) / 4%);
+  color: var(--nd-text);
+}
+
+.yl-todos__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 18px;
+  color: var(--yl-faint);
+}
+
+.yl-todos__item[data-state='done'] > .yl-todos__mark {
+  color: var(--nd-text-3);
+}
+
+.yl-todos__item[aria-current] > .yl-todos__mark {
+  color: var(--nd-text);
+}
+
+.yl-todos__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-todos__chevron {
+    transition: none;
+  }
+}

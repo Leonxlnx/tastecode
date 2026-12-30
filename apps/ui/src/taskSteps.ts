@@ -1,0 +1,70 @@
+/**
+ * What a chat's own steps know of its tasks (tasks.ts): the commands its turn runs now, and, for
+ * a task an agent left running, the step that started it, which holds what it printed and how it
+ * ended. The server's list has neither (`backgroundTasks.list`: a name and a start).
+ */
+import type { ChatItem } from '@yolren/contracts'
+
+export type Step = Extract<ChatItem, { kind: 'tool' }>
+
+/** A command this short is over before anyone has read its row. */
+export const LONG_ENOUGH_MS = 10_000
+/** Of what a task printed, the lines kept for its row. */
+export const KEEP_LINES = 40
+
+const isCommand = (item: ChatItem): item is Step => item.kind === 'tool' && item.tool === 'run'
+
+/** All of the command a step runs. */
+export const commandOf = (step: Step) => step.full ?? step.detail ?? step.title
+
+/** The commands of the turn under way that run for a while already. A helper's own are the
+    helper's (Subagents). Reads back to where the turn began, so it is asked once a second and
+    never per piece of an answer. */
+export function runningCommands(items: readonly ChatItem[], now: number): Step[] {
+  const found: Step[] = []
+  for (let at = items.length - 1; at >= 0; at--) {
+    const item = items[at]!
+    if (item.kind === 'turn' || (item.kind === 'user' && !item.queued)) break
+    if (!isCommand(item) || item.state !== 'running' || item.parent || item.at === undefined)
+      continue
+    if (now - item.at >= LONG_ENOUGH_MS) found.push(item)
+  }
+  return found
+}
+
+/** The step of a task: the one it is, or the one that says it left it running, which is all some
+    agents tell of their own name for a task ("running in background with ID: b1"). */
+export function stepOf(items: readonly ChatItem[], task: string): Step | undefined {
+  let left: Step | undefined
+  for (let at = items.length - 1; at >= 0; at--) {
+    const item = items[at]!
+    if (!isCommand(item)) continue
+    if (item.id === task) return item
+    if (!left && item.output && item.output.length < 2_000 && names(item.output, task)) left = item
+  }
+  return left
+}
+
+function names(output: string, task: string): boolean {
+  const at = output.indexOf(task)
+  if (at < 0) return false
+  const around = `${output[at - 1] ?? ' '}${output[at + task.length] ?? ' '}`
+  return !/\w/.test(around) && /background/i.test(output)
+}
+
+/** The last lines a step printed, without the empty ones at its end. */
+export function lastLines(output: string | undefined): string[] {
+  const text = output?.trimEnd()
+  if (!text) return []
+  // A long log is cut from its end before it is split.
+  return text.slice(-12_000).split('\n').slice(-KEEP_LINES)
+}
+
+/** Its last line that says something: what it is doing. */
+export function doingNow(output: readonly string[]): string {
+  for (let at = output.length - 1; at >= 0; at--) {
+    const line = output[at]!.trim()
+    if (/[\p{L}\p{N}]/u.test(line)) return line
+  }
+  return ''
+}

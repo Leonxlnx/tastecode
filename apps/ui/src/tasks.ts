@@ -1,15 +1,18 @@
 /**
  * Background tasks, shared: the Tasks tool lists them, and the panel's launcher and + menu
  * count the ones running. In the app they are the work agents left running after a turn (a
- * local server, a watcher), as TasteCode's server reports it (`tasks.list`); Stop asks the
- * agent to end one. The server reports no output or exit code for them: one that ends leaves
- * the list as finished, or stopped when Stop ended it. Only the designer's demo (a plain
- * browser with no server) shows the examples, two of which keep printing for as long as
- * anything is watching.
+ * local server, a watcher), as TasteCode's server reports it (`tasks.list`), and the commands
+ * the open chat's turn runs for a while already (taskSteps.ts). Stop asks the agent to end one
+ * it left running. The server reports no output or exit code: those are read, once a second,
+ * from the step of its chat, where that is here. What ended is kept (`yolren.tasks`), so the
+ * list still says tomorrow what ran today. Only the designer's demo (a plain browser with no
+ * server) shows the examples, two of which keep printing for as long as anything is watching.
  */
 import { useSyncExternalStore } from 'react'
 import type { BackgroundTaskRow } from '@yolren/contracts'
+import { chatNow, currentChat, openChat, readAhead } from './chat/store'
 import { host } from './host'
+import { commandOf, lastLines, runningCommands, stepOf } from './taskSteps'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -17,10 +20,16 @@ export type Status = 'running' | 'done' | 'failed' | 'stopped'
 
 export type Task = {
   id: string
+  /** The chat it belongs to. None: an example. */
+  chat?: string
   /** A live task's chat and its agent's own id for it: what a Stop names. Never read back
-      out of `id`. */
+      out of `id`. None: a command of the turn itself, which ends with that. */
   live?: { threadId: string; taskId: string }
+  /** The step of the chat it is, or that started it. */
+  step?: string
   command: string
+  /** The command, where `command` is the agent's words for it. */
+  runs?: string
   from: string
   started: number
   ended?: number
@@ -29,7 +38,11 @@ export type Task = {
   stopping?: boolean
   /** Why the last Stop did nothing, in the server's or the agent's words. */
   problem?: string
+  /** It ended while the app was closed: `ended` is when it was last seen. */
+  unseen?: boolean
   code?: number
+  /** Why it failed, in one line of what it printed. */
+  why?: string
   output: string[]
   feed?: string[]
 }
@@ -38,6 +51,9 @@ const S = 1000
 const M = 60 * S
 const LOADED = Date.now()
 const KEEP_LINES = 200
+/** Of the ones that ended, the newest are kept. */
+const KEEP_ENDED = 200
+const KEPT = 'yolren.tasks'
 
 const clock = () =>
   new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
@@ -114,12 +130,55 @@ const EXAMPLES: Task[] = [
   },
 ]
 
-let tasks = host.demo ? EXAMPLES : []
+type Kept = { at: number; tasks: Task[] }
+
+/** What was kept as the app closed: `at` is when. */
+function readKept(): Kept {
+  if (host.demo) return { at: 0, tasks: [] }
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as Kept | null
+    if (!saved || typeof saved.at !== 'number' || !Array.isArray(saved.tasks)) throw 0
+    return {
+      at: saved.at,
+      tasks: saved.tasks.flatMap((task): Task[] =>
+        task &&
+        typeof task.id === 'string' &&
+        typeof task.command === 'string' &&
+        ['running', 'done', 'failed', 'stopped'].includes(task.status) &&
+        task.started > 0
+          ? [{ ...task, from: String(task.from ?? ''), output: [] }]
+          : [],
+      ),
+    }
+  } catch {
+    return { at: 0, tasks: [] }
+  }
+}
+
+const kept = readKept()
+const running = (task: Task) => task.status === 'running'
+let tasks = host.demo ? EXAMPLES : kept.tasks.filter((task) => !running(task))
+/** What ran as the app closed: the server's first list says whether it still does. */
+let left = kept.tasks.filter(running)
 /** The list came at least once: until then nobody knows whether something runs. */
 let heard = host.demo
 const listeners = new Set<() => void>()
 let feeds: number[] = []
 let watching = false
+
+const withoutWords = ({ output: _output, problem: _problem, ...task }: Task) => ({
+  ...task,
+  command: task.command.slice(0, 2_000),
+  ...(task.runs ? { runs: task.runs.slice(0, 2_000) } : {}),
+})
+
+function keep() {
+  if (host.demo) return
+  try {
+    const at = Date.now()
+    localStorage.setItem(KEPT, JSON.stringify({ at, tasks: [...left, ...tasks].map(withoutWords) }))
+  } catch {}
+}
 
 /** One key for a chat's task. Each half is escaped, so no character of a chat id or a task id
     (a `:` or a `/` included) can make two different pairs read the same. */
@@ -145,32 +204,156 @@ export const shownLine = (line: string) =>
 /** The server's list now: new ones join running, gone ones end (stopped when Stop ended them). */
 export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now()) {
   const byKey = new Map(live.map((row) => [keyOf(row.threadId, row.id), row]))
-  const kept = tasks.map((task): Task => {
-    if (task.status !== 'running' || byKey.has(task.id)) return task
+  // The first list: what ran as the app closed and isn't on it ended meanwhile.
+  const before = left.map((task): Task =>
+    byKey.has(task.id)
+      ? task
+      : { ...task, status: 'stopped', ended: Math.max(kept.at, task.started), unseen: true },
+  )
+  left = []
+  const known = [...before.filter((task) => !tasks.some((one) => one.id === task.id)), ...tasks]
+  const next = known.map((task): Task => {
+    const row = byKey.get(task.id)
+    if (row) {
+      byKey.delete(task.id)
+      const { threadId, id: taskId } = row
+      // The chat was renamed: its running tasks say so.
+      if (running(task) && task.live && task.from === row.chat) return task
+      // One that was thought over runs after all (a command its turn left running).
+      const { ended: _ended, unseen: _unseen, code: _code, why: _why, ...still } = task
+      return {
+        ...still,
+        chat: threadId,
+        live: { threadId, taskId },
+        from: row.chat,
+        started: Math.min(task.started, row.startedAt),
+        status: 'running',
+      }
+    }
+    // A command of the turn itself is not on the list: its step says when it ended (`look`).
+    if (!running(task) || !task.live) return task
     const { stopping, problem: _problem, ...ended } = task
     return { ...ended, status: stopping ? 'stopped' : 'done', ended: now }
   })
-  const known = new Set(kept.map((task) => task.id))
-  const added = live
-    .filter((row) => !known.has(keyOf(row.threadId, row.id)))
-    .map((row): Task => ({
-      id: keyOf(row.threadId, row.id),
-      live: { threadId: row.threadId, taskId: row.id },
-      command: oneLine(row.description),
-      from: row.chat,
-      started: row.startedAt,
-      status: 'running',
-      output: [],
-    }))
-  // A chat renamed: its running tasks say so.
-  const named = kept.map((task) => {
-    const row = byKey.get(task.id)
-    return row && task.status === 'running' && task.from !== row.chat
-      ? { ...task, from: row.chat }
-      : task
-  })
+  const added = [...byKey].map(([id, row]): Task => ({
+    id,
+    chat: row.threadId,
+    live: { threadId: row.threadId, taskId: row.id },
+    command: oneLine(row.description),
+    from: row.chat,
+    started: row.startedAt,
+    status: 'running',
+    output: [],
+  }))
   heard = true
-  set([...named, ...added])
+  set([...next, ...added])
+  look(now)
+}
+
+/** How long a task may be out of sight before it counts as ended: as a turn ends, the server's
+    word that a command goes on comes a moment later. */
+const GRACE_MS = 3_000
+/** How long after its end a task's step may still say how it went. */
+const SETTLES_MS = 30_000
+const seenAt = new Map<string, number>()
+/** Ended ones whose row was opened: their output is read once their chat is here. */
+const wanted = new Set<string>()
+
+const same = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.at(-1) === b.at(-1) && a.every((line, at) => line === b[at])
+
+/** A task as its step tells it now: what it printed, and how it ended. */
+function told(task: Task, now: number): Task {
+  if (!task.chat) return task
+  const open = running(task)
+  const settles = !open && now - (task.ended ?? 0) < SETTLES_MS
+  if (!open && !settles && !wanted.has(task.id)) return task
+  const { data, summary } = chatNow(task.chat)
+  const step = data?.loaded ? stepOf(data.items, task.step ?? task.live?.taskId ?? '') : undefined
+  if (!step) {
+    // Its step is further up than what is here of the chat.
+    if (data?.loaded) wanted.delete(task.id)
+    // A command of a turn whose chat was let go: it ended with its turn.
+    if (!open || task.live) return task
+    const busy = summary?.state === 'running' || summary?.state === 'waiting'
+    if (busy) seenAt.set(task.id, now)
+    const last = seenAt.get(task.id) ?? task.started
+    return busy || now - last < GRACE_MS ? task : { ...task, status: 'done', ended: last }
+  }
+  wanted.delete(task.id)
+  const own = step.id === (task.live?.taskId ?? task.step)
+  let next = task
+  const put = (to: Partial<Task>) => {
+    next = { ...next, ...to }
+  }
+  if (task.step !== step.id) put({ step: step.id })
+  const words = oneLine(commandOf(step))
+  if (words && words !== task.command && !task.runs) put({ runs: words })
+  // One that only says that it left a task running printed nothing of it.
+  const output = own ? lastLines(step.output) : []
+  if (output.length && !same(output, task.output)) put({ output })
+  if (!own) return next
+  if (step.state === 'running' && !task.live) {
+    const busy = summary?.state === 'running' || summary?.state === 'waiting'
+    if (busy || !seenAt.has(task.id)) seenAt.set(task.id, now)
+    const last = seenAt.get(task.id)!
+    return busy || now - last < GRACE_MS || !open ? next : { ...next, status: 'done', ended: last }
+  }
+  const over = step.state === 'done' || step.state === 'failed' || step.state === 'denied'
+  // The server's list has the last word on what an agent left running.
+  if (!over || (open && task.live)) return next
+  if (task.status !== 'stopped' && step.state === 'failed') {
+    if (task.status !== 'failed') put({ status: 'failed' })
+    if (step.exit !== undefined && step.exit !== task.code) put({ code: step.exit })
+    if (step.why && step.why !== task.why) put({ why: oneLine(step.why) })
+  } else if (open) {
+    // Cut off with its turn, a step has no length of its own.
+    const cut =
+      step.ms === undefined &&
+      data?.items.findLast((item) => item.kind === 'turn')?.state === 'stopped'
+    put({ status: cut || step.state === 'denied' ? 'stopped' : 'done' })
+  }
+  if (open) put({ ended: step.ms === undefined ? now : task.started + step.ms })
+  return next
+}
+
+/** Looks once at what the chats' steps say: the open chat's commands, and each task's output. */
+export function look(now = Date.now()) {
+  if (host.demo) return
+  const here = currentChat()
+  const { data, summary } = here ? chatNow(here) : {}
+  let next = tasks.map((task) => told(task, now))
+  if (here && data?.loaded && summary?.state !== 'idle')
+    for (const step of runningCommands(data.items, now)) {
+      const id = keyOf(here, step.id)
+      const was = next.find((task) => task.id === id)
+      if (was && running(was)) continue
+      seenAt.set(id, now)
+      if (was) next = next.filter((task) => task !== was)
+      next.push({
+        id,
+        chat: here,
+        step: step.id,
+        command: oneLine(commandOf(step)),
+        from: summary?.title || 'A chat',
+        started: step.at!,
+        status: 'running',
+        output: lastLines(step.output),
+      })
+    }
+  if (next.length !== tasks.length || next.some((task, at) => task !== tasks[at])) set(next)
+}
+
+/** An ended task's row was opened: what it printed is read from its chat, if that is there. */
+export function wantOutput(id: string) {
+  const task = tasks.find((one) => one.id === id)
+  if (!task?.chat || host.demo || task.output.length) return
+  const { data, summary } = chatNow(task.chat)
+  if (!summary) return
+  wanted.add(id)
+  if (data?.loaded) return look()
+  if (summary.state === 'running') openChat(task.chat)
+  else readAhead(task.chat)
 }
 
 function watchLive() {
@@ -185,10 +368,22 @@ function watchLive() {
       })
   })
   host.send({ type: 'tasks.watch' })
+  // When the app was last here: what still ran then ended about then.
+  window.addEventListener('pagehide', keep)
 }
 
 function set(next: Task[]) {
+  const ended = next.filter((task) => !running(task))
+  if (ended.length > KEEP_ENDED) {
+    const oldest = ended.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))[KEEP_ENDED - 1]!.ended ?? 0
+    next = next.filter((task) => running(task) || (task.ended ?? 0) >= oldest)
+  }
+  // Kept when something starts or ends, not with each line that is printed.
+  const changed =
+    next.length !== tasks.length ||
+    next.some((task, at) => task.id !== tasks[at]!.id || task.status !== tasks[at]!.status)
   tasks = next
+  if (changed) keep()
   for (const listener of listeners) listener()
 }
 
@@ -218,7 +413,10 @@ function startFeeds() {
 function subscribe(listener: () => void) {
   watchLive()
   listeners.add(listener)
-  if (listeners.size === 1) startFeeds()
+  if (listeners.size === 1) {
+    startFeeds()
+    if (!host.demo) feeds.push(window.setInterval(look, S))
+  }
   return () => {
     listeners.delete(listener)
     if (listeners.size === 0) {
@@ -231,7 +429,7 @@ function subscribe(listener: () => void) {
 export const useTasks = () => useSyncExternalStore(subscribe, () => tasks)
 export const useTasksHeard = () => useSyncExternalStore(subscribe, () => heard)
 
-export const runningCount = (all: Task[]) => all.filter((task) => task.status === 'running').length
+export const runningCount = (all: Task[]) => all.filter(running).length
 
 export function stopTask(id: string) {
   if (!host.demo) {
@@ -252,5 +450,5 @@ export function stopTask(id: string) {
 }
 
 export function clearFinished() {
-  set(tasks.filter((task) => task.status === 'running'))
+  set(tasks.filter(running))
 }
