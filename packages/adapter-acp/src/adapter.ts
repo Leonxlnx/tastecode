@@ -427,7 +427,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * on the user's behalf, which is the one thing an approval must never do.
    */
   #pendingApprovals = new Map<string, PendingPermission>()
-  /** Turns the user stopped: what their sub-agents still ask for is refused. */
+  /** Turns the user stopped: what they and their sub-agents still ask for is refused. */
   #stoppedTurns = new Set<string>()
   /** `_x.ai/exit_plan_mode` requests waiting on the user to approve or revise the plan. */
   #pendingPlanExits = new Map<string, (result: JsonRpcValue) => void>()
@@ -1593,7 +1593,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     if (!this.#streamer && !isChildRequest) this.#maybeStartWakeTurn()
     // A sub-agent goes on after the turn that started it, unless the user stopped that turn.
     const child = isChildRequest ? this.#subagents.runningChild(askingSession) : undefined
-    if (child ? this.#stoppedTurns.has(child.turnId) : !this.#streamer) {
+    if (child ? this.#stoppedTurns.has(child.turnId) : !this.#streamer || this.#turnStopped()) {
       this.emit('log', `${this.#spec.name} asked for permission outside a turn; refused`)
       respond({ outcome: { outcome: 'cancelled' } })
       return
@@ -1650,6 +1650,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.emit('event', { type: 'approval.requested', request: approval })
   }
 
+  /**
+   * Whether the turn under way was stopped. A question that crosses the Stop on its way here
+   * has to be answered like the ones that waited: the agent stays blocked on it otherwise.
+   */
+  #turnStopped(): boolean {
+    return this.#activeTurn !== undefined && this.#stoppedTurns.has(this.#activeTurn.turnId)
+  }
+
   #parseRequest<T>(
     schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
     params: JsonRpcValue | undefined,
@@ -1684,6 +1692,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     )
     this.#hasXaiExtensions = true
     if (this.#isOtherSession(request.sessionId)) {
+      respond({ outcome: 'revise', feedback: null })
+      return
+    }
+    if (this.#turnStopped()) {
       respond({ outcome: 'revise', feedback: null })
       return
     }
@@ -1747,7 +1759,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#hasXaiExtensions = true
     const mapped = this.#isOtherSession(request.sessionId) ? [] : mapXaiQuestions(request)
     if (mapped.length > 0 && !this.#activeTurn) this.#maybeStartWakeTurn()
-    if (mapped.length === 0 || !this.#activeTurn) {
+    if (mapped.length === 0 || !this.#activeTurn || this.#turnStopped()) {
       respond({ outcome: 'cancelled' })
       return
     }

@@ -402,6 +402,27 @@ describe('ACP approval lifecycle', () => {
     expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'interrupted' })
   })
 
+  it.each(['ask', 'full'] as const)(
+    'refuses a question that crosses the Stop on its way here (%s)',
+    async (approval) => {
+      const { adapter, events } = await startedAdapter(approval)
+      await adapter.interrupt()
+
+      // Sent before the agent read the Stop: unanswered it would wait on it for good.
+      await expect(activeRpc().requestPermission('execute')).resolves.toEqual({
+        outcome: { outcome: 'cancelled' },
+      })
+      expect(events.some((event) => event.type === 'approval.requested')).toBe(false)
+
+      activeRpc().resolvePrompt({ stopReason: 'cancelled' })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await adapter.sendTurn('acp-grok-sess-1', 'again')
+      const next = activeRpc().requestPermission('execute')
+      if (approval === 'ask') adapter.respondToApproval('tc-1', 'approve')
+      await expect(next).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
+    },
+  )
+
   it('settles text, tool and approval exactly once when the prompt request rejects', async () => {
     const { events, turnId } = await startedAdapter('ask')
     const update = (value: JsonRpcValue) =>
