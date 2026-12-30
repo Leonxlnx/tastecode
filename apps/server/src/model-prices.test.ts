@@ -47,6 +47,27 @@ describe('model prices', () => {
     })
   })
 
+  it('prices the models of November and December 2026 as their makers list them', () => {
+    expect(modelRate('gpt-6.3-astra', '2026-12-29')).toEqual({
+      input: 8,
+      cachedInput: 0.4,
+      output: 40,
+      pricing: 'exact',
+      longContext: { input: 16, cachedInput: 0.8, output: 60 },
+    })
+    // The launch price of Gemini 4 Carbon and the promotion of GPT-5.6 Sol ended with November.
+    expect(modelRate('gemini-4-carbon-high', '2026-11-30')).toMatchObject({ input: 2, output: 10 })
+    expect(modelRate('gemini-4-carbon-high', '2026-12-01')).toMatchObject({ input: 4, output: 20 })
+    expect(modelRate('gpt-5.6-sol', '2026-11-30')).toMatchObject({ input: 4, output: 20 })
+    expect(modelRate('gpt-5.6-sol', '2026-12-01')).toMatchObject({
+      input: 5,
+      cachedInput: 0.5,
+      output: 30,
+    })
+    expect(modelRate('gemini-4-neon', '2026-12-29')).toMatchObject({ input: 3, output: 15 })
+    expect(modelRate('gemini-helium', '2026-12-29')).toMatchObject({ input: 1.5, output: 7.5 })
+  })
+
   it('prices every model in current local histories exactly', () => {
     const current = [
       'claude-opus-5-6',
@@ -58,6 +79,7 @@ describe('model prices', () => {
       'claude-fable-5-1',
       'claude-fable-5',
       'claude-opus-4-8',
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6-astra',
@@ -69,6 +91,11 @@ describe('model prices', () => {
       'gpt-5.6-luna',
       'grok-4.7',
       'grok-4.6',
+      'gemini-4-carbon-high',
+      'gemini-4-argon-medium',
+      'gemini-4-neon-high',
+      'gemini-4-hydrogen',
+      'gemini-helium',
       'gemini-3.6-flash-high',
       'gemini-3.1-pro-high',
     ]
