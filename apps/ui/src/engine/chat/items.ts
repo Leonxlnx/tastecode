@@ -16,7 +16,7 @@ import { plainOutput } from './ansi'
 import { capped, parseDiff, type FileDiff } from './diff'
 import { failureOf } from './failure'
 import { helperOf } from './helpers'
-import { knownTool, scriptCalls } from './known-tools'
+import { knownTool, labelledTool, scriptCalls } from './known-tools'
 import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
@@ -455,12 +455,13 @@ export function describe(
   const call = name.replace(/^functions\./, '')
   if (SHELL.test(call))
     return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields), cwd) }
-  const known = knownTool(call, fields, {
+  const say = {
     cwd,
-    file: (path) => label(path, cwd),
-    site: (url) => oneLine(site(url)),
-    line: (text) => oneLine(text, 120),
-  })
+    file: (path: string) => label(path, cwd),
+    site: (url: string) => oneLine(site(url)),
+    line: (text: string) => oneLine(text, 120),
+  }
+  const known = knownTool(call, fields, say) ?? labelledTool(call, fields, say)
   if (known) return known
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()

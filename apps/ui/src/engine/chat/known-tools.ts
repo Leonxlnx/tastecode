@@ -96,15 +96,28 @@ const READERS: [names: string, words: Reader][] = [
       detail: say.file(first(fields, ...FILE, 'paths', 'uri')),
     }),
   ],
+  // The change itself is a row with its lines; this is one that has none of them to show.
   [
-    'list_dir list_directory list_files list_folder ls list',
+    'search_replace str_replace str_replace_editor edit_file replace_in_file multi_edit',
+    (fields, say) => ({ tool: 'edit', title: TOOL.edit, detail: say.file(first(fields, ...FILE)) }),
+  ],
+  [
+    'write_file create_file write_to_file',
+    (fields, say) => ({
+      tool: 'edit',
+      title: TOOL.write,
+      detail: say.file(first(fields, ...FILE)),
+    }),
+  ],
+  [
+    'list_dir list_directory list_files listed_files list_folder ls list',
     (fields, say) => {
       const folder = say.file(first(fields, ...FOLDER))
       return { tool: 'search', title: TOOL.list, detail: folder === '.' ? '' : folder }
     },
   ],
   [
-    'grep grep_search rip_grep search_files search_file_content code_search codebase_search semantic_search glob find_files file_search',
+    'grep grep_search rip_grep search_files search_file_content code_search codebase_search semantic_search glob find_files file_search searched',
     (fields, say) => {
       const pattern = first(fields, ...LOOK_FOR)
       const place = first(fields, 'path', 'target_directory', 'dir_path', 'directory')
@@ -167,7 +180,7 @@ const READERS: [names: string, words: Reader][] = [
   ],
   ['wait_agent wait_agents', always('other', TOOL.waitAgents)],
   ['close_agent interrupt_agent stop_agent', always('other', TOOL.stopAgent)],
-  ['ask_user ask_question request_user_input', always('other', TOOL.question)],
+  ['ask_user ask_question request_user_input question', always('other', TOOL.question)],
   ['exit_plan_mode', always('other', TOOL.plan)],
   ['hook_prompt', always('other', TOOL.hook)],
   ['enter_review_mode', always('other', TOOL.reviewStarts)],
@@ -199,6 +212,29 @@ export function knownTool(name: string, fields: Fields, say: Say): Words | undef
   if (!said) return undefined
   const { detail, ...words } = said
   return detail ? { ...words, detail } : words
+}
+
+/** A name with what it is on in it ("Read src/a.ts", "Listed src", "Web search: tide tables"): how
+    some agents write their step. The tool, and the field it stands for. */
+const LABELS: [RegExp, tool: string, field: string][] = [
+  [
+    /^(?:read|reading|view|viewing|viewed)(?: file)?:? (\S+|.*(?:[\\/]|\.\w{1,6}$).*)$/i,
+    'read',
+    'path',
+  ],
+  [/^(?:list|listed|listing)(?: files)?(?: in)?:? (\S+|.*[\\/].*)$/i, 'list', 'path'],
+  [/^(?:search|searched|searching)(?: for)?:? "?(.+?)"?$/i, 'grep', 'pattern'],
+  [/^(?:fetch|fetched|fetching):? (https?:\/\/\S+)$/i, 'fetch', 'url'],
+  [/^web search:? "?(.+?)"?$/i, 'web_search', 'query'],
+]
+
+/** The words for a step whose name carries its object already. */
+export function labelledTool(name: string, fields: Fields, say: Say): Words | undefined {
+  for (const [label, tool, field] of LABELS) {
+    const on = label.exec(name)?.[1]
+    if (on) return knownTool(tool, { ...fields, [field]: on }, say)
+  }
+  return undefined
 }
 
 /** Steps that only look whether something under way is done: no work of their own. */
