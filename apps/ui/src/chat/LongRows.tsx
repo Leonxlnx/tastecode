@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { FindLeaves, Folds } from './folds'
+import { shiftView } from './follow'
 
 /** About as many rows as are made, and taken away, together. */
 export const CHUNK = 20
@@ -174,7 +175,7 @@ function Chunks({
       grew += height - spaceOf(chunk)
       if (bottom - grew <= top) above = grew
     }
-    if (Math.abs(above) >= 1) box.scrollTop += above
+    if (Math.abs(above) >= 1) shiftView(box, above)
   })
 
   // One that is there for Find alone is as tall as its space, and the browser leaves it undrawn.

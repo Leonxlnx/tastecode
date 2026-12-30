@@ -149,6 +149,11 @@ export const ScheduleRunSchema = z.discriminatedUnion('outcome', [
     at: z.number().int().nonnegative(),
     threadId: z.string().min(1),
     manual: z.literal(true).optional(),
+    /**
+     * What it started has ended: anything its chat does since is not the schedule's. Absent
+     * while it goes on, and from servers that predate it.
+     */
+    over: z.literal(true).optional(),
   }),
   z.object({
     outcome: z.literal('skipped'),

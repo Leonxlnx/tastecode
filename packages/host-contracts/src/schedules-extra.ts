@@ -46,7 +46,8 @@ export type ScheduleSkip = 'late' | 'limit' | 'folderMissing' | 'running' | 'err
 
 /** What happened the last time it ran (or was run by hand, `manual`). */
 export type ScheduleLastRun =
-  | { outcome: 'started'; due: number; at: number; chat: string; manual?: boolean }
+  /** `over`: that run has ended, and what its chat does since is not the schedule's. */
+  | { outcome: 'started'; due: number; at: number; chat: string; manual?: boolean; over?: true }
   | {
       outcome: 'skipped'
       due: number

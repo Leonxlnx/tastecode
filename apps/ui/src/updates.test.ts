@@ -242,9 +242,25 @@ describe('installing', () => {
     options.goOn = false
     await updates.updateNow()
     expect(bridge.installUpdate).not.toHaveBeenCalled()
-    expect(updates.install()).toEqual({ phase: 'confirming', running: 2 })
+    expect(updates.install()).toEqual({ phase: 'waiting', running: 2 })
     await updates.updateNow()
     expect(gate.stopRunningChats).toHaveBeenCalledTimes(1)
+    expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes on waiting for the chats when Install now would stop them', async () => {
+    let running = 1
+    const options = { goOn: true, server: async () => running }
+    const { updates, bridge } = setup(options)
+    updates.reportRunningChats(1)
+    await updates.requestInstall()
+    updates.installWhenChatsFinish()
+    options.goOn = false
+    await updates.updateNow()
+    expect(bridge.installUpdate).not.toHaveBeenCalled()
+    running = 0
+    updates.reportRunningChats(0)
+    await vi.advanceTimersByTimeAsync(INSTALL_SETTLE_MS)
     expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
   })
 

@@ -508,6 +508,10 @@ describe('Settings › Schedules', () => {
     expect(await chats('running')).toEqual(['Running', 1])
     expect(await chats('waiting')).toEqual(['Needs you', 1])
     expect(await chats('idle')).toEqual(['Done', 0])
+    // Its run has ended, and the person asks something else there: that is not the schedule's.
+    rest.last = { ...last, over: true }
+    expect(await chats('running')).toEqual(['Done', 0])
+    expect(await chats('waiting')).toEqual(['Done', 0])
   })
 
   it('shows a webhook’s address only when asked, and takes no time for one', async () => {
