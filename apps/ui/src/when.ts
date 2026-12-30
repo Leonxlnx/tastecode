@@ -42,6 +42,9 @@ export const dateWords = (at: number, now: number) =>
 /** "14:05" or "2:05 PM", as this person's computer has it. */
 export const clockWords = (at: number) => said(clock, at)
 
+/** "Tue". */
+export const weekdayWords = (at: number) => said(weekday, at)
+
 /**
  * "now", "2m", "3h", "Yesterday", "Tue", "Dec 12": how old something is, at a row's end. Whole
  * minutes and hours that have passed, never rounded up. A moment ahead (a clock that was set

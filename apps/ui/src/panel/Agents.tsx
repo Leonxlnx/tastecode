@@ -44,14 +44,7 @@ import { Fold } from '../Fold'
 import { Empty, PaneHead, Tool } from './parts'
 import { stopHelpers, useHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
-import {
-  clockOf,
-  endOf,
-  groupsOf,
-  useAsks,
-  whenAsked,
-  type AskGroup,
-} from '../features/subagents/asked'
+import { endOf, groupsOf, useAsks, whenAsked, type AskGroup } from '../features/subagents/asked'
 import {
   Clock,
   doingNow,
@@ -64,6 +57,7 @@ import {
   titleOf,
   workOf,
 } from '../features/subagents/parts'
+import { clockWords } from '../when'
 
 /** Of a message's helpers that ended, how many show before Show more. */
 const FIRST = 10
@@ -368,7 +362,7 @@ function EndedRow({ chat, helper, onOpen }: RowProps) {
           <span className="f-subagents-head">
             <span className="f-subagents-name">{titleOf(helper)}</span>
             <span className="f-subagents-when">
-              {[how, clockOf(endOf(helper))].filter(Boolean).join(' · ')}
+              {[how, clockWords(endOf(helper))].filter(Boolean).join(' · ')}
             </span>
           </span>
           {failure && <span className="f-subagents-line f-subagents-why">{failure.line}</span>}
@@ -388,7 +382,7 @@ function Status({ helper }: { helper: ChatHelper }) {
   const time = helper.queued ? null : running ? (
     <Clock key="time" since={helper.at} />
   ) : helper.ms !== undefined && helper.ms >= 1000 ? (
-    `Took ${took(helper.ms)}, ${clockOf(helper.at)} to ${clockOf(endOf(helper))}`
+    `Took ${took(helper.ms)}, ${clockWords(helper.at)} to ${clockWords(endOf(helper))}`
   ) : null
   const state = helper.queued ? QUEUED : STATE_WORDS[helper.state]
   const branch = helper.branch && `On branch ${helper.branch}`

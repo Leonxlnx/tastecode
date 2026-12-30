@@ -12,7 +12,6 @@ import { runningLook } from '../chats'
 import { Clock } from '../features/subagents/parts'
 import { Flipping } from '../Flipping'
 import { FailedIcon, RunningIcon, StopIcon } from '../icons'
-import { CLOCK, WORDS } from '../locale'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { askTab } from '../tabAsk'
@@ -30,6 +29,7 @@ import {
   wantOutput,
   type Task,
 } from '../tasks'
+import { clockWords } from '../when'
 import '../styles/features/tasks.css'
 
 const NONE: ReadonlySet<string> = new Set()
@@ -43,7 +43,6 @@ function lineOf(task: Task, cwd: string): string {
   const line = oneLine(shownCommand(shownCommand(task.command, cwd).replace(GOES_TO, ''), cwd))
   return shownLine(line.length > LONG ? shortPaths(line) : line)
 }
-const clockOf = (at: number) => new Date(at).toLocaleTimeString(WORDS, CLOCK)
 
 export function TasksPane({ active, chat }: PaneProps) {
   const tasks = useTasks()
@@ -239,7 +238,7 @@ function TaskRow({
                 {command}
               </span>
               <span className="yl-task__when">
-                {live ? <Clock since={task.started} /> : clockOf(task.ended ?? task.started)}
+                {live ? <Clock since={task.started} /> : clockWords(task.ended ?? task.started)}
               </span>
             </span>
             <span className="yl-task__meta">
@@ -338,8 +337,8 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
       <div className="yl-task__facts">
         <span>
           {task.status === 'running' || task.unseen
-            ? `Started ${clockOf(task.started)}`
-            : `${clockOf(task.started)} to ${clockOf(task.ended ?? task.started)}`}
+            ? `Started ${clockWords(task.started)}`
+            : `${clockWords(task.started)} to ${clockWords(task.ended ?? task.started)}`}
           {task.code ? ` · Exit code ${task.code}` : ''}
         </span>
         {listed && (task.chat !== here || task.step) && (

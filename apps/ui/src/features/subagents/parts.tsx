@@ -1,6 +1,6 @@
 /**
- * What a helper's row in the chat and the Helpers tool share: its facts in a few words, the
- * clock of one that runs, and how long ago one ended.
+ * What a helper's row in the chat and the Helpers tool share: its facts in a few words and
+ * the clock of one that runs.
  *
  * The clocks don't draw: one timer for all of them writes each one's text a second at a
  * time (only while the window is looked at), so a chat with helpers running doesn't render
@@ -44,16 +44,6 @@ export function Clock({ since, from = 0 }: { since: number; from?: number }) {
     return onTick(draw)
   }, [since, from])
   return <span ref={text} className="f-subagents-clock" />
-}
-
-/** "just now", "3m ago", "2h ago", "4d ago" (Background tasks' words). */
-export function ago(ms: number): string {
-  const minutes = Math.round(ms / 60_000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.round(hours / 24)}d ago`
 }
 
 const plural = (n: number, one: string) => `${count(n)} ${one}${n === 1 ? '' : 's'}`

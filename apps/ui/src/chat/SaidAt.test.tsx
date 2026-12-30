@@ -13,7 +13,7 @@ vi.mock('../agents', async (actual) => ({
 
 import { CLOCK, WORDS } from '../locale'
 import { Turn, UserMessage } from './items'
-import { dayOf, SaidAt, saidAt } from './SaidAt'
+import { SaidAt, saidAt } from './SaidAt'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -48,15 +48,15 @@ describe('when it was, in words', () => {
     ['the weekday within the week', on(2026, 12, 28), 'Mon '],
     ['the weekday up to six days back', on(2026, 12, 24), 'Thu '],
     ['the date from a week back on', on(2026, 12, 23), 'Dec 23, '],
-    ['the year too where it is another', on(2025, 12, 12), 'Dec 12 2025, '],
+    ['the year too where the day alone leaves it open', on(2025, 12, 12), 'Dec 12 2025, '],
     ['no day for a clock that runs ahead', on(2026, 12, 31), ''],
   ])('%s', (_, at, before) => {
-    expect(saidAt(at, dayOf(now))).toBe(before + time(at))
+    expect(saidAt(at, now)).toBe(before + time(at))
   })
 
   it('counts the days of the calendar over the change of a year', () => {
-    expect(saidAt(on(2026, 12, 31), dayOf(on(2027, 1, 1)))).toMatch(/^Yesterday /)
-    expect(saidAt(on(2026, 12, 31), dayOf(on(2027, 1, 20)))).toMatch(/^Dec 31 2026, /)
+    expect(saidAt(on(2026, 12, 31), on(2027, 1, 1))).toMatch(/^Yesterday /)
+    expect(saidAt(on(2026, 12, 31), on(2027, 1, 20))).toMatch(/^Dec 31, /)
   })
 })
 

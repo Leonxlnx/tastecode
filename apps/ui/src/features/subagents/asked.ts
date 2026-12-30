@@ -5,7 +5,7 @@
 import { useMemo } from 'react'
 import type { ChatHelper, ChatItem } from '@yolren/contracts'
 import { chatData, useChat, wordsOf } from '../../chat/store'
-import { CLOCK, WORDS } from '../../locale'
+import { clockWords, dateWords, daysSince } from '../../when'
 
 type Said = Extract<ChatItem, { kind: 'user' }>
 
@@ -97,13 +97,9 @@ export function useAsks(
   return useMemo(() => asksOf(items), [items])
 }
 
-export const clockOf = (at: number) => new Date(at).toLocaleTimeString(WORDS, CLOCK)
-
 /** When a message was sent, as short as it can be: its time today, else its day. */
 export function whenAsked(at: number, now: number): string {
-  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0)
-  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000)
-  if (days <= 0) return clockOf(at)
-  if (days === 1) return 'Yesterday'
-  return new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
+  const days = daysSince(at, now)
+  if (days <= 0) return clockWords(at)
+  return days === 1 ? 'Yesterday' : dateWords(at, now)
 }

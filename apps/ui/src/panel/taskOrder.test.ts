@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../tasks'
-import { dayOf, endedGroups, FIRST_ROWS, runningFirst } from './taskOrder'
+import { endedGroups, FIRST_ROWS, runningFirst } from './taskOrder'
 
 const now = new Date(2026, 11, 30, 14, 0).getTime()
 const HOUR = 3_600_000
@@ -35,7 +35,7 @@ describe('the order of the Tasks tool', () => {
     expect(shape(endedGroups(tasks, 'x', now))).toEqual([
       ['This chat', 'Today', ['late', 'early']],
       [undefined, 'Yesterday', ['yesterday']],
-      [undefined, 'Dec 27', ['older']],
+      [undefined, 'Sun, Dec 27', ['older']],
       ['Other chats', 'Today', ['there']],
     ])
     // With no chat open there is no other one.
@@ -55,6 +55,7 @@ describe('the order of the Tasks tool', () => {
   })
 
   it('names a day of another year with its year', () => {
-    expect(dayOf(new Date(2025, 11, 18).getTime(), now)).toBe('Dec 18 2025')
+    const last = task('last', 'x', new Date(2025, 11, 18, 12).getTime())
+    expect(endedGroups([last], 'x', now)[0]!.day).toBe('Thu, Dec 18 2025')
   })
 })

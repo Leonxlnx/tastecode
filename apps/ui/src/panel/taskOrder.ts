@@ -3,7 +3,7 @@
  * open chat's own before the other chats', by day.
  */
 import type { Task } from '../tasks'
-import { WORDS } from '../locale'
+import { dayHead } from '../when'
 
 /** As many of a group's rows show by themselves. */
 export const FIRST_ROWS = 12
@@ -16,18 +16,6 @@ export type TaskGroup = {
   tasks: Task[]
   /** How many more there are than show. */
   more: number
-}
-
-const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0)
-
-/** "Today", "Yesterday", "Dec 18", "Dec 18 2025". */
-export function dayOf(at: number, now: number): string {
-  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000)
-  if (days <= 0) return 'Today'
-  if (days === 1) return 'Yesterday'
-  const day = new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
-  const year = new Date(at).getFullYear()
-  return year === new Date(now).getFullYear() ? day : `${day} ${year}`
 }
 
 const endOf = (task: Task) => task.ended ?? task.started
@@ -54,7 +42,7 @@ export function endedGroups(
   return parts.flatMap(([part, whose, list]) => {
     const groups: TaskGroup[] = []
     for (const task of list) {
-      const day = dayOf(endOf(task), now)
+      const day = dayHead(Math.min(endOf(task), now), now)
       if (groups.at(-1)?.day !== day)
         groups.push({
           key: `${part} ${day}`,
