@@ -221,10 +221,10 @@ describe('a script that runs the tools', () => {
   it('leaves the row to the command it started, once that is told of', () => {
     expect(rows([RUNS])).toEqual(['Run git status'])
     expect(rows([RUNS, { type: 'command', command: 'git status' }])).toEqual(['Run git status'])
-    // The way to it is looked at in between.
+    // The way to it is looked at in between: it stands where it began.
     expect(
       rows([RUNS, call('wait', { cell_id: '1' }), { type: 'command', command: 'npm test' }]),
-    ).toEqual(['Wait for a running command', 'Run npm test'])
+    ).toEqual(['Run npm test', 'Wait for a running command'])
   })
 
   it('stays where what follows is not its own', () => {
@@ -245,6 +245,52 @@ describe('a script that runs the tools', () => {
       'Wait for a running command',
     ])
     expect(rows([look('half of it'), look('done')])).toHaveLength(2)
+  })
+
+  it('tells a long chat under way nothing again but the row that changes', () => {
+    const mirror = new ChatMirror({
+      cwd: CWD,
+      setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+    })
+    const said = () => {
+      const { events, reset } = mirror.drain()
+      const ids = events.flatMap((one) => ('item' in one ? [one.item.id] : []))
+      return { reset, rows: [...new Set(ids)] }
+    }
+    const step = (item: Partial<Item>, type: 'item.started' | 'item.completed') =>
+      mirror.apply({
+        type,
+        item: {
+          id: 's',
+          turnId: 't',
+          type: 'tool_call',
+          status: type === 'item.started' ? 'started' : 'completed',
+          createdAt: 0,
+          ...item,
+        },
+      })
+    mirror.apply(events([])[0]!)
+    step(RUNS, 'item.started')
+    said()
+    const command = { id: 'c', type: 'command', command: 'git status' } as const
+    step(command, 'item.started')
+    expect(said()).toEqual({ reset: false, rows: ['s'] })
+    // What is still told of the script is not the command's.
+    mirror.apply({ type: 'item.delta', itemId: 's', turnId: 't', textDelta: 'more' })
+    step(RUNS, 'item.completed')
+    expect(said()).toEqual({ reset: false, rows: [] })
+    step({ ...command, text: 'clean' }, 'item.completed')
+    expect(said()).toEqual({ reset: false, rows: ['s'] })
+    const look = call('write_stdin', { session_id: 1, chars: '' })
+    for (const id of ['p1', 'p2']) {
+      step({ ...look, id }, 'item.started')
+      step({ ...look, id }, 'item.completed')
+      expect(said()).toEqual({ reset: false, rows: ['p1'] })
+    }
+    expect(mirror.history().items).toMatchObject([
+      { id: 's', detail: 'git status', output: 'clean', state: 'done' },
+      { id: 'p1', title: 'Wait for a running command', state: 'done' },
+    ])
   })
 
   it('keeps the command of a step whose end does not name it again', () => {

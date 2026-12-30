@@ -392,6 +392,7 @@ export class ChatMirror {
       return
     }
     let dev = this.devs.get(itemId)
+    if (dev?.inside) return
     if (!dev) {
       // Text for an item that hasn't been announced: an answer the agent began writing.
       // Not one for another turn than the one under way (a late piece of an old one).
@@ -927,33 +928,48 @@ export class ChatMirror {
   private script?:
     { item: string; row: string; turn: string; starts: ReadonlySet<Item['type']> } | undefined
 
-  /** Takes the rows out that would only say again what a step now told of says: the script that
-      started it, and the last look at work under way when this is the next one. */
-  private inPlaceOf(item: Item, now: ToolRow): void {
-    const gone = (step: string, row: string) => {
-      const dev = this.devs.get(step)
-      if (dev) dev.inside = true
-      this.doing.ended(row)
-      if (this.drop(row) && !this.quiet) this.resetOwed = true
+  /** The row of a step that a new one says all of: the script that started it, or the last look
+      at work under way when this is the next one and that saw nothing. The new step stands in
+      it, so nothing of the chat has to be told again. */
+  private takesOver(item: Item): string | undefined {
+    const now = item.type === 'tool_call' ? toolRow(item.id, item, this.cwd) : undefined
+    if (now && isPoll(now)) {
+      const last = this.items.at(-1)
+      if (last?.kind !== 'tool' || last.state !== 'done' || last.title !== now.title)
+        return undefined
+      if (!isPoll(last) || !sawNothing(last.output)) return undefined
+      return this.leaves(this.steps.get(last.id) ?? last.id, last.id)
     }
     const { script } = this
-    const poll = isPoll(now)
-    if (script && script.item !== item.id && !poll) {
-      if (script.turn === item.turnId && script.starts.has(item.type)) gone(script.item, script.row)
-      this.script = undefined
-    }
-    const starts = startedBy(item)
-    if (starts) this.script = { item: item.id, row: now.id, turn: item.turnId, starts }
-    const last = poll ? this.items.at(-1) : undefined
-    if (last?.kind !== 'tool' || last.id === now.id || last.state !== 'done') return
-    if (last.title === now.title && isPoll(last) && sawNothing(last.output))
-      gone(this.steps.get(last.id) ?? last.id, last.id)
+    this.script = undefined
+    return script && script.turn === item.turnId && script.starts.has(item.type)
+      ? this.leaves(script.item, script.row)
+      : undefined
+  }
+
+  /** A step without a row from now on: what is still told of it changes none. */
+  private leaves(step: string, row: string): string | undefined {
+    const dev = this.devs.get(step)
+    if (!dev || !this.at.has(row)) return undefined
+    dev.inside = true
+    this.dirty.delete(step)
+    return row
+  }
+
+  /** The row of a new step: the one its question has, else that of a step it takes over. */
+  private rowOfNew(item: Item): string {
+    const asked = this.rowOfAsk(item)
+    const taken = this.takesOver(item)
+    if (!asked || !taken || asked === taken) return asked ?? taken ?? item.id
+    this.doing.ended(taken)
+    if (this.drop(taken) && !this.quiet) this.resetOwed = true
+    return asked
   }
 
   /** A command, a change, a tool call. */
   private did(item: Item, was: Dev | undefined): void {
     if (was?.inside) return
-    const row = was?.row ?? this.rowOfAsk(item) ?? item.id
+    const row = was?.row ?? this.rowOfNew(item)
     // A tool's event without text keeps what streamed (its output so far).
     const { shortened } = was?.item ?? {}
     const said =
@@ -1000,7 +1016,9 @@ export class ChatMirror {
       if (files.length > 0 && this.turn) this.turn.files = mergeFiles(this.turn.files, files)
     }
     const primary = this.asking(madeRows[0]!)
-    this.inPlaceOf(kept, primary)
+    const starts = startedBy(kept)
+    if (starts && (!was || !startedBy(was.item)))
+      this.script = { item: item.id, row, turn: item.turnId, starts }
     this.put(primary)
     for (const extra of madeRows.slice(1))
       this.put(primary.state === 'denied' ? { ...extra, state: 'denied' } : extra)
