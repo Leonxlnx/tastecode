@@ -63,12 +63,13 @@ const READER = 3
  * How many characters of a session one read holds. Codex was seen to work in one session for
  * weeks: its rollout had 12 GB, of which 730 MB were steps the chat shows, and held at once
  * they took more memory than the server's process has. The next read goes on where one ends.
+ * Four times as many made the server's peak 1.0 GB instead of 0.6, and nothing faster.
  */
-const HELD_CHARACTERS = 64_000_000
+const HELD_CHARACTERS = 16_000_000
 /** A read is over twice of that before it leaves out the turn it is in, which then comes alone. */
 const TURN_AMONG_OTHERS = 2
 /** A turn alone may hold this many times as much, and lets its oldest work go above that. */
-const TURN_ALONE = 4
+const TURN_ALONE = 16
 /** Sessions of up to this size are read whole each time, which also finds every late change. */
 const LONG_SESSION_BYTES = 64 * 1024 * 1024
 /** As much of a turn's first record as tells it from every other one: its time is in there. */

@@ -345,7 +345,7 @@ describe('a very long Codex session', () => {
 
   it('keeps the prompt and the newest steps of a turn that no part can hold', async () => {
     const output = 'x'.repeat(10_000)
-    const { source, list } = await saved([...turn('night', 60, output)], { heldCharacters: 50_000 })
+    const { source, list } = await saved([...turn('night', 60, output)], { heldCharacters: 12_500 })
     const whole = await source.read(await list())
     const read = await source.readOn!(await list())
     expect(read).toMatchObject({ cut: ['night'], mark: expect.any(String) })
@@ -375,7 +375,7 @@ describe('a very long Codex session', () => {
         }),
         ...Array.from({ length: 60 }, (_, at) => run('review', `r${at}`, 'x'.repeat(1_000))).flat(),
       ],
-      { heldCharacters: 10_000 },
+      { heldCharacters: 2_500 },
     )
     const read = await source.readOn!(await list())
     expect(read.cut).toEqual(['review'])
