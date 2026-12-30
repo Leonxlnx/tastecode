@@ -7,10 +7,10 @@ import { useNow } from '../agents'
 import { forgetVisit, forgetVisits, useVisits, type Visit } from '../features/browser/history'
 import { askPanel } from '../features/links/open'
 import { dayKey, dayText } from '../features/usage/format'
-import { GlobeIcon } from '../icons'
+import { GlobeIcon, HistoryIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import { useEscapeCloses } from './escape'
-import { Heading } from './parts'
+import { Heading, Sign } from './parts'
 
 /** Shown before "Show more", and how many more each time. */
 const FIRST = 8
@@ -70,9 +70,19 @@ export function BrowserHistory({ onLeave }: { onLeave: () => void }) {
       </Heading>
       <div className="yl-set__sheet f-visits">
         {visits.length === 0 ? (
-          <p className="yl-set__loading">The pages you open in the Browser show up here.</p>
+          <p className="yl-set__loading">
+            <Sign>
+              <HistoryIcon />
+            </Sign>
+            Pages you open in the Browser show up here.
+          </p>
         ) : found.length === 0 ? (
-          <p className="yl-set__loading">No page called “{query.trim()}”</p>
+          <p className="yl-set__loading">
+            <Sign>
+              <GlobeIcon />
+            </Sign>
+            No page called “{query.trim()}”
+          </p>
         ) : (
           days.map(({ day, visits: of }) => (
             <div key={day} role="group" aria-label={day === today ? 'Today' : dayText(day, year)}>

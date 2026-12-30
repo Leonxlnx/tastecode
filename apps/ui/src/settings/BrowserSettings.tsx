@@ -1,6 +1,5 @@
 /**
- * Settings › Browser: the in-app Browser's extensions and what sites may use. Built from
- * Settings' own sheets, rows and switches, as Skills is:
+ * Settings › Browser: the in-app Browser's extensions and what sites may use. Built from Settings' own sheets, rows and switches, as Skills is:
  *
  * - History: the pages you opened (BrowserHistory.tsx).
  * - Extensions: each unpacked Chrome extension a row with its switch; the row opens to Remove
@@ -9,12 +8,13 @@
  * - Sites: each site that asked for the camera, microphone or notifications, with what it was
  *   given, and Forget, so it asks again.
  *
+ * A group with nothing in it says in one line what comes there, its words where the rows' are.
  * Desktop app only: the shell keeps both (apps/desktop browser-profile.ts).
  */
 import { Fold, FoldEach } from '../Fold'
 import { Acts } from './Acts'
 import { useEffect, useState } from 'react'
-import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
+import { CameraIcon, GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import {
   browserShell,
@@ -25,6 +25,7 @@ import {
 import { forgetVisits } from '../features/browser/history'
 import { Heading } from '../Settings'
 import { BrowserHistory } from './BrowserHistory'
+import { Sign } from './parts'
 import { useEscapeCloses } from './escape'
 import '../styles/features/browser-page.css'
 
@@ -188,8 +189,6 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
                 <RunningIcon kind="chase" />
                 Reading them…
               </p>
-            ) : extensions.length === 0 ? (
-              <p className="yl-set__loading">No extensions yet.</p>
             ) : null}
           </Fold>
           <FoldEach items={extensions ?? NONE} keyOf={(extension) => extension.folder}>
@@ -219,7 +218,12 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
                 Reading them…
               </p>
             ) : sites.length === 0 ? (
-              <p className="yl-set__loading">No site has asked for anything yet.</p>
+              <p className="yl-set__loading">
+                <Sign>
+                  <CameraIcon />
+                </Sign>
+                Sites that ask for your camera, microphone or notifications show up here.
+              </p>
             ) : null}
           </Fold>
           <FoldEach items={sites ?? NONE} keyOf={(entry) => entry.site}>

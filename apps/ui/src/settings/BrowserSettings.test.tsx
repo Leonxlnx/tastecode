@@ -88,7 +88,9 @@ describe('Settings › Browser', () => {
     act(() => host.querySelectorAll<HTMLButtonElement>('button[data-ink]')[0]!.click())
     await settle()
     expect(shell.removeBrowserExtension).toHaveBeenCalledWith('helper-1a2b3c4d')
-    expect(host.textContent).toContain('No extensions yet.')
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    // The row that adds one says enough by itself.
+    expect(host.textContent).toContain('Chrome extensionsAdd from a folder…')
 
     act(() =>
       [...host.querySelectorAll('button')]
@@ -104,7 +106,7 @@ describe('Settings › Browser', () => {
     act(() => button('Forget').click())
     await settle()
     expect(shell.forgetBrowserSite).toHaveBeenCalledWith('https://meet.example')
-    expect(host.textContent).toContain('No site has asked')
+    expect(host.textContent).toContain('Sites that ask for your camera')
   })
 
   it('reads the site permissions again after clearing the data, which forgets them', async () => {
@@ -127,7 +129,7 @@ describe('Settings › Browser', () => {
     expect(row!.matches('[inert]:not([data-open])')).toBe(true)
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
     expect(host.textContent).not.toContain('meet.example')
-    expect(host.textContent).toContain('No site has asked')
+    expect(host.textContent).toContain('Sites that ask for your camera')
   })
 
   it('reads them again also when clearing a session failed, and keeps Cleared when only that read fails', async () => {
@@ -146,7 +148,7 @@ describe('Settings › Browser', () => {
     openClear()
     await settle()
     expect(host.querySelector('.yl-set__end')).toBeNull()
-    expect(host.textContent).toContain('No site has asked')
+    expect(host.textContent).toContain('Sites that ask for your camera')
 
     shell.browserSitePermissions.mockRejectedValueOnce(new Error('gone'))
     openClear()
