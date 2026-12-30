@@ -225,18 +225,17 @@ export function GitHub() {
         )}
       </Fold>
       <Fold>
-        {first && problem && !reading && (
-          <p className="yl-set__hint yl-set__hint--after yl-set__hint--high" role="alert">
-            {problem.replace(/[.\s]+$/, '')}. What stands here is from before.
-          </p>
-        )}
-      </Fold>
-      <Fold>
-        {accounts.length > 0 && (
-          <p className="yl-set__hint yl-set__hint--after">
-            To sign out, run <code>gh auth logout</code>.
-          </p>
-        )}
+        {accounts.length > 0 &&
+          // One line in one place: what is below stays where it is.
+          (problem && !reading ? (
+            <p className="yl-set__hint yl-set__hint--after yl-set__hint--high" role="alert">
+              {problem.replace(/[.\s]+$/, '')}. What stands here is from before.
+            </p>
+          ) : (
+            <p className="yl-set__hint yl-set__hint--after">
+              To sign out, run <code>gh auth logout</code>.
+            </p>
+          ))}
       </Fold>
 
       <Heading title="Pull requests" />

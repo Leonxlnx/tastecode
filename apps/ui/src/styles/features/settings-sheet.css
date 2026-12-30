@@ -1633,6 +1633,11 @@
 
 /* GitHub's accounts are being read (settings/GitHub.tsx): said a little later than it starts, so that
    an answer that is there at once never flashes it. Its room is there from the first. */
+/* As tall as the first account, which has a name under its login. */
+.f-set__body .f-gh-under {
+  min-height: 53px;
+}
+
 .f-set__body .f-gh-under .yl-set__label {
   color: var(--nd-text-2);
   font-weight: 400;
