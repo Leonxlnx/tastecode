@@ -36,6 +36,7 @@ import {
   DESIGN_FOLLOW_UP_STARTS,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICES,
+  SUBAGENTS_FINISHED_LINE,
   WENT_ON_LINE,
   isGoOnPrompt,
   withoutLostTasksNotice,
@@ -1825,7 +1826,7 @@ function* importSteps(
           // as a prompt what finished sub-agents, or a crash, sent by itself: a line, no message.
           ...(importedChat && event.item.role === 'user' && event.item.text !== undefined
             ? isSubagentWakePrompt(event.item.text)
-              ? { type: 'notice' as const, role: undefined, text: 'Subagents finished' }
+              ? { type: 'notice' as const, role: undefined, text: SUBAGENTS_FINISHED_LINE }
               : isGoOnPrompt(event.item.text)
                 ? { type: 'notice' as const, role: undefined, text: WENT_ON_LINE }
                 : { text: shownWords(event.item.text) }

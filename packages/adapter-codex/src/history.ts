@@ -777,6 +777,7 @@ async function savedFiles(
   known: (file: string) => SavedFile | undefined,
 ): Promise<SavedFile[]> {
   const result: SavedFile[] = []
+  const packed: Array<{ file: string; archived: boolean; info: Stats }> = []
   async function walk(directory: string, archived: boolean): Promise<void> {
     let entries
     try {
@@ -795,12 +796,8 @@ async function savedFiles(
         }
         try {
           const info = await stat(file)
-          result.push({
-            file,
-            archived,
-            size: await plainSize(file, info),
-            mtimeMs: info.mtimeMs,
-          })
+          if (isPacked(file)) packed.push({ file, archived, info })
+          else result.push({ file, archived, size: info.size, mtimeMs: info.mtimeMs })
         } catch {
           /* A provider can archive or remove a file during discovery. */
         }
@@ -812,6 +809,15 @@ async function savedFiles(
       walk(path.join(home, name), name === 'archived_sessions'),
     ),
   )
+  // Each is opened for its size, and most old ones are packed.
+  for (let offset = 0; offset < packed.length; offset += 32) {
+    await Promise.all(
+      packed.slice(offset, offset + 32).map(async ({ file, archived, info }) => {
+        const size = await plainSize(file, info).catch(() => undefined)
+        if (size !== undefined) result.push({ file, archived, size, mtimeMs: info.mtimeMs })
+      }),
+    )
+  }
   return result
 }
 
