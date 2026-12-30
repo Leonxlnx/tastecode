@@ -1397,7 +1397,7 @@ export function ChatList({
     aim && `chat:${aim.id}`,
   ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
-    const { rows, hidden } = foldChats(all, first, selected)
+    const { rows, hidden } = foldChats(all, first, selected, view.sort === 'updated')
     const more = view.more.includes(key)
     return (
       <>

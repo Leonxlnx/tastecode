@@ -131,12 +131,13 @@ async function drag(title: string, path: { x: number; y: number }[], end: 'up' |
 const FIRST_FOUR = [
   'Wire agent sessions to the host',
   'Batch terminal output in the host',
-  'Permissions menu copy',
+  // Older, but it waits for you.
   'Open folder reads git branches',
+  'Permissions menu copy',
 ]
 
 describe('ordering a project’s chats', () => {
-  it('starts newest first', async () => {
+  it('starts with what goes on now, then the newest', async () => {
     await show()
     expect(titlesIn('yolren')).toEqual(FIRST_FOUR)
   })
@@ -199,7 +200,7 @@ describe('ordering a project’s chats', () => {
     localStorage.setItem(
       CLASSIC_CHAT_ORDER_KEY,
       JSON.stringify({
-        yolren: ['open-folder', 'permissions-copy', 'batch-output', 'agent-sessions'],
+        yolren: ['permissions-copy', 'open-folder', 'batch-output', 'agent-sessions'],
       }),
     )
     await show()

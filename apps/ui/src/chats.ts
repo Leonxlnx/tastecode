@@ -329,13 +329,25 @@ export type Hold = { id: string; status: ChatStatus }
 
 export const FIRST = { project: 4, group: 8 } as const
 
-/** Fold consecutive quiet chats together so Show more preserves the chosen sort order. */
-export function foldChats(chats: Chat[], first: number, selected: string | null) {
+/**
+ * Fold consecutive quiet chats together so Show more preserves the chosen sort order. `lifted`:
+ * what goes on now was put on top (`rankOf`). It then takes no room from the chats it came past:
+ * the ones last used are in sight as they were.
+ */
+export function foldChats(chats: Chat[], first: number, selected: string | null, lifted = false) {
   const rows: (Chat | Chat[])[] = []
+  const going: Chat[] = []
   let hidden = 0
   for (const [index, chat] of chats.entries()) {
+    const past = index < first + going.length ? going.filter((one) => cameLater(chat, one)) : []
     const active = chat.status === 'running' || chat.status === 'waiting'
-    if (index < first || chat.id === selected || active || chat.status === 'ready' || chat.unread) {
+    if (
+      index - past.length < first ||
+      chat.id === selected ||
+      active ||
+      chat.status === 'ready' ||
+      chat.unread
+    ) {
       rows.push(chat)
     } else {
       const last = rows.at(-1)
@@ -343,9 +355,14 @@ export function foldChats(chats: Chat[], first: number, selected: string | null)
       else rows.push([chat])
       hidden++
     }
+    if (lifted && isGoing(chat)) going.push(chat)
   }
   return { rows, hidden }
 }
+
+/** Whether `a` was used after `b`, by their times alone. */
+const cameLater = (a: Chat, b: Chat) =>
+  a.updated > b.updated || (a.updated === b.updated && a.id.localeCompare(b.id) < 0)
 
 /** Its agent works, or stands still until you answer. A command left running after a turn (a
     local server) is no work to look for. */
