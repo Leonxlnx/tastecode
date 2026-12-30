@@ -29,18 +29,18 @@ describe('commands an agent leaves running', () => {
     createdAt: Date.now(),
   })
   const setUp = () => {
-    let live: LiveProcessInfo[] = []
+    let live: LiveProcessInfo[] | undefined = []
     const ended: string[] = []
     const killed: number[] = []
     const left = new LeftRunningCommands({
       pid: () => 10,
       changed: (ids) => ended.push(...ids),
       list: async () => live,
-      alive: (pid) => live.some((one) => one.pid === pid),
+      alive: (pid) => live?.some((one) => one.pid === pid) === true,
       end: (pid) => void killed.push(pid),
     })
     left.ready()
-    return { left, ended, killed, now: (rows: LiveProcessInfo[]) => (live = rows) }
+    return { left, ended, killed, now: (rows?: LiveProcessInfo[]) => (live = rows) }
   }
   /** A turn whose only command starts now and is over a second later. */
   const turn = async (left: LeftRunningCommands, id = 'c1', text = 'npm run dev') => {
@@ -161,6 +161,22 @@ describe('commands an agent leaves running', () => {
     now([...live, row(20, 12, 1_050_000)])
     await left.stop('c1')
     expect(killed).toEqual([12, 20])
+  })
+
+  it('keeps one it could not stop, as nobody could say what runs', async () => {
+    const { left, ended, killed, now } = setUp()
+    now([row(12, 10, 1_000_200)])
+    await turn(left)
+    now(undefined)
+    await expect(left.stop('c1')).rejects.toThrow('could not be stopped')
+    expect({ rows: left.rows().length, ended, killed }).toEqual({ rows: 1, ended: [], killed: [] })
+    now([row(12, 10, 1_000_200)])
+    await left.stop('c1')
+    expect({ rows: left.rows().length, ended, killed }).toEqual({
+      rows: 0,
+      ended: ['c1'],
+      killed: [12],
+    })
   })
 
   it('forgets them with the agent’s process', async () => {

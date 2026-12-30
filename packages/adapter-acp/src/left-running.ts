@@ -102,7 +102,9 @@ export class LeftRunningCommands {
   async stop(id: string): Promise<void> {
     const row = this.#rows.get(id)
     if (!row) return
-    const live = (await this.#deps.list()) ?? []
+    const live = await this.#deps.list()
+    // On a computer this busy nobody knows what runs: the row stays, to stop it with later.
+    if (!live) throw new Error('This command could not be stopped just now. Try again.')
     // A number may have been given to another program since: only the same start is the same one.
     const roots = row.processes.filter(({ pid, startedAtMs }) =>
       live.some((one) => one.pid === pid && one.startedAtMs === startedAtMs),
