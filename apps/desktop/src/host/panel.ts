@@ -82,9 +82,11 @@ async function gitOutput(args: string[], cwd: string, input?: string): Promise<s
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
-async function ignoredIn(path: string, entries: { name: string; dir: boolean }[]) {
+async function ignoredIn(path: string, entries: { name: string; dir: boolean; link: boolean }[]) {
   if (!entries.length) return new Set<string>()
-  const asked = entries.map((one) => (one.dir ? `${one.name}/` : one.name))
+  // A link is one for git, wherever it leads: with a slash behind it git ends there and says
+  // nothing of the names after it.
+  const asked = entries.map((one) => (one.dir && !one.link ? `${one.name}/` : one.name))
   // Told and answered as they are: as words of the command a large folder's names don't fit on
   // Windows, and git answers a name with an umlaut in quotes and numbers.
   const out = await gitOutput(['check-ignore', '-z', '--stdin'], path, asked.join('\0'))
@@ -129,15 +131,16 @@ export async function listFolder(
       found
         .filter((one) => !HIDDEN.has(one.name))
         .map(async (one) => {
-          const dir = one.isSymbolicLink()
+          const link = one.isSymbolicLink()
+          const dir = link
             ? await leadsToFolder(join(path, one.name), root, looked)
             : one.isDirectory()
-          return { name: one.name, dir }
+          return { name: one.name, dir, link }
         }),
     )
     const ignored = await ignoredIn(path, shown)
     const entries = shown
-      .map((one) => ({ ...one, ignored: ignored.has(one.name) }))
+      .map(({ name, dir }) => ({ name, dir, ignored: ignored.has(name) }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || byName.compare(a.name, b.name))
     return { entries }
   } catch (error) {

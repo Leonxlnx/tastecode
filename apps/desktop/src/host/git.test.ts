@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -327,6 +328,25 @@ describe('a repository that arrives with its own config', () => {
     const { entries } = await listFolder(folder, repo)
     expect(entries.filter((one) => one.ignored).map((one) => one.name)).toEqual(ignored)
     expect(entries).toHaveLength(704)
+  }, 60_000)
+
+  it('knows the ignored ones beside a link to a folder', async () => {
+    const folder = path.join(repo, 'linked')
+    mkdirSync(path.join(folder, 'releases'), { recursive: true })
+    mkdirSync(path.join(folder, 'node_modules'))
+    writeFileSync(path.join(folder, '.gitignore'), '*.log\nnode_modules/\nlatest\n')
+    for (const name of ['a.log', 'z.log']) writeFileSync(path.join(folder, name), '')
+    // Windows lets anybody make a junction, but not a link.
+    for (const name of ['current', 'latest'])
+      symlinkSync(path.join(folder, 'releases'), path.join(folder, name), 'junction')
+    const { entries } = await listFolder(folder, repo)
+    expect(entries.filter((one) => one.ignored).map((one) => one.name)).toEqual([
+      'latest',
+      'node_modules',
+      'a.log',
+      'z.log',
+    ])
+    expect(entries).toContainEqual({ name: 'current', dir: true, ignored: false })
   }, 60_000)
 
   it('leaves out a submodule the repository says to ignore, which no commit takes', async () => {
