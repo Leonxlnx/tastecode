@@ -967,7 +967,8 @@ export function PullRequests({
     setReads((n) => n + 1)
     if (next.state === 'ok') {
       const list = { ...next, prs: withKnown(next.prs) }
-      still.hold(() => prsNow.current)
+      // Only rows that are there can keep their places: the first list is shown as it comes.
+      if (prsNow.current.length) still.hold(() => prsNow.current)
       cache = { answer: list, at: Date.now(), account, folders: where }
       setAnswer(list)
       setTrouble(null)

@@ -956,6 +956,16 @@ describe('the list, read again by itself', () => {
     expect(under('Yours')).toEqual(['Change 2', 'Change 1'])
   })
 
+  it('shows the first list as it comes, also with the pointer where it will be', async () => {
+    fakePr({ number: 1 })
+    github.hold = 'prs.list'
+    await draw()
+    await point('pointermove')
+    letGo()
+    await settle(1)
+    expect(under('Yours')).toEqual(['Change 1'])
+  })
+
   it('never keeps another account’s rows', async () => {
     fakePr({ number: 3, author: 'you-at-work' })
     await again(await twoOfYours())
