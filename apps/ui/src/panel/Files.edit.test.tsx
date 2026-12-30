@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { EditorView } from '@codemirror/view'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -34,22 +36,36 @@ const desktop = vi.hoisted(() => ({
   on: () => () => {},
   send: () => {},
 }))
+/** A disk that takes its time, and how often it was asked for a folder. */
+const slow = { ms: 0, asked: 0 }
 vi.mock('../host', () => ({
   host: desktop,
   // The code editors on this computer: none.
   request: async () => ({ editors: [] }),
-  listFolder: async (dir: string) => ({
-    ...(shut.has(dir) ? { error: 'EACCES' } : {}),
-    entries: [
-      ...new Map(
-        [...disk.keys()]
-          .filter((path) => path.startsWith(`${dir}/`))
-          .map((path) => path.slice(dir.length + 1).split('/'))
-          .map(([name, ...more]) => [name!, { name: name!, dir: more.length > 0, ignored: false }]),
-      ).values(),
-    ],
+  listFolder: async (dir: string) => {
+    slow.asked++
+    if (slow.ms) await new Promise((done) => setTimeout(done, slow.ms))
+    return {
+      ...(shut.has(dir) ? { error: 'EACCES' } : {}),
+      entries: [
+        ...new Map(
+          [...disk.keys()]
+            .filter((path) => path.startsWith(`${dir}/`))
+            .map((path) => path.slice(dir.length + 1).split('/'))
+            .map(([name, ...more]) => [
+              name!,
+              { name: name!, dir: more.length > 0, ignored: false },
+            ]),
+        ).values(),
+      ],
+    }
+  },
+  listAllFiles: async (dir: string) => ({
+    files: [...disk.keys()]
+      .filter((path) => path.startsWith(`${dir}/`))
+      .map((path) => path.slice(dir.length + 1)),
+    truncated: false,
   }),
-  listAllFiles: async () => ({ files: [], truncated: false }),
   readChanges: async (root: string) => ({ repo: false, root, branch: null, files: [] }),
   readFile: async (path: string) => {
     const now = disk.get(path)
@@ -68,7 +84,7 @@ vi.mock('../host', () => ({
   },
 }))
 /** `items`: what the chat asked from the editor holds. */
-const chat = { cwd: A, items: [] as { kind: string; state: string }[] }
+const chat = { cwd: A, state: 'idle', items: [] as { kind: string; state: string }[] }
 const chatListeners = new Set<() => void>()
 vi.mock('../chat/store', async () => {
   const { useSyncExternalStore } = await import('react')
@@ -77,12 +93,15 @@ vi.mock('../chat/store', async () => {
     return () => chatListeners.delete(listener)
   }
   const useCwd = () => useSyncExternalStore(listen, () => chat.cwd)
+  const useWork = () => useSyncExternalStore(listen, () => chat.state)
   return {
     useCurrentChat: () => 'c1',
     useSummary: (id: string | null) => {
       const cwd = useCwd()
-      return id ? { id, cwd, title: 'A chat', state: 'idle' } : null
+      const state = useWork()
+      return id ? { id, cwd, title: 'A chat', state } : null
     },
+    chatNow: () => ({ data: { items: [] } }),
     useChat: () => ({ items: useSyncExternalStore(listen, () => chat.items) }),
     useChatInfo: () => null,
     sendMessage: () => 'c1',
@@ -170,6 +189,7 @@ beforeEach(() => {
   written.length = 0
   delete answers.write
   chat.cwd = A
+  chat.state = 'idle'
   chat.items = []
   desktop.available = false
   place = document.createElement('div')
@@ -428,6 +448,113 @@ describe('the field a new file or folder is named in', () => {
     expect(field()).not.toBeNull()
     expect(filter.value).toBe('')
   })
+
+  it('lets a found file keep its name where its folder is long', async () => {
+    const deep = `${A}/packages/application-shell/src/features/authentication`
+    put(`${deep}/confirmation-dialog.tsx`, 'one')
+    put(`${A}/confirm.md`, 'two')
+    await draw()
+    const filter = place.querySelector<HTMLInputElement>('.yl-filter__bar input')!
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(filter, 'confirm')
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle(300)
+    const named = (text: string) =>
+      [...place.querySelectorAll('.yl-filter__list .yl-tree__name')].find(
+        (one) => one.textContent === text,
+      )!
+    // The folder gives way first; a file with none beside it has the whole row.
+    expect(named('confirmation-dialog.tsx').classList.contains('yl-filter__name')).toBe(true)
+    expect(named('confirm.md').classList.contains('yl-filter__name')).toBe(false)
+    const css = readFileSync(join(import.meta.dirname, '../styles/panel.css'), 'utf8')
+    expect(css.match(/\.yl-filter__name \{([^}]*)\}/)?.[1]).toMatch(/flex:\s*none/)
+  })
+})
+
+describe('back in a folder', () => {
+  const B = 'E:/work/b'
+  beforeEach(() => {
+    put(`${A}/src/lib/one.ts`, 'one')
+    put(`${A}/readme.md`, 'read me')
+    put(`${B}/two.ts`, 'two')
+  })
+
+  it('has its folders open as they were left, and what came there since', async () => {
+    await draw()
+    await press(row(`${A}/src`))
+    await press(row(`${A}/src/lib`))
+    await turnTo(B)
+    expect(row(`${B}/two.ts`)).not.toBeNull()
+    expect(row(`${A}/src`)).toBeNull()
+    put(`${A}/src/lib/new.ts`, 'new')
+    await turnTo(A)
+    await settle()
+    expect(row(`${A}/src/lib`)!.getAttribute('aria-expanded')).toBe('true')
+    expect(row(`${A}/src/lib/one.ts`)).not.toBeNull()
+    expect(row(`${A}/src/lib/new.ts`)).not.toBeNull()
+  })
+
+  it('has the file open that was read there, or the tree where that is gone', async () => {
+    await draw()
+    await openFile(`${A}/readme.md`)
+    await turnTo(B)
+    expect(place.querySelector('.yl-fs[data-viewing]')).toBeNull()
+    await turnTo(A)
+    await editorUp()
+    expect(words()).toBe('read me')
+    await turnTo(B)
+    disk.delete(`${A}/readme.md`)
+    await turnTo(A)
+    await settle()
+    expect(place.querySelector('.yl-fs[data-viewing]')).toBeNull()
+    expect(row(`${A}/src`)).not.toBeNull()
+  })
+})
+
+it('shows what the agent makes while its turn is still at work', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+  try {
+    put(`${A}/plan.md`, 'plan')
+    chat.state = 'running'
+    await act(async () => root.render(<Panel />))
+    await pass(0)
+    expect(row(`${A}/plan.md`)).not.toBeNull()
+    put(`${A}/made.ts`, 'made')
+    await pass(4500)
+    expect(row(`${A}/made.ts`)).not.toBeNull()
+    // Nobody at work: nothing is asked of the disk again and again.
+    chat.state = 'idle'
+    await act(async () => chatListeners.forEach((listener) => listener()))
+    await pass(0)
+    put(`${A}/later.ts`, 'later')
+    await pass(20_000)
+    expect(row(`${A}/later.ts`)).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('waits longer between two looks where the open folders are slow to read', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+  try {
+    put(`${A}/plan.md`, 'plan')
+    chat.state = 'running'
+    slow.ms = 6000
+    slow.asked = 0
+    await act(async () => root.render(<Panel />))
+    await pass(20_000)
+    // The next look comes four times as long after the first as that one took.
+    expect(slow.asked).toBe(1)
+    await pass(11_000)
+    expect(slow.asked).toBe(2)
+  } finally {
+    slow.ms = 0
+    vi.useRealTimers()
+  }
 })
 
 it('shows what was made elsewhere once the window is back', async () => {

@@ -97,6 +97,19 @@ describe('the row as it is measured', () => {
     expect(least).toEqual(all)
   })
 
+  it('keeps the account and the access mode beside a model whose name is a sentence', () => {
+    rects()
+    const row = rowOf(true)
+    const usual = measureRow(row)!
+    const name = row.querySelector('.yl-chat__part--model .nd-swap__measure')!
+    name.setAttribute('data-w', '220')
+    const long = measureRow(row)!
+    expect(long.account).toBe(usual.account + 220 - 56)
+    // From there on the name takes what the others leave, and says how much of it there is.
+    name.setAttribute('data-w', '460')
+    expect(measureRow(row)).toEqual({ ...long, model: 460 })
+  })
+
   it('says how wide the effort is up to its mode’s name', () => {
     rects()
     expect(measureRow(rowOf(true))?.short).toBe(63)

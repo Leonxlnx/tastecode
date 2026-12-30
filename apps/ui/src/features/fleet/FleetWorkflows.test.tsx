@@ -177,6 +177,8 @@ describe('the workflows', () => {
       },
     ])
     expect(FleetActionSchema.safeParse(asked('save')[0]).success).toBe(true)
+    // It folds away (Fold.tsx).
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 280)))
     expect(el.querySelector('form')).toBeNull()
   })
 

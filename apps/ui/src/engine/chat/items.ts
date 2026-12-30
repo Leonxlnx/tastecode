@@ -8,6 +8,7 @@
  * which this stands in for.
  */
 import type { ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
+import { shownCommand, withoutProject } from '../../chat/command-words'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { parseJsonSequence } from '../lib/tool-call-text.js'
@@ -15,6 +16,7 @@ import { plainOutput } from './ansi'
 import { capped, parseDiff, type FileDiff } from './diff'
 import { failureOf } from './failure'
 import { helperOf } from './helpers'
+import { knownTool, labelledTool, patchedFile, scriptCalls } from './known-tools'
 import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
@@ -83,11 +85,20 @@ export function oneLine(text: string, most = 240): string {
   return end < 0 ? line : `${line} …`
 }
 
-/** A command as a row carries it: its first line to show, and all of it when that isn't all. */
-export function commandWords(command: string | undefined): { detail?: string; full?: string } {
+/** A command that is only the name of the tool that would run it (its call said no more yet). */
+const NO_COMMAND =
+  /^(?:command|commands|terminal|shell|execute|run_?(?:terminal_?)?(?:command|cmd))$/i
+
+/** A command as a row carries it: the first line of what is really run, in the words a person
+    would type (chat/command-words.ts), and all of it as it came when that isn't all. */
+export function commandWords(
+  command: string | undefined,
+  cwd: string,
+): { detail?: string; full?: string } {
   const whole = command?.trim() ?? ''
-  const detail = oneLine(whole)
-  return { ...(detail ? { detail } : {}), ...(whole !== detail ? { full: whole } : {}) }
+  if (!whole || NO_COMMAND.test(whole)) return {}
+  const detail = oneLine(shownCommand(whole, cwd))
+  return { detail, ...(whole !== detail ? { full: whole } : {}) }
 }
 
 /** An address without its scheme. */
@@ -277,12 +288,56 @@ export function askedWith(
   return lines.length > 0 ? { full: lines.join('\n') } : {}
 }
 
+/** Names that are letters, not words. */
+const LETTERS =
+  /\b(?:ai|api|ci|cpu|css|csv|gpu|html|http|id|ip|json|mcp|pdf|pr|sql|ssh|ui|url|xml)\b/g
+
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
     "List issues". */
 function plain(name: string): string {
   const last = name.startsWith('mcp__') ? (name.split('__').pop() ?? name) : name
-  const words = last.replace(/[._-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
-  return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
+  const words = last
+    .replace(/[._-]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+    .toLowerCase()
+    .replace(LETTERS, (letters) => letters.toUpperCase())
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** An MCP server's name for people: "claude_ai_Gmail" is "Gmail"; none for one that is an id. */
+const serverName = (server: string) =>
+  isId(server) ? '' : server.replace(/^claude_ai_/, '').replace(/[_-]+/g, ' ')
+
+/** What only programs read: an id, a key, a number of one. */
+function isId(value: string): boolean {
+  const text = value.trim()
+  return (
+    /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(text) ||
+    /^(?:[a-z]{2,10}[_-])?(?=\S*\d)[\da-z]{16,}$/i.test(text) ||
+    /^(?:call|toolu|msg|item|cell|sess|session|thread|bash|shell|task|agent|req|resp|run)[_-]\w*\d\w*$/i.test(
+      text,
+    ) ||
+    /^\d+$/.test(text)
+  )
+}
+
+/** Fields that name no thing a person reads, or one that nobody should. */
+const NOT_ABOUT =
+  /(?:^|_)ids?$|(?<=[a-z])Ids?$|^id$|[Tt]oken|[Cc]ursor|[Ss]ecret|[Pp]assw(?:or)?d|(?:api|API)_?[Kk]ey|[Cc]redential/
+
+/** The one thing a call of an unknown tool is about, in words: no id, no data in its place, and
+    the project's files by their place in it. */
+function about(args: Record<string, unknown> | unknown[] | undefined, cwd: string): string {
+  if (!args) return ''
+  const said = (value: unknown) =>
+    typeof value === 'string' && value.trim() && !isId(value) && !/^\s*[[{<]/.test(value)
+  const kept = Array.isArray(args)
+    ? args.filter(said)
+    : Object.fromEntries(
+        Object.entries(args).filter(([name, value]) => said(value) && !NOT_ABOUT.test(name)),
+      )
+  return withoutProject(toolArgumentSnippet(kept) ?? '', cwd)
 }
 
 /** What a step gave, to read: of a long text its start. */
@@ -320,12 +375,28 @@ const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
 /** The tools that run a command, by the names agents give them: each reads as a command does. */
 const SHELL =
-  /^(?:bash|sh|zsh|shell|local_?shell|powershell|pwsh|cmd|terminal|exec|execute|(?:exec|run|execute)_?(?:shell_?|terminal_?)?(?:command|cmd))$/i
+  /^(?:bash|sh|zsh|(?:local_?)?shell|(?:shell|terminal)_?command|powershell|pwsh|cmd|terminal|exec|execute|(?:exec|run|execute)_?(?:shell_?|terminal_?)?(?:command|cmd))$/i
 
 /** The command of such a call: one text, or its words in a list. */
 function commandIn(fields: Record<string, unknown>): string {
   const said = fields['command'] ?? fields['cmd'] ?? fields['script']
   return Array.isArray(said) ? said.filter((part) => typeof part === 'string').join(' ') : str(said)
+}
+
+/** Whether a call gives a script to run where another gives a command: some agents run all their
+    tools from one. */
+const isScript = (call: { name: string; args: unknown }) =>
+  call.args === undefined && /^(?:functions\.)?(?:exec|execute)$/i.test(call.name)
+
+/** The kinds of steps an agent's script starts, each of which has a row of its own once it is told
+    of (mirror.ts); undefined for any other step. */
+export function startedBy(item: Item): ReadonlySet<Item['type']> | undefined {
+  if (item.type !== 'tool_call' || item.subagent || !item.text) return undefined
+  if (!isScript(parseToolCall(item.text))) return undefined
+  const kinds = (scriptCalls(item.text)?.tools ?? []).map((name): Item['type'] =>
+    SHELL.test(name) ? 'command' : /^apply_?patch$/i.test(name) ? 'file_change' : 'tool_call',
+  )
+  return new Set(kinds)
 }
 
 /** What a call is: its kind, a short name for what it does, and what it does it to. The row
@@ -374,6 +445,20 @@ export function describe(
         title: TOOL.agent,
         ...some(oneLine(str(fields['description']) || str(fields['prompt']), 120)),
       }
+    case 'Workflow':
+      // Its script says what it is for; the script itself is no line for a row.
+      return {
+        tool: 'agent',
+        title: TOOL.workflow,
+        ...some(
+          oneLine(
+            saidInScript(str(fields['script']), 'description') ||
+              str(fields['name']) ||
+              saidInScript(str(fields['script']), 'name'),
+            120,
+          ),
+        ),
+      }
     case 'Skill':
       return { tool: 'other', title: TOOL.skill, ...some(shownSkill(str(fields['skill']))) }
     case 'ToolSearch':
@@ -387,7 +472,17 @@ export function describe(
     case 'plan_file':
       return { tool: 'other', title: TOOL.planFile, ...some(baseName(str(fields['file_path']))) }
   }
-  if (SHELL.test(name)) return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields)) }
+  const call = name.replace(/^functions\./, '')
+  if (SHELL.test(call))
+    return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields), cwd) }
+  const say = {
+    cwd,
+    file: (path: string) => label(path, cwd),
+    site: (url: string) => oneLine(site(url)),
+    line: (text: string) => oneLine(text, 120),
+  }
+  const known = knownTool(call, fields, say) ?? labelledTool(call, fields, say)
+  if (known) return known
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()
   const tool: ChatToolKind = /web|fetch|browse|url|http/.test(lower)
@@ -404,11 +499,51 @@ export function describe(
     if (words) return words
     return { tool, title: plain(own) || own, detail: PRODUCT_NAME }
   }
+  // A call without a name is told by what stands in its place: an id, or its data.
+  if (!server && (isId(name) || /^\s*[[{"]/.test(name)))
+    return { tool: 'other', title: TOOL.some, ...some(about(args, cwd)) }
+  // Words already, which the agent chose for its step ("Reading src/App.tsx"): as they are.
+  if (!server && /\s/.test(name))
+    return { tool, title: capital(labelWords(name, cwd)), ...some(about(args, cwd)) }
+  // `server.tool` or `server__tool`, as some agents name an MCP server's.
+  const parts = server ? undefined : /^([\w-]+?)(?:\.|__)([\w-]+)$/.exec(name)
+  const [, from = server, last = name] = parts ?? []
   return {
     tool,
-    title: plain(name) || name,
-    ...some(server || toolArgumentSnippet(args) || ''),
+    title: plain(last) || name.trim() || TOOL.some,
+    ...some(serverName(from) || (server ? '' : about(args, cwd))),
   }
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+/** An agent's own words for a step, on one line: without the marks around code, and with the
+    project's files by their place in it. */
+const labelWords = (text: string, cwd: string) =>
+  withoutProject(oneLine(text, 160).replace(/`([^`]*)`/g, '$1'), cwd)
+
+/** The words of a script that calls the tools itself: the command it runs, else what it does
+    with the first of them. */
+function scriptWords(
+  text: string,
+  cwd: string,
+): { tool: ChatToolKind; title: string; detail?: string; full?: string } {
+  const calls = scriptCalls(text)
+  const [command, ...others] = calls?.commands ?? []
+  if (command) {
+    const { detail = '', full } = commandWords(command, cwd)
+    const all = [full ?? detail, ...others].join('\n')
+    return {
+      tool: 'run',
+      title: TOOL.run,
+      detail: others.length > 0 ? `${detail} and ${others.length} more` : detail,
+      ...(all === detail ? {} : { full: all }),
+    }
+  }
+  if (calls?.patched) return { tool: 'edit', title: TOOL.edit, detail: label(calls.patched, cwd) }
+  const [name] = calls?.tools ?? []
+  if (!name || SHELL.test(name)) return { tool: 'other', title: TOOL.script }
+  return describe(name, undefined, cwd)
 }
 
 /** The record of an answer with a value before it, wherever its envelope put it (text in JSON). */
@@ -470,15 +605,23 @@ function appUndo(
 const stateOf = (item: Item): ToolRow['state'] =>
   item.status === 'started' ? 'running' : item.status === 'failed' ? 'failed' : 'done'
 
+/** What a workflow's script says of itself, in the plain words its first lines must begin with. */
+const saidInScript = (script: string, key: string) =>
+  new RegExp(`\\b${key}:\\s*(['"\`])((?:\\\\.|(?!\\1)[^\\\\\\n])+)\\1`)
+    .exec(script.slice(0, 4000))?.[2]
+    ?.replace(/\\(.)/g, '$1')
+    .trim() ?? ''
+
 function helper(id: string, item: Item, agent: Subagent): ToolRow {
   const about = agent.description || agent.name
   const output = clip(agent.summary)
+  const name = parseToolCall(item.text).name || 'agent'
   return {
     id,
     kind: 'tool',
     tool: 'agent',
-    name: parseToolCall(item.text).name || 'agent',
-    title: TOOL.agent,
+    name,
+    title: name === 'Workflow' ? TOOL.workflow : TOOL.agent,
     ...(about ? { detail: oneLine(about, 120) } : {}),
     state:
       agent.state === 'running'
@@ -505,7 +648,9 @@ function decorateToolRow(row: ToolRow, item: Item): ToolRow {
   if (item.durationMs !== undefined) row.ms = Math.round(item.durationMs)
   if (row.state !== 'failed') return row
   if (item.exitCode) row.exit = item.exitCode
-  const why = failureOf(item.type, item.type === 'file_change' ? item.text : row.output)
+  // A command that came as a tool's call says what went wrong as one, not by its first line.
+  const type = row.tool === 'run' ? 'command' : item.type
+  const why = failureOf(type, type === 'file_change' ? item.text : row.output)
   if (why) row.why = why
   return row
 }
@@ -595,7 +740,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
       tool: 'run',
       name: 'shell',
       title: TOOL.run,
-      ...commandWords(item.command),
+      ...commandWords(item.command, cwd),
       state: failed ? 'failed' : stateOf(item),
       ...clipEnd(item.exitCode ? item.text?.replace(EXIT_LINE, '') : item.text),
       ...(page ? { page } : {}),
@@ -623,14 +768,23 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'tool_call') {
     if (item.subagent) return helper(id, item, item.subagent)
     const call = parseToolCall(item.text)
-    const said = describe(call.name, call.args, cwd)
+    const patched = /^apply_?patch$/i.test(call.name) ? patchedFile(item.text ?? '') : undefined
+    const said = isScript(call)
+      ? scriptWords(item.text!, cwd)
+      : patched
+        ? { tool: 'edit' as const, title: TOOL.edit, detail: label(patched, cwd) }
+        : describe(call.name, call.args, cwd)
+    // Some name what they look at after the call, where its answer stands.
+    const named =
+      said.title === TOOL.picture && !said.detail && /^[^\n]{1,120}$/.test(call.output ?? '')
     return {
       id,
       kind: 'tool',
       name: call.name,
       ...said,
+      ...(named ? { detail: baseName(call.output!) } : {}),
       state: stateOf(item),
-      ...(said.tool === 'run' ? clipEnd : clip)(call.output),
+      ...(named ? {} : (said.tool === 'run' ? clipEnd : clip)(call.output)),
       ...appUndo(call.name, item.text, item.status),
     }
   }

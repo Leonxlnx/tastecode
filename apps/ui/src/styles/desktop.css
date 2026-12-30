@@ -3330,10 +3330,21 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-mpi__title {
   min-width: 0;
+  /* What swaps here never lies over the list beside the card. */
+  overflow-x: clip;
 }
 
 .yl-mpi__name {
   font: 500 14px / 17px var(--font-ui);
+}
+
+.yl-mpi__whole {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 .yl-mpi__provider {
@@ -5233,10 +5244,6 @@ html[data-away] .yl-working {
   overflow-wrap: anywhere;
 }
 
-.yl-slash__about-name .yl-slash__about-hint {
-  white-space: nowrap;
-}
-
 .yl-slash__about-hint {
   margin-left: 5px;
   color: var(--nd-text-3);
@@ -5539,8 +5546,8 @@ html[data-away] .yl-working {
   transition: color 120ms ease;
 }
 
-.yl-np__where--btn:hover .yl-np__path,
-.yl-np__choose:hover .yl-np__path {
+.yl-np__where--btn:hover:not(:disabled) .yl-np__path,
+.yl-np__choose:hover:not(:disabled) .yl-np__path {
   color: var(--nd-text-2);
 }
 
@@ -6183,6 +6190,38 @@ html[data-away] .yl-working {
   font-variant-numeric: tabular-nums;
 }
 
+/* A sign-in's code, and in its place for a moment that it is copied (CopyCode.tsx). */
+.yl-copycode {
+  display: inline-grid;
+  place-items: center;
+}
+
+.yl-copycode > span {
+  grid-area: 1 / 1;
+}
+
+.yl-copycode[data-said] > :first-child {
+  visibility: hidden;
+}
+
+/* A long repository name is cut before its number, and leaves the title its room. */
+.yl-pr__repo--pr {
+  display: flex;
+  gap: 4px;
+  max-width: 26%;
+}
+
+.yl-pr__repo--pr > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+}
+
+.yl-pr__repo--pr > span {
+  flex: none;
+}
+
 .yl-pr__who {
   display: grid;
   flex: none;
@@ -6210,7 +6249,8 @@ html[data-away] .yl-working {
 
 .yl-pr__time {
   flex: none;
-  min-width: 34px;
+  /* As wide as "Yesterday", so what stands before it is one column. */
+  min-width: 54px;
   color: var(--nd-text-3);
   font: 400 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -6549,15 +6589,23 @@ html[data-away] .yl-working {
 }
 
 .yl-prd__repo {
+  display: flex;
   min-width: 0;
-  overflow: hidden;
   color: var(--nd-text-2);
   font: 400 13px / 16px var(--font-ui);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* A long name is cut, never the number after it. */
+.yl-prd__repo > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+}
+
 .yl-prd__repo > span {
+  flex: none;
   margin-left: 5px;
   color: var(--nd-text-3);
   font-variant-numeric: tabular-nums;

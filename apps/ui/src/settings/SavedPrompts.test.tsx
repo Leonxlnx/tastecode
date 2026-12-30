@@ -17,6 +17,7 @@ vi.mock('../features/prompts/prompts', async (real) => ({
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 const { SavedPrompts } = await import('./SavedPrompts')
+const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLElement
@@ -119,4 +120,29 @@ it('removes one only after asking, and shows nothing where none can be kept', ()
   expect(fake.removed).toHaveBeenCalledWith('p1')
   show({ available: false })
   expect(host.textContent).toBe('')
+})
+
+// The next, empty one opened with why the last one was not kept.
+it('says a refusal in the form it was of, not in the next one', () => {
+  show({ failed: 'There is room for 200 saved prompts.' })
+  act(() => button('New prompt').click())
+  expect(host.querySelector('form [role="alert"]')).toBeNull()
+})
+
+// Escape closed all of Settings, and what was typed went with it.
+it('has Escape close the form or the question first', () => {
+  const escape = () => {
+    let closed = false
+    act(() => void (closed = closeInnermost()))
+    return closed
+  }
+  show({ list: [REVIEW] })
+  act(() => button('New prompt').click())
+  expect(escape()).toBe(true)
+  expect(host.querySelector('form')!.closest('[inert]')).not.toBeNull()
+  act(() => button('Remove').click())
+  expect(host.textContent).toContain('Remove Review?')
+  expect(escape()).toBe(true)
+  expect(host.textContent).not.toContain('Remove Review?')
+  expect(escape()).toBe(false)
 })

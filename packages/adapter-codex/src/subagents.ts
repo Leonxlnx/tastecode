@@ -165,7 +165,9 @@ export class CodexSubagents {
         const started = ChildTurnStartSchema.safeParse(params)
         if (started.success) run.turnId = started.data.turn.id
         if (run.subagent.state === 'running') return
-        run.subagent = { ...run.subagent, state: 'running' }
+        // Its last answer and tool say nothing of what it does now.
+        const { summary: _answer, lastTool: _tool, ...kept } = run.subagent
+        run.subagent = { ...kept, state: 'running' }
         this.#onChange?.()
         this.#flush(run)
         return

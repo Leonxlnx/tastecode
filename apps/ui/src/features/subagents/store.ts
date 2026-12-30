@@ -84,3 +84,9 @@ export function useHelperTalk(
   }, [chat, item, as, open, transcript, asking])
   return as
 }
+
+/** Stops these helpers of a chat and nothing else: its agent goes on. */
+export function stopHelpers(chat: string, helpers: readonly ChatHelper[]) {
+  const items = helpers.filter((helper) => helper.stops && !helper.stopping).map((one) => one.item)
+  if (items.length > 0) host.send({ type: 'chat.helperStop', chat, items })
+}

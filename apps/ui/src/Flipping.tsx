@@ -5,6 +5,8 @@ import { reducedMotion } from './pages/motion'
 type Props = HTMLAttributes<HTMLDivElement> & {
   /** What is listed now, in its order. A change of it is what moves the rows. */
   of: string
+  /** Called with the list as it was, just before it changes: the time to see where rows stand. */
+  onLeave?: () => void
   /** Called with the list as it is now and nothing gliding yet: the time to scroll in it. */
   onSettle?: () => void
 }
@@ -20,6 +22,7 @@ export class Flipping extends Component<Props> {
 
   override getSnapshotBeforeUpdate(was: Props): Snapshot | null {
     const box = this.box.current
+    if (was.of !== this.props.of) this.props.onLeave?.()
     if (was.of === this.props.of || !box || document.hidden || reducedMotion()) return null
     return box.checkVisibility?.({ visibilityProperty: true }) === false ? null : snapshot(box)
   }
@@ -30,7 +33,7 @@ export class Flipping extends Component<Props> {
   }
 
   override render() {
-    const { of: _listed, onSettle: _settle, className, ...rest } = this.props
+    const { of: _listed, onLeave: _leave, onSettle: _settle, className, ...rest } = this.props
     return (
       <div
         {...rest}

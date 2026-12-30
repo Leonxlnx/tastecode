@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -72,4 +72,29 @@ describe('an unfolded form in Settings', () => {
 it('lets a command in the words of a row be copied, as the one that installs GitHub’s tool', () => {
   const all = readFileSync(path.join(here, 'desktop.css'), 'utf8')
   expect(all).toMatch(/\.yl-set__about > code:not\(\[class\]\) \{[^}]*user-select: text;/)
+})
+
+// "Not everything could be cleared" stood at the very edge of its card (30 December): the rule for a
+// line in a fold asked for one parent that is both the card and the fold, which nothing can be.
+describe('a line that says why something failed, in a card', () => {
+  const inCard = '.f-set__body :is(.yl-set__sheet, .yl-set__sheet > .yl-room > .yl-acc__inner) >'
+
+  it('stands in from the edge, also in the fold it comes in', () => {
+    expect(rule(`${inCard} .yl-set__note`)).toContain('padding: 4px var(--f-set-pad) 10px')
+    expect(rule('> :is(.f-dev-issue, .f-agentset-found__error)')).toContain(
+      'var(--f-set-pad) + var(--f-set-lead)',
+    )
+  })
+
+  it('has no rule that asks a child for two different parents', () => {
+    const never = readdirSync(here, { recursive: true, encoding: 'utf8' })
+      .filter((name) => name.endsWith('.css'))
+      .flatMap((name) => {
+        const all = readFileSync(path.join(here, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+        return [...all.matchAll(/>\s*:(?:is|where)\(((?:[^()]|\([^()]*\))*)\)/g)]
+          .filter((one) => /\s>\s/.test(one[1]!))
+          .map((one) => `${name}: ${one[0]}`)
+      })
+    expect(never).toEqual([])
+  })
 })

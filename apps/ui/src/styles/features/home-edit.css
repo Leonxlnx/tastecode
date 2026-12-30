@@ -848,9 +848,15 @@
 }
 
 .f-wish__words {
-  position: relative;
   padding: 16px 16px 0;
   font: 400 15px / 22px var(--font-ui);
+}
+
+/* It scrolls and not the field: "I want" goes up with its own line, and never stands on another. */
+.f-wish__field {
+  position: relative;
+  max-height: 2lh;
+  overflow-y: auto;
 }
 
 /* The person's words go on behind it, and under it on the next line. */
@@ -867,9 +873,8 @@
   field-sizing: content;
   width: 100%;
   min-height: 1lh;
-  max-height: 2lh;
   padding: 0;
-  overflow-y: auto;
+  overflow: hidden;
   border: 0;
   outline: none;
   resize: none;

@@ -20,6 +20,8 @@ const server = vi.hoisted(() => ({
   mute: false,
   /** Holds the answers to marks until they are let go. */
   held: null as null | (() => void)[],
+  /** Holds the answers to what was looked at until they are let go. */
+  asked: null as null | (() => void)[],
   /** What is new since then is asked, and nothing answers. */
   lost: false,
   items: [] as ChatItem[],
@@ -60,6 +62,7 @@ vi.mock('../host', () => ({
     if (server.mute && reply === 'chat.seenFiles') return { type: reply, id: 'q' }
     if (message.type === 'chat.seen') {
       const seen = seenIn(message.chat)
+      if (server.asked) await new Promise<void>((go) => server.asked!.push(go))
       return { type: reply, id: 'q', files: message.paths.map((path) => told(path, seen)) }
     }
     if (message.type === 'chat.markSeen') {
@@ -161,6 +164,7 @@ beforeEach(async () => {
   server.undos = {}
   server.mute = false
   server.held = null
+  server.asked = null
   server.lost = false
   server.items = []
   server.hunks = []
@@ -313,6 +317,25 @@ describe('New', () => {
     expect(server.seen).toEqual({ 'a.ts': 'a1' })
     expect(server.others['c2'] ?? {}).toEqual({})
     expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts'])
+  })
+
+  it('stands as it was when its chat is back, until it is told anew', async () => {
+    server.seen = { 'a.ts': 'a1' }
+    await draw()
+    expect(listed()).toEqual(['b.ts', 'c.ts'])
+    await turnTo('c2')
+    expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts'])
+    // Looked at meanwhile, in another window; the server takes its time to say so.
+    server.seen = { 'a.ts': 'a1', 'b.ts': 'b1' }
+    server.asked = []
+    await turnTo('c1')
+    expect($$('.yl-skel')).toHaveLength(0)
+    expect(listed()).toEqual(['b.ts', 'c.ts'])
+    const answers = server.asked
+    server.asked = null
+    await act(async () => answers.forEach((go) => go()))
+    await settle()
+    expect(listed()).toEqual(['c.ts'])
   })
 
   it('leaves another chat’s list alone when the answer to a mark comes late', async () => {

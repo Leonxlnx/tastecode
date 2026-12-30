@@ -1,6 +1,6 @@
 /**
- * What a helper's row in the chat and the Helpers tool share: its facts in a few words, the
- * clock of one that runs, and how long ago one ended.
+ * What a helper's row in the chat and the Helpers tool share: its facts in a few words and
+ * the clock of one that runs.
  *
  * The clocks don't draw: one timer for all of them writes each one's text a second at a
  * time (only while the window is looked at), so a chat with helpers running doesn't render
@@ -46,24 +46,14 @@ export function Clock({ since, from = 0 }: { since: number; from?: number }) {
   return <span ref={text} className="f-subagents-clock" />
 }
 
-/** "just now", "3m ago", "2h ago", "4d ago" (Background tasks' words). */
-export function ago(ms: number): string {
-  const minutes = Math.round(ms / 60_000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.round(hours / 24)}d ago`
-}
-
 const plural = (n: number, one: string) => `${count(n)} ${one}${n === 1 ? '' : 's'}`
 
-/** Its work in numbers: "3 tools · 5.2k tokens". */
+/** How many steps it took so far, as a chat's own are counted: "3 steps". */
+export const stepsOf = (helper: ChatHelper) => (helper.tools ? plural(helper.tools, 'step') : '')
+
+/** Its work in numbers: "3 steps · 5.2k tokens". */
 export function workOf(helper: ChatHelper): string[] {
-  return [
-    helper.tools ? plural(helper.tools, 'tool') : '',
-    helper.tokens ? `${count(helper.tokens)} tokens` : '',
-  ].filter(Boolean)
+  return [stepsOf(helper), helper.tokens ? `${count(helper.tokens)} tokens` : ''].filter(Boolean)
 }
 
 /** Why a failed helper failed: its report (the error it ended on), whole and its first line
@@ -71,15 +61,25 @@ export function workOf(helper: ChatHelper): string[] {
 export function failureOf(helper: ChatHelper): { line: string; whole: string } | undefined {
   if (helper.state !== 'failed') return undefined
   const whole = helper.report?.trim()
-  const line = whole
-    ?.split(/\r?\n/)
-    .map((one) => one.trim())
-    .find(Boolean)
+  const line = firstLine(whole)
   return whole && line ? { line, whole } : undefined
 }
 
+const firstLine = (text: string | undefined) =>
+  text
+    ?.split(/\r?\n/)
+    .map((one) => one.trim())
+    .find(Boolean)
+
+/** What one at work does at this moment: how it says so itself ("Reading rows.ts"), else by the
+    tool it is on. One that says neither (it may think or write for minutes) is at work. */
+export const doingNow = (helper: ChatHelper) => firstLine(helper.report) ?? helper.now ?? 'Working'
+
 /** Its name, or what to call one that has none. */
 export const nameOf = (helper: ChatHelper) => helper.name || 'Subagent'
+
+/** What its row is about: what it was asked to do, else its name. */
+export const titleOf = (helper: ChatHelper) => helper.task || nameOf(helper)
 
 export const STATE_WORDS: Record<ChatHelper['state'], string> = {
   running: 'Running',

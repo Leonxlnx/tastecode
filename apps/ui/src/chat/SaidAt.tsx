@@ -1,34 +1,16 @@
 /** When a message was sent or an answer ended, seen while the pointer is on it. */
 import { useSyncExternalStore } from 'react'
-import { CLOCK, plainYear, WORDS } from '../locale'
-
-const clock = new Intl.DateTimeFormat(WORDS, CLOCK)
-const weekday = new Intl.DateTimeFormat(WORDS, { weekday: 'short' })
-const day = new Intl.DateTimeFormat(WORDS, { month: 'short', day: 'numeric' })
-const dayOfYear = new Intl.DateTimeFormat(WORDS, {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-})
-
-const DAY_MS = 86_400_000
-
-/** The calendar day a moment is on here, counted in days. */
-export const dayOf = (at: number) => {
-  const date = new Date(at)
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS
-}
+import { clockWords, dateWords, daysSince, weekdayWords } from '../when'
 
 /** "10:12 AM", "Yesterday 10:12 AM", "Tue 10:12 AM", "Dec 12, 10:12 AM", "Dec 12 2025, 10:12 AM".
-    `today` is the day it is now (`dayOf`). */
+    `today` is any moment of the day it is now. */
 export function saidAt(at: number, today: number): string {
-  const time = clock.format(at)
-  const days = today - dayOf(at)
+  const time = clockWords(at)
+  const days = daysSince(at, today)
   if (days <= 0) return time
   if (days === 1) return `Yesterday ${time}`
-  if (days < 7) return `${weekday.format(at)} ${time}`
-  const sameYear = new Date(at).getFullYear() === new Date(today * DAY_MS).getUTCFullYear()
-  return `${sameYear ? day.format(at) : plainYear(dayOfYear.format(at))}, ${time}`
+  if (days < 7) return `${weekdayWords(at)} ${time}`
+  return `${dateWords(at, today)}, ${time}`
 }
 
 // One clock for every message: a chat left open over midnight says "Yesterday" from then on.
@@ -48,7 +30,8 @@ function onDay(listener: () => void) {
     timer = undefined
   }
 }
-const thisDay = () => dayOf(Date.now())
+/** Its first moment: the same number all day long. */
+const thisDay = () => new Date().setHours(0, 0, 0, 0)
 
 /** Its place, and when it is seen, are in chat.css. Find passes over it (FindBar.tsx). */
 export function SaidAt({ at }: { at: number | undefined }) {

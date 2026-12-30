@@ -57,3 +57,11 @@ describe('a copied table', () => {
     expect(plainCell('**[~~old~~](x) __new__**')).toBe('old new')
   })
 })
+
+describe('signs written by name and small HTML in a cell', () => {
+  it('are copied as they are shown', () => {
+    expect(plainCell('x &amp; y<br>H<sub>2</sub>O &nosuch;')).toBe('x & y H2O &nosuch;')
+    expect(plainCell('[app/[slug]/page.tsx](app/[slug]/page.tsx)')).toBe('app/[slug]/page.tsx')
+    expect(plainCell('[the plan](<C:/My Files/plan.md>)')).toBe('the plan')
+  })
+})

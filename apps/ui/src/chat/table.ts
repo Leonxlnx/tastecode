@@ -2,6 +2,7 @@
  * A table of an answer as data: how its columns are set, and what its Copy gives. Pure
  * (Markdown.tsx reads the table, MarkdownTable.tsx draws it).
  */
+import { signOf } from './signs'
 
 /** How a column is set, when not from the left. */
 export type Align = 'center' | 'end' | undefined
@@ -9,14 +10,20 @@ export type Align = 'center' | 'end' | undefined
 /** A line's marks: code (nothing inside it is one), links, bold, struck, italic, a break and
     an escaped sign. */
 const MARKS =
-  /(`+)(.+?)\1|!?\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)|\*\*(\S.*?)\*\*|__(\S.*?)__|~~(\S.*?)~~|(?<![\w*])\*([^\s*][^*]*)\*(?![\w*])|(?<!\w)_([^\s_][^_]*)_(?!\w)|(<br\s*\/?>)|\\([\\`*_~[\]#])/gi
+  /(`+)(.+?)\1|!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:<[^<>]+>|(?:[^()\s]|\([^()\s]*\))*)\)|\*\*(\S.*?)\*\*|__(\S.*?)__|~~(\S.*?)~~|(?<![\w*])\*([^\s*][^*]*)\*(?![\w*])|(?<!\w)_([^\s_][^_]*)_(?!\w)|(<br\s*\/?>)|\\([\\`*_~[\]#])|<\/?(kbd|sub|sup)>|&([a-z]{2,6}|#x?[\da-f]{2,6});/gi
 
 const unmarked = (text: string): string =>
   text.replace(
     MARKS,
-    (_whole, _ticks, code, label, bold, bold2, struck, em, em2, lineBreak, escaped) =>
+    (whole, _ticks, code, label, bold, bold2, struck, em, em2, lineBreak, escaped, tag, sign) =>
       code ??
-      (lineBreak ? ' ' : (escaped ?? unmarked(label ?? bold ?? bold2 ?? struck ?? em ?? em2))),
+      (lineBreak
+        ? ' '
+        : tag
+          ? ''
+          : sign
+            ? (signOf(sign) ?? whole)
+            : (escaped ?? unmarked(label ?? bold ?? bold2 ?? struck ?? em ?? em2))),
   )
 
 /** A cell's words without the marks around them (`code`, bold, a link's address). */

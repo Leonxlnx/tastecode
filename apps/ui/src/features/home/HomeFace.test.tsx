@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -64,6 +64,10 @@ const kept = (): Face => JSON.parse(localStorage.getItem('yolren.home.face')!)
 const keep = (face: Partial<Face>) => localStorage.setItem('yolren.home.face', JSON.stringify(face))
 const $ = <T extends HTMLElement>(selector: string) => host.querySelector<T>(selector)!
 const click = (selector: string) => act(async () => $(selector).click())
+
+// Its first load reads the whole page's files, which can take a busy machine longer than one test
+// has: that test ran out, and every one after it with it.
+beforeAll(async () => void (await fresh()), 60_000)
 
 beforeEach(() => {
   localStorage.clear()
@@ -427,6 +431,28 @@ describe('its editor', () => {
     })
     expect(isOpen()).toBe(false)
     expect(document.activeElement).toBe($('.yl-chat__field'))
+  })
+
+  // What was half written about one stood in the other's field, and would have been asked of it.
+  it('keeps what is to change about a drawing with that drawing', async () => {
+    const drawn = (id: string) => ({ id, wish: `a ${id}`, svg: '<svg/>', chat: id, state: 'done' })
+    localStorage.setItem('yolren.home.drawings', JSON.stringify([drawn('cat'), drawn('sun')]))
+    await open({ face: 'drawn', drawing: 'cat' })
+    const field = () => $<HTMLTextAreaElement>('.f-panel:not([inert]) .f-wish textarea')
+    await tab('own')
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      set.call(field(), 'it with a hat')
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await tab('style')
+    await click("[data-look='sun']")
+    await tab('own')
+    expect(field().value).toBe('')
+    await tab('style')
+    await click("[data-look='cat']")
+    await tab('own')
+    expect(field().value).toBe('it with a hat')
   })
 
   it('stays within reach with no face at all', async () => {

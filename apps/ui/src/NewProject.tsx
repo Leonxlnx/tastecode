@@ -100,6 +100,11 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const glyph = useRef<HTMLButtonElement>(null)
   const kindChip = useRef<HTMLButtonElement>(null)
   const goButton = useRef<HTMLButtonElement>(null)
+  // A clone can take minutes, and its icon is often chosen meanwhile: what counts is the last one.
+  const look = useRef({ icon, color })
+  useEffect(() => {
+    look.current = { icon, color }
+  })
   // One per sheet: closing it while a project is being made calls that off.
   const [calledOff] = useState(() => new AbortController())
   // Where the keyboard was, to give it back; and whether a project was made, which takes it.
@@ -213,7 +218,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (kind !== 'folder') keepHome(parent)
     keepKind(kind)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
-    await addFolder(result.path, icon, color)
+    await addFolder(result.path, look.current.icon, look.current.color)
     if (calledOff.signal.aborted) return
     setBusy(false)
     made.current = true
@@ -224,6 +229,9 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     close()
   }
 
+  // Its address, name and place are what is being made, or what was.
+  const set = busy || !!note
+  const asksGit = kind === 'empty' && !note
   const where = parent ? `‎${shortPath(parent)}${SEP}${finalName || 'project-name'}‎` : '…'
 
   return createPortal(
@@ -268,6 +276,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                   ref={urlField}
                   className="yl-mp__input"
                   value={url}
+                  readOnly={set}
                   placeholder="Address, or owner/name"
                   aria-label="Repository address"
                   spellCheck={false}
@@ -287,6 +296,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
               type="button"
               className="yl-np__glyph yl-hov yl-tipped"
               aria-label="Icon and color"
+              disabled={!!note}
               data-color={colorValue(color) ? '' : undefined}
               style={
                 colorValue(color) ? ({ '--yl-pc': colorValue(color) } as CSSProperties) : undefined
@@ -310,6 +320,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                 ref={chooser}
                 type="button"
                 className="yl-np__words yl-np__choose yl-hov"
+                disabled={set}
                 onClick={() => void pickExisting()}
               >
                 <span className="yl-np__title" data-quiet={!folder || undefined}>
@@ -319,7 +330,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                   <span className="yl-np__path">
                     {folder ? `‎${shortPath(folder)}‎` : 'A folder already on this computer'}
                   </span>
-                  {folder && <span className="yl-np__change">Change</span>}
+                  {folder && !set && <span className="yl-np__change">Change</span>}
                 </span>
               </button>
             ) : (
@@ -328,6 +339,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                   ref={nameField}
                   className="yl-np__title yl-np__name"
                   value={name}
+                  readOnly={set}
                   placeholder={suggested || (kind === 'clone' ? 'Name' : 'Project name')}
                   aria-label="Name"
                   spellCheck={false}
@@ -340,27 +352,26 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                 <button
                   type="button"
                   className="yl-np__where yl-np__where--btn"
+                  disabled={set}
                   aria-label={`Location: ${parent ? shortPath(parent) : ''}. Change`}
                   onClick={() => void pickParent()}
                 >
                   <span className="yl-np__path">{where}</span>
-                  <span className="yl-np__change">Change</span>
+                  {!set && <span className="yl-np__change">Change</span>}
                 </button>
               </div>
             )}
           </div>
 
-          <div
-            className="yl-acc"
-            data-open={kind === 'empty' || undefined}
-            inert={kind !== 'empty'}
-          >
+          {/* It goes as the note comes: that is about git, and a switch still on would say otherwise. */}
+          <div className="yl-acc" data-open={asksGit || undefined} inert={!asksGit}>
             <div className="yl-acc__inner">
               <button
                 type="button"
                 className="yl-dd__item yl-np__row yl-hov"
                 role="switch"
                 aria-checked={git}
+                disabled={set}
                 onClick={() => setGit(!git)}
               >
                 <span className="yl-dd__icon">
@@ -403,9 +414,12 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             <SwapText text={the.label} />
             <ChevronIcon size={12} className="yl-np__kind-chevron" />
           </button>
-          <button type="button" className="yl-np__btn yl-np__cancel yl-hov" onClick={close}>
-            Cancel
-          </button>
+          {/* Made is made: beside Done, Cancel would only look as if it could undo it. */}
+          {!note && (
+            <button type="button" className="yl-np__btn yl-np__cancel yl-hov" onClick={close}>
+              Cancel
+            </button>
+          )}
           <button
             ref={goButton}
             type="button"

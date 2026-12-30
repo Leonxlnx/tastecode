@@ -53,7 +53,7 @@ import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
 import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
-import { insertInField, isInserting } from './features/composer/insert'
+import { insertHere, insertInField, isInserting } from './features/composer/insert'
 import { WorkflowButton } from './features/fleet/WorkflowButton'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { useEngineState } from './features/sidebar/store'
@@ -150,6 +150,7 @@ import {
   lineBefore,
   partsOf,
   replaceBefore,
+  selectBefore,
   selectionIn,
   textAround,
   widthOf,
@@ -872,7 +873,8 @@ export function Composer({
     box.focus({ preventScroll: true })
     // A saved prompt goes in where its name was typed, and waits there for you.
     if (command.text !== undefined) {
-      replaceBefore((slash?.typed.length ?? 0) + 1, command.text)
+      selectBefore((slash?.typed.length ?? 0) + 1)
+      insertHere(box, command.text)
       return setSlash(null)
     }
     if (slash?.mid) {
@@ -2301,6 +2303,7 @@ export function Composer({
         active={slash?.active ?? 0}
         onActive={(at) => slash && setSlash({ ...slash, active: at, moved: true })}
         onPick={(command) => putCommand(command, !command.hint)}
+        agent={runner?.name}
       />
       {extras.menu}
       <MentionMenu

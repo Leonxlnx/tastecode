@@ -21,6 +21,7 @@ import {
   browserShell,
   dismissDownload,
   downloadAction,
+  downloadsShown,
   useBrowserDownloads,
   type BrowserDownload,
   type BrowserKey,
@@ -507,7 +508,7 @@ export function Downloads() {
   if (list.length === 0) return null
   return (
     <ul className="f-bpage-downloads" aria-label="Downloads">
-      {list.slice(0, 3).map((download) => {
+      {downloadsShown(list).map((download) => {
         const running = download.state === 'progressing'
         const share =
           running && download.total > 0 ? Math.min(1, download.received / download.total) : null

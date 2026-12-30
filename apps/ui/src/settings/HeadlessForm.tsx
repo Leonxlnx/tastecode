@@ -3,13 +3,13 @@
  * (HeadlessHost.tsx). The projects and the agents to choose from are that computer's own, so the
  * model is typed as it is called there: this computer's model picker knows only its own.
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { FleetAction, FleetHost, FleetRecipe } from '@harness/contracts'
 import { RunningIcon, WarningIcon } from '../icons'
 import { Field } from '../Settings'
 import { Command, Issue, KIND_NAME, SelectField, useFleetDo, type FleetPeer } from './DevicesParts'
 import { argumentsOf } from './DevicesShare'
-import { Pick, SettingRow } from './parts'
+import { Pick, SettingRow, useInSight } from './parts'
 
 /** What the server's contract takes (FleetConfigureSchema). */
 const LONGEST_NAME = 90
@@ -39,6 +39,8 @@ export function HeadlessForm({
     minutes: '30',
   }))
   const change = (next: Partial<typeof form>) => setForm({ ...form, ...next })
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box)
 
   const project = host.projects.find((one) => one.id === form.projectId)
   const provider = host.providers.find((one) => one.id === form.provider)
@@ -68,6 +70,7 @@ export function HeadlessForm({
 
   return (
     <form
+      ref={box}
       className="yl-set__form"
       aria-label={`Add a check or an agent on ${peer.name}`}
       onSubmit={(e) => {

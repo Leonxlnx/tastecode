@@ -637,8 +637,8 @@ export function createChatService(deps: {
     if (sending(lives, threadId, on)) tellList()
   }
 
-  /** Chats whose agent takes long to start: the line said "Thinking", and then "Quiet for 1m 50s",
-      while nothing had started that could think. An agent that is up answers well within this. */
+  /** Chats whose agent takes long to start: the line said "Thinking" while nothing had started
+      that could think. An agent that is up answers well within this. */
   const slowStarts = new Map<string, ReturnType<typeof setTimeout>>()
   function startsBy(chat: Open) {
     clearTimeout(slowStarts.get(chat.ui))

@@ -12,6 +12,7 @@ import { PlusIcon, RunningIcon, SlashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
 import { whenCut } from './cut'
+import { useEscapeCloses } from './escape'
 import { useInSight, Words } from './parts'
 import '../styles/features/prompts.css'
 
@@ -31,8 +32,9 @@ export function SavedPrompts() {
     setAdding(false)
     setEditing(null)
   }, [])
-  if (!prompts.known || !prompts.available) return null
   const formOpen = adding || editing !== null
+  useEscapeCloses(formOpen, close)
+  if (!prompts.known || !prompts.available) return null
   return (
     <>
       <Heading title="Saved prompts">
@@ -89,6 +91,7 @@ export function SavedPrompts() {
 function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void }) {
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
+  useEscapeCloses(asking, () => setAsking(false))
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -154,10 +157,14 @@ function PromptForm({
   const [text, setText] = useState(editing?.text ?? '')
   // Closes once what it sent is kept, and stays with its words where that was refused.
   const sent = useRef<PromptsState | null>(null)
+  // The reason of the last refusal is kept, also of a form that has been closed: only what came of
+  // this one is said in it.
+  const [refused, setRefused] = useState(false)
   useEffect(() => {
     if (!sent.current || prompts === sent.current || prompts.saving) return
     sent.current = null
-    if (!prompts.failed) onDone()
+    if (prompts.failed) setRefused(true)
+    else onDone()
   }, [prompts, onDone])
   const ok = name.trim() !== '' && text.trim() !== '' && !prompts.saving
   const form = useRef<HTMLFormElement>(null)
@@ -187,7 +194,7 @@ function PromptForm({
         onChange={setText}
       />
       <Fold>
-        {prompts.failed && (
+        {refused && prompts.failed && (
           <p className="yl-set__note yl-set__note--error" role="alert">
             {prompts.failed}
           </p>

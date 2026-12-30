@@ -43,6 +43,7 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
+import { scriptOf } from './command-words'
 import { DiffLine, useDiffInk } from './DiffLine'
 import { Folds } from './folds'
 import { PictureChip } from './Lightbox'
@@ -69,11 +70,13 @@ import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
 import { Compacting } from './Compacting'
 import { compactionOf } from './compaction'
+import { directionOf } from './direction'
 import { accountOf, shortNameOf, useAccountOut, useAccountSignedOut, useAgents } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
 import { whyFailed } from './whyFailed'
+import { grouped } from './words'
 import { gliding, MEASURED, readFrom } from './follow'
 import {
   answerAsk,
@@ -101,6 +104,7 @@ import { letGoWords } from '../features/questions/wait'
 import { useQuestionWait, WaitLeft } from '../features/questions/WaitLeft'
 import { WaitRing } from '../features/questions/WaitRing'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
+import { isPoll } from '../engine/chat/known-tools'
 import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 import { SaidAt } from './SaidAt'
@@ -384,7 +388,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       ? 'Failed'
       : item.state === 'denied'
         ? 'Not allowed'
-        : item.state === 'done' && item.tool === 'run' && isCheck(item.full ?? item.detail ?? '')
+        : item.state === 'done' &&
+            item.tool === 'run' &&
+            isCheck(scriptOf(item.full ?? item.detail ?? ''))
           ? 'Passed'
           : null
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
@@ -410,7 +416,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
   // While an edit outside the chat's folder is asking, show its full path on the row too
   // (and always inside the opened part) so the folder is never hidden before Allow.
-  const short =
+  const said =
     full && rowDetail(item.tool, full, pathy && !(asking && outsideEdit) ? full : undefined)
   // All of a command replaces the row's one line of it; anything else a step has to say in full
   // (what an ask wants to be allowed) comes under it.
@@ -419,9 +425,15 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well. A
   // reason that is asked about takes the lines it needs, so it is not said again below; a file is.
   const cut =
-    short !== whole ||
-    ((!asking || pathy) && short !== shortDetail(item.tool, full, pathy ? full : undefined))
+    said !== whole ||
+    ((!asking || pathy) && said !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
+  // The card of a command that asks says it once, all of it, under the row: its start stood in
+  // the row as well, three lines of the same.
+  const short = asking && showWhole && item.tool === 'run' ? undefined : said
+  // What an ask's own row (engine/chat/mirror.ts) says beside it is why the agent wants it. A step
+  // that asks later on may have printed something by then.
+  const why = asking && item.id.startsWith('ask:') ? item.output : undefined
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
@@ -433,7 +445,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   const onward = useFocusOnward(asking)
   return (
-    <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
+    <div
+      className="yl-tl"
+      ref={root}
+      data-step={item.id}
+      data-state={item.state}
+      data-card={card || undefined}
+    >
       <div className="yl-tl__paper">
         <button
           className="yl-tl__row yl-hov"
@@ -453,7 +471,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           <span className="yl-tl__words">
             <span className="yl-tl__title">{verb}</span>
             {short && (
-              <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
+              <span
+                className="yl-tl__detail"
+                data-mono={item.tool === 'run' || undefined}
+                {...(short !== whole ? { title: hintOf(whole) } : {})}
+              >
                 {short}
               </span>
             )}
@@ -492,9 +514,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.hunks && item.hunks.length > 0 && (
               <Patch hunks={item.hunks} file={item.file?.path ?? item.detail ?? ''} />
             )}
-            {lines ? (
+            {why ? (
+              <p className="yl-tl__why">
+                {why}
+                {item.cut && <span className="yl-tl__cut"> … and more</span>}
+              </p>
+            ) : lines ? (
               <ReadOut lines={lines} cut={Boolean(item.cut)} />
-            ) : item.tool === 'run' && item.output && !asking ? (
+            ) : item.tool === 'run' && item.output ? (
               <RunOut output={item.output} cut={Boolean(item.cut)} />
             ) : (
               item.output && (
@@ -585,25 +612,46 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
   )
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const plural = (n: number, one: string, many = `${one}s`) => `${grouped(n)} ${n === 1 ? one : many}`
 
-export function summary(tools: Tool[]) {
+/** A command's hint: a script as long as a file would cover the window. */
+const HINT_MOST = 1200
+const hintOf = (whole: string) =>
+  whole.length > HINT_MOST ? `${whole.slice(0, HINT_MOST).trimEnd()}…` : whole
+
+/** `among`: others of the same run are still at work, so these are said as those that ended. */
+export function summary(tools: Tool[], among = false) {
   // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
   const made = (tool: Tool) => tool.file?.created === true
   const plan = (tool: Tool) => tool.name === 'plan_file'
   const n = (kind: ChatToolKind) =>
     tools.filter((tool) => tool.tool === kind && !made(tool) && !plan(tool)).length
   const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
+  const others = tools.filter(
+    (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool),
+  ).length
   // A file edited in five steps is one edited file.
   const edited = new Set(
     tools
       .filter((tool) => tool.tool === 'edit' && !made(tool) && !plan(tool))
       .map((tool) => tool.file?.path ?? tool.detail ?? tool.id),
   ).size
+  // A script that starts subagents of its own is one step, and not one subagent.
+  const agents = tools.filter((tool) => tool.tool === 'agent')
+  const flows = agents.filter((tool) => tool.name === 'Workflow')
+  const lone = agents.filter((tool) => tool.name !== 'Workflow')
+  // Folded away, one that failed would be seen only by opening the run.
+  const began = (some: Tool[], one: string) => {
+    const failed = some.filter((tool) => tool.state === 'failed').length
+    return (
+      some.length &&
+      `${among ? 'finished' : 'started'} ${plural(some.length, one)}${failed ? ` (${failed} failed)` : ''}`
+    )
+  }
   // "files" once, with the first number: "Read 3 files, edited 2".
   let named = false
   const files = (count: number) => {
-    const words = named ? `${count}` : plural(count, 'file')
+    const words = named ? grouped(count) : plural(count, 'file')
     named = true
     return words
   }
@@ -614,14 +662,18 @@ export function summary(tools: Tool[]) {
     n('search') && `searched ${plural(n('search'), 'time')}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
     n('web') && `went online ${plural(n('web'), 'time')}`,
-    n('agent') && `started ${plural(n('agent'), 'subagent')}`,
+    began(lone, 'subagent'),
+    began(flows, 'workflow'),
     tools.some(plan) && 'wrote the plan',
-    n('other') && `used ${plural(n('other'), 'other tool')}`,
+    // A look at work under way is no work: it is said only of steps that are nothing else.
+    others && `used ${plural(others, 'other tool')}`,
   ].filter(Boolean) as string[]
+  if (parts.length === 0 && tools.length > 0) parts.push('waited for running work')
   const words = parts.join(', ')
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+const isOver = (tool: Tool) => tool.state !== 'running' && tool.state !== 'asking'
 const LOOSE = 3
 /** Of a long run that is folded, the newest steps under its line are there (one may still be on
     its way in); the others are made when it is opened. */
@@ -664,8 +716,17 @@ export function Steps({
       : unfinished < 0
         ? tops.length
         : unfinished
-  const folds = !flat && tops.length > LOOSE && count > 0
-  const behind = folds ? tops.slice(0, count) : []
+  // Of many subagents at work at once, those that have ended fold away too, wherever they stand
+  // among the others: the rows left are the ones still at work. One alone stays, since a line
+  // over it says less than its own row. While the agent is at work they stay folded when a step
+  // asks: the question must not be pushed away by rows that come back.
+  const ended = (tool: Tool, at: number) =>
+    at < count || (tool.tool === 'agent' && unfinished >= 0 && (live || !asking) && isOver(tool))
+  const past = tops.filter(ended)
+  const alone = past.length === 1 && past[0]!.tool === 'agent'
+  const folds = !flat && tops.length > LOOSE && past.length > 0 && !alone
+  const behind = folds ? past : []
+  const hidden = new Set(behind)
   // Its steps in order, and what it thought between them where that can be read. A thought folds
   // away with the step after it.
   const thoughts = useThoughtsShown()
@@ -684,7 +745,7 @@ export function Steps({
   const newest = rows.findIndex(({ at }) => at >= count - FOLDING)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
   return (
-    <div className="yl-steps">
+    <div className="yl-steps" data-run={items[0]!.id}>
       <StepFold open={folds}>
         <button
           className="yl-tl__row yl-hov yl-steps__sum"
@@ -695,14 +756,23 @@ export function Steps({
           <span className="yl-tl__icon">
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
-          <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
+          <span className="yl-tl__detail">
+            {summary(
+              behind.length ? behind : tops,
+              tops.some((tool) => tool.tool === 'agent' && !isOver(tool)),
+            )}
+          </span>
         </button>
       </StepFold>
       <LongRows count={rows.length - from} within="yl-steps">
         {(nth) => {
           const { item, at } = rows[from + nth]!
           return (
-            <StepFold key={item.id} id={fold} open={!folds || opened || at >= count}>
+            <StepFold
+              key={item.id}
+              id={fold}
+              open={!folds || opened || (item.kind === 'tool' ? !hidden.has(item) : at >= count)}
+            >
               {item.kind === 'thinking' ? (
                 <ThoughtRow item={item} />
               ) : (
@@ -1353,7 +1423,7 @@ function PromptFold({ long, children }: { long: boolean; children: ReactNode }) 
     the space that kept them apart in the box would only push them in. */
 export function PromptWords({ text, under }: { text: string; under: boolean }) {
   const words = under ? text.trimStart() : text
-  return words || !under ? <span>{promptLines(words)}</span> : null
+  return words || !under ? <span dir={directionOf(words)}>{promptLines(words)}</span> : null
 }
 
 /** A prompt this long folds to its first lines, with Show more under it (after Sable: more

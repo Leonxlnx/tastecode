@@ -12,7 +12,7 @@
  */
 import { Fold, FoldEach } from '../Fold'
 import { Acts } from './Acts'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
 import { fromText, removeText, setText } from '../features/mcp/origin'
@@ -33,7 +33,7 @@ import { PRODUCT_NAME } from '../product'
 import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, PageTop } from '../Settings'
-import { Nothing } from './parts'
+import { Nothing, useInSight } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
 import { whenCut } from './cut'
@@ -362,7 +362,17 @@ function AddServer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(adding, () => setAdding(false))
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box, adding)
   const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
+  // "My tools" only left Add gray, and nothing said why.
+  const wrong = nameOk
+    ? ''
+    : form.name.trim().length > 64
+      ? 'This name is too long.'
+      : form.name.trim()
+        ? 'The name can’t have spaces or special characters. A dash works, like my-tools.'
+        : ''
   // What looks like an address is one; anything else is a command on this computer.
   const target = form.target.trim()
   const kind = /^https?:\/\//i.test(target) ? 'http' : 'stdio'
@@ -396,6 +406,7 @@ function AddServer({
       <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
         <div className="yl-acc__inner">
           <form
+            ref={box}
             className="yl-set__form"
             aria-label={`Add a connection for ${agentName}`}
             onSubmit={(e) => {
@@ -432,7 +443,13 @@ function AddServer({
                 Add
               </button>
             </div>
-            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
+            <Fold>
+              {(wrong || error) && (
+                <p className="yl-set__note yl-set__note--error" role="alert">
+                  {wrong || error}
+                </p>
+              )}
+            </Fold>
           </form>
         </div>
       </div>
@@ -456,6 +473,8 @@ function TurnOffByName({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(open, () => setOpen(false))
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box, open)
   const ok = !!name.trim()
   const turnOff = async () => {
     if (!ok || busy) return
@@ -488,6 +507,7 @@ function TurnOffByName({
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <form
+            ref={box}
             className="yl-set__form"
             onSubmit={(e) => {
               e.preventDefault()

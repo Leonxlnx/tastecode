@@ -137,6 +137,24 @@ describe('Settings › GitHub', () => {
     expect(page.querySelector('.yl-set__tag')?.closest('[data-big]')?.textContent).toContain('two')
   })
 
+  it('lets one whose sign-in expired sign in again from its own row', async () => {
+    await open()
+    await answer({
+      state: 'ok',
+      accounts: [
+        { login: 'one', active: true, ok: true },
+        { login: 'old', active: false, ok: false },
+      ],
+    })
+    expect(button('Sign in to one again')).toBeUndefined()
+    const again = button('Sign in to old again')!
+    const before = wire.sent.length
+    await act(async () => again.click())
+    expect(wire.sent.slice(before).map((message) => message.type)).toEqual(['github.signin'])
+    await hear({ type: 'github.signin', step: 'starting' })
+    expect(again.disabled).toBe(true)
+  })
+
   it('says why a switch failed and leaves the accounts as they are', async () => {
     await open()
     await answer(two)

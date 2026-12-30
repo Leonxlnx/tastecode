@@ -296,6 +296,10 @@ class FakeSession implements AgentSession {
   async stopBackgroundTask(taskId: string): Promise<void> {
     this.stoppedTasks.push(taskId)
   }
+  stoppedSubagents: string[] = []
+  async stopSubagent(id: string): Promise<void> {
+    this.stoppedSubagents.push(id)
+  }
   /** The background helpers that still work, reported with the next `showTasks`. */
   shownAgents: Array<{ id: string; description: string }> = []
   backgroundAgents(): ReadonlyArray<{ id: string; description: string }> {
@@ -10106,6 +10110,40 @@ describe('session-owned subagent snapshots', () => {
       }
     },
   )
+
+  it('ends one subagent by its row and leaves the turn and the others alone', async () => {
+    const { orchestrator, sessions } = harness(undefined, new Store(':memory:'))
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      await orchestrator.sendTurn(thread.id, 'Review the design')
+      const launch = (id: string, state: 'running' | 'completed') =>
+        session.emit({
+          type: 'item.completed',
+          item: {
+            id: `row-${id}`,
+            turnId: 's1-turn',
+            type: 'tool_call',
+            status: 'completed',
+            text: 'Launched',
+            createdAt: 1,
+            subagent: { id, state, background: true },
+          },
+        })
+      launch('reviewer', 'running')
+      launch('explorer', 'running')
+      launch('done', 'completed')
+
+      await orchestrator.stopSubagent(thread.id, 'row-reviewer')
+      // One that has ended is no error, and nothing the agent has to hear of.
+      await orchestrator.stopSubagent(thread.id, 'row-done')
+
+      expect(session.stoppedSubagents).toEqual(['reviewer'])
+      expect(session.interrupted).toBe(false)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
 
   it('leaves a background subagent running on Stop and settles a launch still open', async () => {
     const { orchestrator, sessions, store } = harness(undefined, new Store(':memory:'))

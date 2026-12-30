@@ -212,6 +212,9 @@ export interface AgentSession {
   onBackgroundTasksChanged?(listener: () => void): () => void
   /** Ends one of `backgroundTasks`; one that already ended is no error. */
   stopBackgroundTask?(taskId: string): Promise<void>
+  /** Ends one sub-agent the engine runs (`Subagent.id`) while the chat's turn goes on; one that
+      already ended is no error. */
+  stopSubagent?(id: string): Promise<void>
   /** The session cannot accept more work; its terminal events have already been emitted. */
   onDisconnected?(listener: () => void): () => void
   /**
@@ -1266,6 +1269,7 @@ function claudeRuntime(
       return () => adapter.off('backgroundTasksChanged', listener)
     },
     stopBackgroundTask: (taskId) => adapter.stopBackgroundTask(taskId),
+    stopSubagent: (id) => adapter.stopSubagent(id),
     onDisconnected: (listener) => adapter.onDisconnected(listener),
     onSignedOut: (listener) => adapter.on('signedOut', listener),
     onModelSwitched: (listener) => adapter.on('modelSwitched', listener),

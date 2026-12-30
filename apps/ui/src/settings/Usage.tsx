@@ -40,11 +40,11 @@ import { RefreshIcon, RunningIcon } from '../icons'
 import { usedNames } from '../listed-as'
 import { ProviderLogo } from '../ProviderLogo'
 import { Tip } from '../Tip'
+import { ago } from '../when'
 import { useFreshLimits } from './limits'
 import { Choose, Heading, Nothing, PageTop, SettingRow, Sign } from './parts'
 import { AgainIcon } from './RowIcons'
 import {
-  ago,
   axisTicks,
   dayKey,
   dayText,

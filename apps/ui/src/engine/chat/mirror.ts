@@ -40,7 +40,7 @@ import type {
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { dropFiles, filesOf, headerPaths, mergeFiles, parseDiff } from './diff'
-import { Doing, overdueFrom } from './doing'
+import { Doing } from './doing'
 import { CutTurn } from './cut'
 import { leadOf } from './lead'
 import { withPaths } from './images'
@@ -59,6 +59,7 @@ import {
   samePath,
   sentWords,
   shown,
+  startedBy,
   toolRow,
   toolRows,
   userParts,
@@ -68,6 +69,7 @@ import {
   type TurnRow,
   type UserRow,
 } from './items'
+import { isPoll, sawNothing } from './known-tools'
 import { servedPage } from './served'
 import { keptThought, THOUGHT_MAX, THOUGHT_MS, thoughtAbout } from './thoughts'
 import {
@@ -161,6 +163,8 @@ type Dev = {
   counted?: boolean
   /** The page a command serves, as its output said it. */
   page?: string | undefined
+  /** It has no row any more: it says nothing that the rows beside it don't say. */
+  inside?: boolean
   /** For a line that is drawn once it is over: the last row there was when it began, and which
       of such lines it was. */
   after?: string | undefined
@@ -388,6 +392,7 @@ export class ChatMirror {
       return
     }
     let dev = this.devs.get(itemId)
+    if (dev?.inside) return
     if (!dev) {
       // Text for an item that hasn't been announced: an answer the agent began writing.
       // Not one for another turn than the one under way (a late piece of an old one).
@@ -445,6 +450,7 @@ export class ChatMirror {
     if (first) {
       dev.page ??= first.page
       if (dev.page && first.state !== 'failed') rows[0] = { ...first, page: dev.page }
+      if (dev.row !== dev.item.id) rows[0] = { ...rows[0]!, step: dev.item.id }
     }
     return rows
   }
@@ -919,9 +925,52 @@ export class ChatMirror {
     this.tellDoing()
   }
 
+  /** The last script the agent ran its tools from, while none of what it started has come. */
+  private script?:
+    { item: string; row: string; turn: string; starts: ReadonlySet<Item['type']> } | undefined
+
+  /** The row of a step that a new one says all of: the script that started it, or the last look
+      at work under way when this is the next one and that saw nothing. The new step stands in
+      it, so nothing of the chat has to be told again. */
+  private takesOver(item: Item): string | undefined {
+    const now = item.type === 'tool_call' ? toolRow(item.id, item, this.cwd) : undefined
+    if (now && isPoll(now)) {
+      const last = this.items.at(-1)
+      if (last?.kind !== 'tool' || last.state !== 'done' || last.title !== now.title)
+        return undefined
+      if (!isPoll(last) || !sawNothing(last.output)) return undefined
+      return this.leaves(this.steps.get(last.id) ?? last.id, last.id)
+    }
+    const { script } = this
+    this.script = undefined
+    return script && script.turn === item.turnId && script.starts.has(item.type)
+      ? this.leaves(script.item, script.row)
+      : undefined
+  }
+
+  /** A step without a row from now on: what is still told of it changes none. */
+  private leaves(step: string, row: string): string | undefined {
+    const dev = this.devs.get(step)
+    if (!dev || !this.at.has(row)) return undefined
+    dev.inside = true
+    this.dirty.delete(step)
+    return row
+  }
+
+  /** The row of a new step: the one its question has, else that of a step it takes over. */
+  private rowOfNew(item: Item): string {
+    const asked = this.rowOfAsk(item)
+    const taken = this.takesOver(item)
+    if (!asked || !taken || asked === taken) return asked ?? taken ?? item.id
+    this.doing.ended(taken)
+    if (this.drop(taken) && !this.quiet) this.resetOwed = true
+    return asked
+  }
+
   /** A command, a change, a tool call. */
   private did(item: Item, was: Dev | undefined): void {
-    const row = was?.row ?? this.rowOfAsk(item) ?? item.id
+    if (was?.inside) return
+    const row = was?.row ?? this.rowOfNew(item)
     // A tool's event without text keeps what streamed (its output so far).
     const { shortened } = was?.item ?? {}
     const said =
@@ -930,8 +979,14 @@ export class ChatMirror {
         : item
     // It began when it was first heard of, whatever an update of it says. Only a helper that
     // had to wait for its start began later, and the server's row of it says when.
-    const kept =
-      was && !yetToStart(was.item.subagent) ? { ...said, createdAt: was.item.createdAt } : said
+    const kept = {
+      ...said,
+      ...(was && !yetToStart(was.item.subagent) ? { createdAt: was.item.createdAt } : {}),
+      // Nor does an end that no longer names the command take it from the row.
+      ...(item.type === 'command' && !item.command && was?.item.command
+        ? { command: was.item.command }
+        : {}),
+    }
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
     if (was?.page) dev.page = was.page
@@ -962,6 +1017,9 @@ export class ChatMirror {
       if (files.length > 0 && this.turn) this.turn.files = mergeFiles(this.turn.files, files)
     }
     const primary = this.asking(madeRows[0]!)
+    const starts = startedBy(kept)
+    if (starts && (!was || !startedBy(was.item)))
+      this.script = { item: item.id, row, turn: item.turnId, starts }
     this.put(primary)
     for (const extra of madeRows.slice(1))
       this.put(primary.state === 'denied' ? { ...extra, state: 'denied' } : extra)
@@ -993,11 +1051,15 @@ export class ChatMirror {
       this.doing.runs(shown.id, {
         words: doingOf(shown),
         helper: shown.helper !== undefined,
-        ...(shown.tool === 'run' && shown.at !== undefined
-          ? { overdue: overdueFrom(shown.at, limit) }
+        ...(shown.tool === 'run' && shown.at !== undefined && limit !== undefined
+          ? { began: shown.at, limit }
           : {}),
       })
-    else this.doing.ended(shown.id)
+    else {
+      const { at, ms, state } = shown
+      const end = at !== undefined && ms !== undefined ? at + ms : this.now()
+      this.doing.ended(shown.id, state === 'asking' ? undefined : end)
+    }
     this.tellDoing()
   }
 
@@ -1054,7 +1116,7 @@ export class ChatMirror {
     if (request.kind === 'command' && own?.type === 'command') {
       const command = request.command?.trim()
       if (!command || command === own.command?.trim()) return {}
-      return { ...commandWords(command), full: command }
+      return { ...commandWords(command, this.cwd), full: command }
     }
     if (request.kind === 'file_change') return this.wantsFiles(request, own)
     const call = askedCall(request)
@@ -1503,7 +1565,7 @@ export class ChatMirror {
             ? TOOL.edit
             : EXTRA_ACCESS,
       ...(request.kind === 'command'
-        ? commandWords(request.command)
+        ? commandWords(request.command, this.cwd)
         : {
             ...(detail ? { detail } : {}),
             // All that a request for more access asks for, and its reason when that was cut.

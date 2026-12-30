@@ -3,6 +3,8 @@
  * one comes back. All by the computer's own clock: a morning is 9:00 on that day, also when the
  * clocks change in between.
  */
+import { WORDS } from '../../locale'
+import { clockWords, dateWords, daysSince } from '../../when'
 
 export type SnoozeTime = {
   id: 'later' | 'morning' | 'tomorrow' | 'week'
@@ -50,41 +52,26 @@ export function snoozeTimes(now: number): SnoozeTime[] {
   if (toMonday > 1) times.push({ id: 'week', label: 'Next week', at: morning(date, toMonday) })
   return times.map((one) => ({
     ...one,
-    end:
-      one.id === 'week'
-        ? `${weekday.format(one.at)} ${clock.format(one.at)}`
-        : clock.format(one.at),
+    end: one.id === 'week' ? `${weekday.format(one.at)} ${clockWords(one.at)}` : clockWords(one.at),
   }))
 }
 
-// The interface's words are English; the clock is written as the system writes it.
-const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short' })
-const weekdayLong = new Intl.DateTimeFormat('en-US', { weekday: 'long' })
-const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
-
-/** Calendar days from `now` to `at`, whatever the clocks did in between. */
-function daysTo(at: number, now: number): number {
-  const day = (time: number) => {
-    const date = new Date(time)
-    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
-  }
-  return (day(at) - day(now)) / (24 * HOUR)
-}
+const weekday = new Intl.DateTimeFormat(WORDS, { weekday: 'short' })
+const weekdayLong = new Intl.DateTimeFormat(WORDS, { weekday: 'long' })
 
 /** When a chat comes back, in a row's few letters: "6:30 PM", "Tomorrow", "Mon", "Jan 4". */
 export function backShort(at: number, now: number): string {
   if (at <= now) return 'Now'
-  const days = daysTo(at, now)
-  if (days === 0) return clock.format(at)
+  const days = daysSince(now, at)
+  if (days === 0) return clockWords(at)
   if (days === 1) return 'Tomorrow'
-  return days < 7 ? weekday.format(at) : monthDay.format(at)
+  return days < 7 ? weekday.format(at) : dateWords(at, now)
 }
 
 /** The same after "Snoozed until": "6:30 PM", "tomorrow at 9:00 AM", "Monday at 9:00 AM". */
 export function backLong(at: number, now: number): string {
-  const days = daysTo(at, now)
-  if (days <= 0) return clock.format(at)
-  const day = days === 1 ? 'tomorrow' : days < 7 ? weekdayLong.format(at) : monthDay.format(at)
-  return `${day} at ${clock.format(at)}`
+  const days = daysSince(now, at)
+  if (days <= 0) return clockWords(at)
+  const day = days === 1 ? 'tomorrow' : days < 7 ? weekdayLong.format(at) : dateWords(at, now)
+  return `${day} at ${clockWords(at)}`
 }

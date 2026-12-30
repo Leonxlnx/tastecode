@@ -36,10 +36,13 @@ import { blankInfo, ChatMirror, type Entry } from '../chat/mirror'
 import { answerWait } from '../chat/questions'
 import { FLUSH_MS, picks } from '../chat/service'
 import { NO_REASON, notAnswered, notRead, notStopped, SECRET_ANSWER } from '../chat/words'
-import { omitted } from './words'
+import { talkId } from '../../features/subagents/talk'
+import { helperNotStopped, omitted, STILL_RUNS } from './words'
 
 /** A saved conversation is read again this often while its helper runs and it's open. */
 export const SAVED_POLL_MS = 5_000
+/** A helper whose Stop was taken has this long to end; then it can be stopped again (ms). */
+export const STOP_WAIT_MS = 20_000
 
 const SETUP: ChatSetup = { agent: '', model: '', effort: '', mode: 'ask' }
 
@@ -60,6 +63,8 @@ type Watch = {
   /** The list as last told, to tell only a change. */
   last: string
   list: ChatHelper[]
+  /** Helpers Stop was pressed for: true until they end, then gone; else why it did nothing. */
+  stops: Map<string, true | string>
 }
 
 /** A helper's conversation the window has open. */
@@ -173,12 +178,18 @@ export function createHelpersService(deps: {
         const on = [name, model, account].filter(Boolean).join(' · ')
         const saved =
           !helper.source && !helper.transcript && source?.capabilities?.subagentTranscript
+        const runs = helper.state === 'running'
+        if (!runs) watch.stops.delete(helper.item)
+        const stop = watch.stops.get(helper.item)
         return {
           ...helper,
           // Its logo comes with the roster: one that isn't there would show nothing.
           ...(source ? { agent: source.id } : {}),
           on,
+          ...(helper.model ? { modelName: model } : {}),
           ...(saved ? { transcript: 'saved' as const } : {}),
+          ...(runs && stopOf(watch, helper) ? { stops: true as const } : {}),
+          ...(stop === true ? { stopping: true as const } : stop ? { problem: stop } : {}),
         }
       },
     )
@@ -193,6 +204,52 @@ export function createHelpersService(deps: {
 
   const later = (watch: Watch) => {
     watch.timer ??= setTimeout(() => tell(watch), FLUSH_MS)
+  }
+
+  /**
+   * How one helper is stopped while its chat goes on, or nothing where it can't be: one
+   * TasteCode started by its own chat's turn, an agent's own where that agent can end one.
+   */
+  function stopOf(watch: Watch, helper: ChatHelper): (() => Promise<unknown>) | undefined {
+    const { item, source: elsewhere } = helper
+    const child = watch.runs.get(item)?.subagent.threadId
+    if (child) return () => request('thread.interrupt', { threadId: child })
+    const threadId = watch.thread
+    const chat = threadId ? projects.session(threadId)?.session : undefined
+    const source = chat && roster.source(sourceId(chat))
+    if (!threadId || elsewhere || !source?.capabilities?.subagentStop) return undefined
+    return () => request('thread.stopSubagent', { threadId, itemId: item })
+  }
+
+  /** Stops helpers from the list: each says it is stopping until it has, or why it wasn't. */
+  function stopThese(ui: string, items: readonly string[]) {
+    const watch = watches.get(ui)
+    if (!watch) return
+    for (const item of items) {
+      const helper = watch.list.find((one) => one.item === item)
+      if (helper?.state !== 'running' || watch.stops.get(item) === true) continue
+      const stop = stopOf(watch, helper)
+      if (!stop) continue
+      watch.stops.set(item, true)
+      // Its conversation, where it is open, ends at the press too, as a chat's does.
+      const talk = talks.get(talkId(ui, item))
+      if (talk?.kind === 'live' && talk.mirror.cutTurn()) flush(talk)
+      const overdue = () => {
+        // Its end is told by itself. One that never tells it must not be "Stopping…" for good.
+        if (watch.stops.get(item) !== true) return
+        watch.stops.set(item, helperNotStopped(STILL_RUNS))
+        later(watch)
+      }
+      const taken = () => void setTimeout(overdue, STOP_WAIT_MS)
+      stop().then(taken, async (error: unknown) => {
+        if (watch.stops.get(item) === true) watch.stops.set(item, helperNotStopped(why(error)))
+        later(watch)
+        if (talk?.kind !== 'live' || talk.closed) return
+        talk.mirror.cutOver()
+        await readLive(talk)
+      })
+    }
+    tell(watch)
   }
 
   async function readListed(watch: Watch) {
@@ -256,6 +313,7 @@ export function createHelpersService(deps: {
       timer: undefined,
       last: '',
       list: [],
+      stops: new Map(),
     }
     watches.set(ui, fresh)
     findThread(fresh)
@@ -579,7 +637,12 @@ export function createHelpersService(deps: {
 
   return {
     handles(message) {
-      if (message.type === 'chat.helpers' || message.type === 'chat.helper') return true
+      if (
+        message.type === 'chat.helpers' ||
+        message.type === 'chat.helper' ||
+        message.type === 'chat.helperStop'
+      )
+        return true
       if (
         message.type === 'chat.answer' ||
         message.type === 'chat.questionWait' ||
@@ -594,6 +657,8 @@ export function createHelpersService(deps: {
           return watch(message.chat, message.watch === true)
         case 'chat.helper':
           return open(message)
+        case 'chat.helperStop':
+          return stopThese(message.chat, message.items)
         case 'chat.answer': {
           const talk = talks.get(message.chat)
           return talk ? answer(talk, message) : undefined

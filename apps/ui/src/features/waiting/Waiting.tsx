@@ -25,7 +25,6 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
-import { ago } from '../../chats'
 import { Flipping } from '../../Flipping'
 import { Gliding } from '../../Gliding'
 import { Question, Steps, type QuestionKeys } from '../../chat/items'
@@ -33,6 +32,7 @@ import { PlanCard } from '../../chat/PlanCard'
 import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
 import { ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
 import { baseName } from '../../paths'
+import { age } from '../../when'
 import { FleetJobs } from '../fleet/FleetJobs'
 import { useFleet } from '../fleet/store'
 import { useHelpers, useHelperTalk } from '../subagents/store'
@@ -393,7 +393,7 @@ export function Waiting({
                         {chat.cwd ? baseName(chat.cwd) : WAITING_WORDS.noProject}
                       </span>
                     </span>
-                    <span className="yl-pr__time">{ago(item.since, now)}</span>
+                    <span className="yl-pr__time">{age(item.since, now)}</span>
                   </button>
                   {here && (
                     <div

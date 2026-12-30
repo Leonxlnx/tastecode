@@ -18,10 +18,10 @@ import { Gliding } from '../Gliding'
 import { useEffect, useMemo, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
+import { ago } from '../when'
 import {
   cancelPairing,
   lastSeen,
-  pairedOn,
   pairPhone,
   removePhone,
   setPhoneAccess,
@@ -34,6 +34,8 @@ import { ChevronIcon } from '../pages/NavIcons'
 import { WINDOWS } from '../system'
 import { PRODUCT_NAME } from '../product'
 import { Heading, PageTop, Toggle } from '../Settings'
+import { Acts } from './Acts'
+import { useEscapeCloses } from './escape'
 import { SettingRow, Sign } from './parts'
 import { HandsetIcon } from './RowIcons'
 import '../styles/features/phone.css'
@@ -283,6 +285,14 @@ function Phones({ phone }: { phone: PhoneState }) {
   )
 }
 
+/** A field that came where its button was. One function for good: a new one would be called again,
+    and take the keyboard from Save, each time the phones are read. */
+function takeKeyboard(input: HTMLInputElement | null) {
+  if (!input) return
+  input.focus({ preventScroll: true })
+  input.select()
+}
+
 function PhoneRow({
   device,
   now,
@@ -299,6 +309,11 @@ function PhoneRow({
   const storageKey = 'phone.label.' + device.id
   const [label, setLabel] = useState(() => localStorage.getItem(storageKey) ?? '')
   const [editing, setEditing] = useState(false)
+  // Escape closes what the row asks first, not the whole of Settings.
+  useEscapeCloses(asking || editing, () => {
+    setAsking(false)
+    setEditing(false)
+  })
   const name = label || device.name
   return (
     <div className="yl-set__account" data-open={open || undefined}>
@@ -309,6 +324,7 @@ function PhoneRow({
           onClick={() => {
             setOpen(!open)
             setAsking(false)
+            setEditing(false)
           }}
         >
           <span
@@ -335,37 +351,40 @@ function PhoneRow({
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
-            <p className="yl-set__note">Paired {pairedOn(device.pairedAt)}</p>
+            <p className="yl-set__note">Paired {ago(device.pairedAt, now)}</p>
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {editing && !removing ? (
-              <form
-                className="yl-set__ask"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  const value = String(new FormData(event.currentTarget).get('name') ?? '').trim()
-                  if (value) localStorage.setItem(storageKey, value)
-                  else localStorage.removeItem(storageKey)
-                  setLabel(value)
-                  setEditing(false)
-                }}
-              >
-                <input
-                  className="f-phone-name"
-                  name="name"
-                  aria-label="Phone name on this computer"
-                  maxLength={80}
-                  defaultValue={label}
-                  placeholder={device.name}
-                />
-                <button className="yl-set__btn" type="button" onClick={() => setEditing(false)}>
-                  Cancel
-                </button>
-                <button className="yl-set__btn" type="submit">
-                  Save
-                </button>
-              </form>
+              <Acts at="again">
+                <form
+                  className="yl-set__ask"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const value = String(new FormData(event.currentTarget).get('name') ?? '').trim()
+                    if (value) localStorage.setItem(storageKey, value)
+                    else localStorage.removeItem(storageKey)
+                    setLabel(value)
+                    setEditing(false)
+                  }}
+                >
+                  <input
+                    className="f-phone-name"
+                    name="name"
+                    aria-label="Phone name on this computer"
+                    maxLength={80}
+                    defaultValue={label}
+                    placeholder={device.name}
+                    ref={takeKeyboard}
+                  />
+                  <button className="yl-set__btn" type="button" onClick={() => setEditing(false)}>
+                    Cancel
+                  </button>
+                  <button className="yl-set__btn" type="submit">
+                    Save
+                  </button>
+                </form>
+              </Acts>
             ) : asking || removing ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span className="f-phone-confirm">
                   Remove {name}? It has to pair again to reach this computer. {device.removalNote}
                 </span>
@@ -385,16 +404,16 @@ function PhoneRow({
                   {removing && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask">
+              <Acts at="acts">
                 <button className="yl-set__btn" onClick={() => setEditing(true)}>
                   Rename
                 </button>
                 <button className="yl-set__btn" onClick={() => setAsking(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>

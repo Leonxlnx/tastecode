@@ -153,32 +153,34 @@ function Wish({
       }}
     >
       <div className="f-wish__words">
-        <span className="f-wish__lead">I want</span>
-        <textarea
-          ref={field}
-          rows={1}
-          value={asked.text}
-          placeholder={hint}
-          maxLength={400}
-          aria-label={label}
-          onChange={(e) => {
-            const text = e.target.value
-            setNote('')
-            onAsked((now) => ({ ...now, text }))
-          }}
-          onPaste={(e) => {
-            const files = picturesAmong(e.clipboardData.files)
-            // Beside words, a picture is only how a program copies them.
-            if (!files.length || e.clipboardData.getData('text/plain').trim()) return
-            e.preventDefault()
-            void add(files)
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
-            e.preventDefault()
-            send()
-          }}
-        />
+        <div className="f-wish__field">
+          <span className="f-wish__lead">I want</span>
+          <textarea
+            ref={field}
+            rows={1}
+            value={asked.text}
+            placeholder={hint}
+            maxLength={400}
+            aria-label={label}
+            onChange={(e) => {
+              const text = e.target.value
+              setNote('')
+              onAsked((now) => ({ ...now, text }))
+            }}
+            onPaste={(e) => {
+              const files = picturesAmong(e.clipboardData.files)
+              // Beside words, a picture is only how a program copies them.
+              if (!files.length || e.clipboardData.getData('text/plain').trim()) return
+              e.preventDefault()
+              void add(files)
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              send()
+            }}
+          />
+        </div>
       </div>
       <div className="f-wish__row">
         {sees && (

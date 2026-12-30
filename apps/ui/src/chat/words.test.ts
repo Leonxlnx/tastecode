@@ -1,28 +1,17 @@
 import type { ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { atWork, awaited, nowWord } from './words'
+import { awaited, nowWord, stepsSaid } from './words'
 
 const user: ChatItem = { id: 'u', kind: 'user', at: 0, parts: [{ text: 'hi' }] }
 
-describe('atWork', () => {
-  it('counts an open thinking block as work, so a long think never reads as quiet', () => {
-    const thinking = [user, { id: 't', kind: 'thinking', live: true } as ChatItem]
-    expect(atWork(thinking, '')).toBe(true)
-    expect(nowWord(thinking)).toBe('Thinking')
-  })
-
-  it('counts a running step as work (a command, a tool input still being written)', () => {
-    expect(atWork([user], 'Running a command')).toBe(true)
-  })
-
-  it('leaves the quiet sign to a turn with nothing open', () => {
-    expect(atWork([user], '')).toBe(false)
-    expect(atWork([user, { id: 't', kind: 'thinking', ms: 900 } as ChatItem], undefined)).toBe(
-      false,
-    )
-    expect(atWork([user, { id: 'w', kind: 'text', text: 'a', live: true } as ChatItem], '')).toBe(
-      false,
-    )
+describe('how much has been done', () => {
+  it('is read at a glance, also in the thousands', () => {
+    expect([0, 1, 12, 8130].map(stepsSaid)).toEqual([
+      '0 steps',
+      '1 step',
+      '12 steps',
+      '8,130 steps',
+    ])
   })
 })
 

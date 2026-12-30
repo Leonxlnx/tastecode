@@ -10,6 +10,7 @@ import {
   moveTab,
   openTab,
   pageOn,
+  reopenTab,
   savePages,
   SHUT,
   turnTo,
@@ -109,6 +110,60 @@ describe('the top tabs', () => {
       pane: 'browser',
       wide: false,
     })
+  })
+})
+
+describe('a closed tab', () => {
+  const none = () => false
+  const deleted = (id: string) => id === 'gone'
+
+  it('comes back in its place and in front, with its panel and what its page kept', () => {
+    let pages = openTab(openTab(loadPages(), 'chat:a', true), 'chat:b', true)
+    const middle = pages.tabs[1]!.id
+    pages = withPanel(pages, middle, { open: true, tabs: ['files'], pane: 'files' })
+    pages = openTab(pages, 'browser', true, { url: 'https://example.com' })
+    pages = closeTab(closeTab(pages, pages.on), middle)
+    expect(pagesOf(pages)).toEqual(['new-chat', 'chat:b'])
+
+    pages = reopenTab(pages, none)
+    expect(pagesOf(pages)).toEqual(['new-chat', 'chat:a', 'chat:b'])
+    expect(pageOn(pages)).toBe('chat:a')
+    expect(pages.tabs[1]!.panel?.tabs).toEqual(['files'])
+    // A tab opened or moved in between forgets none of them.
+    pages = moveTab(openTab(pages, 'profile'), pages.tabs[0]!.id, 1)
+    pages = reopenTab(pages, none)
+    expect(pageOn(pages)).toBe('browser')
+    expect(pages.tabs.find((tab) => tab.id === pages.on)!.state).toEqual({
+      url: 'https://example.com',
+    })
+    expect(new Set(pages.tabs.map((tab) => tab.id)).size).toBe(pages.tabs.length)
+    expect(reopenTab(pages, none)).toBe(pages)
+  })
+
+  it('is passed over where there is nothing to bring back', () => {
+    let pages = openTab(loadPages(), 'chat:gone', true)
+    pages = closeTab(pages, pages.on)
+    pages = openTab(pages, 'new-chat')
+    pages = closeTab(pages, pages.on)
+    pages = openTab(pages, 'chat:a')
+    pages = openTab(closeTab(pages, pages.on), 'chat:a')
+    // Open again, nothing typed in it, and deleted meanwhile.
+    expect(reopenTab(pages, deleted)).toBe(pages)
+    expect(pageOn(reopenTab(pages, none))).toBe('chat:gone')
+  })
+
+  it('of New chat brings back what was typed in it, once', () => {
+    let pages = openTab(loadPages(), 'new-chat')
+    const { draft } = pages.tabs.find((tab) => tab.id === pages.on)!
+    keepDraft(draft!, 'fix the login')
+    pages = closeTab(pages, pages.on)
+    const back = reopenTab(pages, none)
+    expect(back.tabs.find((tab) => tab.id === back.on)?.draft).toBe(draft)
+    expect(back.left).not.toContain(draft)
+    // The next New chat tab took it already.
+    const next = openTab(pages, 'new-chat')
+    expect(next.tabs.find((tab) => tab.id === next.on)?.draft).toBe(draft)
+    expect(reopenTab(next, none)).toBe(next)
   })
 })
 

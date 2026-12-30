@@ -35,6 +35,7 @@ vi.mock('../Tip', () => ({ Tip: nothing }))
 
 const { NewDesign } = await import('./NewDesign')
 const { PANEL_WIDTH } = await import('../RightPanel')
+const { askJump } = await import('../chat/navigator')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -258,6 +259,18 @@ describe('a window with no room for a chat beside the panel', () => {
     await open()
     await size(640)
     await act(async () => host.querySelector<HTMLElement>('[aria-label="Show chat"]')!.click())
+    expect(shell().getAttribute('data-panel')).toBe('closed')
+    expect(shell().hasAttribute('data-chat')).toBe(false)
+  })
+
+  it('puts the panel away when something in it leads to a place in the chat', async () => {
+    await open()
+    await act(async () => askJump('a', 'step-1'))
+    // Beside the chat it stays.
+    expect(shell().getAttribute('data-panel')).toBe('open')
+    await size(640)
+    expect(shell().getAttribute('data-chat')).toBe('hidden')
+    await act(async () => askJump('a', 'step-2'))
     expect(shell().getAttribute('data-panel')).toBe('closed')
     expect(shell().hasAttribute('data-chat')).toBe(false)
   })

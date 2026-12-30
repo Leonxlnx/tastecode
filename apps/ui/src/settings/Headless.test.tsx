@@ -136,6 +136,8 @@ const choose = async (kind: string) => {
 const submitOf = (form: string) =>
   el.querySelector<HTMLButtonElement>(`form[aria-label="${form}"] [type="submit"]`)!
 const ADD = 'Add a check or an agent on Build box'
+/** Until what closed has folded away (Fold.tsx). */
+const folded = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 280)))
 
 beforeEach(() => {
   Object.assign(fake, { fleet: null, sent: [], refuse: '', copied: [], copyFails: false })
@@ -156,7 +158,7 @@ describe('Settings › Devices: setting up a computer without a screen', () => {
 
   it('keeps the steps folded away, and out of the keyboard’s way, until asked for', async () => {
     await draw(fleet([]))
-    expect(setup().hasAttribute('inert')).toBe(true)
+    expect(el.querySelector('.f-dev-setup')).toBeNull()
     await press('Set up a computer without a screen')
     expect(setup().hasAttribute('inert')).toBe(false)
     expect(setup().textContent).toContain('Only link computers you trust.')
@@ -169,6 +171,7 @@ describe('Settings › Devices: setting up a computer without a screen', () => {
 
   it('copies each command, and says when it couldn’t', async () => {
     await draw(fleet([]))
+    await press('Set up a computer without a screen')
     await press('Copy the install command')
     await press('Copy the start command')
     expect(fake.copied).toEqual([
@@ -187,6 +190,8 @@ describe('Settings › Devices: a computer controlled from here', () => {
     await draw(fleet([worker({ id: 'pc', name: 'Office', host: undefined, targets: [target()] })]))
     expect(host('pc')).toBeNull()
     expect(text()).toContain('1 shared')
+    await draw(fleet([]))
+    await folded()
     await draw(fleet([worker({ targets: [target(), target({ id: 'x', projectId: undefined })] })]))
     expect(text()).toContain('2 set up')
     expect(text()).toContain('Project there: site')
@@ -229,6 +234,7 @@ describe('Settings › Devices: a computer controlled from here', () => {
         recipe: { kind: 'check', executable: 'pnpm', args: ['test', '--filter', 'a b; rm -rf'] },
       },
     ])
+    await folded()
     expect(submitOf(ADD)).toBeNull()
   })
 
@@ -365,6 +371,7 @@ describe('Settings › Devices: a computer controlled from here', () => {
     expect(field('Program').value).toBe('pnpm')
     expect(submitOf(ADD).disabled).toBe(true)
     await press('New check or agent')
+    await folded()
     expect(submitOf(ADD)).toBeNull()
   })
 
