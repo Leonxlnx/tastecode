@@ -21,6 +21,7 @@ import type {
   ProviderStatus,
 } from '@harness/contracts'
 import { refreshWindowsPath } from '@harness/proc/desktop-path'
+import { refreshLoginPath } from '@harness/proc/login-path'
 import { cliProbe, type CliVersionSnapshot } from './cli-probe.js'
 import { PROVIDER_COMMANDS } from './provider-commands.js'
 import { assertProviderOffered, providerOffered } from './provider-edition.js'
@@ -355,7 +356,9 @@ const REAL_SYSTEM: SystemProbe = {
   isInstalled: (command) => cliProbe.installed(command),
   version: (command) => cliProbe.version(command, { waitMs: LISTING_VERSION_WAIT_MS }),
   acpAgents: async () => (await import('@harness/adapter-acp/agents')).detectAgents(),
-  refreshPath: () => refreshWindowsPath(),
+  refreshPath: async () => {
+    await Promise.all([refreshWindowsPath(), refreshLoginPath()])
+  },
   auth: (provider) => signInChecks.read(provider),
 }
 

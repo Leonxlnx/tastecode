@@ -38,8 +38,9 @@ import {
   PRODUCT_NAME,
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
-import { commandEnvironment } from '@harness/proc/cli'
+import { commandEnvironment, invalidateCommandCache } from '@harness/proc/cli'
 import { disableOwnedProcessTracking, enableOwnedProcessTracking } from '@harness/proc/kill'
+import { refreshLoginPath } from '@harness/proc/login-path'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import { agentHistoryHome, historyHome } from './signed-out-start.js'
 import {
@@ -47,6 +48,7 @@ import {
   selectedProviderShellCommand,
   updateProviderExecutablePath,
 } from './provider-executable-paths.js'
+import { agentsOnNewPath, newAgents } from './agents-on-new-path.js'
 import { AnswerBook } from './answer-book.js'
 import { endLeftOverAgents, leftOverAgentsEnded } from './left-over-agents.js'
 import { stopModelListings } from './runtime-loader.js'
@@ -1320,6 +1322,19 @@ export function startServer(
     failed: (name, error) => console.error(`[server] ${name} failed: ${messageOf(error)}`),
     guard,
   })
+  // The app opened from Finder or a launcher does not know the PATH of the person's terminal.
+  // First, since the jobs after it start agents. A server started in a terminal has it.
+  if (options.toDesktop)
+    startWork.add('asking the login shell for its PATH', async () => {
+      if (!(await refreshLoginPath())) return
+      const service = await providerService()
+      await agentsOnNewPath({
+        look: () => service.prewarmProviders(),
+        forget: invalidateCommandCache,
+        told: () => providerStatuses,
+        changed: () => push.broadcast('agentSettings.changed', {}),
+      })
+    })
   if (!options.deviceWorker) {
     startWork.add('starting schedules', () => schedules.start())
     startWork.add('going on with sub-agents', () => orchestrator.continueSubagents())
@@ -2403,6 +2418,8 @@ export function startServer(
 
       case 'providers.list': {
         const providers = await (await providerService()).detectProviders()
+        // Another window may still say that one of them is missing: the setup is a window too.
+        if (newAgents(providerStatuses, providers)) push.broadcast('agentSettings.changed', {})
         providerStatuses = providers
         if (phoneLinks.has(socket)) {
           return {

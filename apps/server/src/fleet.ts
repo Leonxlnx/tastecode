@@ -23,6 +23,7 @@ import {
 import { WEBHOOK_PREFIX, type WebhookOutcome } from './schedules.js'
 import { DeviceCleanupError } from './device-execute-output.js'
 import { isDeviceAddress } from './device-link-wire.js'
+import { computerName } from './phone-access.js'
 import {
   captureDeviceSnapshot,
   deviceHead,
@@ -107,7 +108,7 @@ export class FleetService {
   #notice: ReturnType<typeof setTimeout> | undefined
 
   constructor(private options: FleetOptions) {
-    this.#name = nameOf(options.name ?? os.hostname())
+    this.#name = nameOf(options.name ?? computerName())
     this.#db = new FleetLedger(options.file)
     this.#link = createDeviceLink({
       read: () => this.#db.read('links'),

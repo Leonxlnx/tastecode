@@ -101,6 +101,12 @@ const on = () => {
   return id === null ? null : document.getElementById(id)
 }
 
+it('has a least width only: an agent with a long name and plan makes the menu wider', () => {
+  expect(menu().style.width).toBe('')
+  expect(menu().style.minWidth).toBe('232px')
+  expect(menu().classList.contains('yl-who')).toBe(true)
+})
+
 describe('the profile menu from the keyboard', () => {
   it('reaches "Use this account" with the arrow keys and presses it with Enter', () => {
     for (let i = 0; i < 12 && on()?.dataset['row'] !== 'claude-code:two'; i++) press('ArrowDown')

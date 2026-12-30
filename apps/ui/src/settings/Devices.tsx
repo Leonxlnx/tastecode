@@ -34,6 +34,7 @@ import { PRODUCT_NAME } from '../product'
 import { Field, Heading, PageTop } from '../Settings'
 import { Tip } from '../Tip'
 import { Acts } from './Acts'
+import { whenCut } from './cut'
 import { LocalActions } from './DevicesLocal'
 import {
   Issue,
@@ -203,14 +204,16 @@ function ThisDevice({ fleet, issue }: { fleet: FleetState; issue: string }) {
     <>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          <div className="yl-set__agent">
+          <div className="yl-set__agent f-dev-this">
             <span
               className="yl-set__icon yl-set__status"
               data-status={enabled ? 'connected' : undefined}
             >
               <span className="yl-set__dot" />
             </span>
-            <span className="yl-set__agent-name">{fleet.name}</span>
+            <span className="yl-set__agent-name" {...whenCut(fleet.name)}>
+              {fleet.name}
+            </span>
             <span className="yl-set__version">{enabled ? 'Hosting' : 'Not hosting'}</span>
           </div>
           {enabled && (

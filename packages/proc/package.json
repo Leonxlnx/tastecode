@@ -36,6 +36,10 @@
       "types": "./dist/locate.d.ts",
       "default": "./dist/locate.js"
     },
+    "./login-path": {
+      "types": "./dist/login-path.d.ts",
+      "default": "./dist/login-path.js"
+    },
     "./kill": {
       "types": "./dist/kill.d.ts",
       "default": "./dist/kill.js"

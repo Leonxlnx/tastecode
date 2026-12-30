@@ -674,7 +674,10 @@ directory, and non-secret environment overrides in
 never belong in this file. Provider CLIs, terminals, and custom commands resolve against a
 desktop-safe PATH. GUI-launched Electron apps do not inherit a login shell, so the server
 adds conventional user locations such as `~/.local/bin`, Homebrew's prefix, and
-`%LOCALAPPDATA%/Programs/OpenAI/Codex/bin` rather than sourcing `.zshrc`. Settings can also
+`%LOCALAPPDATA%/Programs/OpenAI/Codex/bin`. On macOS and Linux it also asks the login shell for
+its PATH, once in the background and again after one of that shell's start files changed; only
+PATH is taken, behind the known locations. A list alone left agents out that the app's own
+Terminal found (MacPorts, nix, a folder of one's own). Settings can also
 name one executable per built-in CLI provider or ACP agent. The server validates it, stores it
 with the app settings and applies it through one override table in `@harness/proc`, so
 detection, version checks, launches, and sign-in and update terminals all reach the same file;
@@ -1844,6 +1847,7 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-30 | Asked the login shell for its PATH on macOS and Linux, behind the conventional locations, instead of never running it.                                                                                                                                                                                    |
 | 2026-12-24 | Restored the centered composer and compact chat layout. Kept theme selection and removed the in-app theme editor.                                                                                                                                                                                         |
 | 2026-12-24 | Kept pending messages across restarts, retained consecutive Restore steps and added process ownership checks after a crash.                                                                                                                                                                               |
 | 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
