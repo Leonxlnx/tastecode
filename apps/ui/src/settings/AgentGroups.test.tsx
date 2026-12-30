@@ -51,5 +51,7 @@ it('says under every row what it does, in words that need no other row, and Sear
     expect(about, label!).not.toBe('')
     // "That work", "its terms": of what, only the row before it said.
     expect(`${label} ${about}`).not.toMatch(/\b(that work|its terms)\b/i)
+    // One word, as the panel's tab is called.
+    expect(`${label} ${about}`).not.toMatch(/sub[- ]agent/i)
   }
 })
