@@ -145,6 +145,7 @@ const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const SUBAGENT_RESTART_SETTING = 'subagent-continue-after-restart'
 const COMPUTER_USE_SETTING = 'computer-use'
+const OWN_BROWSER_SETTING = 'own-browser'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const BACKGROUND_WORK_SETTING = 'background-work'
@@ -4646,6 +4647,21 @@ export class Store {
 
   setComputerUseEnabled(enabled: boolean): void {
     this.#writeAppSetting.run(COMPUTER_USE_SETTING, String(enabled))
+  }
+
+  /** The ways into the user's own browser that are connected; none until the user connects one. */
+  ownBrowserWays(): string[] {
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, OWN_BROWSER_SETTING)?.value
+    if (value === undefined) return []
+    try {
+      return z.array(z.string()).catch([]).parse(JSON.parse(value))
+    } catch {
+      return []
+    }
+  }
+
+  setOwnBrowserWays(ids: readonly string[]): void {
+    this.#writeAppSetting.run(OWN_BROWSER_SETTING, JSON.stringify(ids))
   }
 
   /** The desktop's provider roster; null until a desktop saved one. */

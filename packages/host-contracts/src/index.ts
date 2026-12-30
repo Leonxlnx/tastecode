@@ -45,6 +45,7 @@ import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extr
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
+import type { OwnBrowserClientMessage, OwnBrowserHostMessage } from './own-browser-extra'
 import type { ChangesClientMessage, ChangesExtras, PatchExtras } from './changes-extra'
 import type { PromptsClientMessage, PromptsHostMessage } from './prompts-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
@@ -64,6 +65,7 @@ export * from './browser-extra'
 export * from './changes-extra'
 export * from './chat-extra'
 export * from './computer-extra'
+export * from './own-browser-extra'
 export * from './image-extra'
 export * from './voice-extra'
 export * from './imports-extra'
@@ -296,6 +298,7 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | OwnBrowserClientMessage
   | PromptsClientMessage
   | SchedulesClientMessage
   | ThemesClientMessage
@@ -465,6 +468,7 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | OwnBrowserHostMessage
   | PromptsHostMessage
   | SchedulesHostMessage
   | ThemesHostMessage

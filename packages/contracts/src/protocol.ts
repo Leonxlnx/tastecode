@@ -3,6 +3,7 @@ import { AppCommandSchema, AppResultSchema } from './app-control.js'
 import { FleetActionSchema, FleetAnswerSchema, FleetStateSchema } from './fleet.js'
 import { ChatImportJobSchema, ChatImportScanSchema } from './chat-import.js'
 import { ComputerUseStatusSchema } from './computer.js'
+import { OwnBrowserStatusSchema } from './own-browser.js'
 import {
   ModelConnectionListSchema,
   ModelConnectionModelsSchema,
@@ -3610,6 +3611,19 @@ export const methods = {
     params: z.object({ threadId: z.string().min(1).optional() }),
     result: ComputerUseStatusSchema,
   },
+  /** The ways into the user's own browser, looked at again: which are on and whether they work. */
+  'ownBrowser.status': {
+    params: z.object({}),
+    result: OwnBrowserStatusSchema,
+  },
+  /**
+   * Connect or disconnect one way. Connecting starts its server once to see that it answers
+   * (`ownBrowser.changed` tells how that went); asked again for one that is on, it tries again.
+   */
+  'ownBrowser.set': {
+    params: z.object({ id: z.string().min(1), on: z.boolean() }),
+    result: OwnBrowserStatusSchema,
+  },
   'sidebar.updateSettings': {
     params: SidebarSettingsSchema.partial(),
     result: SidebarSettingsSchema,
@@ -4033,6 +4047,8 @@ export const channels = {
   'phone.changed': PhoneAccessStatusSchema,
   /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
   'computerUse.changed': ComputerUseStatusSchema,
+  /** A way into the user's own browser was connected or disconnected, or works now or no longer. */
+  'ownBrowser.changed': OwnBrowserStatusSchema,
   'terminal.size': z.object({ terminalId: TerminalIdSchema, ...TerminalSizeSchema.shape }),
   'terminal.output': z.object({
     terminalId: TerminalIdSchema,

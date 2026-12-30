@@ -376,7 +376,7 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
           <GoRow
             icon={<GlobeIcon />}
             label="Browser"
-            about="Extensions, site permissions and data"
+            about="Your own browser, extensions and site permissions"
             onClick={() => onPage('browser')}
           />
         )}

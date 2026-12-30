@@ -183,6 +183,10 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'New schedule', words: 'chat start by itself time later steps workflow webhook' },
   ],
   browser: [
+    {
+      label: 'Your own browser',
+      words: 'chrome edge brave arc connect agents sign-ins playwright',
+    },
     { label: 'History', words: 'browsing history pages visited sites opened' },
     { label: 'Chrome extensions', words: 'add-ons unpacked' },
     { label: 'Site permissions', words: 'camera microphone location notifications' },

@@ -190,6 +190,7 @@ import {
 } from './diff-review.js'
 import { markSeen, readSeen, seenPatch } from './seen-changes.js'
 import { McpConfigStore } from './mcp-config.js'
+import { OWN_BROWSER_SERVER_IDS } from './own-browser.js'
 import { readCredential } from './credentials.js'
 import { CustomHarnessStore } from './custom-harnesses.js'
 import { findAgentSpec } from '@harness/adapter-acp/agents'
@@ -339,6 +340,12 @@ export type SimulatorAgentBridge = {
     | undefined
   rebindThread(fromId: string, toThreadId: string): void
   onThreadClosed(threadId: string): void
+}
+
+/** The user's own browser for chats (own-browser.ts): its servers, and what to use it for. */
+export type OwnBrowserBridge = {
+  servers(): McpServerConfig[]
+  instructions(): string | undefined
 }
 
 const SIDE_CHAT_RECONNECT_GRACE_MS = 15_000
@@ -905,6 +912,7 @@ export class Orchestrator {
   #agentTools: AgentToolsEndpoint | undefined
   /** Optional local iOS/Android simulator MCP bridge. */
   #simulatorAgent: SimulatorAgentBridge | undefined
+  #ownBrowser: OwnBrowserBridge | undefined
   /** Computer use: its setting, each chat's permission, who controls the computer, Stop. */
   #computerUse: ComputerUseBroker
   /** Each parent chat's token for the agent tools, kept while it exists. */
@@ -1264,6 +1272,8 @@ export class Orchestrator {
       onLifecycleScheduleChanged?: (hint?: LifecycleScheduleHint) => void
       mcpConfig?: McpConfigStore
       simulatorAgent?: SimulatorAgentBridge
+      /** Absent where the user's browser is not on this computer. */
+      ownBrowser?: OwnBrowserBridge
       customHarnesses?: CustomHarnessStore
       readCredential?: (reference: string) => string
       voiceTranscriber?: VoiceTranscriber
@@ -1534,6 +1544,7 @@ export class Orchestrator {
     this.#onLifecycleScheduleChanged = handlers.onLifecycleScheduleChanged ?? (() => {})
     this.#mcpConfig = handlers.mcpConfig ?? new McpConfigStore()
     this.#simulatorAgent = handlers.simulatorAgent
+    this.#ownBrowser = handlers.ownBrowser
     this.#customHarnesses = handlers.customHarnesses ?? new CustomHarnessStore()
     this.#readCredential = handlers.readCredential ?? readCredential
     this.#voice = new VoiceService(handlers.voiceTranscriber)
@@ -2243,10 +2254,15 @@ export class Orchestrator {
     // it would read as the agent's own settings. One that names an origin is the agent's own.
     const removedKey = `${provider}\0${projectPath}`
     const removed = this.#removedMcp.get(removedKey)
+    // The user's own browser is set in its own place, unless this project has a server of that name.
+    const ownBrowser = (id: string) =>
+      this.#ownBrowser !== undefined &&
+      OWN_BROWSER_SERVER_IDS.has(id) &&
+      !this.#mcpConfig.list(provider, projectPath).some((config) => config.id === id)
     const inherited = inventory.servers.filter(
       (server) =>
         server.id !== AGENT_TOOLS_SERVER_ID &&
-        !(server.origin === undefined && removed?.has(server.id)),
+        !(server.origin === undefined && (removed?.has(server.id) || ownBrowser(server.id))),
     )
     if (removed && !inventory.loading) {
       // Gone from every running chat: nothing is left to keep out.
@@ -2456,6 +2472,10 @@ export class Orchestrator {
       this.#simulatorFor(threadId)
         ? this.#simulatorAgent?.instructions
         : undefined
+    const ownBrowserInstructions =
+      this.#ownBrowserServers(provider, threadId).length > 0
+        ? this.#ownBrowser?.instructions()
+        : undefined
     return {
       instructions: composeInstructions(
         [
@@ -2465,6 +2485,7 @@ export class Orchestrator {
           catalog,
           instructions?.trim(),
           simulatorInstructions,
+          ownBrowserInstructions,
         ]
           .filter(Boolean)
           .join('\n\n'),
@@ -2563,6 +2584,11 @@ export class Orchestrator {
     if (!PROVIDER_CAPABILITIES[provider].inheritedMcp) {
       throw new Error(`provider "${provider}" applies MCP changes to new sessions`)
     }
+    await this.#takeUpMcpServers(provider, projectPath)
+  }
+
+  /** A project's running chats load the servers they would start with now: in place, or resumed. */
+  async #takeUpMcpServers(provider: ProviderId, projectPath: string): Promise<void> {
     const active = new Map<string, AttachedThreadRuntime>()
     for (const threadId of this.#runtimeThreadIdsByProject.get(provider)?.get(projectPath) ?? []) {
       const entry = this.#threads.get(threadId)
@@ -2924,8 +2950,39 @@ export class Orchestrator {
         Object.assign(mcpCredentials, injected.credentials)
       }
     }
+    // The project's own server of the same name, or its turning that name off, goes first.
+    for (const server of this.#ownBrowserServers(provider, threadId))
+      if (!mcpServers.some((entry) => entry.id === server.id)) mcpServers.push(server)
     if (!canManage && mcpServers.length === 0) return {}
     return { mcpServers, mcpCredentials }
+  }
+
+  /**
+   * The user's own browser, for a chat they write to whose agent takes MCP servers. Not for a
+   * sub-agent, which does not get the app's Browser either, nor for a chat held to its folder.
+   */
+  #ownBrowserServers(provider: ProviderId, threadId: string | undefined): McpServerConfig[] {
+    if (!this.#ownBrowser || threadId === undefined) return []
+    if (!PROVIDER_CAPABILITIES[provider].managedMcp || this.#confinedThreads.has(threadId))
+      return []
+    if (this.#store.thread(threadId)?.ownerThreadId !== undefined) return []
+    return this.#ownBrowser.servers()
+  }
+
+  /** The user connected or disconnected their own browser: every running chat follows, once idle. */
+  async ownBrowserChanged(): Promise<void> {
+    const running = [...this.#runtimeThreadIdsByProject].flatMap(([provider, projects]) =>
+      PROVIDER_CAPABILITIES[provider].managedMcp
+        ? [...projects.keys()].map((projectPath) => ({ provider, projectPath }))
+        : [],
+    )
+    await Promise.all(
+      running.map(({ provider, projectPath }) =>
+        this.#takeUpMcpServers(provider, projectPath).catch((error) =>
+          this.#onLog(`[own-browser] ${errorMessage(error)}`),
+        ),
+      ),
+    )
   }
 
   /** The simulator tools of a chat; a confined one works in its folder only. */

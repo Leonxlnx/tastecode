@@ -54,6 +54,7 @@ import { endLeftOverAgents, leftOverAgentsEnded } from './left-over-agents.js'
 import { stopModelListings } from './runtime-loader.js'
 import { readWorkspaceDiff, StaleDiffSnapshotError } from './diff-review.js'
 import { Orchestrator, resolveWorkspacePath, type LifecycleScheduleHint } from './orchestrator.js'
+import { OwnBrowser } from './own-browser.js'
 import { defaultSkillsRoot } from './default-skills.js'
 import { checkForUpdates } from './update-check.js'
 import type { FeedbackConfig } from './feedback-config.js'
@@ -615,6 +616,16 @@ export function startServer(
     string,
     { device: string; provider: ProviderId; project: string; login: string }
   >()
+  // The user's own browser is only on this server's computer where the app's window is, too.
+  const ownBrowser =
+    ownWindow && !options.deviceWorker
+      ? new OwnBrowser({
+          read: () => store.ownBrowserWays(),
+          write: (ids) => store.setOwnBrowserWays(ids),
+          onStatus: (status) => push.broadcast('ownBrowser.changed', status),
+          onServers: () => void orchestrator.ownBrowserChanged(),
+        })
+      : undefined
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -713,6 +724,7 @@ export function startServer(
               : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
         }),
     onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
+    ...(ownBrowser ? { ownBrowser } : {}),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,
       instructions: SIMULATOR_AGENT_INSTRUCTIONS,
@@ -817,6 +829,8 @@ export function startServer(
     accounts,
     attachmentPath: (file) => attachments.find(file),
   })
+  // Before the first chat starts, which gets what is connected; nothing on, nothing looked at.
+  void ownBrowser?.start().catch((error) => console.error('[own-browser]', error))
   reportStartupMilestone('server-orchestrator-ready')
   // At once, not when background work begins: another crash can come before that.
   orchestrator.noteStart?.({ crashed: options.afterCrash === true, cut: cutOff })
@@ -4253,6 +4267,17 @@ export function startServer(
         // The setting is the computer's to change, as allowing it is.
         if (clientKind(socket) !== 'desktop') throw new ComputerUseAllowRefusedError()
         return orchestrator.setComputerUseEnabled(p.enabled)
+      }
+
+      case 'ownBrowser.status':
+        return ownBrowser ? ownBrowser.refresh() : { ways: [] }
+
+      case 'ownBrowser.set': {
+        const p = parseParams(method, params)
+        // It gives agents what the user is signed in to: only the person at this computer does.
+        if (!ownBrowser || clientKind(socket) !== 'desktop')
+          throw new Error('Your own browser can only be connected on its computer.')
+        return ownBrowser.set(p.id, p.on)
       }
 
       case 'computerUse.stop':

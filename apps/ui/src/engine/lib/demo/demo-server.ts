@@ -22,6 +22,7 @@ import {
   type ThreadUntil,
   type UsageHistoryRange,
   type UsageHistoryResult,
+  type OwnBrowserWay,
   type SavedPrompt,
   type UsageHistoryTotals,
 } from '@harness/contracts'
@@ -191,6 +192,11 @@ export class DemoServer {
   #sidebar: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
   #subagents: SubagentSettings = { otherProviders: true }
   #hiddenModels: string[] = []
+  #ownBrowser: OwnBrowserWay[] = ['chrome', 'playwright', 'browse', 'aside'].map((id) => ({
+    id,
+    on: false,
+    state: 'off',
+  }))
   #savedPrompts: SavedPrompt[] = [
     {
       id: 'prompt-review',
@@ -1262,6 +1268,22 @@ export class DemoServer {
         this.#savedPrompts = this.#savedPrompts.filter((one) => one.id !== id)
         this.#push('savedPrompts.changed', { prompts: this.#savedPrompts })
         return {}
+      },
+      // Each way into your own browser, connected, shows another of the states there are.
+      'ownBrowser.status': () => ({ ways: this.#ownBrowser }),
+      'ownBrowser.set': ({ id, on }) => {
+        const stands = (one: OwnBrowserWay): OwnBrowserWay =>
+          one.id === 'chrome'
+            ? { ...one, state: 'connected' }
+            : one.id === 'playwright'
+              ? { ...one, state: 'needs', needs: 'extension' }
+              : one.id === 'browse'
+                ? { ...one, state: 'needs', needs: 'program' }
+                : { ...one, state: 'failed', error: 'Sign in to Aside first: run aside login.' }
+        this.#ownBrowser = this.#ownBrowser.map((one) =>
+          one.id !== id ? one : on ? stands({ id, on, state: 'off' }) : { id, on, state: 'off' },
+        )
+        return { ways: this.#ownBrowser }
       },
       'models.hidden': () => ({ keys: this.#hiddenModels }),
       'models.setHidden': ({ keys }) => {
