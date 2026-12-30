@@ -1020,6 +1020,51 @@ describe('full T3 Code import', () => {
       expect(store.thread('external:codex:left')).toBeUndefined()
     })
 
+    it('come in once somebody goes on in them, unlike those left out or removed', async () => {
+      const site = folder('site')
+      const wanted = dated('wanted', site, '02T10:00', '02T11:00')
+      const left = dated('left', site, '03T10:00', '03T11:00')
+      const { service: importer, run } = await service({ sessions: [wanted, left] })
+      await importer.scan()
+      await run(['codex:wanted'])
+      const ids = () => store.threads(site).map(({ id }) => id)
+      const listed = async (...sessions: ProviderHistorySession[]) => {
+        await history.close()
+        await service({ sessions })
+        return ids().toSorted()
+      }
+      const compressed = dated('compressed', site, '01T10:00', '01T11:00')
+      expect(await listed(wanted, left, compressed)).toEqual(['external:codex:wanted'])
+
+      const goneOn = (one: ProviderHistorySession, later = 0) => ({
+        ...one,
+        updatedAt: Date.now() + 60_000 + later,
+      })
+      const both = ['external:codex:compressed', 'external:codex:wanted']
+      expect(await listed(wanted, goneOn(left), goneOn(compressed))).toEqual(both)
+      // Now it is a chat like any other: removed, it stays so.
+      store.deleteThread('external:codex:compressed')
+      expect(await listed(wanted, left, goneOn(compressed, 60_000))).toEqual([
+        'external:codex:wanted',
+      ])
+    })
+
+    it('stay out when the copy that stood for them is removed', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      t3Database(t3, [{ id: 'thread', folder: site, title: 'Named in T3', native: 'native-1' }])
+      const { service: importer, run } = await service({ t3 })
+      await importer.scan()
+      await run('t3-code')
+      const native = dated('native-1', site, '02T09:59', '02T10:00')
+      for (const removed of [false, true]) {
+        if (removed) store.deleteThread('imported:t3-code:thread')
+        await history.close()
+        await service({ t3, sessions: [native] })
+        expect(store.thread('external:codex:native-1')).toBeUndefined()
+      }
+    })
+
     it('are all there in a project nobody imported', async () => {
       const site = folder('site')
       store.addProject(site)

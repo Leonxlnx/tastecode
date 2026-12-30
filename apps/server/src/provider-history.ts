@@ -56,7 +56,8 @@ type Source = {
 type Imported = {
   provider: ProviderId
   threadId: string
-  session: ProviderHistorySession
+  /** `missedByImport`: only that keeps it out, and nobody chose so (`#missedByImport`). */
+  session: ProviderHistorySession & { missedByImport?: true }
   loadedRevision: string | null
 }
 
@@ -505,8 +506,9 @@ export class ProviderHistory {
    * without this a folder that became a project for one chosen chat would
    * bring in all the others. Importing it later still works.
    */
-  holdBack(provider: ProviderId, session: ProviderHistorySession): void {
-    if (this.#entries.has(`${provider}:${session.id}`)) return
+  holdBack(provider: ProviderId, session: Imported['session']): void {
+    const known = this.#entries.get(`${provider}:${session.id}`)
+    if (known && !known.session.missedByImport) return
     const threadId = `external:${provider}:${session.id}`
     if (this.store.thread(threadId)) return
     this.store.saveProviderHistory(provider, threadId, session)
@@ -839,8 +841,15 @@ export class ProviderHistory {
                 previous.session.updatedAt === session.updatedAt
               )
                 continue
-              // Retain a tombstone when a user deletes the local copy.
-              if (previous && !native && !this.store.thread(previous.threadId)) continue
+              // Retain a tombstone when a user deletes the local copy. One that only an import
+              // had missed comes in once somebody goes on in it.
+              if (
+                previous &&
+                !native &&
+                !this.store.thread(previous.threadId) &&
+                !(previous.session.missedByImport && session.updatedAt > previous.session.updatedAt)
+              )
+                continue
               const existing =
                 native ?? (previous ? this.store.thread(previous.threadId) : undefined)
               if (existing?.ephemeral) {
@@ -861,7 +870,7 @@ export class ProviderHistory {
                 continue
               }
               if (!existing && missedByImport(session, projectPath)) {
-                this.holdBack(provider, session)
+                this.holdBack(provider, { ...session, missedByImport: true })
                 continue
               }
               const threadId = existing?.id ?? `external:${provider}:${session.id}`
