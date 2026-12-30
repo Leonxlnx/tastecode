@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { FaceId } from './face'
+import type { Who } from './who'
 import { hasBlockedWord } from './words-clean'
 
 export interface Drawing {
@@ -16,6 +17,8 @@ export interface Drawing {
   was?: string
   /** The quiet chat it is made in, which goes on when it is to be changed. */
   chat: string
+  /** Which model is at it, or was last. None for one from before this was kept. */
+  by?: Who | undefined
   state: 'drawing' | 'done' | 'failed'
   /** What is being changed about it now. */
   change?: string

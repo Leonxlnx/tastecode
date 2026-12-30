@@ -5,6 +5,7 @@ import { clientCapabilities } from '../../engine/lib/browser-capability'
 import { toolRow } from '../../engine/chat/items'
 import { notifyLevel, whileWorking } from '../../chat/store'
 import { setThemeChoice, themeChoice } from '../../theme'
+import { face, setFace } from '../home/face'
 import { answer, startAppAnswers, undoAppSetting } from './answer'
 
 const id = '00000000-0000-4000-8000-00000000000a'
@@ -13,6 +14,7 @@ let stop: (() => void) | undefined
 beforeEach(() => {
   localStorage.clear()
   setThemeChoice('system')
+  setFace({ words: [] })
 })
 afterEach(() => {
   stop?.()
@@ -20,7 +22,7 @@ afterEach(() => {
 })
 
 describe('the window answers app commands', () => {
-  it('reads the four settings with their allowed values and nothing of a chat', async () => {
+  it('reads the five settings with their allowed values and nothing of a chat', async () => {
     const result = await answer(
       { commandId: id, threadId: 't', action: 'read' },
       { chatShown: true },
@@ -31,6 +33,7 @@ describe('the window answers app commands', () => {
       'theme',
       'notifications',
       'bulletLists',
+      'homeWords',
       'whileWorking',
     ])
     expect(result.state?.chatShown).toBe(true)
@@ -49,6 +52,31 @@ describe('the window answers app commands', () => {
     expect(themeChoice()).toBe('dark')
     expect(undoAppSetting('theme', 'system')).toBe(true)
     expect(themeChoice()).toBe('system')
+  })
+
+  it('writes the words over New chat, and Undo puts the ones before back', async () => {
+    const words = (value: string) =>
+      answer(
+        { commandId: id, threadId: 't', action: 'change', change: { key: 'homeWords', value } },
+        { chatShown: true },
+      )
+    const own = 'ship it, fix a bug, try an idea, clean it up, start fresh'
+    expect(await words('ship it, dock gently,')).toMatchObject({
+      ok: true,
+      changed: { key: 'homeWords', before: own },
+    })
+    expect(face().words).toEqual(['ship it', 'dock gently'])
+    // All of them or none: too long, too many and what has no place there.
+    for (const no of ['x'.repeat(33), 'a, b, c, d, e, f, g, h, i', 'ship it, porn'])
+      expect(await words(no)).toMatchObject({ ok: false, error: /room for 8 .* 32 characters/ })
+    expect(undoAppSetting('homeWords', 'x'.repeat(33))).toBe(false)
+    expect(face().words).toEqual(['ship it', 'dock gently'])
+    expect(undoAppSetting('homeWords', own)).toBe(true)
+    // The app's own again, so a later change of them is still seen.
+    expect(face().words).toEqual([])
+    await words('dock gently')
+    expect(await words('')).toMatchObject({ changed: { before: 'dock gently' } })
+    expect(face().words).toEqual([])
   })
 
   it('reads notifications and what sending does, but never changes them', async () => {
@@ -137,6 +165,21 @@ describe('the step of a theme', () => {
     expect(step('theme_use', { id: 'tokyo-rain' }, '{}')).toMatchObject({
       title: 'Changed the theme',
       detail: 'tokyo-rain',
+    })
+  })
+
+  it('says what stands over New chat in words, with Undo', () => {
+    const before = 'ship it, fix a bug'
+    expect(
+      step(
+        'app_change',
+        { key: 'homeWords', value: 'dock gently' },
+        JSON.stringify({ changed: { key: 'homeWords', before, after: 'dock gently' } }),
+      ),
+    ).toMatchObject({
+      title: 'Changed a setting',
+      detail: 'Words over New chat: dock gently',
+      undo: { key: 'homeWords', value: before },
     })
   })
 

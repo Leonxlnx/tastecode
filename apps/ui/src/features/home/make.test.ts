@@ -8,7 +8,8 @@ interface Chat {
 const store = vi.hoisted(() => ({
   chats: new Map<string, unknown>(),
   sent: [] as { chat: string | null; text: string; kind: unknown; pictures: unknown[] }[],
-  sees: true,
+  /** The setup each of them went with. */
+  by: [] as { agent: string; model: string; effort: string; mode: string }[],
   answered: [] as unknown[],
   gone: [] as string[],
   stopped: [] as string[],
@@ -17,11 +18,13 @@ vi.mock('../../chat/store', () => ({
   sendMessage: (
     chat: string | null,
     parts: { text?: string; image?: unknown }[],
+    setup: (typeof store.by)[number],
     ...rest: unknown[]
   ) => {
+    store.by.push(setup)
     const pictures = parts.flatMap((one) => (one.image ? [one.image] : []))
     const text = parts.map((one) => one.text ?? '').join('')
-    store.sent.push({ chat, text, kind: rest[3], pictures })
+    store.sent.push({ chat, text, kind: rest[2], pictures })
     return chat ?? `chat-${store.sent.length}`
   },
   chatNow: (id: string) => store.chats.get(id) ?? {},
@@ -30,16 +33,35 @@ vi.mock('../../chat/store', () => ({
   deleteChat: (id: string) => void store.gone.push(id),
   stopChat: (id: string) => void store.stopped.push(id),
 }))
-vi.mock('../../models', () => ({
-  agentOf: () => ({ can: { images: store.sees } }),
-  defaultModel: () => 'one',
-  lastChatModel: () => 'one',
-  modelById: () => ({ name: 'One', efforts: ['low', 'medium'] }),
-  modelKey: () => 'one',
-}))
-vi.mock('../../chat/outgoing', () => ({
-  newSetup: () => ({ agent: 'any', model: 'one', effort: 'high', mode: 'full' }),
-  runnableMode: (_: unknown, mode: string) => mode,
+const agents = vi.hoisted(() => {
+  const agent = (id: string, models: [string, string][], images = true) => ({
+    id,
+    name: id,
+    installed: true,
+    active: 'own',
+    chosen: 'own',
+    accounts: [{ id: 'own', builtIn: true, signedIn: true, limits: [], standing: 'ready' }],
+    can: { images },
+    models: models.map(([model, name], nth) => ({
+      id: model,
+      name,
+      efforts: ['low', 'medium', 'high'],
+      default: nth === 0,
+    })),
+  })
+  const all = [
+    agent('claude-code', [
+      ['opus', 'Opus'],
+      ['haiku', 'Haiku'],
+    ]),
+    agent('codex', [['sol', 'Sol']], false),
+  ]
+  return { all, now: { known: true, complete: true, agents: all } }
+})
+vi.mock('../../agents', () => ({
+  agentsNow: () => agents.now,
+  useAgents: () => agents.now,
+  logoFor: () => '',
 }))
 vi.mock('../drafts/kept', () => ({ keepDraft: () => {} }))
 vi.mock('../answers/drafts', () => ({ takeAll: () => [] }))
@@ -65,19 +87,23 @@ const tick = () => vi.advanceTimersByTime(800)
 
 const fresh = async () => {
   vi.resetModules()
-  const [make, drawings, face] = await Promise.all([
+  const [make, who, drawings, face, models] = await Promise.all([
     import('./make'),
+    import('./who'),
     import('./drawings'),
     import('./face'),
+    import('../../models'),
   ])
-  return { ...make, ...drawings, ...face }
+  return { ...make, ...who, ...drawings, ...face, ...models }
 }
 
 beforeEach(() => {
   localStorage.clear()
   vi.useFakeTimers()
   store.chats.clear()
-  for (const list of [store.sent, store.answered, store.gone, store.stopped]) list.length = 0
+  for (const list of [store.sent, store.by, store.answered, store.gone, store.stopped])
+    list.length = 0
+  agents.now = { ...agents.now, agents: agents.all }
 })
 afterEach(() => void vi.useRealTimers())
 
@@ -118,10 +144,9 @@ describe('a drawing made by an agent', () => {
 
   it('offers pictures unless its agent says that it can’t look at any', async () => {
     const app = await fresh()
-    expect(app.seesPictures()).toBe(true)
-    store.sees = false
-    expect(app.seesPictures()).toBe(false)
-    store.sees = true
+    expect(app.seesPictures(app.whoIsAsked())).toBe(true)
+    app.pickModel(app.modelKey('codex', 'sol'))
+    expect(app.seesPictures(app.whoIsAsked())).toBe(false)
   })
 
   // Turned by 13 letters, as the list itself (words-clean.ts).
@@ -194,6 +219,74 @@ describe('a drawing made by an agent', () => {
     app.watch()
     tick()
     expect(app.drawingOf(id)?.state).toBe('done')
+  })
+})
+
+// "unsure what model is being used for creation".
+describe('who draws', () => {
+  const [OPUS, HAIKU, SOL] = ['claude-code:opus', 'claude-code:haiku', 'codex:sol']
+  const last = () => ({ ...store.sent.at(-1), ...store.by.at(-1) })
+
+  it('is who new chats start on until another one is chosen, and new chats keep theirs', async () => {
+    const app = await fresh()
+    app.rememberChatModel(HAIKU)
+    expect(app.whoIsAsked()).toMatchObject({ id: HAIKU, name: 'Haiku' })
+    app.pickModel(SOL)
+    expect(app.whoIsAsked()).toMatchObject({ id: SOL, name: 'Sol' })
+    expect(app.startModel()).toBe(HAIKU)
+    // Also after a restart.
+    const later = await fresh()
+    const id = later.draw('a cat')
+    expect(last()).toMatchObject({ agent: 'codex', model: 'sol', effort: 'medium', mode: 'ask' })
+    expect(later.drawingOf(id)!.by).toEqual({ model: SOL, name: 'Sol' })
+  })
+
+  it('is nobody who can’t be asked: then it is who new chats start on again', async () => {
+    const app = await fresh()
+    app.pickModel(SOL)
+    agents.now = { ...agents.now, agents: agents.all.slice(0, 1) }
+    expect(app.whoIsAsked()).toMatchObject({ id: OPUS })
+    agents.now = { ...agents.now, agents: [] }
+    expect(app.whoIsAsked()).toBeUndefined()
+  })
+
+  it('goes on with a drawing in its chat, on the model that is chosen now', async () => {
+    const app = await fresh()
+    const id = app.draw('a cat')
+    answers('chat-1', drawn())
+    tick()
+    app.pickModel(HAIKU)
+    app.redraw(app.drawingOf(id)!, 'a hat on it')
+    expect(last()).toMatchObject({ chat: 'chat-1', agent: 'claude-code', model: 'haiku' })
+    expect(app.drawingOf(id)).toMatchObject({ by: { name: 'Haiku' }, chat: 'chat-1' })
+  })
+
+  it('gets the drawing in hand where it is another agent than the one that made it', async () => {
+    const app = await fresh()
+    const id = app.draw('a cat')
+    answers('chat-1', drawn())
+    tick()
+    app.pickModel(SOL)
+    app.redraw(app.drawingOf(id)!, 'a hat on it')
+    expect(last()).toMatchObject({ chat: null, kind: 'inline', agent: 'codex' })
+    expect(store.sent.at(-1)!.text).toMatch(/<svg[\s\S]*I want a hat on it/)
+    expect(store.gone).toEqual(['chat-1'])
+    expect(app.drawingOf(id)).toMatchObject({
+      ...{ state: 'drawing', change: 'a hat on it', chat: 'chat-2', by: { name: 'Sol' } },
+      svg: expect.stringContaining('<svg'),
+    })
+    answers('chat-2', drawn('hat'))
+    tick()
+    expect(app.drawingOf(id)).toMatchObject({ state: 'done', change: undefined })
+  })
+
+  it('is told itself what is wrong with its drawing, also where another one was chosen since', async () => {
+    const app = await fresh()
+    app.draw('a cat')
+    app.pickModel(SOL)
+    answers('chat-1', 'No picture.')
+    tick()
+    expect(last()).toMatchObject({ chat: 'chat-1', agent: 'claude-code', model: 'opus' })
   })
 })
 

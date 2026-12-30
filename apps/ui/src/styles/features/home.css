@@ -175,25 +175,36 @@
 
 /* Two colours run over the whole face, not over each of its letters: a letter has the part of the
    way it stands on, from --from to --to (0 to 1). It holds its text itself, so what moves it (a
-   wheel, a word that comes) takes the colour along. */
+   wheel, a word that comes) takes the colour along. Only what is in its box is painted, so the box
+   has to have all of it: the whole line in height, and beside it (--beside) what reaches past it. */
 .f-clock__colon,
 .f-clock__place > .f-wheel > span,
 .f-letter {
   background: linear-gradient(
     90deg,
     color-mix(
-      in oklab,
-      var(--f-home-ink),
-      var(--f-home-ink-to) calc(clamp(0, var(--from, 0), 1) * 100%)
-    ),
+        in oklab,
+        var(--f-home-ink),
+        var(--f-home-ink-to) calc(clamp(0, var(--from, 0), 1) * 100%)
+      )
+      var(--beside, 0em),
     color-mix(
-      in oklab,
-      var(--f-home-ink),
-      var(--f-home-ink-to) calc(clamp(0, var(--to, 1), 1) * 100%)
-    )
+        in oklab,
+        var(--f-home-ink),
+        var(--f-home-ink-to) calc(clamp(0, var(--to, 1), 1) * 100%)
+      )
+      calc(100% - var(--beside, 0em))
   );
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+
+/* A "j", an "f" and an "Î" are wider than their place, by a tenth of their size at the most. */
+.f-clock__colon,
+.f-letter {
+  --beside: 0.12em;
+  padding-inline: var(--beside);
+  margin-inline: calc(-1 * var(--beside));
 }
 
 /* What is changed about the letters runs, so they grow and swell instead of jumping. */
@@ -265,13 +276,20 @@
   letter-spacing: -0.02em;
   text-rendering: geometricprecision;
   white-space: nowrap;
-  /* Running out towards the box; what is over it and beside it on its way there stays whole. */
+  /* A mask ends with the box, so the box goes on past the letters, and nothing moves by it: over
+     and beside them for what is on its way, under them for what hangs there. */
+  --f-home-over: 0.3em;
+  --f-home-side: 0.8em;
+  --f-home-under: 0em;
+  padding: var(--f-home-over) var(--f-home-side) var(--f-home-under);
+  margin: calc(-1 * var(--f-home-over)) calc(-1 * var(--f-home-side)) calc(-1 * var(--f-home-under));
+  pointer-events: none;
+  /* Running out towards the box. */
   mask: linear-gradient(
-      to top,
-      rgb(0 0 0 / calc(1 - 0.76 * var(--f-face-fade))),
-      #000 calc(var(--f-home-size) * 0.66)
-    )
-    bottom / 100% 2000px repeat-x border-box no-clip;
+    to top,
+    rgb(0 0 0 / calc(1 - 0.76 * var(--f-face-fade))) var(--f-home-under),
+    #000 calc(var(--f-home-under) + var(--f-home-size) * 0.66)
+  );
   transition:
     --f-face-size var(--f-face-ms) cubic-bezier(0.2, 0.7, 0.2, 1),
     --f-face-wide var(--f-face-ms) cubic-bezier(0.2, 0.7, 0.2, 1),
@@ -306,6 +324,7 @@
 
 .f-face[data-face='dots'] {
   --f-home-lines: 0.92;
+  --f-home-under: 0.2em;
   --f-home-least: 52px;
   --f-home-most: 156px;
 }
@@ -430,7 +449,9 @@
 .f-clock__colon {
   --from: 0.44;
   --to: 0.56;
-  margin: -0.07em 0.02em 0;
+  /* As tall as its line: stretched to the row it loses the foot of its lower dot. */
+  align-self: start;
+  margin: -0.07em calc(0.02em - var(--beside)) 0;
 }
 
 .f-clock__place,
@@ -485,9 +506,10 @@
   flex: none;
   width: max-content;
   min-width: 0;
-  height: 1.7em;
-  margin: 0 0.14em;
-  padding: 0 0.14em;
+  /* What stands at its ends and over and under its letters is clear of the soft edge. */
+  height: 1.8em;
+  margin: 0 0.08em;
+  padding: 0 0.2em;
   overflow: clip;
   interpolate-size: allow-keywords;
   /* Soft all around: a word longer than the braces are open yet is not cut at them. */

@@ -213,7 +213,7 @@
   justify-content: center;
   max-width: 100%;
   font:
-    var(--f-face-weight) min(27px, 21cqw) / 1.1 'Mona Sans Variable',
+    var(--f-face-weight) min(27px, 21cqw) / 1.4 'Mona Sans Variable',
     var(--font-ui);
   font-stretch: var(--f-face-width);
   letter-spacing: -0.02em;
@@ -234,6 +234,9 @@
 
 .f-look__pic:not([data-pic]),
 .f-look__pic[data-pic='braces'] > span {
+  /* Only what is in its box is painted, and a "j" is wider than its place. */
+  margin-inline: -0.12em;
+  padding-inline: 0.12em;
   background: linear-gradient(90deg, var(--f-home-ink), var(--f-home-ink-to));
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -722,7 +725,7 @@
 }
 
 /* On its corner, so the words keep their place. */
-.f-say > button,
+.f-corner,
 .f-shot > button {
   position: absolute;
   top: -6px;
@@ -741,7 +744,7 @@
     scale 220ms var(--nd-glide);
 }
 
-.f-say:is(:hover, :focus-within) > button,
+.f-say:is(:hover, :focus-within) > .f-corner,
 .f-shot:is(:hover, :focus-within) > button {
   opacity: 1;
   scale: 1;
@@ -760,6 +763,58 @@
   color: var(--nd-text);
 }
 
+/* The same words without the sign before them, as far from the last. */
+.f-says__suggest {
+  margin-left: -4px;
+  padding-inline: 9px 11px;
+}
+
+.f-says__add:focus-visible {
+  outline: 1.5px solid var(--f-accent);
+  outline-offset: -1.5px;
+}
+
+/* What the agent's are to be about: "about" is there already, like "I want" over a drawing. */
+.f-wants {
+  align-items: baseline;
+  padding-left: 12px;
+  cursor: text;
+}
+
+.f-wants > span {
+  color: var(--nd-text);
+}
+
+.f-wants > input {
+  min-width: 68px;
+  max-width: 220px;
+  padding: 0 6px 0 5px;
+  text-align: left;
+}
+
+.f-wants > .f-who {
+  align-self: center;
+  height: 24px;
+  max-width: 170px;
+  margin: 0 2px 0 4px;
+}
+
+.f-says__asks {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 30px;
+  min-width: 0;
+  padding-left: 8px;
+  color: var(--nd-text-2);
+  white-space: nowrap;
+}
+
+.f-says__asks > span:not(.yl-run) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .f-says__note {
   flex: 1 0 100%;
   margin: 0;
@@ -767,6 +822,10 @@
   font: 400 12px / 14px var(--font-ui);
   text-align: center;
   animation: f-note-in 220ms ease 600ms backwards;
+}
+
+.f-says__note[data-now] {
+  animation-delay: 0s;
 }
 
 @keyframes f-note-in {
@@ -888,6 +947,10 @@
   }
 }
 
+.f-shot[data-off] > img {
+  opacity: 0.4;
+}
+
 .f-shot[data-gone] {
   width: 0;
   margin-right: -6px;
@@ -896,6 +959,7 @@
 }
 
 .f-wish__note {
+  min-width: 0;
   margin: 0 0 0 4px;
   overflow: hidden;
   color: var(--nd-text-2);
@@ -922,7 +986,64 @@
 .f-wish__acts {
   display: flex;
   gap: 2px;
+}
+
+/* Who is asked: where the chat box has its model, and as quiet as what stands beside it. */
+.f-who {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 6px;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 52px;
+  height: 28px;
   margin-left: auto;
+  padding: 0 6px 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 450 13px / 1 var(--font-ui);
+  white-space: nowrap;
+  transition:
+    color var(--dur-hover) ease,
+    background-color var(--dur-hover) ease;
+}
+
+.f-who:is(:hover, [aria-expanded='true']) {
+  background: var(--yl-soft);
+  color: var(--nd-text);
+}
+
+.f-who:focus-visible,
+:is(.f-idea, .f-act, .f-wish__add):focus-visible {
+  outline: 1.5px solid var(--f-accent);
+  outline-offset: -1.5px;
+}
+
+.f-who > :is(.yl-logo, .nd-chevron) {
+  flex: none;
+}
+
+.f-who > .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+/* Too long for the row, it ends in the dots and not the row in the round button. */
+.f-who > span:not(.yl-logo) {
+  min-width: 0;
+  /* On one line with what stands beside it, and still with room for a "g". */
+  padding-block: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-who > .nd-chevron {
+  transition: rotate 220ms var(--nd-glide);
+}
+
+.f-who[aria-expanded='true'] > .nd-chevron {
+  rotate: 180deg;
 }
 
 .f-idea,
@@ -972,10 +1093,16 @@
   font: 400 15px / 22px var(--font-ui);
 }
 
-.f-drawing__says > span:last-child {
+.f-drawing__says > span:not(.yl-run) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.f-drawing__says > .f-drawing__by {
+  flex: none;
+  max-width: 50%;
+  margin-left: -4px;
 }
 
 .f-drawing__says b {
