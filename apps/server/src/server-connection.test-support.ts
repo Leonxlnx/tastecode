@@ -175,6 +175,9 @@ vi.mock('./store.js', () => ({
     setHiddenModels(keys: string[]) {
       state.hiddenModels = keys
     }
+    ownBrowserWays() {
+      return []
+    }
     providerRoster() {
       return state.providerRoster
     }

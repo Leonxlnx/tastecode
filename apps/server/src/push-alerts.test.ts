@@ -441,6 +441,7 @@ test('all push channels have an explicit phone decision', async () => {
     'storage.full',
     'phone.changed',
     'computerUse.changed',
+    'ownBrowser.changed',
     'simulator.changed',
     'simulator.opened',
     'themes.changed',
