@@ -185,7 +185,7 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     maker: 'Factory',
     command: 'droid',
     args: ['exec', '--output-format', 'acp-daemon'],
-    // Initialize captured from droid 0.233.0 on 2026-10-19; its session/new
+    // Initialize captured from droid 1.42.0 on 2026-12-30; its session/new
     // answered auth_required (-32000) while signed out, which is the sign-in
     // check. Its login lives in the keychain, so no file says more.
     verified: true,
@@ -292,9 +292,9 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     maker: 'Kilo Code',
     command: 'kilo',
     args: ['acp'],
-    // Initialize and session/new captured from kilo 7.8.12 on 2026-10-19: it
-    // opens sessions without a login, on its free models. (7.3 never answered
-    // initialize.)
+    // Initialize, session/new and a first message captured from kilo 7.11.3 on
+    // 2026-12-30: it opens sessions without a login, on its free models. (7.3
+    // never answered initialize.)
     verified: true,
     loginArgs: ['auth', 'login'],
     sessionModels: true,
@@ -310,7 +310,7 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     maker: 'Qoder',
     command: 'qoder',
     args: ['--acp'],
-    // Initialize captured from qoder 1.1.74 on 2026-10-19; session/new
+    // Initialize captured from qoder 1.2.7 on 2026-12-30; session/new
     // answered auth_required (-32000) while signed out.
     verified: true,
     loginArgs: ['login'],
@@ -393,7 +393,9 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     maker: 'IBM',
     command: 'bob',
     args: ['acp'],
-    verified: false,
+    // Initialize captured from bob 2.2.0 on 2026-12-30; session/new answered
+    // auth_required (-32000) while signed out.
+    verified: true,
     // No login command: the first interactive run signs in.
     sessionModels: true,
     setup: cliSetup('https://bob.ibm.com/docs/shell', 'npm install -g @ibm/bob', true),
@@ -424,8 +426,10 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     maker: 'MiniMax',
     command: 'mcode',
     args: ['acp'],
-    verified: false,
-    // No login command: `/login` in its interactive run.
+    // Initialize captured from mcode 0.9.4 on 2026-12-30; session/new answered
+    // auth_required (-32000) while signed out and named this command.
+    verified: true,
+    loginArgs: ['login'],
     sessionModels: true,
     setup: cliSetup('https://agent.minimax.io', 'npm install -g @minimax-ai/code', true),
   },

@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { Streamer } from './events.js'
+import { PromptResultSchema, SessionUpdateSchema } from './protocol.js'
 import { acpSessionUsage, acpTurnUsage } from './usage.js'
 
 describe('ACP usage extensions', () => {
@@ -42,6 +45,26 @@ describe('ACP usage extensions', () => {
       cumulative: true,
       contextWindow: 200_000,
       costUsd: 0.045,
+    })
+  })
+
+  it('reads a whole first message as Kilo sent it', () => {
+    // Captured from kilo 7.11.3 on 2026-12-30: the answer to "Say hi" on a free model.
+    const captured = JSON.parse(
+      readFileSync(new URL('./fixtures/first-message-kilo-7.11.3.json', import.meta.url), 'utf8'),
+    )
+    const [said, used] = captured.updates.map((update: unknown) =>
+      SessionUpdateSchema.parse(update),
+    )
+    const streamer = new Streamer('t1')
+    expect(streamer.translate(said)).toMatchObject([
+      { type: 'item.started', item: { text: 'Hi!' } },
+    ])
+    expect(acpSessionUsage(used)).toMatchObject({ totalTokens: 13_272, contextWindow: 256_000 })
+    expect(acpTurnUsage(PromptResultSchema.parse(captured.result).usage)).toMatchObject({
+      inputTokens: 13_272,
+      outputTokens: 4,
+      reasoningTokens: 1,
     })
   })
 })
