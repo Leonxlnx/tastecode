@@ -1119,9 +1119,10 @@ html[data-render='soft'] .yl-thread__scroll {
   direction: ltr;
 }
 
-/* What follows such code stands on its left, except in words within it that read from the left. */
+/* What follows such code stands on its left, except in words within it that read from the left. It
+   is not drawn closer there: a full stop on the ground of `config.ts` made it `.config.ts`. */
 .yl-md [dir='rtl'] code[data-tight] {
-  margin: 0 0 0 -3px;
+  margin: 0;
 }
 
 .yl-md [dir='rtl'] [dir='ltr'] code[data-tight] {

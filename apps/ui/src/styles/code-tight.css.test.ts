@@ -14,10 +14,11 @@ const rules = [...css.matchAll(/^([^\n{}]*code\[data-tight\]) \{\s*([^}]*?)\s*\}
 
 // Code reads from the left also among words from the right, so the end of its own line is no help:
 // there it was pulled over the word before it, and the full stop after it stood a gap away.
-it('pulls code towards the punctuation that follows it, whichever way the words read', () => {
+it('pulls code towards the punctuation that follows it where the words read from the left', () => {
   expect(rules).toEqual([
     ['.yl-md :not(pre) > code[data-tight]', 'margin-right: -3px;'],
-    [".yl-md [dir='rtl'] code[data-tight]", 'margin: 0 0 0 -3px;'],
+    // Closer, the stop stood on the ground of `config.ts`, before its name: `.config.ts`.
+    [".yl-md [dir='rtl'] code[data-tight]", 'margin: 0;'],
     [".yl-md [dir='rtl'] [dir='ltr'] code[data-tight]", 'margin: 0 -3px 0 0;'],
   ])
 })
