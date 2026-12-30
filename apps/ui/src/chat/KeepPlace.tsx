@@ -1,4 +1,5 @@
 import { PureComponent, type RefObject } from 'react'
+import { shiftView } from './follow'
 
 interface Props {
   /** The chat shown: a new chat is not earlier turns of this one. */
@@ -59,14 +60,14 @@ export class KeepPlace extends PureComponent<Props> {
     if (!box) return
     if (kept) {
       if ('height' in kept) {
-        if (box.scrollHeight > kept.height) box.scrollTop += box.scrollHeight - kept.height
+        if (box.scrollHeight > kept.height) shiftView(box, box.scrollHeight - kept.height)
         return
       }
       const el = box.querySelector(`[data-item="${CSS.escape(kept.item)}"]`)
       if (el) {
         this.pending = null
         const moved = el.getBoundingClientRect().top - kept.top
-        if (Math.abs(moved) >= 1) box.scrollTop += moved
+        if (Math.abs(moved) >= 1) shiftView(box, moved)
         return
       }
       if (this.props.onKeep) {
@@ -90,7 +91,7 @@ export class KeepPlace extends PureComponent<Props> {
     this.pending = null
     const el = box.querySelector(`[data-item="${CSS.escape(waiting.item)}"]`)
     const moved = el ? el.getBoundingClientRect().top - waiting.top : 0
-    if (Math.abs(moved) >= 1) box.scrollTop += moved
+    if (Math.abs(moved) >= 1) shiftView(box, moved)
   }
 
   override render() {

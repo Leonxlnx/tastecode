@@ -52,8 +52,24 @@ const WALK = 16
     place when the column gets shorter above them.) */
 const followers = new Map<
   HTMLElement,
-  { glides: () => boolean; follows: () => boolean; keep: () => void }
+  {
+    glides: () => boolean
+    follows: () => boolean
+    keep: () => void
+    shifted: (from: number) => void
+  }
 >()
+/**
+ * Moves the view of `box` by as much as came or went above what is in sight, to leave the words
+ * where they are (KeepPlace.tsx, window.ts, LongRows.tsx). Its follower is told: any other scroll
+ * up is the reader's, whose hand it can't always see (a key pressed with the focus on the page,
+ * the middle button).
+ */
+export function shiftView(box: HTMLElement, by: number): void {
+  const from = box.scrollTop
+  box.scrollTop += by
+  followers.get(box)?.shifted(from)
+}
 /**
  * Something under the views (the chat box) was laid out smaller and is drawn at its old size again,
  * from where it glides: the browser pulled each view up by the difference meanwhile, which read as
@@ -82,9 +98,6 @@ const REWRAP_MS = 2000
     browser's: laid out wider for a moment (the shell measures where the panel and the sidebar go),
     the column ends sooner, and the view is pulled up to that and left there. */
 const MOVING_MS = 400
-/** For this long after the reader's hand was on the chat (a wheel, a key, a pointer let go of), a
-    scroll is theirs: a smooth one goes on for a while after it. */
-const HAND_MS = 1000
 
 const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 /** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
@@ -152,9 +165,6 @@ export function followEnd(
   let spotAt: number | null = null
   let spotUntil = 0
   let moving = 0
-  // Until when a scroll is the reader's (HAND_MS); a pointer that is down (the scroll bar, a finger)
-  // has the view until it is let go.
-  let hand = 0
   const end = () => box.scrollHeight - box.clientHeight
   // An answer faster than the glide is hundreds of pixels ahead of it: followed, the end is not far,
   // and nobody needs the way back to it (Latest). Sent there, it is until it's there.
@@ -163,6 +173,11 @@ export function followEnd(
     at = top
     put = Math.round(top)
     box.scrollTop = top
+  }
+  /** It goes on from where the view is now. */
+  const onward = () => {
+    at = box.scrollTop
+    put = Math.round(at)
   }
   const forget = () => {
     spot = null
@@ -303,14 +318,6 @@ export function followEnd(
   /** The reader has it in hand: what scrolls now is theirs. */
   const onTouch = () => {
     moving = 0
-    hand = performance.now() + HAND_MS
-  }
-  const onDown = () => {
-    moving = 0
-    hand = Infinity
-  }
-  const onUp = () => {
-    if (hand === Infinity) hand = performance.now() + HAND_MS
   }
   const onWheel = (e: WheelEvent) => {
     onTouch()
@@ -361,13 +368,10 @@ export function followEnd(
       place(end())
       return onFar?.(0)
     }
-    // On its way to the end, and the reader's hand is not on it: something above what is in sight
-    // went or came (the running line as its turn ends, earlier turns), and the chat moved its view
-    // by as much to leave the words where they are (KeepPlace.tsx). The way to the end goes on from
-    // there: read as the reader scrolling away, the rest of a fast answer stayed under the chat box.
-    if (frame && stuck && performance.now() >= hand) {
-      at = box.scrollTop
-      put = Math.round(at)
+    // The reader went further down on the way to the end (the wheel, to be sure to see the last
+    // words): that is not away from it, however far ahead a fast answer is. It goes on from there.
+    if (frame && stuck && box.scrollTop > put) {
+      onward()
       return onFar?.(end() - at)
     }
     if (frame) {
@@ -476,6 +480,11 @@ export function followEnd(
       if (stuck) place(frame ? Math.min(Math.max(at, before), end()) : end())
       before = 0
     },
+    // On its way to the end it goes on from there: taken for the reader scrolling away, the rest
+    // of a fast answer stayed under the chat box. Unless they did, and it is not heard yet.
+    shifted: (from) => {
+      if (stuck && Math.min(put, end()) - from <= 2) onward()
+    },
   })
   watch.observe(inner)
   watch.observe(box)
@@ -484,9 +493,7 @@ export function followEnd(
   box.addEventListener('scroll', onScroll, { passive: true })
   box.addEventListener('wheel', onWheel, { passive: true })
   box.addEventListener('keydown', onKey)
-  box.addEventListener('focusin', onTouch)
-  box.addEventListener('pointerdown', onDown, { passive: true })
-  window.addEventListener('pointerup', onUp, { passive: true, capture: true })
+  box.addEventListener('pointerdown', onTouch, { passive: true })
   window.addEventListener('resize', onMoving)
   place(end())
   return {
@@ -518,9 +525,7 @@ export function followEnd(
       box.removeEventListener('scroll', onScroll)
       box.removeEventListener('wheel', onWheel)
       box.removeEventListener('keydown', onKey)
-      box.removeEventListener('focusin', onTouch)
-      box.removeEventListener('pointerdown', onDown)
-      window.removeEventListener('pointerup', onUp, { capture: true })
+      box.removeEventListener('pointerdown', onTouch)
       window.removeEventListener('resize', onMoving)
       clearTimeout(unmoved)
       cancelAnimationFrame(frame)
