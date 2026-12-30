@@ -1301,8 +1301,8 @@ after the last one (Go to file re-sorted every file on each arrow key: 35-49 ms 
 to its chat box are worked out from the render's values and capture nothing that changes with
 every batch (`onCommand` captured the transcript, so the box and about 14 of its children drew
 again with every batch); a callback run on every frame sets state only when its value changes
-(the scroll follower's `away`); the stuck warning keeps its own start time and exists only while
-the chat runs, instead of an effect that set state per batch. Per 60 batches: 181 commits went
+(the scroll follower's `away`); the note on a late command has its own clock and exists only
+while one runs, instead of an effect that set state per batch. Per 60 batches: 181 commits went
 to 64, and the chat box's 60 renders to none (`chat/ChatView.rows.test.tsx` counts them). The
 reveal clock counts a reply's text with the browser's `textContent` less the code labels' and
 finds its positions again in one walk, not four: a 30 KB code-block stream went from 3.5 to
