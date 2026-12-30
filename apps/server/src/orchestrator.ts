@@ -1047,6 +1047,8 @@ export class Orchestrator {
       said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
+  /** The commands an agent last listed in a project, by `provider:agent@project`. */
+  #agentCommands = new Map<string, CommandInventory['commands']>()
   /** What the last sign-in check of an agent said, by `provider:agent`. */
   #agentsSignedIn = new Map<string, boolean>()
   /**
@@ -2303,6 +2305,10 @@ export class Orchestrator {
     const chat = own?.thread ?? (threadId === undefined ? undefined : this.#store.thread(threadId))
     const accountId = chat?.provider === provider ? chat.accountId : undefined
     const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    // A provider's agents (ACP agents, custom harnesses) have commands of their own.
+    const agentOf = (id: string) => this.#store.thread(id)?.agent
+    const agent =
+      threadId !== undefined && chat?.provider === provider ? agentOf(threadId) : undefined
     const active: [string, AttachedThreadRuntime] | undefined =
       threadId !== undefined &&
       own?.session.listCommands &&
@@ -2312,19 +2318,29 @@ export class Orchestrator {
         : this.#findProjectRuntime(
             provider,
             projectPath,
-            ({ session }) => session.listCommands !== undefined,
+            ({ session, thread }) =>
+              session.listCommands !== undefined && agentOf(thread.id) === agent,
             accountId,
           )
+    // Only a running agent says which it has; between two messages it rests, and they stay.
+    const kept = agent ? `${provider}:${agent}@${projectPath}` : undefined
     const readActive = active
-      ? () =>
-          this.#withThreadRuntimeOperation(active[0], () =>
+      ? async () => {
+          const commands = await this.#withThreadRuntimeOperation(active[0], () =>
             active[1].session.listCommands!(active[1].thread.id),
           )
+          if (kept) this.#agentCommands.set(kept, commands)
+          return commands
+        }
       : undefined
     if (control.listCommands) this.watchProvider(provider, projectPath, ['commands'], accountId)
     const inventory: CommandInventory = control.listCommands
       ? await control.listCommands(projectPath, readActive)
-      : { commands: readActive ? await readActive() : [], loading: false }
+      : {
+          commands:
+            (await readActive?.()) ?? (kept ? this.#agentCommands.get(kept) : undefined) ?? [],
+          loading: false,
+        }
     return control.capabilities.defaultSkillsPlugin
       ? this.#withBundledCommands(inventory)
       : inventory

@@ -3594,6 +3594,28 @@ describe('default skills', () => {
     }
   })
 
+  it("lists an agent's own commands, never another agent's, and still while it rests", async () => {
+    const { orchestrator, sessions, project } = await skillsHarness()
+    const command = (name: string): ProviderCommand => ({ name, description: name })
+    try {
+      const kiro = await orchestrator.startThread('acp', project, { agent: 'kiro' })
+      const devin = await orchestrator.startThread('acp', project, { agent: 'devin' })
+      sessions[0]!.commands = [command('review'), command('compact')]
+      sessions[1]!.commands = [command('handoff')]
+      const names = async (threadId?: string) =>
+        (await orchestrator.listCommands('acp', project, threadId)).commands.map(({ name }) => name)
+      expect(await names(kiro.id)).toEqual(['review', 'compact'])
+      expect(await names(devin.id)).toEqual(['handoff'])
+
+      sessions[0]!.emitDisconnected()
+      expect(await names(kiro.id)).toEqual(['review', 'compact'])
+      // Without a chat nobody says whose they are.
+      expect(await names()).toEqual([])
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('collapses manifest-derived aliases while preserving other plugins and user commands', async () => {
     const { orchestrator, sessions, root, project } = await skillsHarness()
     writeFileSync(

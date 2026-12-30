@@ -4011,21 +4011,22 @@ export function createChatService(deps: {
 
   /** Command lists asked for, keyed by folder, agent, account and chat. */
   const commandsOf = new Map<string, { ask: CommandsAsk; provider: ProviderId }>()
-  /** Startup asks parked until projects and roster are known. */
-  const pendingCommands = new Map<string, CommandsAsk>()
+  /** Startup asks parked until projects and roster are known; `empty`: answered with none so far, as
+      no chat of its agent was there to ask. */
+  const pendingCommands = new Map<string, { ask: CommandsAsk; empty?: boolean }>()
   const commandReads = new Map<string, number>()
 
   function replayPendingCommands() {
     if (!projects.known || !roster.known || pendingCommands.size === 0) return
-    const queued = [...pendingCommands.values()]
-    pendingCommands.clear()
-    for (const ask of queued) void commands(ask)
+    for (const [key, { ask, empty }] of [...pendingCommands]) {
+      if (empty && commandTarget(ask).status !== 'ready') continue
+      pendingCommands.delete(key)
+      void commands(ask)
+    }
   }
 
-  async function commands(ask: CommandsAsk) {
-    const key = commandAskKey(ask)
-    const echo = commandEcho(ask)
-    const target = resolveCommandTarget(ask, {
+  const commandTarget = (ask: CommandsAsk) =>
+    resolveCommandTarget(ask, {
       projectsKnown: projects.known,
       rosterKnown: roster.known,
       projects: projects.projects(),
@@ -4035,11 +4036,17 @@ export function createChatService(deps: {
       },
       defaultSource: roster.defaults()?.source,
     })
+
+  async function commands(ask: CommandsAsk) {
+    const key = commandAskKey(ask)
+    const echo = commandEcho(ask)
+    const target = commandTarget(ask)
     if (target.status === 'pending') {
-      pendingCommands.set(key, ask)
+      pendingCommands.set(key, { ask })
       return
     }
-    pendingCommands.delete(key)
+    if (target.status === 'none' && target.provider) pendingCommands.set(key, { ask, empty: true })
+    else pendingCommands.delete(key)
     let list: ChatCommand[] = []
     const seq = (commandReads.get(key) ?? 0) + 1
     commandReads.set(key, seq)
