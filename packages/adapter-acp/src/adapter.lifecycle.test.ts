@@ -766,6 +766,19 @@ describe('an ACP agent that does not answer while a chat starts', () => {
   })
 })
 
+describe('a saved chat of an agent that cannot load sessions', () => {
+  it('counts as gone, so the chat goes on in a new session', async () => {
+    const current = adapter()
+    const remote = activeRpc()
+    remote.loadSession = false
+    await expect(current.resumeThread('acp-grok-sess-1', 'C:\\repo')).rejects.toMatchObject({
+      message: 'Grok cannot open a saved session again',
+      code: 'provider_session_missing',
+    })
+    expect(remote.disposed).toBe(true)
+  })
+})
+
 describe('ACP in-session model selection', () => {
   it('switches the model of a running chat through its config option', async () => {
     rpc = new FakeAcpRpc()

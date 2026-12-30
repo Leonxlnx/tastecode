@@ -146,6 +146,13 @@ export function isMissingAcpSessionError(cause: unknown, workspacePath: string):
 
 export type CodedError = Error & { code?: string }
 
+const SESSION_MISSING = 'provider_session_missing'
+
+/** The saved session cannot be opened, so the server carries the chat to a new one. */
+export function missingSession(message: string): Error {
+  return Object.assign(new Error(message), { code: SESSION_MISSING })
+}
+
 export function toAcpError(cause: unknown, notSignedIn: () => string, code?: string): Error {
   const message = formatAcpErrorMessage(cause, notSignedIn)
   if (cause instanceof Error && cause.message === message && !code) return cause
@@ -163,6 +170,6 @@ export function toSessionLoadError(
   return toAcpError(
     cause,
     notSignedIn,
-    isMissingAcpSessionError(cause, workspacePath) ? 'provider_session_missing' : undefined,
+    isMissingAcpSessionError(cause, workspacePath) ? SESSION_MISSING : undefined,
   )
 }

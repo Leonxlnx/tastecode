@@ -37,6 +37,7 @@ import {
   isAuthRequired,
   JSONRPC_INVALID_PARAMS,
   JSONRPC_METHOD_NOT_FOUND,
+  missingSession,
   toAcpError,
   toSessionLoadError,
 } from './errors.js'
@@ -543,7 +544,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const rpc = await this.#connect(workspacePath, options.model)
     if (!this.#loadSession) {
       await this.dispose()
-      throw new Error(`${this.#spec.name} does not support session resume`)
+      // To the chat this is a session that is gone: a new one takes the conversation over.
+      throw missingSession(`${this.#spec.name} cannot open a saved session again`)
     }
     const reloaded = await this.#loadAcpSession(rpc, sessionId, workspacePath)
     return this.#finishSessionOpen(sessionId, workspacePath, reloaded, options)
