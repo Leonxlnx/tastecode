@@ -5539,8 +5539,8 @@ html[data-away] .yl-working {
   transition: color 120ms ease;
 }
 
-.yl-np__where--btn:hover .yl-np__path,
-.yl-np__choose:hover .yl-np__path {
+.yl-np__where--btn:hover:not(:disabled) .yl-np__path,
+.yl-np__choose:hover:not(:disabled) .yl-np__path {
   color: var(--nd-text-2);
 }
 
