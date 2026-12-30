@@ -215,10 +215,14 @@ describe('the commit box at the foot of Changes', () => {
     await draw(changes())
     await settle()
     const field = $<HTMLTextAreaElement>('.f-commit-box textarea')!
+    const hint = () => $('[data-tip="Draft a message"]')
+    expect(hint()).not.toBeNull()
     await type(field, 'My own words')
     await click(button('Draft'))
     await settle()
     expect(field.value).toBe('fix: drafted')
+    // The pointer still rests on Draft: its hint would lie over the message.
+    expect(hint()).toBeNull()
     await click(button('Undo'))
     expect(field.value).toBe('My own words')
     expect($('.f-commit-done')).toBeNull()
