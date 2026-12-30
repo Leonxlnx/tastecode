@@ -150,7 +150,7 @@ function start(change: Partial<Extra> = {}) {
         }
       case 'harnesses.upsert':
         extra.own = [...extra.own, params as Extra['own'][number]]
-        return {}
+        return { harness: params }
       case 'harnesses.remove':
         extra.own = extra.own.filter((one) => one.id !== p['harnessId'])
         return {}
