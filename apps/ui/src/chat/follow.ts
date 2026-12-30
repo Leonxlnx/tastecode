@@ -362,9 +362,9 @@ export function followEnd(
       return onFar?.(0)
     }
     // On its way to the end, and the reader's hand is not on it: something above what is in sight
-    // went or came (the running line as its turn ends, earlier turns), and the browser moved the
-    // view by as much to leave the words where they are. The way to the end goes on from there:
-    // read as the reader scrolling away, the rest of a fast answer stayed under the chat box.
+    // went or came (the running line as its turn ends, earlier turns), and the chat moved its view
+    // by as much to leave the words where they are (KeepPlace.tsx). The way to the end goes on from
+    // there: read as the reader scrolling away, the rest of a fast answer stayed under the chat box.
     if (frame && stuck && performance.now() >= hand) {
       at = box.scrollTop
       put = Math.round(at)

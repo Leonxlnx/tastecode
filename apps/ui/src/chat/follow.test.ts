@@ -176,7 +176,7 @@ describe('followEnd', () => {
     const far: number[] = []
     const follower = followEnd(box, inner, (px) => far.push(px))
     // The last words of a fast answer came in, 400 px of them, and its turn ended: the running
-    // line above them is gone, and the browser moved the view up by its height.
+    // line above them is gone, and the chat moved its view up by as much (KeepPlace.tsx).
     size.tall += 400
     layout()
     for (let i = 0; i < 4; i++) frame()
