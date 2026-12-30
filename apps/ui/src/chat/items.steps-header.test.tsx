@@ -59,3 +59,41 @@ describe("a group of steps' header counts only steps that have ended", () => {
     expect(said).toBe('Read 3 files')
   })
 })
+
+describe('many subagents at work at once', () => {
+  const agent = (detail: string, state: Tool['state']) =>
+    row({ tool: 'agent', title: 'Subagent', detail, state })
+  const shown = () =>
+    [...host.querySelectorAll('.yl-tl')]
+      .filter((el) => el.closest('.yl-acc')!.hasAttribute('data-open'))
+      .map((el) => el.querySelector('.yl-tl__detail')!.textContent)
+
+  it('keeps those at work in sight and folds the ended ones between them', () => {
+    const items = [
+      agent('a', 'done'),
+      agent('b', 'running'),
+      agent('c', 'done'),
+      agent('d', 'failed'),
+      agent('e', 'running'),
+      agent('f', 'done'),
+    ]
+    expect(header(items, true)).toBe('Finished 4 subagents (1 failed)')
+    expect(shown()).toEqual(['b', 'e'])
+  })
+
+  it('says how many were started once none is at work', () => {
+    const items = ['a', 'b', 'c', 'd'].map((name) => agent(name, 'done'))
+    expect(header(items, false)).toBe('Started 4 subagents')
+  })
+
+  it('leaves a single ended one where it is', () => {
+    const items = [
+      agent('a', 'done'),
+      agent('b', 'running'),
+      agent('c', 'running'),
+      agent('d', 'running'),
+    ]
+    expect(header(items, true)).toBeUndefined()
+    expect(shown()).toEqual(['a', 'b', 'c', 'd'])
+  })
+})

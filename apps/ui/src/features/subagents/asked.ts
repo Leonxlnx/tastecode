@@ -1,0 +1,103 @@
+/**
+ * Which of your messages a chat's helpers were started for, so the list of those that ended can
+ * stand under them: what the person remembers is what they asked, not when an agent ended.
+ */
+import { useMemo } from 'react'
+import type { ChatHelper, ChatItem } from '@yolren/contracts'
+import { chatData, useChat, wordsOf } from '../../chat/store'
+import { CLOCK, WORDS } from '../../locale'
+
+type Said = Extract<ChatItem, { kind: 'user' }>
+
+/** Your messages in a chat, in their order, and under which one each helper's row stands. */
+export type Asks = { said: readonly Said[]; of: ReadonlyMap<string, Said> }
+
+export function asksOf(items: readonly ChatItem[]): Asks {
+  const said: Said[] = []
+  const of = new Map<string, Said>()
+  for (const item of items) {
+    // One that waits has started nothing yet.
+    if (item.kind === 'user' && !item.queued) said.push(item)
+    else if (item.kind === 'tool' && item.helper) {
+      const last = said.at(-1)
+      if (last) of.set(item.id, last)
+    }
+  }
+  return { said, of }
+}
+
+/** The helpers of one of your messages that have ended, the newest end first. */
+export type AskGroup = {
+  /** The message; '' for those of messages that aren't loaded. */
+  id: string
+  /** When it was sent, else when its first helper started. */
+  at: number
+  /** Its first words; none where it isn't loaded. */
+  text: string
+  helpers: ChatHelper[]
+  failed: number
+}
+
+export const endOf = (helper: ChatHelper) => helper.at + (helper.ms ?? 0)
+
+/** The first line of a message with words in it. */
+const firstLine = (item: Said) =>
+  wordsOf(item)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) ?? 'Message'
+
+/** Helpers that ended, by the message they were started for: the newest message first. */
+export function groupsOf(ended: readonly ChatHelper[], { said, of }: Asks): AskGroup[] {
+  const groups = new Map<string, AskGroup>()
+  for (const helper of ended) {
+    // One on a page of the chat that isn't loaded has no row here: the message before it by time.
+    const ask = of.get(helper.item) ?? said.findLast((one) => one.at <= helper.at)
+    const id = ask?.id ?? ''
+    let group = groups.get(id)
+    if (!group) {
+      group = {
+        id,
+        at: ask?.at ?? helper.at,
+        text: ask ? firstLine(ask) : '',
+        helpers: [],
+        failed: 0,
+      }
+      groups.set(id, group)
+    }
+    if (!ask) group.at = Math.min(group.at, helper.at)
+    group.helpers.push(helper)
+    if (helper.state === 'failed') group.failed++
+  }
+  for (const group of groups.values()) group.helpers.sort((a, b) => endOf(b) - endOf(a))
+  return [...groups.values()].sort((a, b) => b.at - a.at)
+}
+
+/** Reads a chat again only once it has more or fewer rows: streamed words change none of this.
+    The helpers are an argument so that a change of them reads it again too. */
+function byRows(chat: string | null, _helpers: unknown) {
+  let kept = chatData(chat)
+  return () => {
+    const now = chatData(chat)
+    if (now.items.length !== kept.items.length || now.items[0] !== kept.items[0]) kept = now
+    return kept
+  }
+}
+
+/** A chat's `Asks`, for its helpers as they are now. */
+export function useAsks(chat: string | null, helpers: readonly ChatHelper[] | null): Asks {
+  const read = useMemo(() => byRows(chat, helpers), [chat, helpers])
+  const { items } = useChat(chat, read, false)
+  return useMemo(() => asksOf(items), [items])
+}
+
+export const clockOf = (at: number) => new Date(at).toLocaleTimeString(WORDS, CLOCK)
+
+/** When a message was sent, as short as it can be: its time today, else its day. */
+export function whenAsked(at: number, now: number): string {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0)
+  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000)
+  if (days <= 0) return clockOf(at)
+  if (days === 1) return 'Yesterday'
+  return new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
+}

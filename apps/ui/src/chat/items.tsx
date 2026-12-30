@@ -606,7 +606,8 @@ const HINT_MOST = 1200
 const hintOf = (whole: string) =>
   whole.length > HINT_MOST ? `${whole.slice(0, HINT_MOST).trimEnd()}…` : whole
 
-export function summary(tools: Tool[]) {
+/** `among`: others of the same run are still at work, so these are said as those that ended. */
+export function summary(tools: Tool[], among = false) {
   // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
   const made = (tool: Tool) => tool.file?.created === true
   const plan = (tool: Tool) => tool.name === 'plan_file'
@@ -622,6 +623,18 @@ export function summary(tools: Tool[]) {
       .filter((tool) => tool.tool === 'edit' && !made(tool) && !plan(tool))
       .map((tool) => tool.file?.path ?? tool.detail ?? tool.id),
   ).size
+  // A script that starts subagents of its own is one step, and not one subagent.
+  const agents = tools.filter((tool) => tool.tool === 'agent')
+  const flows = agents.filter((tool) => tool.name === 'Workflow')
+  const lone = agents.filter((tool) => tool.name !== 'Workflow')
+  // Folded away, one that failed would be seen only by opening the run.
+  const began = (some: Tool[], one: string) => {
+    const failed = some.filter((tool) => tool.state === 'failed').length
+    return (
+      some.length &&
+      `${among ? 'finished' : 'started'} ${plural(some.length, one)}${failed ? ` (${failed} failed)` : ''}`
+    )
+  }
   // "files" once, with the first number: "Read 3 files, edited 2".
   let named = false
   const files = (count: number) => {
@@ -636,7 +649,8 @@ export function summary(tools: Tool[]) {
     n('search') && `searched ${plural(n('search'), 'time')}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
     n('web') && `went online ${plural(n('web'), 'time')}`,
-    n('agent') && `started ${plural(n('agent'), 'subagent')}`,
+    began(lone, 'subagent'),
+    began(flows, 'workflow'),
     tools.some(plan) && 'wrote the plan',
     // A look at work under way is no work: it is said only of steps that are nothing else.
     others && `used ${plural(others, 'other tool')}`,
@@ -646,6 +660,7 @@ export function summary(tools: Tool[]) {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+const isOver = (tool: Tool) => tool.state !== 'running' && tool.state !== 'asking'
 const LOOSE = 3
 /** Of a long run that is folded, the newest steps under its line are there (one may still be on
     its way in); the others are made when it is opened. */
@@ -688,8 +703,16 @@ export function Steps({
       : unfinished < 0
         ? tops.length
         : unfinished
-  const folds = !flat && tops.length > LOOSE && count > 0
-  const behind = folds ? tops.slice(0, count) : []
+  // Of many subagents at work at once, those that have ended fold away too, wherever they stand
+  // among the others: the rows left are the ones still at work. One alone stays, since a line
+  // over it says less than its own row.
+  const ended = (tool: Tool, at: number) =>
+    at < count || (tool.tool === 'agent' && unfinished >= 0 && !asking && isOver(tool))
+  const past = tops.filter(ended)
+  const alone = past.length === 1 && past[0]!.tool === 'agent'
+  const folds = !flat && tops.length > LOOSE && past.length > 0 && !alone
+  const behind = folds ? past : []
+  const hidden = new Set(behind)
   // Its steps in order, and what it thought between them where that can be read. A thought folds
   // away with the step after it.
   const thoughts = useThoughtsShown()
@@ -719,14 +742,23 @@ export function Steps({
           <span className="yl-tl__icon">
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
-          <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
+          <span className="yl-tl__detail">
+            {summary(
+              behind.length ? behind : tops,
+              tops.some((tool) => tool.tool === 'agent' && !isOver(tool)),
+            )}
+          </span>
         </button>
       </StepFold>
       <LongRows count={rows.length - from} within="yl-steps">
         {(nth) => {
           const { item, at } = rows[from + nth]!
           return (
-            <StepFold key={item.id} id={fold} open={!folds || opened || at >= count}>
+            <StepFold
+              key={item.id}
+              id={fold}
+              open={!folds || opened || (item.kind === 'tool' ? !hidden.has(item) : at >= count)}
+            >
               {item.kind === 'thinking' ? (
                 <ThoughtRow item={item} />
               ) : (
