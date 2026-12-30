@@ -74,6 +74,20 @@ type SavedTurn = {
   changesCut?: true
   shown?: true
 }
+/** Records of this size are measured without the pictures and files that were taken out. */
+const LARGE_RECORD_BYTES = 64 * 1024
+/** About how many characters a record holds that was `length` long in its file. */
+export function recordWeight(record: RecordValue, length: number): number {
+  return length < LARGE_RECORD_BYTES ? length : charactersOf(record)
+}
+function charactersOf(value: unknown): number {
+  if (typeof value === 'string') return value.length
+  if (value === null || typeof value !== 'object') return 8
+  let total = 16
+  for (const nested of Object.values(value)) total += charactersOf(nested)
+  return total
+}
+
 /** The start of a turn, with what is needed to read on there later. */
 export type Opening = {
   turn: SavedTurn

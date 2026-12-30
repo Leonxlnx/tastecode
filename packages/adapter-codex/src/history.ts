@@ -9,7 +9,12 @@ import type {
   ProviderHistorySession,
   ProviderHistorySource,
 } from '@harness/contracts'
-import { codexHistoryParser, type Opening, type TurnPlace } from './history-transcript.js'
+import {
+  codexHistoryParser,
+  recordWeight,
+  type Opening,
+  type TurnPlace,
+} from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import {
   allowedFile,
@@ -66,8 +71,6 @@ const TURN_AMONG_OTHERS = 2
 const TURN_ALONE = 4
 /** Sessions of up to this size are read whole each time, which also finds every late change. */
 const LONG_SESSION_BYTES = 64 * 1024 * 1024
-/** Records of this size are measured without the pictures and files that were taken out. */
-const LARGE_RECORD_BYTES = 64 * 1024
 /** As much of a turn's first record as tells it from every other one: its time is in there. */
 const SEAM_BYTES = 200
 
@@ -309,7 +312,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         (index, record, length, bytes) => {
           parser.add(index, record, {
             bytes,
-            weight: length < LARGE_RECORD_BYTES ? length : charactersOf(record),
+            weight: recordWeight(record, length),
           })
           const opening = parser.openings().at(-1)
           if (!long || !opening) return
@@ -498,15 +501,6 @@ async function seamAt(file: string, bytes: number): Promise<string | undefined> 
   } finally {
     await handle.close()
   }
-}
-
-/** About how much a decoded record holds. */
-function charactersOf(value: unknown): number {
-  if (typeof value === 'string') return value.length
-  if (value === null || typeof value !== 'object') return 8
-  let total = 16
-  for (const nested of Object.values(value)) total += charactersOf(nested)
-  return total
 }
 
 type SessionPart = { saved: SavedFile; session: ProviderHistorySession }
