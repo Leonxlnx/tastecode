@@ -578,6 +578,11 @@ function changesOf(
   return [...changes]
 }
 
+/** An item without an id of its own is named after its record's place. */
+function itemName(turnId: string, { payload, index }: Pick<Entry, 'payload' | 'index'>): string {
+  return typeof payload.id === 'string' ? payload.id : `${turnId}:item:${index}`
+}
+
 /** The turn's calls that no finished step stands for, by the names of the items that show them. */
 function openCalls({ id, entries, before }: SavedTurn): Array<[call: string, item: string]> {
   const finished = new Set(
@@ -587,7 +592,7 @@ function openCalls({ id, entries, before }: SavedTurn): Array<[call: string, ite
     kind === 'response' &&
     String(payload.type).endsWith('_call') &&
     typeof payload.call_id === 'string'
-      ? [[payload.call_id, typeof payload.id === 'string' ? payload.id : `${id}:item:${index}`]]
+      ? [[payload.call_id, itemName(id, { payload, index })]]
       : [],
   )
   return [...(before?.calls ?? []), ...calls].filter(([call]) => !finished.has(call))
@@ -655,8 +660,7 @@ function turnItems(turn: SavedTurn, root: string): HistoryItem[] {
 
   for (const entry of entries) {
     const base = {
-      id:
-        typeof entry.payload.id === 'string' ? entry.payload.id : `${turn.id}:item:${entry.index}`,
+      id: itemName(turn.id, entry),
       turnId: turn.id,
       createdAt: entry.createdAt,
       status: 'completed' as const,
