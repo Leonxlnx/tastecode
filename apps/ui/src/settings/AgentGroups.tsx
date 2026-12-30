@@ -160,7 +160,7 @@ function HowTheyWork({
               <Toggle
                 icon={<AgainIcon />}
                 label="Continue after a restart"
-                info={`Work handed to other agents goes on when ${PRODUCT_NAME} opens again`}
+                info={`Chats and sub-agents go on after ${PRODUCT_NAME} closed unexpectedly`}
                 on={goOn}
                 onChange={letHelpersGoOn}
               />

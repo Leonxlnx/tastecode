@@ -39,6 +39,11 @@ describe('how a turn ended', () => {
     expect(after(events[0]!, results, ...events.slice(1))).toEqual({
       said: 'Both agree on the fix.',
     })
+    // So is one that went on after a crash.
+    const wentOn = item('t2', { id: 'went-on-1', type: 'notice', text: 'Went on' })
+    expect(after(events[0]!, wentOn, ...events.slice(1))).toEqual({
+      said: 'Both agree on the fix.',
+    })
   })
 
   it('is the first sentence of its last answer', () => {
