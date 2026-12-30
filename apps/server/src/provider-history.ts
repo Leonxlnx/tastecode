@@ -956,7 +956,7 @@ export class ProviderHistory {
                 .read(current.session, ours)
                 .then((events): ProviderHistoryRead => ({ events }))
         ).catch((error: unknown) => {
-          if (this.#closed || callOff.signal.aborted) return undefined
+          if (callOff.signal.aborted) return undefined
           if (
             error instanceof Error &&
             'code' in error &&

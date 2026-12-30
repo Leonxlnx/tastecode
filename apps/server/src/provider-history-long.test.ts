@@ -135,7 +135,8 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
           if (part === during) resolve(history.close())
         }
       })
-      await Promise.all([history.load(CHAT), loading])
+      // Refused, so that nothing begins behind it while the app closes.
+      await Promise.all([expect(history.load(CHAT)).rejects.toThrow('aborted'), loading])
       atPart = () => undefined
       const begunParts = parts
       history = start()
