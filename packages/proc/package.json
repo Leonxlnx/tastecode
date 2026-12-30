@@ -52,6 +52,10 @@
       "types": "./dist/priority.d.ts",
       "default": "./dist/priority.js"
     },
+    "./own-environment": {
+      "types": "./dist/own-environment.d.ts",
+      "default": "./dist/own-environment.js"
+    },
     "./output": {
       "types": "./dist/output.d.ts",
       "default": "./dist/output.js"

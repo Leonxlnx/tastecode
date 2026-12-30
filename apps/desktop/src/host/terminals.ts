@@ -7,6 +7,7 @@ import { PRODUCT_NAME } from '@harness/contracts/product'
 import { applyTerminalLocale } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import { programFolders, systemProgram } from '@harness/proc/locate'
+import { withoutOwnVariables } from '@harness/proc/own-environment'
 import { ownedShell, processTable, type Processes } from '@harness/proc/terminal-processes'
 import { terminalCommand } from './scripts'
 
@@ -111,7 +112,7 @@ export class TerminalShells {
   }
 
   #start({ cwd, cols, rows, run }: TerminalPlace): IPty {
-    const env: NodeJS.ProcessEnv = { ...process.env, TERM_PROGRAM: PRODUCT_NAME }
+    const env: NodeJS.ProcessEnv = { ...withoutOwnVariables(), TERM_PROGRAM: PRODUCT_NAME }
     applyTerminalLocale(env)
     const place = cwd || homedir()
     const [file, args] = run

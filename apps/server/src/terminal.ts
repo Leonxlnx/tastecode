@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { basename } from 'node:path'
 import type { IPty, spawn as NodePtySpawn } from 'node-pty'
 import { applyDesktopPath, applyTerminalLocale } from '@harness/proc/desktop-path'
+import { withoutOwnVariables } from '@harness/proc/own-environment'
 import { systemProgram } from '@harness/proc/locate'
 import {
   ownedShell,
@@ -759,7 +760,7 @@ export function terminalEnvironment(
   environment: NodeJS.ProcessEnv = globalThis.process.env,
 ): NodeJS.ProcessEnv {
   const env = {
-    ...environment,
+    ...withoutOwnVariables(environment, environment),
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
     TERM_PROGRAM: PRODUCT_NAME,
