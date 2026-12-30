@@ -20,6 +20,8 @@ const answers = {
   start: { ok: true } as Done,
   patch: '' as string,
   nothing: undefined as Patch['nothing'],
+  /** The diff was longer than is read. */
+  cut: false,
   /** The files of the chat's review, with their hunks. */
   review: undefined as unknown,
 }
@@ -41,6 +43,7 @@ vi.mock('../host', () => ({
   },
   readPatch: async (): Promise<Patch> => ({
     patch: answers.patch,
+    ...(answers.cut ? { truncated: true } : {}),
     ...(answers.nothing ? { nothing: answers.nothing } : {}),
   }),
   request: async (make: (id: string) => ClientMessage) => {
@@ -93,6 +96,7 @@ beforeEach(() => {
   answers.start = { ok: true }
   answers.patch = ''
   answers.nothing = undefined
+  answers.cut = false
   answers.review = undefined
   started.length = 0
   read.length = 0
@@ -238,6 +242,49 @@ describe('A diff without lines', () => {
     await settle()
     expect(text()).toContain(words)
     expect(place.querySelector('[aria-busy]')).toBeNull()
+  })
+})
+
+it('says that the rest is too long, also where few lines came', async () => {
+  // A bundled file is one line: what is cut off are its characters, not its lines.
+  answers.changes = STARTED
+  answers.patch = '@@ -1 +1 @@\n-short'
+  answers.cut = true
+  await draw()
+  await act(async () => place.querySelector<HTMLButtonElement>('.yl-chg__row')!.click())
+  await settle()
+  expect(text()).toContain('The rest is too long to show.')
+})
+
+describe('back in a folder', () => {
+  const lines = () => [...place.querySelectorAll('.yl-diff__text')].map((one) => one.textContent)
+
+  it('has its list and its open diff at once, before git has answered again', async () => {
+    answers.changes = STARTED
+    answers.patch = '@@ -1 +1 @@\n-old\n+new\n'
+    await draw()
+    await act(async () => place.querySelector<HTMLButtonElement>('.yl-chg__row')!.click())
+    await settle()
+    chat.checkout = 'E:/checkouts/c1/notes'
+    answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, file: 'other.md' }] }
+    await draw()
+    expect(text()).toContain('other.md')
+    // Git takes its time.
+    let answer = () => {}
+    hold.wait = () => new Promise<void>((done) => (answer = done))
+    delete chat.checkout
+    await draw()
+    expect(text()).toContain('todo.md')
+    expect(text()).not.toContain('other.md')
+    expect(lines()).toContain('new')
+    // What changed there meanwhile comes with its answer.
+    answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, file: 'later.md' }] }
+    hold.wait = undefined
+    answer()
+    await settle()
+    await settle()
+    expect(text()).toContain('later.md')
+    expect(text()).not.toContain('todo.md')
   })
 })
 

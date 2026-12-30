@@ -38,6 +38,9 @@ import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 const POLL_MS = 4000
 /** The longest pause between two looks at a folder that git needs long for. */
 const SLOW_POLL_MS = 60_000
+/** How long to wait after a look at a folder that took so long: looks that overlap, or follow each
+    other closely, would make git slower still in the very folders where it is slow. */
+export const lookPause = (took: number) => Math.max(POLL_MS, Math.min(SLOW_POLL_MS, 4 * took))
 const UNREAD = 'Git couldn’t read the changes'
 const FOLD_MS = 240
 /** How long a file's lines may take before the wait for them shows. */
@@ -77,6 +80,18 @@ function split(path: string) {
  */
 const keyOf = (change: Change) => `${change.file}:${change.status}:${change.from ?? ''}`
 
+/** What a folder showed as a chat of another one came up. */
+type Left = {
+  data: Changes
+  sign: string
+  openFiles: string[]
+  patches: Record<string, Patch>
+  more: boolean
+  top: number
+}
+/** How many folders are kept so. */
+const FOLDERS_KEPT = 6
+
 /** Which of the folder's changes are listed: those you haven't looked at, those of the chat's
     newest turn, or all. */
 type Scope = 'new' | 'turn' | 'all'
@@ -86,7 +101,8 @@ const NONE: ReadonlySet<string> = new Set()
 export function ChangesPane({ active, open }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
-  /** The folder `data` is of: the last one's is still here for a moment after a switch. */
+  /** The folder that was read last: after a switch `data` is the last one's for a moment, or what
+      this one's list was as it was left. */
   const [dataOf, setDataOf] = useState(folder.path)
   /** `data` was read since the tool came up. */
   const [upToDate, setUpToDate] = useState(false)
@@ -139,15 +155,44 @@ export function ChangesPane({ active, open }: PaneProps) {
   /** "Mark all seen" had the focus as it went. */
   const clearedByKey = useRef(false)
 
+  // A chat of another folder comes up beside it, and the one before is back a moment later: a
+  // folder's list stands as it was left until it is read again, not empty for the seconds that git
+  // needs in a large one.
+  const been = useRef(new Map<string, Left>())
+  const body = useRef<HTMLDivElement>(null)
+  /** Where the list stood in a folder that is back, until its rows are drawn. */
+  const bodyTop = useRef(0)
+  useLayoutEffect(() => {
+    if (!bodyTop.current || !body.current || !list.current) return
+    body.current.scrollTop = bodyTop.current
+    bodyTop.current = 0
+  })
   useEffect(() => {
-    setData(null)
+    const before = shownPath.current
+    if (before && before !== folder.path && data) {
+      been.current.delete(before)
+      been.current.set(before, {
+        data,
+        sign: last.current,
+        openFiles,
+        patches,
+        more,
+        top: body.current?.scrollTop ?? 0,
+      })
+      if (been.current.size > FOLDERS_KEPT)
+        been.current.delete(been.current.keys().next().value ?? '')
+    }
+    const left = folder.path ? been.current.get(folder.path) : undefined
+    setData(left?.data ?? null)
     setUnread(null)
-    setOpenFiles([])
-    setPatches({})
+    setOpenFiles(left?.openFiles ?? [])
+    setPatches(left?.patches ?? {})
+    setMore(left?.more ?? false)
+    bodyTop.current = left?.top ?? 0
     asked.current.clear()
     forgetFresh()
     setStartError(null)
-    last.current = ''
+    last.current = left?.sign ?? ''
     shownPath.current = folder.path
   }, [folder.path, forgetFresh])
 
@@ -158,8 +203,7 @@ export function ChangesPane({ active, open }: PaneProps) {
     let timer = 0
     let reading = false
     let again = false
-    // One look at a time, and longer pauses the longer git takes: looks that overlap would
-    // make git slower still in the very folders where it is slow.
+    // One look at a time.
     const look = async () => {
       window.clearTimeout(timer)
       if (reading) {
@@ -171,7 +215,7 @@ export function ChangesPane({ active, open }: PaneProps) {
       await load()
       reading = false
       if (!alive) return
-      const pause = Math.max(POLL_MS, Math.min(SLOW_POLL_MS, 4 * (performance.now() - from)))
+      const pause = lookPause(performance.now() - from)
       timer = window.setTimeout(() => void look(), again ? 0 : pause)
       again = false
     }
@@ -427,7 +471,7 @@ export function ChangesPane({ active, open }: PaneProps) {
           </div>
         )}
       </Fold>
-      <div className="yl-pane__body">
+      <div ref={body} className="yl-pane__body">
         <HunkNotes
           notes={hunks.notes}
           busy={hunks.busy}
@@ -990,7 +1034,10 @@ function DiffLines({
           Show all {lines.length.toLocaleString('en-US')} lines
         </button>
       )}
-      {truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
+      {/* Few lines can be long ones: a file on one line is cut long before a button says so. */}
+      {truncated && (all || lines.length <= FIRST_LINES) && (
+        <p className="yl-diff__quiet">The rest is too long to show.</p>
+      )}
     </div>
   )
 }

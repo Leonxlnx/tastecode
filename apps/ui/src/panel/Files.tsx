@@ -54,7 +54,7 @@ import type { PaneProps } from '../RightPanel'
 import { Counts } from '../chat/Counts'
 import { chatNow, useCurrentChat, useSummary } from '../chat/store'
 import { among, chatFiles } from '../features/review/seen'
-import { LETTER, Skeleton, WORD } from './Changes'
+import { LETTER, lookPause, Skeleton, WORD } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
 import {
   inEditor,
@@ -189,6 +189,15 @@ const MAC = /Mac|iP/.test(navigator.platform)
 const MOD = MAC ? '⌘' : 'Ctrl '
 
 type Listing = { entries: FileEntry[]; error?: string }
+/** What a folder showed as a chat of another one came up. */
+type Left = {
+  file: string | null
+  tree: Record<string, Listing>
+  openDirs: string[]
+  more: string[]
+  selected: string | null
+  top: number
+}
 type Editing =
   | { kind: 'rename'; path: string; was?: string }
   /** `press`: asked for once more, for the field that is there already. */
@@ -400,33 +409,58 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
 
   const say = (text: string) => setNotice({ text, at: Date.now() })
 
-  /** The folders this pane showed, each with the file that was open there as it left. */
-  const been = useRef(new Map<string, string | null>())
+  /** The folders this pane showed, each as it was left. */
+  const been = useRef(new Map<string, Left | null>())
   const shownRoot = useRef(root)
   const treeNow = useRef(tree)
   const editingNow = useRef(editing)
+  /** The open folders of the one that is up, also in the moment after another one came. */
+  const openNow = useRef(openDirs)
+  const viewingNow = useRef(viewing)
   useLayoutEffect(() => {
     treeNow.current = tree
     editingNow.current = editing
+    openNow.current = openDirs
+    viewingNow.current = viewing
+  })
+  const treeBox = useRef<HTMLDivElement>(null)
+  /** Where the tree stood in a folder that is back, until its rows are drawn. */
+  const treeTop = useRef(0)
+  useLayoutEffect(() => {
+    if (!treeTop.current || !treeBox.current || !root || !tree[root]) return
+    treeBox.current.scrollTop = treeTop.current
+    treeTop.current = 0
   })
 
   useEffect(() => {
     const before = shownRoot.current
-    if (before && before !== root) been.current.set(before, file?.path ?? null)
+    if (before && before !== root)
+      been.current.set(before, {
+        file: viewing ? (file?.path ?? null) : null,
+        tree,
+        openDirs,
+        more,
+        selected,
+        top: treeBox.current?.scrollTop ?? 0,
+      })
     shownRoot.current = root
-    setTree({})
-    setOpenDirs([])
-    setMore([])
+    // Back in a folder: as it was left, and read again below.
+    const left = root ? been.current.get(root) : undefined
+    setTree(left?.tree ?? {})
+    setOpenDirs(left?.openDirs ?? [])
+    openNow.current = left?.openDirs ?? []
+    treeTop.current = left?.top ?? 0
+    setMore(left?.more ?? [])
     setFile(null)
     setViewing(false)
-    setSelected(null)
+    setSelected(left?.selected ?? null)
     setEditing(null)
     setQuick(null)
     setFilter('')
     setOnlyChanged(false)
-    // Back in a folder: the file that was being edited there, with what was typed.
-    const left = root && been.current.get(root)
-    if (left && fileDraft(left)) void show(left)
+    // The file that was open there, with what was typed in it; one that is gone meanwhile only
+    // where something was.
+    if (left?.file) void show(left.file, false, undefined, !fileDraft(left.file))
   }, [root])
 
   // The first time in a folder (a new tab, a restart): the file whose text was never saved.
@@ -446,13 +480,16 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const state = useSummary(chat)?.state
   /** Looked at again as a turn ends: what it changed is there then. */
   const working = state === 'running' || state === 'waiting'
-  // Nothing watches the disk: it is read as the tool comes up, as a turn ends (what the agent made
-  // is there then) and as the window comes back from where something may have been made.
+  /** Counts the looks at the folder while a turn is at work. */
+  const [looks, setLooks] = useState(0)
+  // Nothing watches the disk: it is read as the tool comes up, again and again while a turn is at
+  // work (its agent makes files any moment, and can go on for hours), as the turn ends, and as the
+  // window comes back from where something may have been made.
   useEffect(() => {
     if (!active || !root) return
-    void reread([root, ...openDirs])
+    void reread([root, ...openNow.current])
     preloadFiles(root)
-  }, [active, root, spins, working])
+  }, [active, root, spins, working, looks])
   const look = useRef(() => {})
   useEffect(() => {
     look.current = () => {
@@ -467,6 +504,15 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   useEffect(() => {
     if (!active || !root) return
     let alive = true
+    let timer = 0
+    const from = performance.now()
+    // An open file covers the tree, and is looked at by itself.
+    const lookLater = (pause: number) => {
+      timer = window.setTimeout(() => {
+        if (document.hidden || viewingNow.current) lookLater(pause)
+        else setLooks((n) => n + 1)
+      }, pause)
+    }
     void readChanges(root)
       .then((data) => {
         // Git that gave no answer says nothing about the files: the letters stay as they are.
@@ -493,10 +539,14 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         setChanges({ top: data.root, files, dirs, mine })
       })
       .catch(() => alive && setChanges(null))
+      .finally(() => {
+        if (alive && working) lookLater(lookPause(performance.now() - from))
+      })
     return () => {
       alive = false
+      window.clearTimeout(timer)
     }
-  }, [active, root, spins, chat, working])
+  }, [active, root, spins, chat, working, looks])
 
   useEffect(() => {
     if (!notice) return
@@ -520,13 +570,23 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     await openDir(dir)
   }
 
-  const show = async (path: string, focus = false, place?: { line: number; col?: number }) => {
+  /** `again`: it was open here before; gone meanwhile, the tree stays up in its place. */
+  const show = async (
+    path: string,
+    focus = false,
+    place?: { line: number; col?: number },
+    again = false,
+  ) => {
     if (root && inside(path, root)) noteOpened(root, relativeTo(path, root))
     pushes.current++
     const key = pushes.current
     setFile({ path, key, view: null, focus, ...(place ? { place } : {}) })
     setViewing(true)
     const read = await readFile(path, root ?? '')
+    if (again && read.kind === 'missing' && !read.why) {
+      if (pushes.current === key) back()
+      return
+    }
     const unsaved = unsavedOver(path, read)
     // A file that is gone and was being edited: its text is still here, and saving makes it.
     const view: FileView =
@@ -1197,6 +1257,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
       </PaneHead>
       <div className="yl-pane__body yl-fs" data-viewing={viewing || undefined}>
         <div
+          ref={treeBox}
           className="yl-files__tree"
           onContextMenu={(e) => {
             if (!root) return

@@ -315,6 +315,22 @@ describe('New', () => {
     expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts'])
   })
 
+  it('stands as it was when its chat is back, until it is told anew', async () => {
+    server.seen = { 'a.ts': 'a1' }
+    await draw()
+    expect(listed()).toEqual(['b.ts', 'c.ts'])
+    await turnTo('c2')
+    expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts'])
+    chat.current = 'c1'
+    await act(async () => {
+      chat.followers.forEach((follower) => follower())
+      // Not one turn of the clock later: the server has not answered yet.
+    })
+    expect($$('.yl-skel')).toHaveLength(0)
+    await settle()
+    expect(listed()).toEqual(['b.ts', 'c.ts'])
+  })
+
   it('leaves another chat’s list alone when the answer to a mark comes late', async () => {
     await draw()
     server.held = []

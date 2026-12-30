@@ -68,7 +68,7 @@ vi.mock('../host', () => ({
   },
 }))
 /** `items`: what the chat asked from the editor holds. */
-const chat = { cwd: A, items: [] as { kind: string; state: string }[] }
+const chat = { cwd: A, state: 'idle', items: [] as { kind: string; state: string }[] }
 const chatListeners = new Set<() => void>()
 vi.mock('../chat/store', async () => {
   const { useSyncExternalStore } = await import('react')
@@ -77,12 +77,15 @@ vi.mock('../chat/store', async () => {
     return () => chatListeners.delete(listener)
   }
   const useCwd = () => useSyncExternalStore(listen, () => chat.cwd)
+  const useWork = () => useSyncExternalStore(listen, () => chat.state)
   return {
     useCurrentChat: () => 'c1',
     useSummary: (id: string | null) => {
       const cwd = useCwd()
-      return id ? { id, cwd, title: 'A chat', state: 'idle' } : null
+      const state = useWork()
+      return id ? { id, cwd, title: 'A chat', state } : null
     },
+    chatNow: () => ({ data: { items: [] } }),
     useChat: () => ({ items: useSyncExternalStore(listen, () => chat.items) }),
     useChatInfo: () => null,
     sendMessage: () => 'c1',
@@ -170,6 +173,7 @@ beforeEach(() => {
   written.length = 0
   delete answers.write
   chat.cwd = A
+  chat.state = 'idle'
   chat.items = []
   desktop.available = false
   place = document.createElement('div')
@@ -428,6 +432,70 @@ describe('the field a new file or folder is named in', () => {
     expect(field()).not.toBeNull()
     expect(filter.value).toBe('')
   })
+})
+
+describe('back in a folder', () => {
+  const B = 'E:/work/b'
+  beforeEach(() => {
+    put(`${A}/src/lib/one.ts`, 'one')
+    put(`${A}/readme.md`, 'read me')
+    put(`${B}/two.ts`, 'two')
+  })
+
+  it('has its folders open as they were left, and what came there since', async () => {
+    await draw()
+    await press(row(`${A}/src`))
+    await press(row(`${A}/src/lib`))
+    await turnTo(B)
+    expect(row(`${B}/two.ts`)).not.toBeNull()
+    expect(row(`${A}/src`)).toBeNull()
+    put(`${A}/src/lib/new.ts`, 'new')
+    await turnTo(A)
+    await settle()
+    expect(row(`${A}/src/lib`)!.getAttribute('aria-expanded')).toBe('true')
+    expect(row(`${A}/src/lib/one.ts`)).not.toBeNull()
+    expect(row(`${A}/src/lib/new.ts`)).not.toBeNull()
+  })
+
+  it('has the file open that was read there, or the tree where that is gone', async () => {
+    await draw()
+    await openFile(`${A}/readme.md`)
+    await turnTo(B)
+    expect(place.querySelector('.yl-fs[data-viewing]')).toBeNull()
+    await turnTo(A)
+    await editorUp()
+    expect(words()).toBe('read me')
+    await turnTo(B)
+    disk.delete(`${A}/readme.md`)
+    await turnTo(A)
+    await settle()
+    expect(place.querySelector('.yl-fs[data-viewing]')).toBeNull()
+    expect(row(`${A}/src`)).not.toBeNull()
+  })
+})
+
+it('shows what the agent makes while its turn is still at work', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+  try {
+    put(`${A}/plan.md`, 'plan')
+    chat.state = 'running'
+    await act(async () => root.render(<Panel />))
+    await pass(0)
+    expect(row(`${A}/plan.md`)).not.toBeNull()
+    put(`${A}/made.ts`, 'made')
+    await pass(4500)
+    expect(row(`${A}/made.ts`)).not.toBeNull()
+    // Nobody at work: nothing is asked of the disk again and again.
+    chat.state = 'idle'
+    await act(async () => chatListeners.forEach((listener) => listener()))
+    await pass(0)
+    put(`${A}/later.ts`, 'later')
+    await pass(20_000)
+    expect(row(`${A}/later.ts`)).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('shows what was made elsewhere once the window is back', async () => {
