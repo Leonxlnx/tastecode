@@ -20,6 +20,7 @@ import {
   isPacked,
   isRollout,
   noteUnreadable,
+  packedPath,
   plainPath,
   presentRollout,
   UnpackedRollout,
@@ -794,15 +795,17 @@ async function savedFiles(
           result.push(reused)
           continue
         }
-        try {
-          const info = await stat(file)
-          if (isPacked(file)) packed.push({ file, archived, info })
-          else result.push({ file, archived, size: info.size, mtimeMs: info.mtimeMs })
-        } catch {
-          /* A provider can archive or remove a file during discovery. */
-        }
+        await take(file, archived)
       }
     }
+  }
+  /** One that is gone by now was archived or removed, or Codex has just packed or unpacked it. */
+  async function take(file: string, archived: boolean, swapped = false): Promise<void> {
+    const info = await stat(file).catch(() => undefined)
+    if (info && isPacked(file)) packed.push({ file, archived, info })
+    else if (info) result.push({ file, archived, size: info.size, mtimeMs: info.mtimeMs })
+    else if (!swapped)
+      await take(isPacked(file) ? plainPath(file) : packedPath(file), archived, true)
   }
   await Promise.all(
     ['sessions', 'archived_sessions'].map((name) =>
