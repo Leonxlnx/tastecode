@@ -114,8 +114,14 @@ export type ProviderHistorySource = {
    * Missing transcripts return an empty list; sources without this capability omit it.
    * It is asked again every few seconds while the sub-agent runs, so a source answers an
    * unchanged file from memory and replaces inline image data with a short placeholder.
+   * One that is longer than a read may hold comes with its newest items only, and `leftOut`
+   * is told how many older ones there are.
    */
-  readSubagentTranscript?(session: ProviderHistorySession, item: Item): Promise<Item[]>
+  readSubagentTranscript?(
+    session: ProviderHistorySession,
+    item: Item,
+    leftOut?: (items: number) => void,
+  ): Promise<Item[]>
   /**
    * Sessions with a turn running right now outside TasteCode: in the provider's CLI
    * in a terminal, or in its own app. Asked every few seconds while the app is in
