@@ -1,5 +1,12 @@
 import { randomBytes } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  createReadStream,
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -151,6 +158,7 @@ import {
   type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
+import { RunMark } from './run-mark.js'
 import { packagedServerEntry } from './server-entry.js'
 import { startupSettleDelay, summarizeAppMetrics } from './startup-metrics.js'
 import { StartupIdleGate } from './startup-idle.js'
@@ -493,6 +501,8 @@ function showServerFailureNotice(): void {
 const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
 /** After repeated crashes the page starts without the chat it had open. */
 const crashGuard = new CrashGuard(path.join(productDataPath, 'recent-crashes.json'))
+/** Left behind by a run of the app that never quit: the chats it cut off then go on. */
+const runMark = new RunMark(path.join(productDataPath, 'app-running.json'), buildMark())
 let serverMemory: ServerMemory | undefined
 /** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
 const SERVER_MEMORY_SAMPLE_MS = 30_000
@@ -519,6 +529,17 @@ function recordServerExit(exit: ServerExit): void {
     serverExitReport(exit, { build: buildName(), memory: serverMemory, sleep }),
   )
   serverMemory = undefined
+}
+
+/** Tells this build from every other, also from one of the same version. */
+function buildMark(): string {
+  let builtAt = 0
+  try {
+    builtAt = statSync(process.execPath).mtimeMs
+  } catch {
+    // The version alone then.
+  }
+  return `${app.getVersion()} ${Math.round(builtAt)}`
 }
 
 /** Which build ran, as one line of the crash log. */
@@ -933,6 +954,7 @@ function startOwnedServer(): boolean {
     ? packagedServerEntry(require.resolve('@harness/server'))
     : path.join(here, '../../server/dist/main.js')
   const supervisorCallbacks = {
+    afterCrash: runMark.begin(),
     onLog: (line: string) => {
       console.log('[server]', line)
       if (line.startsWith(SERVER_READY_LINE)) setServerStartFailure(null)
@@ -1159,6 +1181,8 @@ function createWindow(): void {
   window.on('responsive', () => {
     console.info('[desktop] main window renderer recovered')
   })
+  // Windows shuts down or signs the person out without asking the app to quit.
+  window.on('session-end', () => runMark.quit())
   window.webContents.on('render-process-gone', (_event, details) => {
     console.error(
       `[desktop] main window renderer exited: ${details.reason} (code ${details.exitCode})`,
@@ -2380,6 +2404,8 @@ if (ownsSingleInstance) {
       event.preventDefault()
       waitingForServerShutdown = true
       appIsQuitting = true
+      // Before the server is asked to end: it may not manage in time and be ended by force.
+      runMark.quit()
       previewCaptures.cancelAll()
       const supervisor = serverSupervisor
       serverSupervisor = undefined
@@ -2567,7 +2593,10 @@ if (ownsSingleInstance) {
     if (!startOwnedServer()) return
     // Not in a startup benchmark, whose own readings each sample would cut short.
     if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] !== '1')
-      setInterval(sampleServerMemory, SERVER_MEMORY_SAMPLE_MS).unref()
+      setInterval(() => {
+        sampleServerMemory()
+        runMark.alive()
+      }, SERVER_MEMORY_SAMPLE_MS).unref()
     // The interface's host boots while the window loads, not after.
     startLuneriHost()
     configureAttachmentPreviews()

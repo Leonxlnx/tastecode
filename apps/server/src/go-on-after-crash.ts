@@ -1,8 +1,9 @@
 import { z } from 'zod'
 
 /**
- * Set by the desktop for a server it starts because the one before it ended by itself while it
- * served; mirrored in apps/desktop/src/server-supervisor.ts.
+ * Set by the desktop for a server it starts after the one before it ended without a quit: by
+ * itself while it served, or with the whole app or the computer; mirrored in
+ * apps/desktop/src/server-supervisor.ts.
  */
 export const AFTER_CRASH_VARIABLE = 'HARNESS_AFTER_CRASH'
 

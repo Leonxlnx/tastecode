@@ -343,6 +343,20 @@ describe('ServerSupervisor', () => {
     expect(marks).toHaveLength(4)
   })
 
+  it('tells the first server too when the app’s last run had no proper end', () => {
+    const marks: NodeJS.ProcessEnv[] = []
+    const sup = new ServerSupervisor({
+      afterCrash: true,
+      launch: (given) => {
+        marks.push(given)
+        return supervised(new FakeChild())
+      },
+      onLog: vi.fn(),
+    })
+    sup.start()
+    expect(marks).toEqual([{ [AFTER_CRASH_VARIABLE]: '1' }])
+  })
+
   it('hands the same to a server it starts as a plain command', async () => {
     const envs: Array<NodeJS.ProcessEnv | undefined> = []
     const children: FakeChild[] = []

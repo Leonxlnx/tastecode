@@ -61,8 +61,8 @@ export const TERMINALS_ENDED_MESSAGE = 'harness:terminalsEnded'
 /** How the server is doing, every few seconds; mirrored in apps/server/src/pulse.ts. */
 export const PULSE_MESSAGE = 'harness:pulse'
 /**
- * Tells a server that the one before it ended by itself while it served, so that the chats it cut
- * off go on; mirrored in apps/server/src/go-on-after-crash.ts.
+ * Tells a server that the one before it ended without a quit, by itself or with the whole app, so
+ * that the chats it cut off go on; mirrored in apps/server/src/go-on-after-crash.ts.
  */
 export const AFTER_CRASH_VARIABLE = 'HARNESS_AFTER_CRASH'
 /** An error the server went on after; mirrored in apps/server/src/keep-serving.ts. */
@@ -193,6 +193,8 @@ function plainReason(line: string): string {
 }
 
 type SupervisorCallbacks = {
+  /** The app's last run had no proper end (run-mark.ts), and its server went with it. */
+  afterCrash?: boolean | undefined
   onLog: (line: string) => void
   /**
    * The server came to its end by itself (never through `stop()`), with whether it had said
@@ -322,13 +324,15 @@ export class ServerSupervisor {
   #orphanCleanup: Promise<void> | undefined
   #startingAfterCleanup = false
   /**
-   * A server that served ended by itself. Every later launch follows from that, also when one in
-   * between never came to listen; a quit or an update never launches from here again.
+   * A server that served ended by itself, in this run of the app or with the last one. Every later
+   * launch follows from that, also when one in between never came to listen; a quit or an update
+   * never launches from here again.
    */
-  #afterCrash = false
+  #afterCrash: boolean
 
   constructor(options: SupervisorOptions) {
     this.#options = options
+    this.#afterCrash = options.afterCrash === true
   }
 
   /** True after restarts stopped and before a deliberate restart. */
