@@ -965,8 +965,11 @@ describe('full T3 Code import', () => {
       expect(ids()).toEqual(['imported:t3-code:thread'])
       await history.close()
 
-      await service({ t3, sessions: [dated('native-1', site, '02T09:59', '02T10:00')] })
-      expect(ids()).toEqual(['imported:t3-code:thread'])
+      // Gone on with here: that says nothing about when it was imported.
+      store.setThreadLastActive('imported:t3-code:thread', at('20T10:00'))
+      const later = dated('later', site, '05T10:00', '05T11:00')
+      await service({ t3, sessions: [dated('native-1', site, '02T09:59', '02T10:00'), later] })
+      expect(ids().toSorted()).toEqual(['external:codex:later', 'imported:t3-code:thread'])
     })
 
     it('are all there in a project nobody imported', async () => {

@@ -512,36 +512,41 @@ export class ProviderHistory {
   }
 
   /**
-   * Until when an import looked through the sessions of a project, as far as what it left there
-   * says: the ones it held back, and its copies of another app's chats, which stand for the
-   * sessions those ran on. One from before that and unknown was not listed then: older builds
-   * did not see what Codex had compressed. It was not chosen, or the chat has it as a copy.
+   * Whether a saved session was begun before an import looked through its project, as far as what
+   * that left there says: the sessions it held back, and its copies of another app's chats, which
+   * stand for the sessions those ran on. An unknown one from before was not listed then: older
+   * builds did not see what Codex had compressed. It was not chosen, or a copy has its chat.
    */
-  #importLookedUntil(provider: ProviderId, folders: ProjectFolders): (project: string) => number {
+  #missedByImport(provider: ProviderId, folders: ProjectFolders) {
     let held: Map<string, number> | undefined
-    const until = new Map<string, number>()
     const heldBack = () => {
-      const found = new Map<string, number>()
-      for (const entry of this.#entries.values()) {
-        const { session } = entry
-        if (entry.provider !== provider || session.internal || entry.loadedRevision !== null)
-          continue
-        if (this.store.thread(entry.threadId)) continue
+      const newest = new Map<string, number>()
+      for (const { provider: from, session, loadedRevision, threadId } of this.#entries.values()) {
+        if (from !== provider || session.internal || loadedRevision !== null) continue
+        if (this.store.thread(threadId)) continue
         const project = folders.project(session.workspacePath)
         if (project !== undefined)
-          found.set(project, Math.max(found.get(project) ?? 0, session.updatedAt))
+          newest.set(project, Math.max(newest.get(project) ?? 0, session.updatedAt))
       }
-      return found
+      return newest
     }
-    return (project) => {
-      let at = until.get(project)
-      if (at === undefined) {
-        at = (held ??= heldBack()).get(project) ?? 0
-        for (const { id } of this.store.threads(project))
-          if (id.startsWith('imported:')) at = Math.max(at, this.store.importedUntil(id) ?? 0)
-        until.set(project, at)
+    const copies = new Map<string, StoredThread[]>()
+    const until = new Map<string, number>()
+    return ({ createdAt }: ProviderHistorySession, project: string): boolean => {
+      if (createdAt <= ((held ??= heldBack()).get(project) ?? 0)) return true
+      let imported = copies.get(project)
+      if (!imported) {
+        imported = this.store.threads(project).filter(({ id }) => id.startsWith('imported:'))
+        copies.set(project, imported)
       }
-      return at
+      return imported.some(({ id, lastActiveAt }) => {
+        // One gone on with here since is newer than its import: its last imported message tells,
+        // and is looked up only where it can matter.
+        if (createdAt > lastActiveAt) return false
+        const last = until.get(id) ?? this.store.importedUntil(id) ?? 0
+        until.set(id, last)
+        return createdAt <= last
+      })
     }
   }
 
@@ -779,7 +784,7 @@ export class ProviderHistory {
           )
           this.store.batchLifecycleUpdates(() => {
             const folders = new ProjectFolders(this.store)
-            const lookedUntil = this.#importLookedUntil(provider, folders)
+            const missedByImport = this.#missedByImport(provider, folders)
             for (const session of sessions) {
               if (session.internal || !session.id || left.has(session.id)) continue
               if (!path.isAbsolute(session.workspacePath) || !Number.isFinite(session.createdAt))
@@ -844,7 +849,7 @@ export class ProviderHistory {
                 })
                 continue
               }
-              if (!existing && session.createdAt <= lookedUntil(projectPath)) {
+              if (!existing && missedByImport(session, projectPath)) {
                 this.holdBack(provider, session)
                 continue
               }
