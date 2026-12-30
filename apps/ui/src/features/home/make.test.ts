@@ -87,14 +87,15 @@ const tick = () => vi.advanceTimersByTime(800)
 
 const fresh = async () => {
   vi.resetModules()
-  const [make, who, drawings, face, models] = await Promise.all([
+  const [make, who, drawings, face, models, fixed] = await Promise.all([
     import('./make'),
     import('./who'),
     import('./drawings'),
     import('./face'),
     import('../../models'),
+    import('../defaults/fixed'),
   ])
-  return { ...make, ...who, ...drawings, ...face, ...models }
+  return { ...make, ...who, ...drawings, ...face, ...models, ...fixed }
 }
 
 beforeEach(() => {
@@ -147,6 +148,16 @@ describe('a drawing made by an agent', () => {
     expect(app.seesPictures(app.whoIsAsked())).toBe(true)
     app.pickModel(app.modelKey('codex', 'sol'))
     expect(app.seesPictures(app.whoIsAsked())).toBe(false)
+  })
+
+  it('is asked of the model chosen for every new chat, until another one is chosen there', async () => {
+    const app = await fresh()
+    app.setFixed({ model: { key: app.modelKey('codex', 'sol'), name: 'Sol' } })
+    expect(app.whoIsAsked()?.name).toBe('Sol')
+    app.draw('a cat')
+    expect(store.by.at(-1)).toMatchObject({ agent: 'codex', model: 'sol' })
+    app.pickModel(app.modelKey('claude-code', 'haiku'))
+    expect(app.whoIsAsked()?.name).toBe('Haiku')
   })
 
   // Turned by 13 letters, as the list itself (words-clean.ts).

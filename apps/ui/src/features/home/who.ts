@@ -4,9 +4,10 @@
  * page's own: new chats go on starting on theirs.
  */
 import { useMemo, useSyncExternalStore } from 'react'
-import { agentOf, modelById, modelKey, parseModelKey, startModel, type Entry } from '../../models'
+import { agentOf, modelById, modelKey, parseModelKey, type Entry } from '../../models'
 import { agentsNow, useAgents } from '../../agents'
 import { newSetup, runs } from '../../chat/outgoing'
+import { fixedNow, startOn, useFixed } from '../defaults/fixed'
 
 const KEY = 'yolren.home.model'
 
@@ -40,10 +41,14 @@ export function pickModel(id: string) {
 }
 
 /** The one that would be asked now; none as long as no agent is there to be asked. */
-export function whoIsAsked(picked = pickedModel(), roster = agentsNow()): Entry | undefined {
+export function whoIsAsked(
+  picked = pickedModel(),
+  roster = agentsNow(),
+  fixed = fixedNow(),
+): Entry | undefined {
   // One that was signed out or is no longer listed is not asked, and none in its name.
   const there = !!picked && modelById(picked).id === picked && !!runs(picked)
-  const own = newSetup(there ? picked : startModel(roster))
+  const own = newSetup(there ? picked : startOn(roster, fixed))
   return own.agent ? modelById(modelKey(own.agent, own.model)) : undefined
 }
 
@@ -63,7 +68,8 @@ export function useWhoIsAsked(): Entry | undefined {
     return () => void listeners.delete(listener)
   }, pickedModel)
   const roster = useAgents()
-  return useMemo(() => whoIsAsked(picked, roster), [picked, roster])
+  const fixed = useFixed()
+  return useMemo(() => whoIsAsked(picked, roster, fixed), [picked, roster, fixed])
 }
 
 // Another window of the app chose another one.
