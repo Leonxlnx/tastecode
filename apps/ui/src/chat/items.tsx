@@ -433,7 +433,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   const onward = useFocusOnward(asking)
   return (
-    <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
+    <div
+      className="yl-tl"
+      ref={root}
+      data-step={item.id}
+      data-state={item.state}
+      data-card={card || undefined}
+    >
       <div className="yl-tl__paper">
         <button
           className="yl-tl__row yl-hov"

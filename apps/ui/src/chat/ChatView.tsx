@@ -64,6 +64,7 @@ import { FindLeaves, whenFindLeft } from './folds'
 import { warmCode } from './highlight'
 import { useLast } from './last'
 import { followEnd, PUT, type Follower } from './follow'
+import { goToStep, placeOfStep } from './goToStep'
 import { Compacting } from './Compacting'
 import { Counts } from './Counts'
 import {
@@ -1196,6 +1197,15 @@ export function ChatView({
   const jumpTo = (item: string) => {
     const { order, turnOf } = yours()
     if (order.includes(item)) return land(item, turnOf.get(item)!)
+    const step = placeOfStep(nav.current.rows, item)
+    if (step) {
+      for (const fold of step.folds) folds.set(fold, true)
+      nav.current.show?.(step.turn, () => {
+        follower.current?.hold()
+        if (scroller.current && column.current) goToStep(scroller.current, column.current, step)
+      })
+      return
+    }
     if (!nav.current.more) return
     pending.current = { item, steps: 0, at: Date.now() }
     olderChat(id, true)
@@ -1224,7 +1234,8 @@ export function ChatView({
       for (let i = 0; i < p.steps; i++) navRef.current.step(-1)
     })
   }, [first, more])
-  const jumpAsk = useJumpAsk(id)
+  // Asked for from outside, a chat may only be opening: it is gone to once its rows are here.
+  const jumpAsk = useJumpAsk(data.loaded ? id : '')
   useEffect(() => {
     if (!jumpAsk) return
     doneJump(jumpAsk.run)
