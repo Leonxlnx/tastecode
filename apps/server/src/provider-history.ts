@@ -67,8 +67,14 @@ type Reading = {
    */
   whole?: { kept: Set<string>; cut: Set<string>; said: ProviderHistoryEntry[] }
 }
+/** Before the revision a chat notes when only the first parts of its session were read. */
+const PART_READ = 'part:'
 /** How many of the newest turns and prompts of ours a chat remembers between two reads. */
 const REMEMBERED_PROMPTS = 256
+/** How long a turn that is about to start waits for its chat's reading, before that is called off. */
+const TURN_WAIT_MS = 2_000
+/** And then for the reading to end, which a source may not do before it is through. */
+const CALLED_OFF_WAIT_MS = 500
 
 /** Metadata is refreshed in the background; transcripts are read only when opened. */
 export class ProviderHistory {
@@ -81,6 +87,11 @@ export class ProviderHistory {
    * in the chat ends one; the next goes on from there, or a busy chat never got to its end.
    */
   #begun = new Map<string, { reading: Reading; session: string; loadedRevision: string }>()
+  /** Ends the reading of each chat that has one. */
+  #callsOff = new Map<string, AbortController>()
+  /** Chats whose long reading a turn ended, for the poll to go on with, and those it has since. */
+  #unfinished = new Set<string>()
+  #wentOn = new Set<string>()
   /** Internal sessions are never imported, so one absent copy stays absent. */
   #internalWithoutCopy = new Set<string>()
   /** Settles once each provider's first scan is done, whether it found anything or failed. */
@@ -126,6 +137,8 @@ export class ProviderHistory {
     private sources: Source[],
     private hooks: {
       isBusy(threadId: string): boolean
+      /** Whether a prompt is on its way to this chat, whose turn does not run yet. */
+      awaitsTurn?(threadId: string): boolean
       /** Whether TasteCode's own agent still works in this chat after its turn ended. */
       worksInBackground?(threadId: string): boolean
       canImport?(): boolean
@@ -327,10 +340,33 @@ export class ProviderHistory {
         // The next poll or read tries again.
       }
     }
+    this.#goOn()
+    for (const threadId of this.#wentOn) changed.add(threadId)
+    this.#wentOn.clear()
     if (unlisted) void this.refresh()
     const grown = this.#toldToRead(changed)
     if (grown.length && !this.#closed) this.hooks.grew?.(grown)
     return [...changed]
+  }
+
+  /** Goes on with long readings that a turn ended. The other chats do not wait for them. */
+  #goOn(): void {
+    for (const threadId of this.#unfinished) {
+      if (this.hooks.isBusy(threadId) || this.hooks.awaitsTurn?.(threadId)) continue
+      this.#unfinished.delete(threadId)
+      this.#tellLater(threadId, this.load(threadId))
+    }
+  }
+
+  /** Has the next poll tell the clients what a reading that nobody waits for changed. */
+  #tellLater(threadId: string, reading: Promise<boolean>): void {
+    void reading.then(
+      (changed) => {
+        if (changed) this.#wentOn.add(threadId)
+      },
+      // The chat's next read or turn tries again.
+      () => undefined,
+    )
   }
 
   /**
@@ -832,6 +868,19 @@ export class ProviderHistory {
   }
 
   /**
+   * The same for a turn that is about to start. Its agent has the session itself, so it does not
+   * wait minutes for a long one to be read: that is called off, and goes on after the turn.
+   */
+  async loadForTurn(threadId: string): Promise<boolean> {
+    const reading = this.load(threadId)
+    if (await endsWithin(reading, TURN_WAIT_MS)) return reading
+    this.#callsOff.get(threadId)?.abort()
+    if (await endsWithin(reading, CALLED_OFF_WAIT_MS)) return reading
+    this.#tellLater(threadId, reading)
+    return false
+  }
+
+  /**
    * Reads what the chat's session saved since it was last read. `toShow`: only to show the
    * chat, for which its rows will do while it rests from the last read. Whatever has clients
    * ask again (a poll, a listing, the end of a read they did not wait for) ends up here, so
@@ -864,6 +913,8 @@ export class ProviderHistory {
       begun.loadedRevision === (entry.loadedRevision ?? '') &&
       this.store.hasImportedHistory(threadId)
     if (!goesOn) this.#begun.delete(threadId)
+    const callOff = new AbortController()
+    this.#callsOff.set(threadId, callOff)
     const reading = (async () => {
       let changed = false
       // Turns a move by an older build hid come back as the chat's own: before anything is
@@ -890,12 +941,16 @@ export class ProviderHistory {
         const since = reading?.mark ?? progress?.mark
         const read = await (
           source.history.readOn
-            ? source.history.readOn(current.session, { ...ours, ...(since ? { since } : {}) })
+            ? source.history.readOn(current.session, {
+                ...ours,
+                ...(since ? { since } : {}),
+                signal: callOff.signal,
+              })
             : source.history
                 .read(current.session, ours)
                 .then((events): ProviderHistoryRead => ({ events }))
         ).catch((error: unknown) => {
-          if (this.#closed) return undefined
+          if (this.#closed || callOff.signal.aborted) return undefined
           if (
             error instanceof Error &&
             'code' in error &&
@@ -907,6 +962,7 @@ export class ProviderHistory {
         const events = read?.events
         if (
           this.#closed ||
+          callOff.signal.aborted ||
           this.hooks.isBusy(threadId) ||
           !this.store.thread(threadId) ||
           !this.#byThread.has(threadId)
@@ -1021,6 +1077,7 @@ export class ProviderHistory {
         // Work went on while this one was sliced: a turn began here, or the chat went.
         const proceed = () =>
           !this.#closed &&
+          !callOff.signal.aborted &&
           !this.hooks.isBusy(threadId) &&
           this.store.thread(threadId) !== undefined &&
           this.#byThread.get(threadId)?.session.id === current.session.id
@@ -1103,7 +1160,7 @@ export class ProviderHistory {
         if (!proceed()) return changed
         // Not the listed revision before all of it was read.
         const revision =
-          until === undefined ? current.session.revision : `part:${current.session.revision}`
+          until === undefined ? current.session.revision : PART_READ + current.session.revision
         const merged = await this.store.mergeProviderHistoryInSlices(threadId, revision, entries, {
           openTurn: until === undefined ? openTurn : undefined,
           reopened,
@@ -1156,6 +1213,16 @@ export class ProviderHistory {
       return changed
     })().finally(() => {
       this.#reading.delete(threadId)
+      this.#callsOff.delete(threadId)
+      const left = this.#byThread.get(threadId)
+      if (
+        left &&
+        this.#needsRead(left) &&
+        (callOff.signal.aborted ||
+          (this.hooks.isBusy(threadId) &&
+            (this.#begun.has(threadId) || left.loadedRevision?.startsWith(PART_READ))))
+      )
+        this.#unfinished.add(threadId)
       const ended = performance.now()
       if (this.#elsewhere.has(threadId))
         this.#lastReads.set(threadId, { ended, took: ended - started })
@@ -1180,6 +1247,17 @@ export class ProviderHistory {
     )
     this.#accountSources.clear()
   }
+}
+
+/** Whether it settles in that time, either way. */
+async function endsWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<false>((resolve) => (timer = setTimeout(resolve, ms, false)))
+  const ended = work.then(
+    () => true,
+    () => true,
+  )
+  return Promise.race([ended, late]).finally(() => clearTimeout(timer))
 }
 
 /**

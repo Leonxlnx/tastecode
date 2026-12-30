@@ -188,6 +188,8 @@ const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5184'
 const BACKGROUND_WORK_DELAY_MS = 1_500
 /** How long a chat that has its saved turns waits for newer ones before it is shown. */
 const HISTORY_READ_WAIT_MS = 250
+/** The same for an agent that is brought back while its next prompt is being written. */
+const PREPARE_READ_WAIT_MS = 2_000
 /** Between the slices of work on chats nobody has open. */
 const HISTORY_INDEX_PAUSE_MS = 20
 /** The turns a client gets that missed more than one answer holds. */
@@ -948,9 +950,7 @@ export function startServer(
       store.renameThread(threadId, name)
       announceListChange()
     },
-    loadHistory: async (threadId) => {
-      await loadProviderHistory(threadId)
-    },
+    loadHistory: (threadId) => loadProviderHistoryForTurn(threadId),
     trackSubmission: (threadId, submit) => orchestrator.trackSubmission(threadId, submit),
     // Nobody sent it from this computer's window: computer use is not carried over.
     submitTurn: (...args) => orchestrator.submitTurn(...args),
@@ -1160,6 +1160,7 @@ export function startServer(
           }),
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
+            awaitsTurn: (threadId) => orchestrator.isSubmissionIncoming(threadId),
             worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             // Nor while a chat moves: the copy of its session belongs to no chat until it has.
             canImport: () => historySessionStarts === 0 && !orchestrator.isMovingChat(),
@@ -1412,16 +1413,16 @@ export function startServer(
       return
     }
     const loading = loadProviderHistory(threadId, { toShow: true })
-    if (!store.hasImportedHistory(threadId)) {
-      await loading
-      return
+    const wait = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<'late'>((resolve) => {
+        timer = setTimeout(resolve, HISTORY_READ_WAIT_MS, 'late')
+      })
+      return Promise.race([loading, late]).finally(() => clearTimeout(timer))
     }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<'late'>((resolve) => {
-      timer = setTimeout(resolve, HISTORY_READ_WAIT_MS, 'late')
-    })
-    const first = await Promise.race([loading, late]).finally(() => clearTimeout(timer))
-    if (first !== 'late') return
+    // One that has nothing yet is shown with the first part of a long session.
+    do if ((await wait()) !== 'late') return
+    while (!store.hasImportedHistory(threadId) && !store.hasLocalHistory(threadId))
     void loading.then(
       (changed) => {
         if (!changed || historyClosing) return
@@ -1433,10 +1434,25 @@ export function startServer(
     )
   }
 
-  /** Whether the chat's transcript changed. `toShow`: see ProviderHistory.load. */
+  /**
+   * Before a turn: a long reading is called off. An agent that gets the chat as text needs all
+   * of it, so that one waits.
+   */
+  async function loadProviderHistoryForTurn(threadId: string): Promise<void> {
+    const readsChat =
+      store.threadNeedsHandover(threadId) ||
+      store.threadNeedsContinueContext(threadId) ||
+      store.threadNeedsRestoreContext(threadId)
+    await loadProviderHistory(threadId, { forTurn: !readsChat })
+  }
+
+  /**
+   * Whether the chat's transcript changed. `toShow`: see ProviderHistory.load; `forTurn`: its
+   * loadForTurn.
+   */
   async function loadProviderHistory(
     threadId: string,
-    options: { toShow?: boolean } = {},
+    options: { toShow?: boolean; forTurn?: boolean } = {},
   ): Promise<boolean> {
     // An imported chat or a turn needs the scan now, not after the start delay.
     if (!historyClosing) void startProviderHistory()
@@ -1466,7 +1482,9 @@ export function startServer(
     // which took 30-180 s on a large Claude history.
     const provider = historyProvider(threadId)
     if (provider) await history.scanned(provider)
-    const changed = await history.load(threadId, options)
+    const changed = await (options.forTurn
+      ? history.loadForTurn(threadId)
+      : history.load(threadId, options))
     if (changed) orchestrator.invalidateImportedHistory(threadId)
     return changed
   }
@@ -3277,9 +3295,13 @@ export function startServer(
         // A chat whose turn runs in the agent's own app stays with that.
         if (!providerHistoryReady?.runningElsewhere(p.threadId))
           void orchestrator
-            .prepareThread(p.threadId, async () => {
-              await loadProviderHistory(p.threadId)
-            })
+            .prepareThread(p.threadId, () =>
+              // Nothing is sent yet, so a long reading goes on.
+              Promise.race([
+                loadProviderHistory(p.threadId).then(() => undefined),
+                sleep(PREPARE_READ_WAIT_MS, undefined, { ref: false }),
+              ]),
+            )
             .catch((error: unknown) =>
               console.log(
                 `[prepare] ${p.threadId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -3820,9 +3842,7 @@ export function startServer(
             p.clientSubmissionId,
             origin,
             p.ahead,
-            async () => {
-              await loadProviderHistory(p.threadId)
-            },
+            () => loadProviderHistoryForTurn(p.threadId),
           )
         // The same prompt again: its client did not hear what became of it. It counts as on its
         // way before anything is awaited: a Stop can be read right behind it.

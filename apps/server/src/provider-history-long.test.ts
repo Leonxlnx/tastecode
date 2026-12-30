@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -52,10 +53,11 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
   const start = (more = options) => {
     const source = createCodexHistorySource({ codexHome: home, longSessionBytes: 0, ...more })
     const readOn = source.readOn!.bind(source)
-    source.readOn = (session, asked) => {
+    source.readOn = async (session, asked) => {
       if (!asked?.since) begun += 1
-      const read = readOn(session, asked)
       parts += 1
+      if (parts === endless) await once(asked!.signal!, 'abort')
+      const read = readOn(session, asked)
       atPart(parts)
       return read
     }
@@ -72,6 +74,8 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
   let begun = 0
   let parts = 0
   let atPart: (part: number) => void = () => undefined
+  /** The part that takes so long that nobody sees its end. */
+  let endless = 0
   let history = start()
   const file = (hour: number) => path.join(folder, `rollout-2026-12-01T${hour}-00-00-long.jsonl`)
   const shown = (id = CHAT) =>
@@ -103,6 +107,15 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
     },
     restart: (more = options) => (history = start(more)),
     interrupted,
+    get history() {
+      return history
+    },
+    set busy(value: boolean) {
+      busy = () => value
+    },
+    set endless(part: number) {
+      endless = part
+    },
     /** The same, and then the app ends. */
     async cutShort(looks: number) {
       await interrupted(looks)
@@ -227,6 +240,36 @@ describe('a chat whose saved session is too long to be read whole', () => {
     expect(before.length).toBeGreaterThan(4)
     expect(before.length).toBeLessThan(60)
     expect(await read()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
+  })
+
+  it('keeps no message waiting, and is read to its end after that turn', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
+    await writeFile(
+      chat.first,
+      lines([meta(), ...many.flatMap((id) => turn(id, { answer: `${id} done ${BIG}` }))]),
+    )
+    await chat.history.refresh()
+    chat.endless = 3
+    const opened = chat.history.load(CHAT)
+    // The message is sent, and what was read so far is there.
+    expect(await chat.history.loadForTurn(CHAT)).toBe(true)
+    expect(await opened).toBe(true)
+    const before = chat.shown()
+    expect(before.length).toBeGreaterThan(2)
+    expect(before.length).toBeLessThan(60)
+    // Its turn runs.
+    chat.busy = true
+    expect(await chat.history.pollLive()).toEqual([])
+    await chat.history.load(CHAT)
+    expect(chat.shown()).toEqual(before)
+    // And ends.
+    chat.busy = false
+    await chat.history.pollLive()
+    await chat.history.load(CHAT)
+    expect(chat.shown()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
+    expect(await chat.history.pollLive()).toEqual([CHAT])
+    expect(chat.begun).toBe(1)
   })
 
   it('is left at once when the app closes, and goes on from there', async () => {
