@@ -20,6 +20,11 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  // Answered, a card moves back into its row.
+  Element.prototype.animate ??= (() => ({
+    cancel() {},
+    finished: Promise.resolve(),
+  })) as unknown as typeof Element.prototype.animate
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -81,6 +86,41 @@ describe('what an ask wants to be allowed', () => {
     act(() => root.render(<Steps chat="c1" items={[run('asking')]} live />))
     expect(host.querySelector('.yl-acc[data-open] .yl-tl__full')?.textContent).toBe(LINES)
     expect(host.querySelectorAll('.yl-tl__full')).toHaveLength(1)
+  })
+
+  it('says a command once on its card, and why the agent wants it in plain words', () => {
+    const why = 'These folders are older than a month.\nNobody uses them.'
+    const own = { ...run('asking'), id: 'ask:1', output: why }
+    act(() => root.render(<Steps chat="c1" items={[own]} live />))
+    expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')).toBeNull()
+    expect(host.querySelector('.yl-tl .yl-tl__title')?.textContent).toBe('Run')
+    expect(host.querySelector('.yl-tl__why')?.textContent).toBe(why)
+    expect(host.querySelector('.yl-tl__out')).toBeNull()
+    // Answered, the row says it again, and what it prints is an output.
+    act(() =>
+      root.render(<Steps chat="c1" items={[{ ...own, state: 'done', output: 'ok' }]} live />),
+    )
+    expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')?.textContent).toContain(
+      'cd build',
+    )
+    act(() => host.querySelector<HTMLButtonElement>('.yl-tl .yl-tl__row')!.click())
+    expect(host.querySelector('.yl-tl__why')).toBeNull()
+    expect(host.querySelector('.yl-tl__out')?.textContent).toContain('ok')
+  })
+
+  it('shows what a step printed before it asked as what it printed', () => {
+    const printed = { ...run('asking'), output: 'EACCES: permission denied' }
+    act(() => root.render(<Steps chat="c1" items={[printed]} live />))
+    expect(host.querySelector('.yl-tl__why')).toBeNull()
+    expect(host.querySelector('.yl-tl__out')?.textContent).toContain('EACCES')
+  })
+
+  it('keeps a short command in its row', () => {
+    const short: Tool = { ...run('asking'), detail: 'pnpm test' }
+    delete short.full
+    act(() => root.render(<Steps chat="c1" items={[short]} live />))
+    expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')?.textContent).toBe('pnpm test')
+    expect(host.querySelector('.yl-tl__full')).toBeNull()
   })
 
   it('keeps every line inside the row once it ran', () => {

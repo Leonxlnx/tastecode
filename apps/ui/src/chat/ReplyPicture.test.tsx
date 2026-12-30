@@ -209,6 +209,29 @@ describe('ReplyPictures', () => {
     vi.useRealTimers()
   })
 
+  it('says that a picture which is gone couldn’t be opened, and where it was', async () => {
+    vi.useFakeTimers()
+    server.refusals = 6
+    await act(async () =>
+      root.render(
+        <PictureChat value="chat-gone">
+          <ReplyPictures text="![The start page](C:\shots\gone.png)">
+            <p>words</p>
+          </ReplyPictures>
+        </PictureChat>,
+      ),
+    )
+    expect(page.textContent).toBe('The start page')
+    await act(async () => vi.advanceTimersByTimeAsync(31_000))
+    const shot = page.querySelector('button')!
+    expect(shot.getAttribute('data-state')).toBe('failed')
+    expect(shot.textContent).toBe('The start pageCouldn’t be opened')
+    expect(shot.getAttribute('aria-label')).toBe('The start page: couldn’t be opened')
+    expect(shot.title).toBe('C:\\shots\\gone.png')
+    server.refusals = 0
+    vi.useRealTimers()
+  })
+
   it('stays words outside a chat, or with no server', async () => {
     await act(async () =>
       root.render(

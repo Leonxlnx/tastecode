@@ -161,7 +161,8 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
       <button
         ref={box}
         className="f-code-shot"
-        aria-label={name}
+        aria-label={url === null ? `${name}: couldn’t be opened` : name}
+        title={url === null ? path : undefined}
         aria-haspopup="dialog"
         disabled={!url}
         {...(url && imageMenu.menuOn(url))}
@@ -184,8 +185,10 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
             }
           />
         ) : (
-          <span>{name}</span>
+          <span className="f-code-shot__name">{name}</span>
         )}
+        {/* It looked like one that is still being read, for good. */}
+        {url === null && <span className="f-code-shot__gone">Couldn’t be opened</span>}
       </button>
       {imageMenu.menu}
       {opened.at > 0 && url && (

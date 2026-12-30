@@ -69,6 +69,7 @@ import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
 import { Compacting } from './Compacting'
 import { compactionOf } from './compaction'
+import { directionOf } from './direction'
 import { accountOf, shortNameOf, useAccountOut, useAccountSignedOut, useAgents } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
@@ -411,7 +412,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
   // While an edit outside the chat's folder is asking, show its full path on the row too
   // (and always inside the opened part) so the folder is never hidden before Allow.
-  const short =
+  const said =
     full && rowDetail(item.tool, full, pathy && !(asking && outsideEdit) ? full : undefined)
   // All of a command replaces the row's one line of it; anything else a step has to say in full
   // (what an ask wants to be allowed) comes under it.
@@ -420,9 +421,15 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well. A
   // reason that is asked about takes the lines it needs, so it is not said again below; a file is.
   const cut =
-    short !== whole ||
-    ((!asking || pathy) && short !== shortDetail(item.tool, full, pathy ? full : undefined))
+    said !== whole ||
+    ((!asking || pathy) && said !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
+  // The card of a command that asks says it once, all of it, under the row: its start stood in
+  // the row as well, three lines of the same.
+  const short = asking && showWhole && item.tool === 'run' ? undefined : said
+  // What an ask's own row (engine/chat/mirror.ts) says beside it is why the agent wants it. A step
+  // that asks later on may have printed something by then.
+  const why = asking && item.id.startsWith('ask:') ? item.output : undefined
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
@@ -499,9 +506,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.hunks && item.hunks.length > 0 && (
               <Patch hunks={item.hunks} file={item.file?.path ?? item.detail ?? ''} />
             )}
-            {lines ? (
+            {why ? (
+              <p className="yl-tl__why">
+                {why}
+                {item.cut && <span className="yl-tl__cut"> … and more</span>}
+              </p>
+            ) : lines ? (
               <ReadOut lines={lines} cut={Boolean(item.cut)} />
-            ) : item.tool === 'run' && item.output && !asking ? (
+            ) : item.tool === 'run' && item.output ? (
               <RunOut output={item.output} cut={Boolean(item.cut)} />
             ) : (
               item.output && (
@@ -1393,7 +1405,7 @@ function PromptFold({ long, children }: { long: boolean; children: ReactNode }) 
     the space that kept them apart in the box would only push them in. */
 export function PromptWords({ text, under }: { text: string; under: boolean }) {
   const words = under ? text.trimStart() : text
-  return words || !under ? <span>{promptLines(words)}</span> : null
+  return words || !under ? <span dir={directionOf(words)}>{promptLines(words)}</span> : null
 }
 
 /** A prompt this long folds to its first lines, with Show more under it (after Sable: more
