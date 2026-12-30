@@ -35,12 +35,16 @@ const chats = {
   held: {} as Record<string, { state: string; items?: ChatItem[]; tasks?: ChatTask[] }>,
   asked: [] as string[],
 }
+let looked = 0
 const listed = (id: string | null) =>
   id === 'th1' || (id !== null && chats.held[id])
     ? { id, title: id === 'th1' ? 'Small game' : 'Other', state: chats.held[id!]?.state ?? 'idle' }
     : null
 vi.mock('./chat/store', () => ({
-  useSummary: listed,
+  useSummary: (id: string | null) => {
+    looked += 1
+    return listed(id)
+  },
   useCurrentChat: () => chats.open,
   currentChat: () => chats.open,
   useChatInfo: (id: string | null) => (id ? { tasks: chats.held[id]?.tasks ?? [] } : null),
@@ -251,6 +255,25 @@ describe('the Background tasks tool in the app', () => {
     expect(box.querySelector('.yl-task__facts')!.textContent).toContain('Exit code 1')
   })
 
+  it('draws only the row of the task that printed, however many the list holds', () => {
+    chats.open = 'th1'
+    const item = command('step30', { detail: 'pnpm watch', at: Date.now() - 60_000 })
+    chats.held = { th1: { state: 'running', items: [item] } }
+    const many = Array.from({ length: 10 }, (_, n) => ({ ...row, id: `kept${n}` }))
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: many })
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(box.querySelectorAll('.yl-task')).toHaveLength(11)
+    looked = 0
+    chats.held['th1']!.items = [{ ...item, output: 'built in 2s' } as ChatItem]
+    act(() => look())
+    expect(box.textContent).toContain('built in 2s')
+    // The tab itself asks once, and the one row.
+    expect(looked).toBe(2)
+    chats.held['th1']!.items = [{ ...item, state: 'done' } as ChatItem]
+    act(() => look())
+  })
+
   it('goes on with a command its turn left running, as the same row', () => {
     const at = Date.now()
     chats.open = 'th1'
@@ -436,6 +459,22 @@ describe('the Background tasks tool in the app', () => {
     const box = pane()
     expect(read(box)).toEqual(['Running now 1', 'npm start'])
     expect(box.querySelector('.yl-task__command')!.getAttribute('title')).toBe(description)
+  })
+
+  it('lets the tasks of a chat go with it when the chat is deleted', () => {
+    const [ended, runs] = ['b20', 'b21'].map((id) => ({ ...row, threadId: 'gone1', id }))
+    const other = { ...row, id: 'b22', description: 'pnpm build' }
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: [ended!, { ...runs!, description: 'pnpm dev' }, other] })
+    tell({ type: 'tasks.list', tasks: [{ ...runs!, description: 'pnpm dev' }] })
+    // One that was kept after all keeps its tasks.
+    tell({ type: 'chat.deleted', chat: 'gone1', gone: false })
+    expect(read(box)).toContain(row.description)
+    // What still runs can be stopped until the server says that it ended.
+    tell({ type: 'chat.deleted', chat: 'gone1', gone: true })
+    expect(read(box)).toEqual(['Running now 1', 'pnpm dev', 'Today', 'pnpm build'])
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(read(box)).toEqual(['Today', 'pnpm build'])
   })
 
   it('takes one that ended on its own off as finished', () => {

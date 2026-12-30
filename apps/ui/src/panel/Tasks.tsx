@@ -3,7 +3,7 @@
  * the to-do list the open chat's agent keeps; then what ended, newest first, by day. A row opens
  * to what the task printed last, and leads to its place in the chat.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { scriptOf, shownCommand } from '../chat/command-words'
 import { askJump } from '../chat/navigator'
 import { shortPaths } from '../chat/step-text'
@@ -78,13 +78,7 @@ export function TasksPane({ active, chat }: PaneProps) {
     setOpenIds(next.add(task.id))
   }
   const row = (task: Task) => (
-    <TaskRow
-      key={task.id}
-      task={task}
-      here={here}
-      open={openIds.has(task.id)}
-      onToggle={() => toggle(task)}
-    />
+    <TaskRow key={task.id} task={task} here={here} open={openIds.has(task.id)} onToggle={toggle} />
   )
 
   // Read further down, the rows in view stay where they are while others come in over them.
@@ -195,7 +189,9 @@ function endWords(task: Task): string {
   return long ? `Took ${long}` : 'Done'
 }
 
-function TaskRow({
+/** Drawn again only when something of it changed: what one task prints must not cost more with
+    each one the list has kept. */
+const TaskRow = memo(function TaskRow({
   task,
   here,
   open,
@@ -204,7 +200,7 @@ function TaskRow({
   task: Task
   here: string | null
   open: boolean
-  onToggle: () => void
+  onToggle: (task: Task) => void
 }) {
   const live = task.status === 'running'
   const command = lineOf(task, useSummary(task.chat ?? null)?.cwd ?? '')
@@ -223,7 +219,7 @@ function TaskRow({
       data-past={live ? undefined : ''}
     >
       <div className="yl-task__row">
-        <button className="yl-task__main" aria-expanded={open} onClick={onToggle}>
+        <button className="yl-task__main" aria-expanded={open} onClick={() => onToggle(task)}>
           <span className="yl-row__icon yl-task__mark">
             <Mark task={task} />
             <ChevronIcon size={14} className="yl-row__chevron" />
@@ -294,7 +290,7 @@ function TaskRow({
       </div>
     </div>
   )
-}
+})
 
 /** What a row opens to: all of the command where the line has only a part of it (the shell it went
     through stays in the hint), what it printed last, when it ran, and the way to it in its chat. */
