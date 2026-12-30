@@ -8005,10 +8005,10 @@
                 <span class="d"
                   >The time comes up with the pointer or the keyboard’s focus on it: under your
                   message at its right end, after Copy and Fork under an answer, under the box of a
-                  failed turn. 10:12 AM, Yesterday 10:12 AM, Tue 10:12 AM, Dec 12, 10:12 AM, with 24
-                  hours where the computer’s clock has them. Nothing moves for it; in a chat too
-                  narrow for it it stays away. A waiting message has none, and Find passes over
-                  it</span
+                  failed turn. 10:12 AM, Yesterday 10:12 AM, Tue 10:12 AM, Dec 12, 10:12 AM, Dec 12
+                  2025, 10:12 AM, with 24 hours where the computer’s clock has them. Nothing moves
+                  for it; in a chat too narrow for it it stays away. A waiting message has none, and
+                  Find passes over it</span
                 ></span
               ></label
             >
@@ -8043,11 +8043,15 @@
                   >server or adapter</span
                 >
                 <span class="d"
-                  >Codex can work in one session for weeks, and its file can reach many gigabytes.
-                  One read holds about 64 MB of steps, the newest turns first, and in a session of
-                  64 MB or more the next read goes on where the last one ended; what the chat has of
-                  earlier turns stays. So the first import of a session with more steps than that
-                  brings its newest turns only</span
+                  >Codex can work in one session for weeks, and its file can reach many gigabytes. A
+                  session of 64 MB or more is read from its start in parts of whole turns, about 64
+                  million characters of steps in each, until all of it is in the chat; later reads
+                  take only what is new. Until the first reading is done the chat shows what it had.
+                  A message can be sent meanwhile, and a turn only pauses the reading. If the app
+                  closes before the end, a chat that had messages already starts it over. Measured
+                  on made-up sessions, in a process held to 1.5 GB: 4.1 GB took 53 s and at most 268
+                  MB of heap, 939 MB with more steps in it 70 s and 376 MB. A single turn of more
+                  than 256 million characters is still cut</span
                 ></span
               ></label
             >
@@ -8055,20 +8059,69 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Chats go on by themselves after the server crashed
+                >Chats go on by themselves after a crash or an update
                 <span
                   class="ui ui-yes"
-                  title="Settings &gt; Agents &gt; How they work &gt; Continue after a restart; server go-on-after-crash.ts"
+                  title="Settings &gt; Agents &gt; How they work &gt; Continue after a restart; server go-on-after-crash.ts, desktop run-mark.ts"
                   >new UI</span
                 >
                 <span class="d"
-                  >When the server ends by itself while the app stays open, the chats whose turn it
-                  cut off, or whose agent lost work in the background, go on about 15 seconds after
-                  it is back, one after the other, each at most twice an hour; the chat says Went on
-                  after the app restarted. Left as it is, with Continue: a chat with a question open
-                  or messages waiting, one that was put away, stopped or written to meanwhile, one
-                  whose account is signed out or at its limit, and every chat after a quit, an
-                  update or a crash of the whole app. On unless the setting is off</span
+                  >When the server ended by itself, the app or the computer went down, or Update or
+                  an installer ended the app, the chats whose turn that cut off, or whose agent lost
+                  work in the background, go on about 15 seconds after the server is back, one after
+                  the other, each at most twice an hour; the chat says Went on after the app
+                  restarted. When the whole app was gone it has to be open again within 12 hours.
+                  Nothing goes on after a quit, also one that installs a waiting update, or after a
+                  normal shutdown or sign-out of the computer. Left as it is: a chat that was
+                  stopped, also by Stop chats and update, one with a question open or messages
+                  waiting, one that was put away or written to meanwhile, and one whose account is
+                  signed out or at its limit. The app ended in the Task Manager counts as a crash.
+                  On unless the setting is off; its line there says Chats go on after a crash or an
+                  update, sub-agents after any restart</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Very long chats can be moved, continued and restored
+                <span
+                  class="ui ui-na"
+                  title="server orchestrator.ts, side-chat.ts, handover.ts, store.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >A chat of more than 64 MB is not taken into memory whole. Another agent that
+                  takes it over, a chat that continues it and a Temporary chat beside it get its
+                  newest 64 MB, and of what the user said before that the first message and up to 4
+                  MB of the newest others; a note counts what is missing. Restore to before a
+                  message and its Undo read such a chat a few rows at a time, so other chats go on
+                  meanwhile: in a made-up chat of 700 MB the longest standstill was 0.13 s instead
+                  of 38 s, with 18 s for the restore and 11 s for the list before it. Not so in a
+                  chat with turns read from an agent’s own saved session, where a restore still
+                  stops the server for as long as it takes. A restore that takes out more than about
+                  512 million characters fails</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Programs the app starts don’t get its own variables
+                <span
+                  class="ui ui-na"
+                  title="packages/proc own-environment.ts; server terminal.ts; desktop host/terminals.ts, host/tools.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Agents, terminals, project scripts, git and the other tools the app starts no
+                  longer find its data folder, its port and the rest of its own HARNESS_ variables
+                  in their environment, so a copy of the app or its tests started from one is not
+                  sent to the user’s data that way. What is meant for a program still reaches it: a
+                  workspace path, a token, an agent’s own environment in Settings. A copy started
+                  without any of them still takes the usual data folder and port, as before</span
                 ></span
               ></label
             >
