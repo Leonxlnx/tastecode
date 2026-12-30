@@ -115,6 +115,8 @@ export const NewSessionResultSchema = z.object({
     .optional(),
 })
 
+export const SetConfigOptionResultSchema = NewSessionResultSchema.pick({ configOptions: true })
+
 export const PromptResultSchema = z.object({
   /** `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or a later one. */
   stopReason: nullish(z.string()),

@@ -862,6 +862,15 @@ describe('one-shot provider turn options', () => {
     expect(turnAdapters[0]?.launchOptions?.spawn).toEqual(expect.any(Function))
   })
 
+  it('starts and resumes a library agent with the chosen effort', async () => {
+    const runtime = providerRuntime('acp', () => {})
+    const chosen = { agent: 'gemini', model: 'deep', effort: 'low' }
+    await runtime.start('/repo', chosen)
+    expect(turnAdapters.at(-1)!.startOptions).toMatchObject({ model: 'deep', effort: 'low' })
+    await runtime.resume!('acp-gemini-session', '/repo', chosen)
+    expect(turnAdapters.at(-1)!.startOptions).toMatchObject({ model: 'deep', effort: 'low' })
+  })
+
   it('says for a custom source too that its saved session is gone', async () => {
     const runtime = providerRuntime(
       'grok',

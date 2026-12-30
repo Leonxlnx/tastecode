@@ -81,6 +81,7 @@ import {
   PROTOCOL_VERSION,
   InitializeResultSchema,
   NewSessionResultSchema,
+  SetConfigOptionResultSchema,
   PromptResultSchema,
   RequestPermissionParamsSchema,
   decodeSessionNotification,
@@ -415,6 +416,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   /** What an agent that lists its models the older way, without such a select, runs on now. */
   #listedModel: ListedModel | undefined
   #effortConfigId: string | undefined
+  #effortValues: string[] = []
   #modeConfigId: string | undefined
   #modeValues: string[] = []
   /** The agent's current session mode (`plan`, `default`, …) from mode updates or session open. */
@@ -1017,7 +1019,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#effort = undefined
     this.#modelConfigId = undefined
     this.#listedModel = undefined
-    this.#effortConfigId = undefined
+    this.#recordEffort(undefined)
     this.#modeConfigId = undefined
     this.#modeValues = []
     this.#agentModeId = undefined
@@ -1042,9 +1044,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       ) {
         await this.#selectSessionModel(settings.model)
         this.#model = settings.model
+        // Another model starts with an effort of its own.
+        this.#effort = undefined
       }
       if (settings.effort && settings.effort !== this.#effort && this.#effortConfigId) {
-        await this.#setConfigOption(this.#effortConfigId, settings.effort)
+        await this.#selectEffort(settings.effort)
         this.#effort = settings.effort
       }
       return
@@ -1248,27 +1252,42 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       : undefined
     this.#modelConfigId = discovered ?? (this.#listedModel ? undefined : this.#spec.modelConfigId)
     this.#modelConfigFromFallback = !discovered && Boolean(this.#modelConfigId)
-    this.#effortConfigId = data ? effortConfigOption(data)?.id : undefined
+    this.#recordEffort(data)
     const modeOption = data ? modeConfigOption(data) : undefined
     this.#modeConfigId = modeOption?.id
     this.#modeValues = configOptionValues(modeOption)
+  }
+
+  #recordEffort(data: Pick<NewSessionResult, 'configOptions'> | undefined): void {
+    const option = data ? effortConfigOption(data) : undefined
+    this.#effortConfigId = option?.id
+    this.#effortValues = configOptionValues(option)
+  }
+
+  async #selectEffort(effort: string | undefined): Promise<void> {
+    // Kept from another model of the chat, the one it runs on now may not have it.
+    if (effort && this.#effortValues.length > 0 && !this.#effortValues.includes(effort)) return
+    await this.#setConfigOption(this.#effortConfigId, effort)
   }
 
   async #selectStartSettings(options: AcpStartOptions): Promise<void> {
     // One that takes its model at launch runs on it already, whatever it lists.
     const launched = this.#listedModel && (this.#argsFor || this.#spec.modelArg)
     if (!launched) await this.#selectSessionModel(options.model)
-    await this.#setConfigOption(this.#effortConfigId, options.effort)
+    await this.#selectEffort(options.effort)
     await this.#selectSessionMode(this.#approval)
   }
 
   async #setConfigOption(configId: string | undefined, value: string | undefined): Promise<void> {
     if (!configId || !value || !this.#rpc || !this.#sessionId) return
-    await this.#rpc.request('session/set_config_option', {
+    const answer = await this.#rpc.request('session/set_config_option', {
       sessionId: this.#sessionId,
       configId,
       value,
     })
+    // It answers with every option as it stands now: another model can have other efforts.
+    const now = SetConfigOptionResultSchema.safeParse(answer).data
+    if (now?.configOptions) this.#recordEffort(now)
   }
 
   /** `session/set_model`, which agents took before config options and some still do. */

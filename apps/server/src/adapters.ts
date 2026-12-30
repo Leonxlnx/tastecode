@@ -1157,6 +1157,7 @@ function acpRuntime(
         const selection = {
           approval: options.approval,
           model: options.model,
+          effort: options.effort,
           instructions: options.instructions,
         }
         const opening =

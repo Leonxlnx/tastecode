@@ -54,6 +54,29 @@ export function configOptionValues(option: SessionConfigOption | undefined): str
  * applies the choice; the older `models` list answers for agents without one.
  */
 export function sessionModels(session: NewSessionResult): Model[] {
+  // The efforts are those of the model the session runs on; what another one has, the agent
+  // says only once it was chosen. One alone is no choice.
+  const option = effortConfigOption(session)
+  const efforts = configOptionValues(option)
+  const withEfforts = (models: Model[]) =>
+    efforts.length < 2
+      ? models
+      : models.map((one) =>
+          one.isDefault
+            ? {
+                ...one,
+                reasoningEfforts: efforts,
+                ...(typeof option?.currentValue === 'string' &&
+                efforts.includes(option.currentValue)
+                  ? { defaultReasoningEffort: option.currentValue }
+                  : {}),
+              }
+            : one,
+        )
+  return withEfforts(namedModels(session))
+}
+
+function namedModels(session: NewSessionResult): Model[] {
   const select = modelConfigOption(session)
   if (select) {
     const values = (select.options ?? []).flatMap((entry) =>
