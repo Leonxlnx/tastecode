@@ -229,6 +229,7 @@ describe('Codex subagents', () => {
   it('says nothing of the last answer once a finished subagent is sent on', async () => {
     const { events, replay } = await parentTurn()
     const turnOf = (id: string, more = {}) => ({ threadId: CHILD, turn: { id, ...more } })
+    replay(frames.slice(0, spawned + 1))
     replay([
       { method: 'turn/started', params: turnOf('one') },
       {
