@@ -122,6 +122,9 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
     set endless(part: number) {
       endless = part
     },
+    get parts() {
+      return parts
+    },
     /** The same, and then the app ends. */
     async cutShort(looks: number) {
       await interrupted(looks)
@@ -277,6 +280,29 @@ describe('a chat whose saved session is too long to be read whole', () => {
     expect(chat.shown()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
     expect(await chat.history.pollLive()).toEqual([CHAT])
     expect(chat.begun).toBe(1)
+  })
+
+  it('keeps no message waiting after the Undo of a restore, and has every turn once', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
+    await writeFile(
+      chat.first,
+      lines([meta(), ...many.flatMap((id) => turn(id, { answer: `${id} done ${BIG}` }))]),
+    )
+    const all = await chat.read()
+    await chat.store.indexHistory(CHAT)
+    const before = chat.store.lastSeq(CHAT)
+    runHere(chat.store, 'Own', 'own words')
+    await chat.store.indexHistory(CHAT)
+    const undo = chat.store.saveRestoreUndo(CHAT, before, 'commit')
+    chat.store.applyRestoreUndo(CHAT, undo)
+    // The next message: all of the session is read again, and that would take minutes.
+    chat.endless = chat.parts + 3
+    await chat.history.loadForTurn(CHAT)
+    runHere(chat.store, 'Next', 'next words')
+    await chat.history.pollLive()
+    await chat.history.load(CHAT)
+    expect(chat.shown()).toEqual([...all, 'own words', 'next words'])
   })
 
   it('is left at once when the app closes, and goes on from there', async () => {
