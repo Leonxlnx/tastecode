@@ -45,9 +45,11 @@ pasted into the release body of v0.6.0.
   chat, also after a restart. A chat can be copied as Markdown from its menu in the sidebar.
   Web links in replies open in the app's Browser, and file names open in Files at their line.
   Agents can draw charts, steps and comparisons in the chat. Answers stream in at an even
-  pace. A turn cut off by closing Syntax can be continued with one click. Point at a message to
-  see when it was sent, or at an answer to see when it ended. New chat says when no agent is set
-  up yet, and a chat of an agent this version doesn't offer stays readable and says so.
+  pace. A turn cut off by closing Syntax can be continued with one click. If the part of Syntax
+  that runs the agents ever crashes, the chats it cut off go on by themselves a moment later;
+  Settings › Agents › Continue after a restart turns that off. Point at a message to see when it
+  was sent, or at an answer to see when it ended. New chat says when no agent is set up yet, and a
+  chat of an agent this version doesn't offer stays readable and says so.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Voice dictation is in the chat
   box. `/status` shows the chat's account, limits and context, and `/goal` keeps
   a goal in sight. Pick the account a chat runs on right in the chat box, also while its agent
@@ -359,7 +361,10 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   and no notification was shown there; what is known of both comes from Electron's source. The
   errors the server goes on after were made in tests, and the 5 GB history of the search line was
   a stand-in. The prices were read from the makers' pages on 2026-12-30; that GPT-5.6 Sol's went
-  up with December is from a reported mail to customers, the page says no date.
+  up with December is from a reported mail to customers, the page says no date. Chats that go on
+  by themselves after a crash were seen in tests with stand-in agents only. It covers a crash of
+  the server while the app stays open: after a crash of the whole app, or of the computer, a chat
+  waits with Continue as after a quit.
 - Left out of the notes on purpose, as they are in the developer edition only: the 19 agents
   through ACP and "Add your own" in Settings › Agents. Installing one of them and signing in to
   it through the app's own terminal was not seen in a packaged app, and eight of them (Cline,
@@ -489,6 +494,7 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Tokens without a price; prices; Ultra and Max                           | tester feedback, 2026-12-30; `apps/server/src/model-prices.ts`                             |
 | Suggested words; the model that draws                                   | tester feedback, 2026-12-30; `apps/ui/src/features/home`                                   |
 | Errors that no longer end the chats; very long Codex chats; search      | tester feedback, 2026-12-30; `apps/server/src/keep-serving.ts`                             |
+| Chats that go on by themselves after a crash                            | tester feedback, 2026-12-30; `apps/server/src/go-on-after-crash.ts`                        |
 | Known problem of 2026-12-30                                             | tester feedback, 2026-12-30; `packages/adapter-codex/src/history.ts`                       |
 
 ## Wording choices left to you
