@@ -18,6 +18,9 @@ const WAIT_MS = 3000
 /** Files asked about at once; past it a file counts as new. */
 const MOST = 5000
 
+/** Chats whose answer is kept while another one is up. */
+const CHATS_KEPT = 6
+
 type Files = ReadonlyMap<string, SeenFile>
 
 /** What a mark did, for taking it back. */
@@ -49,10 +52,20 @@ export function useSeen(chat: string | null, changes: Changes | null, round: num
   const shownChat = useRef(chat)
   shownChat.current = chat
 
+  /** What each chat was told as another one came up: back in it, that stands until it is told anew. */
+  const answers = useRef(new Map<string, Files>())
+
   useEffect(() => {
     latest.current++
-    setFiles(null)
+    setFiles((chat !== null && answers.current.get(chat)) || null)
     setOff(false)
+    return () => {
+      if (chat === null || !now.current) return
+      answers.current.delete(chat)
+      answers.current.set(chat, now.current)
+      if (answers.current.size > CHATS_KEPT)
+        answers.current.delete(answers.current.keys().next().value ?? '')
+    }
   }, [chat])
 
   /** Takes an answer: the whole list, or (`some`) only the files a mark named. */

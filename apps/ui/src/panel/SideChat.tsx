@@ -63,6 +63,7 @@ import {
 import { NO_AGENT } from '../engine/agents/words'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { deleteLater, openedAgain, undoDelete, useGoing } from '../features/sidechat/later'
+import { dropSideUp, keepSideUp, sideUp, upKey } from '../features/sidechat/up'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import { Fold } from '../Fold'
 import { useLinger } from '../linger'
@@ -150,7 +151,10 @@ const busy = (chat: ChatSummary | null) => chat?.state === 'running' || chat?.st
 
 export function SideChatPane({
   active,
+  chat: chatBeside,
+  chosen = true,
   close,
+  place,
   windowed: windowedIn,
 }: PaneProps & {
   windowed?: boolean
@@ -159,7 +163,14 @@ export function SideChatPane({
   const all = useSideChats()
   const going = useGoing()
   const threads = all.filter((one) => one.id !== going?.id)
-  const [handed] = useState(() => (windowed ? readHandoff(localStorage.getItem(OUT)) : null))
+  // The chat it stands beside: it isn't told while another tab is in front.
+  const [beside, setBeside] = useState(chatBeside ?? null)
+  if (chatBeside !== undefined && chatBeside !== beside) setBeside(chatBeside)
+  const upAs = upKey(beside, place)
+  // Out of the panel, or what was up here as the app closed.
+  const [handed] = useState(() =>
+    windowed ? readHandoff(localStorage.getItem(OUT)) : (sideUp(upAs) ?? null),
+  )
   const [current, setCurrent] = useState<string | null>(handed?.thread ?? null)
   const [opened, setOpened] = useState<{ id: string; count: number } | null>(null)
   const [history, setHistory] = useState(false)
@@ -185,8 +196,10 @@ export function SideChatPane({
   const summary = useSummary(current)
   const data = useChat(current)
   const chat = current && summary ? summary : null
-  // The greeting: once a chat is up it fades where it was.
-  const start = useLinger(chat ? NONE : ['start'], String, START_GONE_MS)[0]
+  // The greeting: once a chat is up it fades where it was. Not for the moment until the chats are
+  // known, when one is to come up.
+  const coming = !!current && !known
+  const start = useLinger(chat || coming ? NONE : ['start'], String, START_GONE_MS)[0]
   const working = busy(chat)
   const { rows } = rowsOf(data.items, working)
   // The agents' models arrive from the agents service: read again when they change.
@@ -203,6 +216,15 @@ export function SideChatPane({
   useEffect(() => {
     if (current) openChat(current)
   }, [current])
+
+  const [pane] = useState(() => ({}))
+  useEffect(() => {
+    if (windowed) return
+    return () => dropSideUp(upAs, pane)
+  }, [windowed, upAs, pane])
+  useEffect(() => {
+    if (!windowed) keepSideUp(upAs, pane, current, text)
+  }, [windowed, upAs, pane, current, text])
 
   // A question that wasn't sent comes back to the box, after what was typed there since: this
   // chat's, and that of a new one that didn't start, which leaves nothing else behind.
@@ -283,11 +305,17 @@ export function SideChatPane({
     window.close()
   }
 
+  // The typing goes to it where the person brought it up, or turns to its history and back. Where it
+  // came along with the tab it stands beside, that tab's own box has the typing: what was typed
+  // after Ctrl+Tab would else be asked here.
+  const wasHistory = useRef(history)
   useEffect(() => {
-    if (!active) return
+    const turned = wasHistory.current !== history
+    wasHistory.current = history
+    if (!active || (!chosen && !turned)) return
     if (history) search.current?.focus({ preventScroll: true })
     else field.current?.focus({ preventScroll: true })
-  }, [active, history])
+  }, [active, chosen, history])
 
   const last = data.items.at(-1)
   const follower = useRef<Follower | null>(null)

@@ -4967,6 +4967,12 @@ section + section > .yl-filter__group {
   padding-left: 10px;
 }
 
+/* A found file is known by its name: the folder beside it gives way first, as in Changes. */
+.yl-filter__name {
+  flex: none;
+  max-width: 62%;
+}
+
 .yl-filter__dir {
   flex: 1 1 auto;
   min-width: 0;
