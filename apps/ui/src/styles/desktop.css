@@ -5233,10 +5233,6 @@ html[data-away] .yl-working {
   overflow-wrap: anywhere;
 }
 
-.yl-slash__about-name .yl-slash__about-hint {
-  white-space: nowrap;
-}
-
 .yl-slash__about-hint {
   margin-left: 5px;
   color: var(--nd-text-3);

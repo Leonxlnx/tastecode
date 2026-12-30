@@ -2301,6 +2301,7 @@ export function Composer({
         active={slash?.active ?? 0}
         onActive={(at) => slash && setSlash({ ...slash, active: at, moved: true })}
         onPick={(command) => putCommand(command, !command.hint)}
+        agent={runner?.name}
       />
       {extras.menu}
       <MentionMenu
