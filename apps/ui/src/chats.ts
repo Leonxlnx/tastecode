@@ -9,7 +9,7 @@ import { helpersAsking } from './chat/background-words'
 import { applyChatOrder, applyProjectOrder, type ChatOrder } from './features/sidebar/order'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
-import { age, SPANS, spanOf } from './when'
+import { shortAge, SPANS, spanOf } from './when'
 
 /** stopped: at rest after its last turn was cut when the app closed (not new, not failed). */
 export type ChatStatus = 'idle' | 'running' | 'waiting' | 'failed' | 'ready' | 'stopped'
@@ -410,12 +410,18 @@ export const latestChats = (chats: readonly ChatSummary[]): ChatSummary[] =>
 export const placesNow = (chats: readonly Chat[]): Places =>
   new Map(chats.map((chat) => [chat.id, { rank: rankOf(chat, 'updated'), status: chat.status }]))
 
-/** The words at the end of its row: how long it waits for you, "now" while it works, else its
-    time by the sort. `words`: ageInDay under a day's heading. */
-export function rowAge(chat: Chat, sort: Sort, now: number, words = age): string {
-  if (sort === 'created') return words(chat.created, now)
-  if (chat.status === 'waiting' && chat.waits !== undefined) return words(chat.waits, now)
-  return isGoing(chat) ? 'now' : words(chat.updated, now)
+/** The time its row tells: since when it waits for you, none while it works, else its time by the
+    sort. */
+export function rowTime(chat: Chat, sort: Sort): number | undefined {
+  if (sort === 'created') return chat.created
+  if (chat.status === 'waiting' && chat.waits !== undefined) return chat.waits
+  return isGoing(chat) ? undefined : chat.updated
+}
+
+/** That time in the few letters the row's end has room for. */
+export function rowAge(chat: Chat, sort: Sort, now: number): string {
+  const at = rowTime(chat, sort)
+  return at === undefined ? 'now' : shortAge(at, now)
 }
 
 const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [

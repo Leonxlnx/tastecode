@@ -130,6 +130,15 @@ const markAskRow = (row: ChatItem, id: string) => {
 }
 export const askIdOf = (item: ChatItem): string | undefined => askRowIds.get(item)
 
+/** Whether an ask is about a step by what both name (`call`: the tool call it names, if any). */
+function asksFor(request: ApprovalRequest, item: Item, call: ReturnType<typeof askedCall>) {
+  if (request.kind === 'command' && item.type === 'command')
+    return !!request.command && item.command?.trim() === request.command.trim()
+  if (request.kind === 'file_change' && item.type === 'file_change')
+    return !!request.path && !!item.path && samePath(item.path, request.path)
+  return !!call && sameCall(item, call)
+}
+
 const matchesApprovalKind = (request: ApprovalRequest, item: Item): boolean =>
   request.kind === 'command'
     ? item.type === 'command'
@@ -483,6 +492,7 @@ export class ChatMirror {
     this.endedOnStop = undefined
     switch (event.type) {
       case 'turn.started': {
+        this.unanswered = []
         this.endUnended(event.turn.id)
         const startedAt = event.turn.createdAt
         const plan = event.turn.plan
@@ -971,6 +981,7 @@ export class ChatMirror {
   /** A command, a change, a tool call. */
   private did(item: Item, was: Dev | undefined): void {
     if (was?.inside) {
+      was.item = { ...was.item, status: item.status }
       // A script that broke after the step that has its row now: no other row says so.
       const now = this.rowAt(was.row)
       const broken =
@@ -1223,7 +1234,9 @@ export class ChatMirror {
     this.rebuildDirty()
     const state = status === 'completed' ? 'done' : status === 'interrupted' ? 'stopped' : 'failed'
 
-    this.closeOpen(state)
+    const from = turn.startedAt ?? turn.firstAt
+    const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
+    this.closeOpen(state, to)
     // A step a Stop cut off did not fail: it ends with no note, and the turn's line says it
     // was stopped. A row has no stopped state of its own (host-contracts ChatItem).
     if (state === 'stopped') {
@@ -1231,7 +1244,7 @@ export class ChatMirror {
         if (turn.failedBeforeStop?.includes(row)) continue
         const item = this.rowAt(row)
         if (item?.kind !== 'tool' || item.state !== 'failed') continue
-        const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped') } : {}
+        const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped', to) } : {}
         this.put({ ...item, state: 'done', ...helper })
       }
     }
@@ -1244,8 +1257,6 @@ export class ChatMirror {
         this.put({ ...said, plan: turn.plan === 'instructed' ? 'plain' : 'native' })
     }
 
-    const from = turn.startedAt ?? turn.firstAt
-    const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
     const ms = from !== undefined && to !== undefined ? Math.max(0, to - from) : 0
     const files = turn.diff?.diff ? this.shownFiles(filesOfTurn(turn.diff)) : written(turn)
     if (!turn.diff?.diff) this.countedBySteps.add(id)
@@ -1308,7 +1319,7 @@ export class ChatMirror {
   }
 
   /** What a turn left open is closed: nothing is written, thought or run any more. */
-  private closeOpen(state: TurnRow['state']): void {
+  private closeOpen(state: TurnRow['state'], at?: number): void {
     for (const [row, itemId] of this.open) {
       const targets = (itemId !== undefined ? this.devs.get(itemId)?.rows : undefined) ?? [row]
       for (const target of targets) {
@@ -1320,7 +1331,7 @@ export class ChatMirror {
         } else if (item.kind === 'tool' && item.state === 'running') {
           // A helper whose call was still open doesn't run on either.
           const how = state === 'stopped' ? 'stopped' : 'failed'
-          const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
+          const helper = item.helper ? { helper: endedWithTurn(item.helper, how, at) } : {}
           this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
         }
       }
@@ -1429,6 +1440,7 @@ export class ChatMirror {
   private cutOff(rowId: string): void {
     const row = this.rowAt(rowId)
     if (row?.kind === 'turn') this.put({ ...row, cut: true })
+    this.neverAllowed(rowId.slice('turn:'.length))
   }
 
   /** The chat failed: it says so, what was open is closed, and the turn ends on it. A turn
@@ -1498,14 +1510,31 @@ export class ChatMirror {
     const call = askedCall(request)
     for (const [row, id] of this.open) {
       const item = id === undefined ? undefined : this.devs.get(id)?.item
-      if (!item || this.askRows.has(row)) continue
-      if (request.kind === 'command' && item.type === 'command') {
-        if (request.command && item.command?.trim() === request.command.trim()) return row
-      } else if (request.kind === 'file_change' && item.type === 'file_change') {
-        if (request.path && item.path && samePath(item.path, request.path)) return row
-      } else if (call && sameCall(item, call)) return row
+      if (item && !this.askRows.has(row) && asksFor(request, item, call)) return row
     }
     return undefined
+  }
+
+  /** The steps the app's closing cut off while they were still asked about: nobody said yes, so
+      they did not run, and must not look like ones that did. */
+  private neverAllowed(turn: string): void {
+    const taken = new Set<string>()
+    for (const { request, row } of this.unanswered) {
+      const call = askedCall(request)
+      const about = ([id, { item }]: [string, Dev]) =>
+        item.turnId === turn &&
+        item.status === 'failed' &&
+        !taken.has(id) &&
+        ((id === request.id && matchesApprovalKind(request, item)) || asksFor(request, item, call))
+      const step = [...this.devs].find(about)
+      if (step) taken.add(step[0])
+      const rows = step ? (step[1].rows ?? [step[1].row]) : row === undefined ? [] : [row]
+      for (const one of rows) {
+        const item = this.rowAt(one)
+        if (item?.kind === 'tool') this.put({ ...item, state: 'denied' })
+      }
+    }
+    this.unanswered = []
   }
 
   /** An ask's own row that a step now starting is about: the step takes the row over. Matches by
@@ -1641,6 +1670,9 @@ export class ChatMirror {
     if (behindTurn) this.toEnd(row)
   }
 
+  /** Asks of the turn that ended last that ended without an answer, until the log says why. */
+  private unanswered: Ask[] = []
+
   private showOpenAsks(): void {
     for (const [id, ask] of [...this.asks]) {
       if (ask.row || ask.state !== 'open') continue
@@ -1691,6 +1723,8 @@ export class ChatMirror {
   private askResolved(id: string, at: number | undefined, by?: ApprovalMode | null): void {
     const ask = this.asks.get(id)
     if (!ask) return
+    // An answer has its time (contracts): without one, the server closed over the question.
+    if (at === undefined && by === undefined && ask.state === 'open') this.unanswered.push(ask)
     // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
     // a log too, where it stands after the step it allowed.
     if (by !== undefined) {
@@ -1964,7 +1998,7 @@ export class ChatMirror {
     if (begun && begun.id === this.inside) {
       const end = this.rowAt(`turn:${begun.id}`)
       if (end?.kind === 'turn') {
-        older.closeOpen(end.state)
+        older.closeOpen(end.state, end.ended)
         const files = this.countedBySteps.has(begun.id) ? written(begun) : []
         if (files.length > 0) {
           this.put({ ...end, files: mergeFiles(files, end.files) })
@@ -2189,6 +2223,10 @@ export class ChatMirror {
     if (!turn) return false
     this.stopAsked()
     const running = new Set([...this.open.values()].flatMap((item) => (item ? [item] : [])))
+    // A script whose row its command took over is none of the open rows, and runs all the same.
+    for (const [item, dev] of this.devs)
+      if (dev.inside && dev.item.turnId === turn.id && dev.item.status === 'started')
+        running.add(item)
     this.endTurn(turn.id, 'interrupted', this.now())
     this.cut = new CutTurn(turn.id, running)
     return true

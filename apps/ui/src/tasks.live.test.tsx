@@ -524,6 +524,59 @@ describe('the Background tasks tool in the app', () => {
     expect(says('good')).toBe('Took 48s')
   })
 
+  it('has what a task printed and how it failed from a row that began as another step’s', () => {
+    chats.open = 'th1'
+    // The script that started it, whose row it took over: that keeps its id.
+    const step = command('s1', { step: 'c1', detail: 'pnpm dev', output: 'port 5173 is taken' })
+    chats.held = { th1: { state: 'running', items: [step] } }
+    tell({ type: 'tasks.list', tasks: [{ ...row, id: 'c1', description: 'pnpm dev' }] })
+    const box = pane()
+    act(() => look())
+    act(() => box.querySelector<HTMLButtonElement>('.yl-task__main')!.click())
+    expect(box.querySelector('.yl-task__out')!.textContent).toBe('port 5173 is taken')
+    chats.held['th1']!.items = [
+      { ...step, state: 'failed', exit: 1, why: 'port 5173 is taken' } as ChatItem,
+    ]
+    tell({ type: 'tasks.list', tasks: [] })
+    act(() => look())
+    expect(box.querySelector('[data-end]')!.textContent).toMatch(/^Failed after/)
+    expect(box.querySelector('.yl-task__facts')!.textContent).toContain('Exit code 1')
+  })
+
+  it('keeps the keyboard on the row of a task that ends', () => {
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: [row, { ...row, id: 'b9', description: 'pnpm dev' }] })
+    const main = [...box.querySelectorAll<HTMLButtonElement>('.yl-task__main')].find((one) =>
+      one.textContent!.includes('pnpm dev'),
+    )!
+    main.focus()
+    tell({ type: 'tasks.list', tasks: [row] })
+    expect(main.closest('.yl-task')!.getAttribute('data-status')).toBe('ended')
+    expect(document.activeElement).toBe(main)
+  })
+
+  it('does not clear the list by a second press on Stop, as the rows move under it', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000)
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: [row] })
+    act(() => box.querySelector<HTMLButtonElement>('.yl-task__stop')!.click())
+    tell({ type: 'tasks.list', tasks: [] })
+    const press = (detail: number) =>
+      act(
+        () =>
+          void box
+            .querySelector('.yl-tasks__clear')!
+            .dispatchEvent(new MouseEvent('click', { bubbles: true, detail })),
+      )
+    clock.mockReturnValue(10_300)
+    press(1)
+    expect(box.querySelectorAll('.yl-task')).toHaveLength(1)
+    clock.mockReturnValue(11_500)
+    press(1)
+    expect(box.querySelectorAll('.yl-task')).toHaveLength(0)
+    clock.mockRestore()
+  })
+
   it('takes one that ended on its own off, without saying that it went well', () => {
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b2', description: 'npm run dev' }] })
     tell({ type: 'tasks.list', tasks: [] })

@@ -31,6 +31,7 @@ import {
 import { recentFirst, rests } from './rest'
 import { railFits, roomIn } from './room'
 import { ChatView } from '../chat/ChatView'
+import { keepViews } from '../chat/follow'
 import {
   askFind,
   leaveChatsAhead,
@@ -954,6 +955,9 @@ export function NewDesign() {
       stop()
       delete card.dataset['glides']
     }
+    // For the measures above the chat was laid out as wide as it ends up. Wider, it ends sooner, and
+    // the browser pulled a view at its end up by as much.
+    keepViews()
   }, [pages.on, panel.open, panel.wide, inBrowser, panel.width])
 
   const setPanelOpen = (open: boolean, change: Partial<TabPanel> = {}) => {

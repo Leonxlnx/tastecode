@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ChatList } from '../../ChatList'
 import * as store from '../../chat/store'
 import { saveView } from '../../chats'
-import { clockWords } from '../../when'
 
 vi.mock('../../host', () => ({ host: { available: true, on: vi.fn(), send: vi.fn() } }))
 vi.mock('../../running', () => ({ drawRunning: () => {} }))
@@ -91,7 +90,7 @@ it.each(['activity', 'date'] as const)(
   },
 )
 
-it('says the hour under Yesterday, and the day where no heading does', () => {
+it('says how old a chat is in a letter or two in every view: a day’s name would cut its own', () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 14, 20), toFake: ['Date'] })
   const at = new Date(2026, 11, 29, 9, 5).getTime()
   vi.spyOn(store, 'useChats').mockReturnValue([{ ...chat('a'), created: at, updated: at }])
@@ -101,9 +100,9 @@ it('says the hour under Yesterday, and the day where no heading does', () => {
     cleanup()
     return row
   }
-  saveView({ organize: 'date', sort: 'updated', collapsed: [], more: [] })
-  expect(words()).toContain(clockWords(at))
-  saveView({ organize: 'list', sort: 'updated', collapsed: [], more: [] })
-  expect(words()).toContain('Yesterday')
+  for (const organize of ['date', 'list', 'project'] as const) {
+    saveView({ organize, sort: 'updated', collapsed: [], more: [] })
+    expect(words()).toBe('a1d')
+  }
   vi.useRealTimers()
 })

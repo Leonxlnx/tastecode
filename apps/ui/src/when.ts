@@ -63,6 +63,24 @@ export function age(at: number, now: number): string {
   return days < 7 ? said(weekday, at) : dateWords(at, now)
 }
 
+/**
+ * "now", "2m", "3h", "1d", "2w", "3mo", "1y": the same in a column as narrow as the sidebar, where
+ * a day's name or a date would cut the name beside it. The day itself is in the row's hint
+ * (`dayAndTime`).
+ */
+export function shortAge(at: number, now: number): string {
+  const days = daysSince(at, now)
+  if (!Number.isFinite(days)) return ''
+  const past = now - at
+  if (past < MINUTE) return 'now'
+  if (past < HOUR) return `${Math.floor(past / MINUTE)}m`
+  if (past < DAY) return `${Math.floor(past / HOUR)}h`
+  if (days < 7) return `${days}d`
+  if (days < 30) return `${Math.floor(days / 7)}w`
+  if (days < 365) return `${Math.min(11, Math.floor(days / 30))}mo`
+  return `${Math.floor(days / 365)}y`
+}
+
 /** The same under a heading that names the day already: "23:10" in place of "Yesterday". */
 export function ageInDay(at: number, now: number): string {
   const words = age(at, now)

@@ -46,7 +46,8 @@
 
 .yl-tasks__clear {
   height: 24px;
-  margin: -4px -4px -4px auto;
+  /* Its words end where the times under it do. */
+  margin: -4px -7px -4px auto;
   padding: 0 7px;
   color: var(--nd-text-3);
   font-weight: 400;

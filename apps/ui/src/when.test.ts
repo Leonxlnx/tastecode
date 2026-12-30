@@ -8,6 +8,7 @@ import {
   dayAndTime,
   dayHead,
   daysSince,
+  shortAge,
   spanOf,
 } from './when'
 
@@ -27,6 +28,27 @@ const H = 60 * M
 const D = 24 * H
 const at = (year: number, month: number, day: number, hour = 12, minute = 0) =>
   new Date(year, month - 1, day, hour, minute).getTime()
+
+describe('shortAge', () => {
+  // A Wednesday.
+  const now = at(2026, 12, 30, 14, 20)
+
+  it('is a number and a letter or two, whatever the day', () => {
+    const said = [0, 59_999, M, 95 * M, 23.9 * H].map((past) => shortAge(now - past, now))
+    expect(said).toEqual(['now', 'now', '1m', '1h', '23h'])
+    expect(shortAge(at(2026, 12, 29, 14), now)).toBe('1d')
+    // Two calendar days ago, though not yet 48 hours.
+    expect(shortAge(at(2026, 12, 28, 20), now)).toBe('2d')
+    expect(shortAge(at(2026, 12, 24), now)).toBe('6d')
+    expect(shortAge(at(2026, 12, 23), now)).toBe('1w')
+    expect(shortAge(at(2026, 12, 2), now)).toBe('4w')
+    expect(shortAge(at(2026, 11, 30), now)).toBe('1mo')
+    expect(shortAge(at(2026, 1, 2), now)).toBe('11mo')
+    expect(shortAge(at(2025, 11, 27), now)).toBe('1y')
+    // A clock that was set back, another device's.
+    expect(shortAge(now + H, now)).toBe('now')
+  })
+})
 
 describe('age', () => {
   // A Wednesday.
@@ -97,7 +119,7 @@ it('says the same in a sentence', () => {
 it('has no words for a time that was left out, and takes no page down with it', () => {
   const now = at(2026, 12, 30, 14, 20)
   for (const none of [NaN, now * 1e6]) {
-    for (const words of [age, ageInDay, ago, dayAndTime, dayHead, dateWords])
+    for (const words of [age, ageInDay, shortAge, ago, dayAndTime, dayHead, dateWords])
       expect(words(none, now)).toBe('')
     expect(clockWords(none)).toBe('')
   }

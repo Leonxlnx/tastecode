@@ -20,6 +20,7 @@ import {
   wholeChat,
 } from './chat/store'
 import { chatMarkdown } from './chat/copy-markdown'
+import { grouped } from './chat/words'
 import { useAgents } from './agents'
 import { sameSource } from './engine/core/sources'
 import { useDiscard } from './chat/Discard'
@@ -38,6 +39,7 @@ import {
   projectGroupOf,
   projectsOf,
   rowAge,
+  rowTime,
   runningLook,
   saveChats,
   saveView,
@@ -116,7 +118,7 @@ import {
   useWishes,
 } from './features/sidebar/store'
 import { copyText } from './clipboard'
-import { age, ageInDay } from './when'
+import { dayAndTime } from './when'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -242,11 +244,12 @@ function loudest(chats: Chat[]): ChatStatus | null {
   return null
 }
 
-/** A chat's hint: the whole of a name that is cut off, and its project where the list doesn't say
-    it (two chats called "Fix the login" looked the same). */
-const chatHint = (title: string, place: string | null) => ({
+/** A chat's hint: the whole of a name that is cut off, its project where the list doesn't say it
+    (two chats called "Fix the login" looked the same), and the day and hour its row has short. */
+const chatHint = (title: string, place: string | null, time: string) => ({
   onPointerEnter: ({ currentTarget: at }: ReactPointerEvent<HTMLElement>) => {
-    const words = [isCut(at) ? title : null, place].filter(Boolean).join('\n')
+    const day = time.charAt(0).toUpperCase() + time.slice(1)
+    const words = [isCut(at) ? title : null, place, day].filter(Boolean).join('\n')
     if (words) at.title = words
     else at.removeAttribute('title')
   },
@@ -272,7 +275,7 @@ function Count({ n }: { n: number }) {
   }
   return (
     <span className="yl-cgroup__count">
-      <SwapText text={String(n)} dir={dir} />
+      <SwapText text={grouped(n)} dir={dir} />
     </span>
   )
 }
@@ -1372,10 +1375,11 @@ export function ChatList({
     main.scrollIntoView({ block: 'nearest' })
   }, [aim])
 
-  const row = (chat: Chat, pinAt?: number, words = age): ReactNode => {
+  const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
-    const meta = rowAge(chat, view.sort, now, words)
+    const meta = rowAge(chat, view.sort, now)
+    const at = rowTime(chat, view.sort)
     const menuOpen = menu === 'chat' && menuChat === chat.id
     const isRenaming = renaming === chat.id
     return (
@@ -1428,6 +1432,7 @@ export function ChatList({
               isPinned || isPutAway(chat) || view.organize !== 'project'
                 ? placeName(chat.project)
                 : null,
+              at === undefined ? '' : dayAndTime(at, now),
             )}
           >
             <span className="yl-crow__text">{chat.title}</span>
@@ -1506,7 +1511,6 @@ export function ChatList({
   const rowsOf = (key: string, all: Chat[], first: number) => {
     const { rows, hidden } = foldChats(all, first, selected, view.sort === 'updated', held)
     const more = view.more.includes(key)
-    const words = key.startsWith('date:') ? ageInDay : age
     return (
       <>
         {rows.map((entry) =>
@@ -1529,14 +1533,14 @@ export function ChatList({
                       scroller={scroller}
                       keep={madeAlways}
                     >
-                      {(chat) => row(chat, undefined, words)}
+                      {(chat) => row(chat)}
                     </WindowedRows>
                   )}
                 </FoldedRows>
               </div>
             </div>
           ) : (
-            row(entry, undefined, words)
+            row(entry)
           ),
         )}
         {hidden > 0 && (
@@ -1629,7 +1633,8 @@ export function ChatList({
               <ChevronIcon size={12} className="yl-chats__chevron" />
             </button>
           </h2>
-          {chats.length === 0 && known && (
+          {/* An empty project says so itself. */}
+          {chats.length === 0 && known && sections.length === 0 && (
             <div className="yl-chats__empty yl-chats__empty--none">No chats yet</div>
           )}
           {sections.map((section) => {

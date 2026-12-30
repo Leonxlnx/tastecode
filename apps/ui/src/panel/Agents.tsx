@@ -44,7 +44,14 @@ import { Fold } from '../Fold'
 import { Empty, PaneHead, Tool } from './parts'
 import { stopHelpers, useHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
-import { endOf, groupsOf, useAsks, whenAsked, type AskGroup } from '../features/subagents/asked'
+import {
+  endKnown,
+  endOf,
+  groupsOf,
+  useAsks,
+  whenAsked,
+  type AskGroup,
+} from '../features/subagents/asked'
 import {
   Clock,
   doingNow,
@@ -362,7 +369,7 @@ function EndedRow({ chat, helper, onOpen }: RowProps) {
           <span className="f-subagents-head">
             <span className="f-subagents-name">{titleOf(helper)}</span>
             <span className="f-subagents-when">
-              {[how, clockWords(endOf(helper))].filter(Boolean).join(' · ')}
+              {[how, endKnown(helper) && clockWords(endOf(helper))].filter(Boolean).join(' · ')}
             </span>
           </span>
           {failure && <span className="f-subagents-line f-subagents-why">{failure.line}</span>}

@@ -304,6 +304,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   inherits: false;
 }
 
+/* The room the line about the server takes at the page's top (features/sidebar, ConnectionLine). */
+@property --yl-said-h {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 @property --yl-wide-gap {
   syntax: '*';
   inherits: false;
@@ -339,6 +346,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-panel-fit: inherit;
   --yl-panel-col: inherit;
   --yl-mtabs-left: inherit;
+  --yl-said-h: inherit;
   --yl-wide-gap: inherit;
   --yl-tabs-left: inherit;
 }
@@ -1644,7 +1652,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     calc(var(--yl-on-x) * 1px + var(--yl-mtabs-left) - 16px),
     calc(24px * var(--th-round, 1))
   );
-  transition: --yl-on-x 320ms var(--nd-glide);
+  transition:
+    --yl-on-x 320ms var(--nd-glide),
+    --yl-said-h 280ms var(--yl-pop);
 }
 
 .nd > .nd-main[data-instant] {
@@ -1652,8 +1662,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .nd-main > .yl-page {
+  --yl-said-h: inherit;
   position: absolute;
-  inset: 0;
+  inset: var(--yl-said-h) 0 0;
 }
 
 .nd-main > .yl-page:not([data-on]) {

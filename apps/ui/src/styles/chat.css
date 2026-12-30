@@ -94,11 +94,12 @@
    wraps the name onto a second line its height cuts off, leaving the icon (the name stays in
    the chip's label). The chips give way before the title. */
 .yl-thread__title {
+  flex-shrink: 100;
   min-width: calc-size(max-content, min(size, 3.8em));
 }
 
 .yl-thread__where {
-  flex-shrink: 100000;
+  flex-shrink: 10000000;
   min-width: 29px;
 }
 
@@ -2073,7 +2074,8 @@ html[data-render='soft'] .yl-thread__scroll {
   gap: 8px;
   width: 100%;
   height: 28px;
-  padding: 0 10px 0 34px;
+  /* Under the words of the card's title: its edge, its icon and the gap after that. */
+  padding: 0 10px 0 32px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   font: 400 13px / 18px var(--font-ui);
@@ -2442,12 +2444,15 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
+/* Beside a panel the head has less room than that: its field gives way once the title and the
+   chips have, so Close and Chat info stay inside the chat. */
 .yl-find {
   position: relative;
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   justify-content: flex-end;
   width: 288px;
+  min-width: 150px;
   height: 28px;
 }
 
@@ -2455,7 +2460,7 @@ html[data-render='soft'] .yl-thread__scroll {
   display: flex;
   flex: none;
   align-items: center;
-  width: 288px;
+  width: 100%;
   height: 100%;
   padding: 0 2px 0 6px;
   border-radius: var(--yl-r-control);

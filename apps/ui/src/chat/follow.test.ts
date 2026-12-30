@@ -171,6 +171,66 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('goes on to the end when a line above what is in sight goes on the way there', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far: number[] = []
+    const follower = followEnd(box, inner, (px) => far.push(px))
+    // The last words of a fast answer came in, 400 px of them, and its turn ended: the running
+    // line above them is gone, and the chat moved its view up by as much (KeepPlace.tsx).
+    size.tall += 400
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    size.tall -= 33
+    size.top -= 33
+    layout()
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 120; i++) {
+      frame()
+      box.dispatchEvent(new Event('scroll'))
+    }
+    expect(size.top).toBe(867)
+    expect(far.at(-1)).toBe(0)
+    follower.stop()
+  })
+
+  it('does not call the end far while it follows an answer faster than its glide', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far: number[] = []
+    const follower = followEnd(box, inner, (px) => far.push(px))
+    for (let i = 0; i < 40; i++) {
+      size.tall += 60
+      layout()
+      frame()
+      box.dispatchEvent(new Event('scroll'))
+    }
+    expect(size.tall - size.view - size.top).toBeGreaterThan(280)
+    expect(Math.max(...far)).toBe(0)
+    // Scrolled away from there, it is.
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    size.top -= 100
+    box.dispatchEvent(new Event('scroll'))
+    expect(far.at(-1)).toBeGreaterThan(380)
+    follower.stop()
+  })
+
+  it('leaves the view to a hand on the scroll bar, however fast the answer comes', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 400
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    box.dispatchEvent(new Event('pointerdown'))
+    size.top -= 60
+    const at = size.top
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 20; i++) frame()
+    size.tall += 100
+    layout()
+    for (let i = 0; i < 20; i++) frame()
+    expect(size.top).toBe(at)
+    follower.stop()
+  })
+
   it('follows again when the reader scrolls back to the end', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)
@@ -664,6 +724,26 @@ describe('a chat laid out for another width', () => {
     expect(box.scrollTop).toBe(1090)
     measure()
     expect(box.scrollTop).toBe(1090)
+    follower.stop()
+  })
+
+  it('keeps the message at the top where something was opened at the end', () => {
+    const { box, inner, size, rows, top } = wrapped(700)
+    const follower = followEnd(box, inner)
+    follower.hold()
+    // A turn's work opens under the line that was pressed: the view does not move for it.
+    const began = box.scrollTop
+    rows.at(-1)!.texts[1]!.dataset['words'] = '60000'
+    layout()
+    expect(box.scrollTop).toBe(began)
+    const was = top()
+    for (const width of [420, 1000, 700]) {
+      size.width = width
+      layout()
+      box.dispatchEvent(new Event('scroll'))
+      expect(top(), `${width} px`).toMatchObject({ item: was.item, text: was.text })
+      expect(top().above, `${width} px`).toBeCloseTo(was.above, 1)
+    }
     follower.stop()
   })
 
