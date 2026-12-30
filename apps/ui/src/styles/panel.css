@@ -1597,7 +1597,8 @@
   flex: none;
   width: 5px;
   height: 5px;
-  margin: 0 8px 0 auto;
+  /* The letter's middle: 14px wide, 4px from the end. */
+  margin: 0 6.5px 0 auto;
   border-radius: 50%;
   background: var(--nd-text-3);
 }
