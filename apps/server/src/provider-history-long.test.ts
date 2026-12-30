@@ -54,7 +54,10 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
     const readOn = source.readOn!.bind(source)
     source.readOn = (session, asked) => {
       if (!asked?.since) begun += 1
-      return readOn(session, asked)
+      const read = readOn(session, asked)
+      parts += 1
+      atPart(parts)
+      return read
     }
     const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
       isBusy: () => busy(),
@@ -67,6 +70,8 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
   let busy = () => false
   /** How often the session was read from its beginning. */
   let begun = 0
+  let parts = 0
+  let atPart: (part: number) => void = () => undefined
   let history = start()
   const file = (hour: number) => path.join(folder, `rollout-2026-12-01T${hour}-00-00-long.jsonl`)
   const shown = (id = CHAT) =>
@@ -102,6 +107,20 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
     async cutShort(looks: number) {
       await interrupted(looks)
       history = start()
+    },
+    /** The app closes while it reads this part. Resolves how many it had begun by the end. */
+    async closed(during: number) {
+      await history.refresh()
+      const loading = new Promise<unknown>((resolve) => {
+        atPart = (part) => {
+          if (part === during) resolve(history.close())
+        }
+      })
+      await Promise.all([history.load(CHAT), loading])
+      atPart = () => undefined
+      const begunParts = parts
+      history = start()
+      return begunParts
     },
     /** What another build does with the database in between. */
     async elsewhere(change: (db: InstanceType<typeof DatabaseSync>) => void) {
@@ -208,6 +227,20 @@ describe('a chat whose saved session is too long to be read whole', () => {
     expect(before.length).toBeGreaterThan(4)
     expect(before.length).toBeLessThan(60)
     expect(await read()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
+  })
+
+  it('is left at once when the app closes, and goes on from there', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
+    await writeFile(
+      chat.first,
+      lines([meta(), ...many.flatMap((id) => turn(id, { answer: `${id} done ${BIG}` }))]),
+    )
+    const parts = await chat.closed(3)
+    expect(parts).toBe(3)
+    expect(chat.shown().length).toBeGreaterThan(0)
+    expect(await chat.read()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
+    expect(chat.begun).toBe(1)
   })
 
   it('goes on in the same way when all of a chat is read again', async () => {

@@ -895,6 +895,7 @@ export class ProviderHistory {
                 .read(current.session, ours)
                 .then((events): ProviderHistoryRead => ({ events }))
         ).catch((error: unknown) => {
+          if (this.#closed) return undefined
           if (
             error instanceof Error &&
             'code' in error &&

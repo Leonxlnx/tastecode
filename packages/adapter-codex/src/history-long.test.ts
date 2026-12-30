@@ -244,6 +244,19 @@ describe('a very long Codex session', () => {
     expect(next.events).toEqual(await source.read(await list()))
   })
 
+  it('stops being read when that is called off, or the app closes', async () => {
+    const { source, list } = await saved([...turn('one', 200), end('one')])
+    const session = await list()
+    const ended = new AbortController()
+    const read = source.readOn!(session, { signal: ended.signal })
+    ended.abort()
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+    const closing = source.readOn!(session)
+    source.dispose!()
+    await expect(closing).rejects.toMatchObject({ name: 'AbortError' })
+    expect((await source.readOn!(session)).events).toEqual(await source.read(session))
+  })
+
   it('is read in parts of whole turns, one after the other', async () => {
     const output = 'x'.repeat(10_000)
     const { source, list } = await saved(

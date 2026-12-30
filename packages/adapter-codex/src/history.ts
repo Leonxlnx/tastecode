@@ -253,6 +253,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     localTurnIds: ReadonlySet<string> | undefined,
     limited: boolean,
     since?: string,
+    signal?: AbortSignal,
   ): Promise<ProviderHistoryRead> {
     if (!known.has(session.id)) await source.list()
     // Locators from callers never grant access to arbitrary local files.
@@ -332,9 +333,11 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         {
           ...(end ? { end } : {}),
           ...(place ? { from: place } : {}),
+          signal,
           ...(long ? { trim: (record, bytes) => trim(record, bytes) } : {}),
         },
       )
+      signal?.throwIfAborted()
       weight += parser.weight()
       if (stop) break
     }
@@ -356,6 +359,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         for (const event of turn) events.push(event)
         if (performance.now() < until) continue
         await nextTurn()
+        signal?.throwIfAborted()
         until = performance.now() + SLICE_MS
       }
     }
@@ -364,7 +368,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
 
     const missing = reads.map(({ parser }) => parser.missing())
     if (missing.some(({ reachesBack }) => reachesBack))
-      return readTurns(session, localTurnIds, true)
+      return readTurns(session, localTurnIds, true, undefined, signal)
     /** The rollout and the place in it at which the next read begins, the newest one first. */
     const places = stop
       ? [{ read: reads.length - 1, opening: stop }]
@@ -409,6 +413,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     }
   }
 
+  let disposed = new AbortController()
   const source: ProviderHistorySource = {
     list() {
       listing ??= list().finally(() => {
@@ -420,7 +425,11 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       return (await readTurns(session, options?.localTurnIds, false)).events
     },
     readOn(session, options) {
-      return readTurns(session, options?.localTurnIds, true, options?.since)
+      const { localTurnIds, since } = options ?? {}
+      const signal = options?.signal
+        ? AbortSignal.any([options.signal, disposed.signal])
+        : disposed.signal
+      return readTurns(session, localTurnIds, true, since, signal)
     },
     // Each sub-agent runs in a Codex thread of its own, whose id its snapshot carries;
     // the parent's session is not needed to find its rollout.
@@ -435,6 +444,9 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       return read.items
     },
     dispose() {
+      // A scan of gigabytes would hold up whoever waits for the end of this read.
+      disposed.abort()
+      disposed = new AbortController()
       known.clear()
       parts.clear()
       liveCache.clear()
