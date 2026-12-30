@@ -967,6 +967,7 @@ describe('the list, read again by itself', () => {
     letGo()
     await settle(1)
     expect(under('Yours')).toEqual(['Change 3'])
+    await point('pointerout')
   })
 
   it('never keeps another account’s rows', async () => {
