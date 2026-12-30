@@ -31,7 +31,7 @@ import { ClockIcon } from './settings/RowIcons'
 import { light } from './menu'
 import { useShortcutCloses } from './menuKeys'
 import { atRest, glideHeight, heightOf } from './glide'
-import { EDGE_RIGHT } from './menuPlace'
+import { CHECK_END, EDGE_RIGHT } from './menuPlace'
 import { askSettings } from './settingsAsk'
 import { BARS } from './features/agentset/about'
 import { useTint, wornBy } from './features/agentset/tint'
@@ -227,6 +227,7 @@ export function ModelPicker({
   value,
   tiers = false,
   last,
+  toEnd = false,
   onSelect,
   onClose,
 }: {
@@ -238,6 +239,8 @@ export function ModelPicker({
   tiers?: boolean
   /** Where no model of its own is a choice too (Settings, New chats): a first row, "Last used". */
   last?: { on: boolean; onPick: () => void }
+  /** Its checks stand under its button's arrow, as a ChoiceMenu's at the end of a row do. */
+  toEnd?: boolean
   onSelect: (id: string) => void
   /** As a ChoiceMenu's. */
   onClose: (returnFocus: boolean, picked?: boolean) => void
@@ -384,7 +387,7 @@ export function ModelPicker({
     if (!at || !box || !list) return
     const left = Math.round(
       Math.min(
-        Math.max(at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE),
+        Math.max(toEnd ? at.right - WIDTH + CHECK_END : at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE),
         innerWidth - WIDTH - EDGE_RIGHT,
       ),
     )

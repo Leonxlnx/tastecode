@@ -90,6 +90,7 @@ export function NewChats() {
           fromKeys={picking?.fromKeys ?? false}
           anchor={button}
           value={known?.id ?? ''}
+          toEnd
           last={{ on: !fixed.model, onPick: () => setFixed({ model: undefined }) }}
           onSelect={(id) => {
             const to = modelById(id)
