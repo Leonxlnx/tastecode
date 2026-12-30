@@ -1,6 +1,6 @@
 /**
  * The right panel's Runs: the groups of parallel runs started in this folder (`/parallel` in
- * the chat box), newest first. Each run is a row in the Background tasks' pattern: where it
+ * the chat box): those with a run at work on top, then the newest first. Each run is a row in the Background tasks' pattern: where it
  * stands, what it changed (open the row for the files), Open brings its chat up in a tab, and
  * Keep takes its changes into the chat the prompt came from and removes every run's checkout,
  * which closes the runs' chats: Open is there only for a chat that still is in the chat list.
@@ -17,6 +17,7 @@ import { takeAsk, usePanelAsk } from '../features/links/open'
 import { beginRuns } from '../features/parallel/begin'
 import { useParallelEnabled } from '../features/parallel/parallel'
 import { groupBusy, keepRun, runBusy, stopGroup, useRunGroups } from '../features/parallel/store'
+import { whenAsked } from '../features/subagents/asked'
 import { FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
@@ -111,6 +112,13 @@ export function RunsPane({ active }: PaneProps) {
     if (asked && active) takeAsk(asked.id)
   }, [asked, active])
 
+  // Read again with the list: only the day changes how a time is said.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => setNow(Date.now()), [groups, active])
+  const inOrder = [...groups].sort(
+    (a, b) => Number(groupBusy(b)) - Number(groupBusy(a)) || b.created - a.created,
+  )
+
   const working = groups.reduce(
     (sum, group) => sum + group.runs.filter((run) => runBusy(run.state)).length,
     0,
@@ -132,9 +140,9 @@ export function RunsPane({ active }: PaneProps) {
             {...(error ? {} : { action: { label: 'Put it in the chat box', onClick: beginRuns } })}
           />
         ) : (
-          <Flipping of={groups.map((group) => group.id).join(' ')}>
-            {groups.map((group) => (
-              <GroupBlock key={group.id} group={group} />
+          <Flipping of={inOrder.map((group) => group.id).join(' ')}>
+            {inOrder.map((group) => (
+              <GroupBlock key={group.id} group={group} now={now} />
             ))}
           </Flipping>
         )}
@@ -143,7 +151,7 @@ export function RunsPane({ active }: PaneProps) {
   )
 }
 
-function GroupBlock({ group }: { group: ParallelGroup }) {
+function GroupBlock({ group, now }: { group: ParallelGroup; now: number }) {
   const [open, setOpen] = useState<number[]>([])
   // Why the last Stop or Keep failed, and the note the group had when it was asked for.
   const [problem, setProblem] = useState<{ why: string; note: string | undefined } | null>(null)
@@ -183,6 +191,7 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
         <span className="yl-runs__prompt" title={group.prompt}>
           {group.prompt}
         </span>
+        <span className="yl-runs__when">{whenAsked(group.created, now)}</span>
         {busy && (
           <button className="yl-textbtn yl-arrive" disabled={!!pending} onClick={stop}>
             Stop all
