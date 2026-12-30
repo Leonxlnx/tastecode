@@ -687,9 +687,10 @@ export function Steps({
         : unfinished
   // Of many subagents at work at once, those that have ended fold away too, wherever they stand
   // among the others: the rows left are the ones still at work. One alone stays, since a line
-  // over it says less than its own row.
+  // over it says less than its own row. While the agent is at work they stay folded when a step
+  // asks: the question must not be pushed away by rows that come back.
   const ended = (tool: Tool, at: number) =>
-    at < count || (tool.tool === 'agent' && unfinished >= 0 && !asking && isOver(tool))
+    at < count || (tool.tool === 'agent' && unfinished >= 0 && (live || !asking) && isOver(tool))
   const past = tops.filter(ended)
   const alone = past.length === 1 && past[0]!.tool === 'agent'
   const folds = !flat && tops.length > LOOSE && past.length > 0 && !alone

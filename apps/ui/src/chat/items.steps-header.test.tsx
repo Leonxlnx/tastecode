@@ -81,6 +81,17 @@ describe('many subagents at work at once', () => {
     expect(shown()).toEqual(['b', 'e'])
   })
 
+  it('keeps the ended ones folded while a step of the agent asks', () => {
+    const items = [
+      agent('a', 'running'),
+      agent('b', 'done'),
+      agent('c', 'done'),
+      row({ tool: 'run', title: 'Run', detail: 'rm -rf build', state: 'asking' }),
+    ]
+    expect(header(items, true)).toBe('Finished 2 subagents')
+    expect(shown()).toEqual(['a', 'rm -rf build'])
+  })
+
   it('says how many were started once none is at work', () => {
     const items = ['a', 'b', 'c', 'd'].map((name) => agent(name, 'done'))
     expect(header(items, false)).toBe('Started 4 subagents')
