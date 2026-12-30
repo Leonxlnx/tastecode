@@ -432,6 +432,11 @@
   transition: width 420ms var(--nd-glide);
 }
 
+/* Measured in tokens, beside others in dollars. */
+.f-usage-share__bar[data-quiet] > i {
+  opacity: 0.45;
+}
+
 .f-usage-share__amount {
   font: 400 13px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
