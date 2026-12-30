@@ -1,6 +1,7 @@
 import { open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { ProviderHistorySession, ProviderLiveSession } from '@harness/contracts'
+import { isPacked } from './compressed-rollout.js'
 
 /**
  * How long a session may go without writing before its open turn counts as
@@ -32,6 +33,8 @@ export async function liveCodexSessions(
   const candidates = new Map<string, string>()
   for (const session of known) {
     if (session.internal || session.archived || !session.locator) continue
+    // Codex packs only what nobody wrote to for a week, and unpacks it before it goes on.
+    if (isPacked(session.locator)) continue
     // A listing can be two minutes old; a session it saw idle may have started since.
     if (now - session.updatedAt < CODEX_QUIET_MS + 5 * 60_000)
       candidates.set(session.locator, session.id)
