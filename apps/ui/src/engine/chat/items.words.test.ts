@@ -146,6 +146,27 @@ describe('the tools agents name in their own ways', () => {
   })
 })
 
+describe('why a tool failed', () => {
+  const why = (output: string) => step({ status: 'failed', text: `lookup\n{}\n${output}` }).why
+
+  it('is said in the words its data has, never as data', () => {
+    expect(why('{"error":{"code":-32602,"message":"No page \\"home\\" here"}}')).toBe(
+      'No page "home" here',
+    )
+    expect(
+      why('{\n  "isError": true,\n  "content": [{ "type": "text", "text": "Not found" }]\n}'),
+    ).toBe('Not found')
+    expect(why('[{"error":"Sign in first\\nthen again"}]')).toBe('Sign in first')
+    expect(why('The page [home] is gone')).toBe('The page [home] is gone')
+  })
+
+  it('is not what the agent writes over every answer', () => {
+    expect(why('Script failed\nWall time 0.1 seconds\nOutput:\n\nThe file is gone')).toBe(
+      'The file is gone',
+    )
+  })
+})
+
 describe('a script that runs the tools', () => {
   const script = (text: string, output = 'Script completed\nOutput:\nok') => ({
     text: `exec\n\n${text}\n\n${output}`,
