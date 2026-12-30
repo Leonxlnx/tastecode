@@ -43,6 +43,14 @@ const NEXT = /^\s*(?:&&|;|\r?\n)\s*/
 
 type Word = { text: string; from: number; end: number; quoted: boolean }
 
+/** What is only itself in a word, by the quotes around it: taken as one piece, not by letters. */
+const PLAIN = { '': /[^\s;|&<>'"\\]+/y, "'": /[^']+/y, '"': /[^"\\`]+/y }
+function plainAt(line: string, at: number, quote: keyof typeof PLAIN): string {
+  const find = PLAIN[quote]
+  find.lastIndex = at
+  return find.exec(line)?.[0] ?? ''
+}
+
 /**
  * The word at a place of a line, without its quotes, however they are written: one kind inside
  * the other, escaped by a backslash, a backtick or by being doubled, or pieces put together
@@ -56,6 +64,10 @@ function wordAt(line: string, at: number): Word | undefined {
   let text = ''
   let quoted = false
   while (i < line.length) {
+    const piece = plainAt(line, i, '')
+    text += piece
+    i += piece.length
+    if (i >= line.length) break
     const char = line[i]!
     const next = line[i + 1] ?? ''
     if (/[\s;|&<>]/.test(char)) break
@@ -63,6 +75,10 @@ function wordAt(line: string, at: number): Word | undefined {
       quoted = true
       i += 1
       while (i < line.length) {
+        const plain = plainAt(line, i, char)
+        text += plain
+        i += plain.length
+        if (i >= line.length) break
         const inner = line[i]!
         const after = line[i + 1] ?? ''
         if (inner === char && after === char) i += 1
@@ -275,8 +291,13 @@ function inBrackets(script: string, open: string, close: string): string | undef
   return undefined
 }
 
+/** How such a step begins: most commands begin with none, and are looked at no further. */
+const PREPARES =
+  /^(?:[#<[$@.&(]|(?:set|chcp|echo|setlocal|source|cd|chdir|sl|pushd|push-location|env|cross-env|export|\/usr\/bin\/env)\b|[a-z_]\w*=)/i
+
 /** Without one step of its preparation, the first; the same text when it starts with none. */
 function withoutSetup(script: string, cwd: string): string {
+  if (!PREPARES.test(script)) return script
   for (const one of SETS_UP) {
     const found = one.exec(script)?.[0]
     if (found) return script.slice(found.length)
