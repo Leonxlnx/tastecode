@@ -28,8 +28,10 @@ export type Task = {
   /** A live task's chat and its agent's own id for it: what a Stop names. Never read back
       out of `id`. None: a command of the turn itself, which ends with that. */
   live?: { threadId: string; taskId: string }
-  /** The step of the chat it is, or that started it. */
+  /** The row of the step of the chat it is, or that started it. */
   step?: string
+  /** Its step is the task itself, not just the one that left it running. */
+  own?: boolean
   command: string
   /** The command, where `command` is the agent's words for it. */
   runs?: string
@@ -222,6 +224,10 @@ const atWork = (chat: string | undefined) => {
   return state === 'running' || state === 'waiting'
 }
 
+/** Whether its step is the task itself: what that prints, and how it ended, is the task's. */
+export const isStep = (task: Task) =>
+  task.step !== undefined && (task.own ?? task.step === (task.live?.taskId ?? task.step))
+
 /** An ended task by all that is known of its end: what was said before and no longer is, goes. */
 function endedBy(task: Task, end: EndedTaskRow): Task {
   const { stopping, problem: _problem, unseen: _unseen, code, why, ...rest } = task
@@ -240,7 +246,7 @@ function endedBy(task: Task, end: EndedTaskRow): Task {
     }
   if (stopping || task.status === 'stopped') return { ...next, status: 'stopped' }
   // Its own step said how, for a task that is one.
-  if (!running(task) && task.step !== undefined && task.step === task.live?.taskId)
+  if (!running(task) && isStep(task))
     return { ...next, status: task.status, ...(code ? { code } : {}), ...(why ? { why } : {}) }
   return { ...next, status: 'ended', ...(end.code === undefined ? {} : { code: end.code }) }
 }
@@ -349,13 +355,15 @@ function told(task: Task, now: number): Task {
     const last = seenAt.get(task.id) ?? task.started
     return busy || now - last < GRACE_MS ? task : { ...task, status: 'ended', ended: last }
   }
-  const own = step.id === (task.live?.taskId ?? task.step)
+  // Its row can have begun as another step's, whose id it keeps (the script that started it).
+  const named = task.live?.taskId ?? task.step
+  const own = step.id === named || step.step === named
   let next = task
   const put = (to: Partial<Task>) => {
     next = { ...next, ...to }
   }
   if (task.reading) put({ reading: false })
-  if (task.step !== step.id) put({ step: step.id })
+  if (task.step !== step.id || (task.own ?? false) !== own) put({ step: step.id, own })
   const words = plain(commandOf(step))
   if (words && words !== task.command && !task.runs) {
     // The list's name for it is the command itself, cut to fit or on one line: the step has all.

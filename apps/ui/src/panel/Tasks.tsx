@@ -21,6 +21,7 @@ import { endedGroups, runningFirst } from './taskOrder'
 import { Todos } from './Todos'
 import {
   clearFinished,
+  isStep,
   oneLine,
   shownLine,
   stopTask,
@@ -301,8 +302,6 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
   const listed = useSummary(task.chat ?? null) !== null
   const all = scriptOf(task.runs ?? task.command)
   const last = task.output.at(-1)
-  // Its step is the task itself, not just the one that left it running.
-  const prints = task.step !== undefined && task.step === (task.live?.taskId ?? task.step)
 
   useLayoutEffect(() => {
     const el = out.current
@@ -328,7 +327,9 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
       ) : (
         !task.reading && (
           <p className="yl-task__none">
-            {task.status === 'running' && prints ? 'No output yet.' : 'Its output isn’t kept here.'}
+            {task.status === 'running' && isStep(task)
+              ? 'No output yet.'
+              : 'Its output isn’t kept here.'}
           </p>
         )
       )}
