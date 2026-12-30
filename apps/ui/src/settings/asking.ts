@@ -8,26 +8,30 @@ const TOKEN =
  * place instead of a line break, and after a change of width it says the new one, paints the whole
  * screen anew and then puts the cursor back, so what was sent last need not be the line that waits.
  */
-function cursorLine(output: string): string {
+export function cursorLine(output: string): string {
   const lines: string[] = []
   let row = 0
   let column = 0
   let width = Infinity
-  for (const [token, numbers = '', code] of output.matchAll(TOKEN)) {
-    if (token === '\n') row++
+  /** The rows that go on from the one above, which was full. */
+  const goesOn = new Set<number>()
+  for (const [token, numbers = '', code] of output.slice(-4000).matchAll(TOKEN)) {
+    if (token === '\n') goesOn.delete(++row)
     else if (token === '\r') column = 0
     else if (code === 'H') {
       const [down, right] = numbers.split(';').map(Number)
       row = (down || 1) - 1
       column = (right || 1) - 1
-    } else if (code === 'J' && numbers === '2') lines.length = 0
-    else if (code === 'K') lines[row] = (lines[row] ?? '').slice(0, column)
+    } else if (code === 'J' && numbers === '2') {
+      lines.length = 0
+      goesOn.clear()
+    } else if (code === 'K') lines[row] = (lines[row] ?? '').slice(0, column)
     else if (code === 't') width = Number(/^8;\d+;(\d+)$/.exec(numbers)?.[1]) || width
     else if (!token.startsWith('\u001b')) {
       // What is longer than the screen is wide goes on in the next line.
       for (let rest = token; rest;) {
         if (column >= width) {
-          row++
+          goesOn.add(++row)
           column = 0
         }
         const part = rest.slice(0, width - column)
@@ -38,11 +42,11 @@ function cursorLine(output: string): string {
       }
     }
   }
-  return (lines[row] ?? '').slice(0, column)
+  let line = (lines[row] ?? '').slice(0, column)
+  for (; goesOn.has(row); row--) line = (lines[row - 1] ?? '') + line
+  return line
 }
 
-/** Whether the tool printed a question last ("Paste the code:") and waits at the end of its line. */
-export function isAsking(output: string): boolean {
-  const line = cursorLine(output.slice(-4000))
-  return /\p{L}.*[:?>❯›]\s*$/u.test(line) && !line.includes('://')
-}
+/** Whether the cursor waits at the end of a question ("Paste the code:"). */
+export const isQuestion = (line: string) =>
+  /\p{L}.*[:?>❯›]\s*$/u.test(line) && !line.includes('://')

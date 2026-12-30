@@ -3,7 +3,7 @@ import type { Agent, AgentAccount, SignInTerminal } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isAsking } from './asking'
+import { cursorLine, isQuestion } from './asking'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./SignInScreen', () => ({ default: () => <div data-screen="" /> }))
@@ -26,6 +26,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+const isAsking = (output: string) => isQuestion(cursorLine(output))
 const agent = { id: 'acp:any', name: 'Any agent' } as Agent
 const show = async (terminal: Partial<SignInTerminal>) => {
   const account = {
@@ -49,6 +50,20 @@ describe('a sign-in under way', () => {
       label: 'Any agent asks something',
       about: 'Sign in on its page, then answer below.',
       open: 'true',
+    })
+  })
+
+  it('keeps the question in sight while its answer is typed, until it was sent', async () => {
+    const asked = `Open ${url}\r\nPaste the code here: `
+    await show({ url, output: asked })
+    expect(await show({ url, output: `${asked}WXYZ` })).toMatchObject({ open: 'true' })
+    // One longer than its terminal is wide goes on in the next line of it.
+    const long = `\u001b[8;12;40t\u001b[H${asked}${'WXYZ'.repeat(20)}`
+    expect(await show({ url, output: long })).toMatchObject({ open: 'true' })
+    expect(await show({ url, output: `${asked}WXYZ-9\r\n` })).toEqual({
+      label: 'Finish signing in in your browser',
+      about: 'This page goes on by itself once you are done.',
+      open: 'false',
     })
   })
 
