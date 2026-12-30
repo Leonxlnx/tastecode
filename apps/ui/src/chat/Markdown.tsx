@@ -13,7 +13,7 @@
  * in code, a link or the text, opens in the panel's Files once the reply has settled
  * (features/links). It never takes the window anywhere. Styles: chat.css.
  */
-import { useContext, useEffect, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, type ReactNode } from 'react'
 import {
   FileLink,
   FilesRoot,
@@ -232,10 +232,19 @@ function addressIn(text: string): string {
 /** Punctuation that sits close against a code span before it. */
 const TIGHT_AFTER = /^[,.:;!?)\]]$/
 
-/** `root`: the chat's folder, once the text has settled: files it names become links. */
-function inline(text: string, key = '', root: string | null = null): ReactNode[] {
+/** `root`: the chat's folder, once the text has settled: files it names become links. `linked`:
+    the words of a link, where an address (`[https://…](https://…)`) or a badge is no second one. */
+function inline(text: string, key = '', root: string | null = null, linked = false): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0
+  const link = (k: string, url: string, children: ReactNode) =>
+    linked ? (
+      <Fragment key={k}>{children}</Fragment>
+    ) : (
+      <WebLink key={k} url={url}>
+        {children}
+      </WebLink>
+    )
   const words = (piece: string, at: number) =>
     root ? out.push(...proseFiles(piece, root, `${key}${at}`)) : out.push(piece)
   for (const match of text.matchAll(INLINE)) {
@@ -284,37 +293,27 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
       out.push(
         root && file ? (
           <FileLink key={k} root={root} file={file}>
-            {inline(name, `${k}.`)}
+            {inline(name, `${k}.`, null, true)}
           </FileLink>
         ) : (
-          <WebLink key={k} url={target}>
-            {inline(name, `${k}.`)}
-          </WebLink>
+          link(k, target, inline(name, `${k}.`, null, linked || Boolean(webLinkKind(target))))
         ),
       )
-    } else if (angled !== undefined)
-      out.push(
-        <WebLink key={k} url={angled}>
-          {angled}
-        </WebLink>,
-      )
+    } else if (angled !== undefined) out.push(link(k, angled, angled))
     else if (bare !== undefined) {
       const address = addressIn(bare)
-      out.push(
-        <WebLink key={k} url={address}>
-          {address}
-        </WebLink>,
-      )
+      out.push(link(k, address, address))
       if (address.length < bare.length) out.push(bare.slice(address.length))
     } else if (both !== undefined)
       out.push(
         <strong key={k}>
-          <em>{inline(both, `${k}.`, root)}</em>
+          <em>{inline(both, `${k}.`, root, linked)}</em>
         </strong>,
       )
-    else if (bold !== undefined) out.push(<strong key={k}>{inline(bold, `${k}.`, root)}</strong>)
-    else if (struck !== undefined) out.push(<s key={k}>{inline(struck, `${k}.`, root)}</s>)
-    else if (em !== undefined) out.push(<em key={k}>{inline(em, `${k}.`, root)}</em>)
+    else if (bold !== undefined)
+      out.push(<strong key={k}>{inline(bold, `${k}.`, root, linked)}</strong>)
+    else if (struck !== undefined) out.push(<s key={k}>{inline(struck, `${k}.`, root, linked)}</s>)
+    else if (em !== undefined) out.push(<em key={k}>{inline(em, `${k}.`, root, linked)}</em>)
     else if (whole.startsWith('<br')) out.push(<br key={k} />)
     else if (tag !== undefined) {
       const Tag = tag as 'kbd' | 'sub' | 'sup'

@@ -182,6 +182,19 @@ describe('a link', () => {
     expect(links(page)).toEqual([['b', 'https://b.example']])
   })
 
+  it('is one link where its words are an address or a badge', () => {
+    const page = drawn(
+      '[https://a.example](https://a.example), [](https://b.example), [![Build](https://c.example/x.svg)](https://c.example) and [https://d.example](docs/d.md).',
+    )
+    expect(page.querySelector('a a')).toBeNull()
+    expect(links(page)).toEqual([
+      ['https://a.example', 'https://a.example'],
+      ['https://b.example', 'https://b.example'],
+      ['Build', 'https://c.example'],
+      ['https://d.example', 'https://d.example'],
+    ])
+  })
+
   it('names a picture among words, without its exclamation mark', () => {
     const page = drawn('From the web ![a chart](https://example.com/a.png) here, ![](out/b.png).')
     expect(texts(page, 'p')).toEqual(['From the web a chart here, out/b.png.'])
