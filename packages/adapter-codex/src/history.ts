@@ -28,7 +28,7 @@ import {
   type UnreadableRollout,
   withoutTwins,
 } from './compressed-rollout.js'
-import { object, timestamp } from './history-values.js'
+import { object, sessionOrigin, timestamp, type SavedSession } from './history-values.js'
 import {
   allowedFile,
   jsonLines,
@@ -115,12 +115,12 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
   const known = new Map<string, ProviderHistorySession>()
   /** Every rollout of a session that Codex continued in a new file, oldest first. */
   const parts = new Map<string, SessionPart[]>()
-  const headers = new Map<string, { revision: string; session: ProviderHistorySession | null }>()
+  const headers = new Map<string, { revision: string; session: SavedSession | null }>()
   // The server lists again on every background refresh. Unchanged stores and rollouts
   // reuse their previous results instead of re-reading the index and rehashing sessions.
   let index: (Signature & { state: StateIndex | undefined }) | undefined
   let sidecar: (Signature & { names: SessionNames }) | undefined
-  const results = new Map<string, { inputs: readonly unknown[]; session: ProviderHistorySession }>()
+  const results = new Map<string, { inputs: readonly unknown[]; session: SavedSession }>()
   let stats: { at: number; files: Map<string, SavedFile> } | undefined
   let listing: Promise<ProviderHistorySession[]> | undefined
   /** Every rollout the last listing found. */
@@ -186,8 +186,8 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
           let indexed = byKey.get(rolloutKey(saved.file))
           // Opening every rollout at startup read the first chunk of thousands of
           // transcripts. The index already carries everything the header would add.
-          let header: ProviderHistorySession | null | undefined
-          if (indexed?.internal === undefined) {
+          let header: SavedSession | null | undefined
+          if (indexed?.origin === undefined) {
             const cached = headers.get(saved.file)
             header = cached?.revision === revision ? cached.session : await readHeader(saved)
             headers.set(saved.file, { revision, session: header })
@@ -654,7 +654,7 @@ function standingRollouts() {
 const rolloutName = (file: string): string => path.basename(plainPath(file))
 const stampOf = (info: Stats): string => `${info.size}:${info.mtimeMs}`
 
-type SessionPart = { saved: SavedFile; session: ProviderHistorySession }
+type SessionPart = { saved: SavedFile; session: SavedSession }
 /** A rollout, or what it held when another one went on from it. */
 type RolloutPart = { file: string; end?: RolloutEnd }
 
@@ -686,11 +686,14 @@ function sessionParts(files: SessionPart[]): SessionPart[] {
 }
 
 /** One chat for all rollouts of a session; the newest file says where it is and what it is called. */
-function joinedSession(ordered: SessionPart[]): ProviderHistorySession {
+function joinedSession(ordered: SessionPart[]): SavedSession {
   const newest = ordered.at(-1)!.session
   if (ordered.length === 1) return newest
+  const { startedByProgram: _, ...rest } = newest
   return {
-    ...newest,
+    ...rest,
+    // One that a person began, or went on with, is that person's.
+    ...(ordered.every(({ session }) => session.startedByProgram) ? { startedByProgram: true } : {}),
     createdAt: Math.min(...ordered.map(({ session }) => session.createdAt)),
     updatedAt: Math.max(...ordered.map(({ session }) => session.updatedAt)),
     revision: createHash('sha256')
@@ -723,18 +726,20 @@ function describeSession(
   saved: SavedFile,
   revision: string,
   indexed: IndexedSession | undefined,
-  header: ProviderHistorySession | null | undefined,
+  header: SavedSession | null | undefined,
   named: SessionName | undefined,
-): ProviderHistorySession {
+): SavedSession {
   // `name` is the native user-facing title; `title`/`preview` can contain the full prompt.
   // A newer sidecar record can precede the matching SQLite rename transaction.
   const title =
     named && (!indexed?.name || named.updatedAt > session.updatedAt)
       ? named.title
       : (indexed?.name ?? session.title)
+  const origin = indexed?.origin ?? header
   return {
     ...session,
-    ...((indexed?.internal ?? header?.internal) ? { internal: true } : {}),
+    ...(origin?.internal ? { internal: true } : {}),
+    ...(origin?.startedByProgram ? { startedByProgram: true } : {}),
     title,
     updatedAt: Math.max(session.updatedAt, named?.updatedAt ?? 0, saved.mtimeMs),
     revision: createHash('sha256')
@@ -842,7 +847,7 @@ async function sessionNames(home: string): Promise<SessionNames> {
   return result
 }
 
-async function readHeader(saved: SavedFile): Promise<ProviderHistorySession | null> {
+async function readHeader(saved: SavedFile): Promise<SavedSession | null> {
   // Native rollouts start with metadata. Stop before loading the actual transcript.
   let scanned = 0
   for await (const record of jsonLines(saved.file)) {
@@ -863,7 +868,7 @@ async function readHeader(saved: SavedFile): Promise<ProviderHistorySession | nu
       revision: `${saved.size}:${saved.mtimeMs}`,
       locator: saved.file,
       archived: saved.archived,
-      ...('subagent' in object(payload.source) ? { internal: true } : {}),
+      ...sessionOrigin(payload.source),
     }
   }
   return null
