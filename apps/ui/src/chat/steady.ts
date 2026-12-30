@@ -15,6 +15,7 @@
  * reply; formulas are held by math.ts until they are whole, and stepped over here like code.
  */
 import { closesFence, fenceAt } from './fence'
+import { plain } from './marks'
 import { INLINE_MATH } from './math'
 
 const FORMULA = new RegExp(INLINE_MATH, 'y')
@@ -107,14 +108,24 @@ function rowBegun(lines: readonly string[], at: number): boolean {
 function steadyWords(line: string): string | null {
   /** Bold, italics and struck words that are open, and where their words start. */
   const open: { mark: string; from: number }[] = []
+  const close = (words: string) =>
+    open
+      .toReversed()
+      .reduce(
+        (out, { mark, from }) =>
+          out.length > from ? out + mark : out.slice(0, from - mark.length),
+        words,
+      )
   /** The line up to here, what's open closed; `more`: said in place of what follows. */
   const end = (upTo: number, more = '') => {
-    let out = line.slice(0, upTo) + more
+    const written = line.slice(0, upTo) + more
+    if (!open.length) return written
     // A close that has half arrived (`**bold*`) is none of the words.
-    if (open.length && !more) out = out.replace(/[*~\s]+$/, '')
-    for (const { mark, from } of open.toReversed())
-      out = out.length > from ? out + mark : out.slice(0, from - mark.length)
-    return out
+    const closed = close(more ? written : written.replace(/[*~\s]+$/, ''))
+    // Where the answer's own rules (marks.ts) take none of it for a mark, as in
+    // `f(*args, **kwargs)`, what closes it would stand there as stars nobody wrote.
+    const shown = plain(more ? close(`${line.slice(0, upTo)}x`) : closed)
+    return /[*~]$/.test(shown) ? written : closed
   }
   for (let at = 0; at < line.length;) {
     const char = line[at]!

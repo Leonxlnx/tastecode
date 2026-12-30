@@ -120,6 +120,8 @@ describe('stars and lines that are no marks', () => {
     'So 2*3*4 and x**2 + y**2 stay.',
     'Uses __dirname and __filename, __init__ and __tests__/a.',
     'Every *.{js,ts} next to *.json.',
+    'Call f(*args, **kwargs) and g(*args, **kwargs) too.',
+    'So char **argv, **envp and int *p, *q.',
   ])
     it(`shows them: ${words}`, () => {
       const page = drawn(words)
@@ -133,6 +135,13 @@ describe('stars and lines that are no marks', () => {
     )
     expect(texts(page, 'strong')).toEqual(['.env', '/api/users', 'new', 'that one', 'API'])
     expect(texts(page, 'em')).toEqual(['this', 'those'])
+  })
+
+  it('marks the words after a pair of stars that was none', () => {
+    const page = drawn('Pass *args and **kwargs to it, *not* **options**. **Note: **this.')
+    expect(texts(page, 'p')).toEqual(['Pass *args and **kwargs to it, not options. Note: this.'])
+    expect(texts(page, 'strong')).toEqual(['options', 'Note: '])
+    expect(texts(page, 'em')).toEqual(['not'])
   })
 
   it('marks both ways at once, and one in the other', () => {

@@ -162,3 +162,20 @@ describe('the last line of what has arrived', () => {
       expect(steadyEnd(text)).toBe(text)
   })
 })
+
+describe('stars that stay stars', () => {
+  it('get none beside them that nobody wrote while the line arrives', () => {
+    const line =
+      'Call f(*args, **kwargs) and g(*args, **kwargs), char **argv, **envp, int *p, *q; all *.ts, *.tsx in src/**/*.css, **/*.md and **not `a*b`** more, *so* it is.'
+    const stars = (text: string) => text.split('*').length
+    for (let to = 1; to <= line.length; to++) {
+      const { container, unmount } = render(<Markdown text={line.slice(0, to)} live />)
+      expect(stars(container.textContent!), line.slice(0, to)).toBeLessThanOrEqual(
+        stars(line.slice(0, to)),
+      )
+      if (!line.slice(0, to).endsWith('*'))
+        expect(container.textContent!.trimEnd(), line.slice(0, to)).not.toMatch(/\*$/)
+      unmount()
+    }
+  })
+})
