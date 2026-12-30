@@ -191,7 +191,7 @@ pasted into the release body of v0.6.0.
   until everything stops. Syntax reads it in parts until all of it is in the chat, and a message
   you send meanwhile doesn't wait for that.
 - Codex sessions that Codex has compressed, which it does with those nobody used for a week, can
-  be brought in, read and continued.
+  be brought in, read, continued and moved to another account.
 - Going back to before a message in a very long chat holds up your other chats far less. Moving
   such a chat to another agent, or opening a side chat from it, no longer takes all of it into
   memory: the agent gets the newest part, and what you asked first.
@@ -235,7 +235,7 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
   shows what it had, or its oldest part, and closing Syntax meanwhile can make the reading start
   over.
 - Going back very far in a very long chat, or its Undo, can still hold up the other chats for some
-  seconds.
+  seconds. After the Undo the messages can take some seconds to show again.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
 - Cursor can't ask first. With Ask first chosen, the chat box says so: Cursor runs without asking.
@@ -409,11 +409,13 @@ from the notes if it is not seen working before the release.
   chats it cut off wait with Continue.
 - Very long chats (2026-12-30): the built server, without Electron and without the window, read a
   copy of a very long real Codex chat. Where the chat was in Syntax already, the whole reading
-  took about a minute, and seven before what one part knows was kept for the next; brought in from
-  nothing it took about two. The older server ran out of memory on that chat after 3 minutes. That
-  the message after a restore and its Undo no longer waits for all of it was measured with a
-  made-up chat. Going back, moving and side chats were measured with made-up chats of up to 700 MB
-  only.
+  took about a minute, and about four on the same afternoon before what one part knows was kept
+  for the next; brought in from nothing it took two instead of four. All rows were the same as
+  before, no turn was missing or doubled, and up to 1.6 GB of memory were in use, about 1.3 GB
+  still right after it. The server before this night's work ran out of memory on that chat after 3
+  minutes. A message sent during the reading, or after a restore and its Undo, reached a stand-in
+  agent after 2 to 3 s. Going back, moving and side chats were measured with made-up chats of up
+  to 700 MB only.
 - That programs no longer get Syntax's own variables (2026-12-30) was seen with stand-in programs,
   and in the Terminal of a packaged test build on a hosted Mac. A copy of Syntax started without
   any variables still takes the usual data folder and port.
@@ -444,9 +446,9 @@ from the notes if it is not seen working before the release.
 - Left out of the notes on purpose, as they are in the developer edition only: the 19 agents
   through ACP and "Add your own" in Settings › Agents. They were walked in a packaged test build
   on Windows with stand-ins: install, sign in, chat, approve, stop, restart. What that found is
-  repaired since, such as chats that could not go on after a restart, but was not walked again in
-  a packaged build. No real one was started for it, and eight of them (Cline, goose, Junie, Kiro,
-  Muse Code, GitLab Duo, Poolside, Stakpak) were never asked for real.
+  repaired, such as chats that could not go on after a restart, and was walked again there, but
+  for the last repairs of the evening. No real one was started for it, and eight of them (Cline,
+  goose, Junie, Kiro, Muse Code, GitLab Duo, Poolside, Stakpak) were never asked for real.
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
   written from the pull requests' descriptions, not from a QA run: none of them was checked
