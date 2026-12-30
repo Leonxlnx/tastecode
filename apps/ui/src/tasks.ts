@@ -28,8 +28,10 @@ export type Task = {
   /** A live task's chat and its agent's own id for it: what a Stop names. Never read back
       out of `id`. None: a command of the turn itself, which ends with that. */
   live?: { threadId: string; taskId: string }
-  /** The step of the chat it is, or that started it. */
+  /** The row of the step of the chat it is, or that started it. */
   step?: string
+  /** Its step is the task itself, not just the one that left it running. */
+  own?: boolean
   command: string
   /** The command, where `command` is the agent's words for it. */
   runs?: string
@@ -165,6 +167,9 @@ const running = (task: Task) => task.status === 'running'
 let tasks = host.demo ? EXAMPLES : kept.tasks.filter((task) => !running(task))
 /** What ran as the app closed: the server's first list says whether it still does. */
 let left = kept.tasks.filter(running)
+/** Commands of a turn that ran as the window went, in a chat that is at work: whether one still
+    runs, or was cut off and its chat goes on without it, only its step says (`look`). */
+let doubted: Task[] = []
 /** The list came at least once: until then nobody knows whether something runs. */
 let heard = host.demo
 const listeners = new Set<() => void>()
@@ -187,7 +192,8 @@ function keep() {
   if (host.demo) return
   const at = (keptAt = Date.now())
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ at, tasks: [...left, ...tasks].map(withoutWords) }))
+    const all = [...left, ...doubted, ...tasks]
+    localStorage.setItem(KEPT, JSON.stringify({ at, tasks: all.map(withoutWords) }))
   } catch {}
 }
 
@@ -222,6 +228,10 @@ const atWork = (chat: string | undefined) => {
   return state === 'running' || state === 'waiting'
 }
 
+/** Whether its step is the task itself: what that prints, and how it ended, is the task's. */
+export const isStep = (task: Task) =>
+  task.step !== undefined && (task.own ?? task.step === (task.live?.taskId ?? task.step))
+
 /** An ended task by all that is known of its end: what was said before and no longer is, goes. */
 function endedBy(task: Task, end: EndedTaskRow): Task {
   const { stopping, problem: _problem, unseen: _unseen, code, why, ...rest } = task
@@ -240,9 +250,32 @@ function endedBy(task: Task, end: EndedTaskRow): Task {
     }
   if (stopping || task.status === 'stopped') return { ...next, status: 'stopped' }
   // Its own step said how, for a task that is one.
-  if (!running(task) && task.step !== undefined && task.step === task.live?.taskId)
+  if (!running(task) && isStep(task))
     return { ...next, status: task.status, ...(code ? { code } : {}), ...(why ? { why } : {}) }
   return { ...next, status: 'ended', ...(end.code === undefined ? {} : { code: end.code }) }
+}
+
+/** One that ran as the app closed, and ended meanwhile. */
+const endedAway = (task: Task): Task => ({
+  ...task,
+  status: 'ended',
+  ended: Math.max(kept.at, task.started),
+  unseen: true,
+})
+
+/** What is known by now of the `doubted` ones: a row for each, or it is looked for again. */
+function settleDoubted(): Task[] {
+  const known: Task[] = []
+  doubted = doubted.filter((task) => {
+    if (tasks.some((one) => one.id === task.id)) return false
+    const { data } = chatNow(task.chat!)
+    const step = data?.loaded ? findStep(task, data.items) : undefined
+    if (!step && atWork(task.chat)) return true
+    // One that ended by itself says how (`told`); one that was cut off ended with the app.
+    known.push(step && !cutOff(data!.items, step) ? task : endedAway(task))
+    return false
+  })
+  return known
 }
 
 /** The server's list now: new ones join running, gone ones end, as `ended` says they did. */
@@ -258,11 +291,13 @@ export function heardTasks(
     if (byKey.has(task.id)) return [task]
     // Of a command of a turn the list says nothing. Where its chat is still at work only the
     // window was away, or this is a second one: its step says whether it runs (`look`).
-    if (!task.live && now - kept.at < AWAY_MS && atWork(task.chat)) return []
+    if (!task.live && now - kept.at < AWAY_MS && atWork(task.chat)) {
+      doubted.push(task)
+      return []
+    }
     // Ended while only the window was away, the server still says how, below.
     if (ends.has(task.id)) return [task]
-    const at = Math.max(kept.at, task.started)
-    return [{ ...task, status: 'ended', ended: at, unseen: true }]
+    return [endedAway(task)]
   })
   left = []
   const known = [...before.filter((task) => !tasks.some((one) => one.id === task.id)), ...tasks]
@@ -349,13 +384,15 @@ function told(task: Task, now: number): Task {
     const last = seenAt.get(task.id) ?? task.started
     return busy || now - last < GRACE_MS ? task : { ...task, status: 'ended', ended: last }
   }
-  const own = step.id === (task.live?.taskId ?? task.step)
+  // Its row can have begun as another step's, whose id it keeps (the script that started it).
+  const named = task.live?.taskId ?? task.step
+  const own = step.id === named || step.step === named
   let next = task
   const put = (to: Partial<Task>) => {
     next = { ...next, ...to }
   }
   if (task.reading) put({ reading: false })
-  if (task.step !== step.id) put({ step: step.id })
+  if (task.step !== step.id || (task.own ?? false) !== own) put({ step: step.id, own })
   const words = plain(commandOf(step))
   if (words && words !== task.command && !task.runs) {
     // The list's name for it is the command itself, cut to fit or on one line: the step has all.
@@ -396,7 +433,8 @@ export function look(now = Date.now()) {
   if (host.demo) return
   const here = currentChat()
   const { data, summary } = here ? chatNow(here) : {}
-  let next = tasks.map((task) => told(task, now))
+  const settled = doubted.length > 0 ? settleDoubted() : []
+  let next = [...settled, ...tasks].map((task) => told(task, now))
   if (here && data?.loaded && summary?.state !== 'idle')
     for (const step of runningCommands(data.items, now)) {
       const id = keyOf(here, step.id)
@@ -463,6 +501,18 @@ function watchLive() {
   window.addEventListener('pagehide', keep)
 }
 
+/** It is looked at whether anything shows the list or not. */
+let always = false
+
+/** From the app's start on, so the list has no gaps for the time the panel was closed: it is what
+    ran today, also of a turn that nobody looked in on. */
+export function startTasks() {
+  if (host.demo || always) return
+  always = true
+  watchLive()
+  window.setInterval(look, S)
+}
+
 /** Chats that were deleted: what ended of theirs goes with them, and what still runs as it ends. */
 const deleted = new Set<string>()
 
@@ -518,7 +568,7 @@ function subscribe(listener: () => void) {
   listeners.add(listener)
   if (listeners.size === 1) {
     startFeeds()
-    if (!host.demo) feeds.push(window.setInterval(look, S))
+    if (!host.demo && !always) feeds.push(window.setInterval(look, S))
   }
   return () => {
     listeners.delete(listener)

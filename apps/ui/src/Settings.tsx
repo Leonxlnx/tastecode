@@ -12,6 +12,8 @@ import {
   setWhileWorking,
   testNotification,
   useBullets,
+  useCurrentChat,
+  useSummary,
   useWhileWorking,
   type NotifyLevel,
   type WhileWorking,
@@ -660,7 +662,9 @@ export function Field({
 
 function useFolder() {
   const workspace = useWorkspace()
-  const real = settingsProjectOf(workspace)
+  // Settings lies over the chat one works in, so what is added here is added to its project.
+  const chat = useSummary(useCurrentChat())
+  const real = settingsProjectOf(workspace, chat?.cwd)
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
 

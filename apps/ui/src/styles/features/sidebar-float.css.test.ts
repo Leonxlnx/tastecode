@@ -23,6 +23,16 @@ it('asks for the widths that aren’t handed down before it goes by them', () =>
       if (kept.includes(name!)) expect(body).toContain(`${name}: inherit`)
 })
 
+it('has the room for it over the page, and over a panel in front of the page', () => {
+  const page = /\n\.nd-main > \.yl-page \{([^}]*)\}/.exec(read('../desktop.css'))![1]!
+  expect(page).toContain('--yl-said-h: inherit')
+  expect(page).toMatch(/inset:\s*var\(--yl-said-h\) 0 0/)
+  const panel = /data-cramped\]\) \.yl-panel__card \{([^}]*)\}/.exec(read('../panel.css'))![1]!
+  expect(panel).toContain('padding-top: var(--yl-said-h)')
+  // From the top of the card on, so what it takes there is its own height.
+  expect(read('sidebar.css')).toMatch(/\n\.f-sidebar-float \{[^}]*top:\s*var\(--nd-head-h\);/)
+})
+
 it('stands under Settings: over it, it covered a row’s choice for as long as the server was away', () => {
   const layer = (css: string) => Number(/z-index:\s*(\d+)/.exec(css)?.[1])
   const line = /\n\.f-sidebar-float \{([^}]*)\}/.exec(read('sidebar.css'))![1]!

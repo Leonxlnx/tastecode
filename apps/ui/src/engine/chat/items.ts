@@ -648,7 +648,8 @@ function helper(id: string, item: Item, agent: Subagent): ToolRow {
     state:
       agent.state === 'running'
         ? 'running'
-        : agent.state === 'completed' && item.status !== 'failed'
+        : // One that was stopped, by you or as the app closed, did not fail: `helper` says so.
+          agent.state === 'interrupted' || (agent.state === 'completed' && item.status !== 'failed')
           ? 'done'
           : 'failed',
     ...output,

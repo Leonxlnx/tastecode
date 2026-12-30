@@ -67,6 +67,11 @@
   transition: --yl-on-x 320ms var(--nd-glide);
 }
 
+/* In front of the page the panel makes the room (desktop.css, .yl-page). */
+.nd:is([data-wide], [data-cramped]) .yl-panel__card {
+  padding-top: var(--yl-said-h);
+}
+
 .nd .nd-views {
   right: max(
     calc(var(--yl-controls-w) + var(--nd-card-inset) + 36px),

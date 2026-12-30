@@ -24,6 +24,10 @@ vi.mock('../host', () => ({
 }))
 const sendMessage = vi.hoisted(() => vi.fn(() => 'new-chat'))
 const setChatSetup = vi.hoisted(() => vi.fn())
+const there = vi.hoisted(() => ({
+  efforts: [] as string[],
+  effort: undefined as string | undefined,
+}))
 vi.mock('./store', async (actual) => ({
   ...(await actual<typeof import('./store')>()),
   sendMessage,
@@ -36,7 +40,7 @@ vi.mock('../models', async (actual) => ({
       id: 'claude-code',
       name: 'Claude Code',
       logo: '',
-      models: [{ id: 'm1', model: 'm1', name: 'Model', efforts: [], default: true }],
+      models: [{ id: 'm1', model: 'm1', name: 'Model', ...there, default: true }],
     },
   ],
 }))
@@ -63,6 +67,7 @@ beforeEach(() => {
   setChatSetup.mockClear()
   onSay.mockClear()
   agentList.current = []
+  Object.assign(there, { efforts: [], effort: undefined })
   setFast(false)
   setMode('ultracode', false)
 })
@@ -114,6 +119,53 @@ describe('carrying a failed chat on in another agent', () => {
     ])
     expect(sent[2]).toMatchObject({ agent: 'claude-code', model: 'm1' })
     expect(onOpen).toHaveBeenCalledWith('new-chat')
+  })
+
+  it('carries its effort along, not the least the other agent starts on', async () => {
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    const model = { id: 'gpt-5', name: 'GPT-5', efforts: ['low', 'high', 'max'], default: true }
+    const account = { id: 'default', name: 'Personal', email: 'user@example.com' }
+    agentList.current = [
+      {
+        id: 'codex',
+        name: 'Codex',
+        active: 'default',
+        installed: true,
+        accounts: [{ ...account, signedIn: true, standing: 'ready', limits: [] }],
+        models: [model],
+      } as unknown as Agent,
+    ]
+    Object.assign(there, { efforts: ['low', 'medium', 'high', 'ultra'], effort: 'low' })
+    const items: ChatItem[] = [
+      { id: 'u1', kind: 'user', at: 1, parts: [{ text: 'Finish feature' }] },
+      { id: 't1', kind: 'turn', state: 'failed', ms: 10, files: [] },
+    ]
+    const chat = { id: 'c-max', agent: 'codex', state: 'failed', cwd: 'E:/repo' }
+    const starts = async (effort: string) => {
+      const info = { setup: { agent: 'codex', model: 'gpt-5', effort, mode: 'ask' } }
+      await act(async () =>
+        root!.render(
+          <ContinueRow
+            chat={chat as unknown as ChatSummary}
+            info={info as unknown as ChatInfo}
+            items={items}
+            onSay={onSay}
+            onOpen={vi.fn()}
+          />,
+        ),
+      )
+      await act(async () => {
+        box.querySelector<HTMLButtonElement>('[data-pick="claude-code"]')!.click()
+        await new Promise((done) => setTimeout(done, 0))
+      })
+      return (sendMessage.mock.lastCall as unknown as { effort: string }[])[2]!.effort
+    }
+    expect(await starts('max')).toBe('ultra')
+    expect(await starts('high')).toBe('high')
+    // None said: what the other agent starts on by itself.
+    expect(await starts('')).toBe('low')
   })
 
   it('keeps a worktree chat isolated on its branch, and moves it to another account itself (S031)', async () => {

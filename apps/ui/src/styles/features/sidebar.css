@@ -11,17 +11,18 @@
   margin: 0 8px;
 }
 
-/* The same line while the sidebar is closed: over the page, under its head, on a menu's surface.
+/* The same line while the sidebar is closed: at the page's top, on a menu's surface. The page goes
+   down by its height (desktop.css, .yl-page): under the page's head it lay over the first message.
    Settings covers it (settings-sheet.css), as it covers the sidebar: it stood on a row's choice. */
 .f-sidebar-float {
   position: absolute;
   z-index: 56;
-  top: calc(var(--nd-head-h) + 52px);
+  top: var(--nd-head-h);
   right: 0;
   left: 0;
   display: grid;
   justify-items: center;
-  padding: 0 16px;
+  padding: 10px 16px 0;
   opacity: 0;
   translate: 0 -6px;
   pointer-events: none;
@@ -43,7 +44,7 @@
 }
 
 .f-sidebar-float__inner {
-  max-width: min(360px, 100%);
+  max-width: min(480px, 100%);
   padding: 0 4px;
   border: 0.5px solid var(--yl-menu-edge);
   border-radius: var(--yl-r-panel);

@@ -51,6 +51,14 @@ describe("a group of steps' closed header", () => {
     )
   })
 
+  it('says that you were asked, not that a tool was used', () => {
+    const ask = row({ tool: 'other', title: 'Ask a question' })
+    expect(summary([ask])).toBe('Asked you a question')
+    expect(summary([row({ tool: 'run', title: 'Run', detail: 'ls' }), ask, ask])).toBe(
+      'Ran 1 command, asked you 2 questions',
+    )
+  })
+
   it('says how many of the subagents failed, and calls a workflow a workflow', () => {
     const agent = (over: Partial<Tool> = {}) => row({ tool: 'agent', title: 'Subagent', ...over })
     expect(summary([agent(), agent(), agent({ state: 'failed' })])).toBe(
@@ -59,6 +67,14 @@ describe("a group of steps' closed header", () => {
     const flow = agent({ name: 'Workflow', title: 'Workflow' })
     expect(summary([flow])).toBe('Started 1 workflow')
     expect(summary([agent(), flow])).toBe('Started 1 subagent, started 1 workflow')
+  })
+
+  it('does not say of a step that was not allowed that it was done', () => {
+    const run = (state: Tool['state']) => row({ tool: 'run', title: 'Run', detail: 'ls', state })
+    expect(summary([run('done'), run('denied'), run('denied')])).toBe(
+      'Ran 1 command, 2 steps not allowed',
+    )
+    expect(summary([run('denied')])).toBe('1 step not allowed')
   })
 
   it('says a look at running work only of steps that are nothing else', () => {

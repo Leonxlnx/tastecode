@@ -17,6 +17,7 @@ import { startThemes } from './features/themes/store'
 import { startCloseSide } from './features/tabs/closeSide'
 import { finishDeletions } from './features/sidechat/later'
 import { Recover } from './Recover'
+import { startTasks } from './tasks'
 import { startTheme } from './theme'
 import { warmShaders } from './warm'
 import { isMainWindow } from './windowKind'
@@ -34,6 +35,8 @@ startRenderMark()
 if (isMainWindow()) startResumes()
 // The agent tools app_read and app_change are answered by the main window only (features/appctl).
 if (isMainWindow()) startAppAnswers()
+// What agents leave running, and a turn's long commands, are listed from the start (tasks.ts).
+if (isMainWindow()) startTasks()
 // A side chat deleted just before its window closed is deleted by the main window (sidechat/later.ts).
 if (isMainWindow()) finishDeletions()
 window.yolren?.onFullScreen?.((full) => {

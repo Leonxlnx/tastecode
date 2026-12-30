@@ -268,6 +268,16 @@ describe("the project Settings' Skills and Connections pages read", () => {
     expect(store.settingsProjectOf(seen.now!)?.id).toBe(APP)
   })
 
+  it('is the project of the chat in front, whichever was picked for a new one', async () => {
+    const { store, seen, tell } = await workspace()
+    tell([place(APP, 'The app'), place(SITE, 'site')])
+    await act(() => store.chooseProject(APP))
+    expect(store.settingsProjectOf(seen.now!, SITE)?.id).toBe(SITE)
+    // A chat in a folder that is no project, or in none.
+    expect(store.settingsProjectOf(seen.now!, 'E:\\elsewhere')?.id).toBe(APP)
+    expect(store.settingsProjectOf(seen.now!, '')?.id).toBe(APP)
+  })
+
   it('is the picked project, and none without any project', async () => {
     const { store, seen, tell } = await workspace()
     tell([])

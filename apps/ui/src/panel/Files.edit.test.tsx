@@ -210,6 +210,23 @@ afterEach(async () => {
   place.remove()
 })
 
+it('finds in a file too long to edit, with what says so in sight', async () => {
+  put(`${A}/big.ts`, 'const needle = 1\n'.repeat(50), { truncated: true })
+  await draw()
+  await openFile(`${A}/big.ts`)
+  const text = place.querySelector<HTMLElement>('.cm-content')!
+  // Pressed, it takes the focus as any text here does, and with it Ctrl F.
+  text.focus()
+  expect(document.activeElement).toBe(text)
+  const key = { key: 'f', keyCode: 70, ctrlKey: true, bubbles: true, cancelable: true }
+  await act(async () => text.dispatchEvent(new KeyboardEvent('keydown', key)))
+  expect(place.querySelector('.yl-edfind')).not.toBeNull()
+  // The text scrolls in the room it has: its foot and that note do not lie under its last line.
+  expect(place.querySelector('.yl-view__body')!.hasAttribute('data-editor')).toBe(true)
+  expect(place.querySelector('.yl-view__note')!.textContent).toContain('Too long to edit here')
+  expect(editor().state.readOnly).toBe(true)
+})
+
 describe('a file that isn’t UTF-8', () => {
   it('is saved in the encoding it was read in, and says which', async () => {
     put(`${A}/old.ini`, 'Grüße', { encoding: 'windows-1252' })

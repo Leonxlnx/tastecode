@@ -17,7 +17,6 @@ import { PUT } from './follow'
 
 const ALL = 'yl-find'
 const NOW = 'yl-find-now'
-const WIDTH = 288
 const BUTTON = 28
 const OPEN_MS = 380
 const CLOSE_MS = 260
@@ -409,9 +408,24 @@ export function FindBar({
     field.current?.focus({ preventScroll: true })
     if (reducedMotion()) return
     const timing = { duration: OPEN_MS, easing: GLIDE }
-    const covered = WIDTH - BUTTON
-    el.animate([{ width: `${BUTTON}px` }, { width: `${WIDTH}px` }], timing)
-    inner.animate([{ clipPath: clip(covered) }, { clipPath: clip(0) }], timing)
+    // As wide as the head has room for (chat.css), and laid out at that width all the way.
+    const wide = el.getBoundingClientRect().width
+    const width = `${wide}px`
+    const covered = wide - BUTTON
+    el.animate(
+      [
+        { width: `${BUTTON}px`, minWidth: 0 },
+        { width, minWidth: 0 },
+      ],
+      timing,
+    )
+    inner.animate(
+      [
+        { width, clipPath: clip(covered) },
+        { width, clipPath: clip(0) },
+      ],
+      timing,
+    )
     icon.animate([{ translate: `${covered}px 0` }, { translate: '0 0' }], timing)
     rest.animate(
       [
@@ -442,12 +456,23 @@ export function FindBar({
       easing: SHUT,
       fill: 'forwards',
     }
-    const covered = WIDTH - BUTTON
+    const wide = el.getBoundingClientRect().width
+    const width = `${wide}px`
+    const covered = wide - BUTTON
     el.animate(
-      [{ width: `${el.getBoundingClientRect().width}px` }, { width: `${BUTTON}px` }],
+      [
+        { width, minWidth: 0 },
+        { width: `${BUTTON}px`, minWidth: 0 },
+      ],
       timing,
     )
-    inner.animate([{ clipPath: clip(0) }, { clipPath: clip(covered) }], timing)
+    inner.animate(
+      [
+        { width, clipPath: clip(0) },
+        { width, clipPath: clip(covered) },
+      ],
+      { ...timing, fill: 'both' },
+    )
     icon.animate([{ translate: '0 0' }, { translate: `${covered}px 0` }], timing)
     const fade = inner.animate([{ backgroundColor: 'transparent' }], {
       duration: 120,

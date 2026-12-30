@@ -11,7 +11,8 @@ import type { ChatItem } from '@yolren/contracts'
  * Looks at the last row only, so it costs nothing per delta.
  */
 export function nowWord(items: ChatItem[], thoughts = false): 'Writing' | 'Thinking' | 'Working' {
-  const last = items[items.length - 1]
+  // A message that waits stands under what the agent does.
+  const last = items.findLast((item) => !(item.kind === 'user' && item.queued))
   if (last?.kind === 'text' && last.live) return 'Writing'
   return thoughts && last?.kind === 'thinking' && last.text ? 'Working' : 'Thinking'
 }

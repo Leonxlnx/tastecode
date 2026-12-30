@@ -4,13 +4,23 @@
  */
 import type { ChatRowOf, Row } from './rows'
 
-/** Where a step stands: its turn, its run and place in that, and the folds over it, the outer
-    one first. */
-export type StepPlace = { turn: number; run: string; at: number; of: number; folds: string[] }
+/** Where a step stands: its row (`step`), its turn, its run and place in that, and the folds over
+    it, the outer one first. */
+export type StepPlace = {
+  step: string
+  turn: number
+  run: string
+  at: number
+  of: number
+  folds: string[]
+}
 
 function inRow(row: Row, step: string): StepPlace | undefined {
   if (row.kind !== 'steps') return undefined
-  const at = row.items.findIndex((one) => one.id === step)
+  // One that was asked first, or started by a script, stands in a row with an id of its own.
+  const at = row.items.findIndex(
+    (one) => one.id === step || (one.kind === 'tool' && one.step === step),
+  )
   if (at < 0) return undefined
   const run = row.items[0]!.id
   const one = row.items[at]!
@@ -18,6 +28,7 @@ function inRow(row: Row, step: string): StepPlace | undefined {
   const parent = one.kind === 'tool' ? one.parent : undefined
   const inside = parent !== undefined && row.items.some((other) => other.id === parent)
   return {
+    step: one.id,
     turn: row.turn,
     run,
     at,
@@ -57,19 +68,17 @@ const closed = (el: Element) => el.closest('.yl-acc:not([data-open])') !== null
 export function bringStep({
   box,
   column,
-  step,
   place,
   open,
   line,
 }: {
   box: HTMLElement
   column: HTMLElement
-  step: string
   place: StepPlace
   open: (fold: string) => void
   line: () => number
 }): () => void {
-  const find = () => column.querySelector<HTMLElement>(`[data-step="${CSS.escape(step)}"]`)
+  const find = () => column.querySelector<HTMLElement>(`[data-step="${CSS.escape(place.step)}"]`)
   const there = find()
   if (!there || closed(there)) for (const fold of place.folds) open(fold)
   const began = performance.now()
