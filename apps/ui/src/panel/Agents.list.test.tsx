@@ -56,6 +56,8 @@ beforeEach(() => {
   vi.setSystemTime(T + 60 * M)
   // The test page draws no motion.
   HTMLElement.prototype.getAnimations ??= () => []
+  HTMLElement.prototype.animate ??= () =>
+    ({ cancel: () => {}, finished: Promise.resolve() }) as unknown as Animation
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
   at.stopped = []

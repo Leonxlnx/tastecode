@@ -207,6 +207,7 @@ describe('chat.helpers', () => {
         tools: 2,
         agent: 'codex',
         model: 'gpt-6-luna',
+        modelName: 'gpt-6-luna',
         on: 'Codex · gpt-6-luna',
         at: 1000,
       },
@@ -331,6 +332,7 @@ describe('chat.helpers', () => {
         source: 'claude-code',
         agent: 'claude-code',
         model: 'sonnet',
+        modelName: 'sonnet',
         on: 'Claude Code · sonnet · Default',
         transcript: 'live',
       },
@@ -449,7 +451,7 @@ describe('chat.helperStop', () => {
     expect(now()).toMatchObject({ state: 'running', stopping: true })
     expect(asked('thread.stopSubagent')).toEqual([{ threadId: 'th-2', itemId: 'c1' }])
     expect(asked('thread.interrupt')).toEqual([])
-    transport.push('thread.event', {
+    transport.emit('thread.event', {
       threadId: 'th-2',
       seq: 3,
       event: {
