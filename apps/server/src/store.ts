@@ -150,6 +150,8 @@ const BACKGROUND_WORK_SETTING = 'background-work'
 const TASK_ENDS_SETTING = 'background-task-ends'
 const GO_ON_SETTING = 'go-on-after-crash'
 const HELD_QUEUES_SETTING = 'held-queues'
+/** When the last server closed this store in order. */
+const CLOSED_AT_SETTING = 'closed-at'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
  * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
@@ -2141,6 +2143,7 @@ export class Store {
       // the next start a rebuild of recently written threads.
       const last = String(this.#lastEventSeq())
       for (const [setting] of HISTORY_INDEX_MARKS) this.#writeAppSetting.run(setting, last)
+      this.#writeAppSetting.run(CLOSED_AT_SETTING, String(Date.now()))
     } catch {}
     this.#db.close()
   }
@@ -5713,11 +5716,18 @@ export class Store {
       const at = Date.now()
       // Read before anything below writes to those chats.
       const goesOn = this.#subagentsThatGoOn(at)
+      const closed = sqliteRow<StringValueRow>(this.#readAppSetting, CLOSED_AT_SETTING)
+      const closedAt = Math.min(at, Number(closed?.value ?? 0) || 0)
       for (const [threadId, state] of this.#interruptedThreadStates(rows)) {
-        // An open turn ended when the old process last wrote to its chat (its last output),
-        // not at this restart, which can come much later.
-        const endedAt = state.openTurns.size > 0 ? this.#lastEventAt(threadId) : undefined
-        if (state.approvals.size > 0 || state.userInputs.size > 0) this.#askedWhenCut.add(threadId)
+        const asked = state.approvals.size > 0 || state.userInputs.size > 0
+        // An open turn ended with the old process, not at this restart, which can come much later.
+        // What it wrote last to its chat can be much earlier: a long command prints nothing. That
+        // is all there is when it waited for the user, or when the process noted no end.
+        const endedAt =
+          state.openTurns.size > 0
+            ? Math.max(this.#lastEventAt(threadId) ?? 0, asked ? 0 : closedAt) || undefined
+            : undefined
+        if (asked) this.#askedWhenCut.add(threadId)
         for (const event of interruptedLifecycleEvents(state, at, { endedAt })) {
           this.#appendEvent(threadId, event, at)
         }

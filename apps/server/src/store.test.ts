@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from './sqlite.js'
@@ -926,6 +926,54 @@ describe('recovering interrupted turns', () => {
       } finally {
         restarted.close()
       }
+    } finally {
+      vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('ends an interrupted turn when the app closed, however long its command said nothing', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-interrupted-silent-'))
+    const file = path.join(dir, 'harness.db')
+    const began = (store: Store, id: string, at: number) => {
+      vi.setSystemTime(at)
+      seedThread(store, id, `${id}-turn`)
+      store.append(id, lifecycleItem(`${id}-command`, `${id}-turn`, 'command'))
+    }
+    const endings = (store: Store, id: string) =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'turn.completed' ? [event.completedAt] : []))
+    try {
+      const first = new Store(file)
+      first.addProject('/repo')
+      began(first, 'works', 10_000)
+      // Waited for the user all the time: nothing worked.
+      began(first, 'asks', 11_000)
+      first.append('asks', {
+        type: 'approval.requested',
+        request: { id: 'ask', kind: 'command', createdAt: 11_000 },
+      })
+      vi.setSystemTime(2_000_000)
+      first.close()
+
+      vi.setSystemTime(3_000_000)
+      const second = new Store(file)
+      second.recoverInterruptedThreads()
+      expect(endings(second, 'works')).toEqual([2_000_000])
+      expect(endings(second, 'asks')).toEqual([11_000])
+      // This one ends by itself, and notes nothing: the note of the one before is older.
+      began(second, 'crashed', 4_000_000)
+      const lost = path.join(dir, 'lost.db')
+      for (const end of ['', '-wal']) copyFileSync(`${file}${end}`, `${lost}${end}`)
+      second.close()
+
+      vi.setSystemTime(5_000_000)
+      const third = new Store(lost)
+      third.recoverInterruptedThreads()
+      expect(endings(third, 'crashed')).toEqual([4_000_000])
+      third.close()
     } finally {
       vi.useRealTimers()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
