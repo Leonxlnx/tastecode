@@ -12,6 +12,8 @@ const fake = vi.hoisted(() => ({
   reads: 0,
   asked: [] as unknown[],
   copied: [] as string[],
+  /** How the chats of the list stand. */
+  chats: {} as Record<string, string>,
   /** Keys the picker lists and that can run now. */
   runnable: new Set<string>(['codex:gpt-5.5']),
 }))
@@ -30,6 +32,11 @@ vi.mock('../features/schedules/schedules', async (real) => {
     askWebhook: (id: string, renew = false) => fake.asked.push(['webhook', id, renew]),
   }
 })
+vi.mock('../chat/store', async (real) => ({
+  ...(await real<typeof import('../chat/store')>()),
+  useSummary: (id: string | null) =>
+    id !== null && fake.chats[id] ? { id, state: fake.chats[id] } : null,
+}))
 vi.mock('../clipboard', () => ({
   copyText: async (words: string) => void fake.copied.push(words),
 }))
@@ -476,6 +483,25 @@ describe('Settings › Schedules', () => {
     expect(states.slice(0, 2)).toEqual(['Running', 'Running'])
     expect(states[2]).toMatch(/^Next /)
     expect(el.querySelectorAll('[data-status=connected]')).toHaveLength(3)
+  })
+
+  it('says Running of one without steps for as long as the chat it started works', async () => {
+    const last = { outcome: 'started', due: 1, at: 1, chat: 'c1' } as const
+    const { next: _, ...rest } = schedule({ last })
+    const when = { kind: 'once', date: '2026-12-20', time: '10:00' } as const
+    const says = () => [
+      el.querySelector('.yl-set__state')!.textContent,
+      el.querySelectorAll('[data-status=connected]').length,
+    ]
+    const chats = async (now: string) => {
+      fake.chats = { c1: now }
+      fake.schedules = state([{ ...rest, when }])
+      await draw()
+      return says()
+    }
+    expect(await chats('running')).toEqual(['Running', 1])
+    expect(await chats('waiting')).toEqual(['Needs you', 1])
+    expect(await chats('idle')).toEqual(['Done', 0])
   })
 
   it('shows a webhook’s address only when asked, and takes no time for one', async () => {

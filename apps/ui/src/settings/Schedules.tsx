@@ -26,6 +26,7 @@ import type {
 } from '@yolren/contracts'
 import { agentsNow, useAgents, useNow } from '../agents'
 import { newSetup, runs } from '../chat/outgoing'
+import { useSummary } from '../chat/store'
 import { copyText } from '../clipboard'
 import {
   askWebhook,
@@ -351,6 +352,10 @@ function ScheduleRow({
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
   const { progress, steps } = schedule
+  /** One without steps has no `progress`: the chat it started last says whether that is at work. */
+  const { last } = schedule
+  const chat = useSummary(last?.outcome === 'started' ? last.chat : null)?.state
+  const works = chat === 'running' || chat === 'waiting'
   /** Its one time has come: nothing more does, and there is nothing to pause. */
   const over = !schedule.paused && schedule.next === undefined && schedule.when.kind === 'once'
   const state =
@@ -362,13 +367,15 @@ function ScheduleRow({
           ? 'Paused'
           : schedule.next !== undefined
             ? `Next ${dayAndTime(schedule.next, now)}`
-            : progress
-              ? 'Running'
-              : schedule.when.kind === 'webhook'
-                ? 'Started by a program'
-                : schedule.last?.outcome === 'skipped'
-                  ? 'Didn’t run'
-                  : 'Done'
+            : chat === 'waiting'
+              ? 'Needs you'
+              : progress || works
+                ? 'Running'
+                : schedule.when.kind === 'webhook'
+                  ? 'Started by a program'
+                  : last?.outcome === 'skipped'
+                    ? 'Didn’t run'
+                    : 'Done'
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -382,7 +389,7 @@ function ScheduleRow({
         >
           <span
             className="yl-set__icon yl-set__status"
-            data-status={schedule.paused || (over && !progress) ? undefined : 'connected'}
+            data-status={schedule.paused || (over && !progress && !works) ? undefined : 'connected'}
           >
             <span className="yl-set__dot" />
           </span>
