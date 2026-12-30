@@ -171,6 +171,46 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('goes on to the end when a line above what is in sight goes on the way there', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far: number[] = []
+    const follower = followEnd(box, inner, (px) => far.push(px))
+    // The last words of a fast answer came in, 400 px of them, and its turn ended: the running
+    // line above them is gone, and the browser moved the view up by its height.
+    size.tall += 400
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    size.tall -= 33
+    size.top -= 33
+    layout()
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 120; i++) {
+      frame()
+      box.dispatchEvent(new Event('scroll'))
+    }
+    expect(size.top).toBe(867)
+    expect(far.at(-1)).toBe(0)
+    follower.stop()
+  })
+
+  it('leaves the view to a hand on the scroll bar, however fast the answer comes', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 400
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    box.dispatchEvent(new Event('pointerdown'))
+    size.top -= 60
+    const at = size.top
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 20; i++) frame()
+    size.tall += 100
+    layout()
+    for (let i = 0; i < 20; i++) frame()
+    expect(size.top).toBe(at)
+    follower.stop()
+  })
+
   it('follows again when the reader scrolls back to the end', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)

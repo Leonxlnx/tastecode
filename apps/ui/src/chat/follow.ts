@@ -82,6 +82,9 @@ const REWRAP_MS = 2000
     browser's: laid out wider for a moment (the shell measures where the panel and the sidebar go),
     the column ends sooner, and the view is pulled up to that and left there. */
 const MOVING_MS = 400
+/** For this long after the reader's hand was on the chat (a wheel, a key, a pointer let go of), a
+    scroll is theirs: a smooth one goes on for a while after it. */
+const HAND_MS = 1000
 
 const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 /** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
@@ -149,6 +152,9 @@ export function followEnd(
   let spotAt: number | null = null
   let spotUntil = 0
   let moving = 0
+  // Until when a scroll is the reader's (HAND_MS); a pointer that is down (the scroll bar, a finger)
+  // has the view until it is let go.
+  let hand = 0
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -294,6 +300,14 @@ export function followEnd(
   /** The reader has it in hand: what scrolls now is theirs. */
   const onTouch = () => {
     moving = 0
+    hand = performance.now() + HAND_MS
+  }
+  const onDown = () => {
+    moving = 0
+    hand = Infinity
+  }
+  const onUp = () => {
+    if (hand === Infinity) hand = performance.now() + HAND_MS
   }
   const onWheel = (e: WheelEvent) => {
     onTouch()
@@ -343,6 +357,15 @@ export function followEnd(
     if (stuck && performance.now() < moving) {
       place(end())
       return onFar?.(0)
+    }
+    // On its way to the end, and the reader's hand is not on it: something above what is in sight
+    // went or came (the running line as its turn ends, earlier turns), and the browser moved the
+    // view by as much to leave the words where they are. The way to the end goes on from there:
+    // read as the reader scrolling away, the rest of a fast answer stayed under the chat box.
+    if (frame && stuck && performance.now() >= hand) {
+      at = box.scrollTop
+      put = Math.round(at)
+      return onFar?.(end() - at)
     }
     if (frame) {
       cancelAnimationFrame(frame)
@@ -456,7 +479,9 @@ export function followEnd(
   box.addEventListener('scroll', onScroll, { passive: true })
   box.addEventListener('wheel', onWheel, { passive: true })
   box.addEventListener('keydown', onKey)
-  box.addEventListener('pointerdown', onTouch, { passive: true })
+  box.addEventListener('focusin', onTouch)
+  box.addEventListener('pointerdown', onDown, { passive: true })
+  window.addEventListener('pointerup', onUp, { passive: true, capture: true })
   window.addEventListener('resize', onMoving)
   place(end())
   return {
@@ -488,7 +513,9 @@ export function followEnd(
       box.removeEventListener('scroll', onScroll)
       box.removeEventListener('wheel', onWheel)
       box.removeEventListener('keydown', onKey)
-      box.removeEventListener('pointerdown', onTouch)
+      box.removeEventListener('focusin', onTouch)
+      box.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('pointerup', onUp, { capture: true })
       window.removeEventListener('resize', onMoving)
       clearTimeout(unmoved)
       cancelAnimationFrame(frame)
