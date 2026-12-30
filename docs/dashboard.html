@@ -302,9 +302,14 @@
           The server goes on after an error nobody handled, and very long Codex sessions are read in
           parts until all of it is in the chat; chats over 64 MB can be moved, continued and
           restored without being held in memory whole. Chats that a crash or an update cut off go on
-          by themselves, not after a quit or a Stop. Agents, terminals and tools no longer get the
-          app's own variables. Not proven yet: any of it in a packaged app, a real shutdown or power
-          cut, a real Codex session of many gigabytes, the sound on a real Mac or Linux desktop,
+          by themselves, not after a quit or a Stop, so Update now no longer stops them. Agents,
+          terminals and tools no longer get the app's own variables. A thinking agent is no longer
+          marked as quiet; steps say the command, not its shell; Subagents and Background tasks have
+          what runs now on top and can be followed and stopped; what works or waits stands first in
+          the sidebar; Changes, Files and the side chat are there again as they were left;
+          Ctrl+Alt+T brings a closed tab back. Read on a copy of a real 12.3 GB Codex session by the
+          built server alone. Not proven yet: any of it in a packaged app, with a real agent or on a
+          Mac, a real update, shutdown or power cut, the sound on a real Mac or Linux desktop,
           setting up an ACP agent in the app's own terminal.<br />
           2026-12-29 dev #3400 to #3408, #3410 to #3412 · A build for a few testers. Prompts on a
           busy computer are kept and reach the agent once, and the window reconnects only when the
