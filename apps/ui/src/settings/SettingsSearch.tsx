@@ -113,7 +113,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     {
       label: 'Continue after a restart',
-      words: 'chats sub-agents helpers hand work finish resume closed crash go on',
+      words: 'chats sub-agents helpers hand work finish resume closed crash update go on',
     },
     { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },
