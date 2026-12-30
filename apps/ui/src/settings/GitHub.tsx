@@ -15,10 +15,12 @@ import { GitHubSignIn } from '../GitHubSignIn'
 import { GitHubIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ProjectIcon, PullRequestIcon } from '../pages/NavIcons'
 import { Toggle } from '../Settings'
-import { MAC, WINDOWS } from '../system'
+import { WINDOWS } from '../system'
 import { Tip } from '../Tip'
 import { readGitHub, useGitHubStatus, type GitHubRead } from './github-status'
 import { Heading, PageTop, SettingRow, Sign } from './parts'
+
+const MAC = navigator.userAgent.includes('Mac')
 
 /** What one line in a terminal brings GitHub's tool. */
 const INSTALL = MAC ? 'brew install gh' : WINDOWS ? 'winget install GitHub.cli' : ''

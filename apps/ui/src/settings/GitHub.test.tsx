@@ -19,7 +19,17 @@ vi.mock('../host', () => ({
       return () => wire.listeners.delete(listener)
     },
   },
-  request: () => new Promise(() => {}),
+  request: (make: (id: string) => { type: string; id?: string }, type: string) =>
+    new Promise((resolve) => {
+      const asked = make(`r${wire.sent.length}`)
+      const listener = (message: HostMessage) => {
+        if (message.type !== type || !('id' in message) || message.id !== asked.id) return
+        wire.listeners.delete(listener)
+        resolve(message)
+      }
+      wire.listeners.add(listener)
+      wire.sent.push(asked)
+    }),
   shellName: () => 'Explorer',
   revealEntry: () => {},
 }))
