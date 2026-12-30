@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { FleetAction, FleetJob, FleetState } from '@harness/contracts'
+import type { FleetAction, FleetJob, FleetState, FleetWorkflow } from '@harness/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const store = vi.hoisted(() => ({
@@ -78,6 +78,24 @@ afterEach(() => {
 })
 
 describe('the runs', () => {
+  it('say that nothing has run only where there is something to run', async () => {
+    await draw([])
+    expect(page.textContent).toBe('')
+    const mac = { id: 'p1', name: 'Mac mini', online: true, targets: [] }
+    const alone = fleet([])
+    const drawn = async (state: FleetState) => {
+      store.state = state
+      await act(async () => root.render(<FleetJobs key={Math.random()} />))
+      return page.textContent
+    }
+    expect(await drawn({ ...alone, peers: [{ ...mac, direction: 'incoming' }] })).toBe('')
+    expect(await drawn({ ...alone, peers: [{ ...mac, direction: 'outgoing' }] })).toBe(
+      'Nothing has run yet.',
+    )
+    const workflow = { id: 'w1', name: 'Nightly', steps: [] } as unknown as FleetWorkflow
+    expect(await drawn({ ...alone, workflows: [workflow] })).toBe('Nothing has run yet.')
+  })
+
   it('are one group each, newest first, their steps in order', () => {
     const list = runsOf([
       job('b', { step: 1 }),

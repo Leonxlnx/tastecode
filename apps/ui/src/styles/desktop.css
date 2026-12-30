@@ -3979,6 +3979,24 @@ html[data-away] .yl-working {
   mask-image: linear-gradient(to left, transparent, #000 18px);
 }
 
+/* A name that fits is drawn to its last letter: only a cut one fades, by as much as is hidden
+   (as `.yl-chats` does: with nothing to scroll the timeline is idle and the fade is 0). */
+@supports (animation-timeline: scroll()) {
+  .yl-crow__title {
+    --yl-fade-end: 0px;
+    --yl-fade-size: 18px;
+    mask-image: linear-gradient(to left, transparent, #000 var(--yl-fade-end));
+    animation: yl-chats-end linear both;
+    animation-timeline: scroll(self x);
+    animation-range: calc(100% - 18px) 100%;
+  }
+
+  /* The picture of a row that leaves has no animation to follow. */
+  .yl-still .yl-crow__title {
+    --yl-fade-end: 18px;
+  }
+}
+
 .yl-crow__text {
   display: inline-block;
 }

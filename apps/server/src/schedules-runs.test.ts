@@ -16,6 +16,7 @@ function makeHarness(initialTime = Date.UTC(2026, 5, 1, 8, 59, 0)) {
   let saved: string | undefined
   let nextThread = 1
   const busyThreads = new Set<string>()
+  const startByThemselves = new Set<string>()
   const openThreads = new Set<string>()
   const started: Array<{ threadId: string; schedule: Schedule; title: string }> = []
   const continued: Array<{ threadId: string; prompt: string }> = []
@@ -37,6 +38,7 @@ function makeHarness(initialTime = Date.UTC(2026, 5, 1, 8, 59, 0)) {
     projectMissing: () => undefined,
     atLimit: () => false,
     busy: (threadId) => busyThreads.has(threadId),
+    startsByItself: (threadId) => startByThemselves.has(threadId),
     chatOpen: (threadId) => openThreads.has(threadId),
     start: async (schedule, title) => {
       const threadId = `thread-${nextThread++}`
@@ -73,6 +75,7 @@ function makeHarness(initialTime = Date.UTC(2026, 5, 1, 8, 59, 0)) {
     book,
     host,
     busyThreads,
+    startByThemselves,
     openThreads,
     started,
     continued,
@@ -279,6 +282,110 @@ describe('the run of a schedule without steps', () => {
     const again = await h.book.runNow(id)
     expect(last()).toMatchObject({ threadId: again })
     expect(last()).not.toHaveProperty('over')
+  })
+
+  it('is not over while a command it left will start its agent again', async () => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+    const chat = await h.book.runNow(id)
+    const last = () => h.book.list()[0]!.lastRun
+    h.busyThreads.delete(chat)
+    h.startByThemselves.add(chat)
+    h.book.chatEnded(chat, { status: 'completed' })
+    // The command ended: its agent works again, and may ask for Allow.
+    h.startByThemselves.delete(chat)
+    h.busyThreads.add(chat)
+    await h.book.check()
+    expect(last()).toMatchObject({ outcome: 'started', threadId: chat })
+    expect(last()).not.toHaveProperty('over')
+    h.busyThreads.delete(chat)
+    h.book.chatEnded(chat, { status: 'completed' })
+    expect(last()).toHaveProperty('over', true)
+  })
+
+  it('is over soon after what it left running ended without another turn', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = makeHarness()
+      h.book.start(0)
+      const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+      const chat = await h.book.runNow(id)
+      const over = () => 'over' in h.book.list()[0]!.lastRun!
+      h.busyThreads.delete(chat)
+      h.startByThemselves.add(chat)
+      h.book.chatEnded(chat, { status: 'completed' })
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(over()).toBe(false)
+      // The turn that follows its end may be a moment away, so the first look does not count.
+      h.startByThemselves.delete(chat)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(over()).toBe(false)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(over()).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('is over when its chat is archived while what it left still runs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = makeHarness()
+      h.book.start(0)
+      const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+      const over = () => 'over' in h.book.list()[0]!.lastRun!
+      const chat = await h.book.runNow(id)
+      // Archived in the middle of its turn: the end of that turn is still to come.
+      h.book.chatGone(chat, 'closed')
+      expect(over()).toBe(false)
+      h.busyThreads.delete(chat)
+      h.startByThemselves.add(chat)
+      h.book.chatEnded(chat, { status: 'completed' })
+      expect(over()).toBe(false)
+      h.book.chatGone(chat, 'closed')
+      expect(over()).toBe(true)
+      expect(h.book.follows(chat)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not keep the next run back for a server it left running', async () => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: ALONE })
+    const chat = await h.book.runNow(id)
+    h.busyThreads.delete(chat)
+    h.startByThemselves.add(chat)
+    h.book.chatEnded(chat, { status: 'completed' })
+    await expect(h.book.runNow(id)).resolves.not.toBe(chat)
+  })
+
+  it.each([
+    ['is over once the app closed under it', false],
+    ['is not over yet when its chat goes on after the app closed under it', true],
+  ])('%s', async (_, goesOn) => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+    const chat = await h.book.runNow(id)
+    h.book.dispose()
+    h.busyThreads.delete(chat)
+    if (goesOn) h.startByThemselves.add(chat)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const book = new ScheduleBook(h.host)
+      book.start(10)
+      await vi.advanceTimersByTimeAsync(20)
+      expect('over' in book.list()[0]!.lastRun!).toBe(!goesOn)
+      expect(book.follows(chat)).toBe(goesOn)
+      // One that may yet be refused to go on is looked at again.
+      expect(vi.getTimerCount()).toBe(goesOn ? 1 : 0)
+      h.startByThemselves.delete(chat)
+      book.chatEnded(chat, { status: 'completed' })
+      expect(book.list()[0]!.lastRun).toMatchObject({ threadId: chat, over: true })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('is over with the last step of one that has some', async () => {

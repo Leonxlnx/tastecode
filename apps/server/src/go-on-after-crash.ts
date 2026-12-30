@@ -113,6 +113,11 @@ export class GoOnAfterCrash {
     void this.#run()
   }
 
+  /** Whether the chat has yet to go on by itself. */
+  waits(threadId: string): boolean {
+    return this.#waiting.has(threadId)
+  }
+
   /** The person sent something to the chat, stopped it or put it away: it is not touched any more. */
   overtaken(threadId: string): void {
     if (this.#waiting.delete(threadId)) this.#save()

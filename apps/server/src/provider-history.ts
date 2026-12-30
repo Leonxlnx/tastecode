@@ -56,7 +56,8 @@ type Source = {
 type Imported = {
   provider: ProviderId
   threadId: string
-  session: ProviderHistorySession
+  /** `missedByImport`: only that keeps it out, and nobody chose so (`#missedByImport`). */
+  session: ProviderHistorySession & { missedByImport?: true }
   loadedRevision: string | null
 }
 
@@ -505,8 +506,9 @@ export class ProviderHistory {
    * without this a folder that became a project for one chosen chat would
    * bring in all the others. Importing it later still works.
    */
-  holdBack(provider: ProviderId, session: ProviderHistorySession): void {
-    if (this.#entries.has(`${provider}:${session.id}`)) return
+  holdBack(provider: ProviderId, session: Imported['session']): void {
+    const known = this.#entries.get(`${provider}:${session.id}`)
+    if (known && !known.session.missedByImport) return
     const threadId = `external:${provider}:${session.id}`
     if (this.store.thread(threadId)) return
     this.store.saveProviderHistory(provider, threadId, session)
@@ -520,6 +522,8 @@ export class ProviderHistory {
    * builds did not see what Codex had compressed. It was not chosen, or a copy has its chat.
    * One that went on after the import is new here, however old its first message: a session forked
    * in the terminal takes the old messages along with their dates.
+   *
+   * `copied`: a copy has its chat. `unseen`: nobody was asked about it.
    */
   #missedByImport(provider: ProviderId, folders: ProjectFolders) {
     let held: Map<string, number> | undefined
@@ -536,17 +540,19 @@ export class ProviderHistory {
     }
     const copies = new Map<string, StoredThread[]>()
     const until = new Map<string, number>()
-    return ({ createdAt, updatedAt }: ProviderHistorySession, project: string): boolean => {
+    return ({ createdAt, updatedAt }: ProviderHistorySession, project: string) => {
       const newest = (held ??= heldBack()).get(project) ?? 0
-      // Sessions are held back as an import adds their project.
-      if (createdAt <= newest)
-        return updatedAt <= Math.max(newest, this.store.project(project)?.createdAt ?? 0)
+      // Sessions are held back as an import adds their project. The date of one from another app
+      // is that app's, so a session it does not cover can still be the one a copy stands for.
+      const covered =
+        createdAt <= newest &&
+        updatedAt <= Math.max(newest, this.store.project(project)?.createdAt ?? 0)
       let imported = copies.get(project)
       if (!imported) {
         imported = this.store.threads(project).filter(({ id }) => id.startsWith('imported:'))
         copies.set(project, imported)
       }
-      return imported.some(({ id, lastActiveAt }) => {
+      const copied = imported.some(({ id, lastActiveAt }) => {
         // One gone on with here since is newer than its import: its last imported message tells,
         // and is looked up only where it can matter.
         if (createdAt > lastActiveAt) return false
@@ -554,6 +560,7 @@ export class ProviderHistory {
         until.set(id, last)
         return createdAt <= last && updatedAt <= last + COPIED_SLACK_MS
       })
+      return copied ? 'copied' : covered ? 'unseen' : undefined
     }
   }
 
@@ -835,8 +842,15 @@ export class ProviderHistory {
                 previous.session.updatedAt === session.updatedAt
               )
                 continue
-              // Retain a tombstone when a user deletes the local copy.
-              if (previous && !native && !this.store.thread(previous.threadId)) continue
+              // Retain a tombstone when a user deletes the local copy. One that only an import
+              // had missed comes in once somebody goes on in it.
+              if (
+                previous &&
+                !native &&
+                !this.store.thread(previous.threadId) &&
+                !(previous.session.missedByImport && session.updatedAt > previous.session.updatedAt)
+              )
+                continue
               const existing =
                 native ?? (previous ? this.store.thread(previous.threadId) : undefined)
               if (existing?.ephemeral) {
@@ -856,8 +870,14 @@ export class ProviderHistory {
                 })
                 continue
               }
-              if (!existing && missedByImport(session, projectPath)) {
-                this.holdBack(provider, session)
+              const missed = existing ? undefined : missedByImport(session, projectPath)
+              if (missed) {
+                // One with a copy stays out for good: the person removes or archives the copy,
+                // and a later date, as after a rename, must not bring its chat back.
+                this.holdBack(
+                  provider,
+                  missed === 'copied' ? session : { ...session, missedByImport: true },
+                )
                 continue
               }
               const threadId = existing?.id ?? `external:${provider}:${session.id}`

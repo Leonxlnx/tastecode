@@ -83,7 +83,7 @@ import type { WriteEvent } from './restore-scope.js'
 import { historyIndexKeys, HISTORY_STATE_EVENT_TYPES, type HistoryRows } from './history-tail.js'
 import { BackgroundCheckpoints } from './background-checkpoints.js'
 import { orderedTurnId } from './provider-history-order.js'
-import { SUBAGENTS_FINISHED_LINE, SUBAGENTS_FINISHED_LINE_BEFORE } from './provider-session.js'
+import { SUBAGENTS_FINISHED_LINE, SUBAGENTS_FINISHED_LINE_ONCE } from './provider-session.js'
 import { saidLine } from './said-line.js'
 import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
@@ -3343,7 +3343,7 @@ export class Store {
     )
     const sameButWording = this.#db.prepare(
       `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
-         AND json_extract(payload, '$.item.text') = '${SUBAGENTS_FINISHED_LINE_BEFORE}'
+         AND json_extract(payload, '$.item.text') = '${SUBAGENTS_FINISHED_LINE_ONCE}'
          AND json_remove(payload, '$.item.text') = json_remove(?, '$.item.text')`,
     )
     /** The time limit of a command that ended says nothing any more: a reader that came to know

@@ -451,10 +451,11 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
         })
       },
     })
-    const { parent, childSession } = await runningChild(h)
+    const { parent, childSession, childId } = await runningChild(h)
     changed()
     childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
     expect(h.orchestrator.subagents(parent.id)).toMatchObject([{ subagent: { state } }])
+    expect(h.orchestrator.startsByItself(childId)).toBe(state === 'running')
   })
 
   it('keeps the default model on the row until the provider reports the one it ran', async () => {

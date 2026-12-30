@@ -412,7 +412,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
               <the.Icon />
             </span>
             <SwapText text={the.label} />
-            <ChevronIcon size={12} className="yl-np__kind-chevron" />
+            {!note && <ChevronIcon size={12} className="yl-np__kind-chevron" />}
           </button>
           {/* Made is made: beside Done, Cancel would only look as if it could undo it. */}
           {!note && (

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { readHistoryAfter, readHistoryPage } from './history-tail.js'
 import { importedEvents } from './provider-history.js'
-import { SUBAGENTS_FINISHED_LINE_BEFORE } from './provider-session.js'
+import { SUBAGENTS_FINISHED_LINE_ONCE } from './provider-session.js'
 import { SUBAGENT_WAKE_END } from './subagent-broker.js'
 import { Store, type ProviderHistoryEntry } from './store.js'
 
@@ -375,8 +375,8 @@ describe('reading a saved session again', () => {
     ])
     const line = entries.find(({ key }) => key === 'item:import:woken')
     if (line?.event.type !== 'item.completed') throw new Error('no line')
-    expect(line.event.item).toMatchObject({ type: 'notice', text: 'Subagents finished' })
-    const before = { ...line.event.item, text: SUBAGENTS_FINISHED_LINE_BEFORE }
+    expect(line.event.item).toMatchObject({ type: 'notice', text: 'Sub-agents finished' })
+    const before = { ...line.event.item, text: SUBAGENTS_FINISHED_LINE_ONCE }
     store.mergeProviderHistory(
       THREAD,
       'before',

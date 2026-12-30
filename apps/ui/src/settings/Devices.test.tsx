@@ -183,6 +183,20 @@ it('cuts a very long name of this device off before the word beside it', async (
   expect(rule('.yl-set__version')).toContain('flex: none')
 })
 
+it('keeps “Offline” beside a very long name, and only the reason gives way', async () => {
+  const away = { direction: 'outgoing' as const, online: false, error: 'connect ETIMEDOUT' }
+  await draw(fleet({ peers: [peer({ ...away, name: 'the-build-computer-under-the-stairs' })] }))
+  const state = el.querySelector('.yl-set__line .f-dev-state')!
+  expect(state.textContent).toBe('Offline · connect ETIMEDOUT')
+  expect(state.hasAttribute('data-whole')).toBe(false)
+  const css = readFileSync(
+    path.join(import.meta.dirname, '../styles/features/device-settings.css'),
+    'utf8',
+  )
+  const rule = css.split('.f-set__body .yl-set__state.f-dev-state {')[1]?.split('}')[0]
+  expect(Number(/min-width: (\d+)px/.exec(rule ?? '')?.[1])).toBeGreaterThan(48)
+})
+
 describe('Settings › Devices: hosting', () => {
   it('is off until an address is chosen, on port 4319 unless changed', async () => {
     await draw(fleet())
