@@ -226,6 +226,31 @@ describe('what a side chat answers at once', () => {
   })
 })
 
+it('has each day once: one whose helpers go on since yesterday is today’s', async () => {
+  const old = (id: string, title: string, days: number, more = {}) => ({
+    ...listed(id, title),
+    updated: Date.now() - days * 24 * 60 * 60_000,
+    ...more,
+  })
+  await tell(roster(true, true))
+  await tell({
+    type: 'chat.list',
+    chats: [
+      listed('d1', 'Just now'),
+      old('d2', 'Goes on', 1, { background: { agents: 1, commands: 0, since: 1, busy: true } }),
+      old('d3', 'Of yesterday', 1),
+    ],
+  })
+  await act(async () => root.render(<SideChatPane active close={() => {}} />))
+  const days = [...host.querySelectorAll('.yl-side__group')].map((day) => day.textContent)
+  expect(days).toEqual([...new Set(days)])
+  expect(days.slice(0, 2)).toEqual(['Today', 'Yesterday'])
+  const row = [...host.querySelectorAll('.yl-hist__title')].find(
+    (title) => title.textContent === 'Goes on',
+  )!
+  expect(row.closest('button')!.parentElement!.textContent).toContain('now')
+})
+
 const shownModel = () => host.querySelector('.yl-side__model')?.textContent
 
 describe('the side chat’s model', () => {

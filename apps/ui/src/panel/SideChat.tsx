@@ -89,7 +89,7 @@ import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
 import { placeName } from '../workspace'
-import { latestChats } from '../chats'
+import { isGoing, latestChats, listed } from '../chats'
 import { ageInDay, spanOf } from '../when'
 
 const NONE: string[] = []
@@ -375,14 +375,19 @@ export function SideChatPane({
   const words = query.trim().toLowerCase()
   const found = words ? threads.filter((one) => one.title.toLowerCase().includes(words)) : threads
   const sorted = latestChats(found)
-  const days: { day: string; at: number; threads: { one: ChatSummary; at: number }[] }[] = []
+  const days: {
+    day: string
+    at: number
+    threads: { one: ChatSummary; at: number; going: boolean }[]
+  }[] = []
   sorted.forEach((one, i) => {
     // One that works now is today's, whenever it began.
-    const day = busy(one) ? 'Today' : spanOf(one.updated, now)
+    const going = isGoing(listed(one))
+    const day = going ? 'Today' : spanOf(one.updated, now)
     const group = days.at(-1)
     const at = i + days.length + (group?.day === day ? 0 : 1)
-    if (group?.day === day) group.threads.push({ one, at })
-    else days.push({ day, at: at - 1, threads: [{ one, at }] })
+    if (group?.day === day) group.threads.push({ one, at, going })
+    else days.push({ day, at: at - 1, threads: [{ one, at, going }] })
   })
 
   const writing = last?.kind === 'text' && last.live
@@ -688,7 +693,7 @@ export function SideChatPane({
                   >
                     {day}
                   </h3>
-                  {some.map(({ one, at }) => (
+                  {some.map(({ one, at, going }) => (
                     <div
                       key={one.id}
                       className="yl-hist"
@@ -715,7 +720,7 @@ export function SideChatPane({
                         </span>
                       </button>
                       <span className="yl-hist__time">
-                        {busy(one) ? 'now' : ageInDay(one.updated, now)}
+                        {going ? 'now' : ageInDay(one.updated, now)}
                       </span>
                       <button
                         className="yl-hist__delete"
