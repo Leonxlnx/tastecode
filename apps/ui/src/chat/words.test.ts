@@ -16,6 +16,13 @@ describe('how much has been done', () => {
 })
 
 describe('the word of the working line', () => {
+  it('says Writing also while a message waits under the answer', () => {
+    const text = { id: 'x', kind: 'text', text: 'The store', live: true } as ChatItem
+    const waits = { ...user, id: 'q', queued: true } as ChatItem
+    expect(nowWord([user, text, waits, { ...waits, id: 'q2' }])).toBe('Writing')
+    expect(nowWord([user, text, user])).toBe('Thinking')
+  })
+
   it('does not say Thinking over a row that says it', () => {
     const open = [user, { id: 't', kind: 'thinking', live: true, text: 'The store' } as ChatItem]
     expect(nowWord(open, true)).toBe('Working')
