@@ -216,10 +216,13 @@ describe('the model’s detail card', () => {
     expect(shown.dataset['side']).toBe('right')
   })
 
-  it('has a long name whole and on lines of its own, not running out over the list', () => {
+  it.each([
+    'Mistral Large 3 Instruct 2611 (free, 262k context, through the gateway)',
+    // Capitals: 202 px of the card's 182.
+    'QWEN3.5-CODER-480B-MAX',
+  ])('has a long name whole and on lines of its own, not running out over the list', (long) => {
     vi.useFakeTimers()
     place([0, 1000])
-    const long = 'Mistral Large 3 Instruct 2611 (free, 262k context, through the gateway)'
     const [first, ...others] = claude.models!
     roster.agents = [{ ...claude, models: [{ ...first!, name: long }, ...others] }]
     try {
