@@ -529,7 +529,7 @@ export class ProviderHistory {
    * older build noted of the chats an import brought in only that it had read them, and unsent
    * text can be in a window that the server knows nothing of.
    */
-  #unused({ provider, threadId, session, loadedRevision }: Imported): boolean {
+  #untouched({ provider, threadId, session, loadedRevision }: Imported): boolean {
     if (session.chosen || loadedRevision !== null || this.#opened.has(threadId)) return false
     const thread = this.store.thread(threadId)
     if (!thread || threadId !== `external:${provider}:${session.id}`) return false
@@ -550,14 +550,20 @@ export class ProviderHistory {
       !thread.ephemeral &&
       !thread.worktreePath &&
       !thread.worktreeBranch &&
-      !this.hooks.isBusy(threadId) &&
-      !this.hooks.awaitsTurn?.(threadId) &&
-      !this.hooks.worksInBackground?.(threadId) &&
-      !this.store.queuedThreadIds().has(threadId) &&
       this.store.lastSeq(threadId) === 0 &&
       Object.entries(this.store.threadSettings(threadId)).every(
         ([key, value]) => key === 'approval' && value === session.approval,
       )
+    )
+  }
+
+  /** Whether the app is about to do something in a chat, or does. */
+  #atWork(threadId: string): boolean {
+    return (
+      this.hooks.isBusy(threadId) ||
+      !!this.hooks.awaitsTurn?.(threadId) ||
+      !!this.hooks.worksInBackground?.(threadId) ||
+      this.store.queuedThreadIds().has(threadId)
     )
   }
 
@@ -883,10 +889,13 @@ export class ProviderHistory {
               const previous = this.#entries.get(key)
               if (previous?.session.internal) continue
               // It waits in the import list for somebody to choose it. An older build made it a
-              // chat, which goes again unless a person did something with it.
+              // chat, which goes again unless a person did something with it. Then it is theirs
+              // for good, also when the pin that says so is taken off again.
+              let chosen = previous?.session.chosen
               if (session.startedByProgram && !native) {
                 if (!previous || !this.store.thread(previous.threadId)) continue
-                if (this.#unused(previous)) {
+                if (!this.#untouched(previous)) chosen = true
+                else if (!this.#atWork(previous.threadId)) {
                   unused.push(previous.threadId)
                   continue
                 }
@@ -911,8 +920,14 @@ export class ProviderHistory {
                 previous?.session.revision === session.revision &&
                 previous.session.title === session.title &&
                 previous.session.updatedAt === session.updatedAt
-              )
+              ) {
+                if (chosen && !previous.session.chosen) {
+                  const entry = { ...previous, session: { ...previous.session, chosen } }
+                  this.store.noteProviderSession(entry.threadId, entry.session)
+                  imported.push(entry)
+                }
                 continue
+              }
               // Retain a tombstone when a user deletes the local copy. One that only an import
               // had missed comes in once somebody goes on in it.
               if (
@@ -969,9 +984,7 @@ export class ProviderHistory {
               // there, until the chat has one of its own.
               if (session.approval && this.store.threadApproval(threadId) === undefined)
                 this.store.setThreadApproval(threadId, session.approval)
-              const saved: SavedSession = previous?.session.chosen
-                ? { ...session, chosen: true }
-                : session
+              const saved: SavedSession = chosen ? { ...session, chosen } : session
               // An archived chat is imported closed, because its provider will
               // not resume it. Once unarchived there, it can be continued again.
               if (

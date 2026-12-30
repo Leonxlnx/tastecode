@@ -360,6 +360,43 @@ describe('one that an older build made a chat', () => {
     await staysAs(['run'], history)
   })
 
+  const undone: Array<[string, (id: string) => unknown, (id: string) => unknown]> = [
+    [
+      'its pin is taken off',
+      (id) => store.setThreadPinned(id, true),
+      (id) => store.setThreadPinned(id, false),
+    ],
+    [
+      'it is no longer kept active',
+      (id) => store.setThreadKeepActive(id, true),
+      (id) => store.setThreadKeepActive(id, false),
+    ],
+    [
+      'it gets its first name back',
+      (id) => store.renameThread(id, 'Mine'),
+      (id) => store.renameThread(id, 'Review run'),
+    ],
+  ]
+  const either = ['as it was', 'gone on with'] as const
+  it.each(either.flatMap((state) => undone.map((one) => [state, ...one] as const)))(
+    'stays once a scan kept it (%s), also when %s',
+    async (state, _, use, undo) => {
+      const wentOn = state === 'gone on with'
+      save('run')
+      await older().refresh()
+      use(chat('run'))
+      if (wentOn) goOn('run', 1)
+      await restart()
+      told = []
+      const history = app()
+      await history.refresh()
+      // Keeping it is no news of the chat.
+      expect(told).toEqual(wentOn ? [[chat('run')]] : [])
+      undo(chat('run'))
+      await staysAs(['run'], history)
+    },
+  )
+
   it('stays when it was opened and what it said was cleaned up', async () => {
     save('run')
     const build = older()
@@ -387,10 +424,29 @@ describe('one that an older build made a chat', () => {
     async (hook) => {
       save('run')
       await older().refresh()
-      await app({ [hook]: () => true }).refresh()
+      let working = true
+      const history = app({ [hook]: () => working })
+      await history.refresh()
       expect(chats()).toEqual(['run'])
+      // That was no person's doing.
+      working = false
+      await history.refresh()
+      expect(chats()).toEqual([])
     },
   )
+
+  it('goes when a message waited in it and was taken back', async () => {
+    save('run')
+    await older().refresh()
+    const waiting = { id: 'waiting', threadId: chat('run'), text: 'Then this', createdAt: START }
+    store.enqueueQueuedTurn({ ...waiting, attachments: [], options: {} })
+    const history = app()
+    await history.refresh()
+    expect(chats()).toEqual(['run'])
+    expect(store.deleteQueuedTurn(chat('run'), 'waiting')).toBe(true)
+    await history.refresh()
+    expect(chats()).toEqual([])
+  })
 
   it('stays when somebody opens it while the first scan runs', async () => {
     save('run')
