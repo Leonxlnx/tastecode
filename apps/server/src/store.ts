@@ -8166,15 +8166,15 @@ export class Store {
     })
   }
 
-  /** Whether any turn of this chat ever completed, on any provider session it ran on. */
-  threadHasCompletedTurn(threadId: string): boolean {
+  /**
+   * Whether any turn of this chat ever ended, on any provider session it ran on: also one that
+   * was stopped, failed or cut off, for its message and its work are part of the chat.
+   */
+  threadHasEndedTurn(threadId: string): boolean {
     if (this.#deleting(threadId)) return false
-    for (let before = Number.MAX_SAFE_INTEGER; ;) {
-      const entry = this.#lastHistoryStateEvent(threadId, 'turn.completed', before)
-      if (!entry) return false
-      if (entry.event.type === 'turn.completed' && entry.event.status === 'completed') return true
-      before = entry.seq
-    }
+    return (
+      this.#lastHistoryStateEvent(threadId, 'turn.completed', Number.MAX_SAFE_INTEGER) !== undefined
+    )
   }
 
   /** The chat moved to another provider and its conversation has not gone there yet. */

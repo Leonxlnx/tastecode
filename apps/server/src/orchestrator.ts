@@ -10986,7 +10986,7 @@ export class Orchestrator {
     })
     let freshSessionId: string | undefined
     // The provider has no saved conversation for this chat's session. With no turn ever
-    // completed there is nothing to carry; otherwise (another account's folder, a moved file)
+    // begun there is nothing to carry; otherwise (another account's folder, a moved file)
     // the conversation goes to the new session as a handover, and the transcript says so.
     let missingSession: { carried: boolean } | undefined
     const startFresh = () =>
@@ -11004,7 +11004,7 @@ export class Orchestrator {
             ...sessionStart,
           }).catch((error: unknown) => {
             if (!isProviderSessionMissing(error)) throw error
-            missingSession = { carried: !this.#store.threadHasCompletedTurn(threadId) }
+            missingSession = { carried: !this.#store.threadHasEndedTurn(threadId) }
             this.#onLog(
               `[resume] ${errorMessage(error)}; continuing in a new ${stored.provider} session${missingSession.carried ? '' : ' with the conversation so far'}`,
             )
