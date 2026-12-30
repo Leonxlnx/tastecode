@@ -7781,6 +7781,7 @@ html[data-away] .yl-working {
   bottom: calc(100% - var(--yl-r-panel));
   left: 0;
   z-index: -2;
+  container: yl-status / inline-size;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -7827,6 +7828,9 @@ html[data-away] .yl-working {
 
 .yl-top__name {
   min-width: 24px;
+  /* Its line is as high as the letters: what hangs under them has its room here. */
+  margin-block: -4px;
+  padding-block: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -7849,6 +7853,17 @@ html[data-away] .yl-working {
 .yl-top__family {
   margin-right: -6px;
   color: var(--nd-text-3);
+}
+
+/* Two families leave a narrow chat no room for the account but a letter: its agent's logo says it. */
+@container yl-status (width < 640px) {
+  .yl-top__who:has(~ .yl-top__family) > .yl-top__name {
+    display: none;
+  }
+
+  .yl-top__family ~ .yl-top__item {
+    margin-left: -5px;
+  }
 }
 
 .yl-top__value {

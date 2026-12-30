@@ -24,8 +24,8 @@
 
 /* ---------- The plans: a row each, its limits as rings beside each other ----------
    One grid for all of them (the rows take its columns): the logo, whose it is, then a column a limit,
-   as wide as what stands in it. Whose it is has the rest: the agent and its plan are never cut, the
-   address under them is, before a limit is. */
+   as wide as what stands in it. Whose it is has the rest: the agent and its plan are whole, the address
+   under them is cut before a limit is. */
 
 .f-set__body .f-usage-plans {
   /* A row only borrows the columns, so what stands before its logo is a part of the first. */
@@ -64,12 +64,24 @@
   white-space: nowrap;
 }
 
-/* As long as nobody's plan is: one that a server made up doesn't push the limits out. */
 .f-usage-plan__agent > span {
   flex: none;
-  max-width: 150px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.f-usage-plan__agent > span + span {
+  flex: 0 1 auto;
+}
+
+/* A name or a plan that is a sentence gives way before a limit does (fitResets.ts). */
+.f-usage-plans[data-tight] .f-usage-plan__agent > span {
+  max-width: 150px;
+}
+
+.f-usage-plans[data-tight] .f-usage-plan__agent > span + span {
+  max-width: 96px;
 }
 
 /* The column isn't made wider for an address. */
