@@ -527,10 +527,10 @@ describe('resumable provider setup', () => {
             ? await runtime.resume!('existing-thread', 'C:\\repo', options)
             : await runtime.start('C:\\repo', options)
           const adapter = turnAdapters.at(-1)!
-          const { model, approval, instructions } = options
+          const { model, effort, approval, instructions } = options
           const expected =
             provider === 'acp'
-              ? { model, approval, instructions }
+              ? { model, effort, approval, instructions }
               : populated
                 ? {
                     approval,
