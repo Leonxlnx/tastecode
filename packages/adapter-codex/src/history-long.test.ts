@@ -397,6 +397,32 @@ describe('a very long Codex session', () => {
     expect(next.known).toBeUndefined()
   })
 
+  it('names the first copy of a message of such a turn too, once Codex saved the second', async () => {
+    const { source, list, add } = await saved(
+      [
+        ...turn('night', 60, 'x'.repeat(10_000)),
+        event({ type: 'agent_message', message: 'Half done' }),
+      ],
+      { heldCharacters: 12_500 },
+    )
+    const first = await source.readOn!(await list())
+    const shown = steps(first.events).at(-1)!
+    await add([
+      record('response_item', {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'Half done' }],
+      }),
+    ])
+    const second = await source.readOn!(await list(), { since: first.mark! })
+    expect(second.cut).toEqual(['night'])
+    expect(steps(second.events)).not.toContain(shown)
+    expect(second.goneItems).toContain(shown)
+    // Work it only let go of is not gone.
+    const whole = steps(await source.read(await list()))
+    expect(whole.filter((step) => second.goneItems!.includes(step))).toEqual([])
+  })
+
   it("takes a reviewer's prompt for no message of the user in such a turn either", async () => {
     const rich = (turn_id: string, item: unknown) =>
       event({ type: 'item_completed', turn_id, item })
