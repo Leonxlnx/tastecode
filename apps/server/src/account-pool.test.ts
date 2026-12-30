@@ -311,6 +311,9 @@ describe('overall limits', () => {
 describe('plan weights', () => {
   it('weighs Claude plans against Pro', () => {
     expect(claudePlanWeights('Pro')).toEqual({ session: 1, weekly: 1 })
+    expect(claudePlanWeights('Max')).toEqual({ session: 5, weekly: 5 })
+    expect(claudePlanWeights('Ultra')).toEqual({ weekly: 10 })
+    // As they were called until October 2026.
     expect(claudePlanWeights('Max x5')).toEqual({ session: 5, weekly: 5 })
     expect(claudePlanWeights('Max x20')).toEqual({ weekly: 10 })
     expect(claudePlanWeights('Team')).toEqual({ session: 1.25 })

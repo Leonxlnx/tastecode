@@ -90,7 +90,15 @@ import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { endApp } from './app-end.js'
-import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
+import {
+  crashLines,
+  CrashLog,
+  forcedStopReport,
+  serverExitReport,
+  survivedReport,
+  type ServerMemory,
+  type Sleep,
+} from './crash-log.js'
 import { CrashGuard } from './crash-guard.js'
 import { InstallAttempt } from './install-attempt.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
@@ -143,6 +151,7 @@ import {
   type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
+import { RunMark } from './run-mark.js'
 import { packagedServerEntry } from './server-entry.js'
 import { startupSettleDelay, summarizeAppMetrics } from './startup-metrics.js'
 import { StartupIdleGate } from './startup-idle.js'
@@ -170,6 +179,7 @@ import { LUNERI_CHANNELS } from './luneri-channels.js'
 import { LuneriHost } from './luneri-host-supervisor.js'
 import {
   isAllowedLuneriSender,
+  pagePlaysSound,
   parseLuneriTheme,
   registerLuneriIpc,
   reportLuneriFrame,
@@ -484,6 +494,8 @@ function showServerFailureNotice(): void {
 const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
 /** After repeated crashes the page starts without the chat it had open. */
 const crashGuard = new CrashGuard(path.join(productDataPath, 'recent-crashes.json'))
+/** Left behind by a run of the app that the person did not quit: the chats it cut off go on. */
+const runMark = new RunMark(path.join(productDataPath, 'app-running.json'), app.getVersion())
 let serverMemory: ServerMemory | undefined
 /** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
 const SERVER_MEMORY_SAMPLE_MS = 30_000
@@ -501,8 +513,14 @@ function sampleServerMemory(): void {
   }
 }
 
+/** When the computer slept: an end close to it is explained by it. */
+const sleep: Sleep = {}
+
 function recordServerExit(exit: ServerExit): void {
-  crashLog.record('server', serverExitReport(exit, { build: buildName(), memory: serverMemory }))
+  crashLog.record(
+    'server',
+    serverExitReport(exit, { build: buildName(), memory: serverMemory, sleep }),
+  )
   serverMemory = undefined
 }
 
@@ -575,13 +593,14 @@ function loadUpdateWindowModule(): Promise<typeof import('./update-window.js')> 
   return loadingUpdateWindow
 }
 
-function showUpdateWindow(state: UpdateWindowState): void {
+/** Resolves once the window is there, or could not be made. */
+function showUpdateWindow(state: UpdateWindowState): Promise<void> {
   pendingUpdateWindowState = state
   if (updateProgressWindow) {
     updateProgressWindow.show(state)
-    return
+    return Promise.resolve()
   }
-  void loadUpdateWindowModule()
+  return loadUpdateWindowModule()
     .then((mod) => {
       // Update says that it restarts the app until the app is gone.
       if (pendingUpdateWindowState === null || (appIsQuitting && !installingUpdate)) return
@@ -918,6 +937,7 @@ function startOwnedServer(): boolean {
     ? packagedServerEntry(require.resolve('@harness/server'))
     : path.join(here, '../../server/dist/main.js')
   const supervisorCallbacks = {
+    afterCrash: runMark.begin(),
     onLog: (line: string) => {
       console.log('[server]', line)
       if (line.startsWith(SERVER_READY_LINE)) setServerStartFailure(null)
@@ -931,6 +951,12 @@ function startOwnedServer(): boolean {
     // The window says why instead of "Connecting to the server…".
     onStartFailed: setServerStartFailure,
     onExited: recordServerExit,
+    onSurvivedError: (text: string) => crashLog.record('server', survivedReport(text, buildName())),
+    onForced: (pulse: ServerExit['pulse']) =>
+      crashLog.record(
+        'server',
+        forcedStopReport(pulse, { build: buildName(), memory: serverMemory, sleep }),
+      ),
     onCrashed: (ready: boolean) => {
       // One that never listened did not get as far as a chat.
       if (!ready) return
@@ -963,7 +989,7 @@ function startOwnedServer(): boolean {
           ...supervisorCallbacks,
         })
       : new ServerSupervisor({
-          launch: () => launchUtilityServer(serverEntry, serverEnv),
+          launch: (marks) => launchUtilityServer(serverEntry, { ...serverEnv, ...marks }),
           ...supervisorCallbacks,
         })
   serverSupervisor.start()
@@ -1138,6 +1164,8 @@ function createWindow(): void {
   window.on('responsive', () => {
     console.info('[desktop] main window renderer recovered')
   })
+  // Windows shuts down or signs the person out without asking the app to quit.
+  window.on('session-end', () => runMark.quit())
   window.webContents.on('render-process-gone', (_event, details) => {
     console.error(
       `[desktop] main window renderer exited: ${details.reason} (code ${details.exitCode})`,
@@ -1512,9 +1540,17 @@ function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
   if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused())
     flashUntilFocus(asking)
   if (!Notification.isSupported()) return
-  const shown = new Notification({ title: note.title, body: note.body })
+  const shown = new Notification({
+    title: note.title,
+    body: note.body,
+    silent: note.silent === true,
+  })
   luneriNotes.add(shown)
   shown.on('show', showOwnIcon)
+  if (pagePlaysSound(note, process.platform))
+    shown.on('show', () => {
+      if (!sender.isDestroyed()) sender.send(LUNERI_CHANNELS.notificationSound)
+    })
   const forget = () => luneriNotes.delete(shown)
   shown.on('click', () => {
     forget()
@@ -1919,7 +1955,7 @@ ipcMain.handle('harness:checkForUpdates', (event) => {
   return appUpdater?.check()
 })
 
-ipcMain.handle('harness:installUpdate', (event) => {
+ipcMain.handle('harness:installUpdate', async (event) => {
   requireOwnRenderer(event.sender)
   if (installingUpdate || appIsQuitting) return true
   const current = appUpdater?.state()
@@ -1927,14 +1963,19 @@ ipcMain.handle('harness:installUpdate', (event) => {
   if (!appUpdater?.installable()) return false
   installingUpdate = true
   updateWindowDismissed = false
-  showUpdateWindow({
+  const shown = showUpdateWindow({
     ...(current?.version ? { version: current.version } : {}),
     status: `Restarting ${PRODUCT_NAME}…`,
     progress: 82,
   })
-  // macOS hands the update over first and quits the app itself. On Windows the installer starts
-  // as the last step of this quit (finishQuitting): it ends whatever still runs of the app.
-  if (process.platform === 'darwin') return appUpdater.install()
+  // macOS hands the update over first and quits the app itself. That closes the windows there
+  // are and waits until none is left: this one made after it would hold the update up. On
+  // Windows the installer starts as the last step of this quit (finishQuitting): it ends
+  // whatever still runs of the app.
+  if (process.platform === 'darwin') {
+    await shown
+    return appUpdater.install()
+  }
   setImmediate(() => app.quit())
   return true
 })
@@ -1951,7 +1992,7 @@ ipcMain.on('harness:setUpdateWindow', (event, value: unknown) => {
       const parsed = mod.parseUpdateWindowState(value)
       if (parsed === undefined) return
       if (parsed === null) hideUpdateWindow()
-      else showUpdateWindow(parsed)
+      else void showUpdateWindow(parsed)
     })
     .catch(() => {})
 })
@@ -2351,6 +2392,10 @@ if (ownsSingleInstance) {
       event.preventDefault()
       waitingForServerShutdown = true
       appIsQuitting = true
+      // Before the server is asked to end: it may not manage in time and be ended by force.
+      // Update asks for work to go on in the new build, so that end leaves the mark.
+      if (installingUpdate) runMark.alive()
+      else runMark.quit()
       previewCaptures.cancelAll()
       const supervisor = serverSupervisor
       serverSupervisor = undefined
@@ -2515,7 +2560,7 @@ if (ownsSingleInstance) {
           .then((mod) => {
             if (installingUpdate || !userTriggeredUpdate || updateWindowDismissed) return
             const next = mod.updateWindowStateFromAppUpdate(state)
-            if (next) showUpdateWindow(next)
+            if (next) void showUpdateWindow(next)
           })
           .catch(() => {})
       } else if (
@@ -2530,11 +2575,18 @@ if (ownsSingleInstance) {
       }
     })
     appUpdater.start()
-    powerMonitor.on('resume', () => appUpdater?.resume())
+    powerMonitor.on('suspend', () => (sleep.asleepAt = Date.now()))
+    powerMonitor.on('resume', () => {
+      sleep.awakeAt = Date.now()
+      appUpdater?.resume()
+    })
     if (!startOwnedServer()) return
     // Not in a startup benchmark, whose own readings each sample would cut short.
     if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] !== '1')
-      setInterval(sampleServerMemory, SERVER_MEMORY_SAMPLE_MS).unref()
+      setInterval(() => {
+        sampleServerMemory()
+        runMark.alive()
+      }, SERVER_MEMORY_SAMPLE_MS).unref()
     // The interface's host boots while the window loads, not after.
     startLuneriHost()
     configureAttachmentPreviews()

@@ -190,7 +190,7 @@ export class DemoServer {
   #checks = new Map<string, (state: Subagent['state'], summary?: string) => void>()
   #timers = new Set<ReturnType<typeof setTimeout>>()
   #sidebar: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
-  #subagents: SubagentSettings = {}
+  #subagents: SubagentSettings = { otherProviders: true }
   #hiddenModels: string[] = []
   #ownBrowser: OwnBrowserWay[] = ['chrome', 'playwright', 'browse', 'aside'].map((id) => ({
     id,

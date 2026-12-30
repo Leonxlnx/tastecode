@@ -208,6 +208,10 @@ describe('Codex fork of a saved thread', () => {
         'thread/fork',
       ])
       expect(calls[0]?.params).toMatchObject({ threadId: PARENT, excludeTurns: true })
+      // All turns of a long chat are more than one answer may hold.
+      expect(calls.find(({ method }) => method === 'thread/fork')?.params).toMatchObject({
+        excludeTurns: true,
+      })
       expect(calls[2]?.params).toMatchObject({
         threadId: CHILD,
         cwd: '/repo',

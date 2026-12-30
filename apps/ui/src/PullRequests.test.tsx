@@ -131,6 +131,50 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+describe('an empty list', () => {
+  it('says when there are open ones that the person’s own settings hide', async () => {
+    fakePr({ number: 1, draft: true })
+    await draw()
+    expect(place.textContent).not.toContain('Nothing')
+    await act(async () => setGitHubPrefs({ drafts: false }))
+    expect(place.textContent).toContain('One that is open is hidden by your GitHub settings.')
+    expect(place.textContent).not.toContain('Nothing of yours is open')
+  })
+
+  it('says that nothing is open when nothing is', async () => {
+    await draw()
+    expect(place.textContent).toContain('Nothing of yours is open')
+  })
+})
+
+describe('whose review it waits for', () => {
+  it.each([
+    [['you'], 'Waiting for your review', 'You were asked'],
+    [['mara'], 'Waiting for a review', 'mara was asked'],
+    [['mara', 'you'], 'Waiting for your review', 'You and mara were asked'],
+    [['mara', 'jon', 'kim'], 'Waiting for a review', 'mara, jon and kim were asked'],
+  ])('says it for %j', async (requested, title, detail) => {
+    // The list has your own, and those you are asked about.
+    const pr = fakePr({ number: 1, author: requested.includes('you') ? 'lea' : 'you', requested })
+    await draw()
+    await click(row(pr))
+    expect(place.textContent).toContain(title)
+    expect(place.textContent).toContain(detail)
+  })
+
+  // GitHub gives your own login there, never the word "you".
+  it.each([
+    [{ requested: ['mara', 'ann-dev'] }, 'Waiting for your reviewYou and mara were asked'],
+    [{ reviews: [{ who: 'ann-dev', state: 'changes' as const }] }, 'Changes askedBy you'],
+  ])('knows you by the name you have on GitHub: %j', async (over, words) => {
+    github.login = 'ann-dev'
+    const pr = fakePr({ number: 1, author: 'lea', ...over })
+    await draw()
+    await click(row(pr))
+    expect(place.textContent).toContain(words)
+  })
+})
+
 describe('a pull request’s page, once the list no longer has it', () => {
   it.each([
     ['commented', 'Commented'],
@@ -750,8 +794,9 @@ describe('everything that can be done on a pull request’s page', () => {
     await openRow(pr)
     await click(button('More'))
     await click(
-      [...document.querySelectorAll('.yl-dd__tray [role="button"]')].find((one) =>
-        one.textContent?.includes('Close pull request'),
+      // No dots after it: it asks in place.
+      [...document.querySelectorAll('.yl-dd__tray [role="button"]')].find(
+        (one) => one.textContent === 'Close pull request',
       ),
     )
     expect(pr.state).toBe('open')
@@ -924,5 +969,56 @@ describe('another account', () => {
     letGo()
     await settle(1)
     expect(under('Yours')).toEqual(['Change 2'])
+  })
+})
+
+describe('the list, read again by itself', () => {
+  const point = (type: string) =>
+    act(async () => {
+      $('.yl-prs__list')!.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, relatedTarget: document.body }),
+      )
+    })
+  const twoOfYours = async () => {
+    fakePr({ number: 1 })
+    const other = fakePr({ number: 2 })
+    await draw()
+    expect(under('Yours')).toEqual(['Change 1', 'Change 2'])
+    return other
+  }
+  const again = async (pr: FakePr) => {
+    pr.updated = Date.now() + 2 * MINUTE
+    await settle(2 * MINUTE)
+    await point('pointermove')
+    await focusWindow()
+  }
+
+  it('keeps its rows in place under the pointer, until that has left', async () => {
+    await again(await twoOfYours())
+    expect(under('Yours')).toEqual(['Change 1', 'Change 2'])
+    await point('pointerout')
+    expect(under('Yours')).toEqual(['Change 2', 'Change 1'])
+  })
+
+  it('shows a first list as it comes, also with the pointer where it will be', async () => {
+    fakePr({ number: 3, author: 'you-at-work' })
+    await twoOfYours()
+    github.hold = 'prs.list'
+    await act(async () => void (await switchGitHub('you-at-work')))
+    await settle(1)
+    expect(under('Yours')).toEqual([])
+    await point('pointermove')
+    letGo()
+    await settle(1)
+    expect(under('Yours')).toEqual(['Change 3'])
+    await point('pointerout')
+  })
+
+  it('never keeps another account’s rows', async () => {
+    fakePr({ number: 3, author: 'you-at-work' })
+    await again(await twoOfYours())
+    await act(async () => void (await switchGitHub('you-at-work')))
+    await settle(1)
+    expect(under('Yours')).toEqual(['Change 3'])
   })
 })

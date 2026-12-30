@@ -177,9 +177,15 @@ export interface SubagentHost {
   choices(): AgentModelChoice[]
   /**
    * Whether the user allows sub-agents on providers other than the chat's own
-   * without asking for one in the prompt. False until the user answered.
+   * without asking for one in the prompt. True until the user switches it off.
    */
   otherProvidersAllowed(): boolean
+  /**
+   * Why a source could not run a sub-agent now: its last sign-in check said signed
+   * out, or its CLI is not on this computer. From held readings and a look at the
+   * PATH; never starts a vendor process. Undefined: nothing is known against it.
+   */
+  unfit?(choice: AgentModelChoice): Promise<'signed_out' | 'missing' | undefined>
   /** Whether the provider declares a plan mode: a turn that reads and plans, and changes nothing. */
   canPlan(provider: ProviderId): Promise<boolean>
   /**
@@ -477,6 +483,8 @@ export class SubagentBroker implements AgentToolsBroker {
   #backgroundWorkGraceMs: number
   #backgroundWorkMaxMs: number
   #disposed = false
+  /** Runs the last process left running may wait for `continueAfterRestart`. */
+  #leftFromBefore = true
 
   constructor(
     runs: SubagentRunTable,
@@ -510,7 +518,10 @@ export class SubagentBroker implements AgentToolsBroker {
   async listModels(caller: AgentToolsCaller): Promise<unknown> {
     const parent = this.#host.parent(caller.threadId)
     let accounts = false
-    const providers = this.#host.choices().map((choice) => {
+    const known = this.#host.choices()
+    const unfit = await Promise.all(known.map((choice) => this.#unfit(parent, choice)))
+    const fit = known.filter((_choice, at) => unfit[at] === undefined)
+    const providers = fit.map((choice) => {
       // An agent signs in by itself; the provider's accounts are not its.
       const rooms =
         choice.agent === undefined ? this.#host.accountRooms?.(choice.provider) : undefined
@@ -552,6 +563,7 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#parentPlan.set(caller.threadId, Boolean(parent.planning))
     const choice = resolveAgentChoice(this.#host.choices(), parent, args, 'sub-agents')
     this.#checkProvider(parent, choice, args.model)
+    if (!sameSource(choice, parent)) await this.#checkFit(caller.threadId, parent, choice)
     if (parent.planning) await this.#checkPlan(caller.threadId, parent, choice)
     this.#checkOpen(caller.threadId)
     const placement = this.#place(
@@ -1475,6 +1487,21 @@ export class SubagentBroker implements AgentToolsBroker {
     }
   }
 
+  /** The runs the app closed under that match, from the store into this process's hands. */
+  #takeUp(matches: (run: StoredSubagentRun) => boolean): LiveRun[] {
+    return this.#runs
+      .unfinished()
+      .filter((run) => run.state === 'running' && !this.#live.has(run.itemId) && matches(run))
+      .map((run) => {
+        const live = this.#track(run)
+        live.background = true
+        live.tools = run.snapshot.toolUses ?? 0
+        live.tokens = run.snapshot.tokens ?? 0
+        if (run.threadId !== undefined) this.#byChild.set(run.threadId, live)
+        return live
+      })
+  }
+
   /**
    * Goes on with the runs the app closed under, which the store left running
    * (`SubagentRunTable.interruptUnfinished`). One that never got to start starts now; one whose
@@ -1482,19 +1509,12 @@ export class SubagentBroker implements AgentToolsBroker {
    */
   continueAfterRestart(): void {
     if (this.#disposed) return
-    const going = this.#runs
-      .unfinished()
-      .filter((run) => run.state === 'running' && !this.#live.has(run.itemId))
-      .map((run) => {
-        const live = this.#track(run)
-        live.background = true
-        live.tools = run.snapshot.toolUses ?? 0
-        live.tokens = run.snapshot.tokens ?? 0
-        run.restarts = (run.restarts ?? 0) + 1
-        this.#runs.update(run.itemId, { restarts: run.restarts })
-        if (run.threadId !== undefined) this.#byChild.set(run.threadId, live)
-        return live
-      })
+    this.#leftFromBefore = false
+    const going = this.#takeUp(() => true)
+    for (const { run } of going) {
+      run.restarts = (run.restarts ?? 0) + 1
+      this.#runs.update(run.itemId, { restarts: run.restarts })
+    }
     for (const live of going) {
       const { run } = live
       if (run.threadId === undefined) {
@@ -1588,6 +1608,17 @@ export class SubagentBroker implements AgentToolsBroker {
    * nothing when it has none, so the caller adds no wait of its own.
    */
   stopFor(parentThreadId: string): Promise<void> | undefined {
+    // A Stop can be faster than `continueAfterRestart`, also one pressed before the app was back.
+    if (this.#leftFromBefore) {
+      const left = this.#takeUp(
+        (run) => !run.check && [run.parentThreadId, run.threadId].includes(parentThreadId),
+      )
+      // The chat is a sub-agent itself, with no turn yet whose end would settle its run.
+      for (const live of left.filter(({ run }) => run.threadId === parentThreadId)) {
+        live.stopRequested = true
+        this.#finish(live, 'stopped')
+      }
+    }
     const stopping: LiveRun[] = []
     for (const live of this.#live.values()) {
       if (live.run.parentThreadId !== parentThreadId || live.run.check) continue
@@ -1615,6 +1646,8 @@ export class SubagentBroker implements AgentToolsBroker {
    * every chat's runs.
    */
   release(parentThreadId?: string): void {
+    if (this.#leftFromBefore)
+      this.#takeUp((run) => parentThreadId === undefined || run.parentThreadId === parentThreadId)
     const ending: LiveRun[] = []
     for (const live of this.#live.values()) {
       if (parentThreadId !== undefined && live.run.parentThreadId !== parentThreadId) continue
@@ -1769,6 +1802,22 @@ export class SubagentBroker implements AgentToolsBroker {
     if (namesAgentChoice(parent.prompt, choice, model)) return
     throw new AgentToolError(
       `Sub-agents in this chat run on ${parent.providerName}. ${choice.name} is only allowed when the user's message asks for it, or when the user allows other providers for sub-agents in Settings. Start it on ${sourceKey(parent)}, or ask the user.`,
+    )
+  }
+
+  /** The chat's own source runs this very turn, so nothing is held against it. */
+  async #unfit(parent: SubagentParent, choice: AgentModelChoice) {
+    return sameSource(choice, parent) ? undefined : this.#host.unfit?.(choice)
+  }
+
+  /** A source that is signed out or not here is refused now, not started to fail. */
+  async #checkFit(parentThreadId: string, parent: SubagentParent, choice: AgentModelChoice) {
+    const reason = await this.#unfit(parent, choice)
+    // The turn may have ended meanwhile.
+    this.#host.parent(parentThreadId)
+    if (reason === undefined) return
+    throw new AgentToolError(
+      `${choice.name} ${reason === 'missing' ? 'is not installed on this computer' : 'is not signed in'}. Start it on ${sourceKey(parent)}, or do this part yourself.`,
     )
   }
 
@@ -2372,7 +2421,9 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(live.background ? { background: true } : {}),
       ...(live.tools > 0 ? { toolUses: live.tools } : {}),
       ...(live.tokens > 0 ? { tokens: live.tokens } : {}),
-      ...(finished && run.finishedAt !== undefined ? { durationMs: this.#workedMs(run) } : {}),
+      ...(finished && run.finishedAt !== undefined
+        ? { durationMs: this.#workedMs(run), endedAt: run.finishedAt }
+        : {}),
       ...(!finished && live.lastTool ? { lastTool: live.lastTool } : {}),
       ...(finished && summary
         ? {

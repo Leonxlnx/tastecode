@@ -40,6 +40,8 @@ afterEach(async () => {
   state.historyClosed = Promise.resolve()
   state.historySources.length = 0
   state.historyLoads.length = 0
+  state.historyTurnLoads.length = 0
+  state.restoreContext.clear()
   state.subagentTranscript.mockReset().mockResolvedValue([])
   state.invalidated.length = 0
   state.failGrokHistory = false
@@ -61,6 +63,7 @@ afterEach(async () => {
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.endedTasks = []
   state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
@@ -794,7 +797,11 @@ describe('provider accounts', () => {
       expect(refused.error?.message).toBe(BACKGROUND_TASK_STOP_WINDOW_ONLY)
       expect(state.handled.some((one) => one.includes('stopBackgroundTask'))).toBe(false)
       // Reading the list changes nothing: any local client may.
-      expect(await ask('backgroundTasks.list', {})).toMatchObject({ result: { tasks: [] } })
+      const task = { threadId: 'own-chat', id: 'b1', description: 'pnpm test', startedAt: 5 }
+      state.endedTasks = [{ ...task, endedAt: 9, how: 'failed', exitCode: 1 }]
+      expect(await ask('backgroundTasks.list', {})).toMatchObject({
+        result: { tasks: [], ended: state.endedTasks },
+      })
     } finally {
       client.terminate()
     }
@@ -1107,7 +1114,8 @@ describe('server shutdown', () => {
     const closed = running!.close()
     running = undefined
     await new Promise((resolve) => setImmediate(resolve))
-    expect(state.shutdown).toEqual(['terminals', 'history'])
+    // What else closes does not wait for the history.
+    expect(state.shutdown.slice(0, 2)).toEqual(['terminals', 'history'])
 
     finishHistory()
     await closed
@@ -1886,6 +1894,29 @@ describe('chat history during the first provider scan', () => {
         expect(viewer.messages).toContainEqual(expect.objectContaining({ id: 'claude-chat' })),
       )
       expect(state.historyLoads).toEqual(['codex-chat', 'claude-chat'])
+    } finally {
+      viewer.client.terminate()
+    }
+  })
+
+  it('keeps the message after a restore, or after its Undo, waiting for no whole session', async () => {
+    // Undone, all of the session is read again: minutes for a long one. The agent gets a note.
+    state.threads.set('restored', { projectPath: '/work', provider: 'codex' })
+    state.restoreContext.add('restored')
+    const { port } = await listen()
+    const viewer = await connect(port)
+    try {
+      viewer.client.send(
+        JSON.stringify({
+          id: 'turn',
+          method: 'thread.sendTurn',
+          params: { threadId: 'restored', text: 'hi' },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(viewer.messages).toContainEqual(expect.objectContaining({ id: 'turn' })),
+      )
+      expect(state.historyTurnLoads).toEqual(['restored'])
     } finally {
       viewer.client.terminate()
     }

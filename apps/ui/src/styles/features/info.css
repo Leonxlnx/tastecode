@@ -159,14 +159,26 @@
   padding-top: 3px;
 }
 
-.yl-info__limits > .yl-limit + .yl-limit {
+.yl-info__limits > .yl-limit + .yl-limit,
+.yl-info__limits > .yl-limit__family + .yl-limit,
+.yl-info__limits > .yl-limit + .yl-limit__family {
   margin-top: 0;
+}
+
+.yl-info__limits > .yl-limit__family {
+  grid-column: 1 / -1;
+  margin-bottom: -8px;
 }
 
 /* ---------- What it did ---------- */
 
+/* A long one scrolls in its place, so the task the agent is on is in it and the files under it
+   stay near. Eleven rows: with an odd number the middle one has whole rows over it. */
 .yl-info .yl-plan__list {
+  max-height: 264px;
   padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .yl-info__file {

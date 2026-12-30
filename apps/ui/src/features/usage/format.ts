@@ -5,6 +5,7 @@
  * them, so the two read the same.
  */
 import type { UsagePeriod, UsageSlot } from '@yolren/contracts'
+import { plainYear } from '../../locale'
 
 export const PERIODS: { id: UsagePeriod; label: string; within: string }[] = [
   { id: '7d', label: 'Last 7 days', within: 'in the last 7 days' },
@@ -79,12 +80,14 @@ const monthName = new Intl.DateTimeFormat('en-US', { month: 'short' })
 /** "Oct 3", "Sat, Oct 3", with the year when it isn't the reference year. */
 export function dayText(key: string, referenceYear: number, withWeekday = false): string {
   const date = dateFromKey(key)
-  return new Intl.DateTimeFormat('en-US', {
-    ...(withWeekday ? { weekday: 'short' } : {}),
-    month: 'short',
-    day: 'numeric',
-    ...(date.getFullYear() === referenceYear ? {} : { year: 'numeric' }),
-  }).format(date)
+  return plainYear(
+    new Intl.DateTimeFormat('en-US', {
+      ...(withWeekday ? { weekday: 'short' } : {}),
+      month: 'short',
+      day: 'numeric',
+      ...(date.getFullYear() === referenceYear ? {} : { year: 'numeric' }),
+    }).format(date),
+  )
 }
 
 /** "Oct 6 – 12", "Sep 29 – Oct 5", with the year when it isn't the reference year. */
@@ -93,7 +96,7 @@ export function rangeText(start: string, end: string, referenceYear: number): st
   const from = dateFromKey(start)
   const to = dateFromKey(end)
   if (from.getFullYear() === to.getFullYear() && from.getMonth() === to.getMonth()) {
-    const year = to.getFullYear() === referenceYear ? '' : `, ${to.getFullYear()}`
+    const year = to.getFullYear() === referenceYear ? '' : ` ${to.getFullYear()}`
     return `${monthDay.format(from)} – ${to.getDate()}${year}`
   }
   const head = dayText(
@@ -132,17 +135,6 @@ export function axisTicks(slots: readonly UsageSlot[], span: 1 | 7): AxisTick[] 
     }
   }
   return ticks
-}
-
-/** "just now", "5 min ago", "3 h ago", "2 days ago". */
-export function ago(at: number, now: number): string {
-  const minutes = Math.floor(Math.max(0, now - at) / 60_000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes} min ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} h ago`
-  const days = Math.floor(hours / 24)
-  return `${days} ${days === 1 ? 'day' : 'days'} ago`
 }
 
 /** "Codex", "Codex and Grok", "Claude Code, Codex and Grok". */

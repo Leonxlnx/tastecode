@@ -27,6 +27,7 @@ const notify = vi.fn()
 
 beforeEach(() => {
   vi.resetModules()
+  localStorage.clear()
   notify.mockClear()
   window.yolren = { notify } as unknown as NonNullable<typeof window.yolren>
   vi.spyOn(document, 'hasFocus').mockReturnValue(false)
@@ -98,5 +99,71 @@ describe('a chat that ends while its window is away', () => {
     list('running')
     list('idle')
     expect(notify).not.toHaveBeenCalled()
+  })
+})
+
+describe('the sound of a notification', () => {
+  const last = () => notify.mock.lastCall?.[0] as { silent?: boolean } | undefined
+
+  it('is left to the system, and asked for as silent once it is switched off', async () => {
+    const store = await import('./store')
+    const { setNotifySound } = await import('../features/notify/sound')
+    list('running')
+    list('idle')
+    expect(last()).not.toHaveProperty('silent')
+    setNotifySound(false)
+    list('running')
+    list('idle')
+    expect(last()).toMatchObject({ tag: 'a', silent: true })
+    // Trying one is no different.
+    await store.testNotification()
+    expect(last()).toMatchObject({ tag: '', silent: true })
+    setNotifySound(true)
+    await store.testNotification()
+    expect(last()).not.toHaveProperty('silent')
+  })
+
+  it('has nothing to go with while notifications are off or the window is in front', async () => {
+    const store = await import('./store')
+    store.setNotifyLevel('off')
+    list('running')
+    list('idle')
+    store.setNotifyLevel('all')
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    list('running')
+    list('idle')
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('is played by the window only when the shell says so', async () => {
+    let shown = () => {}
+    const made = vi.fn(function () {
+      const part = { setValueAtTime() {}, linearRampToValueAtTime() {} }
+      const gain = { ...part, exponentialRampToValueAtTime() {} }
+      return {
+        currentTime: 0,
+        createGain: () => ({ gain, connect() {} }),
+        createOscillator: () => ({
+          frequency: {},
+          connect: (next: unknown) => next,
+          start() {},
+          stop() {},
+        }),
+        close: async () => {},
+      }
+    })
+    vi.stubGlobal('AudioContext', made)
+    window.yolren = {
+      notify,
+      onNotificationSound: (listener: () => void) => (shown = listener),
+    } as unknown as NonNullable<typeof window.yolren>
+    await import('./store')
+    list('running')
+    list('idle')
+    expect(notify).toHaveBeenCalledOnce()
+    expect(made).not.toHaveBeenCalled()
+    shown()
+    expect(made).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
   })
 })

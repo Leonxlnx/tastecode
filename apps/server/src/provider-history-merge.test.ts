@@ -210,6 +210,156 @@ describe('reading a saved session again', () => {
     },
   )
 
+  it.each(Array.from({ length: 12 }, (_, seed) => seed))(
+    'keeps the turns before the part that was read, and follows that part (seed %i)',
+    async (seed) => {
+      const random = mulberry32(100 + seed)
+      const pick = (count: number) => Math.floor(random() * count)
+      let made = 0
+      const newTurn = (at: number, ended: boolean): Turn => {
+        const id = `turn-${++made}`
+        return { id, at, steps: [step(`${id}-prompt`, id, `Do ${id}`, 'user')], ended }
+      }
+      const turns = [1, 2, 3].map((at) => newTurn(at * 1000, true))
+      const store = newStore()
+      const window = new Window(store)
+      const rows = {}
+      // The oldest turn was found last, so its rows come after those of the others.
+      store.mergeProviderHistory(THREAD, 'newer', entriesOf(turns.slice(1)))
+      store.mergeProviderHistory(THREAD, 'first', entriesOf(turns))
+      await window.read()
+      for (let revision = 0; revision < 40; revision += 1) {
+        // The next read goes on from one of the newest turns, and nothing before it changes.
+        const from = Math.max(0, turns.length - 1 - pick(2))
+        const named = new Set(turns.slice(from).map(({ id }) => `import:${id}`))
+        for (let changes = pick(4); changes >= 0; changes -= 1) {
+          const last = turns.at(-1)!
+          const any = turns[from + pick(turns.length - from)]!
+          switch (pick(8)) {
+            case 0:
+              last.ended = true
+              turns.push(newTurn(last.at + 1000, false))
+              break
+            case 1:
+              last.ended = !last.ended
+              break
+            case 2:
+              any.diff = `change ${++made}`
+              break
+            case 3:
+              if (any.steps.length > 2) any.steps.splice(1 + pick(any.steps.length - 1), 1)
+              break
+            case 4:
+              // Also the one it goes on from, and then every turn it has is a new one.
+              turns.pop()
+              if (turns.length <= from) turns.push(newTurn((from + 1) * 1000 + revision, false))
+              break
+            case 5:
+              any.steps.push(usage(1 + pick(50), random() < 0.5))
+              break
+            default:
+              any.steps.push(step(`step-${++made}`, any.id, `output ${made}`))
+          }
+        }
+        for (const { id } of turns.slice(from)) named.add(`import:${id}`)
+        const merged = await store.mergeProviderHistoryInSlices(
+          THREAD,
+          `r${revision}`,
+          entriesOf(turns.slice(from)),
+          { part: { turns: named, cut: new Set(), rows }, proceed: () => true },
+        )
+        expect(merged.finished).toBe(true)
+        await window.read()
+
+        const once = newStore()
+        once.mergeProviderHistory(THREAD, 'once', entriesOf(turns))
+        const expected = show((await page(once)).events)
+        expect(show((await page(store)).events)).toEqual(expected)
+        expect(window.shown).toEqual(expected)
+        stores.pop()!.close()
+      }
+      expect(store.mergeProviderHistory(THREAD, 'whole', entriesOf(turns))).toBe(false)
+    },
+  )
+
+  it('keeps the oldest steps of a turn when a read holds only its newest ones', async () => {
+    const store = newStore()
+    const steps = Array.from({ length: 6 }, (_, at) => step(`step-${at}`, 'long', `output ${at}`))
+    const turn = (shown: DomainEvent[]): Turn => ({
+      id: 'long',
+      at: 1000,
+      steps: shown,
+      ended: false,
+    })
+    store.mergeProviderHistory(THREAD, 'whole', entriesOf([turn(steps.slice(0, 5))]))
+    await store.mergeProviderHistoryInSlices(THREAD, 'part', entriesOf([turn(steps.slice(3))]), {
+      part: { turns: new Set(), cut: new Set(['import:long']) },
+      proceed: () => true,
+    })
+    expect(show((await page(store)).events).items.map(([, text]) => text)).toEqual(
+      steps.map((_, at) => `output ${at}`),
+    )
+  })
+
+  it('leaves a chat alone whose ended commands only have another time limit now', () => {
+    const store = newStore()
+    const read = (timeoutMs?: number, answer = 'ok') => {
+      const steps = [step('ask', 'turn', 'Test it', 'user'), step('test', 'turn', answer)]
+      const ran = steps[1]!
+      if (timeoutMs && ran.type === 'item.completed') ran.item.timeoutMs = timeoutMs
+      const revision = `${timeoutMs}${answer}`
+      return store.mergeProviderHistory(
+        THREAD,
+        revision,
+        entriesOf([{ id: 'turn', at: 1, steps, ended: true }]),
+      )
+    }
+    read(120_000)
+    store.append(THREAD, {
+      type: 'turn.started',
+      turn: { id: 'own', threadId: THREAD, status: 'running', createdAt: 2 },
+    })
+    store.append(THREAD, { type: 'turn.completed', turnId: 'own', status: 'completed' })
+    const last = store.lastSeq(THREAD)
+    // This reader no longer assumes a limit nobody named.
+    expect(read()).toBe(false)
+    expect(store.lastSeq(THREAD)).toBe(last)
+    expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'completed' })
+    // What it printed still counts.
+    expect(read(undefined, '1 failed')).toBe(true)
+  })
+
+  it('looks its rows up again when something else changed them between two parts', async () => {
+    const store = newStore()
+    const turns = ['one', 'two', 'three'].map((id, at): Turn => ({
+      id,
+      at: (at + 1) * 1000,
+      steps: [step(`${id}-prompt`, id, `Do ${id}`, 'user'), step(`${id}-step`, id, id)],
+      ended: true,
+    }))
+    store.mergeProviderHistory(THREAD, 'whole', entriesOf(turns))
+    const all = show((await page(store)).events)
+    const kept = new Set<string>()
+    const rows = {}
+    for (const [at, turn] of turns.entries()) {
+      const entries = entriesOf([turn])
+      const until = turns[at + 1]?.at
+      await store.mergeProviderHistoryInSlices(THREAD, 'again', entries, {
+        part: {
+          turns: new Set([`import:${turn.id}`]),
+          cut: new Set(),
+          reading: { kept, from: turn.at, until },
+          rows,
+        },
+        proceed: () => true,
+      })
+      for (const { key } of entries) kept.add(key)
+      // Takes the last turn out of the chat, which the last part has again.
+      if (at === 0) store.mergeProviderHistory(THREAD, 'other', entriesOf(turns.slice(0, 2)))
+    }
+    expect(show((await page(store)).events)).toEqual(all)
+  })
+
   it('counts the tokens a report says now, not those it said before', () => {
     const store = newStore()
     const turn = (tokens: number): Turn => ({

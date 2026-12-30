@@ -30,6 +30,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { spawnCli } from '@harness/proc/cli'
 import { killTree, spawnOwned } from '@harness/proc/kill'
 import { programFolders, systemProgram } from '@harness/proc/locate'
+import { withoutOwnVariables } from '@harness/proc/own-environment'
 
 const isWindows = process.platform === 'win32'
 
@@ -131,7 +132,7 @@ function shellDirs(): Promise<string[]> {
     const child = execFile(
       shell,
       ['-ilc', 'printf "\\n<yolren-path>%s</yolren-path>\\n" "$PATH"'],
-      { timeout: 5000, encoding: 'utf8', maxBuffer: 1 << 20 },
+      { timeout: 5000, encoding: 'utf8', maxBuffer: 1 << 20, env: withoutOwnVariables() },
       (_error, stdout) => done(split(/<yolren-path>(.*)<\/yolren-path>/.exec(stdout ?? '')?.[1])),
     )
     child.stdin?.end()
@@ -453,7 +454,7 @@ export function openInBrowser(address: string): boolean {
       : isWindows
         ? ['rundll32', ['url.dll,FileProtocolHandler', url.href]]
         : ['xdg-open', [url.href]]
-  execFile(systemProgram(file), args, { windowsHide: true }, () => {})
+  execFile(systemProgram(file), args, { windowsHide: true, env: withoutOwnVariables() }, () => {})
   return true
 }
 

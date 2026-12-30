@@ -179,6 +179,107 @@ describe('a notice of what you just did', () => {
   })
 })
 
+describe('with the sidebar closed', () => {
+  // The window, and in it the closed sidebar the line has its place in.
+  let nd: HTMLDivElement
+  const closed = (float: boolean) => act(async () => root.render(<ConnectionLine float={float} />))
+  const said = () => nd.querySelector('[data-open] .f-sidebar-line__text')?.textContent ?? ''
+
+  beforeEach(() => {
+    nd = document.createElement('div')
+    nd.className = 'nd'
+    document.body.append(nd)
+    place.inert = true
+    nd.append(place)
+  })
+  afterEach(() => {
+    nd.after(place)
+    nd.remove()
+  })
+
+  it('is said over the page, not in the sidebar nobody sees', async () => {
+    engine.state = 'gone'
+    await closed(true)
+    expect(said()).toContain(`${PRODUCT_NAME} has stopped`)
+    expect(text()).toBe('')
+    expect(nd.querySelector('.f-sidebar-line')!.closest('[inert]')).toBeNull()
+    await closed(false)
+    expect(text()).toContain(`${PRODUCT_NAME} has stopped`)
+    expect(nd.querySelector('.f-sidebar-float')).toBeNull()
+  })
+
+  it('has the page make room for it while it is there: it lay over the first message', async () => {
+    const tall = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(46)
+    const room = () => nd.style.getPropertyValue('--yl-said-h')
+    engine.state = 'gone'
+    await closed(true)
+    expect(room()).toBe('46px')
+    await closed(false)
+    expect(room()).toBe('')
+    await closed(true)
+    engine.state = 'open'
+    await closed(true)
+    expect(room()).toBe('')
+    tall.mockRestore()
+  })
+
+  it('goes on with the same line as the sidebar closes: it neither waits nor starts over', async () => {
+    await closed(false)
+    await act(async () => vi.advanceTimersByTime(1500))
+    expect(text()).toBe(CONNECTING)
+    await closed(true)
+    expect(said()).toBe(CONNECTING)
+    engine.state = 'open'
+    notices.now = { text: 'Chat archived', n: 11, undo: () => {} }
+    await closed(true)
+    await act(async () => vi.advanceTimersByTime(4000))
+    await closed(false)
+    expect(text()).toBe('Chat archived')
+    await act(async () => vi.advanceTimersByTime(2100))
+    expect(notices.now).toBeNull()
+  })
+
+  it('lets a notice go that was under the pointer or had the focus as the sidebar closed', async () => {
+    engine.state = 'open'
+    for (const [n, hold] of [
+      [12, (at: Element) => at.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))],
+      [13, (at: Element) => at.querySelector('button')!.focus()],
+    ] as const) {
+      notices.now = { text: 'Chat archived', n, undo: () => {} }
+      place.inert = false
+      await closed(false)
+      await act(async () => void hold(place.querySelector('.f-sidebar-line')!))
+      await act(async () => vi.advanceTimersByTime(20_000))
+      expect(notices.now?.n).toBe(n)
+      // Its place goes from under the pointer: nothing says that the pointer left it.
+      await closed(true)
+      await act(async () => vi.advanceTimersByTime(6100))
+      expect(notices.now).toBeNull()
+    }
+  })
+
+  it('is in the window from its first moment, in one that comes up with the sidebar closed', async () => {
+    // The window and all in it are made in one go: it isn't in the document while they are drawn.
+    await act(async () => root.unmount())
+    place.remove()
+    nd.remove()
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    engine.state = 'open'
+    await act(async () =>
+      root.render(
+        <div className="nd">
+          <ConnectionLine float />
+        </div>,
+      ),
+    )
+    const float = document.querySelector('.f-sidebar-float')!
+    expect(float.parentElement?.className).toBe('nd')
+    box.remove()
+  })
+})
+
 describe('the sidebar line when the window’s server could not start', () => {
   it('says the port is in use, in place of Connecting, with Try again', async () => {
     await draw()

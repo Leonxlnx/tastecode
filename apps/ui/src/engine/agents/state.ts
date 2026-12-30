@@ -45,6 +45,8 @@ export type AgentsInput = {
   /** By `accountKey(source, account)`. */
   auth: ReadonlyMap<string, AuthRead>
   signing: ReadonlyMap<string, SigningIn>
+  /** The accounts that have just signed in and are read again, by `accountKey`. Absent: none. */
+  arriving?: ReadonlySet<string>
   /** What each CLI sign-in under way shows, by `accountKey`. Absent: none. */
   terminals?: ReadonlyMap<string, SignInTerminal>
   /** The accounts spending a limit reset now, by `accountKey`. Absent: none. */
@@ -111,7 +113,7 @@ function accountOf(
     input.problems.get(key)?.text ?? (read && 'problem' in read ? read.problem : undefined)
   const metered = detail.kind === 'connection'
   // Until its own check answers, the default account goes by what the provider list said.
-  const signedIn =
+  const known =
     read && 'signedIn' in read
       ? read.signedIn
       : metered || id === DEFAULT_ACCOUNT
@@ -121,6 +123,8 @@ function accountOf(
             ? false
             : null
         : null
+  // A sign-in that has just ended well: that it was signed out before says nothing any more.
+  const signedIn = known === false && input.arriving?.has(key) ? null : known
   const email = (read && 'email' in read ? read.email : undefined) ?? listed?.email
   const plan = (read && 'plan' in read ? read.plan : undefined) ?? listed?.plan
   const label = givenLabel(id, listed?.label)

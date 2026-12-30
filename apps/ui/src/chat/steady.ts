@@ -15,7 +15,9 @@
  * reply; formulas are held by math.ts until they are whole, and stepped over here like code.
  */
 import { closesFence, fenceAt } from './fence'
+import { plain } from './marks'
 import { INLINE_MATH } from './math'
+import { signBegun } from './signs'
 
 const FORMULA = new RegExp(INLINE_MATH, 'y')
 
@@ -40,6 +42,17 @@ const HEAD_MAX = 600
 /** A row longer than this shows as it comes. */
 const ROW_MAX = 400
 
+/** What stands between `<` and `>` that isn't shown as it is written (marks.ts, HTML, and the parts
+    that fold): held back until it is there, or what follows says it is none of these. */
+const TAGS = ['<br>', '<br/>', '<br />', '<kbd>', '<sub>', '<sup>', '<http://', '<https://'].concat(
+  ['<details>', '</details>', '<summary>'],
+)
+/** Keys and small letters that have begun, and an address: their words show, the marks don't. */
+const SMALL_BEGUN = /^<(kbd|sub|sup)>([^<\n]{0,60})(?:<(?:\/[a-z]{0,3})?)?$/
+const ADDRESS_BEGUN = /^<(https?:\/\/[^\s<>]+)$/
+/** What a folding part is called, up to its close. */
+const NAME_BEGUN = /^\s*(?:<details(?:\s[^<>]*)?>\s*)?<summary>(?!.*<\/summary>).{0,200}$/i
+
 /** The chunk's end that may show now; the chunk itself when there is nothing to do. */
 export function steadyEnd(chunk: string): string {
   const lines = chunk.split('\n')
@@ -57,7 +70,10 @@ export function steadyEnd(chunk: string): string {
     const begun = last.trim()
     return begun && begun.length < fence.length && fence.startsWith(begun) ? without(at) : chunk
   }
-  if (last && (FENCE_BEGUN.test(last) || fenceAt(last) || MARKS_ALONE.test(last)))
+  if (
+    last &&
+    (FENCE_BEGUN.test(last) || fenceAt(last) || MARKS_ALONE.test(last) || NAME_BEGUN.test(last))
+  )
     return without(at)
   const head = tableBegun(lines, last ? at : at - 1)
   if (head >= 0) return without(head)
@@ -107,14 +123,24 @@ function rowBegun(lines: readonly string[], at: number): boolean {
 function steadyWords(line: string): string | null {
   /** Bold, italics and struck words that are open, and where their words start. */
   const open: { mark: string; from: number }[] = []
+  const close = (words: string) =>
+    open
+      .toReversed()
+      .reduce(
+        (out, { mark, from }) =>
+          out.length > from ? out + mark : out.slice(0, from - mark.length),
+        words,
+      )
   /** The line up to here, what's open closed; `more`: said in place of what follows. */
   const end = (upTo: number, more = '') => {
-    let out = line.slice(0, upTo) + more
+    const written = line.slice(0, upTo) + more
+    if (!open.length) return written
     // A close that has half arrived (`**bold*`) is none of the words.
-    if (open.length && !more) out = out.replace(/[*~\s]+$/, '')
-    for (const { mark, from } of open.toReversed())
-      out = out.length > from ? out + mark : out.slice(0, from - mark.length)
-    return out
+    const closed = close(more ? written : written.replace(/[*~\s]+$/, ''))
+    // Where the answer's own rules (marks.ts) take none of it for a mark, as in
+    // `f(*args, **kwargs)`, what closes it would stand there as stars nobody wrote.
+    const shown = plain(more ? close(`${line.slice(0, upTo)}x`) : closed)
+    return /[*~]$/.test(shown) ? written : closed
   }
   for (let at = 0; at < line.length;) {
     const char = line[at]!
@@ -135,7 +161,7 @@ function steadyWords(line: string): string | null {
         return code.trim() ? end(at, ticks + code + ticks) : end(at)
       }
     } else if (char === '[') {
-      const close = line.indexOf(']', at)
+      const close = labelEnd(line, at + 1)
       const picture = line[at - 1] === '!'
       const start = picture ? at - 1 : at
       const target = close < 0 ? '' : line.slice(close + 1)
@@ -147,6 +173,17 @@ function steadyWords(line: string): string | null {
       else if (LINK_BEGUN.test(target) && target.length <= ADDRESS_MAX)
         return picture ? end(start) : end(at, line.slice(at + 1, close))
       else at++
+    } else if (char === '<') {
+      const rest = line.slice(at)
+      const [, tag, inner] = SMALL_BEGUN.exec(rest) ?? []
+      if (tag) return inner?.trim() ? end(at, `<${tag}>${inner}</${tag}>`) : end(at)
+      const address = ADDRESS_BEGUN.exec(rest)?.[1]
+      if (address) return end(at, address)
+      if (TAGS.some((one) => one.startsWith(rest))) return end(at)
+      at++
+    } else if (char === '&') {
+      if (line.length - at < 8 && signBegun(line.slice(at + 1))) return end(at)
+      at++
     } else if (char === '*' || line.startsWith('~~', at)) {
       const top = open.at(-1)?.mark
       const mark = char === '~' ? '~~' : line[at + 1] === '*' ? '**' : '*'
@@ -167,8 +204,19 @@ function steadyWords(line: string): string | null {
 }
 
 /** A link's address in its parentheses, whole or as far as it has come. */
-const LINK = /^\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/
-const LINK_BEGUN = /^\((?:[^()\s]|\([^()\s]*\))*(?:\([^()\s]*|\s+(?:"[^"]*"?)?)?$/
+const LINK = /^\((?:<[^<>]+>|(?:[^()\s<]|\([^()\s]*\))(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"]*")?\)/
+const LINK_BEGUN =
+  /^\((?:<[^<>]*|(?:<[^<>]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\([^()\s]*|\s+(?:"[^"]*"?)?)?)$/
+
+/** Where a link's words end: at the bracket that closes the one before `from`, past any pair
+    between them (`[app/[slug]/page.tsx](…)`); -1 while it hasn't come. */
+function labelEnd(line: string, from: number): number {
+  const inner = line.indexOf('[', from)
+  const close = line.indexOf(']', from)
+  // A link that stands in brackets itself (`[a [b](…)`) is the one these words are of.
+  if (inner < 0 || close < inner || line[close + 1] === '(') return close
+  return line.indexOf(']', close + 1)
+}
 
 /** Whether marks at a place open something: they stand before a word, not in or after one
     (`2*3`, `src/*.ts`), and what they open hasn't stayed open for too long. */

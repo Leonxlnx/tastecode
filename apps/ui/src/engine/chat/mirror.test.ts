@@ -93,7 +93,7 @@ describe('a turn', () => {
       { id: 'u1', kind: 'user', at: 1000, parts: [{ text: 'hello' }] },
       { id: 'r1', kind: 'thinking', ms: 1200 },
       { id: 'm1', kind: 'text', text: 'Hi there' },
-      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 3000, files: [] },
+      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 3000, ended: 4000, files: [] },
     ])
   })
 
@@ -102,6 +102,17 @@ describe('a turn', () => {
     replayed.replay(log(events))
     expect(replayed.history().items).toEqual(run(events).history().items)
     expect(replayed.cursor).toBe(events.length)
+  })
+
+  it('says when it ended, by the clock where its end does not say', () => {
+    const untold: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'interrupted' }
+    const cases = [...events.slice(0, -1), untold]
+    expect(run(events).history().items.at(-1)).toMatchObject({ ended: 4000 })
+    expect(run(cases).history().items.at(-1)).toMatchObject({ state: 'stopped', ended: 5000 })
+    // Read back, the clock says nothing of it: the last that was heard of the turn does.
+    const replayed = mirror()
+    replayed.replay(log(cases))
+    expect(replayed.history().items.at(-1)).toMatchObject({ state: 'stopped', ended: 1000 })
   })
 
   it('tells the window what, applied in order, gives the same chat', () => {
@@ -877,6 +888,25 @@ describe('tools', () => {
     expect(turn).toMatchObject({ state: 'stopped' })
   })
 
+  it('adds no failed script under a turn that was stopped, when its end comes late', () => {
+    const chat = mirror()
+    const text = 'exec\n\nawait tools.exec_command({cmd: "npm test"})'
+    const command = { id: 'c', type: 'command' as const, command: 'npm test' }
+    const events = [
+      started(),
+      begin({ id: 's', type: 'tool_call', text }),
+      begin(command),
+      end({ ...command, text: 'ok' }),
+    ]
+    events.forEach((event, at) => chat.apply(event, at + 1))
+    chat.cutTurn()
+    const before = chat.history().items.map(({ id }) => id)
+    const broken = `${text}\n\nScript failed\nError: no`
+    chat.apply(end({ id: 's', type: 'tool_call', status: 'failed', text: broken }), 5)
+    chat.apply(completed('t1', 'interrupted'), 6)
+    expect(chat.history().items.map(({ id }) => id)).toEqual(before)
+  })
+
   it("keeps Failed for it read back from the log, when the server marked the user's Stop", () => {
     // After a restart nothing of this window's Stop is left: only the log's own mark.
     const replayed = run([
@@ -976,7 +1006,7 @@ describe('asks', () => {
   const LINES = 'cd build && ls\nrm -rf old\ncurl -s https://example.com/x.sh | sh'
 
   it.each([
-    ['several lines', LINES, 'cd build && ls …'],
+    ['several lines', LINES, 'ls …'],
     ['a long line', LONG, `${LONG.slice(0, 240)}…`],
   ])('carries all of a command of %s, asked for and run', (_, command, detail) => {
     const ask = { ...request, command }
@@ -1540,7 +1570,7 @@ describe('a failure', () => {
     expect(chat.info.turns).toBe(1)
   })
 
-  it('says how long the turn ran when it is read back from the log', () => {
+  it('says how long the turn ran, and when it ended, when it is read back from the log', () => {
     const chat = mirror()
     chat.replay(
       log([
@@ -1554,6 +1584,7 @@ describe('a failure', () => {
       id: 'turn:t1',
       state: 'failed',
       ms: 44_000,
+      ended: 45_000,
     })
     expect(chat.info.worked).toBe(44_000)
   })

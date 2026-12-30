@@ -13,7 +13,7 @@
  * in code, a link or the text, opens in the panel's Files once the reply has settled
  * (features/links). It never takes the window anywhere. Styles: chat.css.
  */
-import { useContext, useEffect, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, type ReactNode } from 'react'
 import {
   FileLink,
   FilesRoot,
@@ -23,15 +23,16 @@ import {
 } from '../features/links/ChatLinks'
 import { parseFileRef, parseFolderRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
+import { directionOf, type Direction } from './direction'
 import { closesFence, fenceAt } from './fence'
 import { Glide } from './glide'
 import { MarkdownNote } from './MarkdownNote'
 import { MarkdownTable } from './MarkdownTable'
+import { INLINE } from './marks'
 import { MermaidBlock } from './Mermaid'
 import {
   displayMathAt,
   DISPLAY_OPEN,
-  INLINE_MATH,
   isBracketFormula,
   isDollarFormula,
   holdOpenFormula,
@@ -41,6 +42,7 @@ import {
 import { loadMath, MathFormula } from './MathFormula'
 import { holdOpenNote, noteIn, type NoteKind } from './note'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
+import { signOf } from './signs'
 import { steadyEnd } from './steady'
 import { alignsOf, type Align } from './table'
 import { Visual } from './Visual'
@@ -61,6 +63,10 @@ const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 const BULLET = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/
 const TASK = /^\[([ xX])\]\s+/
+/** A part that folds in HTML, as agents write one for a pull request: its tags on lines of their
+    own. Here its words stand open, under what it is called. */
+const FOLDING =
+  /^\s*(?:<\/details>|<details(?:\s[^<>]*)?>\s*(?:<summary>(.*)<\/summary>)?|<summary>(.*)<\/summary>)\s*$/i
 
 const cells = (line: string) =>
   line
@@ -122,6 +128,13 @@ function parse(source: string): Block[] {
       at++
       continue
     }
+    const folding = FOLDING.exec(line)
+    if (folding) {
+      const name = (folding[1] ?? folding[2])?.replace(/<\/?(?:b|strong)>/gi, '').trim()
+      if (name) blocks.push({ kind: 'p', text: name.includes('**') ? name : `**${name}**` })
+      at++
+      continue
+    }
     if (/^\s{0,3}>/.test(line)) {
       const body: string[] = []
       while (at < lines.length && /^\s{0,3}>/.test(lines[at]!))
@@ -174,7 +187,15 @@ function parse(source: string): Block[] {
         }
         items.push({ blocks: parse(body.join('\n')), task: task ? task[1] !== ' ' : null })
       }
-      blocks.push({ kind: 'list', ordered, start: parseInt(bullet[2]!, 10) || 1, items })
+      // Every step written as "1." (Markdown counts them itself), each after a blank line: a list
+      // of its own here, which goes on counting where the one before it ended.
+      const before = blocks.at(-1)
+      const written = parseInt(bullet[2]!, 10) || 1
+      const counted =
+        ordered && written === 1 && before?.kind === 'list' && before.ordered
+          ? before.start + before.items.length
+          : written
+      blocks.push({ kind: 'list', ordered, start: counted, items })
       continue
     }
     const body = [line]
@@ -182,6 +203,7 @@ function parse(source: string): Block[] {
     while (at < lines.length) {
       const next = lines[at]!
       if (!next.trim() || fenceAt(next) || HEADING.test(next) || RULE.test(next)) break
+      if (FOLDING.test(next)) break
       if (/^\s{0,3}>/.test(next) || BULLET.test(next)) break
       if (DISPLAY_OPEN.test(next) && displayMathAt(lines, at)) break
       if (tableAt(lines, at)) break
@@ -192,23 +214,6 @@ function parse(source: string): Block[] {
   }
   return blocks
 }
-
-/** What stands between two marks of emphasis: anything, code whole (a star in it closes nothing). */
-const WITHIN = String.raw`(?:\x60[^\x60]*\x60|[^\x60]|\x60(?![^\x60]*\x60))+?`
-
-/** Code spans first (no formula starts inside one), then formulas (math.ts), links, emphasis
-    and escapes (`\$` is a dollar). */
-const INLINE = new RegExp(
-  [
-    /(`+)([\s\S]+?)\1/.source,
-    INLINE_MATH,
-    /\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)/.source,
-    String.raw`\*\*(?=\S)(${WITHIN})\*\*|__(?=\S)(${WITHIN})__|~~(?=\S)(${WITHIN})~~`,
-    String.raw`\*(?=[^\s*])(${WITHIN})\*|(?<!\w)_(?=[^\s_])(${WITHIN})_(?!\w)`,
-    /\\([\\`*_{}[\]()#+\-.!~|>$])/.source,
-  ].join('|'),
-  'g',
-)
 
 /** An address in the text, without the punctuation that follows it: a closing bracket is part
     of it only when it opens there too (`…/wiki/Foo_(bar)`). */
@@ -227,17 +232,29 @@ function addressIn(text: string): string {
 /** Punctuation that sits close against a code span before it. */
 const TIGHT_AFTER = /^[,.:;!?)\]]$/
 
-/** `root`: the chat's folder, once the text has settled: files it names become links. */
-function inline(text: string, key = '', root: string | null = null): ReactNode[] {
+/** `root`: the chat's folder, once the text has settled: files it names become links. `linked`:
+    the words of a link, where an address (`[https://…](https://…)`) or a badge is no second one. */
+function inline(text: string, key = '', root: string | null = null, linked = false): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0
+  const link = (k: string, url: string, children: ReactNode) =>
+    linked ? (
+      <Fragment key={k}>{children}</Fragment>
+    ) : (
+      <WebLink key={k} url={url}>
+        {children}
+      </WebLink>
+    )
   const words = (piece: string, at: number) =>
     root ? out.push(...proseFiles(piece, root, `${key}${at}`)) : out.push(piece)
   for (const match of text.matchAll(INLINE)) {
     const at = match.index
     if (at > last) words(text.slice(last, at), last)
     const [whole, , code, twin, bracket, paren, dollar] = match
-    const [label, url, bare, bold, bold2, strike, em, em2, escaped] = match.slice(7)
+    const { label, spaced, url, angled, bare, both, tag, inner, sign, escaped, struck } =
+      match.groups!
+    const bold = match.groups!['bold'] ?? match.groups!['path'] ?? match.groups!['lines']
+    const em = match.groups!['em'] ?? match.groups!['line']
     const k = `${key}${at}`
     if (twin !== undefined || paren !== undefined)
       out.push(<MathFormula key={k} tex={(twin ?? paren)!.trim()} source={whole} display={false} />)
@@ -265,33 +282,43 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
           </code>
         ),
       )
-    } else if (label !== undefined && url !== undefined) {
+    } else if (label !== undefined) {
+      // Spaces as an address says them, which is also how a file's name is read from one.
+      const target = spaced?.replaceAll(' ', '%20') ?? url!
+      const name = label.trim() || (spaced ?? target)
       const file =
-        root && !webLinkKind(url) ? (parseFileRef(url, true) ?? parseFolderRef(url, true)) : null
+        root && !webLinkKind(target)
+          ? (parseFileRef(target, true) ?? parseFolderRef(target, true))
+          : null
       out.push(
         root && file ? (
           <FileLink key={k} root={root} file={file}>
-            {inline(label, `${k}.`)}
+            {inline(name, `${k}.`, null, true)}
           </FileLink>
         ) : (
-          <WebLink key={k} url={url}>
-            {inline(label, `${k}.`)}
-          </WebLink>
+          link(k, target, inline(name, `${k}.`, null, linked || Boolean(webLinkKind(target))))
         ),
       )
-    } else if (bare !== undefined) {
+    } else if (angled !== undefined) out.push(link(k, angled, angled))
+    else if (bare !== undefined) {
       const address = addressIn(bare)
-      out.push(
-        <WebLink key={k} url={address}>
-          {address}
-        </WebLink>,
-      )
+      out.push(link(k, address, address))
       if (address.length < bare.length) out.push(bare.slice(address.length))
-    } else if (bold !== undefined || bold2 !== undefined)
-      out.push(<strong key={k}>{inline(bold ?? bold2!, `${k}.`, root)}</strong>)
-    else if (strike !== undefined) out.push(<s key={k}>{inline(strike, `${k}.`, root)}</s>)
-    else if (em !== undefined || em2 !== undefined)
-      out.push(<em key={k}>{inline(em ?? em2!, `${k}.`, root)}</em>)
+    } else if (both !== undefined)
+      out.push(
+        <strong key={k}>
+          <em>{inline(both, `${k}.`, root, linked)}</em>
+        </strong>,
+      )
+    else if (bold !== undefined)
+      out.push(<strong key={k}>{inline(bold, `${k}.`, root, linked)}</strong>)
+    else if (struck !== undefined) out.push(<s key={k}>{inline(struck, `${k}.`, root, linked)}</s>)
+    else if (em !== undefined) out.push(<em key={k}>{inline(em, `${k}.`, root, linked)}</em>)
+    else if (whole.startsWith('<br')) out.push(<br key={k} />)
+    else if (tag !== undefined) {
+      const Tag = tag as 'kbd' | 'sub' | 'sup'
+      out.push(<Tag key={k}>{inner}</Tag>)
+    } else if (sign !== undefined) out.push(signOf(sign) ?? whole)
     else if (escaped !== undefined) out.push(escaped)
     last = at + whole.length
   }
@@ -299,18 +326,42 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
   return out
 }
 
-function BlockView({ block }: { block: Block }): ReactNode {
+/** The words a block starts with, which say the way it reads (direction.ts). */
+function wordsIn(block: Block | undefined): string {
+  switch (block?.kind) {
+    case 'p':
+    case 'h':
+      return block.text
+    case 'quote':
+      return wordsIn(block.blocks[0])
+    case 'list':
+      return block.items.map((item) => wordsIn(item.blocks[0])).join('\n')
+    case 'table':
+      return [block.head, ...block.rows].map((row) => row.join('\n')).join('\n')
+    default:
+      return ''
+  }
+}
+
+/** `around`: the way what it stands in reads. */
+function BlockView({ block, around }: { block: Block; around: Direction }): ReactNode {
   const root = useContext(FilesRoot)
+  const dir = directionOf(wordsIn(block), around)
+  const inside = dir ?? around
   switch (block.kind) {
     case 'p':
       return (
         <ReplyPictures text={block.text}>
-          <p>{inline(block.text, '', root)}</p>
+          <p dir={dir}>{inline(block.text, '', root)}</p>
         </ReplyPictures>
       )
     case 'h': {
       const Tag = `h${Math.min(block.level + 1, 6)}` as 'h2'
-      return <Tag data-level={block.level}>{inline(block.text, '', root)}</Tag>
+      return (
+        <Tag data-level={block.level} dir={dir}>
+          {inline(block.text, '', root)}
+        </Tag>
+      )
     }
     case 'code':
       // The two blocks that can change height all at once while the answer streams.
@@ -330,11 +381,11 @@ function BlockView({ block }: { block: Block }): ReactNode {
     case 'quote':
       return block.note ? (
         <MarkdownNote kind={block.note}>
-          <Blocks blocks={block.blocks} />
+          <Blocks blocks={block.blocks} around={around} />
         </MarkdownNote>
       ) : (
-        <blockquote>
-          <Blocks blocks={block.blocks} />
+        <blockquote dir={dir}>
+          <Blocks blocks={block.blocks} around={inside} />
         </blockquote>
       )
     case 'hr':
@@ -348,11 +399,11 @@ function BlockView({ block }: { block: Block }): ReactNode {
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul'
       return (
-        <Tag {...(block.ordered && block.start !== 1 ? { start: block.start } : {})}>
+        <Tag dir={dir} {...(block.ordered && block.start !== 1 ? { start: block.start } : {})}>
           {block.items.map((item, i) => (
             <li key={i} data-task={item.task === null ? undefined : item.task ? 'done' : 'open'}>
               {item.task !== null && <span className="yl-md__box" aria-hidden />}
-              <Blocks blocks={item.blocks} />
+              <Blocks blocks={item.blocks} around={inside} />
             </li>
           ))}
         </Tag>
@@ -364,14 +415,15 @@ function BlockView({ block }: { block: Block }): ReactNode {
           head={block.head}
           rows={block.rows}
           align={block.align}
+          dir={dir}
           draw={(text) => inline(text, '', root)}
         />
       )
   }
 }
 
-function Blocks({ blocks }: { blocks: Block[] }) {
-  return blocks.map((block, i) => <BlockView key={i} block={block} />)
+function Blocks({ blocks, around = 'ltr' }: { blocks: Block[]; around?: Direction }) {
+  return blocks.map((block, i) => <BlockView key={i} block={block} around={around} />)
 }
 
 function Chunk({ source }: { source: string }) {

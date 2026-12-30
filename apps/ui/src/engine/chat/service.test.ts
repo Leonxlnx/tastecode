@@ -646,7 +646,7 @@ describe('chat.open', () => {
     const [history] = of('chat.history')
     expect(history?.items).toEqual([
       { id: 'm1', kind: 'text', text: 'Hello' },
-      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 1000, files: [] },
+      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 1000, ended: 2000, files: [] },
     ])
     expect(history?.info.setup).toEqual({ agent: 'codex', model: '', effort: '', mode: 'auto' })
     expect(history?.info.can).toEqual({

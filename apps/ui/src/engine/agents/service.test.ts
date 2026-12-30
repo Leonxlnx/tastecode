@@ -315,6 +315,36 @@ describe('agents service', () => {
     expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
   })
 
+  it('does not call an account signed out while its new sign-in is read', async () => {
+    const reads: (() => void)[] = []
+    let slow = false
+    const { service, transport, agent, state } = start(undefined, {
+      around: (method, answer) =>
+        slow && method === 'auth.status'
+          ? new Promise((done) => reads.push(() => done(answer())))
+          : answer(),
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: false })
+    service.handle({ type: 'agents.signIn', agent: 'claude-code', account: 'default' })
+    await settle()
+    slow = true
+    state.signedIn.add('claude-code@default')
+    transport.emit('auth.event', {
+      provider: 'claude-code',
+      loginId: 'login-1',
+      success: true,
+      error: null,
+    })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: null })
+    for (const read of reads) read()
+    await settle()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: true })
+  })
+
   describe('models after a sign-in', () => {
     /** Claude Code as an agent that lists no models while it is signed out. */
     const signedOut = () => {

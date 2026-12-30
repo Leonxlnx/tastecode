@@ -36,10 +36,11 @@ describe('Claude Code authentication', () => {
   })
 
   it.each([
-    ['default_claude_max_5x', 'Max x5'],
-    ['default_claude_max_20x', 'Max x20'],
+    ['default_claude_max_5x', 'Max'],
+    ['default_claude_max_20x', 'Ultra'],
+    ['default_claude_max_40x', 'Max x40'],
     [undefined, 'Max'],
-  ])('labels the Max plan with its rate-limit tier %s', async (tier, plan) => {
+  ])('names the plan the CLI calls max by its rate-limit tier %s', async (tier, plan) => {
     const run = vi.fn<typeof runCli>().mockResolvedValue({
       code: 0,
       stdout: '{"loggedIn":true,"subscriptionType":"max"}',
@@ -53,6 +54,8 @@ describe('Claude Code authentication', () => {
   it('keeps an unknown plan id instead of hiding it', () => {
     expect(claudePlanLabel('something_new')).toBe('something_new')
     expect(claudePlanLabel('pro', 'default_claude_ai')).toBe('Pro')
+    expect(claudePlanLabel('ultra', 'default_claude_max_20x')).toBe('Ultra')
+    expect(claudePlanLabel('team', 'default_claude_max_5x')).toBe('Team x5')
   })
 
   it('does not collapse a failed status command into signed out', async () => {

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import type { Agent, AgentAccount } from '@yolren/contracts'
+import type { Agent, AgentAccount, AgentLimit } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { limitName, nameOf, resets, shortNameOf, when } from './agents'
+import { nameOf, resets, shortNameOf, tightest, when } from './agents'
 
 const account = (id: string, change: Partial<AgentAccount> = {}): AgentAccount => ({
   id,
@@ -70,14 +70,34 @@ describe('nameOf', () => {
   })
 })
 
-describe('limitName', () => {
-  it('reads as a sentence for every label an agent gives', () => {
-    expect(limitName('5 hours')).toBe('5-hour limit')
-    expect(limitName('5-hour limit')).toBe('5-hour limit')
-    expect(limitName('Session')).toBe('session limit')
-    expect(limitName('Weekly limit')).toBe('weekly limit')
-    expect(limitName('Opus weekly')).toBe('opus weekly limit')
-    expect(limitName(undefined)).toBe('usage limit')
+describe('the limit an account is told by', () => {
+  const limit = (label: string, percent: number, kind: AgentLimit['kind']): AgentLimit => ({
+    id: label,
+    label,
+    percent,
+    kind,
+  })
+  const told = (limits: AgentLimit[]) => tightest(account('default', { limits }))?.label
+
+  it('is the fullest that every model shares, never the limit of one model', () => {
+    expect(
+      told([
+        limit('Session', 10, 'session'),
+        limit('Weekly', 40, 'week'),
+        limit('Opus weekly', 90, 'model'),
+      ]),
+    ).toBe('Weekly')
+  })
+
+  it('is the fullest of all where the plan is split by family', () => {
+    expect(
+      told([
+        limit('Gemini 5 hours', 0, 'session'),
+        limit('Gemini weekly', 1, 'week'),
+        limit('Claude and GPT 5 hours', 0, 'model'),
+        limit('Claude and GPT weekly', 7, 'model'),
+      ]),
+    ).toBe('Claude and GPT weekly')
   })
 })
 

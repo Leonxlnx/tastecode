@@ -36,6 +36,7 @@ import type {
   ApprovalMode,
   Capabilities,
   DomainEvent,
+  EndedBackgroundTask,
   Item,
   McpServer,
   McpServerConfig,
@@ -70,6 +71,7 @@ import type {
 import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
+import type { BackgroundTaskEnd } from './task-ends.js'
 import { unlistCheckoutProjects } from './checkout-owner.js'
 import { createProjectListProjector } from './project-list.js'
 import { addProjectFolder } from './provider-history.js'
@@ -286,6 +288,7 @@ class FakeSession implements AgentSession {
   shownTasks: Array<{ id: string; description: string }> = []
   stoppedTasks: string[] = []
   emitBackgroundTasksChanged: () => void = () => {}
+  emitBackgroundTaskEnded: (end: BackgroundTaskEnd) => void = () => {}
   backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
     return this.shownTasks
   }
@@ -293,8 +296,15 @@ class FakeSession implements AgentSession {
     this.emitBackgroundTasksChanged = listener
     return () => {}
   }
+  onBackgroundTaskEnded(listener: (end: BackgroundTaskEnd) => void): void {
+    this.emitBackgroundTaskEnded = listener
+  }
   async stopBackgroundTask(taskId: string): Promise<void> {
     this.stoppedTasks.push(taskId)
+  }
+  stoppedSubagents: string[] = []
+  async stopSubagent(id: string): Promise<void> {
+    this.stoppedSubagents.push(id)
   }
   /** The background helpers that still work, reported with the next `showTasks`. */
   shownAgents: Array<{ id: string; description: string }> = []
@@ -493,6 +503,7 @@ function harness(
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const modelSwitches: Array<{ threadId: string; model: string }> = []
   const backgroundTaskPushes: string[][] = []
+  const taskEndPushes: EndedBackgroundTask[] = []
   const chatRowChanges = { count: 0 }
   /** How often the user was told that the disk is full. */
   const diskFull = vi.fn()
@@ -587,8 +598,10 @@ function harness(
     onMcpChanged: (provider, projectPath) => mcpChanges.push({ provider, projectPath }),
     onCommandsChanged: (provider, projectPath) => commandChanges.push({ provider, projectPath }),
     onModelSwitched: (threadId, model) => modelSwitches.push({ threadId, model }),
-    onBackgroundTasks: (tasks) =>
-      backgroundTaskPushes.push(tasks.map((task) => `${task.threadId}/${task.id}`)),
+    onBackgroundTasks: (tasks, ended) => {
+      backgroundTaskPushes.push(tasks.map((task) => `${task.threadId}/${task.id}`))
+      taskEndPushes.push(...ended)
+    },
     onChatRow: () => void (chatRowChanges.count += 1),
     mcpConfig: temporaryMcpConfig(),
     readCredential: (reference) => {
@@ -635,6 +648,7 @@ function harness(
     commandChanges,
     modelSwitches,
     backgroundTaskPushes,
+    taskEndPushes,
     chatRowChanges,
     diskFull,
     endedTerminals,
@@ -1781,6 +1795,47 @@ describe('idle thread runtime retention', () => {
     } finally {
       await orchestrator.disposeAll()
     }
+  })
+
+  it('says how each background task ended, and still knows it after a restart', async () => {
+    const { orchestrator, sessions, store, taskEndPushes } = harness()
+    const thread = await orchestrator.startThread('codex', process.cwd())
+    const session = sessions[0]!
+    const all = ['b1', 'b2', 'b3', 'b4'].map((id) => ({ id, description: `run ${id}` }))
+    session.showTasks(all)
+    // Told just before the list loses it, and its output a moment after.
+    session.emitBackgroundTaskEnded({ id: 'b1', how: 'failed', exitCode: 1 })
+    expect(taskEndPushes).toEqual([])
+    session.showTasks(all.slice(1))
+    session.emitBackgroundTaskEnded({ id: 'b1', output: '2 failed' })
+    // Stopped by the user; the agent only sees it killed.
+    await orchestrator.stopBackgroundTask(thread.id, 'b2')
+    session.emitBackgroundTaskEnded({ id: 'b2', how: 'failed', exitCode: 137 })
+    session.showTasks(all.slice(2))
+    // Nobody says how this one went.
+    session.showTasks(all.slice(3))
+    const row = (id: string) => ({
+      threadId: thread.id,
+      id,
+      description: `run ${id}`,
+      startedAt: expect.any(Number),
+      endedAt: expect.any(Number),
+    })
+    const failed = { ...row('b1'), how: 'failed', exitCode: 1 }
+    expect(taskEndPushes).toEqual([
+      failed,
+      { ...failed, output: '2 failed' },
+      { ...row('b2'), how: 'stopped' },
+      row('b3'),
+    ])
+    const known = [{ ...failed, output: '2 failed' }, { ...row('b2'), how: 'stopped' }, row('b3')]
+    expect(orchestrator.endedBackgroundTasks()).toEqual(known)
+    // The next server on the same store. What this one's end took along, nobody saw end.
+    await orchestrator.disposeAll()
+    session.emitBackgroundTaskEnded({ id: 'b1', output: 'too late' })
+    const next = harness(undefined, store)
+    expect(next.orchestrator.endedBackgroundTasks().slice(0, 3)).toEqual(known)
+    await next.orchestrator.disposeAll()
   })
 
   it('sends no background task the contract would refuse: a long description is cut, an id past its bound is left out', async () => {
@@ -10106,6 +10161,40 @@ describe('session-owned subagent snapshots', () => {
       }
     },
   )
+
+  it('ends one subagent by its row and leaves the turn and the others alone', async () => {
+    const { orchestrator, sessions } = harness(undefined, new Store(':memory:'))
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      await orchestrator.sendTurn(thread.id, 'Review the design')
+      const launch = (id: string, state: 'running' | 'completed') =>
+        session.emit({
+          type: 'item.completed',
+          item: {
+            id: `row-${id}`,
+            turnId: 's1-turn',
+            type: 'tool_call',
+            status: 'completed',
+            text: 'Launched',
+            createdAt: 1,
+            subagent: { id, state, background: true },
+          },
+        })
+      launch('reviewer', 'running')
+      launch('explorer', 'running')
+      launch('done', 'completed')
+
+      await orchestrator.stopSubagent(thread.id, 'row-reviewer')
+      // One that has ended is no error, and nothing the agent has to hear of.
+      await orchestrator.stopSubagent(thread.id, 'row-done')
+
+      expect(session.stoppedSubagents).toEqual(['reviewer'])
+      expect(session.interrupted).toBe(false)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
 
   it('leaves a background subagent running on Stop and settles a launch still open', async () => {
     const { orchestrator, sessions, store } = harness(undefined, new Store(':memory:'))

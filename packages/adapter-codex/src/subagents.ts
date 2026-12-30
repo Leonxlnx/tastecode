@@ -165,7 +165,9 @@ export class CodexSubagents {
         const started = ChildTurnStartSchema.safeParse(params)
         if (started.success) run.turnId = started.data.turn.id
         if (run.subagent.state === 'running') return
-        run.subagent = { ...run.subagent, state: 'running' }
+        // Its last answer and tool say nothing of what it does now.
+        const { summary: _answer, lastTool: _tool, endedAt: _ended, ...kept } = run.subagent
+        run.subagent = { ...kept, state: 'running' }
         this.#onChange?.()
         this.#flush(run)
         return
@@ -218,7 +220,7 @@ export class CodexSubagents {
         const wasRunning = run.subagent.state === 'running'
         run.subagent = {
           ...run.subagent,
-          state: turnState(turn.status, run.subagent.state),
+          ...ending(turnState(turn.status, run.subagent.state)),
           ...(run.finishedMs > 0 ? { durationMs: run.finishedMs } : {}),
           ...(answer ? { summary: answer } : {}),
         }
@@ -235,7 +237,7 @@ export class CodexSubagents {
   endSession(): void {
     for (const run of this.#runs.values()) {
       if (run.subagent.state === 'running') {
-        run.subagent = { ...run.subagent, state: 'interrupted' }
+        run.subagent = { ...run.subagent, ...ending('interrupted') }
         this.#flush(run)
       } else {
         this.#cancelTimer(run)
@@ -277,7 +279,7 @@ export class CodexSubagents {
     const run = this.#runs.get(threadId)
     if (!run || run.subagent.state === state) return
     const wasRunning = run.subagent.state === 'running'
-    run.subagent = { ...run.subagent, state }
+    run.subagent = { ...run.subagent, ...(wasRunning ? ending(state) : { state }) }
     if (wasRunning && state !== 'running') this.#onChange?.()
     this.#flush(run)
   }
@@ -289,7 +291,7 @@ export class CodexSubagents {
     if (!run || run.subagent.state !== 'running' || state === 'running') return
     run.subagent = {
       ...run.subagent,
-      state,
+      ...ending(state),
       ...(message ? { summary: shortSummary(message) } : {}),
     }
     this.#onChange?.()
@@ -352,6 +354,10 @@ function finalAnswer(item: z.infer<typeof ChildItemSchema>): string | undefined 
   }
   return shortSummary(item.text)
 }
+
+/** A state it has from now on. Sent on after a rest, it ends later than the time it worked says. */
+const ending = (state: SubagentState): Pick<Subagent, 'state' | 'endedAt'> =>
+  state === 'running' ? { state } : { state, endedAt: Date.now() }
 
 function turnState(status: string, current: SubagentState): SubagentState {
   switch (status) {

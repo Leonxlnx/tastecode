@@ -24,7 +24,8 @@
 
 /* ---------- The plans: a row each, its limits as rings beside each other ----------
    One grid for all of them (the rows take its columns): the logo, whose it is, then a column a limit,
-   as wide as what stands in it. Whose it is has the rest, and is cut before a limit is. */
+   as wide as what stands in it. Whose it is has the rest: the agent and its plan are whole, the address
+   under them is cut before a limit is. */
 
 .f-set__body .f-usage-plans {
   /* A row only borrows the columns, so what stands before its logo is a part of the first. */
@@ -32,7 +33,7 @@
 
   display: grid;
   grid-template-columns:
-    var(--logo) minmax(128px, 1fr)
+    var(--logo) minmax(min-content, 1fr)
     repeat(var(--limits), auto);
   column-gap: var(--f-set-gap);
 }
@@ -63,6 +64,32 @@
   white-space: nowrap;
 }
 
+.f-usage-plan__agent > span {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-usage-plan__agent > span + span {
+  flex: 0 1 auto;
+}
+
+/* A name or a plan that is a sentence gives way before a limit does (fitResets.ts). */
+.f-usage-plans[data-tight] .f-usage-plan__agent > span {
+  max-width: 150px;
+}
+
+.f-usage-plans[data-tight] .f-usage-plan__agent > span + span {
+  max-width: 96px;
+}
+
+/* The column isn't made wider for an address. */
+.f-usage-plan .yl-set__about {
+  width: 0;
+  min-width: 100%;
+}
+
 .f-usage-plan__agent > span + span,
 .f-usage-plan .yl-set__about {
   overflow: hidden;
@@ -78,6 +105,16 @@
   grid-template-columns: subgrid;
   row-gap: 10px;
   min-width: 0;
+}
+
+/* A family of models with limits of its own, before its rings. */
+.f-usage-family {
+  overflow: hidden;
+  padding-left: 7px;
+  color: var(--nd-text-2);
+  font: 400 13px / 36px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .f-ring {
@@ -165,6 +202,15 @@
   column-gap: 14px;
   min-height: 28px;
   margin: 0;
+}
+
+.f-set__body .yl-limit__family {
+  margin: 0;
+  padding-block: 6px;
+}
+
+.f-set__body .yl-limit + .yl-limit__family {
+  margin-top: 6px;
 }
 
 .f-set__body .yl-limit__top {
@@ -432,6 +478,11 @@
   transition: width 420ms var(--nd-glide);
 }
 
+/* Measured in tokens, beside others in dollars. */
+.f-usage-share__bar[data-quiet] > i {
+  opacity: 0.45;
+}
+
 .f-usage-share__amount {
   font: 400 13px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -466,6 +517,12 @@
     grid-column: 2;
     grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
     column-gap: 12px;
+  }
+
+  .f-usage-family {
+    grid-column: 1 / -1;
+    padding: 2px 0 0;
+    line-height: 17px;
   }
 
   .f-ring {

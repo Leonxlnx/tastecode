@@ -20,12 +20,12 @@ import {
   wholeChat,
 } from './chat/store'
 import { chatMarkdown } from './chat/copy-markdown'
+import { grouped } from './chat/words'
 import { useAgents } from './agents'
 import { sameSource } from './engine/core/sources'
 import { useDiscard } from './chat/Discard'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import {
-  ago,
   FIRST,
   foldChats,
   isPutAway,
@@ -35,16 +35,19 @@ import {
   marked,
   organize,
   pinsOf,
+  placesNow,
   projectGroupOf,
   projectsOf,
+  rowAge,
+  rowTime,
   runningLook,
   saveChats,
   saveView,
-  timeOf,
   type Chat,
   type ChatStatus,
   type Hold,
   type Organize,
+  type Places,
   type Sort,
   type View,
 } from './chats'
@@ -72,8 +75,9 @@ import {
   UnreadIcon,
   WaitingIcon,
 } from './icons'
-import { reducedMotion } from './pages/motion'
-import { allProjects, setProjectLook, useWorkspace } from './workspace'
+import { bezier, reducedMotion, tween } from './pages/motion'
+import { isCut, whenCut } from './settings/cut'
+import { allProjects, placeName, setProjectLook, useWorkspace } from './workspace'
 import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
@@ -101,6 +105,7 @@ import {
 import { restOff, restOn } from './features/sidebar/rest'
 import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
 import { backLong, backShort, snoozeTimes } from './features/sidebar/snooze'
+import { createStill } from './features/sidebar/still'
 import {
   archiveChat,
   pinChat,
@@ -113,6 +118,7 @@ import {
   useWishes,
 } from './features/sidebar/store'
 import { copyText } from './clipboard'
+import { dayAndTime } from './when'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -139,6 +145,8 @@ const SAID: Record<ChatStatus, string> = {
 /** The example chats are the designer's demo's (a plain browser with no host and no server):
     never next to real ones. */
 const EXAMPLES = host.demo
+
+const { stir, leave, keep, hold: holdPlaces, beforeMove, useHeld } = createStill<Places>()
 
 const STEP = 30
 const DRAG_FROM = 4
@@ -167,10 +175,55 @@ type Drag = {
 /** A project held to be put somewhere else: its header's box and how far it has moved. */
 type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 
+/** A little longer than a fold takes to open (.yl-acc: 220ms) and rows take to glide to a new place
+    (flip.ts: 340ms). */
+const REVEAL_MS = 360
+const REVEAL_EASE = bezier(0.25, 1, 0.5, 1)
+
+/** Brings a row out of sight to the list's middle: over a screen's height it glides, and what is
+    further away than that it jumps first (a list of hundreds would rush by). Where the row is, is
+    asked in every frame: Archived opens for the chat that's up, and until it has, the list is too
+    short to go to it. A press, a key or the wheel in the list ends it. Returns what stops it. */
+function bringIntoView(
+  area: HTMLElement,
+  rowNow: () => HTMLElement | null | undefined,
+  atOnce: boolean,
+): () => void {
+  let glide: number | null = null
+  const follow = (left: number) => {
+    const row = rowNow()
+    const view = area.getBoundingClientRect()
+    if (!row || !view.height) return
+    const box = row.getBoundingClientRect()
+    const middle = box.top + box.height / 2
+    if (glide === null && middle > view.top && middle < view.bottom) return
+    const by = middle - (view.top + view.height / 2)
+    glide ??= atOnce ? 0 : Math.sign(by) * Math.min(Math.abs(by), view.height)
+    area.scrollTop += by - glide * left
+  }
+  const taken = new AbortController()
+  const halt = tween(1, 0, REVEAL_MS, REVEAL_EASE, follow, () => taken.abort())
+  const stop = () => {
+    halt()
+    taken.abort()
+  }
+  for (const type of ['wheel', 'pointerdown', 'keydown'])
+    area.addEventListener(type, stop, { passive: true, signal: taken.signal })
+  return stop
+}
+
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
-function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
+export function Mark({
+  status,
+  id,
+  agent,
+}: {
+  status: ChatStatus | null
+  id: string
+  agent?: string
+}) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
   if (status === 'running')
     return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
@@ -180,12 +233,37 @@ function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; ag
   return null
 }
 
+/** What a folded project's row shows for its chats: one that waits for you, one that failed and
+    you haven't seen yet, one that works, one with something new. */
 function loudest(chats: Chat[]): ChatStatus | null {
-  const has = (...states: ChatStatus[]) => chats.some((chat) => states.includes(chat.status))
-  if (has('waiting', 'failed')) return 'waiting'
+  const has = (status: ChatStatus) => chats.some((chat) => chat.status === status)
+  if (has('waiting')) return 'waiting'
+  if (chats.some((chat) => chat.status === 'failed' && chat.unread !== false)) return 'failed'
   if (has('running')) return 'running'
   if (has('ready')) return 'ready'
   return null
+}
+
+/** A chat's hint: the whole of a name that is cut off, its project where the list doesn't say it
+    (two chats called "Fix the login" looked the same), and the day and hour its row has short. */
+const chatHint = (title: string, place: string | null, time: string) => ({
+  onPointerEnter: ({ currentTarget: at }: ReactPointerEvent<HTMLElement>) => {
+    const day = time.charAt(0).toUpperCase() + time.slice(1)
+    const words = [isCut(at) ? title : null, place, day].filter(Boolean).join('\n')
+    if (words) at.title = words
+    else at.removeAttribute('title')
+  },
+})
+
+/** What a project with no chat of its own to list says: `chats` are those that are its, all of them
+    pinned, archived or snoozed, so listed elsewhere. */
+function emptyWords(chats: Chat[]): string {
+  if (!chats.length) return 'No chats yet'
+  const its = chats.length === 1 ? 'Its chat is' : 'Its chats are'
+  if (chats.every((one) => one.archived)) return `${its} archived`
+  if (chats.every((one) => !one.archived && one.snoozed !== undefined)) return `${its} snoozed`
+  if (!chats.some(isPutAway)) return `${its} pinned`
+  return 'No other chats'
 }
 
 function Count({ n }: { n: number }) {
@@ -197,7 +275,7 @@ function Count({ n }: { n: number }) {
   }
   return (
     <span className="yl-cgroup__count">
-      <SwapText text={String(n)} dir={dir} />
+      <SwapText text={grouped(n)} dir={dir} />
     </span>
   )
 }
@@ -238,6 +316,8 @@ export function ChatList({
   const [order, setOrderState] = useState(loadChatOrder)
   const [now, setNow] = useState(() => Date.now())
   const [hold, setHold] = useState<Hold | null>(null)
+  // The places the rows keep while the pointer is at them (features/sidebar/still).
+  const held = useHeld()
   const [menu, setMenu] = useState<'organize' | 'chat' | 'project' | 'carry' | null>(null)
   const [menuChat, setMenuChat] = useState<string | null>(null)
   // The projects its chat can be carried on in, as they were when that was asked for.
@@ -289,8 +369,9 @@ export function ChatList({
     view,
     now,
     hold,
-    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort),
+    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held),
     order,
+    held,
   )
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
   const dragged = drag ? chats.find((chat) => chat.id === drag.id) : undefined
@@ -474,6 +555,14 @@ export function ChatList({
     moving()
     setHold(null)
   }, [selected])
+
+  useEffect(() => beforeChatsChange(() => holdPlaces(() => placesNow(chats))))
+  useEffect(() => beforeMove(() => moving()))
+  const busy = menu !== null || renaming !== null || drag !== null || lifted !== null
+  useEffect(() => {
+    keep(busy)
+    return () => keep(false)
+  }, [busy])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
@@ -1247,6 +1336,33 @@ export function ChatList({
     next?.scrollIntoView({ block: 'nearest' })
   }
 
+  // The chat that's up is in sight in the list: one opened elsewhere (Search, a tab, a
+  // notification) could be hundreds of rows away, with nothing in the list that said where it is.
+  // The row of its project or group stands for it while that is folded. A row you pressed is in
+  // sight already.
+  const revealed = useRef<string | null | undefined>(undefined)
+  const revealing = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    // A chat just sent is listed a moment after it came up.
+    if (!known || revealed.current === selected || (selected && !shownChat)) return
+    const first = revealed.current === undefined
+    revealed.current = selected
+    revealing.current?.()
+    revealing.current = null
+    const area = scroller.current
+    if (!selected || !area) return
+    const rowOf = (flip: string) =>
+      area.querySelector<HTMLElement>(`[data-flip="${CSS.escape(flip)}"]`)
+    const section = sections.find((one) => one.chats.some(({ id }) => id === selected))
+    const rowNow = () => {
+      const own = rowOf(`chat:${selected}`)
+      return own && shownRow(own) ? own : section && rowOf(section.key)
+    }
+    // With the sidebar closed nobody sees it glide: it is there when the sidebar opens.
+    const atOnce = first || reducedMotion() || !!area.closest('[inert]')
+    revealing.current = bringIntoView(area, rowNow, atOnce)
+  }, [known, selected, !shownChat])
+
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
   // into view.
   useLayoutEffect(() => {
@@ -1262,7 +1378,8 @@ export function ChatList({
   const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
-    const meta = ago(timeOf(chat, view.sort), now)
+    const meta = rowAge(chat, view.sort, now)
+    const at = rowTime(chat, view.sort)
     const menuOpen = menu === 'chat' && menuChat === chat.id
     const isRenaming = renaming === chat.id
     return (
@@ -1308,7 +1425,16 @@ export function ChatList({
             <Mark status={chat.status} id={chat.id} agent={chat.agent} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
-          <span className="yl-crow__title" title={chat.title}>
+          <span
+            className="yl-crow__title"
+            {...chatHint(
+              chat.title,
+              isPinned || isPutAway(chat) || view.organize !== 'project'
+                ? placeName(chat.project)
+                : null,
+              at === undefined ? '' : dayAndTime(at, now),
+            )}
+          >
             <span className="yl-crow__text">{chat.title}</span>
           </span>
           <span className="yl-crow__end">
@@ -1380,9 +1506,10 @@ export function ChatList({
     menu === 'chat' && menuChat ? `chat:${menuChat}` : null,
     renaming && `chat:${renaming}`,
     aim && `chat:${aim.id}`,
+    selected && `chat:${selected}`,
   ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
-    const { rows, hidden } = foldChats(all, first, selected)
+    const { rows, hidden } = foldChats(all, first, selected, view.sort === 'updated', held)
     const more = view.more.includes(key)
     return (
       <>
@@ -1436,7 +1563,16 @@ export function ChatList({
   const snoozedShown = snoozedOpen || snoozed.some((chat) => chat.id === selected)
 
   return (
-    <nav ref={scroller} className="yl-chats" aria-label="Chats">
+    <nav
+      ref={scroller}
+      className="yl-chats"
+      aria-label="Chats"
+      onPointerMove={stir}
+      onPointerDown={stir}
+      onPointerLeave={leave}
+      onWheel={stir}
+      onKeyDownCapture={stir}
+    >
       <div
         ref={list}
         className="yl-chats__list"
@@ -1497,7 +1633,8 @@ export function ChatList({
               <ChevronIcon size={12} className="yl-chats__chevron" />
             </button>
           </h2>
-          {chats.length === 0 && known && (
+          {/* An empty project says so itself. */}
+          {chats.length === 0 && known && sections.length === 0 && (
             <div className="yl-chats__empty yl-chats__empty--none">No chats yet</div>
           )}
           {sections.map((section) => {
@@ -1560,7 +1697,7 @@ export function ChatList({
                         // the chat box's note in its chats (no new look on the row).
                         {...(placeOf(section.project.id)?.gone
                           ? { title: `${section.project.path} is gone (moved or deleted)` }
-                          : {})}
+                          : whenCut(section.project.name))}
                       >
                         {section.project.name}
                       </span>
@@ -1571,6 +1708,7 @@ export function ChatList({
                             id={section.key}
                             agent={section.chats.find((one) => one.status === 'running')?.agent}
                           />
+                          <span className="yl-sr">{SAID[quiet]}</span>
                         </span>
                       )}
                       <span className="yl-cproj__room" aria-hidden />
@@ -1619,7 +1757,11 @@ export function ChatList({
                           section.chats.length ? (
                             rowsOf(section.key, section.chats, FIRST.project)
                           ) : (
-                            <div className="yl-chats__empty">No chats yet</div>
+                            <div className="yl-chats__empty">
+                              {emptyWords(
+                                chats.filter((one) => one.project === section.project.id),
+                              )}
+                            </div>
                           )
                         }
                       </FoldedRows>
@@ -1800,7 +1942,7 @@ export function ChatList({
                   : []),
                 {
                   id: 'delete',
-                  label: 'Delete chat…',
+                  label: 'Delete chat',
                   icon: <TrashIcon />,
                   confirm: discard.confirm ?? {
                     detail: `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,

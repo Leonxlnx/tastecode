@@ -19,6 +19,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { programFile, systemProgram } from './locate.js'
+import { withoutOwnVariables } from './own-environment.js'
 
 export type KillableProcess = Pick<ChildProcess, 'exitCode' | 'signalCode' | 'pid' | 'kill'>
 
@@ -42,6 +43,8 @@ export type OwnedSpawnOptions = SpawnOptions & {
    * one that writes the user's files, where half the work is worse than none or all of it.
    */
   runsPastExit?: boolean
+  /** The program is a part of this app and needs what this process knows about itself. */
+  ownProgram?: boolean
 }
 
 /**
@@ -51,6 +54,9 @@ export type OwnedSpawnOptions = SpawnOptions & {
  * On Windows it gets a console without a window, which everything it starts shares, unless
  * the caller says `windowsHide: false`. It is never detached there: a detached program has no
  * console, so each console program it starts would open a black window of its own.
+ *
+ * What this process knows about itself, such as its data folder and port, is not handed on
+ * (own-environment.ts), whether `env` is given or not. Only an `ownProgram` gets it.
  */
 export function spawnOwned(
   command: string,
@@ -67,14 +73,16 @@ export function spawnOwned(
   args: readonly string[],
   options: OwnedSpawnOptions = {},
 ): ChildProcess {
-  const { keepGroupAfterExit, runsPastExit, ...spawnOptions } = options
+  const { keepGroupAfterExit, runsPastExit, ownProgram, ...spawnOptions } = options
   const cwd = typeof spawnOptions.cwd === 'string' ? spawnOptions.cwd : undefined
   const program = programFile(command, spawnOptions.env, cwd)
   const child = spawn(program, args, {
     windowsHide: true,
     ...spawnOptions,
+    ...(ownProgram ? {} : { env: withoutOwnVariables(spawnOptions.env) }),
     detached: process.platform !== 'win32',
   })
+  outliveErrors(child)
   if (child.pid && !runsPastExit) {
     ownUntilExit(child)
     trackOwnedChild(child, program, Boolean(keepGroupAfterExit))
@@ -93,6 +101,18 @@ export function spawnOwned(
     }
   }
   return child
+}
+
+/**
+ * Whoever starts a program hears how it ended from its `exit`, `close` or first `error`. Node
+ * also ends this whole process, and every other chat with it, over an `error` event nobody
+ * listens to, and on a busy computer more of them come than a caller thinks of: a pipe that
+ * breaks before the program's exit was seen, or a second stop refused because it is ending.
+ */
+function outliveErrors(child: ChildProcess): void {
+  const known = () => undefined
+  child.on('error', known)
+  for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.on('error', known)
 }
 
 /** Whether child's POSIX process group is still owned: its members have not all ended. */

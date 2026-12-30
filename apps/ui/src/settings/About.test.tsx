@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateState } from '../shell'
 import type { InstallState } from '../updates'
 import { About } from './About'
+import { closeInnermost } from './escape'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../chat/store', () => ({ openLink: vi.fn() }))
@@ -20,12 +21,14 @@ const signals = vi.hoisted(() => ({
   check: vi.fn(async () => undefined),
   source: vi.fn(async () => ({ localCommit: '123456789', upToDate: true })),
   requestInstall: vi.fn(async () => {}),
+  cancelInstall: vi.fn(),
 }))
 vi.mock('../signals', () => ({
   updates: {
     check: signals.check,
     source: signals.source,
     requestInstall: signals.requestInstall,
+    cancelInstall: signals.cancelInstall,
   },
   useUpdate: () => signals.update,
   useInstall: () => signals.install,
@@ -252,10 +255,34 @@ describe("Settings › About's updates", () => {
     const several = said({ phase: 'confirming', running: 2 })
     expect(several).toContain('Restarting stops them.')
     expect(several).toContain('When they finish')
+    const goesOn = said({ phase: 'confirming', running: 3, goOn: 3 })
+    expect(goesOn).toContain('They go on after the update.')
+    expect(goesOn).toContain('Update now')
+    expect(goesOn).not.toMatch(/stop/i)
     expect(said({ phase: 'waiting', running: 1 })).toContain('by itself once the chat ends.')
     expect(said({ phase: 'waiting', running: 2 })).toContain('by itself once they end.')
     expect(said({ phase: 'stopping', running: 1 })).toContain('Stopping the chat…')
     expect(said({ phase: 'stopping', running: 2 })).toContain('Stopping chats…')
+  })
+
+  it('closes its question with Escape, and not all of Settings', () => {
+    signals.install = { phase: 'confirming', running: 1 }
+    draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })
+    act(() => void expect(closeInnermost()).toBe(true))
+    expect(signals.cancelInstall).toHaveBeenCalledOnce()
+
+    signals.install = { phase: 'waiting', running: 1 }
+    draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })
+    const now = [...host.querySelectorAll('button')].find(
+      (one) => one.textContent === 'Install now',
+    )
+    act(() => now!.click())
+    expect(host.textContent).toContain('Keep waiting')
+    act(() => void expect(closeInnermost()).toBe(true))
+    // It goes on waiting: only the second question is gone, and the next Escape is Settings' own.
+    expect(host.textContent).not.toContain('Keep waiting')
+    expect(signals.cancelInstall).toHaveBeenCalledOnce()
+    expect(closeInnermost()).toBe(false)
   })
 
   it('says that a version did not install the last time', () => {

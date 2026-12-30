@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   close: vi.fn(),
+  whenListening: vi.fn<(callback: () => void) => void>(),
+  doing: () => ({ work: ['reading usage'], asked: 'usage.report', chats: 2 }),
   nodeModeAtStart: undefined as unknown,
   token: undefined as unknown,
+  afterCrash: undefined as unknown,
   tokenAtStart: undefined as unknown,
   answerFirst: vi.fn(),
 }))
@@ -13,11 +16,12 @@ vi.mock('@harness/proc/priority', () => ({
 }))
 vi.mock('./server.js', () => ({
   DEFAULT_PORT: 4311,
-  startServer: (options: { accessToken?: string }) => {
+  startServer: (options: { accessToken?: string; afterCrash?: boolean }) => {
+    mocks.afterCrash = options.afterCrash
     mocks.nodeModeAtStart = process.env['ELECTRON_RUN_AS_NODE']
     mocks.token = options.accessToken
     mocks.tokenAtStart = process.env['HARNESS_ACCESS_TOKEN']
-    return { close: mocks.close }
+    return { close: mocks.close, whenListening: mocks.whenListening, doing: mocks.doing }
   },
 }))
 
@@ -43,6 +47,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   if (originalParentPort) Object.defineProperty(process, 'parentPort', originalParentPort)
@@ -136,6 +141,42 @@ describe('server main shutdown', () => {
   })
 })
 
+describe('server main, once it listens', () => {
+  it('goes on after an error nobody handled and tells the desktop, but not while it starts', async () => {
+    const posted = vi.fn()
+    Object.assign(parentPort, { postMessage: posted })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await import('./main.js')
+    expect(handlers.has('uncaughtException')).toBe(false)
+    mocks.whenListening.mock.lastCall![0]()
+    expect(posted).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'harness:pulse',
+        work: 'reading usage',
+        asked: 'usage.report',
+        chats: 2,
+      }),
+    )
+    handlers.get('uncaughtException')!(new Error('write EPIPE'))
+    expect(process.exit).not.toHaveBeenCalled()
+    expect(posted).toHaveBeenLastCalledWith({
+      type: 'harness:survivedError',
+      text: expect.stringContaining('write EPIPE'),
+    })
+  })
+
+  it('saves and ends for a fresh start when such errors keep coming', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await import('./main.js')
+    mocks.whenListening.mock.lastCall![0]()
+    for (let n = 0; n < 20; n += 1) handlers.get('uncaughtException')!(new Error(`failure ${n}`))
+    await settle()
+    expect(mocks.close).toHaveBeenCalledOnce()
+    expect(process.exit).toHaveBeenCalledExactlyOnceWith(1)
+  })
+})
+
 describe('server main startup', () => {
   it('runs ahead of the programs that keep the processor full', async () => {
     mocks.answerFirst.mockClear()
@@ -157,5 +198,15 @@ describe('server main startup', () => {
     await import('./main.js')
     expect(mocks.token).toBe('socket-token')
     expect(mocks.tokenAtStart).toBeUndefined()
+  })
+
+  it('goes on after a crash only when the desktop says there was one, and passes that to nobody', async () => {
+    await import('./main.js')
+    expect(mocks.afterCrash).toBe(false)
+    vi.resetModules()
+    vi.stubEnv('HARNESS_AFTER_CRASH', '1')
+    await import('./main.js')
+    expect(mocks.afterCrash).toBe(true)
+    expect(process.env['HARNESS_AFTER_CRASH']).toBeUndefined()
   })
 })

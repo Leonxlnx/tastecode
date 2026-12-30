@@ -226,6 +226,31 @@ describe('what a side chat answers at once', () => {
   })
 })
 
+it('has each day once: one whose helpers go on since yesterday is today’s', async () => {
+  const old = (id: string, title: string, days: number, more = {}) => ({
+    ...listed(id, title),
+    updated: Date.now() - days * 24 * 60 * 60_000,
+    ...more,
+  })
+  await tell(roster(true, true))
+  await tell({
+    type: 'chat.list',
+    chats: [
+      listed('d1', 'Just now'),
+      old('d2', 'Goes on', 1, { background: { agents: 1, commands: 0, since: 1, busy: true } }),
+      old('d3', 'Of yesterday', 1),
+    ],
+  })
+  await act(async () => root.render(<SideChatPane active close={() => {}} />))
+  const days = [...host.querySelectorAll('.yl-side__group')].map((day) => day.textContent)
+  expect(days).toEqual([...new Set(days)])
+  expect(days.slice(0, 2)).toEqual(['Today', 'Yesterday'])
+  const row = [...host.querySelectorAll('.yl-hist__title')].find(
+    (title) => title.textContent === 'Goes on',
+  )!
+  expect(row.closest('button')!.parentElement!.textContent).toContain('now')
+})
+
 const shownModel = () => host.querySelector('.yl-side__model')?.textContent
 
 describe('the side chat’s model', () => {
@@ -287,4 +312,134 @@ it('says that a side chat is being read, why it could not be, and that it is emp
   expect(said()).toBe('This chat couldn’t be readThe saved session file is damaged.Try again')
   await tell({ type: 'chat.history', chat: 's1', items: [], info: { setup: {}, tasks: [] } })
   expect(said()).toBe('No messages in this chat')
+})
+
+describe('the typing', () => {
+  const shown = (props: { active: boolean; chosen?: boolean }) =>
+    act(async () => root.render(<SideChatPane {...props} close={() => {}} />))
+  let box: HTMLTextAreaElement
+  beforeEach(async () => {
+    // The box of the chat it stands beside.
+    box = document.createElement('textarea')
+    document.body.append(box)
+    await tell(roster(true, true))
+  })
+  afterEach(() => box.remove())
+
+  it('stays in the chat’s own box where the side chat came along with its tab', async () => {
+    await shown({ active: false, chosen: false })
+    box.focus()
+    await shown({ active: true, chosen: false })
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('goes to the side chat the person brought up, and to its history and back', async () => {
+    await shown({ active: false })
+    box.focus()
+    await shown({ active: true })
+    expect(document.activeElement).toBe(field())
+    await shown({ active: true, chosen: false })
+    box.focus()
+    const press = (label: string) =>
+      act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
+    await press('History')
+    await press('Back to the chat')
+    expect(document.activeElement).toBe(field())
+  })
+})
+
+describe('as it was left', () => {
+  const beside = (chat: string | null) =>
+    act(async () => root.render(<SideChatPane active chat={chat} close={() => {}} />))
+  /** The app closes: nothing is taken down, the page is just gone. The next one starts anew. */
+  const restart = async () => {
+    const kept = localStorage.getItem('yolren.sidechat.up')
+    await act(async () => root.unmount())
+    if (kept) localStorage.setItem('yolren.sidechat.up', kept)
+    root = createRoot(host)
+  }
+  const type = (words: string) =>
+    act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      set.call(field(), words)
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  beforeEach(async () => {
+    await tell(roster(true, true))
+    await tell({ type: 'chat.list', chats: [listed('s1', 'Aside'), listed('s2', 'Another')] })
+  })
+
+  it('has its chat and what was typed there after a restart', async () => {
+    await beside('c1')
+    await act(async () =>
+      [...host.querySelectorAll<HTMLElement>('.yl-hist__title')]
+        .find((row) => row.textContent === 'Aside')!
+        .closest('button')!
+        .click(),
+    )
+    await type('and why')
+    // Another tab comes to the front: it is told no chat then.
+    await act(async () => root.render(<SideChatPane active={false} close={() => {}} />))
+    await restart()
+    await beside('c1')
+    expect(host.querySelector('.yl-side__title')?.textContent).toBe('Aside')
+    expect(host.querySelector('.yl-side__start')).toBeNull()
+    expect(field().value).toBe('and why')
+  })
+
+  it('leaves a second side chat to itself, beside the same chat and in another New chat', async () => {
+    const other = document.createElement('div')
+    document.body.append(other)
+    let second = createRoot(other)
+    const first = (chat: string | null) =>
+      act(async () =>
+        root.render(<SideChatPane active chat={chat} place="t1 chat" close={() => {}} />),
+      )
+    const add = (chat: string | null, place: string) =>
+      act(async () =>
+        second.render(<SideChatPane active chat={chat} place={place} close={() => {}} />),
+      )
+    const words = () => other.querySelector<HTMLTextAreaElement>('.yl-side__field')!.value
+    try {
+      await first('c1')
+      await type('for the first')
+      await add('c1', 't1 chat:2')
+      expect(words()).toBe('')
+      await act(async () => second.unmount())
+      second = createRoot(other)
+      // Closing the second leaves the first one's words where they are kept.
+      await restart()
+      await first('c1')
+      expect(field().value).toBe('for the first')
+      // A tab without a chat has nothing to be told apart by.
+      await first(null)
+      await add(null, 't2 chat')
+      expect(words()).toBe('')
+      await act(async () => second.unmount())
+      second = createRoot(other)
+      await restart()
+      await first(null)
+      expect(field().value).toBe('for the first')
+    } finally {
+      await act(async () => second.unmount())
+      other.remove()
+    }
+  })
+
+  it('starts fresh beside another chat, and once its tab was closed', async () => {
+    await beside('c1')
+    await type('for the first')
+    await restart()
+    await beside('c2')
+    expect(field().value).toBe('')
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await beside('c1')
+    expect(field().value).toBe('for the first')
+    // Closed by the person: nothing of it comes back.
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await beside('c1')
+    expect(field().value).toBe('')
+  })
 })

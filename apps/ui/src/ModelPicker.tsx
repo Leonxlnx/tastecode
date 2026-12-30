@@ -27,10 +27,11 @@ import { reducedMotion } from './pages/motion'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { ProviderLogo } from './ProviderLogo'
+import { ClockIcon } from './settings/RowIcons'
 import { light } from './menu'
 import { useShortcutCloses } from './menuKeys'
 import { atRest, glideHeight, heightOf } from './glide'
-import { EDGE_RIGHT } from './menuPlace'
+import { CHECK_END, EDGE_RIGHT } from './menuPlace'
 import { askSettings } from './settingsAsk'
 import { BARS } from './features/agentset/about'
 import { useTint, wornBy } from './features/agentset/tint'
@@ -49,6 +50,10 @@ const SHIFT = { duration: 340, easing: EASE }
 const ARRIVE = { duration: 220, easing: 'ease-out' }
 const LEAVE = { duration: 200, easing: 'ease-in', fill: 'forwards' } as const
 const CARD_W = 244
+/** Letters of a name that surely stand on one line of the card, in capitals too. A longer one,
+    which the list cuts, is there whole, on as many lines as it takes: what swaps letter by letter
+    can't wrap. */
+const NAME_LINE = 20
 const CARD_GAP = 8
 const CARD_DELAY = 120
 const CARD_GRACE = 120
@@ -71,6 +76,7 @@ type Row =
   | { key: string; kind: 'older'; provider: Provider }
   | { key: string; kind: 'connect' }
   | { key: string; kind: 'fast' }
+  | { key: 'last'; kind: 'last' }
 
 type Drag = { entry: Entry; where: Where; key: string; over: boolean; w: number }
 
@@ -224,6 +230,8 @@ export function ModelPicker({
   anchor,
   value,
   tiers = false,
+  last,
+  toEnd = false,
   onSelect,
   onClose,
 }: {
@@ -233,6 +241,10 @@ export function ModelPicker({
   value: string
   /** What it picks for sends the tier with its messages: only then is there a Fast switch. */
   tiers?: boolean
+  /** Where no model of its own is a choice too (Settings, New chats): a first row, "Last used". */
+  last?: { on: boolean; onPick: () => void }
+  /** Its checks stand under its button's arrow, as a ChoiceMenu's at the end of a row do. */
+  toEnd?: boolean
   onSelect: (id: string) => void
   /** As a ChoiceMenu's. */
   onClose: (returnFocus: boolean, picked?: boolean) => void
@@ -295,6 +307,7 @@ export function ModelPicker({
         where: 'found',
       }))
     : [
+        ...(last ? [{ key: 'last', kind: 'last' } as const] : []),
         ...pinnedEntries.map((entry): Row => ({
           key: modelKey(entry, 'pinned'),
           kind: 'model',
@@ -345,7 +358,9 @@ export function ModelPicker({
       setDrag(null)
       setActive(
         !fromKeys || !inUse
-          ? null
+          ? fromKeys && last?.on
+            ? 'last'
+            : null
           : pins.includes(inUse.id)
             ? `pinned:${inUse.id}`
             : remembered.includes(inUse.id)
@@ -376,7 +391,7 @@ export function ModelPicker({
     if (!at || !box || !list) return
     const left = Math.round(
       Math.min(
-        Math.max(at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE),
+        Math.max(toEnd ? at.right - WIDTH + CHECK_END : at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE),
         innerWidth - WIDTH - EDGE_RIGHT,
       ),
     )
@@ -742,7 +757,10 @@ export function ModelPicker({
     else if (row.kind === 'provider') toggle(row.provider.id)
     else if (row.kind === 'older') toggleOlder(row.provider.id)
     else if (row.kind === 'fast') toggleFast()
-    else {
+    else if (row.kind === 'last') {
+      last?.onPick()
+      onClose(returnFocus, true)
+    } else {
       // Settings takes the focus, so the box doesn't get it back.
       onClose(false)
       askSettings('agents')
@@ -979,6 +997,25 @@ export function ModelPicker({
                 )
               ) : (
                 <>
+                  {last && (
+                    <div
+                      id={`${id}-last`}
+                      data-row="last"
+                      data-flip="last"
+                      data-lit={active === 'last' ? '' : undefined}
+                      className="yl-dd__item"
+                      role="option"
+                      aria-selected={last.on}
+                      onPointerEnter={() => hover('last')}
+                      onClick={() => pick({ key: 'last', kind: 'last' }, false)}
+                    >
+                      <span className="yl-dd__icon">
+                        <ClockIcon />
+                      </span>
+                      <span className="yl-dd__label">Last used</span>
+                      <span className="yl-mp__check">{last.on && <CheckIcon />}</span>
+                    </div>
+                  )}
                   {pinnedEntries.length > 0 && heading('pinned', 'Pinned')}
                   {pinnedEntries.map((entry) => modelRow(entry, 'pinned'))}
                   {recentEntries.length > 0 && heading('recent', 'Recent')}
@@ -1090,7 +1127,11 @@ export function ModelPicker({
                   <CardLogo provider={info.provider} />
                   <div className="yl-mpi__title">
                     <div className="yl-mpi__name">
-                      <SwapText text={info.name} dir={card.dir} />
+                      {info.name.length > NAME_LINE ? (
+                        <span className="yl-mpi__whole">{info.name}</span>
+                      ) : (
+                        <SwapText text={info.name} dir={card.dir} />
+                      )}
                     </div>
                     <div className="yl-mpi__provider">
                       <SwapText text={info.provider.name} dir={card.dir} />

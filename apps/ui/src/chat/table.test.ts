@@ -54,6 +54,28 @@ describe('a copied table', () => {
     expect(plainCell('`**kwargs**` of `__init__`')).toBe('**kwargs** of __init__')
     expect(plainCell('2 * 3 * 4')).toBe('2 * 3 * 4')
     expect(plainCell('snake_case_name')).toBe('snake_case_name')
-    expect(plainCell('**[~~old~~](x) __new__**')).toBe('old new')
+    expect(plainCell('**[~~old~~](x) __brand new__**')).toBe('old brand new')
+  })
+
+  it('keeps the stars and lines of patterns and names, as the answer shows them', () => {
+    for (const cell of [
+      '*.ts, *.tsx',
+      'src/**/*.ts, **/*.css',
+      '__init__.py, __main__',
+      '2*3*4',
+      'f(**a), g(**b)',
+    ])
+      expect(plainCell(cell)).toBe(cell)
+    expect(plainCell('a <kbd> alone, <kbd>K</kbd> not; <https://a.example>')).toBe(
+      'a <kbd> alone, K not; https://a.example',
+    )
+  })
+})
+
+describe('signs written by name and small HTML in a cell', () => {
+  it('are copied as they are shown', () => {
+    expect(plainCell('x &amp; y<br>H<sub>2</sub>O &nosuch;')).toBe('x & y H2O &nosuch;')
+    expect(plainCell('[app/[slug]/page.tsx](app/[slug]/page.tsx)')).toBe('app/[slug]/page.tsx')
+    expect(plainCell('[the plan](<C:/My Files/plan.md>)')).toBe('the plan')
   })
 })

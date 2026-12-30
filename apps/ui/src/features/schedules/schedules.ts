@@ -9,8 +9,9 @@
 import { useSyncExternalStore } from 'react'
 import type { ScheduleDraft, ScheduledChat, SchedulesState, ScheduleWhen } from '@yolren/contracts'
 import { host } from '../../host'
-import { CLOCK, WORDS } from '../../locale'
+import { plainYear, WORDS } from '../../locale'
 import { askSettings } from '../../settingsAsk'
+import { clockWords, dayAndTime } from '../../when'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -79,30 +80,58 @@ const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const WEEK = [1, 2, 3, 4, 5, 6, 0] as const
 export const dayName = (day: number) => DAY_NAMES[day] ?? ''
 
-/** "2026-12-18" as "Fri, Dec 18, 2026"; what isn't a date stays as it is. */
+/** "2026-12-18" as "Fri, Dec 18 2026"; what isn't a date stays as it is. */
 function dateText(date: string): string {
   const day = new Date(`${date}T12:00:00`)
   if (!DATE_PATTERN.test(date) || Number.isNaN(day.getTime())) return date
-  return day.toLocaleDateString(WORDS, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  })
+  return plainYear(
+    day.toLocaleDateString(WORDS, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }),
+  )
 }
 
-/** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, on Fri, Dec 18, 2026 at 09:00". */
+/** "09:00" as this person's computer has the time, like every other time in the app. */
+export function hourText(time: string): string {
+  const [hours = 0, minutes = 0] = time.split(':').map(Number)
+  return TIME_PATTERN.test(time) ? clockWords(new Date(2026, 0, 1, hours, minutes).getTime()) : time
+}
+
+/** "Every day at 9:00 AM", "Mon, Wed, Fri at 9:00 AM", "Once, on Fri, Dec 18 2026 at 9:00 AM". */
 export function whenText(when: ScheduleWhen): string {
   if (when.kind === 'webhook') return 'When a program starts it'
-  if (when.kind === 'daily') return `Every day at ${when.time}`
-  if (when.kind === 'once') return `Once, on ${dateText(when.date)} at ${when.time}`
+  const time = hourText(when.time)
+  if (when.kind === 'daily') return `Every day at ${time}`
+  if (when.kind === 'once') return `Once, on ${dateText(when.date)} at ${time}`
   const days = WEEK.filter((day) => when.days.includes(day))
-  if (days.length === 7) return `Every day at ${when.time}`
-  if (days.length === 5 && !days.includes(0) && !days.includes(6)) return `Weekdays at ${when.time}`
-  return `${days.map(dayName).join(', ')} at ${when.time}`
+  if (days.length === 7) return `Every day at ${time}`
+  if (days.length === 5 && !days.includes(0) && !days.includes(6)) return `Weekdays at ${time}`
+  return `${days.map(dayName).join(', ')} at ${time}`
 }
 
-const NEAR: Record<number, string> = { [-1]: 'yesterday', 0: 'today', 1: 'tomorrow' }
+/** The order of the list: what needs you or works, then the one that runs next. After them those
+    a program starts, the paused ones and those that are done, each as they were made. */
+export function inOrder(list: readonly ScheduledChat[]): ScheduledChat[] {
+  const part = ({ progress, paused, next, when }: ScheduledChat) =>
+    progress?.state === 'asking'
+      ? 0
+      : progress?.state === 'running'
+        ? 1
+        : paused
+          ? 4
+          : next !== undefined
+            ? 2
+            : when.kind === 'webhook'
+              ? 3
+              : 5
+  const by = (one: ScheduledChat) => (part(one) === 2 ? one.next! : one.created)
+  return list.toSorted(
+    (a, b) => part(a) - part(b) || by(a) - by(b) || a.created - b.created || (a.id < b.id ? -1 : 1),
+  )
+}
 
 /** A name for what a prompt asks: its first sentence, as far as it fits into a row. */
 export function nameOf(prompt: string): string {
@@ -114,18 +143,6 @@ export function nameOf(prompt: string): string {
   return `${(at > NAME_ROOM / 2 ? cut.slice(0, at) : cut).replace(/[\s.,;:]+$/, '')}…`
 }
 const NAME_ROOM = 48
-
-/** "today, 09:00", else "Fri, Dec 18, 09:00": a run's time, on the computer's own clock. */
-export function runTime(at: number, now = Date.now()): string {
-  const date = new Date(at)
-  const from = new Date(now)
-  const midnight = (one: Date) => Date.UTC(one.getFullYear(), one.getMonth(), one.getDate())
-  const day =
-    NEAR[(midnight(date) - midnight(from)) / 86_400_000] ??
-    date.toLocaleDateString(WORDS, { weekday: 'short', day: 'numeric', month: 'short' })
-  const time = date.toLocaleTimeString(WORDS, CLOCK)
-  return `${day}, ${time}`
-}
 
 const SKIPPED: Record<
   NonNullable<Extract<ScheduledChat['last'], { outcome: 'skipped' }>>['reason'],
@@ -140,9 +157,10 @@ const SKIPPED: Record<
 }
 
 /** What the last run did, in a line. */
-export function lastText(last: NonNullable<ScheduledChat['last']>): string {
-  if (last.outcome === 'started') return `Ran ${runTime(last.at)}${last.manual ? ' (by hand)' : ''}`
-  const base = `${SKIPPED[last.reason]} (${runTime(last.due)})`
+export function lastText(last: NonNullable<ScheduledChat['last']>, now: number): string {
+  if (last.outcome === 'started')
+    return `Ran ${dayAndTime(last.at, now)}${last.manual ? ' (by hand)' : ''}`
+  const base = `${SKIPPED[last.reason]} (${dayAndTime(last.due, now)})`
   return last.detail && last.reason === 'error' ? `${base}: ${last.detail}` : base
 }
 

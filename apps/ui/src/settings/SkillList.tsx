@@ -11,7 +11,7 @@
  * `skills` service (engine/skills/service.ts), as the classic client's Settings › Skills did.
  */
 import { Fold } from '../Fold'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AgentSkill, AgentSkillsState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
 import {
@@ -29,9 +29,10 @@ import { PRODUCT_NAME } from '../product'
 import { PlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading, PageTop } from '../Settings'
-import { Nothing, Sign } from './parts'
+import { Nothing, Sign, useInSight } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
+import { whenCut } from './cut'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
@@ -83,7 +84,7 @@ function SkillRow({
             <ToolIcon />
           </Sign>
           <span className="yl-set__words">
-            <span className="yl-set__name" title={skill.name}>
+            <span className="yl-set__name" {...whenCut(skill.name)}>
               {skill.name}
             </span>
             {skill.description && <span className="yl-set__about">{skill.description}</span>}
@@ -143,6 +144,8 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
   const [typing, setTyping] = useState(false)
   const [folder, setFolder] = useState('')
   useEscapeCloses(typing, () => setTyping(false))
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box, typing)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''
@@ -177,11 +180,14 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
         {busy && state.picker ? 'Installing…' : 'Install from a folder…'}
       </button>
       {state.picker ? (
-        error && <p className="yl-set__note yl-set__note--error f-mcp-tray-error">{error}</p>
+        <Fold>
+          {error && <p className="yl-set__note yl-set__note--error f-mcp-tray-error">{error}</p>}
+        </Fold>
       ) : (
         <div className="yl-acc" data-open={typing || undefined} inert={!typing}>
           <div className="yl-acc__inner">
             <form
+              ref={box}
               className="yl-set__form"
               onSubmit={(e) => {
                 e.preventDefault()
@@ -322,11 +328,13 @@ export function SkillList({
             rows(first)
           )}
         </div>
-        {made && (
-          <div className="yl-set__made" key={made}>
-            <span>{made}</span>
-          </div>
-        )}
+        <Fold>
+          {made && (
+            <div className="yl-set__made" key={made}>
+              <span>{made}</span>
+            </div>
+          )}
+        </Fold>
         {current?.known && current.can.install && (
           <Install key={`install:${state.agent}`} state={current} onDone={setMade} />
         )}

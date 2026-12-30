@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import type {
   ApprovalDecision,
   ApprovalMode,
+  BackgroundTaskOutcome,
   Capabilities,
   DomainEvent,
   Model,
@@ -54,6 +55,7 @@ import {
   XaiSessionUpdateSchema,
   type MappedXaiQuestion,
   type XaiSessionUpdate,
+  type XaiEndedTask,
   type XaiTaskSnapshot,
 } from './xai.js'
 import {
@@ -103,6 +105,10 @@ export type AcpAdapterEvents = {
   backgroundWorkChanged: []
   /** The list of running background tasks or background subagents changed. */
   backgroundTasksChanged: []
+  /** How one of the background tasks ended, where the agent says. */
+  backgroundTaskEnded: [
+    { id: string; how?: BackgroundTaskOutcome; exitCode?: number; output?: string },
+  ]
   /** Final task descriptions from a process that ended while background tasks were running. */
   backgroundTasksLost: [readonly string[]]
 }
@@ -187,6 +193,7 @@ type AcpLaunchSpec = Pick<
   | 'name'
   | 'command'
   | 'args'
+  | 'env'
   | 'supportedVersion'
   | 'modelArg'
   | 'modelConfigId'
@@ -251,6 +258,30 @@ const FINISHED_TASK_STATUSES = new Set([
   'killed',
   'stopped',
 ])
+/** How a task ended, by its last snapshot: its status where it was stopped, else its code. */
+function endOf(task: XaiEndedTask): AcpAdapterEvents['backgroundTaskEnded'][0] {
+  const { task_id: id, exit_code: exitCode, output } = task
+  const status = task.status?.toLowerCase()
+  const how =
+    status === 'killed' || status === 'stopped' || status?.startsWith('cancel')
+      ? 'stopped'
+      : typeof exitCode === 'number'
+        ? exitCode === 0
+          ? 'done'
+          : 'failed'
+        : status === 'completed'
+          ? 'done'
+          : status === 'failed'
+            ? status
+            : undefined
+  return {
+    id,
+    ...(how ? { how } : {}),
+    ...(typeof exitCode === 'number' ? { exitCode } : {}),
+    ...(output ? { output } : {}),
+  }
+}
+
 const TURN_CONTENT_UPDATES = new Set([
   'agent_message_chunk',
   'agent_thought_chunk',
@@ -413,6 +444,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   // A spawn stays active until its matching finish, even if a task list arrives in between.
   #spawnedBackgroundAgents = new Map<string, BackgroundRow>()
   #lastBackgroundTasks: BackgroundRow[] = []
+  /** Every task that was in that map and whose end the agent has not told yet. */
+  readonly #listedTasks = new Set<string>()
   #lastBackgroundAgents: BackgroundRow[] = []
   #lastHasBackgroundWork = false
   /** Background task/subagent completions that promised an agent-initiated wake turn. */
@@ -691,11 +724,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /** What the user can do when the agent says it has no login. */
   #notSignedIn(): string {
-    const login = [this.#spec.command, ...(this.#spec.loginArgs ?? [])].join(' ')
-    return (
-      `${this.#spec.name} is not signed in. Sign in under Settings › Providers, or run ` +
-      `\`${login}\` in a terminal — we deliberately never handle its credentials.`
-    )
+    const { name, command, loginArgs = [] } = this.#spec
+    // One the user added by its command signs in however it does: nothing here knows how.
+    if (this.#provider === 'acp' && !findAgentSpec(this.#spec.id))
+      return `${name} is not signed in. Sign in with it in a terminal, then try again.`
+    const login = [command, ...loginArgs].join(' ')
+    return `${name} is not signed in. Sign in under Settings › Agents, or run \`${login}\` in a terminal.`
   }
 
   async interrupt(): Promise<void> {
@@ -822,6 +856,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   onBackgroundTasksChanged(listener: () => void): () => void {
     this.on('backgroundTasksChanged', listener)
     return () => this.off('backgroundTasksChanged', listener)
+  }
+
+  onBackgroundTaskEnded(listener: (...end: AcpAdapterEvents['backgroundTaskEnded']) => void): void {
+    this.on('backgroundTaskEnded', listener)
   }
 
   onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): () => void {
@@ -1028,7 +1066,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const rpc = new StdioJsonRpc(
       this.#spawn(this.#spec.command, args, {
         cwd: workspacePath,
-        ...(this.#env ? { env: this.#env } : {}),
+        ...(this.#spec.env || this.#env ? { env: { ...this.#spec.env, ...this.#env } } : {}),
       }),
       this.#spec.name,
       {
@@ -1331,6 +1369,9 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       case 'task_completed': {
         const taskId = data.task_snapshot?.task_id
         if (taskId) {
+          // Also a moment after a Stop, or a whole list without it, took it off.
+          if (this.#listedTasks.delete(taskId))
+            this.emit('backgroundTaskEnded', endOf(data.task_snapshot!))
           this.#backgroundTaskMap.delete(taskId)
           this.#reportedBackgroundAgents.delete(taskId)
         }
@@ -1343,6 +1384,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         for (const task of data.tasks) {
           const status = task.status?.toLowerCase()
           if (!status || !FINISHED_TASK_STATUSES.has(status)) this.#recordBackgroundTask(task)
+          else if (this.#listedTasks.has(task.task_id))
+            this.emit('backgroundTaskEnded', endOf(task))
         }
         break
       case 'turn_completed':
@@ -1364,6 +1407,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const tasks =
       task.kind === 'subagent' ? this.#reportedBackgroundAgents : this.#backgroundTaskMap
     tasks.set(row.id, row)
+    if (tasks === this.#backgroundTaskMap) this.#listedTasks.add(row.id)
   }
 
   #onXaiTurnCompleted(data: Extract<XaiSessionUpdate, { sessionUpdate: 'turn_completed' }>): void {
@@ -1491,6 +1535,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     const lost = [...seen.values()].map((row) => row.description).filter(Boolean)
     this.#backgroundTaskMap.clear()
+    this.#listedTasks.clear()
     this.#reportedBackgroundAgents.clear()
     this.#spawnedBackgroundAgents.clear()
     this.#pendingWakes = 0

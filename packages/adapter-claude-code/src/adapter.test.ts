@@ -5000,6 +5000,47 @@ describe('Claude scheduled wake-ups', () => {
     expect(told).toEqual([[{ id: 'b1', description: 'python -m http.server 8765' }], []])
   })
 
+  it('tells how a background command ended, and what it printed last', async () => {
+    const { adapter, query } = await looping()
+    const ends: unknown[] = []
+    adapter.on('backgroundTaskEnded', (end) => ends.push(end))
+    const say = async (subtype: string, more: object) => {
+      query.emitMessage({
+        type: 'system',
+        subtype,
+        ...more,
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      } as unknown as SDKMessage)
+      await tick()
+    }
+    const running = (...ids: string[]) =>
+      say('background_tasks_changed', {
+        tasks: ids.map((id) => ({
+          task_id: id,
+          task_type: id === 'a1' ? 'local_agent' : 'local_bash',
+          description: id,
+        })),
+      })
+    await running('b1', 'b2', 'a1')
+    // Before the list loses it, and after.
+    await say('task_updated', { task_id: 'b1', patch: { status: 'failed' } })
+    await running('b2', 'a1')
+    await say('task_notification', {
+      task_id: 'b1',
+      status: 'failed',
+      output_file: '',
+      summary: 'Background command "b1" failed with exit code 1',
+    })
+    // A helper's end is its row's; a command that never ran in the background has none here.
+    await say('task_notification', { task_id: 'a1', status: 'failed', summary: '' })
+    await say('task_updated', { task_id: 'f1', patch: { status: 'completed' } })
+    expect(ends).toEqual([
+      { id: 'b1', how: 'failed' },
+      { id: 'b1', how: 'failed', exitCode: 1 },
+    ])
+  })
+
   describe('a Stop while only background helpers work', () => {
     const report = (query: FakeQuery, ...tasks: Array<[id: string, type: string]>) =>
       query.emitMessage({

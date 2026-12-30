@@ -6,8 +6,10 @@
  * The shell checks by itself (soon after it starts, then hourly) and downloads what it finds;
  * a failure it found on its own stays quiet until someone asks. Installing restarts
  * TasteCode, and the restart cuts off every chat that is still working, so Update asks first
- * while chats run: stop them and install now, or wait and install by itself once the last one
- * ends. The sidebar's count says which chats run (it changes on status changes, never per
+ * while chats run: install now, or wait and install by itself once the last one ends. Installed
+ * now, the chats go on by themselves in the new version; the app's own end cuts them off, for a
+ * chat that was stopped stays stopped. With that switched off (Settings, "Continue after a
+ * restart") they are stopped first, each as its own Stop would. The sidebar's count says which chats run (it changes on status changes, never per
  * streamed delta), and the server has the last word before anything installs, because a
  * queued prompt starts the next turn a moment after the last one ended.
  *
@@ -21,21 +23,28 @@ import type { ShellBridge, UpdateState } from './shell'
 
 export type { UpdateState }
 
+type RunningChats = {
+  running: number
+  /** How many of them go on by themselves after the update; absent when chats don't do that. */
+  goOn?: number
+}
+
 export type InstallState =
   | { phase: 'idle'; failed?: boolean }
   /** Asking the server whether chats run before a click installs. */
   | { phase: 'checking' }
   /** Update was pressed while chats run: stop them now, or wait for them? */
-  | { phase: 'confirming'; running: number }
+  | ({ phase: 'confirming' } & RunningChats)
   /** Installs by itself once `running` reaches zero. */
-  | { phase: 'waiting'; running: number }
+  | ({ phase: 'waiting' } & RunningChats)
   /** Install now: stopping the running chats, then installing. */
   | { phase: 'stopping'; running: number }
   | { phase: 'installing' }
 
 export type UpdateGate = {
-  /** How many chats the server runs a turn in, or is starting one in; undefined: it can't say. */
-  runningChats(): Promise<number | undefined>
+  /** How many chats the server runs a turn in, or is starting one in (no count: it can't say),
+      and whether chats that an update ends go on by themselves after it. */
+  runningChats(): Promise<{ count?: number; goOn?: boolean }>
   /** Ends the running turns; queued prompts stay for after the restart. */
   stopRunningChats(): Promise<void>
 }
@@ -43,6 +52,8 @@ export type UpdateGate = {
 /** A chat that ends sends its next queued prompt within a moment; wait that long first. */
 export const INSTALL_SETTLE_MS = 750
 const MAX_RECHECK_MS = 8_000
+/** The sidebar knows of running chats: a server that says nothing holds the question no longer. */
+export const ASK_SERVER_MS = 1_500
 
 /** "1 chat", "3 chats". */
 export const chatCount = (running: number) => `${running} ${running === 1 ? 'chat' : 'chats'}`
@@ -51,6 +62,19 @@ export const runningLabel = (running: number) => `${chatCount(running)} still ru
 /** The update waits for them. */
 export const waitingLabel = (running: number) =>
   `Installs when ${chatCount(running)} ${running === 1 ? 'finishes' : 'finish'}`
+
+/** What becomes of the running chats when the update installs now. One that waits for an answer
+    waits for the person after it too. */
+export function goOnLabel(running: number, goOn: number): string {
+  const asking = running - goOn
+  if (asking === 0)
+    return running === 1 ? 'It goes on after the update' : 'They go on after the update'
+  if (goOn === 0)
+    return running === 1
+      ? 'It waits for you after the update'
+      : 'They wait for you after the update'
+  return `${goOn} ${goOn === 1 ? 'goes' : 'go'} on after the update, ${asking} ${asking === 1 ? 'waits' : 'wait'} for you`
+}
 
 /** Where the update stands for a button that offers it: shown only while there's news. */
 export const offered = (state: UpdateState | undefined) =>
@@ -124,8 +148,11 @@ export function createUpdates(deps: {
   const listeners = new Set<() => void>()
   let update: UpdateState | undefined
   let install: InstallState = { phase: 'idle' }
-  /** The sidebar's running count, as last reported. */
+  /** The sidebar's running count, as last reported, and how many of them wait for an answer. */
   let live = 0
+  let asking = 0
+  /** Chats that an update ends go on after it, as the server last said. */
+  let chatsGoOn = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let recheck = INSTALL_SETTLE_MS
   let started = false
@@ -157,6 +184,12 @@ export function createUpdates(deps: {
     timer = undefined
   }
 
+  /** This many run now, as an install state holds them. */
+  const chats = (running: number): RunningChats =>
+    chatsGoOn ? { running, goOn: running - Math.min(asking, running) } : { running }
+  const sameChats = (a: RunningChats, b: RunningChats) =>
+    a.running === b.running && a.goOn === b.goOn
+
   /** Reads the shell's state once and follows it; a push that comes first wins. */
   function start() {
     if (started) return
@@ -183,11 +216,20 @@ export function createUpdates(deps: {
   async function serverRunning(): Promise<number | undefined> {
     if (!gate) return undefined
     try {
-      return await gate.runningChats()
+      const { count, goOn } = await gate.runningChats()
+      chatsGoOn = goOn === true
+      return count
     } catch {
       return undefined
     }
   }
+
+  /** The same, for a press that waits for it: one that says nothing holds it no longer. */
+  const serverInTime = (asked = serverRunning()) =>
+    Promise.race([
+      asked,
+      new Promise<undefined>((resolve) => later(() => resolve(undefined), ASK_SERVER_MS)),
+    ])
 
   async function installNow(): Promise<void> {
     clearTimer()
@@ -221,7 +263,7 @@ export function createUpdates(deps: {
     }
     // The server still runs a chat the sidebar doesn't show yet (a queued prompt starting):
     // look again until its status arrives.
-    if (install.running !== running) publish({ phase: 'waiting', running })
+    if (!sameChats(install, chats(running))) publish({ phase: 'waiting', ...chats(running) })
     recheck = Math.min(recheck * 2, MAX_RECHECK_MS)
     scheduleSettle()
   }
@@ -258,22 +300,24 @@ export function createUpdates(deps: {
       deps.source ? deps.source() : Promise.resolve({ error: 'There’s no server to ask.' }),
 
     /** The sidebar's running count, after every status change (attention.ts). */
-    reportRunningChats(count: number): void {
+    reportRunningChats(count: number, askingNow = 0): void {
       const before = live
       live = count
+      asking = askingNow
       if (install.phase === 'confirming') {
         // Once the last chat it asked about ends there's nothing left to stop; Update
         // installs at once again. Nothing installs without a press.
         if (count === 0) {
           if (before > 0) publish({ phase: 'idle' })
-        } else if (install.running !== count) publish({ phase: 'confirming', running: count })
+        } else if (!sameChats(install, chats(count)))
+          publish({ phase: 'confirming', ...chats(count) })
         return
       }
       if (install.phase !== 'waiting') return
       if (count > 0) {
         clearTimer()
         recheck = INSTALL_SETTLE_MS
-        if (install.running !== count) publish({ phase: 'waiting', running: count })
+        if (!sameChats(install, chats(count))) publish({ phase: 'waiting', ...chats(count) })
         return
       }
       scheduleSettle()
@@ -282,16 +326,13 @@ export function createUpdates(deps: {
     /** Update: installs now when no chat runs, otherwise asks what to do with them. */
     async requestInstall(): Promise<void> {
       if (install.phase !== 'idle') return
-      if (live > 0) {
-        publish({ phase: 'confirming', running: live })
-        return
-      }
       if (!gate) {
-        await installNow()
+        if (live > 0) publish({ phase: 'confirming', ...chats(live) })
+        else await installNow()
         return
       }
       publish({ phase: 'checking' })
-      const server = await serverRunning()
+      const server = live > 0 ? await serverInTime() : await serverRunning()
       // Install later or a second press may have moved on meanwhile.
       if (phase() !== 'checking') return
       // A turn the sidebar saw start while the server answered counts too.
@@ -300,22 +341,33 @@ export function createUpdates(deps: {
         await installNow()
         return
       }
-      publish({ phase: 'confirming', running })
+      publish({ phase: 'confirming', ...chats(running) })
     },
 
     /** The answer to Update: wait, and install by itself once the running chats end. */
     installWhenChatsFinish(): void {
       if (install.phase !== 'confirming') return
-      publish({ phase: 'waiting', running: install.running })
+      publish({ ...install, phase: 'waiting' })
       // Only the server knows of a chat that is still starting: look again until it says.
       if (live === 0) scheduleSettle()
     },
 
-    /** The answer to Update, or Install now while waiting: stops the running chats, then
-        installs at once. */
-    async stopChatsAndInstall(): Promise<void> {
+    /** The answer to Update, or Install now while waiting: installs at once. Chats that don't go
+        on after it are stopped first. */
+    async updateNow(): Promise<void> {
       if (install.phase !== 'confirming' && install.phase !== 'waiting') return
       clearTimer()
+      if (install.goOn !== undefined) {
+        // It was said some time ago that they go on: "Continue after a restart" can be off since.
+        publish({ phase: 'checking' })
+        const running = Math.max((await serverInTime()) ?? 0, live)
+        // Install later came first.
+        if (phase() !== 'checking') return
+        if (!chatsGoOn && running > 0) publish({ phase: 'confirming', ...chats(running) })
+        // Not one Stop: the new version leaves a stopped chat stopped.
+        else await installNow()
+        return
+      }
       publish({ phase: 'stopping', running: install.running })
       try {
         await gate?.stopRunningChats()

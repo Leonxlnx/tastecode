@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { basename } from 'node:path'
 import type { IPty, spawn as NodePtySpawn } from 'node-pty'
 import { applyDesktopPath, applyTerminalLocale } from '@harness/proc/desktop-path'
+import { withoutOwnVariables } from '@harness/proc/own-environment'
 import { systemProgram } from '@harness/proc/locate'
 import {
   ownedShell,
@@ -55,6 +56,20 @@ let loadedSpawn: SpawnPty | undefined
 const spawnPty: SpawnPty = (file, args, options) => {
   loadedSpawn ??= (require('node-pty') as { spawn: SpawnPty }).spawn
   return loadedSpawn(file, args, options)
+}
+
+type ErrorSource = { on?: (event: 'error', listener: () => void) => unknown }
+
+/**
+ * A terminal that is gone must cost only itself. node-pty throws an error of its output that
+ * nobody else listens to, and on Windows leaves its input without any listener: typing into a
+ * shell that has just ended would end the whole server. Its exit is told as always.
+ */
+function outliveErrors(pty: IPty): void {
+  const known = () => undefined
+  const parts = pty as IPty & ErrorSource & { _agent?: { inSocket?: ErrorSource } }
+  parts.on?.('error', known)
+  parts._agent?.inSocket?.on?.('error', known)
 }
 
 type TerminalEntry = {
@@ -288,6 +303,7 @@ export class TerminalManager {
       cwd,
       env: { ...terminalEnvironment(), ...env },
     })
+    outliveErrors(process)
     const status: TerminalStatus = {
       status: 'running',
       output: '',
@@ -744,7 +760,7 @@ export function terminalEnvironment(
   environment: NodeJS.ProcessEnv = globalThis.process.env,
 ): NodeJS.ProcessEnv {
   const env = {
-    ...environment,
+    ...withoutOwnVariables(environment, environment),
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
     TERM_PROGRAM: PRODUCT_NAME,

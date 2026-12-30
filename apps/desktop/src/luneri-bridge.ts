@@ -27,8 +27,9 @@ export type LuneriBridge = {
   pathForFile(file: File): string
   popOut(): void
   setPinned(pinned: boolean): void
-  notify(note: { title: string; body: string; tag: string }): void
+  notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
   onNotificationClick(listener: (tag: string) => void): void
+  onNotificationSound?(listener: () => void): void
   terminalMenu(selected: boolean): void
   theme(source: LuneriTheme): Promise<boolean>
   grounds?(colours: { dark?: string; light?: string }): void
@@ -145,6 +146,9 @@ export function createLuneriBridge(): LuneriBridge {
       ipcRenderer.on(C.notificationClick, (_event, tag: unknown) => {
         if (typeof tag === 'string') listener(tag)
       })
+    },
+    onNotificationSound: (listener) => {
+      ipcRenderer.on(C.notificationSound, () => listener())
     },
     terminalMenu: (selected) => ipcRenderer.send(C.terminalMenu, selected === true),
     theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,

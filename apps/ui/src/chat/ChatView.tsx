@@ -40,10 +40,7 @@ import {
   ChangesIcon,
   RunningIcon,
   SearchIcon,
-  TaskDoneIcon,
-  TaskOpenIcon,
   WaitingIcon,
-  WarningIcon,
   HistoryIcon,
 } from '../icons'
 import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
@@ -61,8 +58,11 @@ import { GoesOn } from './GoesOn'
 import { canStop } from './background-words'
 import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
+import { TaskList, taskAt } from './TaskList'
+import { bringStep, stepAt } from './to-step'
 import { warmCode } from './highlight'
 import { useLast } from './last'
+import { NO_INTERNET, useOffline } from './offline'
 import { followEnd, PUT, type Follower } from './follow'
 import { Compacting } from './Compacting'
 import { Counts } from './Counts'
@@ -121,6 +121,8 @@ import {
   lineOver,
   sightOf,
   stepsOfTurn,
+  TURN_TOP,
+  turnKey,
   type ChatRowOf,
   type EarlierRow,
   type Row,
@@ -145,7 +147,7 @@ import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
-import { atWork, awaited, nowWord, stepsSaid } from './words'
+import { awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
 import { usePlaceName } from '../workspace'
 
@@ -215,7 +217,8 @@ function Clock({ since }: { since: number }) {
  * lines and never cut inside a word, its seconds right after the last word. A word that does
  * not fit wraps onto a line that is never shown (CSS); the words on the first line are counted
  * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
- * it by its text) and when the line's width changes, never per streamed piece.
+ * it by its text), when the line's width changes and when something comes in beside them or goes
+ * ("Past its time limit"), never per streamed piece.
  */
 const DoingWords = memo(function DoingWords({ text }: { text: string }) {
   const words = text.split(' ')
@@ -232,17 +235,26 @@ const DoingWords = memo(function DoingWords({ text }: { text: string }) {
   useEffect(() => {
     const line = box.current?.closest('.yl-now')
     if (!line || typeof ResizeObserver === 'undefined') return
+    // From all the words again: there may be room for more of them now.
+    const again = () => {
+      setFit(words.length)
+      setPass((n) => n + 1)
+    }
     let width = -1
     const sizes = new ResizeObserver(([entry]) => {
       const now = Math.round(entry?.contentRect.width ?? 0)
       if (now === width) return
       width = now
-      // From all the words again: a wider line may hold more of them.
-      setFit(words.length)
-      setPass((n) => n + 1)
+      again()
     })
     sizes.observe(line)
-    return () => sizes.disconnect()
+    // The line's own parts only: the seconds and these words change further in.
+    const beside = new MutationObserver(again)
+    beside.observe(line, { childList: true })
+    return () => {
+      sizes.disconnect()
+      beside.disconnect()
+    }
   }, [words.length])
   return (
     <span className="yl-now__words" ref={box}>
@@ -279,71 +291,56 @@ function NowWords({ doing, word }: { doing: string; word: string }) {
   return words ? <DoingWords key={words} text={words} /> : <SwapText text={word} still />
 }
 
-const STUCK_MS = 60_000
-
-const sizeOf = (item: ChatItem | undefined) => {
-  if (!item) return 0
-  switch (item.kind) {
-    case 'text':
-      return item.text.length
-    case 'tool':
-      return (item.output?.length ?? 0) + (item.detail?.length ?? 0) + item.state.length
-    case 'thinking':
-      return item.ms ?? 0
-    case 'question':
-      return item.state.length
-    case 'turn':
-      return item.ms
-    default:
-      return 0
-  }
-}
+/** How long a command past its time limit may print nothing before the line says so. */
+const LATE_MS = 60_000
 
 const sameSteps = (a: readonly ChatItem[], b: readonly ChatItem[]) =>
   a.length === b.length && a.every((step, at) => step === b[at])
 
-/** How long nothing has come from the agent, once that is long. It counts from the last change of
-    `pulse` or `steps` (what the agent waits for) by itself: the chat isn't drawn again for that
-    with every batch of an answer. `limit`: when what runs is past its own time limit, or 0; it is
-    called out only once it has printed nothing for as long as well. */
-function Stuck({ pulse, steps, limit }: { pulse: string; steps: ChatItem[]; limit: number }) {
-  const [heard, setHeard] = useState(() => ({ pulse, steps, at: Date.now() }))
-  const changed = heard.pulse !== pulse || !sameSteps(heard.steps, steps)
+/** That a command is past the time limit its agent gave it (`limit`: since when) and still there,
+    with the way out beside it. Nothing else of a turn under way is called out: a model can think
+    for many minutes without a word, so silence alone says nothing about an agent at work, and what
+    is known for certain has words of its own (its service is asked again, its program ended). While
+    the command prints (`steps`: what the agent waits for) it is left alone. */
+function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onStop: () => void }) {
+  const [heard, setHeard] = useState(() => ({ steps, at: Date.now() }))
+  const changed = !sameSteps(heard.steps, steps)
   useEffect(() => {
-    if (changed) setHeard({ pulse, steps, at: Date.now() })
-  }, [changed, pulse, steps])
-  const overdue = limit > 0
-  const since = Math.max(heard.at, limit - STUCK_MS)
+    if (changed) setHeard({ steps, at: Date.now() })
+  }, [changed, steps])
+  const from = Math.max(heard.at + LATE_MS, limit)
   const [now, setNow] = useState(() => Date.now())
-  const late = now - since >= STUCK_MS
+  const late = now >= from
   useEffect(() => {
-    if (late) {
-      const timer = window.setInterval(() => setNow(Date.now()), 5000)
-      return () => clearInterval(timer)
-    }
-    const timer = window.setTimeout(
-      () => setNow(Date.now()),
-      Math.max(0, STUCK_MS - (Date.now() - since)) + 20,
-    )
+    if (late) return
+    // A limit can be weeks away ("no limit", to some): longer than a timer can wait, it would go off
+    // at once, and again and again.
+    const wait = Math.min(Math.max(0, from - Date.now()) + 20, LONGEST_WAIT)
+    const timer = window.setTimeout(() => setNow(Date.now()), wait)
     return () => clearTimeout(timer)
-  }, [late, since])
-  const quiet = now - since
+    // `now`: looked at too early (the computer's clock was set back), it looks again.
+  }, [late, from, now])
   // `changed`: it has just been heard from (a tab that comes back in front, say).
   if (!late || changed) return null
   return (
-    <span
-      className="yl-now__stuck"
-      title={
-        overdue
-          ? 'This command is past its time limit and prints nothing. It may be stuck.'
-          : 'Nothing has come from the agent for a while. It may be stuck.'
-      }
-    >
-      <WarningIcon size={14} />
-      {overdue ? 'Not answering' : `Quiet for ${took(quiet)}`}
+    <span className="yl-now__late">
+      <span title="The command had a time limit, which is over, and it prints nothing.">
+        Past its time limit
+      </span>
+      <button
+        type="button"
+        className="yl-set__btn"
+        title="Stops the agent, and the command with it"
+        onClick={onStop}
+      >
+        Stop
+      </button>
     </span>
   )
 }
+
+/** The most a browser's timer can wait (ms). */
+const LONGEST_WAIT = 2 ** 31 - 1
 
 const TASKS_KEY = 'yolren.chat.tasks'
 const MAC = navigator.userAgent.includes('Mac')
@@ -366,36 +363,7 @@ const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
   const done = tasks.filter((task) => task.state === 'done').length
-  const at = tasks.findIndex((task) => task.state === 'running')
-  const current = tasks[at]
-  // A long list scrolls in its card (chat.css): as the agent goes on to another task, that one
-  // is brought to its middle if it isn't in it. The list's own scroll only, so the chat above it
-  // never moves. While the card unfolds the list grows from nothing, so the task is kept in the
-  // middle of whatever height there is, until you scroll the list yourself.
-  const list = useRef<HTMLOListElement>(null)
-  useEffect(() => {
-    const box = list.current
-    if (!open || at < 0 || !box) return
-    let bring = false
-    const place = () => {
-      const row = box.children[at]
-      if (!(row instanceof HTMLElement)) return
-      const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
-      const room = box.clientHeight - row.offsetHeight
-      if (top < box.scrollTop || top > box.scrollTop + room) bring = true
-      if (bring) box.scrollTop = top - Math.max(0, room / 2)
-    }
-    place()
-    const sizes = new ResizeObserver(place)
-    const leave = () => sizes.disconnect()
-    sizes.observe(box)
-    const byHand = ['wheel', 'pointerdown', 'keydown'] as const
-    for (const kind of byHand) box.addEventListener(kind, leave, { passive: true })
-    return () => {
-      leave()
-      for (const kind of byHand) box.removeEventListener(kind, leave)
-    }
-  }, [at, open])
+  const current = tasks[taskAt(tasks)]
   return (
     <section className="yl-plan" aria-label="Tasks">
       <button
@@ -417,24 +385,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
-          <ol className="yl-plan__list" ref={list}>
-            {tasks.map((task, i) => (
-              <li key={i} className="yl-plan__task" data-state={task.state}>
-                <span className="yl-plan__mark">
-                  <span key={task.state} className="yl-plan__pop">
-                    {task.state === 'done' ? (
-                      <TaskDoneIcon />
-                    ) : task.state === 'running' ? (
-                      <RunningIcon kind="chase" />
-                    ) : (
-                      <TaskOpenIcon />
-                    )}
-                  </span>
-                </span>
-                <span className="yl-plan__text">{task.text}</span>
-              </li>
-            ))}
-          </ol>
+          <TaskList tasks={tasks} shown={open} />
         </div>
       </div>
     </section>
@@ -811,7 +762,7 @@ export function ChatView({
   )
   const column = useRef<HTMLDivElement>(null)
   const newest = starts.at(-1) ?? 0
-  const sight = useSight(id, sightOf(every, newest), data.loaded, column)
+  const { sight, moved } = useSight(id, sightOf(every, newest), data.loaded, column)
   const rows = foldEarlier(every, newest, sight)
   // What of the turn under way has folded for the reader, kept as it ends: its work folds up
   // from there (WorkView).
@@ -830,14 +781,12 @@ export function ChatView({
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
   const last = data.items[data.items.length - 1]
-  const busy = atWork(data.items, info?.doing)
   const overdue = info?.overdue ?? 0
-  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
   // The row the working line stood under last (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
   // What the agent is doing now, in the column right under the message it answers, or under its
   // reply to that once it set to work (rows.ts): the page is never empty while it works. A turn
-  // that began with no message of yours (carried on) has it at the column's end.
+  // that began with no message of yours (it went on by itself) has it over its rows.
   // Between the turn's state ending and its last item arriving the line stays (at most a moment):
   // it gives its place to the turn's own line in the same frame, so the answer does not jump.
   const nowAfter =
@@ -888,7 +837,9 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [lingering])
   const plan = (working && fresh) || lingering
-  const word = nowWord(data.items, thoughts)
+  const offline = useOffline(info?.setup.agent, data.loaded ? data.items : null)
+  const between = nowWord(data.items, thoughts)
+  const word = offline && between !== 'Writing' ? NO_INTERNET : between
 
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [length, setLength] = useState(data.items.length)
@@ -999,7 +950,7 @@ export function ChatView({
   const rested = rest !== null
   // A long chat's turns are drawn near where you are only (window.ts); after the follower,
   // so a chat opening is already at its end when the window looks where you are.
-  const keyOf = (turn: number) => rowKey(rows[starts[turn]!]!)
+  const keyOf = (turn: number) => turnKey(rows, starts[turn]!)
   const span = useTurnWindow({
     count: starts.length,
     keyOf,
@@ -1107,8 +1058,10 @@ export function ChatView({
     if (said || !hit.turn) return said
     const { rows: all, starts: firsts } = nav.current
     const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
-    const first = all[(end ? firsts[end.turn] : working ? firsts.at(-1) : undefined) ?? -1]
-    return first ? col.querySelector(`[data-turn="${CSS.escape(rowKey(first))}"]`) : null
+    const first = end ? firsts[end.turn] : working ? firsts.at(-1) : undefined
+    return first === undefined
+      ? null
+      : col.querySelector(`[data-turn="${CSS.escape(turnKey(all, first))}"]`)
   }
   // Whether that message may still come: Find's rows are only just asked for, or those of its
   // turn come in some with each frame (LongRows).
@@ -1148,7 +1101,7 @@ export function ChatView({
     const line = lineOf(box, col)
     // The turn at the view's top: the last drawn one that starts at or above it.
     const turns = new Map<string, number>()
-    firsts.forEach((at, turn) => turns.set(rowKey(all[at]!), turn))
+    firsts.forEach((at, turn) => turns.set(turnKey(all, at), turn))
     let topTurn = -1
     let firstDrawn = -1
     for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]')) {
@@ -1196,6 +1149,17 @@ export function ChatView({
   const jumpTo = (item: string) => {
     const { order, turnOf } = yours()
     if (order.includes(item)) return land(item, turnOf.get(item)!)
+    // A step of the agent's: a helper's row or a task's command, asked for from the panel.
+    const place = stepAt(nav.current.rows, item)
+    if (place)
+      return nav.current.show?.(place.turn, () => {
+        const box = scroller.current
+        const col = column.current
+        if (!box || !col) return
+        follower.current?.hold()
+        const open = (fold: string) => folds.set(fold, true)
+        bringStep({ box, column: col, place, open, line: () => lineOf(box, col) })
+      })
     if (!nav.current.more) return
     pending.current = { item, steps: 0, at: Date.now() }
     olderChat(id, true)
@@ -1224,7 +1188,8 @@ export function ChatView({
       for (let i = 0; i < p.steps; i++) navRef.current.step(-1)
     })
   }, [first, more])
-  const jumpAsk = useJumpAsk(id)
+  // Asked for from outside, a chat may only be opening: it is gone to once its rows are here.
+  const jumpAsk = useJumpAsk(data.loaded ? id : '')
   useEffect(() => {
     if (!jumpAsk) return
     doneJump(jumpAsk.run)
@@ -1334,8 +1299,8 @@ export function ChatView({
         </span>
         {info?.since && moves ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
-        {working && !waiting && (!busy || overdue > 0) && (
-          <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
+        {working && !waiting && stops && overdue > 0 && (
+          <Late limit={overdue} steps={awaited(data.items)} onStop={() => stopChat(id)} />
         )}
       </div>
     </div>
@@ -1398,7 +1363,7 @@ export function ChatView({
           sawWorking === id &&
           (row.kind === 'work'
             ? row.end.id === lastTurn
-            : row.kind === 'earlier' && row.turn === starts.length - 1)
+            : row.kind === 'earlier' && row.turn === starts.length - 1 && moved)
         }
         under={
           row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
@@ -1428,7 +1393,10 @@ export function ChatView({
     const folded = own.some((row) => row.kind === 'work')
     return (
       <div key={key} data-turn={key} style={{ display: 'contents' }}>
-        {own.flatMap((row) => drawRow(row, folded))}
+        {[
+          nowAfter === TURN_TOP && turn === starts.length - 1 ? nowLine : null,
+          ...own.flatMap((row) => drawRow(row, folded)),
+        ]}
       </div>
     )
   }

@@ -66,7 +66,29 @@ describe('agent start failures', () => {
     )
   })
 
+  it('says that the program is not there, also when a cause or only the text tells it', () => {
+    const missing = Object.assign(new Error('spawn /usr/bin/codex ENOENT'), {
+      code: 'ENOENT',
+      syscall: 'spawn /usr/bin/codex',
+    })
+    const said =
+      "Codex isn't installed on this computer, or can't be found. Check it in Settings › Agents."
+    const failure = agentStartFailure(missing, 'Codex') as Error
+    expect(failure.message).toBe(said)
+    expect(failure.cause).toBe(missing)
+    const wrapped = new Error('Codex could not start', { cause: missing })
+    expect((agentStartFailure(wrapped, 'Codex') as Error).message).toBe(said)
+    const worded = new Error('Failed to spawn Codex: spawn codex ENOENT')
+    expect((agentStartFailure(worded, 'Codex') as Error).message).toBe(said)
+  })
+
   it('keeps every other error as it is', () => {
+    // A file the agent did not find is not the agent missing.
+    const file = Object.assign(new Error("ENOENT: no such file, open 'config.toml'"), {
+      code: 'ENOENT',
+      syscall: 'open',
+    })
+    expect(agentStartFailure(file, 'Codex')).toBe(file)
     const plain = new Error('Claude Code process exited with code 1')
     expect(agentStartFailure(plain, 'Claude Code')).toBe(plain)
     const reason = new Error('Codex exited (code 1): CODEX_HOME points to "x"')

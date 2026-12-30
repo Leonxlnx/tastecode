@@ -42,6 +42,8 @@ type FixtureState = {
   planners?: string[]
   /** The lists the host holds, when not the two below. */
   choices?: AgentModelChoice[]
+  /** Providers that could not run one now. */
+  unfit?: Partial<Record<string, 'signed_out' | 'missing'>>
 }
 
 /** `accounts`: the host places sub-agents on accounts, as the orchestrator does. */
@@ -80,6 +82,7 @@ function fixture({ accounts = false, slots }: { accounts?: boolean; slots?: numb
         },
       ],
     otherProvidersAllowed: () => state.otherProviders,
+    unfit: async (choice) => state.unfit?.[choice.provider],
     canPlan: async (provider) => state.planners?.includes(provider) ?? true,
     createChild: async (spec) => {
       created.push(spec)
@@ -905,6 +908,31 @@ describe('sub-agents on other providers', () => {
     await expect(start(f.broker)).resolves.toMatchObject({ status: 'running', provider: 'codex' })
   })
 
+  it.each([
+    ['signed_out', 'Codex is not signed in. Start it on claude-code'],
+    ['missing', 'Codex is not installed on this computer. Start it on claude-code'],
+  ] as const)('neither lists nor starts one that is %s', async (unfit, said) => {
+    const f = fixture()
+    f.state.unfit = { codex: unfit }
+    const listed = (await f.broker.listModels(caller)) as { providers: { provider: string }[] }
+    expect(listed.providers.map((one) => one.provider)).toEqual(['claude-code'])
+    await expect(start(f.broker)).rejects.toThrow(said)
+    // Nor when the user's own words name it.
+    f.state.parent = { ...f.state.parent, prompt: 'Ask Codex to review.' }
+    await expect(start(f.broker)).rejects.toThrow(said)
+    expect(f.created).toEqual([])
+    expect(f.rows()).toEqual([])
+  })
+
+  it("holds nothing against the chat's own provider, which runs this turn", async () => {
+    const f = fixture()
+    f.state.unfit = { 'claude-code': 'signed_out' }
+    await expect(f.broker.start(caller, { task: 'Check the tests.' })).resolves.toMatchObject({
+      status: 'running',
+      provider: 'claude-code',
+    })
+  })
+
   it('still asks first in an ask chat when the prompt names the provider', async () => {
     const f = blocked()
     f.state.parent = { ...f.state.parent, approval: 'ask', prompt: 'Ask Codex to review.' }
@@ -1118,6 +1146,8 @@ describe('a sub-agent the user prompts from its own chat', () => {
     f.tick(3_000)
     completeChild(f, 'child-turn-2')
     expect(f.lastRow().subagent.durationMs).toBe(7_000)
+    // It ended now, a minute later than the time it worked says.
+    expect(f.lastRow().subagent.endedAt).toBe(f.lastRow().createdAt + 67_000)
     await expect(waitOnce(f)).resolves.toMatchObject({ agents: [{ duration_seconds: 7 }] })
 
     // A follow-up after a restart starts from the time the row kept.
@@ -2299,5 +2329,41 @@ describe('sub-agents the app closed under', () => {
     f.broker.continueAfterRestart()
     await settle()
     expect(f.sent).toHaveLength(3)
+  })
+
+  it.each([
+    ['their chat', 'parent', ['a1', 'a2', 'a3']],
+    ['one of them', 'left-2', ['a2', 'a3']],
+  ])('stay stopped when the Stop of %s was faster', async (_what, stop, gone) => {
+    const f = fixture()
+    const chats = { a1: 'parent', a2: 'parent', a3: 'left-2', a4: 'other' }
+    for (const [shortId, parentThreadId] of Object.entries(chats))
+      f.store.subagents.add({
+        itemId: `item-${shortId}`,
+        parentThreadId,
+        shortId,
+        threadId: `left-${shortId.slice(1)}`,
+        turnId: 'turn-1',
+        provider: 'codex',
+        task: 'Work',
+        state: 'running',
+        snapshot: { id: shortId, state: 'running' },
+        createdAt: 1,
+      })
+    // Sent again as soon as the server is back, before its start work is done.
+    void f.broker.stopFor(stop)
+    const states = () =>
+      Object.keys(chats).filter(
+        (shortId) => f.store.subagents.get(`item-${shortId}`)!.state === 'stopped',
+      )
+    expect(states()).toEqual(gone)
+    f.broker.continueAfterRestart()
+    await settle()
+    expect(states()).toEqual(gone)
+    expect(f.sent.map((one) => one.threadId).sort()).toEqual(
+      ['a1', 'a2', 'a3', 'a4']
+        .filter((shortId) => !gone.includes(shortId))
+        .map((shortId) => `left-${shortId.slice(1)}`),
+    )
   })
 })

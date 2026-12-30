@@ -6,8 +6,8 @@ import { useState } from 'react'
 import { useNow } from '../agents'
 import { forgetVisit, forgetVisits, useVisits, type Visit } from '../features/browser/history'
 import { askPanel } from '../features/links/open'
-import { dayKey, dayText } from '../features/usage/format'
 import { GlobeIcon, HistoryIcon } from '../icons'
+import { clockWords, dayHead } from '../when'
 import { CloseIcon } from '../pages/NavIcons'
 import { useEscapeCloses } from './escape'
 import { Heading, Sign } from './parts'
@@ -25,9 +25,6 @@ const place = (url: string) => {
   }
 }
 
-const clock = (at: number) =>
-  new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-
 export function BrowserHistory({ onLeave }: { onLeave: () => void }) {
   const visits = useVisits()
   const now = useNow()
@@ -36,16 +33,18 @@ export function BrowserHistory({ onLeave }: { onLeave: () => void }) {
   const [asking, setAsking] = useState(false)
   useEscapeCloses(asking, () => setAsking(false))
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const found = visits.filter((one) => {
-    const text = `${one.title} ${one.url}`.toLowerCase()
-    return words.every((word) => text.includes(word))
-  })
+  // By their time, not by how they were kept: with a clock that was set back, or two windows,
+  // a day would come twice.
+  const found = visits
+    .filter((one) => {
+      const text = `${one.title} ${one.url}`.toLowerCase()
+      return words.every((word) => text.includes(word))
+    })
+    .sort((a, b) => b.at - a.at)
   const shown = found.slice(0, most)
-  const today = dayKey(now)
-  const year = new Date(now).getFullYear()
   const days: { day: string; visits: Visit[] }[] = []
   for (const visit of shown) {
-    const day = dayKey(visit.at)
+    const day = dayHead(visit.at, now)
     if (days.at(-1)?.day !== day) days.push({ day, visits: [] })
     days.at(-1)!.visits.push(visit)
   }
@@ -85,8 +84,8 @@ export function BrowserHistory({ onLeave }: { onLeave: () => void }) {
           </p>
         ) : (
           days.map(({ day, visits: of }) => (
-            <div key={day} role="group" aria-label={day === today ? 'Today' : dayText(day, year)}>
-              <p className="f-visits__day">{day === today ? 'Today' : dayText(day, year)}</p>
+            <div key={day} role="group" aria-label={day}>
+              <p className="f-visits__day">{day}</p>
               {of.map((visit) => (
                 <div key={`${visit.at}:${visit.url}`} className="yl-set__line f-visit">
                   <button
@@ -102,7 +101,7 @@ export function BrowserHistory({ onLeave }: { onLeave: () => void }) {
                     </span>
                     <span className="yl-set__name">{visit.title || place(visit.url)}</span>
                     {visit.title && <span className="f-visit__place">{place(visit.url)}</span>}
-                    <span className="yl-set__state">{clock(visit.at)}</span>
+                    <span className="yl-set__state">{clockWords(visit.at)}</span>
                   </button>
                   <button
                     type="button"

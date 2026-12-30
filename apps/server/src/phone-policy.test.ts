@@ -128,7 +128,8 @@ thread.markChanges thread.moveQueuedTurn thread.pin thread.putBackTurnChanges th
 thread.rename thread.respondToApproval thread.respondToUserInput thread.restore
 thread.reviewFile thread.reviewHunk thread.seenChanges thread.sendTurn thread.setApproval
 thread.setKeepActive thread.setSettings thread.setUntil thread.settings thread.settle thread.snooze
-thread.start thread.steerQueuedTurn thread.stopCheck thread.stopUntil thread.subagentTranscript
+thread.start thread.steerQueuedTurn thread.stopCheck thread.stopSubagent thread.stopUntil
+thread.subagentTranscript
 thread.subagents thread.turnDiff thread.undoRestore thread.undoReview thread.undoTurnChanges
 thread.unsavedWork thread.unsettle thread.unsnooze thread.until usage.history
 usage.resetHistory usage.summary workspace.branches workspace.commit workspace.commitFiles

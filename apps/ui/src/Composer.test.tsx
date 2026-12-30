@@ -77,6 +77,8 @@ const { deleteChat } = await import('./chat/store')
 const { FILES_WAIT_MS } = await import('./features/composer/held')
 const { carryOn, startFresh } = await import('./features/carry/carry')
 const { SLOW_FILES_MS } = await import('./features/composer/slowFiles')
+const { setFixed } = await import('./features/defaults/fixed')
+const { rememberChatModel } = await import('./models')
 
 const agent = {
   id: 'claude',
@@ -1163,6 +1165,58 @@ describe('a picture for an agent that takes none', () => {
     await draw()
     await paste([png()])
     expect(note()).toBe('')
+  })
+})
+
+describe('what is chosen for every new chat', () => {
+  const HAIKU = { key: 'claude:haiku', name: 'Haiku' }
+  const two = {
+    ...agent,
+    models: [...agent.models!, { id: 'haiku', name: 'Haiku', efforts: ['low', 'high'] }],
+  } as Agent
+  const model = () => shell.querySelector('.yl-chat__part--model')?.getAttribute('aria-label')
+  const effort = () => shell.querySelector('.nd-effort-trigger')?.getAttribute('aria-label')
+  const mode = () => shell.querySelector('.yl-chat__btn--mode')?.getAttribute('aria-label')
+  const runs = () => shell.querySelector('[aria-label^="Runs: "]')?.getAttribute('aria-label')
+  const known = () => tell({ type: 'agents.state', complete: true, agents: [two] })
+
+  it('holds in a new box, whatever was picked last', async () => {
+    rememberChatModel('claude:opus')
+    setFixed({ model: HAIKU, effort: 'low', mode: 'full' })
+    await draw(null)
+    await known()
+    expect(model()).toBe('Model: Haiku')
+    expect(effort()).toBe('Effort: Low')
+    expect(mode()).toBe('Permissions: Full access')
+  })
+
+  it('reaches a new chat’s box that is open already, and leaves a chat alone', async () => {
+    await draw(null)
+    await known()
+    expect(model()).toBe('Model: Opus')
+    await act(async () => setFixed({ model: HAIKU, effort: 'low', mode: 'full' }))
+    expect(model()).toBe('Model: Haiku')
+    expect(effort()).toBe('Effort: Low')
+    expect(mode()).toBe('Permissions: Full access')
+    await act(async () => setFixed({ model: undefined, effort: undefined, mode: undefined }))
+    expect(model()).toBe('Model: Opus')
+    expect(mode()).toBe('Permissions: Ask first')
+
+    await act(async () => root.unmount())
+    root = createRoot(shell)
+    await act(async () => setFixed({ model: HAIKU, effort: 'low', mode: 'full' }))
+    await draw()
+    await known()
+    expect(model()).toBe('Model: Opus')
+    expect(effort()).toBe('Effort: High')
+    expect(mode()).toBe('Permissions: Ask first')
+  })
+
+  it('starts in a worktree where that is chosen', async () => {
+    await draw(null)
+    expect(runs()).toBe('Runs: Local')
+    await act(async () => setFixed({ place: 'worktree' }))
+    expect(runs()).toBe('Runs: Worktree')
   })
 })
 

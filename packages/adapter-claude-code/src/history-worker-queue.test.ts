@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const started = vi.hoisted(() => [] as FakeWorker[])
 type FakeWorker = EventEmitter & {
   title: string
+  heapMb: number | undefined
   exited: boolean
   terminated: boolean
   terminate(): Promise<number>
@@ -20,11 +21,19 @@ vi.mock('node:worker_threads', async (importOriginal) => {
   const { EventEmitter } = await import('node:events')
   class Worker extends EventEmitter {
     title: string
+    heapMb: number | undefined
     exited = false
     terminated = false
     #exit = Promise.withResolvers<number>()
-    constructor(_url: URL, options: { workerData: { session: { title: string } } }) {
+    constructor(
+      _url: URL,
+      options: {
+        workerData: { session: { title: string } }
+        resourceLimits?: { maxOldGenerationSizeMb?: number }
+      },
+    ) {
       super()
+      this.heapMb = options.resourceLimits?.maxOldGenerationSizeMb
       this.title = options.workerData.session.title
       started.push(this as unknown as FakeWorker)
     }
@@ -103,6 +112,20 @@ describe('Claude history worker queue', () => {
     expect(await second).toEqual([
       { type: 'thread.started', thread: { id: SESSION, title: 'second' } },
     ])
+  })
+
+  it('gives each worker a heap of its own, so a chat too large ends only its read', async () => {
+    const { history, session } = await source()
+    const read = history.read(session)
+    await vi.waitFor(() => expect(started).toHaveLength(1))
+    expect(started[0]!.heapMb).toBeGreaterThanOrEqual(1_024)
+    expect(started[0]!.heapMb).toBeLessThanOrEqual(2_048)
+    const full = Object.assign(new Error('Worker terminated due to reaching memory limit'), {
+      code: 'ERR_WORKER_OUT_OF_MEMORY',
+    })
+    started[0]!.emit('error', full)
+    started[0]!.exit()
+    await expect(read).rejects.toThrow(/memory limit/)
   })
 
   it('waits on dispose for a worker that answered but has not exited', async () => {

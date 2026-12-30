@@ -20,6 +20,10 @@ export const state = {
   historyClosed: Promise.resolve(),
   historySources: [] as string[][],
   historyLoads: [] as string[],
+  /** The loads that a message waited for no longer than a moment. */
+  historyTurnLoads: [] as string[],
+  /** Chats whose restore, or its Undo, the agent has not been told of. */
+  restoreContext: new Set<string>(),
   subagentTranscript: vi.fn(async (_threadId: string, _itemId: string) => [] as unknown[]) as Mock<
     (threadId: string, itemId: string) => Promise<unknown[]>
   >,
@@ -46,6 +50,7 @@ export const state = {
   turnRunning: true,
   idleCheckouts: [] as string[],
   handled: [] as string[],
+  endedTasks: [] as object[],
   /** What had been handled each time the store was asked to finish deletes. */
   deletesFinished: [] as string[][],
   finishDeletesError: undefined as Error | undefined,
@@ -210,6 +215,15 @@ vi.mock('./store.js', () => ({
     hasImportedHistory(threadId: string) {
       return state.importedHistory.has(threadId)
     }
+    threadNeedsHandover() {
+      return false
+    }
+    threadNeedsContinueContext() {
+      return false
+    }
+    threadNeedsRestoreContext(threadId: string) {
+      return state.restoreContext.has(threadId)
+    }
     unindexedHistories() {
       state.startWorkDone += 1
       return []
@@ -270,6 +284,7 @@ vi.mock('./store.js', () => ({
     reclaimUnusedSpace() {
       return false
     }
+    async stopSearches() {}
     close() {
       this.#runFlags.clear()
     }
@@ -408,6 +423,9 @@ vi.mock('./orchestrator.js', () => ({
     }
     backgroundTasks() {
       return []
+    }
+    endedBackgroundTasks() {
+      return state.endedTasks
     }
     stopUntil(threadId: string) {
       state.handled.push(`orchestrator.stopUntil(${threadId})`)
@@ -612,6 +630,10 @@ vi.mock('./provider-history.js', () => ({
     async load(threadId: string) {
       state.historyLoads.push(threadId)
       return state.historyChanged.has(threadId)
+    }
+    loadForTurn(threadId: string) {
+      state.historyTurnLoads.push(threadId)
+      return this.load(threadId)
     }
     readSubagentTranscript(threadId: string, itemId: string) {
       return state.subagentTranscript(threadId, itemId)

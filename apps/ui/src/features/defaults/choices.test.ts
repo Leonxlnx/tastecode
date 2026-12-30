@@ -13,6 +13,7 @@ const { choseNothing, onChoicesSeeded, ownDefaults, seedChoices, seededOf, share
 const { loadChoices, saveChoices } = await import('../../chat/outgoing')
 const { loadRecent, rememberChatModel, rememberModel } = await import('../../models')
 const { setFast } = await import('../agentset/fast')
+const { setFixed } = await import('./fixed')
 
 /** Leon's, as 0.5.1 left them on the server. */
 const leons = {
@@ -194,6 +195,62 @@ describe('composer defaults', () => {
     } as never)
     expect(heard).toEqual([])
     expect(choseNothing()).toBe(true)
+  })
+
+  describe('with something chosen for every new chat', () => {
+    const phones = { ...leons, model: 'opus' } as const
+
+    it('say so at once, and again where a phone picks something else', async () => {
+      pickMine()
+      const { saved, push } = await server(mine)
+      setFixed({ effort: 'low' })
+      const wanted = { ...mine, effort: 'low' }
+      expect(saved).toEqual([wanted])
+      const heard = vi.fn()
+      const stop = onChoicesSeeded(heard)
+      push(phones)
+      // Kept as the last pick, with the chosen effort in its place.
+      expect(loadRecent()[0]).toBe('claude-code:opus')
+      expect(loadChoices()).toMatchObject({ effort: 'low', mode: 'review' })
+      expect(heard).toHaveBeenLastCalledWith({
+        model: 'claude-code:opus',
+        effort: 'low',
+        mode: 'review',
+        fast: false,
+      })
+      stop()
+      push({ ...phones, effort: 'max' })
+      expect(saved.at(-1)).toMatchObject({ model: 'opus', effort: 'low', approval: 'auto-review' })
+    })
+
+    it('hand a phone the chosen permissions back, whatever it picked', async () => {
+      pickMine()
+      const { saved, push } = await server(mine)
+      setFixed({ mode: 'ask' })
+      saved.length = 0
+      push(phones)
+      expect(saved).toEqual([
+        { provider: 'claude-code', model: 'opus', effort: 'low', approval: 'ask' },
+      ])
+    })
+
+    it('answer the same pick once in a while: two computers never go on for ever', async () => {
+      pickMine()
+      const { saved, push } = await server(mine)
+      setFixed({ mode: 'ask' })
+      saved.length = 0
+      const theirs = { ...phones, effort: 'high' }
+      for (let i = 0; i < 5; i += 1) push(theirs)
+      expect(saved).toHaveLength(1)
+    })
+
+    it('go back to the last pick on the server too', async () => {
+      pickMine()
+      const { saved } = await server(mine)
+      setFixed({ mode: 'ask' })
+      setFixed({ mode: undefined })
+      expect(saved.at(-1)).toEqual(mine)
+    })
   })
 
   it('know where each of the chat box helpers keeps its choice', () => {

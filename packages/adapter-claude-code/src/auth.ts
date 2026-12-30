@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { Account } from '@harness/contracts'
 import { killTree, runCli, spawnCli } from '@harness/proc'
 import { z } from 'zod'
-import { claudeAccountEnvironment } from './account-home.js'
+import { claudeAccountEnvironment, claudePlanName } from './account-home.js'
 
 const ClaudeAccountSchema = z.object({
   loggedIn: z.boolean(),
@@ -67,9 +67,9 @@ export async function claudeAccount(options: ClaudeAccountOptions = {}): Promise
 }
 
 /**
- * `claude auth status` reports Max without its usage multiplier; the CLI keeps that in the
- * rate-limit tier of its global config (e.g. `default_claude_max_5x`), which sits in the
- * account's config folder when one is set.
+ * `claude auth status` reports Max and Ultra both as `max`; the CLI tells them apart by the
+ * rate-limit tier in its global config (`default_claude_max_5x`, `default_claude_max_20x`),
+ * which sits in the account's config folder when one is set.
  */
 async function readClaudeRateLimitTier(accountHome?: string): Promise<string | undefined> {
   const configDir = accountHome ?? process.env['CLAUDE_CONFIG_DIR']
@@ -89,13 +89,15 @@ async function readClaudeRateLimitTier(accountHome?: string): Promise<string | u
 export function claudePlanLabel(plan: string, tier?: string): string {
   const label = PLAN_LABELS.find(([id]) => id === plan)?.[1] ?? plan
   const multiplier = tier?.match(/_(\d+)x$/)?.[1]
-  return multiplier ? `${label} x${multiplier}` : label
+  // Ultra has one size, so its name already says it.
+  return claudePlanName(multiplier && plan !== 'ultra' ? `${label} x${multiplier}` : label)
 }
 
 const PLAN_LABELS = [
   ['free', 'Free'],
   ['pro', 'Pro'],
   ['max', 'Max'],
+  ['ultra', 'Ultra'],
   ['team', 'Team'],
   ['enterprise', 'Enterprise'],
 ] as const

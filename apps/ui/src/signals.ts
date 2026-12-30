@@ -22,8 +22,7 @@ const bridge = shellBridge() ?? null
 
 const gate: UpdateGate | null = host.engine
   ? {
-      runningChats: async () =>
-        (await request((id) => ({ type: 'shell.running', id }), 'shell.runningCount')).count,
+      runningChats: () => request((id) => ({ type: 'shell.running', id }), 'shell.runningCount'),
       stopRunningChats: async () => {
         await request((id) => ({ type: 'shell.stop', id }), 'shell.stopped')
       },
@@ -59,7 +58,7 @@ export function watchChats(open: (chat: string) => void): () => void {
     const started = createChatSignals({
       bridge,
       mode: () => modeOf(notifyLevel()),
-      onRunning: (count) => updates.reportRunningChats(count),
+      onRunning: (count, asking) => updates.reportRunningChats(count, asking),
     })
     signals = started
     // The sidebar's list, as the engine sends it: on status changes, never per streamed

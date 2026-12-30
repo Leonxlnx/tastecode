@@ -46,7 +46,8 @@ export function devStopTargets(listeners, byPid, root, owner, platform) {
       if (target === undefined) {
         throw new Error(
           `Port ${port} is owned by PID ${pid}, not a verified dev stack for ${root}. ` +
-            'Stop that process yourself before retrying; no process was stopped.',
+            'It may be the installed app, whose server an agent that reads this can be running in: ' +
+            'an agent leaves it alone, a person quits the app first; no process was stopped.',
         )
       }
       targets.add(target)

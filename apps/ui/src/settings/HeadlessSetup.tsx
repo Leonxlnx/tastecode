@@ -3,10 +3,12 @@
  * device". Everything here is typed in that computer's own terminal: the commands are only shown
  * and copied, never run from here.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { copyText } from '../clipboard'
+import { Fold } from '../Fold'
 import { PlusIcon, WarningIcon } from '../icons'
 import { useEscapeCloses } from './escape'
+import { useInSight } from './parts'
 
 const INSTALL = 'npm install -g ./syntax-host.tgz'
 const START = 'syntax-host start --allow-control --background --invite'
@@ -23,41 +25,50 @@ export function HeadlessSetup() {
         </span>
         Set up a computer without a screen
       </button>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <div className="f-dev-setup" role="group" aria-label="Set up a computer without a screen">
-            <ol>
-              <li>
-                Use Node.js 22.18 or later and Git. Copy the package to that computer and install it
-                in its terminal.
-                <CommandToCopy name="the install command" command={INSTALL} />
-              </li>
-              <li>
-                Start in a Git project there. Outside a project, the first start creates an empty
-                workspace.
-                <CommandToCopy name="the start command" command={START} />
-                <span className="f-dev-setup__more">
-                  Or add <code>--project &lt;path&gt;</code> to name the project, and{' '}
-                  <code>--listen &lt;private IP&gt;</code> to choose the address it is reached at.
-                </span>
-              </li>
-              <li>
-                Paste the code it shows in Link to a device above. A code works once, for 10
-                minutes. <code>syntax-host invite</code> makes another. Use{' '}
-                <code>syntax-host stop</code> to stop the host.
-              </li>
-            </ol>
-            <p className="f-dev-warn">
-              <WarningIcon size={14} />
-              <span>
-                Only link computers you trust. Whoever uses that code can run any program there, as
-                the user who started it.
-              </span>
-            </p>
-          </div>
-        </div>
-      </div>
+      <Fold>{open && <Steps />}</Fold>
     </>
+  )
+}
+
+function Steps() {
+  const box = useRef<HTMLDivElement>(null)
+  useInSight(box)
+  return (
+    <div
+      ref={box}
+      className="f-dev-setup"
+      role="group"
+      aria-label="Set up a computer without a screen"
+    >
+      <ol>
+        <li>
+          Use Node.js 22.18 or later and Git. Copy the package to that computer and install it in
+          its terminal.
+          <CommandToCopy name="the install command" command={INSTALL} />
+        </li>
+        <li>
+          Start in a Git project there. Outside a project, the first start creates an empty
+          workspace.
+          <CommandToCopy name="the start command" command={START} />
+          <span className="f-dev-setup__more">
+            Or add <code>--project &lt;path&gt;</code> to name the project, and{' '}
+            <code>--listen &lt;private IP&gt;</code> to choose the address it is reached at.
+          </span>
+        </li>
+        <li>
+          Paste the code it shows in Link to a device above. A code works once, for 10 minutes.{' '}
+          <code>syntax-host invite</code> makes another. Use <code>syntax-host stop</code> to stop
+          the host.
+        </li>
+      </ol>
+      <p className="f-dev-warn">
+        <WarningIcon size={14} />
+        <span>
+          Only link computers you trust. Whoever uses that code can run any program there, as the
+          user who started it.
+        </span>
+      </p>
+    </div>
   )
 }
 

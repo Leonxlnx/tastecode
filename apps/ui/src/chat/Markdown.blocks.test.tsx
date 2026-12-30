@@ -110,3 +110,152 @@ describe('emphasis', () => {
     expect(texts(drawn('**a ` tick** and more'), 'strong')).toEqual(['a ` tick'])
   })
 })
+
+describe('stars and lines that are no marks', () => {
+  for (const words of [
+    'Reads *.ts, *.tsx and *.css files.',
+    'Matches **/*.css or src/**/*.ts here.',
+    'Both (src/**), (lib/**) and packages/*/src/*.ts count.',
+    'Runs */5 * * * * and count(*) and sum(*) too.',
+    'So 2*3*4 and x**2 + y**2 stay.',
+    'Uses __dirname and __filename, __init__ and __tests__/a.',
+    'Every *.{js,ts} next to *.json.',
+    'Call f(*args, **kwargs) and g(*args, **kwargs) too.',
+    'So char **argv, **envp and int *p, *q.',
+  ])
+    it(`shows them: ${words}`, () => {
+      const page = drawn(words)
+      expect(texts(page, 'p')).toEqual([words])
+      expect(texts(page, 'strong, em')).toEqual([])
+    })
+
+  it('still marks words, a path and a dotted name', () => {
+    const page = drawn(
+      '**.env** and **/api/users** are **new**, *this* and __that one__ and _those_ not. **API**-Key.',
+    )
+    expect(texts(page, 'strong')).toEqual(['.env', '/api/users', 'new', 'that one', 'API'])
+    expect(texts(page, 'em')).toEqual(['this', 'those'])
+  })
+
+  it('marks the words after a pair of stars that was none', () => {
+    const page = drawn('Pass *args and **kwargs to it, *not* **options**. **Note: **this.')
+    expect(texts(page, 'p')).toEqual(['Pass *args and **kwargs to it, not options. Note: this.'])
+    expect(texts(page, 'strong')).toEqual(['options', 'Note: '])
+    expect(texts(page, 'em')).toEqual(['not'])
+  })
+
+  it('marks both ways at once, and one in the other', () => {
+    const page = drawn('***Very important***, **bold *it***, *it **bold*** and 中文**重点**内容。')
+    expect(texts(page, 'p')).toEqual(['Very important, bold it, it bold and 中文重点内容。'])
+    expect(texts(page, 'strong')).toEqual(['Very important', 'bold it', 'bold', '重点'])
+    expect(texts(page, 'em')).toEqual(['Very important', 'it', 'it bold'])
+  })
+
+  it('takes a glob before words in italics for what it is', () => {
+    const page = drawn('All *.ts files and *only* those, **/*.md and **not** more.')
+    expect(texts(page, 'p')).toEqual(['All *.ts files and only those, **/*.md and not more.'])
+    expect(texts(page, 'em')).toEqual(['only'])
+    expect(texts(page, 'strong')).toEqual(['not'])
+  })
+})
+
+describe('a link', () => {
+  const links = (page: HTMLElement) =>
+    [...page.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])
+
+  it('may stand between angle brackets, alone or as an address with spaces', () => {
+    const page = drawn(
+      'See <https://example.com/a>, [the page](<https://example.com/My File.html>) and [this](<C:/My Files/plan v2.md>).',
+    )
+    expect(texts(page, 'p')).toEqual(['See https://example.com/a, the page and this.'])
+    expect(links(page)).toEqual([
+      ['https://example.com/a', 'https://example.com/a'],
+      ['the page', 'https://example.com/My%20File.html'],
+    ])
+  })
+
+  it('may have brackets in its words', () => {
+    const page = drawn(
+      'Edit [app/[slug]/page.tsx](app/[slug]/page.tsx) or [a [b](https://b.example).',
+    )
+    expect(texts(page, 'p')).toEqual(['Edit app/[slug]/page.tsx or [a b.'])
+    expect(links(page)).toEqual([['b', 'https://b.example']])
+  })
+
+  it('is one link where its words are an address or a badge', () => {
+    const page = drawn(
+      '[https://a.example](https://a.example), [](https://b.example), [![Build](https://c.example/x.svg)](https://c.example) and [https://d.example](docs/d.md).',
+    )
+    expect(page.querySelector('a a')).toBeNull()
+    expect(links(page)).toEqual([
+      ['https://a.example', 'https://a.example'],
+      ['https://b.example', 'https://b.example'],
+      ['Build', 'https://c.example'],
+      ['https://d.example', 'https://d.example'],
+    ])
+  })
+
+  it('names a picture among words, without its exclamation mark', () => {
+    const page = drawn('From the web ![a chart](https://example.com/a.png) here, ![](out/b.png).')
+    expect(texts(page, 'p')).toEqual(['From the web a chart here, out/b.png.'])
+    expect(links(page)).toEqual([['a chart', 'https://example.com/a.png']])
+  })
+})
+
+describe('HTML in an answer', () => {
+  it('breaks a line in a cell, shows keys and small letters, and signs by their names', () => {
+    const page = drawn(
+      '| a | b |\n|---|---|\n| one<br>two<br/>three | x &amp; y |\n\n<kbd>Ctrl</kbd>+<kbd>K</kbd>, H<sub>2</sub>O, m<sup>2</sup>, a&nbsp;b &lt;div&gt; &#39;q&#39; &nosuch; `&amp;`',
+    )
+    expect(page.querySelectorAll('td br')).toHaveLength(2)
+    expect(texts(page, 'td')).toEqual(['onetwothree', 'x & y'])
+    expect(texts(page, 'kbd')).toEqual(['Ctrl', 'K'])
+    expect(texts(page, 'sub, sup')).toEqual(['2', '2'])
+    expect(texts(page, 'p')).toEqual(["Ctrl+K, H2O, m2, a\u00a0b <div> 'q' &nosuch; &amp;"])
+  })
+
+  it('stays as written where it is anything else', () => {
+    const words = 'Put <div class="a"> and <Button /> around it, <script>alert(1)</script>.'
+    const page = drawn(words)
+    expect(texts(page, 'p')).toEqual([words])
+    expect(page.querySelector('div, button, script')).toBeNull()
+  })
+
+  it('shows a folding part open, under its name', () => {
+    const page = drawn(
+      'Before\n<details>\n<summary>The log</summary>\n\nAll **well**.\n\n</details>\n\nAfter',
+    )
+    expect(texts(page, 'p')).toEqual(['Before', 'The log', 'All well.', 'After'])
+    expect(texts(page, 'strong')).toEqual(['The log', 'well'])
+  })
+})
+
+describe('steps that are all numbered one', () => {
+  const starts = (page: HTMLElement) =>
+    [...page.querySelectorAll('ol')].map((list) => list.getAttribute('start') ?? '1')
+
+  it('are counted on across blank lines, others keep their number', () => {
+    expect(starts(drawn('1. a\n\n1. b\n\n1. c'))).toEqual(['1', '2', '3'])
+    expect(starts(drawn('1. a\n2. b\n\n1. c'))).toEqual(['1', '3'])
+    expect(starts(drawn('1. a\n\n2. b\n\n4. c'))).toEqual(['1', '2', '4'])
+    expect(starts(drawn('1. a\n\nThen:\n\n1. b'))).toEqual(['1', '1'])
+  })
+})
+
+describe('words that read from the right', () => {
+  const ways = (page: HTMLElement) =>
+    [...page.querySelectorAll('p, ol, ul, li, h3, blockquote, .yl-md__sheet')]
+      .filter((el) => el.hasAttribute('dir'))
+      .map((el) => `${el.tagName.toLowerCase()} ${el.getAttribute('dir')}`)
+
+  it('are laid out that way, each block by its first letter outside of code', () => {
+    const page = drawn(
+      '`config.ts` نظرت في الملف.\n\nEnglish with שלום in it.\n\n1. القيمة\n2. English\n\n## عنوان\n\n> اقتباس\n\n| الاسم | b |\n|---|---|\n| a | 1 |',
+    )
+    expect(ways(page)).toEqual(['p rtl', 'ol rtl', 'p ltr', 'h3 rtl', 'blockquote rtl', 'div rtl'])
+  })
+
+  it('leave every other answer as it was', () => {
+    expect(ways(drawn('Text\n\n- a\n\n> b\n\n| a |\n|---|\n| 1 |'))).toEqual([])
+  })
+})

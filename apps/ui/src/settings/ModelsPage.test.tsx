@@ -34,7 +34,7 @@ vi.mock('../agents', async (original) => ({
   },
 }))
 
-const { Models } = await import('./Models')
+const { Models, ModelsOf } = await import('./Models')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -69,6 +69,19 @@ describe('Settings › Models', () => {
     page$.agents = [agent('Codex', { modelsState: 'ready', models: [] })]
     act(() => root.render(<Models />))
     expect(page.textContent).toContain('No models yet')
+  })
+
+  it('asks for a sign-in on an agent’s page only when that is what is missing', () => {
+    const show = (more: Partial<Agent>) =>
+      act(() => root.render(<ModelsOf agent={agent('Codex', { models: [], ...more })} />))
+    const accounts = [{ id: 'default', signedIn: true, limits: [] }] as unknown as Agent['accounts']
+    show({ modelsState: 'loading', accounts })
+    expect(page.textContent).toBe('Asking Codex…')
+    show({ modelsState: 'ready', accounts })
+    expect(page.textContent).toContain('Codex lists none.')
+    expect(page.textContent).not.toContain('Sign in')
+    show({ modelsState: 'ready' })
+    expect(page.textContent).toContain('Sign in to Codex to see them.')
   })
 
   it('has one button for all of an agent’s models: back when some are hidden, else away', () => {

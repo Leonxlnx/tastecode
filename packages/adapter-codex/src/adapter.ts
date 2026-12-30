@@ -6,6 +6,7 @@ import type {
   ApprovalMode,
   ApprovalRequest,
   ApprovalReview,
+  BackgroundTaskOutcome,
   Capabilities,
   DomainEvent,
   Item,
@@ -386,6 +387,25 @@ type TrackedCommand = {
 }
 
 const TERMINAL_GONE = /not found|no such|already (?:exited|terminated|closed)|unknown process/i
+
+/** How a command ended, by its completed item: the code decides, else Codex's own status. */
+function commandEnd(
+  id: string,
+  item: { status?: string | undefined; exitCode: number | null; aggregatedOutput: string | null },
+): CodexAdapterEvents['backgroundTaskEnded'][0] {
+  const { status, exitCode, aggregatedOutput } = item
+  const failed = exitCode === null ? status === 'failed' : exitCode !== 0
+  return {
+    id,
+    ...(failed
+      ? { how: 'failed' as const }
+      : exitCode === 0 || status === 'completed'
+        ? { how: 'done' as const }
+        : {}),
+    ...(exitCode === null ? {} : { exitCode }),
+    ...(aggregatedOutput ? { output: aggregatedOutput } : {}),
+  }
+}
 
 function commandDescription(command: string): string {
   return command.trim() || 'Background command'
@@ -795,6 +815,10 @@ export type CodexAdapterEvents = {
   limitsUpdated: [ProviderLimit[]]
   /** Background commands or subagents started, finished, or changed. */
   backgroundTasksChanged: []
+  /** How a background command ended, in Codex's words for its item. */
+  backgroundTaskEnded: [
+    { id: string; how?: BackgroundTaskOutcome; exitCode?: number; output?: string },
+  ]
   /** Whether this process has background work keeping it alive changed. */
   backgroundWorkChanged: []
   /** Background tasks that were still running when this process ended. */
@@ -862,6 +886,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   /** Items already terminated via Stop or stopBackgroundTask, ignored by stale list replies. */
   readonly #terminatedItems = new Set<string>()
   #backgroundTaskRows: BackgroundRow[] = []
+  /** Every command that was in those rows and whose item Codex has not completed yet. */
+  readonly #unendedTasks = new Set<string>()
   #backgroundAgentRows: BackgroundRow[] = []
   #hadBackgroundWork = false
   /**
@@ -1245,6 +1271,12 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
 
   backgroundAgents(): ReadonlyArray<{ id: string; description: string }> {
     return this.#backgroundAgentRows
+  }
+
+  onBackgroundTaskEnded(
+    listener: (...end: CodexAdapterEvents['backgroundTaskEnded']) => void,
+  ): void {
+    this.on('backgroundTaskEnded', listener)
   }
 
   onBackgroundTasksChanged(listener: () => void): () => void {
@@ -1695,6 +1727,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     const response = await this.#requestThreadStart(rpc, 'thread/fork', {
       ...this.#newThreadParams(workspacePath, options, mcpServers),
       threadId,
+      // As for a resume. The generated types leave it out; the binary of 0.166 and 0.180 names it
+      // among the fields of ThreadForkParams.
+      excludeTurns: true,
     })
     if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
     return this.#adoptNewThread(response, workspacePath, options)
@@ -2127,6 +2162,18 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         ? [answer.reason instanceof Error ? answer.reason : new Error(String(answer.reason))]
         : [],
     )
+  }
+
+  /** Ends one subagent's turn while the chat's goes on; one that already ended is no error. */
+  async stopSubagent(id: string): Promise<void> {
+    const running = () => this.#subagents.runningTurns().find((turn) => turn.threadId === id)
+    const turn = running()
+    if (!turn) return
+    const rpc = await this.#readyRpc()
+    await rpc.request('turn/interrupt', turn).catch((error: unknown) => {
+      // One refused because it had just ended is stopped all the same.
+      if (running()?.turnId === turn.turnId) throw error
+    })
   }
 
   async #interruptTurn(threadId: string, turnId: string): Promise<void> {
@@ -2578,6 +2625,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           const commands = this.#turnCommands.get(p.turnId)
           commands?.delete(p.item.id)
           if (commands?.size === 0) this.#turnCommands.delete(p.turnId)
+          // Before the list loses it. One that is off the list already was read as gone from
+          // Codex's own, which says no more than that.
+          if (this.#unendedTasks.delete(p.item.id) && p.item.type === 'commandExecution')
+            this.emit('backgroundTaskEnded', commandEnd(p.item.id, p.item))
           if (this.#backgroundTerminals.delete(p.item.id)) {
             this.#syncBackgroundState()
           }
@@ -3007,6 +3058,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       !sameRows(tasks, this.#backgroundTaskRows) || !sameRows(agents, this.#backgroundAgentRows)
     if (listsChanged) {
       this.#backgroundTaskRows = tasks
+      for (const { id } of tasks) this.#unendedTasks.add(id)
       this.#backgroundAgentRows = agents
       this.emit('backgroundTasksChanged')
     }
@@ -3027,6 +3079,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#interruptedTurns.clear()
     this.#terminatedItems.clear()
     this.#backgroundTerminals.clear()
+    this.#unendedTasks.clear()
     this.#subagents.endSession()
     this.#syncBackgroundState()
     if (lost.length) this.emit('backgroundTasksLost', lost)

@@ -43,6 +43,50 @@ describe("a group of steps' closed header", () => {
     ).toBe('Read 1 file, edited 2')
   })
 
+  it('groups the thousands of a long turn', () => {
+    const many = (count: number, tool: Tool['tool']) =>
+      Array.from({ length: count }, (_, n) => row({ tool, title: 'Run', detail: `${n}` }))
+    expect(summary([...many(5354, 'run'), ...many(2677, 'other')])).toBe(
+      'Ran 5,354 commands, used 2,677 other tools',
+    )
+  })
+
+  it('says that you were asked, not that a tool was used', () => {
+    const ask = row({ tool: 'other', title: 'Ask a question' })
+    expect(summary([ask])).toBe('Asked you a question')
+    expect(summary([row({ tool: 'run', title: 'Run', detail: 'ls' }), ask, ask])).toBe(
+      'Ran 1 command, asked you 2 questions',
+    )
+  })
+
+  it('says how many of the subagents failed, and calls a workflow a workflow', () => {
+    const agent = (over: Partial<Tool> = {}) => row({ tool: 'agent', title: 'Subagent', ...over })
+    expect(summary([agent(), agent(), agent({ state: 'failed' })])).toBe(
+      'Started 3 subagents (1 failed)',
+    )
+    const flow = agent({ name: 'Workflow', title: 'Workflow' })
+    expect(summary([flow])).toBe('Started 1 workflow')
+    expect(summary([agent(), flow])).toBe('Started 1 subagent, started 1 workflow')
+  })
+
+  it('does not say of a step that was not allowed that it was done', () => {
+    const run = (state: Tool['state']) => row({ tool: 'run', title: 'Run', detail: 'ls', state })
+    expect(summary([run('done'), run('denied'), run('denied')])).toBe(
+      'Ran 1 command, 2 steps not allowed',
+    )
+    expect(summary([run('denied')])).toBe('1 step not allowed')
+  })
+
+  it('says a look at running work only of steps that are nothing else', () => {
+    const look = row({ tool: 'other', name: 'wait', title: 'Wait for a running command' })
+    expect(summary([look, look])).toBe('Waited for running work')
+    expect(summary([look, row({ tool: 'run', title: 'Run', detail: 'ls' }), look])).toBe(
+      'Ran 1 command',
+    )
+    // Thoughts alone have no steps to speak of.
+    expect(summary([])).toBe('')
+  })
+
   it("counts Claude Code's own plan file as the plan, not as an edit or another tool", () => {
     const tools = [
       row({ tool: 'read', title: 'Read', detail: 'todo.txt' }),

@@ -8,7 +8,7 @@
  * the chat's state changes, not on each streamed piece of an answer.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ago } from '../chats'
+import { age } from '../when'
 import { YouIcon, SearchIcon } from '../icons'
 import { light } from '../menu'
 import { olderChat, useChat, useSummary } from './store'
@@ -162,8 +162,8 @@ function MessageIndex({ chat, closing }: { chat: string; closing: boolean }) {
                   <span className="yl-pal__label">{mark.words || 'Image or file'}</span>
                   <span className="yl-pal__detail">
                     {mark.answer
-                      ? `${ANSWER[mark.answer]} · ${ago(mark.at, now)}`
-                      : ago(mark.at, now)}
+                      ? `${ANSWER[mark.answer]} · ${age(mark.at, now)}`
+                      : age(mark.at, now)}
                   </span>
                 </div>
               ))}

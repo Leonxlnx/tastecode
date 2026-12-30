@@ -466,6 +466,14 @@ describe('resumable provider setup', () => {
     expect([mcp.mock.calls.length, commands.mock.calls.length]).toEqual([1, 1])
   })
 
+  it('forwards how a background task of a live Claude session ended', async () => {
+    const { session } = await providerRuntime('claude-code', () => {}).start('/repo', {})
+    const on = vi.spyOn(turnAdapters.at(-1) as FakeClaudeCodeAdapter, 'on')
+    const heard = vi.fn()
+    session.onBackgroundTaskEnded!(heard)
+    expect(on).toHaveBeenCalledWith('backgroundTaskEnded', heard)
+  })
+
   it.each([false, true])(
     'passes Claude MCP options and cleans up a failed open (resume: %s)',
     async (resume) => {

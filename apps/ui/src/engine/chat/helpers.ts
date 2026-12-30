@@ -45,6 +45,7 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
     ...(agent.tokens ? { tokens: agent.tokens } : {}),
     at: item.createdAt,
     ...(!running && agent.durationMs !== undefined ? { ms: agent.durationMs } : {}),
+    ...(!running && agent.endedAt !== undefined ? { ended: agent.endedAt } : {}),
     ...(running && agent.lastTool ? { now: doingOf(describe(agent.lastTool, undefined, '')) } : {}),
     ...(running && agent.attention ? { needs: agent.attention } : {}),
     ...(running && agent.askingThreadId ? { asking: agent.askingThreadId } : {}),
@@ -64,12 +65,16 @@ export const yetToStart = (agent: Subagent | undefined): boolean =>
 /**
  * A helper whose call was left open when its turn ended (stopped, or failed on an error): the
  * row says it failed, so the helper doesn't run on either. One sent to the background had its
- * call end long before, and isn't touched.
+ * call end long before, and isn't touched. `at`: when the turn ended, and the helper with it.
  */
-export function endedWithTurn(helper: ChatHelper, how: 'stopped' | 'failed'): ChatHelper {
+export function endedWithTurn(
+  helper: ChatHelper,
+  how: 'stopped' | 'failed',
+  at?: number,
+): ChatHelper {
   if (helper.state !== 'running') return helper
   const { now: _now, needs: _needs, asking: _asking, queued: _queued, ...rest } = helper
-  return { ...rest, state: how }
+  return { ...rest, state: how, ...(at === undefined ? {} : { ended: Math.max(at, helper.at) }) }
 }
 
 const isHelperRow = (item: ChatItem): item is ToolRowWithHelper =>

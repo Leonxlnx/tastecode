@@ -13,6 +13,7 @@ import type { Agent } from '@yolren/contracts'
 import type { FleetRecipe, FleetShare, FleetState } from '@harness/contracts'
 import { useAgents } from '../agents'
 import { parseSourceId, sourceId } from '../engine/core/sources'
+import { Fold, FoldEach } from '../Fold'
 import { AgentsIcon, PlusIcon, RunningIcon, TaskDoneIcon, WarningIcon } from '../icons'
 import { ModelPicker } from '../ModelPicker'
 import { modelKey, parseModelKey, usable } from '../models'
@@ -20,7 +21,7 @@ import { ChevronIcon } from '../pages/NavIcons'
 import { folderName } from '../places'
 import { Field, Heading, Toggle } from '../Settings'
 import { Command, Issue, KIND_NAME, LOCAL, SelectField, useFleetDo } from './DevicesParts'
-import { Arrows, Pick, SettingRow } from './parts'
+import { Arrows, Pick, SettingRow, useInSight } from './parts'
 import { useEscapeCloses } from './escape'
 
 type AgentRecipe = Extract<FleetRecipe, { kind: 'agent' }>
@@ -95,18 +96,18 @@ export function Shares({
       <p className="yl-set__hint">A linked device can run only what is listed here for it.</p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {shares.length === 0 ? (
-            <p className="yl-set__loading">Nothing is shared.</p>
-          ) : (
-            shares.map((share) => (
+          <Fold>
+            {shares.length === 0 && <p className="yl-set__loading">Nothing is shared.</p>}
+          </Fold>
+          <FoldEach items={shares} keyOf={(share) => share.id}>
+            {(share) => (
               <ShareRow
-                key={share.id}
                 share={share}
                 peer={incoming.find((peer) => peer.id === share.peerId)?.name}
                 project={fleet.projects.find((one) => one.path === share.projectPath)?.name}
               />
-            ))
-          )}
+            )}
+          </FoldEach>
         </div>
         <button
           className="yl-set__add"
@@ -120,18 +121,16 @@ export function Shares({
           Share a check or an agent
           {incoming.length === 0 && <span className="yl-set__end">Link a device first</span>}
         </button>
-        <div className="yl-acc" data-open={open || undefined} inert={!open}>
-          <div className="yl-acc__inner">
-            {open && (
-              <ShareForm
-                key={asked.peerId ?? ''}
-                fleet={fleet}
-                peerId={asked.peerId}
-                onDone={close}
-              />
-            )}
-          </div>
-        </div>
+        <Fold>
+          {open && (
+            <ShareForm
+              key={asked.peerId ?? ''}
+              fleet={fleet}
+              peerId={asked.peerId}
+              onDone={close}
+            />
+          )}
+        </Fold>
       </div>
     </>
   )
@@ -164,6 +163,8 @@ function ShareRow({
           <span
             className="yl-set__state"
             data-high={share.autoApprove || undefined}
+            // That it asks nobody is never what is cut.
+            data-whole={share.autoApprove || undefined}
             title={`For ${device}`}
           >
             <span className="yl-set__state-text">
@@ -230,6 +231,9 @@ export function ShareForm({
   const change = (next: Partial<typeof form>) => setForm({ ...form, ...next })
   const [picking, setPicking] = useState(false)
   const modelButton = useRef<HTMLButtonElement>(null)
+  // It may have been asked for from a row further up ("Share with it…").
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box)
 
   const peer = incoming.find((one) => one.id === form.peerId)
   const device = here ? LOCAL : peer?.id
@@ -272,6 +276,7 @@ export function ShareForm({
 
   return (
     <form
+      ref={box}
       className="yl-set__form"
       aria-label={here ? 'Add a check or an agent' : 'Share a check or an agent'}
       onSubmit={(e) => {
@@ -315,7 +320,7 @@ export function ShareForm({
         <Field
           label="Name"
           value={form.name}
-          placeholder={form.kind === 'check' ? 'Unit tests' : 'Review'}
+          placeholder={`For example: ${form.kind === 'check' ? 'Unit tests' : 'Review'}`}
           focus
           onChange={(value) => change({ name: value })}
         />
@@ -336,7 +341,7 @@ export function ShareForm({
           <Field
             label="Program"
             value={form.executable}
-            placeholder="pnpm"
+            placeholder="For example: pnpm"
             mono
             onChange={(executable) => change({ executable })}
           />
@@ -411,15 +416,17 @@ export function ShareForm({
           onChange={(autoApprove) => change({ autoApprove })}
         />
       )}
-      {form.autoApprove && (
-        <p className="f-dev-warn" role="status">
-          <WarningIcon size={14} />
-          <span>
-            {peer?.name ?? 'The device'} can then run this at any time, with nobody here to stop it
-            first.
-          </span>
-        </p>
-      )}
+      <Fold>
+        {form.autoApprove && (
+          <p className="f-dev-warn" role="status">
+            <WarningIcon size={14} />
+            <span>
+              {peer?.name ?? 'The device'} can then run this at any time, with nobody here to stop
+              it first.
+            </span>
+          </p>
+        )}
+      </Fold>
       <Issue text={error} />
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span className="yl-set__about f-dev-line">

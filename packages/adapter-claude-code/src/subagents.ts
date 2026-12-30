@@ -3,6 +3,13 @@ import { z } from 'zod'
 
 /** Claude Code's subagent launcher; releases before 2.1 named it Task. */
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
+/** Runs a script that starts subagents of its own, always in the background: one row for all. */
+const WORKFLOW_TOOL = 'Workflow'
+/**
+ * The model Claude Code names on a message it made up itself, such as an API error
+ * (claude 2.1.332). No model ran it, so it says nothing about the turn's model.
+ */
+export const SYNTHETIC_MODEL = '<synthetic>'
 /** The id suffix the adapter gives a tool_use block's item. */
 const CALL_SUFFIX = '-call'
 /** Progress repeats the whole item, so a chatty subagent re-renders its row at most once a second. */
@@ -78,6 +85,8 @@ type Run = {
   reported: boolean
   sentAt: number
   timer: ReturnType<typeof setTimeout> | undefined
+  /** A workflow: its call is a plain one until Claude says that it runs. */
+  workflow?: true
 }
 
 /**
@@ -97,7 +106,8 @@ export class ClaudeSubagents {
 
   /** Records a tool_use block when it starts a subagent; later calls fill in the input. */
   spawn(toolUseId: string, tool: string, input: Record<string, unknown>): void {
-    if (!AGENT_TOOLS.has(tool)) return
+    const workflow = tool === WORKFLOW_TOOL
+    if (!workflow && !AGENT_TOOLS.has(tool)) return
     const run = this.#runs.get(toolUseId) ?? {
       subagent: { id: toolUseId, state: 'running' as const },
       item: undefined,
@@ -105,6 +115,14 @@ export class ClaudeSubagents {
       reported: false,
       sentAt: 0,
       timer: undefined,
+      ...(workflow ? { workflow } : {}),
+    }
+    if (workflow) {
+      run.subagent = { ...run.subagent, name: WORKFLOW_TOOL, background: true }
+      const description = workflowWords(input)
+      if (description) run.subagent.description = description
+      this.#runs.set(toolUseId, run)
+      return
     }
     const parsed = AgentInputSchema.safeParse(input)
     const fields = parsed.success ? parsed.data : {}
@@ -127,6 +145,10 @@ export class ClaudeSubagents {
     if (!run) return item
     const { subagent: _previous, ...plain } = item
     run.item = plain
+    if (neverRan(run)) {
+      if (item.status === 'failed') this.#forget(toolUseId, run)
+      return plain
+    }
     // A call that ended before Claude started a task for it has no task messages to follow.
     if (item.status !== 'started' && run.taskId === undefined && run.subagent.state === 'running') {
       if (item.status === 'failed') this.#settle(run, 'failed')
@@ -158,8 +180,11 @@ export class ClaudeSubagents {
     const parsed = ChildMessageSchema.safeParse(message)
     if (!parsed.success) return
     const run = this.#runs.get(parsed.data.parent_tool_use_id)
+    // A workflow has many children: the model and the conversation of one are not its own.
+    if (run?.workflow) return
     // The launcher may only name a family. The child's own assistant message has the model id.
-    const model = parsed.data.message?.model
+    const named = parsed.data.message?.model
+    const model = named === SYNTHETIC_MODEL ? undefined : named
     if (
       !run ||
       (run.subagent.transcriptId === parsed.data.agent_id &&
@@ -184,14 +209,25 @@ export class ClaudeSubagents {
     }
   }
 
+  /** The task a subagent that still runs works as, by which Claude can end it alone. */
+  runningTask(id: string): string | undefined {
+    const run = this.#runs.get(id)
+    return run?.subagent.state === 'running' ? run.taskId : undefined
+  }
+
   hasRunning(): boolean {
-    for (const run of this.#runs.values()) if (run.subagent.state === 'running') return true
+    for (const run of this.#runs.values()) {
+      // A workflow Claude never said runs has nothing that would ever end it here.
+      if (neverRan(run)) continue
+      if (run.subagent.state === 'running') return true
+    }
     return false
   }
 
   /** The Claude process is gone, and every agent it ran, background ones included, with it. */
   endSession(): void {
     for (const run of this.#runs.values()) {
+      if (neverRan(run)) continue
       if (run.subagent.state === 'running') {
         this.#settle(run, 'interrupted')
         this.#flush(run)
@@ -301,6 +337,18 @@ export class ClaudeSubagents {
   }
 }
 
+/** What a workflow is for: what its script says of itself, else its name. */
+function workflowWords(input: Record<string, unknown>): string | undefined {
+  const script = typeof input['script'] === 'string' ? input['script'].slice(0, 4_000) : ''
+  const said = (key: string) =>
+    new RegExp(`\\b${key}:\\s*(['"\`])((?:\\\\.|(?!\\1)[^\\\\\\n])+)\\1`)
+      .exec(script)?.[2]
+      ?.replace(/\\(.)/g, '$1')
+      .trim()
+  const name = typeof input['name'] === 'string' ? input['name'].trim() : ''
+  return said('description') || said('name') || name || undefined
+}
+
 function usageFields(usage: z.infer<typeof TaskUsageSchema> | undefined) {
   if (!usage) return {}
   return { tokens: usage.total_tokens, toolUses: usage.tool_uses, durationMs: usage.duration_ms }
@@ -328,6 +376,9 @@ function notifiedState(status: string): SubagentState {
   if (status === 'stopped' || status === 'killed') return 'interrupted'
   return 'completed'
 }
+
+/** A workflow Claude never said runs: its call is a plain one. */
+const neverRan = (run: Run) => run.workflow && run.taskId === undefined
 
 function sameSubagent(a: Subagent, b: Subagent): boolean {
   if (a === b) return true

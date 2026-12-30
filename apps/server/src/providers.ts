@@ -369,6 +369,15 @@ export function providerBinary(provider: ProviderStatus['id']): Promise<string |
   return cliProbe.binary(entry.command, { readsVersion: entry.readsVersion !== false })
 }
 
+/**
+ * Whether a provider's own CLI is on this computer: a look at the PATH that starts
+ * nothing. True for one that has no CLI of its own to look for.
+ */
+export async function providerInstalled(provider: ProviderStatus['id']): Promise<boolean> {
+  const command = PROBES.find((probe) => probe.id === provider)?.command
+  return !command || cliProbe.installed(command).catch(() => true)
+}
+
 /** The standalone worker lists direct CLIs on PATH. It never has to log in or
  * start a provider to answer the first pairing request. */
 export async function headlessProviders() {

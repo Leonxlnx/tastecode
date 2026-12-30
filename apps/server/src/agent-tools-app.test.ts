@@ -137,6 +137,7 @@ describe('app tools', () => {
   it.each([
     ['theme', 'light'],
     ['bulletLists', false],
+    ['homeWords', 'ship it, dock gently'],
   ])('changes %s, the before value coming back for Undo', async (key, value) => {
     const app = appBroker()
     const { call } = await open(app)
@@ -184,6 +185,7 @@ describe('app tools', () => {
     const { call } = await open(app)
     expect((await call('app_change', { key: 'theme', value: 'neon' })).isError).toBe(true)
     expect((await call('app_change', { key: 'bulletLists', value: 'yes' })).isError).toBe(true)
+    expect((await call('app_change', { key: 'homeWords', value: ['ship it'] })).isError).toBe(true)
     expect(
       (await call('app_change', { key: 'theme', value: 'dark', threadId: 'chat-2' })).isError,
     ).toBe(true)

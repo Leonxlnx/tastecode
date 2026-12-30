@@ -428,6 +428,40 @@ describe('local usage history', () => {
     expect(history.totals.estimatedCostUsd).toBeCloseTo(2.403008, 8)
   })
 
+  it('reads and prices a GPT-6.3 Astra chat as Codex 0.180 writes it', async () => {
+    const root = temporaryDirectory()
+    const codexRoot = path.join(root, 'codex')
+    mkdirSync(codexRoot, { recursive: true })
+    const usage = { input_tokens: 100_000, cached_input_tokens: 60_000, output_tokens: 5_000 }
+    writeJsonLines(path.join(codexRoot, 'astra.jsonl'), [
+      { timestamp: '2026-12-29T09:00:00.000Z', type: 'session_meta', payload: { id: 'astra' } },
+      {
+        timestamp: '2026-12-29T09:00:01.000Z',
+        type: 'turn_context',
+        payload: { turn_id: 'turn-1', model: 'gpt-6.3-astra' },
+      },
+      // Since late 2026 Codex also records each answer's usage by itself; it is the same usage.
+      {
+        timestamp: '2026-12-29T09:00:30.000Z',
+        type: 'token_usage_record',
+        payload: { turn_id: 'turn-1', model: 'gpt-6.3-astra', usage, thread_token_usage: usage },
+      },
+      codexTokenRecord('2026-12-29T09:00:30.000Z', usage),
+    ])
+    const service = usageService({
+      cacheFile: path.join(root, 'cache', 'usage.json'),
+      sourceRoots: { codex: codexRoot },
+      now: () => new Date('2026-12-29T12:00:00.000Z'),
+    })
+
+    const history = await settledHistory(service, '7d')
+    expect(history.models).toMatchObject([
+      { provider: 'codex', model: 'gpt-6.3-astra', sessionCount: 1, pricing: 'exact' },
+    ])
+    expect(history.totals.processedTokens).toBe(105_000)
+    expect(history.totals.estimatedCostUsd).toBeCloseTo(0.04 * 8 + 0.06 * 0.4 + 0.005 * 40, 8)
+  })
+
   it('decides long-context rates from each cumulative step, not the session sum', async () => {
     const root = temporaryDirectory()
     const codexRoot = path.join(root, 'codex')
@@ -2301,7 +2335,10 @@ function usageService(
   const isolatedRoot = path.dirname(options.cacheFile)
   return new UsageHistoryService({
     ...options,
+    // Every archive has a stand-in: one left out would be read from this computer's own home.
     sourceRoots: {
+      'claude-code': path.join(isolatedRoot, 'missing-claude'),
+      codex: path.join(isolatedRoot, 'missing-codex'),
       grok: path.join(isolatedRoot, 'missing-grok.jsonl'),
       opencode: path.join(isolatedRoot, 'missing-opencode'),
       ...options.sourceRoots,

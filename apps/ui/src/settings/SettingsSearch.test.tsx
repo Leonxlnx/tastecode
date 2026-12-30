@@ -115,6 +115,9 @@ describe('Settings search index', () => {
     expect(where('log')[0]).toBe('about:Keep an error log')
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
     expect(where('reply')).toContain('agents:Say what they’ll do first')
+    // As the panel's tab is called, and as some write it.
+    for (const said of ['subagents', 'sub-agents'])
+      expect(where(said)).toContain('agents:Hand work to your other agents')
     // The first start's steps, shown again from Settings (t-first, 19 Dec).
     expect(where('replay onboarding')).toContain('general:Replay onboarding')
     expect(where('first start')).toContain('general:Replay onboarding')

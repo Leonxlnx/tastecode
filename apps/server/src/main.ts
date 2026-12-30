@@ -4,6 +4,9 @@ import { dataFolder } from '@harness/proc/data-folder'
 import { takeFeedbackConfig } from './feedback-config.js'
 import { takeEdition } from './provider-edition.js'
 import { desktopMessage } from './desktop-message.js'
+import { takeAfterCrash } from './go-on-after-crash.js'
+import { keepServing } from './keep-serving.js'
+import { startPulse } from './pulse.js'
 import { DEFAULT_PORT, startServer } from './server.js'
 import { takeAccessToken } from './server-config.js'
 import { enterSignedOutStart } from './signed-out-start.js'
@@ -25,6 +28,7 @@ delete process.env['HARNESS_FLEET_WINDOW_TOKEN']
 const instanceToken = process.env['HARNESS_INSTANCE_TOKEN']
 delete process.env['HARNESS_INSTANCE_TOKEN']
 const accessToken = takeAccessToken(process.env)
+const afterCrash = takeAfterCrash(process.env)
 // A `separate-sign-ins` folder in the data folder: every agent signs in inside it, before
 // anything reads a tool's home (signed-out-start.ts).
 enterSignedOutStart(dataFolder(process.env))
@@ -56,17 +60,35 @@ const server = startServer({
   instanceToken,
   fleetWindowToken,
   feedback,
+  afterCrash,
   ...(toDesktop ? { toDesktop } : {}),
 })
 
+/** How long a server that ends over its errors may take to save. */
+const SAVE_MS = 3_000
+// Only from here on: a server that cannot start ends and says why, as before.
+server.whenListening(() => {
+  const errors = keepServing({
+    end: () => {
+      setTimeout(() => process.exit(1), SAVE_MS)
+      shutdown(1)
+    },
+    log: (line) => console.error(line),
+    tell: toDesktop,
+  })
+  process.on('uncaughtException', errors.uncaught)
+  process.on('unhandledRejection', errors.rejected)
+  if (toDesktop) startPulse(server.doing, toDesktop)
+})
+
 let shuttingDown = false
-function shutdown(): void {
+function shutdown(code = 0): void {
   if (shuttingDown) return
   shuttingDown = true
   void Promise.resolve()
     .then(() => server.close())
     .then(
-      () => process.exit(0),
+      () => process.exit(code),
       (error: unknown) => {
         console.error('[server] shutdown failed', error)
         process.exit(1)
@@ -83,12 +105,12 @@ function shutdownMessage(value: unknown): void {
   else if (message?.type === 'terminalsEnded') server.terminalsEnded(message.seq)
 }
 
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, shutdown)
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => shutdown())
 process.on('message', shutdownMessage)
 // A legacy desktop child keeps running when the main process dies without
 // asking it to stop (crash, kill), and it would hold the port and the data
 // lease against the next launch. Losing the parent's IPC channel means no one
 // owns this server any more. Without an IPC channel this never fires.
-process.on('disconnect', shutdown)
+process.on('disconnect', () => shutdown())
 
 parentPort?.on('message', (event) => shutdownMessage(event.data))

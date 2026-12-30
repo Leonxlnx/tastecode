@@ -406,7 +406,7 @@ describe('Settings › Import chats', () => {
     await openList()
     const line = row('site')
     expect(line.querySelector('.yl-ip__tally')?.textContent).toBe('1 chat')
-    expect(line.querySelector('.yl-ip__day')?.textContent).toBe('Mar 5, 2024')
+    expect(line.querySelector('.yl-ip__day')?.textContent).toBe('Mar 5 2024')
   })
 
   // T3 Code's one chat stands under Claude Code: it is not one of them.

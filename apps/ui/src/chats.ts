@@ -9,6 +9,7 @@ import { helpersAsking } from './chat/background-words'
 import { applyChatOrder, applyProjectOrder, type ChatOrder } from './features/sidebar/order'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
+import { shortAge, SPANS, spanOf } from './when'
 
 /** stopped: at rest after its last turn was cut when the app closed (not new, not failed). */
 export type ChatStatus = 'idle' | 'running' | 'waiting' | 'failed' | 'ready' | 'stopped'
@@ -25,6 +26,8 @@ export type Chat = {
   state?: ChatState
   /** Helpers of its agent work, also after its turn. */
   helping?: true
+  /** Since when it waits for you. */
+  waits?: number
   /** What its row's menu marks it as. None: nothing to mark while it works, waits or failed, or
       once its turn was cut. */
   marks?: 'read' | 'unread'
@@ -77,6 +80,7 @@ export function listed(chat: ChatSummary): Chat {
     status: statusOf(chat),
     state: chat.state,
     ...(chat.background?.agents ? { helping: true as const } : {}),
+    ...(chat.waiting?.length ? { waits: Math.min(...chat.waiting.map((one) => one.since)) } : {}),
     ...(marks ? { marks } : {}),
     unread: chat.unread,
     ...(chat.agent ? { agent: chat.agent } : {}),
@@ -112,7 +116,7 @@ export const isPutAway = (chat: Pick<Chat, 'archived' | 'snoozed'>) =>
   chat.archived === true || chat.snoozed !== undefined
 
 /** The projects the chats are in: a folder for each place the host's chats run, the one with
-    the newest chat by the `sort` first, No folder for those that have none, then
+    the first chat by the `sort` first (`rankOf`), No folder for those that have none, then
     the examples' projects. With the server's projects (`places`), those too (with no
     chats as well, at the end by name), the pinned ones first. Once you've moved one,
     each group keeps your `order` (features/sidebar/order). */
@@ -122,6 +126,7 @@ export function projectsOf(
   places?: Place[] | null,
   order: readonly string[] = [],
   sort: Sort = 'updated',
+  held: Places | null = null,
 ): Project[] {
   const folders = new Map<string, Project>()
   for (const place of places ?? [])
@@ -151,7 +156,7 @@ export function projectsOf(
   const newest = new Map<string, number>()
   for (const chat of chats)
     if (!isPutAway(chat))
-      newest.set(chat.project, Math.max(newest.get(chat.project) ?? 0, timeOf(chat, sort)))
+      newest.set(chat.project, Math.max(newest.get(chat.project) ?? 0, rankOf(chat, sort, held)))
   const named = [...folders.values()].sort(
     (a, b) => (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0) || a.name.localeCompare(b.name),
   )
@@ -324,13 +329,33 @@ export type Hold = { id: string; status: ChatStatus }
 
 export const FIRST = { project: 4, group: 8 } as const
 
-/** Fold consecutive quiet chats together so Show more preserves the chosen sort order. */
-export function foldChats(chats: Chat[], first: number, selected: string | null) {
+/**
+ * Fold consecutive quiet chats together so Show more preserves the chosen sort order. `lifted`:
+ * what goes on now was put on top (`rankOf`). It then takes no room from the chats it came past:
+ * the ones last used are in sight as they were. `held`: while someone is at the list, what was in
+ * sight stays so; a row that folded away would pull up all below it.
+ */
+export function foldChats(
+  chats: Chat[],
+  first: number,
+  selected: string | null,
+  lifted = false,
+  held: Places | null = null,
+) {
   const rows: (Chat | Chat[])[] = []
+  const going: Used[] = []
   let hidden = 0
   for (const [index, chat] of chats.entries()) {
-    const active = chat.status === 'running' || chat.status === 'waiting'
-    if (index < first || chat.id === selected || active || chat.status === 'ready' || chat.unread) {
+    const rank = rankOf(chat, 'updated', held)
+    const used = { id: chat.id, at: rank % NOW }
+    const past = index < first + going.length ? going.filter((one) => cameLater(used, one)) : []
+    if (
+      index - past.length < first ||
+      chat.id === selected ||
+      IN_SIGHT.has(chat.status) ||
+      IN_SIGHT.has(held?.get(chat.id)?.status ?? chat.status) ||
+      chat.unread
+    ) {
       rows.push(chat)
     } else {
       const last = rows.at(-1)
@@ -338,11 +363,66 @@ export function foldChats(chats: Chat[], first: number, selected: string | null)
       else rows.push([chat])
       hidden++
     }
+    if (lifted && rank >= NOW) going.push(used)
   }
   return { rows, hidden }
 }
 
-export const timeOf = (chat: Chat, sort: Sort) => (sort === 'created' ? chat.created : chat.updated)
+/** Never folded away, however old. */
+const IN_SIGHT: ReadonlySet<ChatStatus> = new Set(['running', 'waiting', 'ready'])
+
+type Used = { id: string; at: number }
+/** Whether `a` was used after `b`, by their times alone. */
+const cameLater = (a: Used, b: Used) =>
+  a.at > b.at || (a.at === b.at && a.id.localeCompare(b.id) < 0)
+
+/** Its agent works, or stands still until you answer. A command left running after a turn (a
+    local server) is no work to look for. */
+export const isGoing = (chat: Pick<Chat, 'status' | 'state' | 'helping'>) =>
+  chat.status === 'waiting' || (chat.state ?? chat.status) === 'running' || chat.helping === true
+
+/** More than any time: what goes on now is ahead of all that is over. */
+const NOW = 1e14
+
+/** Where the chats stood, and in which state, when someone came to the list
+    (features/sidebar/still.ts). */
+export type Places = ReadonlyMap<string, { rank: number; status: ChatStatus }>
+
+/**
+ * What the lists sort by, highest first. By last use, that is what goes on now, in the order it
+ * began (a turn of ten hours is no chat from ten hours ago), then the rest by when it ended. By
+ * creation nothing ever moves.
+ */
+export function rankOf(chat: Chat, sort: Sort, held?: Places | null): number {
+  if (sort === 'created') return chat.created
+  return held?.get(chat.id)?.rank ?? chat.updated + (isGoing(chat) ? NOW : 0)
+}
+
+/** The host's chats as the lists have them, for one with no sections: what goes on now, then the
+    newest. Two of the same moment always the same way round. */
+export const latestChats = (chats: readonly ChatSummary[]): ChatSummary[] =>
+  chats
+    .map((chat) => ({ chat, rank: rankOf(listed(chat), 'updated') }))
+    .sort((a, b) => b.rank - a.rank || a.chat.id.localeCompare(b.chat.id))
+    .map((one) => one.chat)
+
+/** Where every chat stands now, to be kept for a moment. */
+export const placesNow = (chats: readonly Chat[]): Places =>
+  new Map(chats.map((chat) => [chat.id, { rank: rankOf(chat, 'updated'), status: chat.status }]))
+
+/** The time its row tells: since when it waits for you, none while it works, else its time by the
+    sort. */
+export function rowTime(chat: Chat, sort: Sort): number | undefined {
+  if (sort === 'created') return chat.created
+  if (chat.status === 'waiting' && chat.waits !== undefined) return chat.waits
+  return isGoing(chat) ? undefined : chat.updated
+}
+
+/** That time in the few letters the row's end has room for. */
+export function rowAge(chat: Chat, sort: Sort, now: number): string {
+  const at = rowTime(chat, sort)
+  return at === undefined ? 'now' : shortAge(at, now)
+}
 
 const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [
   { key: 'needs', label: 'Needs you', holds: ['waiting', 'failed'] },
@@ -351,24 +431,12 @@ const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [
   { key: 'earlier', label: 'Earlier', holds: ['idle', 'stopped'] },
 ]
 
-const DAYS = ['Today', 'Yesterday', 'Previous 7 days', 'Earlier'] as const
-
-function dayOf(time: number, now: number): (typeof DAYS)[number] {
-  // By the calendar: the days the clocks change have 23 or 25 hours.
-  const midnight = (daysAgo: number) => {
-    const day = new Date(now)
-    day.setHours(0, 0, 0, 0)
-    return day.setDate(day.getDate() - daysAgo)
-  }
-  if (time >= midnight(0)) return 'Today'
-  if (time >= midnight(1)) return 'Yesterday'
-  if (time >= midnight(7)) return 'Previous 7 days'
-  return 'Earlier'
-}
+/** At rest: only a mark of yours takes such a chat from one to another. */
+const RESTS: ChatStatus[] = ['idle', 'ready', 'failed', 'stopped']
 
 /**
  * The list as it's drawn: the pinned chats (in your order, whatever the organizing), then
- * the rest in sections, newest first by the sort, then the snoozed ones (the next to come back
+ * the rest in sections, highest first by the sort (`rankOf`), then the snoozed ones (the next to come back
  * first) and the archived ones. Projects come in
  * the order `projectsOf` gives them. In the
  * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order).
@@ -381,18 +449,24 @@ export function organize(
   hold: Hold | null,
   projects: Project[],
   order: ChatOrder = {},
+  held: Places | null = null,
 ): { pinned: Chat[]; sections: Section[]; snoozed: Chat[]; archived: Chat[] } {
+  const rank = (chat: Chat) => rankOf(chat, view.sort, held)
   const pins = pinned.flatMap((id) => chats.find((chat) => chat.id === id) ?? [])
   const all = chats
     .filter((chat) => !pinned.includes(chat.id))
-    .sort((a, b) => timeOf(b, view.sort) - timeOf(a, view.sort) || a.id.localeCompare(b.id))
+    .sort((a, b) => rank(b) - rank(a) || a.id.localeCompare(b.id))
   // Those put away wait at the end, whatever the organizing (a pinned one stays pinned).
   const rest = all.filter((chat) => !isPutAway(chat))
   const archived = all.filter((chat) => chat.archived)
   const snoozed = all
     .filter((chat) => !chat.archived && chat.snoozed !== undefined)
     .sort((a, b) => a.snoozed! - b.snoozed!)
-  const statusOf = (chat: Chat) => (hold?.id === chat.id ? hold.status : chat.status)
+  const statusOf = (chat: Chat) => {
+    if (hold?.id === chat.id) return hold.status
+    const was = held?.get(chat.id)?.status ?? chat.status
+    return RESTS.includes(was) && RESTS.includes(chat.status) ? chat.status : was
+  }
 
   let sections: Section[]
   if (view.organize === 'project') {
@@ -406,9 +480,7 @@ export function organize(
       kind: 'project',
       key: `project:${project.id}`,
       project,
-      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id], (chat) =>
-        timeOf(chat, view.sort),
-      ),
+      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id], rank),
     }))
   } else if (view.organize === 'activity') {
     sections = ACTIVITY.map(({ key, label, holds }) => ({
@@ -418,11 +490,13 @@ export function organize(
       chats: rest.filter((chat) => holds.includes(statusOf(chat))),
     })).filter((section) => section.chats.length > 0)
   } else if (view.organize === 'date') {
-    sections = DAYS.map((label) => ({
+    // What goes on now is today's, whenever it began.
+    const spans = new Map(rest.map((chat) => [chat.id, spanOf(Math.min(rank(chat), now), now)]))
+    sections = SPANS.map((label) => ({
       kind: 'group' as const,
       key: `date:${label}`,
       label,
-      chats: rest.filter((chat) => dayOf(timeOf(chat, view.sort), now) === label),
+      chats: rest.filter((chat) => spans.get(chat.id) === label),
     })).filter((section) => section.chats.length > 0)
   } else {
     sections = rest.length ? [{ kind: 'flat', key: 'list', chats: rest }] : []
@@ -453,17 +527,4 @@ export function runningLook(id: string): RunningLook {
     looks.set(id, look)
   }
   return look
-}
-
-export function ago(time: number, now: number): string {
-  const minutes = Math.max(0, Math.round((now - time) / M))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.round(hours / 24)
-  if (days < 7) return `${days}d`
-  if (days < 30) return `${Math.round(days / 7)}w`
-  if (days < 365) return `${Math.round(days / 30)}mo`
-  return `${Math.round(days / 365)}y`
 }

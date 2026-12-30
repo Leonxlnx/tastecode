@@ -1,32 +1,28 @@
 import type { ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { atWork, awaited, nowWord } from './words'
+import { awaited, nowWord, stepsSaid } from './words'
 
 const user: ChatItem = { id: 'u', kind: 'user', at: 0, parts: [{ text: 'hi' }] }
 
-describe('atWork', () => {
-  it('counts an open thinking block as work, so a long think never reads as quiet', () => {
-    const thinking = [user, { id: 't', kind: 'thinking', live: true } as ChatItem]
-    expect(atWork(thinking, '')).toBe(true)
-    expect(nowWord(thinking)).toBe('Thinking')
-  })
-
-  it('counts a running step as work (a command, a tool input still being written)', () => {
-    expect(atWork([user], 'Running a command')).toBe(true)
-  })
-
-  it('leaves the quiet sign to a turn with nothing open', () => {
-    expect(atWork([user], '')).toBe(false)
-    expect(atWork([user, { id: 't', kind: 'thinking', ms: 900 } as ChatItem], undefined)).toBe(
-      false,
-    )
-    expect(atWork([user, { id: 'w', kind: 'text', text: 'a', live: true } as ChatItem], '')).toBe(
-      false,
-    )
+describe('how much has been done', () => {
+  it('is read at a glance, also in the thousands', () => {
+    expect([0, 1, 12, 8130].map(stepsSaid)).toEqual([
+      '0 steps',
+      '1 step',
+      '12 steps',
+      '8,130 steps',
+    ])
   })
 })
 
 describe('the word of the working line', () => {
+  it('says Writing also while a message waits under the answer', () => {
+    const text = { id: 'x', kind: 'text', text: 'The store', live: true } as ChatItem
+    const waits = { ...user, id: 'q', queued: true } as ChatItem
+    expect(nowWord([user, text, waits, { ...waits, id: 'q2' }])).toBe('Writing')
+    expect(nowWord([user, text, user])).toBe('Thinking')
+  })
+
   it('does not say Thinking over a row that says it', () => {
     const open = [user, { id: 't', kind: 'thinking', live: true, text: 'The store' } as ChatItem]
     expect(nowWord(open, true)).toBe('Working')

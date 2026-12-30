@@ -5,11 +5,12 @@ import { WORD_CHANGED } from '../../pages/SwapText'
  * The chat box keeps its buttons on one row at every width. Where they do not all fit, they give
  * way in one order: what an effort says beyond its mode ("Ultracode · Extra high" to "Ultracode"),
  * the account's name, the access mode's name and with it the gaps, the arrows, then the model's
- * name (cut with a fade), and last the effort's word. Names are of any length, so no fixed width
- * can say when: the row's words are measured, and only when a word changes. What gives way at
- * which width is then the stylesheet's (desktop.css, the box's width against these), in the same
- * layout as the resize: nothing is measured while a panel is dragged, and no width stands between
- * two states.
+ * name (cut with a fade), and last the effort's word. Only a model's name longer than most is cut
+ * before all of them: from there on it takes what the others leave. Names are of any length, so no
+ * fixed width can say when: the row's words are measured, and only when a word changes. What gives
+ * way at which width is then the stylesheet's (desktop.css, the box's width against these), in the
+ * same layout as the resize: nothing is measured while a panel is dragged, and no width stands
+ * between two states.
  */
 
 /** Widths in px. A word's costs what goes with it: the word, and its room beside its icon. */
@@ -40,9 +41,15 @@ export function fitOf({ rest, mode, account, tail, model }: RowParts): RowFit {
 
 /** An arrow and its gap (.nd-chevron in the row), there or not. */
 const ARROW = 17
+/** The hairline between the model and its effort, and a gap either side. */
+const HAIRLINE = 9
+/** The least of a model's name that still says which it is: about four letters. */
+const NAME_LEAST = 40
 /** The row's gap while all of it is there, and the one a group's buttons always have. */
 const GAP = 8
 const LEAST_GAP = 2
+/** As much of a model's name as any other word gives way for: a gateway's can be a sentence. */
+const NAME_MOST = 220
 
 const wide = (el: Element | null | undefined) => el?.getBoundingClientRect().width ?? 0
 const px = (value: string) => parseFloat(value) || 0
@@ -68,13 +75,20 @@ function partsOf(button: Element) {
   return { icon: beside - back, word: wholeOf(word) + back }
 }
 
+/** A button that gives up its own room too says how much it was (`--yl-sides`, composer.css). */
 const sides = (el: Element) => {
   const style = getComputedStyle(el)
-  return px(style.paddingLeft) + px(style.paddingRight)
+  return px(style.getPropertyValue('--yl-sides')) || px(style.paddingLeft) + px(style.paddingRight)
 }
 
+/** What is left while a recording takes the row's room: under `name` the model goes altogether,
+    under `level` its effort, each whole or not there. */
+export type RowLeast = { name: number; level: number }
+
 /** Measures the row as it is; null where it is not laid out (a page out of sight). */
-export function measureRow(row: HTMLElement): (RowFit & { short: number; model: number }) | null {
+export function measureRow(
+  row: HTMLElement,
+): (RowFit & RowLeast & { short: number; model: number }) | null {
   if (!wide(row)) return null
   const kids = [...row.children]
   let rest = sides(row) + LEAST_GAP * (kids.length - 1)
@@ -103,6 +117,8 @@ export function measureRow(row: HTMLElement): (RowFit & { short: number; model: 
   const effort = line?.querySelector<HTMLElement>('.nd-effort-trigger')
   const model = name && wordOf(name) ? wholeOf(wordOf(name)!) : 0
   let [short, tail] = [0, 0]
+  // Of `rest`, what the arrows and the model's own button give back.
+  let [arrows, beside] = [0, 0]
   if (line) {
     // Send's column, as the row's margin has it. Not that margin: a second button beside Send
     // glides in it, and what it takes is the stylesheet's to count (`--yl-aside`).
@@ -110,10 +126,15 @@ export function measureRow(row: HTMLElement): (RowFit & { short: number; model: 
     rest +=
       px(style.getPropertyValue('--yl-send')) + px(style.getPropertyValue('--yl-send-gap')) - 2
   }
-  if (name) rest += sides(name) + ARROW
+  if (name) {
+    rest += sides(name) + ARROW
+    arrows += ARROW
+    beside += sides(name)
+  }
   if (effort) {
-    // The hairline between the two, and a gap either side.
-    rest += sides(effort) + ARROW + 9
+    rest += sides(effort) + ARROW + HAIRLINE
+    arrows += ARROW
+    beside += HAIRLINE
     const word = wordOf(effort)
     const whole = word ? wholeOf(word) : 0
     const kept = Number(effort.dataset['keep'] ?? NaN)
@@ -124,7 +145,13 @@ export function measureRow(row: HTMLElement): (RowFit & { short: number; model: 
     rest += short
     tail = whole - short
   }
-  return { ...fitOf({ rest, mode, account, tail, model }), short, model }
+  return {
+    ...fitOf({ rest, mode, account, tail, model: Math.min(model, NAME_MOST) }),
+    name: Math.ceil(rest - arrows + Math.min(model, NAME_LEAST)),
+    level: Math.ceil(rest - arrows - beside),
+    short,
+    model,
+  }
 }
 
 /** Keeps the row's measures on it, for the stylesheet: set again when a word or a button changes. */
@@ -140,6 +167,8 @@ export function useRowFit(row: RefObject<HTMLElement | null>) {
       set('--yl-fit-account', fit.account)
       set('--yl-fit-mode', fit.mode)
       set('--yl-fit-tight', fit.tight)
+      set('--yl-fit-name', fit.name)
+      set('--yl-fit-level', fit.level)
       set('--yl-w-effort', fit.short)
       set('--yl-w-model', fit.model)
     }

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { PullRequest, PullRequestCheck, PullRequestDetail } from '@yolren/contracts'
 import { Markdown } from './chat/Markdown'
 import { openLink, sendMessage } from './chat/store'
-import { newSetup } from './chat/outgoing'
 import {
   listPullRequests,
   pullRequestDetail,
@@ -15,7 +14,9 @@ import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import { useAskedPullRequest, type AskedPullRequest } from './features/commit/ask'
 import { needsFix, tellNeeds, wantsReview } from './features/commit/needs'
 import { useReadAgain } from './features/commit/status'
+import { startSetup } from './features/defaults/fixed'
 import { checkOutPr } from './features/git/prs'
+import { createStill } from './features/sidebar/still'
 import { Flipping } from './Flipping'
 import { GitHubSignIn } from './GitHubSignIn'
 import {
@@ -36,8 +37,7 @@ import {
   SearchIcon,
   SkippedIcon,
 } from './icons'
-import { WORDS } from './locale'
-import { lastChatModel } from './models'
+import { age, ago } from './when'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { PrActions } from './pr/Actions'
@@ -92,7 +92,9 @@ function loadView(): View {
 type Group = { key: string; name?: string; prs: PullRequest[] }
 
 function grouped(prs: PullRequest[], organize: Organize): Group[] {
-  const latest = [...prs].sort((a, b) => b.updated - a.updated)
+  const latest = [...prs].sort(
+    (a, b) => b.updated - a.updated || b.number - a.number || a.repo.localeCompare(b.repo),
+  )
   if (organize === 'all') return [{ key: 'all', prs: latest }]
   if (organize === 'repo') {
     const repos = [...new Set(latest.map((pr) => pr.repo))]
@@ -127,33 +129,17 @@ function grouped(prs: PullRequest[], organize: Organize): Group[] {
   ].filter((group) => group.prs.length)
 }
 
+/** The rows as they stood when the pointer came to them (features/sidebar/still): the list is read
+    again by itself, and one that moved would be opened instead of the one pressed. */
+const still = createStill<PullRequest[]>()
+const useHeldRows = still.useHeld
+
 const STALE_MS = 60_000
 const UNREAD = 'Pull requests couldn’t be read'
 const FIRST_FILES = 8
 const FIRST_CHECKS = 6
 /** The last list GitHub gave, whose it is, and the folders it was matched with. */
 let cache: { answer: Answer; at: number; account: number; folders: string } | null = null
-
-function ago(at: number, now: number) {
-  const minutes = Math.max(0, Math.round((now - at) / 60_000))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.round(hours / 24)
-  if (days < 7) return `${days}d`
-  return new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
-}
-
-function agoWords(at: number, now: number) {
-  const short = ago(at, now)
-  if (short === 'now') return 'just now'
-  const unit = short.at(-1)
-  const n = Number(short.slice(0, -1))
-  if (!Number.isFinite(n)) return `on ${short}`
-  const word = unit === 'm' ? 'minute' : unit === 'h' ? 'hour' : 'day'
-  return `${n} ${word}${n === 1 ? '' : 's'} ago`
-}
 
 function took(ms: number) {
   const seconds = Math.round(ms / 1000)
@@ -262,15 +248,14 @@ function Row({
           Changes asked
         </span>
       )}
-      <span className="yl-pr__repo">
-        {!bare && `${pr.repo.split('/')[1]} `}
-        <span>#{pr.number}</span>
+      <span className="yl-pr__repo yl-pr__repo--pr">
+        {!bare && <b>{pr.repo.split('/')[1]}</b>} <span>#{pr.number}</span>
       </span>
       <span className="yl-pr__who" title={pr.mine ? undefined : pr.author}>
         {!pr.mine && pr.author && <Avatar who={pr.author} src={pr.avatar} size={16} />}
       </span>
       <ChecksMark checks={open ? pr.checks : pr.checks === 'failing' ? 'failing' : ''} />
-      <span className="yl-pr__time">{ago(pr.updated, now)}</span>
+      <span className="yl-pr__time">{age(pr.updated, now)}</span>
     </button>
   )
 }
@@ -285,6 +270,18 @@ function checkIcon(state: PullRequestCheck['state']) {
   ) : (
     <SkippedIcon />
   )
+}
+
+/** Whose review it waits for: "You and mara were asked". */
+export function askedLine(who: readonly string[]): string {
+  // You first, whoever else there is.
+  const names = [
+    ...who.filter((one) => one === 'you').map(() => 'You'),
+    ...who.filter((one) => one !== 'you'),
+  ]
+  const last = names.at(-1)
+  const all = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${last}` : last
+  return `${all} ${names.length > 1 || last === 'You' ? 'were' : 'was'} asked`
 }
 
 function StatusRow({
@@ -570,7 +567,7 @@ function Opening({
         <div className="yl-prd__card">
           <div className="yl-prd__kicker">
             <span className="yl-prd__repo">
-              {asked.repo}
+              <b>{asked.repo}</b>
               <span>#{asked.number}</span>
             </span>
           </div>
@@ -587,6 +584,7 @@ function Detail({
   active,
   now,
   busy,
+  login,
   place,
   onBack,
   onStep,
@@ -601,6 +599,8 @@ function Detail({
   active: boolean
   now: number
   busy: boolean
+  /** Who you are on GitHub, which names you among its reviewers like anyone else. */
+  login: string | undefined
   place: { at: number; of: number } | null
   onBack: () => void
   onStep: (by: 1 | -1) => void
@@ -651,8 +651,9 @@ function Detail({
     const asked = detail.reviews.filter((one) => one.state === 'requested')
     const commented = detail.reviews.filter((one) => one.state === 'commented')
     const dismissed = detail.reviews.filter((one) => one.state === 'dismissed')
-    const names = (list: typeof detail.reviews) =>
-      list.map((one) => (one.who === 'you' ? 'you' : one.who)).join(', ')
+    const people = (list: typeof detail.reviews) =>
+      list.map((one) => (one.who === login ? 'you' : one.who))
+    const names = (list: typeof detail.reviews) => people(list).join(', ')
     const [mark, high, title, line] =
       changes.length > 0 || pr.review === 'changes'
         ? [
@@ -672,8 +673,8 @@ function Detail({
             ? [
                 <ReviewIcon key="m" size={14} />,
                 false,
-                'Waiting for a review',
-                asked.length ? `${names(asked)} asked` : 'A review is required to merge',
+                people(asked).includes('you') ? 'Waiting for your review' : 'Waiting for a review',
+                asked.length ? askedLine(people(asked)) : 'A review is required to merge',
               ]
             : commented.length > 0
               ? [<ReviewIcon key="m" size={14} />, false, 'Commented', `By ${names(commented)}`]
@@ -732,7 +733,7 @@ function Detail({
               {STATE_NAME[pr.state]}
             </span>
             <span className="yl-prd__repo">
-              {pr.repo}
+              <b>{pr.repo}</b>
               <span>#{pr.number}</span>
             </span>
           </div>
@@ -774,10 +775,10 @@ function Detail({
                 {detail.comments > 0 && (
                   <span className="yl-arrive">{plural(detail.comments, 'comment')}</span>
                 )}
-                <span className="yl-arrive">Opened {agoWords(detail.created, now)}</span>
+                <span className="yl-arrive">Opened {ago(detail.created, now)}</span>
               </>
             ) : (
-              <span>Updated {agoWords(pr.updated, now)}</span>
+              <span>Updated {ago(pr.updated, now)}</span>
             )}
             {detail?.labels.map((label) => (
               <span key={label} className="yl-prd__label yl-arrive">
@@ -981,6 +982,8 @@ export function PullRequests({
     setReads((n) => n + 1)
     if (next.state === 'ok') {
       const list = { ...next, prs: withKnown(next.prs) }
+      // Only rows that are there can keep their places: the first list is shown as it comes.
+      if (prsNow.current.length) still.hold(() => prsNow.current)
       cache = { answer: list, at: Date.now(), account, folders: where }
       setAnswer(list)
       setTrouble(null)
@@ -1015,6 +1018,7 @@ export function PullRequests({
   // As the page comes to the front, and when another account or project does.
   useEffect(() => {
     if (cache?.account !== account) {
+      still.leave()
       forget()
       setAnswer(null)
     }
@@ -1068,6 +1072,13 @@ export function PullRequests({
   const allowed = (pr: PullRequest) =>
     (prefs.drafts || pr.state !== 'draft') && (!prefs.onlyOpened || Boolean(pr.folder))
   const prs = (answer?.prs ?? []).filter(allowed)
+  /** Left out by the person's own settings: an empty list says so. */
+  const hidden = (answer?.prs ?? []).filter((pr) => isOpen(pr) && !allowed(pr)).length
+  const prsNow = useRef(prs)
+  useEffect(() => {
+    prsNow.current = prs
+  })
+  const held = useHeldRows()
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   const found = (pr: PullRequest) => {
     const all = `${pr.title} ${pr.repo} #${pr.number} ${pr.branch} ${pr.author}`.toLowerCase()
@@ -1077,7 +1088,7 @@ export function PullRequests({
   useEffect(() => {
     if (answer?.state === 'ok') tellNeeds(prs)
   }, [answer, prs])
-  const groups = grouped(prs.filter(found), view.organize)
+  const groups = grouped((held ?? prs).filter(found), view.organize)
   const unfolded = (group: Group) => searching || !group.name || !view.folded.includes(group.key)
   const reachable = groups.flatMap((group) => (unfolded(group) ? group.prs : []))
   const everything = groups.flatMap((group) => group.prs)
@@ -1151,12 +1162,7 @@ export function PullRequests({
         : about === 'review'
           ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
           : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
-    const id = sendMessage(
-      null,
-      [{ text, passedOn: true }],
-      newSetup(lastChatModel()),
-      pr.folder ?? '',
-    )
+    const id = sendMessage(null, [{ text, passedOn: true }], startSetup(), pr.folder ?? '')
     onChat(id)
   }
 
@@ -1297,7 +1303,12 @@ export function PullRequests({
               className="yl-prs__list"
               ref={list}
               onKeyDown={arrows}
-              onPointerMove={() => byKeys && setByKeys(false)}
+              onPointerMove={() => {
+                still.stir()
+                if (byKeys) setByKeys(false)
+              }}
+              onPointerLeave={still.leave}
+              onWheel={still.stir}
             >
               <div className="yl-edge" aria-hidden />
               <Flipping
@@ -1347,7 +1358,9 @@ export function PullRequests({
                     <p>
                       {searching
                         ? 'Nothing matches your search.'
-                        : 'Nothing of yours is open, and nothing waits for your review.'}
+                        : hidden > 0
+                          ? `Nothing to show. ${hidden === 1 ? 'One that is open is' : `${hidden} that are open are`} hidden by your GitHub settings.`
+                          : 'Nothing of yours is open, and nothing waits for your review.'}
                     </p>
                   </div>
                 )}
@@ -1415,6 +1428,7 @@ export function PullRequests({
                   active={active && opened}
                   now={now}
                   busy={busy === current.url}
+                  login={answer?.login}
                   place={place}
                   onBack={back}
                   onStep={step}

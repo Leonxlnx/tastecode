@@ -92,7 +92,7 @@ describe('Claude account homes', () => {
       })
       await expect(claudeAccount({ run, accountHome: folder })).resolves.toEqual({
         signedIn: true,
-        plan: 'Max x5',
+        plan: 'Max',
       })
       expect(run).toHaveBeenCalledWith('claude', ['auth', 'status'], 20_000, {
         env: { CLAUDE_CONFIG_DIR: folder },

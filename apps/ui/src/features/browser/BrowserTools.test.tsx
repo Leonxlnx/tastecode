@@ -334,6 +334,23 @@ describe('downloads', () => {
     expect(host.textContent).toBe('')
   })
 
+  it('leaves none under way out, and puts the one that just ended first', () => {
+    act(() => root.render(<Downloads />))
+    const tell = (id: string, state: BrowserDownload['state']) =>
+      act(() => shell.downloads.forEach((hear) => hear(download({ id, name: id, state }))))
+    const names = () =>
+      [...host.querySelectorAll('.f-bpage-download__name')].map((one) => one.textContent)
+    tell('large', 'progressing')
+    for (const id of ['a', 'b', 'c']) {
+      tell(id, 'progressing')
+      tell(id, 'completed')
+    }
+    expect(names()).toEqual(['c', 'b', 'large'])
+    tell('large', 'completed')
+    expect(names()).toEqual(['large', 'c', 'b'])
+    act(() => ['large', 'a', 'b', 'c'].forEach(dismissDownload))
+  })
+
   it('lists what the shell reports, with Cancel while running and Show after', () => {
     act(() => root.render(<Downloads />))
     expect(host.querySelector('ul')).toBeNull()

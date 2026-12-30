@@ -32,13 +32,13 @@ it('keeps removal separate from Delete chats and shows the question through the 
     onClose: vi.fn(),
   }
   const { rerender } = render(<ProjectMenu {...props} />, { container: host })
-  const ask = () => fireEvent.click(screen.getByText('Remove from sidebar…'))
+  const ask = () => fireEvent.click(screen.getByText('Remove from sidebar'))
   const prompt = () => screen.getByRole('dialog', { name: 'Remove from sidebar?' })
 
   ask()
-  expect(screen.queryByText('Delete chats…')).toBeNull()
+  expect(screen.queryByText('Delete chats')).toBeNull()
   fireEvent.keyDown(prompt(), { key: 'Escape' })
-  expect(screen.getByText('Delete chats…')).toBeTruthy()
+  expect(screen.getByText('Delete chats')).toBeTruthy()
   ask()
   fireEvent.click(within(prompt()).getByText('Cancel'))
   expect(removePlace).not.toHaveBeenCalled()

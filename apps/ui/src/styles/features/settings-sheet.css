@@ -20,7 +20,14 @@
   --f-set-line: rgb(var(--yl-fg) / 8%);
   --f-set-seam: rgb(var(--yl-fg) / 5%);
   --f-set-fill: rgb(var(--yl-fg) / 6%);
+  /* What is typed into: its ground, and its edge at rest, under the pointer and with the caret in it. */
+  --f-set-type: rgb(var(--yl-fg) / 3%);
+  --f-set-type-edge: rgb(var(--yl-fg) / 9%);
+  --f-set-type-near: rgb(var(--yl-fg) / 18%);
+  --f-set-type-now: rgb(var(--yl-fg) / 34%);
   --f-set-round: var(--yl-r-panel);
+  /* A box's corner within: less its edge (1), its room (4) and what a light stands clear of it (1). */
+  --f-set-corner: max(var(--yl-r-control), calc(var(--f-set-round) - 6px));
   --f-set-edge: 28px;
   --f-set-in: 17px;
   --f-set-pad: 12px;
@@ -254,17 +261,9 @@
   color: var(--nd-text);
 }
 
-/* The menus' light: under what the pointer is on, in the sidebar and on every page. */
-.f-set__page::before,
-.f-set__body
-  :is(
-    .yl-set__option,
-    .yl-set__toggle,
-    .yl-set__add,
-    .yl-set__line,
-    .yl-np__field,
-    .f-set__go
-  )::before {
+/* The menus' light: under what the pointer is on. The rows of the pages have theirs under "The light of
+   a row". */
+.f-set__page::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -611,6 +610,8 @@
 
 .f-set__body .yl-set__sheet {
   position: relative;
+  /* The seams and the light of its rows lie on its ground, under all of them. */
+  isolation: isolate;
   padding: 4px;
   border: 1px solid var(--f-set-line);
   /* As the menus: never more corner than its height has. */
@@ -707,7 +708,8 @@
     .f-set__go
   ) {
   position: relative;
-  isolation: isolate;
+  /* No layer of its own: its light and its seam lie under every row (see "The light of a row"). */
+  isolation: auto;
   display: flex;
   align-items: center;
   gap: var(--f-set-gap);
@@ -735,8 +737,10 @@
   top: 0;
   right: 0;
   left: 0;
+  z-index: -1;
   height: 1px;
   background: var(--f-set-seam);
+  opacity: calc(1 - var(--f-set-lit));
   pointer-events: none;
 }
 
@@ -772,13 +776,7 @@
 
 /* What stands under a row starts where its words do. */
 .f-set__body
-  :is(
-    .yl-set__install,
-    .f-agentset-signin,
-    .f-agentset-found__error,
-    .f-dev-setup,
-    .f-phone-issue[data-tray]
-  ) {
+  :is(.f-agentset-signin, .f-agentset-found__error, .f-dev-setup, .f-phone-issue[data-tray]) {
   padding-right: var(--f-set-pad);
   padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
 }
@@ -798,22 +796,100 @@
   animation: f-set-page 160ms ease 320ms backwards;
 }
 
-/* Only what can be pressed as a whole lights up. */
-.f-set__body .yl-set__option:has(> .yl-set__pick:not(:disabled)):hover::before,
-.f-set__body .yl-set__option:has(> .yl-set__pick[aria-expanded='true'])::before,
-.f-set__body :is(.yl-set__toggle, .yl-set__add, .f-set__go):is(:hover, :focus-visible)::before,
-.f-set__body .yl-np__field:is(:hover, :focus-within)::before,
-.f-set__body .yl-set__line:has(> button.yl-set__row):is(:hover, :focus-within)::before {
-  opacity: 1;
+/* ---------- The light of a row ----------
+   One rule for the rows of every page. `--f-set-lit` is how much of the light is there, from none (0) to
+   all of it (1), and whatever changes with it changes in the same moment: the light comes, and the seams
+   over and under the row go, so nothing crosses it and nothing blinks as the pointer goes from row to row.
+   A row draws the seam over it; the one under it is the next row's, wherever that is in the page, so the
+   lit row lays the box's ground over it. That is why no row is a layer of its own.
+   The light stands clear of the rows beside it, and as far from its box at the sides as at the ends; there
+   it has the box's corners, less what lies between the two. */
+@property --f-set-lit {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
 }
 
-.f-set__body :is(.yl-set__toggle, .yl-set__add, .f-set__go):focus-visible {
+.f-set__body
+  :is(
+    .yl-set__option,
+    .yl-set__toggle,
+    .yl-set__add,
+    .yl-set__line,
+    .yl-np__field,
+    .f-set__go:not(.f-set__agents *),
+    .f-set__agents > .f-set-agent
+  ) {
+  --f-set-lit: 0;
+  --f-set-cover: color-mix(in srgb, var(--f-set-box) calc(100% * var(--f-set-lit)), transparent);
+  --f-set-top: var(--yl-r-control);
+  --f-set-low: var(--yl-r-control);
+
+  box-shadow:
+    0 -1px var(--f-set-cover),
+    0 1px var(--f-set-cover);
+  transition: --f-set-lit 120ms ease;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 1px;
+    z-index: -1;
+    border-radius: var(--f-set-top) var(--f-set-top) var(--f-set-low) var(--f-set-low) /
+      min(var(--f-set-top), 49%) min(var(--f-set-top), 49%) min(var(--f-set-low), 49%)
+      min(var(--f-set-low), 49%);
+    corner-shape: squircle;
+    background: rgb(var(--yl-fg) / 6%);
+    opacity: var(--f-set-lit);
+    scale: none;
+    pointer-events: none;
+    transition: border-radius 160ms ease;
+  }
+
+  /* Nothing is over it in its box, or nothing under it: an empty list and a fold that is shut are nothing.
+     The last that is no shut fold is counted, not looked for with :has(): every fold of a long chat would
+     be asked for it as it comes in (chat/LongRows.test.tsx). */
+  &:is(:first-child, .yl-set__card:empty:first-child + *):not(.yl-set__sheet :not(:first-child) *) {
+    --f-set-top: var(--f-set-corner);
+  }
+
+  &:nth-last-child(1 of :not(.yl-acc:not([data-open]))):not(.yl-set__sheet :not(:last-child) *) {
+    --f-set-low: var(--f-set-corner);
+  }
+}
+
+/* Only what can be pressed as a whole lights up. */
+.f-set__body
+  :is(
+    .yl-set__option:has(> .yl-set__pick:not(:disabled)):hover,
+    .yl-set__option:has(> .yl-set__pick:is([aria-expanded='true'], :focus-visible)),
+    :is(.yl-set__toggle, .yl-set__add, .f-set__go:not(.f-set__agents *)):not(:disabled):is(
+        :hover,
+        :focus-visible
+      ),
+    .yl-np__field:has(> select):is(:hover, :focus-within),
+    .yl-set__line:has(> button.yl-set__row):hover,
+    .yl-set__line:has(> .yl-set__row:focus-visible),
+    .f-set__agents > .f-set-agent:has(> .f-set__go:is(:hover, :focus-visible))
+  ) {
+  --f-set-lit: 1;
+}
+
+/* What has the keyboard has a line round its light. */
+.f-set__body :is(.yl-set__toggle, .yl-set__add, .f-set__go, .yl-set__row):focus-visible {
   outline: none;
 }
 
-.f-set__body :is(.yl-set__toggle, .yl-set__add, .f-set__go):focus-visible::before,
-.f-set__body .yl-set__option:has(> .yl-set__pick:focus-visible)::before {
-  opacity: 1;
+.f-set__body
+  :is(
+    .yl-set__toggle:focus-visible,
+    .yl-set__add:focus-visible,
+    .f-set__go:focus-visible,
+    .yl-set__option:has(> .yl-set__pick:focus-visible),
+    .yl-np__field:has(> select:focus-visible),
+    .yl-set__line:has(> .yl-set__row:focus-visible),
+    .f-set__agents > .f-set-agent:has(> .f-set__go:focus-visible)
+  )::before {
   outline: 1.5px solid var(--nd-text);
   outline-offset: -1.5px;
 }
@@ -935,6 +1011,11 @@
 .f-set .yl-set__option:hover > .yl-set__pick:not(:disabled),
 .f-set .yl-set__pick:is(:hover, [aria-expanded='true']):not(:disabled) {
   color: var(--nd-text);
+}
+
+/* Room for a letter's lower end. */
+.f-set .yl-set__pick > span {
+  line-height: 18px;
 }
 
 /* Its row lights up for it. */
@@ -1082,6 +1163,7 @@
   content: '';
   position: absolute;
   inset: auto 0 0;
+  z-index: -1;
   height: 1px;
   background: var(--f-set-seam);
   opacity: 0;
@@ -1107,7 +1189,8 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
-.f-set__body .yl-set__sheet > :is(.yl-set__note, .yl-room > .yl-acc__inner > .yl-set__note) {
+/* A line in a card, by itself or in a room it comes and goes in (Fold.tsx), stands in from the edge. */
+.f-set__body :is(.yl-set__sheet, .yl-set__sheet > .yl-room > .yl-acc__inner) > .yl-set__note {
   padding: 4px var(--f-set-pad) 10px;
 }
 
@@ -1116,7 +1199,9 @@
 }
 
 /* Why a row's own button didn't work starts where that row's words do. */
-.f-set__body .yl-set__sheet > :is(.f-dev-issue, .yl-room > .yl-acc__inner > .f-dev-issue) {
+.f-set__body
+  :is(.yl-set__sheet, .yl-set__sheet > .yl-room > .yl-acc__inner)
+  > :is(.f-dev-issue, .f-agentset-found__error) {
   padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
 }
 
@@ -1181,12 +1266,10 @@
   white-space: nowrap;
 }
 
-/* A field with a box of its own has no light behind it. */
-.f-set__body .yl-np__field:has(> textarea)::before {
-  content: none;
-}
-
-/* ---------- A form, unfolded under its row: rows as well, what is typed at the end of each ---------- */
+/* ---------- A form, unfolded under its row ----------
+   It hangs under its row's words, and all in it has the same two edges: the boxes that words are typed
+   in, the light of what is pressed, the button at its end. Three states that never look alike: a box
+   to type in has a fine edge, the one with the caret a clear one, a row under the pointer is lit. */
 
 .f-set__body .yl-set__form {
   gap: 0;
@@ -1198,25 +1281,35 @@
   --yl-room-gap: 0px;
 }
 
-/* Its words start where its own row's do. */
+/* The row it hangs under names it and is not lit: a press there puts it away. */
+.f-set__body .yl-set__add[aria-expanded='true']:has(+ * .yl-set__form):not(:focus-visible) {
+  --f-set-lit: 0;
+}
+
+.f-set__body .yl-set__add[aria-expanded='true']:hover > .yl-set__icon {
+  color: var(--nd-text);
+}
+
+.f-set__body .yl-set__form :is(.yl-np__field, .yl-set__option, .yl-set__toggle, .yl-set__add) {
+  width: calc(100% - var(--f-set-lead) - var(--f-set-pad));
+  margin-right: var(--f-set-pad);
+  margin-left: var(--f-set-lead);
+
+  &::before {
+    inset-inline: 0;
+  }
+}
+
+/* What is only said starts where the words of its rows do. */
 .f-set__body
   .yl-set__form
-  :is(
-    .yl-np__field,
-    .yl-set__option,
-    .yl-set__toggle,
-    .yl-set__note,
-    .yl-set__ask,
-    .f-dev-line,
-    .f-dev-warn,
-    .f-dev-issue
-  ) {
+  :is(.yl-set__note, .yl-set__ask, .f-dev-line, .f-dev-cmd, .f-dev-warn, .f-dev-issue) {
+  padding-right: calc(2 * var(--f-set-pad));
   padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
 }
 
-.f-set__body .yl-set__form .yl-np__field {
+.f-set__body .yl-np__field {
   position: relative;
-  isolation: isolate;
   display: flex;
   flex: none;
   flex-direction: row;
@@ -1224,12 +1317,79 @@
   gap: 16px;
   min-width: 0;
   min-height: 34px;
-  padding-block: 0;
-  padding-right: var(--f-set-pad);
-  border: 0;
+  padding: 0 var(--f-set-pad);
   border-radius: 0;
   background: none;
-  box-shadow: none;
+}
+
+/* One in an open row is as wide as that row's words, less the button beside it. */
+.f-set__body .yl-set__detail .yl-np__field {
+  flex: 1;
+
+  &::before {
+    inset-inline: 0;
+  }
+}
+
+/* Words are typed into a box, their name before them in it, as in the search. */
+.f-set__body .yl-np__field:has(> :is(textarea, input:not([type='date'], [type='time']))) {
+  align-items: flex-start;
+  min-height: 40px;
+  padding-block: 3px;
+  cursor: text;
+
+  &::before {
+    inset-block: 3px;
+    box-sizing: border-box;
+    border: 1px solid var(--f-set-type-edge);
+    background: var(--f-set-type);
+    opacity: 1;
+    transition: border-color 160ms ease;
+  }
+
+  &:hover::before {
+    border-color: var(--f-set-type-near);
+  }
+
+  &:focus-within::before {
+    border-color: var(--f-set-type-now);
+  }
+
+  > .yl-np__label {
+    min-width: 72px;
+    padding-block: 8px;
+  }
+
+  > .yl-np__input {
+    height: auto;
+    padding-block: 8px;
+    text-align: left;
+  }
+}
+
+/* With room for it what is typed starts in one column, after the longest of the names. */
+@container settings (width >= 520px) {
+  .f-set__body .yl-set__form {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .f-set__body .yl-set__form > *,
+  .f-set__body .yl-set__form > .yl-set__form-row > .yl-np__field,
+  .f-set__body .yl-set__form > .yl-set__form-row > .yl-set__option {
+    grid-column: 1 / -1;
+  }
+
+  .f-set__body .yl-set__form > .yl-set__form-row:not(.yl-set__form-row--foot) {
+    display: contents;
+  }
+
+  .f-set__body
+    :is(.yl-set__form, .yl-set__form > .yl-set__form-row)
+    > .yl-np__field:has(> :is(textarea, input:not([type='date'], [type='time']))) {
+    display: grid;
+    grid-template-columns: subgrid;
+  }
 }
 
 /* A note is about the row over it: it stands close to that one, and clear of the next. */
@@ -1258,8 +1418,7 @@
   font: 400 13px / 18px var(--font-mono);
 }
 
-.f-set__body .yl-np__input::placeholder,
-.f-set__words::placeholder {
+.f-set__body .yl-np__input::placeholder {
   color: var(--nd-text-3);
 }
 
@@ -1281,21 +1440,31 @@
   pointer-events: none;
 }
 
-/* A day and a time are values like the others: no sign beside them, a press opens the day's own
-   calendar. */
+/* A day and a time have a box as small as they are, at the end where the other values stand. No sign
+   beside them: a press on the day opens its own calendar. */
 .f-set__body .yl-np__input:is([type='date'], [type='time']) {
+  box-sizing: border-box;
   flex: none;
   width: auto;
+  height: 28px;
   margin-left: auto;
-  color: var(--nd-text-2);
+  padding: 0 9px;
+  border: 1px solid var(--f-set-type-edge);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--f-set-type);
   font: 500 13.5px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  transition: border-color 160ms ease;
 }
 
-.f-set__body
-  .yl-np__field:is(:hover, :focus-within)
-  .yl-np__input:is([type='date'], [type='time']) {
-  color: var(--nd-text);
+.f-set__body .yl-np__input:is([type='date'], [type='time']):hover {
+  border-color: var(--f-set-type-near);
+}
+
+.f-set__body .yl-np__input:is([type='date'], [type='time']):focus {
+  border-color: var(--f-set-type-now);
 }
 
 .f-set__body .yl-np__input[type='time']::-webkit-calendar-picker-indicator {
@@ -1311,40 +1480,12 @@
   opacity: 0;
 }
 
-/* Words that run on have a field, as the search has. */
-.f-set__words,
+/* Words that run on make their box longer. */
 .f-set__body .yl-np__field > textarea.yl-np__input {
-  display: block;
   box-sizing: border-box;
-  height: auto;
-  min-height: 38px;
+  min-height: 34px;
   max-height: 200px;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--f-set-fill);
-  outline: none;
-  color: var(--nd-text);
-  font: 400 14px / 18px var(--font-ui);
-  text-align: left;
-  resize: none;
   field-sizing: content;
-  user-select: text;
-}
-
-.f-set__words {
-  /* From where the rows' icons start to where the rows end; its words start where theirs do. */
-  width: calc(100% - 2 * var(--f-set-pad));
-  margin: 4px var(--f-set-pad) 6px;
-  padding-left: var(--f-set-lead);
-}
-
-.f-set__body .yl-set__form .yl-np__field:has(> textarea) {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding-block: 10px;
 }
 
 /* Several of them beside each other were hard to read: one under the other. */
@@ -1497,10 +1638,6 @@
 
 /* An agent's accounts, and its models, stand under its name. */
 
-.f-set-agent > :is(.yl-set__note, .yl-room > .yl-acc__inner > .yl-set__note) {
-  padding: 0 var(--f-set-pad) 12px calc(var(--f-set-pad) + var(--f-set-lead));
-}
-
 .f-agentset-command {
   overflow: hidden;
   padding: 3px 8px;
@@ -1629,6 +1766,22 @@
 .f-set__body .f-visits__foot {
   min-height: 40px;
   padding: 6px 8px 6px var(--f-set-pad);
+}
+
+/* GitHub's accounts are being read (settings/GitHub.tsx): said a little later than it starts, so that
+   an answer that is there at once never flashes it. Its room is there from the first. */
+/* As tall as the first account, which has a name under its login. */
+.f-set__body .f-gh-under {
+  min-height: 53px;
+}
+
+.f-set__body .f-gh-under .yl-set__label {
+  color: var(--nd-text-2);
+  font-weight: 400;
+}
+
+.f-gh-under > * {
+  animation: yl-arrive var(--dur-page-in) ease 150ms backwards;
 }
 
 /* ---------- An agent's accounts (settings/Accounts.tsx) ---------- */
@@ -1800,23 +1953,24 @@
   --f-set-end: var(--f-set-pad);
 
   position: relative;
-  isolation: isolate;
 }
 
 .f-set__agents > .f-set-agent:has(> .f-set__go) {
   --f-set-end: var(--f-set-act);
 }
 
-.f-set__agents > .f-set-agent > .f-set__go {
+.f-set__body .f-set__agents > .f-set-agent > .f-set__go {
   position: static;
-  isolation: auto;
 }
 
-.f-set__agents > .f-set-agent > .f-set__go::before {
-  pointer-events: auto;
+.f-set__agents > .f-set-agent > .f-set__go > .yl-set__words::after {
+  content: '';
+  position: absolute;
+  inset: 0;
 }
 
 .f-set__agents .f-agentset-line {
+  position: relative;
   pointer-events: none;
 }
 

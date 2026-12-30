@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useSyncExternalStore } from 'react'
 import type { AgentId, ChatInfo } from '@yolren/contracts'
 import {
   accountOf,
@@ -11,10 +11,12 @@ import {
   useNow,
 } from './agents'
 import { toneOf } from './logo-tones'
+import { limitGroups } from './engine/agents/limit-words'
 import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { CloseIcon } from './pages/NavIcons'
+import { ago } from './when'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -59,14 +61,6 @@ export function Close({ onClose, label }: { onClose: () => void; label: string }
   )
 }
 
-const short = (label: string) =>
-  label
-    .replace(/^current session$/i, 'Session')
-    .replace(/(\d+)\s*-?\s*hours?(\s+limit)?/i, '$1h')
-    .replace(/weekly/i, 'Week')
-    .replace(/\s*limit$/i, '')
-    .replace(/\s*·\s*/g, ' ')
-
 export function StatusBand({
   agent: agentId,
   account,
@@ -107,45 +101,59 @@ export function StatusBand({
         <span className="yl-top__name">{on && agent ? shortNameOf(agent, on) : 'No account'}</span>
         {on?.plan && <span className="yl-top__plan">{planName(on.plan)}</span>}
       </span>
-      {on?.limits.map((limit) => {
-        // The share it had before its reset says nothing any more (LimitBar.tsx).
-        if (isElapsed(limit, now))
-          return (
-            <span key={limit.id} className="yl-top__item" title={`${limit.label}: reset passed`}>
-              <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
-                <circle cx="8" cy="8" r="6" pathLength={100} />
-              </svg>
-              <span className="yl-top__quiet">{short(limit.label)}</span>
-              <span className="yl-top__value">Unknown</span>
-            </span>
-          )
-        const { percent, text, high } = showLimit(limit, display)
-        return (
-          <span
-            key={limit.id}
-            className="yl-top__item"
-            data-high={high || undefined}
-            title={`${limit.label}: ${text}. ${resets(limit.resetsAt, now)}`.trim()}
-          >
-            <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
-              <circle cx="8" cy="8" r="6" pathLength={100} />
-              {percent > 0 && (
-                <circle
-                  cx="8"
-                  cy="8"
-                  r="6"
-                  pathLength={100}
-                  style={{ strokeDasharray: `${percent} 100` }}
-                />
-              )}
-            </svg>
-            <span className="yl-top__quiet">{short(limit.label)}</span>
-            <span className="yl-top__value">
-              {percent}%<span className="yl-sr"> {display}</span>
-            </span>
-          </span>
-        )
-      })}
+      {on &&
+        limitGroups(on.limits).map(({ family, limits }) => (
+          <Fragment key={family}>
+            {family && <span className="yl-top__item yl-top__family">{family}</span>}
+            {limits.map(({ limit, word }) => {
+              // A limit of one model beside those of the plan: the first to go in a narrow chat.
+              const part = !family && limit.kind === 'model'
+              // The share it had before its reset says nothing any more (LimitBar.tsx).
+              if (isElapsed(limit, now))
+                return (
+                  <span
+                    key={limit.id}
+                    className="yl-top__item"
+                    data-part={part || undefined}
+                    title={`${limit.label}: reset passed`}
+                  >
+                    <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
+                      <circle cx="8" cy="8" r="6" pathLength={100} />
+                    </svg>
+                    <span className="yl-top__quiet">{word}</span>
+                    <span className="yl-top__value">Unknown</span>
+                  </span>
+                )
+              const { percent, text, high } = showLimit(limit, display)
+              return (
+                <span
+                  key={limit.id}
+                  className="yl-top__item"
+                  data-high={high || undefined}
+                  data-part={(part && !high) || undefined}
+                  title={`${limit.label}: ${text}. ${resets(limit.resetsAt, now)}`.trim()}
+                >
+                  <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
+                    <circle cx="8" cy="8" r="6" pathLength={100} />
+                    {percent > 0 && (
+                      <circle
+                        cx="8"
+                        cy="8"
+                        r="6"
+                        pathLength={100}
+                        style={{ strokeDasharray: `${percent} 100` }}
+                      />
+                    )}
+                  </svg>
+                  <span className="yl-top__quiet">{word}</span>
+                  <span className="yl-top__value">
+                    {percent}%<span className="yl-sr"> {display}</span>
+                  </span>
+                </span>
+              )
+            })}
+          </Fragment>
+        ))}
       {on && on.limits.length === 0 && (
         <span className="yl-top__item yl-top__quiet">
           {on.metered ? 'Billed by use' : 'Limits not read yet'}
@@ -165,7 +173,6 @@ export function StatusBand({
 
 export function GoalCard({ goal, onClear }: { goal: Goal; onClear: () => void }) {
   const now = useNow()
-  const mins = Math.round((now - goal.at) / 60_000)
   return (
     <div className="yl-over" role="note" aria-label="Goal">
       <div className="yl-over__card">
@@ -177,10 +184,7 @@ export function GoalCard({ goal, onClear }: { goal: Goal; onClear: () => void })
         <p className="yl-over__goal">{goal.text}</p>
       </div>
       <div className="yl-over__tray">
-        <span>
-          Set{' '}
-          {mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)}h ago`}
-        </span>
+        <span>Set {ago(goal.at, now)}</span>
         <span>The agent was told once</span>
       </div>
     </div>

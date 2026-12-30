@@ -529,6 +529,10 @@ const COMPUTER_ARGS = {
 const APP_NEVER =
   'never the mode, approvals or permissions, computer use, accounts or signing in or out, connections, MCP servers or skills, anything that costs money, updates, or another chat'
 
+/** What it takes. How many phrases and how long is the window's to say (features/home/face.ts). */
+const APP_TAKES =
+  "theme (system, light, dark), bulletLists (true, false) or homeWords (the phrases over New chat's box while its style is Dots or Braces: all that should stand there in one text with commas between, at most 8 of at most 32 characters each, or an empty text for the app's own)"
+
 const APP_TOOLS = [
   {
     name: 'app_read',
@@ -538,11 +542,11 @@ const APP_TOOLS = [
   },
   {
     name: 'app_change',
-    description: `Change one of ${PRODUCT_NAME}'s look and comfort settings, only when the person asked for it: theme (system, light, dark) or bulletLists (true, false). The change shows in the chat as a step with Undo. Not in a turn that only plans. It can change nothing else, notifications and what sending does while you work included: ${APP_NEVER}.`,
+    description: `Change one of ${PRODUCT_NAME}'s look and comfort settings, only when the person asked for it: ${APP_TAKES}. To add a phrase, read the ones there first and send them along. The change shows in the chat as a step with Undo. Not in a turn that only plans. It can change nothing else, notifications and what sending does while you work included: ${APP_NEVER}.`,
     inputSchema: {
       type: 'object',
       properties: {
-        key: { type: 'string', enum: ['theme', 'bulletLists'] },
+        key: { type: 'string', enum: ['theme', 'bulletLists', 'homeWords'] },
         value: { type: ['string', 'boolean'] },
       },
       required: ['key', 'value'],
@@ -1177,7 +1181,7 @@ export class AgentToolsEndpoint {
       const change = AppSettingChangeSchema.safeParse(asked)
       if (!change.success)
         return toolError(
-          `${PRODUCT_NAME} refuses this. app_change takes only theme (system, light, dark) or bulletLists (true, false); the person changes notifications and what sending does while you work in Settings themselves; ${APP_NEVER}. Tell the person where to change it in ${PRODUCT_NAME} instead.`,
+          `${PRODUCT_NAME} refuses this. app_change takes only ${APP_TAKES}; the person changes notifications and what sending does while you work in Settings themselves; ${APP_NEVER}. Tell the person where to change it in ${PRODUCT_NAME} instead.`,
         )
       // A turn that only plans changes nothing, whatever the engine's own plan mode allows.
       if (app.planning?.(caller))

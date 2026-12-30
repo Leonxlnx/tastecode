@@ -87,7 +87,7 @@ export function ProjectMenu({
           ? [
               {
                 id: 'delete',
-                label: 'Delete chats…',
+                label: 'Delete chats',
                 icon: <TrashIcon />,
                 confirm: { detail: deleteChatsDetail(chats.length), verb: 'Delete' },
                 onSelect: () => {
@@ -103,7 +103,7 @@ export function ProjectMenu({
           : []),
         {
           id: 'remove',
-          label: 'Remove from sidebar…',
+          label: 'Remove from sidebar',
           icon: <RemoveFolderIcon />,
           confirm: {
             title: 'Remove from sidebar?',

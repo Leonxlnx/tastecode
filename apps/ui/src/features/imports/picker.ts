@@ -9,7 +9,6 @@
  * 30 days. Search only narrows what is shown; it never changes what is chosen.
  */
 import type { ImportChat, ImportFolder, ImportsState, ImportSource } from '@yolren/contracts'
-import { WORDS } from '../../locale'
 
 export type Span = 'week' | 'month' | 'year' | 'all'
 
@@ -382,15 +381,4 @@ export function shortPath(label: string): string {
   const parts = label.split(sep)
   if (parts.length <= 4) return label
   return [parts[0], '…', ...parts.slice(-2)].join(sep)
-}
-
-/** "3 Dec", or "3 Dec 2024" outside this year. */
-export function dayOf(time: number, now: number): string {
-  const date = new Date(time)
-  const sameYear = date.getFullYear() === new Date(now).getFullYear()
-  return date.toLocaleDateString(WORDS, {
-    day: 'numeric',
-    month: 'short',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  })
 }

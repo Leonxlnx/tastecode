@@ -1,5 +1,6 @@
 import type { ProviderId, ProviderLimitSource } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
+import { accountRead } from './account-identity.js'
 import {
   parseLimitFailures,
   parseLimitIdentities,
@@ -109,5 +110,19 @@ describe('limit snapshot', () => {
       ],
     })
     expect([...parseLimitIdentities(malformed).keys()]).toEqual(['claude-code'])
+  })
+
+  it('reads a plan saved under its old name by the new one, so it is no other account', () => {
+    const saved = (plan: string) =>
+      parseLimitIdentities(
+        JSON.stringify({
+          version: 1,
+          sources: [],
+          identities: [{ provider: 'claude-code', signedIn: true, plan }],
+        }),
+      ).get('claude-code')
+    expect(saved('Max x20')?.plan).toBe('Ultra')
+    expect(saved('Max x5')?.plan).toBe('Max')
+    expect(accountRead(saved('Max x20'), { signedIn: true, plan: 'Ultra' }).switched).toBe(false)
   })
 })

@@ -4,9 +4,11 @@
    - In the chat, the row of the call that started one says, after what it was asked to do,
      whether it went to the background, whether it waits for you, its name, its work and its
      time (ticking while it runs): quiet text at the row's end, as a step's line counts are.
-   - In the right panel, Subagents lists them, running ones first, each a two-line row in
-     Background tasks' shape: its mark, its name and what it was asked, how it stands at the
-     end; under that the logo, name and model of the agent it runs on, and its work.
+   - In the right panel, Subagents has those at work on top, in a part of its own that stays in
+     sight: each a two-line row in Background tasks' shape, its mark, what it was asked and its
+     time; under that what it does now, its steps and its model. Below them those that ended,
+     a line each, under the message of yours that started them. What can be done with a row (Stop,
+     Show in the chat) takes the place of its time while it is pointed at.
      Pressing one opens its conversation, drawn as the side chat draws one, under a header
      with Back and, for one that can be stopped, Stop.
 
@@ -17,16 +19,33 @@
 .f-subagents-meta {
   display: inline-flex;
   flex: none;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
+  height: 20px;
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+/* On the base line of the words before them, as a step's note and time are (chat.css). */
+.f-subagents-meta::before {
+  content: '\200b';
+  margin-right: -6px;
+  font-size: 13px;
+}
+
+/* An agent can be called anything: a long name gives way, not the row's title or its time. */
+.f-subagents-who {
+  display: inline-block;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 .f-subagents-needs,
-.f-subagents-when[data-high] {
+.f-subagents-doing[data-high] {
   color: var(--yl-warn);
 }
 
@@ -35,6 +54,13 @@
 }
 
 /* ---------- The list ---------- */
+.f-subagents-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .f-subagents-list {
   display: flex;
   flex-direction: column;
@@ -42,35 +68,96 @@
   padding: 0 8px 16px;
 }
 
-/* With no header over it (nothing running), the list keeps clear of the tab strip. */
-.yl-pane__body:first-child > .f-subagents-list,
-.yl-room:not([data-open]) + .yl-pane__body > .f-subagents-list {
+/* With no header over it (nothing at work), the list keeps clear of the tab strip. */
+.f-subagents-pane:first-child > .f-subagents-list:first-child,
+.yl-room:not([data-open]) + .f-subagents-pane > .f-subagents-list:first-child {
   padding-top: 10px;
 }
 
-.f-subagents-group {
+/* Those at work: as tall as they are, and with many of them a part that scrolls by itself, so the
+   ones that ended keep their place under it. The rows that go on below fade out into the gap,
+   which is all that fades once it is scrolled to its end. */
+.f-subagents-list.f-subagents-now {
+  flex: 0 1 auto;
+  max-height: 58%;
+  padding-bottom: 14px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
+
+.f-subagents-now[data-alone] {
+  max-height: none;
+}
+
+/* One of your messages, over the helpers it started. */
+.f-subagents-ask {
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.f-subagents-group {
   margin: 0;
-  padding: 12px 10px 5px;
+  font: inherit;
+}
+
+.f-subagents-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
   color: var(--nd-text-3);
-  font: 500 12px / 16px var(--font-ui);
-}
-
-.f-subagents-group:first-child {
-  padding-top: 4px;
-}
-
-.f-subagents-count {
-  font-weight: 400;
+  font: 400 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.f-subagents-fold > .f-subagents-mark {
+  margin-right: 2px;
+  color: inherit;
+}
+
+/* The drawing points down: to the row's words while it is closed. */
+.f-subagents-chev {
+  rotate: -90deg;
+  transition: rotate 160ms var(--nd-glide);
+}
+
+.f-subagents-fold[aria-expanded='true'] .f-subagents-chev {
+  rotate: none;
+}
+
+.f-subagents-asked {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-subagents-fold:is([aria-expanded='true'], :hover) .f-subagents-asked {
+  color: var(--nd-text);
+}
+
+.f-subagents-at,
+.f-subagents-count {
+  flex: none;
+}
+
+.f-subagents-item {
+  position: relative;
 }
 
 .f-subagents-row {
   /* Its hover card (yl-hov) grows in as a task row's does. */
   --yl-hover-from: 0.965 0.9;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   width: 100%;
   min-width: 0;
@@ -80,7 +167,7 @@
   text-align: left;
 }
 
-.f-subagents-row:focus-visible {
+:is(.f-subagents-row, .f-subagents-fold, .f-subagents-tool):focus-visible {
   outline: 1.5px solid var(--nd-text);
   outline-offset: -1px;
 }
@@ -91,10 +178,10 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  color: var(--nd-text-2);
+  color: var(--nd-text-3);
 }
 
-.f-subagents-row[data-state='running'] .f-subagents-mark {
+.f-subagents-item[data-state='running'] .f-subagents-mark {
   color: var(--nd-text);
 }
 
@@ -110,25 +197,25 @@
 .f-subagents-line {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
 .f-subagents-name {
-  flex: none;
-  max-width: 70%;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  color: var(--nd-text);
-  font: 500 12.5px / 16px var(--font-ui);
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.f-subagents-row:is([data-state='done'], [data-state='stopped']) .f-subagents-name {
-  color: var(--nd-text-2);
+.f-subagents-item[data-state='running'] .f-subagents-name {
+  color: var(--nd-text);
+  font-weight: 500;
 }
 
-.f-subagents-task,
 .f-subagents-when,
 .f-subagents-line {
   color: var(--nd-text-3);
@@ -136,40 +223,79 @@
   font-variant-numeric: tabular-nums;
 }
 
-.f-subagents-about,
-.f-subagents-task {
+.f-subagents-doing {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  animation: yl-arrive 160ms ease-out backwards;
 }
 
-/* The agent it runs on: its logo beside its name. */
-.f-subagents-source {
-  align-items: center;
-  gap: 6px;
+.f-subagents-line > .f-subagents-facts {
+  flex: 0 1 auto;
+  max-width: 62%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.f-subagents-source > .yl-logo,
-.f-subagents-status > .yl-logo {
-  flex: none;
-  width: 13px;
-  height: 13px;
-}
-
+/* Wide enough for the two buttons that stand here while the row is pointed at. */
 .f-subagents-when {
   flex: none;
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
+  min-width: 50px;
+  text-align: right;
 }
 
-/* Why a failed one did, on a line of its own under its task. */
+.f-subagents-tools {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  display: flex;
+  opacity: 0;
+}
+
+/* The time gives its place to the buttons, and is still read out with the row. Not for the focus a
+   click leaves behind: the time would stay away once the pointer has gone. */
+.f-subagents-item:is(:hover, :has(:focus-visible)) > .f-subagents-tools {
+  opacity: 1;
+}
+
+.f-subagents-item:is(:hover, :has(:focus-visible)) .f-subagents-when {
+  opacity: 0;
+}
+
+.f-subagents-tool {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+}
+
+.f-subagents-tool:hover {
+  color: var(--nd-text);
+}
+
+/* The row keeps its hover card while the pointer is on one of its buttons. */
+.nd .f-subagents-item:hover > .f-subagents-row::before {
+  opacity: 1;
+  scale: 1;
+}
+
+/* Why a failed one did, or why it wasn't stopped, on a line of its own. */
 .f-subagents-why {
   display: block;
   overflow: hidden;
-  color: var(--nd-text-2);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.f-subagents-more {
+  align-self: flex-start;
+  margin: 2px 0 4px 26px;
 }
 
 /* ---------- One helper ---------- */
@@ -196,6 +322,12 @@
   font: 400 12px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+/* Its words break beside the logo, not under it. */
+.f-subagents-status > span:last-child {
+  flex: 1 1 0;
+  min-width: min(100%, 180px);
 }
 
 .f-subagents-section {

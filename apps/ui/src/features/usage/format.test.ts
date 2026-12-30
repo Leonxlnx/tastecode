@@ -1,7 +1,6 @@
 import type { UsageSlot } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import {
-  ago,
   axisTicks,
   dayText,
   formatTokens,
@@ -40,8 +39,9 @@ describe('the usage page’s words', () => {
   it('names days and weeks, with the year only when it isn’t the reference year', () => {
     expect(dayText('2026-10-03', 2026)).toBe('Oct 3')
     expect(dayText('2026-10-03', 2026, true)).toBe('Sat, Oct 3')
-    expect(dayText('2025-10-03', 2026)).toBe('Oct 3, 2025')
+    expect(dayText('2025-10-03', 2026)).toBe('Oct 3 2025')
     expect(rangeText('2026-10-06', '2026-10-12', 2026)).toBe('Oct 6 – 12')
+    expect(rangeText('2025-10-06', '2025-10-12', 2026)).toBe('Oct 6 – 12 2025')
     expect(rangeText('2026-09-29', '2026-10-05', 2026)).toBe('Sep 29 – Oct 5')
   })
 
@@ -83,12 +83,7 @@ describe('the usage page’s words', () => {
     expect(axisTicks(weeks, 7)).toEqual([{ index: 1, label: 'Dec' }])
   })
 
-  it('says how long ago, and lists names as a sentence does', () => {
-    const now = 1_800_000_000_000
-    expect(ago(now - 20_000, now)).toBe('just now')
-    expect(ago(now - 5 * 60_000, now)).toBe('5 min ago')
-    expect(ago(now - 3 * 3_600_000, now)).toBe('3 h ago')
-    expect(ago(now - 2 * 86_400_000, now)).toBe('2 days ago')
+  it('lists names as a sentence does', () => {
     expect(listText(['Codex'])).toBe('Codex')
     expect(listText(['Claude Code', 'Codex', 'Grok'])).toBe('Claude Code, Codex and Grok')
   })

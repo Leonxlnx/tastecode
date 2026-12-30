@@ -67,6 +67,11 @@
   transition: --yl-on-x 320ms var(--nd-glide);
 }
 
+/* In front of the page the panel makes the room (desktop.css, .yl-page). */
+.nd:is([data-wide], [data-cramped]) .yl-panel__card {
+  padding-top: var(--yl-said-h);
+}
+
 .nd .nd-views {
   right: max(
     calc(var(--yl-controls-w) + var(--nd-card-inset) + 36px),
@@ -2832,6 +2837,7 @@
 }
 
 .yl-task[data-status='done'] .yl-task__command,
+.yl-task[data-status='ended'] .yl-task__command,
 .yl-task[data-status='stopped'] .yl-task__command {
   color: var(--nd-text-2);
 }
@@ -2921,6 +2927,13 @@
   font: 500 13px / 18px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.yl-runs__when {
+  flex: none;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 .yl-runs__said {
@@ -4965,6 +4978,12 @@ section + section > .yl-filter__group {
 
 .yl-filter__list .yl-tree__row {
   padding-left: 10px;
+}
+
+/* A found file is known by its name: the folder beside it gives way first, as in Changes. */
+.yl-filter__name {
+  flex: none;
+  max-width: 62%;
 }
 
 .yl-filter__dir {

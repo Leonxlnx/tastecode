@@ -9,7 +9,7 @@ import type { DomainEvent, Item, MethodName, ResultOf, Subagent } from '../core/
 import { createEmitter } from '../core/emitter'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
-import { createHelpersService, SAVED_POLL_MS } from './service'
+import { createHelpersService, SAVED_POLL_MS, STOP_WAIT_MS } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -40,7 +40,7 @@ const source = (provider: 'codex' | 'claude-code', saved: boolean): Source => ({
     approvals: true,
     images: true,
     subagents: 'progress',
-    ...(saved ? { subagentTranscript: true } : {}),
+    ...(saved ? { subagentTranscript: true, subagentStop: true } : {}),
   },
   models: [],
   modelsState: 'ready',
@@ -207,6 +207,7 @@ describe('chat.helpers', () => {
         tools: 2,
         agent: 'codex',
         model: 'gpt-6-luna',
+        modelName: 'gpt-6-luna',
         on: 'Codex · gpt-6-luna',
         at: 1000,
       },
@@ -241,6 +242,7 @@ describe('chat.helpers', () => {
         tools: 5,
         agent: 'codex',
         model: 'gpt-6-luna',
+        modelName: 'gpt-6-luna',
         on: 'Codex · gpt-6-luna',
         at: 1000,
         ms: 41_000,
@@ -331,6 +333,7 @@ describe('chat.helpers', () => {
         source: 'claude-code',
         agent: 'claude-code',
         model: 'sonnet',
+        modelName: 'sonnet',
         on: 'Claude Code · sonnet · Default',
         transcript: 'live',
       },
@@ -411,6 +414,108 @@ describe('chat.helpers', () => {
       agent: 'claude-code',
       on: 'Claude Code · Model not reported',
     })
+  })
+})
+
+describe('chat.helperStop', () => {
+  const running = (thread: string, subagent: Subagent) => ({
+    'thread.history': () => ({
+      events: [
+        { seq: 1, event: turn(thread) },
+        { seq: 2, event: { type: 'item.started', item: call('c1', subagent) } },
+      ],
+      running: true,
+      page: { olderCursor: null, snapshotSeq: 2 },
+    }),
+  })
+  const watched = async (thread: string, answers: Answers) => {
+    const all = engine(answers)
+    all.send({ type: 'chat.watch' })
+    await wait()
+    all.send({ type: 'chat.open', chat: thread })
+    await wait()
+    all.send({ type: 'chat.helpers', chat: thread, watch: true })
+    await wait(30)
+    return { ...all, now: () => all.lists(thread).at(-1)!.helpers[0]! }
+  }
+
+  it('ends one of an agent’s own while the chat goes on, and says so until it has', async () => {
+    const { send, now, asked, transport } = await watched('th-2', {
+      ...running('th-2', agent()),
+      'thread.stopSubagent': () => ({}),
+    })
+    expect(now()).toMatchObject({ stops: true })
+    send({ type: 'chat.helperStop', chat: 'th-2', items: ['c1'] })
+    // Pressed twice, it is asked for once.
+    send({ type: 'chat.helperStop', chat: 'th-2', items: ['c1'] })
+    await wait(30)
+    expect(now()).toMatchObject({ state: 'running', stopping: true })
+    expect(asked('thread.stopSubagent')).toEqual([{ threadId: 'th-2', itemId: 'c1' }])
+    expect(asked('thread.interrupt')).toEqual([])
+    transport.emit('thread.event', {
+      threadId: 'th-2',
+      seq: 3,
+      event: {
+        type: 'item.completed',
+        item: call('c1', agent({ state: 'interrupted' }), 'completed'),
+      },
+    })
+    await wait(60)
+    expect(now().state).toBe('stopped')
+    expect(now()).not.toHaveProperty('stopping')
+    expect(now()).not.toHaveProperty('stops')
+  })
+
+  it('says why one was not stopped, and lets it be tried again', async () => {
+    const { send, now } = await watched('th-2', {
+      ...running('th-2', agent()),
+      'thread.stopSubagent': () => {
+        throw new Error('no such task')
+      },
+    })
+    send({ type: 'chat.helperStop', chat: 'th-2', items: ['c1'] })
+    await wait(60)
+    expect(now()).toMatchObject({ stops: true, problem: 'Not stopped: no such task' })
+    expect(now()).not.toHaveProperty('stopping')
+  })
+
+  it('lets one be stopped again that still runs long after its Stop was taken', async () => {
+    const { send, now, asked } = await watched('th-2', {
+      ...running('th-2', agent()),
+      'thread.stopSubagent': () => ({}),
+    })
+    send({ type: 'chat.helperStop', chat: 'th-2', items: ['c1'] })
+    await wait(STOP_WAIT_MS - 100)
+    expect(now()).toMatchObject({ stopping: true })
+    await wait(200)
+    expect(now()).toMatchObject({ stops: true, problem: 'Not stopped: it still runs.' })
+    expect(now()).not.toHaveProperty('stopping')
+    send({ type: 'chat.helperStop', chat: 'th-2', items: ['c1'] })
+    await wait(30)
+    expect(asked('thread.stopSubagent')).toHaveLength(2)
+  })
+
+  it('offers none where the agent cannot end one alone', async () => {
+    const { send, now, asked } = await watched('th-1', running('th-1', agent()))
+    expect(now()).not.toHaveProperty('stops')
+    send({ type: 'chat.helperStop', chat: 'th-1', items: ['c1'] })
+    await wait(30)
+    expect(asked('thread.stopSubagent')).toEqual([])
+  })
+
+  it('stops one TasteCode started in its own chat', async () => {
+    const own = agent({ threadId: 'kid-1', provider: 'codex' })
+    const { send, now, asked } = await watched('th-1', {
+      ...running('th-1', own),
+      'thread.subagents': () => ({
+        subagents: [{ itemId: 'c1', createdAt: 1000, subagent: own }],
+      }),
+      'thread.interrupt': () => ({}),
+    })
+    expect(now()).toMatchObject({ stops: true })
+    send({ type: 'chat.helperStop', chat: 'th-1', items: ['c1'] })
+    await wait(30)
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'kid-1' }])
   })
 })
 

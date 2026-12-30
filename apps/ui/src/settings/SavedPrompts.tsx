@@ -11,6 +11,8 @@ import { removePrompt, savePrompt, typedName, usePrompts } from '../features/pro
 import { PlusIcon, RunningIcon, SlashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
+import { whenCut } from './cut'
+import { useEscapeCloses } from './escape'
 import { useInSight, Words } from './parts'
 import '../styles/features/prompts.css'
 
@@ -30,8 +32,9 @@ export function SavedPrompts() {
     setAdding(false)
     setEditing(null)
   }, [])
-  if (!prompts.known || !prompts.available) return null
   const formOpen = adding || editing !== null
+  useEscapeCloses(formOpen, close)
+  if (!prompts.known || !prompts.available) return null
   return (
     <>
       <Heading title="Saved prompts">
@@ -88,6 +91,7 @@ export function SavedPrompts() {
 function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void }) {
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
+  useEscapeCloses(asking, () => setAsking(false))
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -102,7 +106,7 @@ function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void
           <span className="yl-set__icon">
             <SlashIcon />
           </span>
-          <span className="yl-set__name" title={prompt.name}>
+          <span className="yl-set__name" {...whenCut(prompt.name)}>
             {prompt.name}
           </span>
           <span className="yl-set__state">/{typedName(prompt.name)}</span>
@@ -153,10 +157,14 @@ function PromptForm({
   const [text, setText] = useState(editing?.text ?? '')
   // Closes once what it sent is kept, and stays with its words where that was refused.
   const sent = useRef<PromptsState | null>(null)
+  // The reason of the last refusal is kept, also of a form that has been closed: only what came of
+  // this one is said in it.
+  const [refused, setRefused] = useState(false)
   useEffect(() => {
     if (!sent.current || prompts === sent.current || prompts.saving) return
     sent.current = null
-    if (!prompts.failed) onDone()
+    if (prompts.failed) setRefused(true)
+    else onDone()
   }, [prompts, onDone])
   const ok = name.trim() !== '' && text.trim() !== '' && !prompts.saving
   const form = useRef<HTMLFormElement>(null)
@@ -177,16 +185,16 @@ function PromptForm({
         })
       }}
     >
-      <Field label="Name" value={name} placeholder="Review" focus onChange={setName} />
+      <Field label="Name" value={name} placeholder="For example: Review" focus onChange={setName} />
       <Words
         label="Prompt"
         value={text}
-        placeholder="Review the changes and list what needs a fix."
+        placeholder="For example: Review the changes and list what needs a fix."
         max={TEXT_MAX}
         onChange={setText}
       />
       <Fold>
-        {prompts.failed && (
+        {refused && prompts.failed && (
           <p className="yl-set__note yl-set__note--error" role="alert">
             {prompts.failed}
           </p>

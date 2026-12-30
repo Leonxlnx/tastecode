@@ -70,6 +70,14 @@ function phrasesIn(kept: unknown): readonly string[] {
 export const phrasesOf = (words: readonly string[]): readonly string[] =>
   words.length ? words : PHRASES
 
+/** As one text with commas between, and as `words` again; undefined when one of them has no place there. */
+export const phrasesText = (words: readonly string[]) => phrasesOf(words).join(', ')
+export function wordsIn(text: string): readonly string[] | undefined {
+  const all = text.split(/[,\n]/).flatMap((one) => one.trim() || [])
+  if (phrasesIn(all).join() !== all.join()) return undefined
+  return all.join() === PHRASES.join() ? [] : all
+}
+
 const KEY = 'yolren.home.face'
 
 const within = (value: unknown, { min, max }: { min: number; max: number }, or: number) =>

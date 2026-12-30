@@ -469,6 +469,60 @@ describe('a Codex subagent’s own transcript', () => {
     }
   })
 
+  it('holds only the newest work of a very long one, and tells how much is older', async () => {
+    const steps = Array.from({ length: 200 }, (_, at) => at)
+    const step = (at: number, output = `${at} ${'x'.repeat(2_000)}`) => [
+      // One turn, and the next, and a word in between that is saved in two ways.
+      ...(at === 90 ? [line(0, 'event_msg', { type: 'task_started', turn_id: 'next' })] : []),
+      line(0, 'response_item', {
+        type: 'function_call',
+        call_id: `c${at}`,
+        name: 'exec_command',
+        arguments: '{"cmd":"x"}',
+      }),
+      line(0, 'response_item', { type: 'function_call_output', call_id: `c${at}`, output }),
+      ...(at % 10 === 0
+        ? [
+            line(0, 'event_msg', { type: 'agent_message', message: `Step ${at}` }),
+            line(0, 'response_item', {
+              type: 'message',
+              role: 'assistant',
+              content: [{ type: 'output_text', text: `Step ${at}` }],
+            }),
+          ]
+        : []),
+    ]
+    const records = [...rollout(), ...steps.flatMap((at) => step(at))].map((record, ordinal) => ({
+      ...(record as object),
+      ordinal,
+    }))
+    const { root, file } = await home(records)
+    const source = createCodexHistorySource({ codexHome: root, heldCharacters: 60_000 })
+    const read = async () => {
+      let older = 0
+      const items = await source.readSubagentTranscript!(parentSession, spawnRow(), (count) => {
+        older = count
+      })
+      return { items, older }
+    }
+    const all = await transcript((await home(records)).root)
+    expect(all.length).toBeGreaterThan(200)
+
+    const first = await read()
+    expect(JSON.stringify(first.items).length).toBeLessThan(120_000)
+    expect(first.items.length + first.older).toBe(all.length)
+    const newest = first.items.filter(({ role }) => role !== 'user')
+    expect(newest.length).toBeGreaterThan(10)
+    expect(newest).toEqual(all.slice(-newest.length))
+    // An unchanged file is answered from memory, and one that grew is read anew.
+    expect(await read()).toEqual(first)
+    const more = step(200).map((record, at) => ({ ...(record as object), ordinal: 9_000 + at }))
+    await appendFile(file, more.map((record) => `${JSON.stringify(record)}\n`).join(''))
+    const next = await read()
+    expect(next.items.at(-1)?.text).toBe('Step 200')
+    expect(next.items.length + next.older).toBe(all.length + 2)
+  })
+
   it('skips hashing a snapshot with an unterminated final row', async () => {
     const { root, file } = await home(rollout())
     await transcript(root)

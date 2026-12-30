@@ -87,4 +87,15 @@ describe('the sidebar rows', () => {
     expect(mark.hasAttribute('data-away')).toBe(true)
     expect(mark.style.visibility).toBe('')
   })
+
+  it('has the mark as tall as a row while the row it stands behind is still opening', () => {
+    const tall = vi
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute('aria-current') === 'page' ? 2 : 28
+      })
+    act(() => root.render(<ModuleNav active="waiting" onSelect={() => {}} />))
+    expect(page.querySelector<HTMLElement>('.yl-nav__card')!.style.height).toBe('28px')
+    tall.mockRestore()
+  })
 })

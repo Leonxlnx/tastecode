@@ -3,6 +3,7 @@
  * itself, with "I want" in it already, and pictures to go by.
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useAgents } from '../../agents'
 import { PlusIcon, RunningIcon } from '../../icons'
 import { useLinger } from '../../linger'
 import { reducedMotion } from '../../pages/motion'
@@ -16,13 +17,14 @@ import {
   picturesOf,
   redraw,
   removeDrawing,
-  seesPictures,
   stopDrawing,
   takeBack,
   tryAgain,
   wishOf,
 } from './make'
 import { MOST_PICTURES, pictureFrom, whyNot, type Picture } from './pictures'
+import { seesPictures, useWhoIsAsked, type Who } from './who'
+import { WhoAsks } from './WhoAsks'
 
 export interface Asked {
   text: string
@@ -63,12 +65,14 @@ function Wish({
   const picker = useRef<HTMLInputElement>(null)
   const [note, setNote] = useState('')
   const [over, setOver] = useState(false)
-  const sees = seesPictures()
+  const who = useWhoIsAsked()
+  const { complete } = useAgents()
+  const sees = seesPictures(who)
   const pictures = useLinger(asked.pictures, (one) => one.id, 200)
 
   const add = async (files: readonly File[]) => {
     if (!files.length) return
-    if (!sees) return setNote('This agent can’t look at pictures.')
+    if (!sees) return setNote(`${who!.name} can’t look at pictures.`)
     const room = MOST_PICTURES - asked.pictures.length
     if (files.length > room) setNote(`Up to ${MOST_PICTURES} pictures.`)
     else setNote('')
@@ -123,11 +127,15 @@ function Wish({
   const send = () => {
     const wish = wishOf(asked.text)
     if (!wish) return
+    if (!who && complete) return setNote('Choose a model first.')
     if (mayAsk(wish)) return onSend(wish, sees ? asked.pictures : [])
     setNote('Not with that word. Say it another way.')
     shake(form.current?.querySelector('.f-wish__words'))
     field.current?.focus({ preventScroll: true })
   }
+  // Added while another one was chosen.
+  const blind = !sees && asked.pictures.length > 0
+  const said = note || (blind ? `${who!.name} can’t look at pictures. It goes by your words.` : '')
   return (
     <form
       ref={form}
@@ -145,32 +153,34 @@ function Wish({
       }}
     >
       <div className="f-wish__words">
-        <span className="f-wish__lead">I want</span>
-        <textarea
-          ref={field}
-          rows={1}
-          value={asked.text}
-          placeholder={hint}
-          maxLength={400}
-          aria-label={label}
-          onChange={(e) => {
-            const text = e.target.value
-            setNote('')
-            onAsked((now) => ({ ...now, text }))
-          }}
-          onPaste={(e) => {
-            const files = picturesAmong(e.clipboardData.files)
-            // Beside words, a picture is only how a program copies them.
-            if (!files.length || e.clipboardData.getData('text/plain').trim()) return
-            e.preventDefault()
-            void add(files)
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
-            e.preventDefault()
-            send()
-          }}
-        />
+        <div className="f-wish__field">
+          <span className="f-wish__lead">I want</span>
+          <textarea
+            ref={field}
+            rows={1}
+            value={asked.text}
+            placeholder={hint}
+            maxLength={400}
+            aria-label={label}
+            onChange={(e) => {
+              const text = e.target.value
+              setNote('')
+              onAsked((now) => ({ ...now, text }))
+            }}
+            onPaste={(e) => {
+              const files = picturesAmong(e.clipboardData.files)
+              // Beside words, a picture is only how a program copies them.
+              if (!files.length || e.clipboardData.getData('text/plain').trim()) return
+              e.preventDefault()
+              void add(files)
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              send()
+            }}
+          />
+        </div>
       </div>
       <div className="f-wish__row">
         {sees && (
@@ -199,7 +209,13 @@ function Wish({
           </>
         )}
         {pictures.map(({ key, item, gone }) => (
-          <span key={key} className="f-shot" data-gone={gone || undefined} inert={gone}>
+          <span
+            key={key}
+            className="f-shot"
+            data-gone={gone || undefined}
+            data-off={!sees || undefined}
+            inert={gone}
+          >
             <img src={item.url} alt="A picture to go by" draggable={false} />
             <button
               type="button"
@@ -219,13 +235,14 @@ function Wish({
           <p key="over" className="f-wish__note">
             Drop it to go by it
           </p>
-        ) : note ? (
-          <p key={note} className="f-wish__note" role="status">
-            {note}
+        ) : said ? (
+          <p key={said} className="f-wish__note" role="status">
+            {said}
           </p>
         ) : (
           children
         )}
+        <WhoAsks onPicked={() => field.current?.focus({ preventScroll: true })} />
       </div>
     </form>
   )
@@ -279,6 +296,18 @@ export function MakeOne({
   )
 }
 
+/** What is done and who does it: a long wish gives way, who does it never does. */
+function Doing({ what, wish, by }: { what: string; wish: string; by: Who | undefined }) {
+  return (
+    <>
+      <span>
+        {what} <b>{wish}</b>
+      </span>{' '}
+      {by && <span className="f-drawing__by">with {by.name}</span>}
+    </>
+  )
+}
+
 /** How far a drawing is, or what is to be another way about it. */
 export function DrawnOne({
   one,
@@ -292,6 +321,7 @@ export function DrawnOne({
   /** Nothing was there of it yet: with what was asked for, to ask for it another way. */
   onStopped: (asked: Asked) => void
 }) {
+  const again = useRef<HTMLButtonElement>(null)
   const remove = (
     <button type="button" className="f-act" onClick={() => removeDrawing(one)}>
       Delete
@@ -302,10 +332,11 @@ export function DrawnOne({
       <div className="f-drawing" role="status">
         <p className="f-drawing__says">
           <RunningIcon kind="chase" />
-          <span>
-            {one.change ? 'Changing it: ' : 'Drawing '}
-            <b>{one.change ?? one.wish}</b>
-          </span>
+          <Doing
+            what={one.change ? 'Changing it:' : 'Drawing'}
+            wish={one.change ?? one.wish}
+            by={one.by}
+          />
         </p>
         <p className="f-drawing__more">
           {one.change
@@ -343,10 +374,17 @@ export function DrawnOne({
           {lost && ' Its pictures are gone, so it would go by your words.'}
         </p>
         <div className="f-drawing__acts">
-          <button type="button" className="f-act" data-main="" onClick={() => tryAgain(one)}>
+          <button
+            ref={again}
+            type="button"
+            className="f-act"
+            data-main=""
+            onClick={() => tryAgain(one)}
+          >
             Try again
           </button>
           {remove}
+          <WhoAsks onPicked={() => again.current?.focus({ preventScroll: true })} />
         </div>
       </div>
     )

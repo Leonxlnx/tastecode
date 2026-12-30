@@ -428,6 +428,25 @@ describe('Codex activity items', () => {
     ).toMatchObject({ type: 'tool_call', text: 'web search\n{"query":"vite hmr css"}' })
   })
 
+  it('says a page it opened or looked through is one, not a search for its address', () => {
+    const text = (query: string, action: unknown) =>
+      mapThreadItem(
+        CodexThreadItemSchema.parse({ type: 'webSearch', id: 'search-1', query, action }),
+        context,
+      ).text
+    const url = 'https://vite.dev/guide'
+    expect(text(url, { type: 'openPage', url })).toBe(`web search\n{"url":"${url}"}`)
+    expect(text(`'hmr' in ${url}`, { type: 'findInPage', url, pattern: 'hmr' })).toBe(
+      `web search\n{"url":"${url}","pattern":"hmr"}`,
+    )
+    expect(text('vite hmr', { type: 'search', query: 'vite hmr', queries: null })).toBe(
+      'web search\n{"query":"vite hmr"}',
+    )
+    // An action not known yet leaves what Codex says of it.
+    expect(text('vite hmr', 'later')).toBe('web search\n{"query":"vite hmr"}')
+    expect(text('', { type: 'openPage', url: null })).toBe('web search')
+  })
+
   it('renders a patch as one unified diff with per-file headers and line counts', () => {
     const raw = CodexThreadItemSchema.parse({
       type: 'fileChange',

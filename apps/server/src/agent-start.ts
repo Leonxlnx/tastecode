@@ -5,8 +5,9 @@
  * An adapter marks such an error with `startExitCode` (the exit code of a process that ended
  * before it answered its start without one of the refusals it words itself) and, when the
  * process wrote something, `startExitDetail` (its last line, redacted as the adapter redacts).
- * Every other error, a refusal the agent words itself included, goes on unchanged. The name is
- * the chat's agent as the app shows it.
+ * A program that is not there at all (`spawn … ENOENT`) says that. Every other error, a refusal
+ * the agent words itself included, goes on unchanged. The name is the chat's agent as the app
+ * shows it.
  */
 
 /** The property an adapter sets on a start that ended with its process gone. */
@@ -39,6 +40,19 @@ export function startExitCode(error: unknown): number | undefined {
   return startExit(error)?.code
 }
 
+/** Whether the agent's program could not be found when it was to be started. */
+function isMissingProgram(error: unknown): boolean {
+  for (let current = error, depth = 0; depth < 5; depth += 1) {
+    if (!(current instanceof Error)) return false
+    const { code, syscall, cause } = current as NodeJS.ErrnoException & { cause?: unknown }
+    if (code === 'ENOENT' && syscall?.startsWith('spawn')) return true
+    // An SDK that words the failure itself keeps only the text of it.
+    if (/\bspawn\b.+\bENOENT\b/.test(current.message)) return true
+    current = cause
+  }
+  return false
+}
+
 /** One line of the agent's words: no control characters, cut at about 200 characters. */
 function oneLine(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -59,6 +73,11 @@ function oneLine(value: unknown): string | undefined {
 /** `error` in the words a failed send shows when the agent never started; else `error` itself. */
 export function agentStartFailure<Cause>(error: Cause, agentName: string): Cause | Error {
   const exit = startExit(error)
+  if (!exit && isMissingProgram(error))
+    return new Error(
+      `${agentName} isn't installed on this computer, or can't be found. Check it in Settings › Agents.`,
+      { cause: error },
+    )
   if (!exit) return error
   const head = `${agentName} couldn't start (it exited with code ${exit.code})`
   const said = exit.detail

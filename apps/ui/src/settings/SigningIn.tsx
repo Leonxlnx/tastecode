@@ -6,6 +6,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Agent, AgentAccount } from '@yolren/contracts'
 import { cancelSignIn } from '../agents'
+import { CopyCode } from '../CopyCode'
 import { Fold } from '../Fold'
 import { RunningIcon } from '../icons'
 
@@ -48,16 +49,7 @@ export function SigningIn({ agent, account }: { agent: Agent; account: AgentAcco
         </button>
         {terminal && (
           <span className="f-acc-in__more">
-            {code && (
-              <button
-                className="f-acc-code"
-                title="Copy the code"
-                aria-label={`Copy the code ${code}`}
-                onClick={() => void navigator.clipboard?.writeText(code)}
-              >
-                {code}
-              </button>
-            )}
+            {code && <CopyCode code={code} className="f-acc-code" />}
             {url && (
               <button className="yl-set__btn" onClick={() => openPage(url)}>
                 Open the page again

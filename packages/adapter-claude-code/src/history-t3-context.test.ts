@@ -53,3 +53,10 @@ it('leaves a prompt that only writes about that text alone', () => {
   const quoted = '<t3_context version="1">x</t3_context>\nWhy is this in my prompt?'
   expect(withoutT3Context(quoted)).toEqual({ text: quoted, files: [] })
 })
+
+it('is quick with a prompt that holds a long run of blanks', () => {
+  const pasted = `before${' '.repeat(100_000)}after`
+  const from = performance.now()
+  expect(withoutT3Context(pasted)).toEqual({ text: pasted, files: [] })
+  expect(performance.now() - from).toBeLessThan(2_000)
+})

@@ -1,5 +1,5 @@
 import type { Item } from '@harness/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ClaudeEventSchema,
   contextTokens,
@@ -538,12 +538,16 @@ describe('tool results meant only for the model', () => {
 })
 
 describe('the time a command gets', () => {
-  it('is the one its call names, else what Claude Code gives it', () => {
+  it('is the one its call names, else its setting; none where neither says', () => {
     const command = 'pnpm test'
     expect(toolUseItemFields('Bash', { command, timeout: 600_000 })).toMatchObject({
       timeoutMs: 600_000,
     })
-    expect(toolUseItemFields('Bash', { command })).toMatchObject({ timeoutMs: 120_000 })
+    // Claude's own settings file can say something else than its documented two minutes.
+    expect(toolUseItemFields('Bash', { command })).toEqual({ type: 'command', command })
+    vi.stubEnv('BASH_DEFAULT_TIMEOUT_MS', '300000')
+    expect(toolUseItemFields('Bash', { command })).toMatchObject({ timeoutMs: 300_000 })
+    vi.unstubAllEnvs()
     const behind = { command, run_in_background: true }
     expect(toolUseItemFields('Bash', behind)).not.toHaveProperty('timeoutMs')
   })
@@ -607,7 +611,6 @@ describe('a shell call that has not brought its command yet', () => {
     expect(toolUseItemFields('PowerShell', { command: 'Get-ChildItem' })).toEqual({
       type: 'command',
       command: 'Get-ChildItem',
-      timeoutMs: 120_000,
     })
   })
 })

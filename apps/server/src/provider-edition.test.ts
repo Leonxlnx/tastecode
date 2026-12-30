@@ -31,7 +31,7 @@ describe('build edition', () => {
     expect(providerOffered('pi')).toBe(true)
   })
 
-  it('offers the v1 roster in a dev build: no Pi, no agents through ACP', async () => {
+  it('offers the v1 roster in a dev build, the agents through ACP among it, but no Pi', async () => {
     takeEdition({ HARNESS_EDITION: 'dev' })
     const listed = await detectProviders(everything())
     expect(listed.map((status) => status.id)).toEqual([
@@ -41,12 +41,19 @@ describe('build edition', () => {
       'cursor',
       'opencode',
       'antigravity',
+      'acp',
     ])
     expect(providerOffered('pi')).toBe(false)
-    expect(providerOffered('acp')).toBe(false)
+    expect(providerOffered('acp')).toBe(true)
     expect(providerOffered('api')).toBe(true)
     expect(() => providerRuntime('pi', () => {})).toThrow(`not part of this ${PRODUCT_NAME} build`)
-    await expect(launchCommandFor('acp', 'gemini')).rejects.toThrow(
+    expect(() => providerRuntime('acp', () => {})).not.toThrow()
+  })
+
+  it('leaves the agents through ACP out of a release build', async () => {
+    takeEdition({ HARNESS_EDITION: 'release' })
+    expect(providerOffered('acp')).toBe(false)
+    await expect(launchCommandFor('acp', 'devin')).rejects.toThrow(
       `not part of this ${PRODUCT_NAME} build`,
     )
   })

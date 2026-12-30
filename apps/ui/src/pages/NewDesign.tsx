@@ -31,6 +31,7 @@ import {
 import { recentFirst, rests } from './rest'
 import { railFits, roomIn } from './room'
 import { ChatView } from '../chat/ChatView'
+import { keepViews } from '../chat/follow'
 import {
   askFind,
   leaveChatsAhead,
@@ -62,16 +63,17 @@ import {
   YouIcon,
 } from '../icons'
 import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
-import { ownPress, windowChords } from '../appKeys'
+import { ownPress, REOPEN_TAB_KEYS, windowChords } from '../appKeys'
 import { useKeys } from '../features/shortcuts/keys'
 import { windowKeysFromPages } from '../features/browser/shell'
 import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
 import { canStop } from '../chat/background-words'
 import { MessageIndexHost } from '../chat/MessageIndex'
-import { INDEX_KEYS, openIndex } from '../chat/navigator'
+import { INDEX_KEYS, openIndex, useJumpAsk } from '../chat/navigator'
 import { shellBridge } from '../shell'
 import { shownLook, toggleLook } from '../theme'
+import { isGoing, latestChats, listed } from '../chats'
 import { NO_FOLDER } from '../places'
 import {
   allProjects,
@@ -84,7 +86,7 @@ import {
 } from '../workspace'
 import { early, loadAhead } from './ahead'
 import { NewChatIcon } from './NewChatIcon'
-import { ChatList } from '../ChatList'
+import { ChatList, Mark } from '../ChatList'
 import { ModuleNav } from '../ModuleNav'
 import {
   chatOf,
@@ -98,6 +100,7 @@ import {
   NEW_CHAT_KEYS,
   NEW_TAB_KEYS,
   openTab,
+  reopenTab,
   pageOn,
   PageTabs,
   savePages,
@@ -823,6 +826,14 @@ export function NewDesign() {
     focusShown(shownField)
   }
 
+  /** The tab closed last, back in its place and in front (its chat's box takes the typing). */
+  const reopened = () => reopenTab(pages, isGoneChat)
+  const reopen = () => {
+    if (reopened() === pages) return
+    show((was) => reopenTab(was, isGoneChat))
+    focusShown(shownField)
+  }
+
   // Settings is a pop-up over the window. The section it shows is kept while the app runs: by the
   // key, the sidebar or the profile menu it is where the user left it. A place that names a
   // section (`run` goes up) goes there; a new start opens General.
@@ -944,6 +955,9 @@ export function NewDesign() {
       stop()
       delete card.dataset['glides']
     }
+    // For the measures above the chat was laid out as wide as it ends up. Wider, it ends sooner, and
+    // the browser pulled a view at its end up by as much.
+    keepViews()
   }, [pages.on, panel.open, panel.wide, inBrowser, panel.width])
 
   const setPanelOpen = (open: boolean, change: Partial<TabPanel> = {}) => {
@@ -1009,6 +1023,13 @@ export function NewDesign() {
 
   const toggleRightPanel = () => setPanelOpen(!panel.open)
 
+  // Something in the panel leads to its place in the chat (a subagent's row): where the panel lies
+  // over the chat, it makes way, or the chat would go there unseen.
+  const jumpAsk = useJumpAsk(chat ?? '')
+  useEffect(() => {
+    if (jumpAsk) setWide(false)
+  }, [jumpAsk])
+
   // A new tab: New chat (its key, the strip's +), or another kind the palette offers.
   const newTab = (page = 'new-chat') => {
     if (kept.open && kept.wide) setWide(false)
@@ -1024,6 +1045,9 @@ export function NewDesign() {
   useEffect(() => {
     openAsked.current = ({ page, state }) => {
       if (!kindOf(page)) return
+      // A chat that has a tab comes up in that one, in view also where the panel lies over it.
+      if (chatOf(page) && pages.tabs.some((tab) => tab.page === page))
+        return show((was) => goTo(was, page))
       if (kept.open && kept.wide) setWide(false)
       setPages((was) => openTab(was, page, false, state))
     }
@@ -1175,6 +1199,13 @@ export function NewDesign() {
         icon: <CloseIcon />,
         run: closeShown,
       },
+      reopened() !== pages && {
+        id: 'reopen-tab',
+        label: 'Reopen closed tab',
+        keys: keys('reopenTab', REOPEN_TAB_KEYS),
+        icon: <NewTabIcon />,
+        run: reopen,
+      },
       here !== undefined && {
         id: 'message-index',
         label: 'Go to a message…',
@@ -1279,19 +1310,24 @@ export function NewDesign() {
       })),
     ]
     return [
-      ...chats
-        .toSorted((a, b) => b.updated - a.updated)
-        .map((one) => ({
+      ...latestChats(chats).map((one) => {
+        // With the sign it has in the sidebar, and the words a side chat has for it.
+        const row = listed(one)
+        const now = row.status === 'waiting' ? 'needs you' : isGoing(row) ? 'working' : ''
+        return {
           id: `chat:${one.id}`,
           group: 'Chats' as const,
           label: one.title || 'New chat',
-          detail: placeName(one.cwd),
-          icon: <ChatIcon />,
+          detail: [placeName(one.cwd), now].filter(Boolean).join(' · '),
+          icon: now ? <Mark status={row.status} id={one.id} agent={one.agent} /> : <ChatIcon />,
+          // Put away: found by its name, not among the latest.
+          ...(one.archived || one.snoozed !== undefined ? { quiet: true } : {}),
           run: () => {
             go(`chat:${one.id}`)
             focusShown(shownChatBox)
           },
-        })),
+        }
+      }),
       ...[NO_FOLDER, ...allProjects(workspace.opened)]
         .filter((project, at, all) => all.findIndex((one) => one.id === project.id) === at)
         .map((project) => ({
@@ -1429,6 +1465,10 @@ export function NewDesign() {
         } else if (e.code === 'KeyE' && panel.open) {
           e.preventDefault()
           setWide(!panel.wide)
+        } else if (e.code === 'KeyT') {
+          // Held down, it brings back one tab, as the key that closes one closes one.
+          e.preventDefault()
+          if (!e.repeat) reopen()
         }
         return
       }
@@ -1658,8 +1698,9 @@ export function NewDesign() {
             onGone={(id) => setPages((was) => withoutChats(was, (one) => one === id))}
             onReveal={() => !railUp && setRail(true)}
           />
-          {/* How the line to the server is doing (features/sidebar). */}
-          <ConnectionLine />
+          {/* How the line to the server is doing, over the page while the sidebar is closed
+              (features/sidebar). */}
+          <ConnectionLine float={!railOpen && !peek} />
           {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
           <NewLook />
           {/* Once, on a first start: the chats other agents saved here (features/imports). */}

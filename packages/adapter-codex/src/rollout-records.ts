@@ -1,10 +1,13 @@
 import { createReadStream } from 'node:fs'
-import { innerRoot } from './history-transcript.js'
+import { innerRoot, type TurnPlace } from './history-transcript.js'
 import { object } from './history-values.js'
 import type { RolloutEnd } from './rollout-files.js'
 import { recordTrimmer } from './trimmed-record.js'
 
 type JsonObject = Record<string, unknown>
+/** Takes a record, its position among all and in the file. `false` ends the scan. */
+type Visit = (index: number, record: JsonObject, length: number, bytes: number) => boolean | void
+type Trim = ReturnType<typeof recordTrimmer>
 
 const LINE_FEED = 0x0a
 const PREFIX_BYTES = 256
@@ -32,50 +35,74 @@ const TRANSCRIPT_EVENTS = new Set([
 const TURN_ENDS = new Set(['task_complete', 'turn_aborted', 'task_failed'])
 
 /**
- * The rollout records the transcript parser reads, in order, each with its
- * position among all records. A long task's rollout holds hundreds of
+ * Hands over the rollout records the transcript parser reads, in order, each with its
+ * position among all records and in the file. A long task's rollout holds hundreds of
  * megabytes of compaction snapshots and tool images, and each open or send
  * after a turn parsed all of it again. Records the parser ignores, and
  * response items of turns already in the local log, are skipped by their
- * prefix without being decoded. Nothing from `end` on is read.
+ * prefix without being decoded. Nothing from `end` on is read, and nothing before `from`.
+ * `trim` takes the place of the one that counts the changed files of the whole scan together.
+ * An aborted `signal` ends the scan like the end of the file.
  */
-export async function transcriptRecords(
+export async function readTranscriptRecords(
   file: string,
-  localTurnIds?: ReadonlySet<string>,
-  end?: RolloutEnd,
-): Promise<Array<{ index: number; record: JsonObject }>> {
-  const records: Array<{ index: number; record: JsonObject }> = []
-  if (end?.bytes === 0) return records
+  localTurnIds: ReadonlySet<string> | undefined,
+  visit: Visit,
+  {
+    end,
+    from,
+    trim,
+    signal,
+  }: {
+    end?: RolloutEnd | undefined
+    from?: TurnPlace
+    trim?: Trim
+    signal?: AbortSignal | undefined
+  } = {},
+): Promise<void> {
+  if (end?.bytes === 0) return
   try {
     await scanTranscriptRecords(
       file,
       localTurnIds,
-      0,
-      (index, record) => {
+      from?.index ?? 0,
+      (index, record, length, bytes) => {
         const { ordinal } = record
         if (end?.ordinal === undefined || typeof ordinal !== 'number' || ordinal < end.ordinal)
-          records.push({ index, record })
+          return visit(index, record, length, bytes)
       },
-      end?.bytes === undefined ? undefined : { start: 0, end: end.bytes - 1 },
+      {
+        start: from?.bytes ?? 0,
+        from,
+        trim,
+        signal,
+        ...(end?.bytes === undefined ? {} : { end: end.bytes - 1 }),
+      },
     )
   } catch {
     /* Missing and concurrently removed history files are normal. */
   }
-  return records
 }
 
-type ScanRange = { start: number; end: number; observe?: (chunk: Buffer) => void }
+type ScanRange = {
+  start: number
+  end?: number
+  observe?: (chunk: Buffer) => void
+  from?: TurnPlace | undefined
+  trim?: Trim | undefined
+  signal?: AbortSignal | undefined
+}
 
 /** Read a snapshot ending at an inclusive byte offset, starting at a complete record boundary. */
 export async function scanTranscriptRecords(
   file: string,
   localTurnIds: ReadonlySet<string> | undefined,
   index: number,
-  visit: (index: number, record: JsonObject, length: number) => void,
+  visit: Visit,
   range?: ScanRange,
 ): Promise<number> {
-  const turns = currentTurn(localTurnIds)
-  const trim = recordTrimmer()
+  const turns = currentTurn(localTurnIds, range?.from)
+  const trim = range?.trim ?? recordTrimmer()
   const wanted = (prefix: string): boolean => {
     const match = RECORD_PREFIX.exec(prefix)
     if (!match) return true
@@ -89,11 +116,11 @@ export async function scanTranscriptRecords(
     index += 1
     return false
   }
-  for await (const line of rolloutLines(file, keep, range)) {
+  for await (const { line, bytes } of rolloutLines(file, keep, range)) {
     const record = parseRecord(line)
     if (!record) continue
     trim(record, line.length)
-    visit(index++, record, line.length)
+    if (visit(index++, record, line.length, bytes) === false) break
     turns.observe(record)
   }
   return index
@@ -102,13 +129,14 @@ export async function scanTranscriptRecords(
 /**
  * Follows `parseCodexHistory`'s current turn: response items join it, so they
  * belong to a local turn exactly when this reports one that has not ended.
+ * `from` names the turns before the first record, whose late items change nothing here either.
  */
-function currentTurn(localTurnIds: ReadonlySet<string> | undefined) {
+function currentTurn(localTurnIds: ReadonlySet<string> | undefined, from?: TurnPlace) {
   let current: string | undefined
-  const seen = new Set<string>()
-  const ended = new Set<string>()
+  const seen = new Set([...(from?.known.map(({ id }) => id) ?? []), ...(from?.withdrawn ?? [])])
+  const ended = new Set(from?.known.flatMap(({ id, end }) => (end ? [id] : [])))
   /** Turns that run inside another, by that root turn, as the parser joins them. */
-  const roots = new Map<string, string>()
+  const roots = new Map<string, string>(from?.inner)
   return {
     isLocal: () =>
       current !== undefined && localTurnIds?.has(current) === true && !ended.has(current),
@@ -145,7 +173,7 @@ function currentTurn(localTurnIds: ReadonlySet<string> | undefined) {
 }
 
 /**
- * Lines of a JSONL file whose first bytes `keep` accepts. A rejected line, or
+ * Lines of a JSONL file whose first bytes `keep` accepts, and where they begin. A rejected line, or
  * one too long to ever decode, is never assembled; single rollout lines reach
  * hundreds of megabytes.
  */
@@ -153,7 +181,10 @@ async function* rolloutLines(
   file: string,
   keep: (prefix: string) => boolean,
   range?: ScanRange,
-): AsyncGenerator<Buffer> {
+): AsyncGenerator<{ line: Buffer; bytes: number }> {
+  /** Where the chunk begins in the file, and the line that is being put together. */
+  let position = range?.start ?? 0
+  let bytes = position
   let parts: Buffer[] = []
   let length = 0
   let kept: boolean | undefined
@@ -167,6 +198,7 @@ async function* rolloutLines(
   })
   try {
     for await (const chunk of input) {
+      if (range?.signal?.aborted) return
       if (!Buffer.isBuffer(chunk)) continue
       range?.observe?.(chunk)
       let start = 0
@@ -184,15 +216,18 @@ async function* rolloutLines(
           }
         }
         if (newline === -1) break
-        if (kept) yield parts.length === 1 ? parts[0]! : Buffer.concat(parts, length)
+        if (kept)
+          yield { line: parts.length === 1 ? parts[0]! : Buffer.concat(parts, length), bytes }
         parts = []
         length = 0
         kept = undefined
         start = newline + 1
+        bytes = position + start
       }
+      position += chunk.length
     }
     if (length > 0 && kept === undefined) decide()
-    if (length > 0 && kept) yield Buffer.concat(parts, length)
+    if (length > 0 && kept) yield { line: Buffer.concat(parts, length), bytes }
   } finally {
     input.destroy()
   }

@@ -13,6 +13,13 @@ export const AGENT_MARK_IDS = [
   'kilo',
   'qoder',
   'codebuddy',
+  'kiro',
+  'bob',
+  'muse',
+  'minimax',
+  'gitlab-duo',
+  'poolside',
+  'stakpak',
 ] as const
 export type AgentMark = (typeof AGENT_MARK_IDS)[number]
 
@@ -54,7 +61,7 @@ const PROVIDERS = {
 
 const ACP_AGENTS = {
   gemini: { label: 'Gemini CLI', mark: 'gemini' },
-  kimi: { label: 'Kimi CLI', mark: 'kimi' },
+  kimi: { label: 'Kimi Code', mark: 'kimi' },
   qwen: { label: 'Qwen Code', mark: 'qwen' },
   devin: { label: 'Devin', mark: 'devin' },
   copilot: { label: 'GitHub Copilot', mark: 'copilot' },
@@ -67,7 +74,50 @@ const ACP_AGENTS = {
   kilo: { label: 'Kilo', mark: 'kilo' },
   qoder: { label: 'Qoder', mark: 'qoder' },
   codebuddy: { label: 'CodeBuddy', mark: 'codebuddy' },
+  kiro: { label: 'Kiro', mark: 'kiro' },
+  bob: { label: 'IBM Bob', mark: 'bob' },
+  muse: { label: 'Muse Code', mark: 'muse' },
+  minimax: { label: 'MiniMax Code', mark: 'minimax' },
+  'gitlab-duo': { label: 'GitLab Duo', mark: 'gitlab-duo' },
+  poolside: { label: 'Poolside', mark: 'poolside' },
+  stakpak: { label: 'Stakpak', mark: 'stakpak' },
 } satisfies Record<string, ProviderPresentation>
+
+/** What each one is and what it is for, in half a line: said where one can be chosen or set up, to
+    somebody who may never have heard its name. */
+const ABOUT = {
+  'claude-code': 'Claude models, with your Claude plan',
+  codex: 'OpenAI’s models, with your ChatGPT plan',
+  grok: 'xAI’s Grok models, with your Grok account',
+  cursor: 'Models from many makers, was called Cursor',
+  opencode: 'Models from many makers, some of them free',
+  antigravity: 'Gemini models, with your Google account',
+  pi: 'Small and open source, with your own key',
+  acp: undefined,
+  api: undefined,
+} as const satisfies Record<ProviderId, string | undefined>
+
+const AGENT_ABOUT = {
+  devin: 'Cognition’s agent, with your Devin account',
+  copilot: 'Models from many makers, with your Copilot plan',
+  droid: 'Factory’s agent, models from many makers',
+  cline: 'Open source, models from many makers',
+  goose: 'Open source, with your own keys',
+  junie: 'JetBrains’ agent, with your JetBrains account',
+  auggie: 'Augment Code’s agent, made for large projects',
+  vibe: 'Mistral’s models, with your Mistral account',
+  kilo: 'Open source, some models are free',
+  qoder: 'Qoder’s agent, with your Qoder account',
+  codebuddy: 'Tencent’s agent, with your CodeBuddy account',
+  kimi: 'Moonshot AI’s Kimi models, with your Kimi plan',
+  kiro: 'Amazon’s agent, with your Kiro account',
+  bob: 'IBM’s agent, with your IBM account',
+  muse: 'Meta’s Muse models, with your Meta account',
+  minimax: 'MiniMax’s models, with your MiniMax plan',
+  'gitlab-duo': 'GitLab’s agent, with your GitLab account',
+  poolside: 'Poolside’s models, with your Poolside account',
+  stakpak: 'Open source, for servers and deployments',
+} satisfies Partial<Record<keyof typeof ACP_AGENTS, string>>
 
 /**
  * The one order every provider list follows: Claude Code, then Codex and
@@ -133,6 +183,13 @@ export function agentPresentation(
     sourceName: sourceName?.trim() || known?.label || agentId,
     mark: known?.mark ?? agentMark(agentId),
   })
+}
+
+/** That half line; undefined for one it isn't known of. */
+export function sourceAbout(provider: ProviderId, agentId?: string): string | undefined {
+  if (provider !== 'acp' || !agentId) return ABOUT[provider]
+  const known: string | undefined = AGENT_ABOUT[agentId as keyof typeof AGENT_ABOUT]
+  return known
 }
 
 export function sessionSourcePresentation(

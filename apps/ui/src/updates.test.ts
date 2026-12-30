@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateState } from './shell'
 import {
+  ASK_SERVER_MS,
   chatCount,
   createUpdates,
+  goOnLabel,
   INSTALL_SETTLE_MS,
   offered,
   plainUpdateError,
@@ -18,6 +20,8 @@ function setup(
     state?: UpdateState
     server?: number | undefined | (() => Promise<number | undefined>)
     gate?: boolean
+    /** Chats that an update ends go on after it. */
+    goOn?: boolean
     installs?: boolean
   } = {},
 ) {
@@ -36,9 +40,13 @@ function setup(
   }
   const server = options.server
   const gate: UpdateGate = {
-    runningChats: vi.fn(async () =>
-      typeof server === 'function' ? server() : server === undefined ? 0 : server,
-    ),
+    runningChats: vi.fn(async () => {
+      const count = typeof server === 'function' ? await server() : (server ?? 0)
+      return {
+        ...(count === undefined ? {} : { count }),
+        ...(options.goOn ? { goOn: true } : {}),
+      }
+    }),
     stopRunningChats: vi.fn(async () => {}),
   }
   const updates = createUpdates({ bridge, gate: options.gate === false ? null : gate })
@@ -111,6 +119,11 @@ describe('the updater’s state', () => {
     expect(runningLabel(2)).toBe('2 chats still running')
     expect(waitingLabel(1)).toBe('Installs when 1 chat finishes')
     expect(waitingLabel(3)).toBe('Installs when 3 chats finish')
+    expect(goOnLabel(1, 1)).toBe('It goes on after the update')
+    expect(goOnLabel(3, 3)).toBe('They go on after the update')
+    expect(goOnLabel(3, 2)).toBe('2 go on after the update, 1 waits for you')
+    expect(goOnLabel(3, 1)).toBe('1 goes on after the update, 2 wait for you')
+    expect(goOnLabel(1, 0)).toBe('It waits for you after the update')
   })
 })
 
@@ -190,10 +203,58 @@ describe('installing', () => {
     const { updates, bridge, gate, seen } = setup()
     updates.reportRunningChats(2)
     await updates.requestInstall()
-    await updates.stopChatsAndInstall()
+    await updates.updateNow()
     expect(gate.stopRunningChats).toHaveBeenCalledTimes(1)
     expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
-    expect(seen).toEqual(['confirming', 'stopping', 'installing'])
+    expect(seen).toEqual(['checking', 'confirming', 'stopping', 'installing'])
+  })
+
+  it('stops no chat for an update when chats go on after it', async () => {
+    const { updates, bridge, gate, seen } = setup({ goOn: true })
+    updates.reportRunningChats(3, 1)
+    await updates.requestInstall()
+    expect(updates.install()).toEqual({ phase: 'confirming', running: 3, goOn: 2 })
+    updates.reportRunningChats(3, 0)
+    expect(updates.install()).toEqual({ phase: 'confirming', running: 3, goOn: 3 })
+    await updates.updateNow()
+    expect(gate.stopRunningChats).not.toHaveBeenCalled()
+    expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual(['checking', 'confirming', 'checking', 'installing'])
+  })
+
+  it('stops none either on Install now while it waits for them', async () => {
+    const { updates, bridge, gate } = setup({ goOn: true, server: 2 })
+    await updates.requestInstall()
+    updates.installWhenChatsFinish()
+    expect(updates.install()).toEqual({ phase: 'waiting', running: 2, goOn: 2 })
+    await updates.updateNow()
+    expect(gate.stopRunningChats).not.toHaveBeenCalled()
+    expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again when the chats it said go on no longer do', async () => {
+    const options = { goOn: true, server: 2 }
+    const { updates, bridge, gate } = setup(options)
+    updates.reportRunningChats(2)
+    await updates.requestInstall()
+    updates.installWhenChatsFinish()
+    // "Continue after a restart" was switched off while it waited.
+    options.goOn = false
+    await updates.updateNow()
+    expect(bridge.installUpdate).not.toHaveBeenCalled()
+    expect(updates.install()).toEqual({ phase: 'confirming', running: 2 })
+    await updates.updateNow()
+    expect(gate.stopRunningChats).toHaveBeenCalledTimes(1)
+    expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks as before when the server does not say in time what becomes of the chats', async () => {
+    const { updates } = setup({ server: () => new Promise(() => {}) })
+    updates.reportRunningChats(1)
+    const asked = updates.requestInstall()
+    await vi.advanceTimersByTimeAsync(ASK_SERVER_MS)
+    await asked
+    expect(updates.install()).toEqual({ phase: 'confirming', running: 1 })
   })
 
   it('can install now while waiting', async () => {
@@ -201,7 +262,7 @@ describe('installing', () => {
     updates.reportRunningChats(1)
     await updates.requestInstall()
     updates.installWhenChatsFinish()
-    await updates.stopChatsAndInstall()
+    await updates.updateNow()
     expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
   })
 
@@ -210,7 +271,7 @@ describe('installing', () => {
     vi.mocked(gate.stopRunningChats).mockRejectedValueOnce(new Error('gone'))
     updates.reportRunningChats(1)
     await updates.requestInstall()
-    await updates.stopChatsAndInstall()
+    await updates.updateNow()
     expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
   })
 

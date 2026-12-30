@@ -3,11 +3,13 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  AFTER_CRASH_VARIABLE,
   MAX_CONSECUTIVE_FAILURES,
   SERVER_READY_WAIT_MS,
   SERVER_SHUTDOWN_TIMEOUT_MS,
   SERVER_TREE_STOP_BUDGET_MS,
   restartDelayMs,
+  serverPulse,
   ServerSupervisor,
   takenPortIn,
   type ServerExit,
@@ -303,6 +305,79 @@ describe('ServerSupervisor', () => {
 
     sup.stop()
     expect(children[1]!.wasKilled).toBe(true)
+  })
+
+  it('tells every server after one that served and ended by itself, and no other', async () => {
+    const children: FakeChild[] = []
+    const marks: NodeJS.ProcessEnv[] = []
+    const sup = new ServerSupervisor({
+      launch: (given) => {
+        marks.push(given)
+        const child = new FakeChild()
+        children.push(child)
+        return supervised(child)
+      },
+      onLog: vi.fn(),
+      isReadyLine: (line) => line === 'ready',
+    })
+    const end = async () => {
+      children.at(-1)!.emit('exit', 1, null)
+      await vi.advanceTimersByTimeAsync(15_000)
+    }
+    const crashed = { [AFTER_CRASH_VARIABLE]: '1' }
+    sup.start()
+    // One that never served had no chat to cut off.
+    await end()
+    expect(marks).toEqual([{}, {}])
+    children[1]!.stdout.write('ready\n')
+    await end()
+    expect(marks.at(-1)).toEqual(crashed)
+    // Its replacement did not come up: the next one still has the chats to go on with.
+    await end()
+    expect(marks).toEqual([{}, {}, crashed, crashed])
+
+    // A quit asks the server to end, and nothing is launched after it.
+    children[3]!.stdout.write('ready\n')
+    void sup.stop()
+    await end()
+    expect(marks).toHaveLength(4)
+  })
+
+  it('tells the first server too when the app’s last run had no proper end', () => {
+    const marks: NodeJS.ProcessEnv[] = []
+    const sup = new ServerSupervisor({
+      afterCrash: true,
+      launch: (given) => {
+        marks.push(given)
+        return supervised(new FakeChild())
+      },
+      onLog: vi.fn(),
+    })
+    sup.start()
+    expect(marks).toEqual([{ [AFTER_CRASH_VARIABLE]: '1' }])
+  })
+
+  it('hands the same to a server it starts as a plain command', async () => {
+    const envs: Array<NodeJS.ProcessEnv | undefined> = []
+    const children: FakeChild[] = []
+    const sup = new ServerSupervisor({
+      command: 'node',
+      args: ['server.js'],
+      env: { OWN: 'kept' },
+      onLog: vi.fn(),
+      isReadyLine: (line) => line === 'ready',
+      spawnFn: ((_command: string, _args: string[], options: { env?: NodeJS.ProcessEnv }) => {
+        envs.push(options.env)
+        const child = new FakeChild()
+        children.push(child)
+        return child
+      }) as never,
+    })
+    sup.start()
+    children[0]!.stdout.write('ready\n')
+    children[0]!.emit('exit', 1, null)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(envs).toEqual([{ OWN: 'kept' }, { OWN: 'kept', [AFTER_CRASH_VARIABLE]: '1' }])
   })
 
   it('asks the running server to stop computer use over its own channel, page or not', () => {
@@ -751,5 +826,93 @@ describe('ServerSupervisor crashes', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     expect(onCrashed).toHaveBeenCalledOnce()
     expect(onExited).toHaveBeenCalledOnce()
+  })
+
+  describe('what the server says of itself on the way', () => {
+    function talking() {
+      const child = new FakeChild()
+      const listeners: Array<(value: unknown) => void> = []
+      const onExited = vi.fn<(exit: ServerExit) => void>()
+      const onForced = vi.fn<(pulse: ServerExit['pulse']) => void>()
+      const onSurvivedError = vi.fn<(text: string) => void>()
+      const sup = new ServerSupervisor({
+        launch: () => ({
+          ...supervised(child),
+          onMessage: (listener) => listeners.push(listener),
+          requestShutdown: () => undefined,
+        }),
+        onLog: vi.fn(),
+        onExited,
+        onForced,
+        onSurvivedError,
+      })
+      sup.start()
+      const say = (value: unknown) => listeners.forEach((listener) => listener(value))
+      return { sup, child, say, onExited, onForced, onSurvivedError }
+    }
+    const pulse = {
+      type: 'harness:pulse',
+      heapMb: 300,
+      heapLimitMb: 4_192,
+      pauseMs: 20,
+      chats: 2,
+      work: 'reading saved chats, indexing older chats',
+      asked: 'thread.open',
+    }
+
+    it('hands on its last pulse with how it ended', async () => {
+      const { sup, child, say, onExited } = talking()
+      say(pulse)
+      await vi.advanceTimersByTimeAsync(10_000)
+      say({ ...pulse, heapMb: 900, asked: 'usage.report' })
+      await vi.advanceTimersByTimeAsync(4_000)
+      child.emit('exit', 1, null)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(onExited.mock.calls[0]![0].pulse).toMatchObject({
+        heapMb: 900,
+        asked: 'usage.report',
+        work: 'reading saved chats, indexing older chats',
+      })
+      expect(onExited.mock.calls[0]![0].pulse!.at).toBe(Date.now() - 5_000)
+      void sup.stop()
+    })
+
+    it('says when a stop had to end it by force, and not when it closed in time', async () => {
+      const slow = talking()
+      slow.say(pulse)
+      const stopped = slow.sup.stop()
+      await vi.advanceTimersByTimeAsync(SERVER_SHUTDOWN_TIMEOUT_MS)
+      await stopped
+      expect(slow.onForced).toHaveBeenCalledOnce()
+      expect(slow.onForced.mock.calls[0]![0]).toMatchObject({ chats: 2 })
+      const quick = talking()
+      const closed = quick.sup.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      quick.child.emit('exit', 0, null)
+      await closed
+      expect(quick.onForced).not.toHaveBeenCalled()
+    })
+
+    it('passes on an error the server went on after', () => {
+      const { say, onSurvivedError } = talking()
+      say({ type: 'harness:survivedError', text: 'Error: write EPIPE' })
+      expect(onSurvivedError).toHaveBeenCalledExactlyOnceWith('Error: write EPIPE')
+      say({ type: 'harness:survivedError', text: 'x'.repeat(4_001) })
+      say({ type: 'harness:survivedError', text: 'Error', more: 1 })
+      expect(onSurvivedError).toHaveBeenCalledOnce()
+    })
+
+    it('takes nothing that is not exactly a pulse', () => {
+      expect(serverPulse(pulse)).toMatchObject({ heapMb: 300 })
+      for (const other of [
+        null,
+        [pulse],
+        { ...pulse, more: 1 },
+        { ...pulse, heapMb: '300' },
+        { ...pulse, asked: 'C:\\work\\secret plan.docx' },
+        { ...pulse, work: 'x'.repeat(201) },
+      ])
+        expect(serverPulse(other)).toBeUndefined()
+    })
   })
 })

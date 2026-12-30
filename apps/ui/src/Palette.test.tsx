@@ -52,3 +52,46 @@ it('closes on the first Escape, as its footer says, also with words in the field
   // The focus going back to where it was says so once more.
   expect(onClose).toHaveBeenCalled()
 })
+
+it('has the latest chats without those put away, which it still finds by name', () => {
+  const item = (label: string, quiet?: true) => ({
+    id: label,
+    group: 'Chats' as const,
+    label,
+    icon: null,
+    run: () => {},
+    ...(quiet ? { quiet } : {}),
+  })
+  const items = [item('Archived login', true), item('Login page')]
+  act(() => root.render(<Palette itemsOf={() => items} closing={false} onClose={onClose} />))
+  const shown = () => [...host.querySelectorAll('.yl-pal__label')].map((one) => one.textContent)
+  expect(shown()).toEqual(['Login page'])
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      field(),
+      'login',
+    )
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(shown()).toHaveLength(2)
+})
+
+it('leaves the rows where they are while it is open, whatever ends or begins meanwhile', () => {
+  const item = (label: string) => ({
+    id: label,
+    group: 'Chats' as const,
+    label,
+    icon: null,
+    run: () => {},
+  })
+  const render = (...labels: string[]) =>
+    act(() =>
+      root.render(
+        <Palette key="opened" itemsOf={() => labels.map(item)} closing={false} onClose={onClose} />,
+      ),
+    )
+  const shown = () => [...host.querySelectorAll('.yl-pal__label')].map((one) => one.textContent)
+  render('One', 'Two', 'Three')
+  render('New', 'Three', 'One', 'Two')
+  expect(shown()).toEqual(['One', 'Two', 'Three', 'New'])
+})
