@@ -1245,6 +1245,39 @@ html[data-render='soft'] .yl-thread__scroll {
   overflow-x: auto;
 }
 
+/* A wider one ended at the column's edge as if that were all of it (its scroll bar shows under the
+   pointer only): it fades out on a side with more to see, as the row of tabs does (panel.css). */
+@supports (animation-timeline: scroll()) {
+  .yl-md__table {
+    --yl-fade-top: 0px;
+    --yl-fade-end: 0px;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--yl-fade-top),
+      #000 calc(100% - var(--yl-fade-end)),
+      transparent
+    );
+    animation:
+      yl-tabs-start linear both,
+      yl-tabs-end linear both;
+    animation-timeline: scroll(self x), scroll(self x);
+    animation-range:
+      0 24px,
+      calc(100% - 24px) 100%;
+  }
+
+  .yl-md__sheet[dir='rtl'] > .yl-md__table {
+    mask-image: linear-gradient(
+      to left,
+      transparent,
+      #000 var(--yl-fade-top),
+      #000 calc(100% - var(--yl-fade-end)),
+      transparent
+    );
+  }
+}
+
 /* The table and, under the pointer or the keys, its Copy (the code block's): right beside its
    head row where there's room, else over its corner. */
 .yl-md__sheet {

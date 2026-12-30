@@ -45,3 +45,9 @@ it('keeps what an animation follows out of its short form', () => {
   expect(all(built, 'animation-timeline')).toHaveLength(follows)
   expect(all(built, 'animation').filter((one) => /\b(?:scroll|view)\(/.test(one))).toEqual([])
 })
+
+it('lets a table that is wider than the chat fade out on the side with more to see', () => {
+  const table = [...built.matchAll(/\.yl-md__table\{([^}]*)\}/g)].map((one) => one[1]).join(';')
+  expect(table).toMatch(/mask-image:linear-gradient\(to right,.*--yl-fade-end/)
+  expect(table).toMatch(/animation-timeline:scroll\(self x\),scroll\(self x\)/)
+})
