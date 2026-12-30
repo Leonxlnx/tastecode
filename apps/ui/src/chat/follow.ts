@@ -394,6 +394,8 @@ export function followEnd(
     // At the end of a wider column since, and it goes on there: that is its place now.
     else if (spot && stuck) forget()
     else if (spot && !placeStands(spot)) look()
+    // Opened at the end, it has not scrolled since: what stands at its top is its place now.
+    else if (!spot && held && !stuck && performance.now() >= moving) look()
     if (held) {
       cancelAnimationFrame(settling)
       // Only once it stands still for a frame: following a fold that still closes, the view
