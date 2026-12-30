@@ -2461,6 +2461,11 @@ export class Orchestrator {
     if (!PROVIDER_CAPABILITIES[provider].inheritedMcp) {
       throw new Error(`provider "${provider}" applies MCP changes to new sessions`)
     }
+    await this.#takeUpMcpServers(provider, projectPath)
+  }
+
+  /** A project's running chats load the servers they would start with now: in place, or resumed. */
+  async #takeUpMcpServers(provider: ProviderId, projectPath: string): Promise<void> {
     const active = new Map<string, AttachedThreadRuntime>()
     for (const threadId of this.#runtimeThreadIdsByProject.get(provider)?.get(projectPath) ?? []) {
       const entry = this.#threads.get(threadId)
