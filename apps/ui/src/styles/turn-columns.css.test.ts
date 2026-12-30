@@ -28,4 +28,15 @@ describe('the rows of a turn under way', () => {
     expect(line).toMatch(/font: 400 13px \/ 18px /)
     expect(doing).toMatch(/line-height: 18px;/)
   })
+
+  it('have a step, how it ended and its time on one base line', () => {
+    // The words stand at the top of a box of 20 px, in 13 px. What follows them is smaller: only
+    // in the same box and on a line of the same size does it stand on the same base line.
+    const words = /\n\.yl-tl__words \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    const after = '.yl-tl__row > :is(.yl-tl__note, .yl-tl__time)'
+    const rule = (name: string) => css.split(`\n${name} {`)[1]?.split('}')[0] ?? ''
+    expect(words).toContain('height: 20px;')
+    expect(rule(after)).toContain('height: 20px;')
+    expect(rule(`${after}::before`)).toContain('font-size: 13px;')
+  })
 })

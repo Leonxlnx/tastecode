@@ -1352,7 +1352,7 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 20px;
 }
 
-.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__words {
+.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row > :is(.yl-tl__words, .yl-tl__note, .yl-tl__time) {
   height: auto;
 }
 
@@ -1407,6 +1407,17 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-tl__time:has(> :empty) {
   display: none;
+}
+
+/* On the base line of the words before them: in a box as high as theirs, on a line that begins
+   in their size. Centred for themselves they stood a pixel lower in Windows' own letters. */
+.yl-tl__row > :is(.yl-tl__note, .yl-tl__time) {
+  height: 20px;
+}
+
+.yl-tl__row > :is(.yl-tl__note, .yl-tl__time)::before {
+  content: '\200b';
+  font-size: 13px;
 }
 
 /* Under a closed step, on its words' line: why it failed, or the newest line a command printed. */
