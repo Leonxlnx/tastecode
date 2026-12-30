@@ -2978,35 +2978,70 @@ export class Store {
    * The starts and ends of the chat's own turns and the user's messages in them, by which
    * provider echoes of those are told. Their steps stay on disk: a chat can have 730 MB of
    * them. Looks at a few hundred rows at a time, with other work in between.
+   *
+   * `seen` is what an earlier call found. This one goes on from there and adds to it.
    */
-  async localHistory(threadId: string): Promise<Array<{ seq: number; event: DomainEvent }>> {
-    const local: Array<{ seq: number; event: DomainEvent }> = []
+  async localHistory(
+    threadId: string,
+    seen: LocalHistory = noLocalHistory(),
+  ): Promise<LocalHistory['rows']> {
     const next = this.#db.prepare(
       `SELECT MAX(seq) AS seq FROM
          (SELECT seq FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT 500)`,
     )
+    // By the indexes alone: a chat can have 180,000 imported rows, none of which is looked at.
+    const own = this.#db.prepare(
+      `SELECT COUNT(*) AS count, TOTAL(e.seq) AS sum FROM events e
+       WHERE e.thread_id = ? AND e.seq > ? AND e.seq <= ?
+         AND NOT EXISTS (SELECT 1 FROM provider_history_events p WHERE p.event_seq = e.seq)`,
+    )
     const rows = this.#db.prepare(
-      `SELECT e.seq, e.payload FROM events e
-       WHERE e.thread_id = ? AND e.seq > ? AND e.seq <= ? AND json_valid(e.payload)
-         AND (json_extract(e.payload, '$.type') IN ('turn.started', 'turn.completed')
-           OR json_extract(e.payload, '$.item.role') = 'user')
-         AND NOT EXISTS (SELECT 1 FROM provider_history_events p WHERE p.event_seq = e.seq)
+      `SELECT e.seq, e.payload FROM events e WHERE e.thread_id = ? AND e.seq > ? AND e.seq <= ?
+         AND CASE
+           WHEN EXISTS (SELECT 1 FROM provider_history_events p WHERE p.event_seq = e.seq) THEN 0
+           WHEN json_valid(e.payload)
+             THEN json_extract(e.payload, '$.type') IN ('turn.started', 'turn.completed')
+               OR json_extract(e.payload, '$.item.role') = 'user' END
        ORDER BY e.seq`,
     )
+    /** The chat's own rows that this call went over so far. */
+    const passed = { count: 0, sum: 0 }
     let until = performance.now() + SLICE_MS
     for (let after = 0; !this.#closed && !this.#deleting(threadId);) {
-      const last = sqliteRow<{ seq: SqliteInteger | null }>(next, threadId, after)?.seq
-      if (last == null) break
-      for (const row of sqliteRows<HistoryRow>(rows, threadId, after, last)) {
-        const event = parseDomainEvent(row.payload, `local history for thread ${threadId}`)
-        if (event !== undefined) local.push({ seq: Number(row.seq), event })
+      const again = after < seen.through
+      const ahead = sqliteRow<{ seq: SqliteInteger | null }>(next, threadId, after)?.seq
+      if (ahead == null && !again) break
+      const last = again ? Math.min(Number(ahead ?? seen.through), seen.through) : Number(ahead)
+      const { count, sum } = sqliteRow<{ count: SqliteInteger; sum: number }>(
+        own,
+        threadId,
+        after,
+        last,
+      )!
+      passed.count += Number(count)
+      passed.sum += sum
+      after = last
+      if (!again) {
+        if (Number(count) > 0)
+          for (const row of sqliteRows<HistoryRow>(rows, threadId, seen.through, last)) {
+            const event = parseDomainEvent(row.payload, `local history for thread ${threadId}`)
+            if (event !== undefined) seen.rows.push({ seq: Number(row.seq), event })
+          }
+        Object.assign(seen, passed, { through: last })
+      } else if (
+        last === seen.through &&
+        (passed.count !== seen.count || passed.sum !== seen.sum)
+      ) {
+        // Rows went, or were taken over. One that stays never changes, and no number comes twice.
+        Object.assign(seen, noLocalHistory())
+        Object.assign(passed, { count: 0, sum: 0 })
+        after = 0
       }
-      after = Number(last)
       if (performance.now() < until) continue
       await nextTurn()
       until = performance.now() + SLICE_MS
     }
-    return local
+    return seen.rows
   }
 
   /** Whether the chat holds anything it did not get from a saved session. */
@@ -8908,6 +8943,16 @@ export type ProviderHistoryProgress = {
   own: string[]
   matched: Array<[item: string, turn: string]>
 }
+/** What `localHistory` found up to a row, and how many rows of the chat's own there are by then. */
+export type LocalHistory = {
+  rows: Array<{ seq: number; event: DomainEvent }>
+  through: number
+  count: number
+  /** Of their numbers: with the count it tells that they are the same rows. */
+  sum: number
+}
+export const noLocalHistory = (): LocalHistory => ({ rows: [], through: 0, count: 0, sum: 0 })
+
 /** Of what the entries are when they are not all of a session; everything else stays as it is. */
 export type ProviderHistoryPart = {
   /** Turns the entries hold whole, or the session no longer has. */

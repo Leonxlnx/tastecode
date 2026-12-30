@@ -19,7 +19,9 @@ import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
 import { withKeptPictures } from './imported-pictures.js'
 import {
+  noLocalHistory,
   Store,
+  type LocalHistory,
   type ProviderHistoryEntry,
   type ProviderHistoryListing,
   type ProviderHistoryPart,
@@ -69,6 +71,8 @@ type Reading = {
 }
 /** Before the revision a chat notes when only the first parts of its session were read. */
 const PART_READ = 'part:'
+/** How many chats' own turns are kept for their next read. */
+const LOCAL_HISTORIES = 8
 /** How many of the newest turns and prompts of ours a chat remembers between two reads. */
 const REMEMBERED_PROMPTS = 256
 /** How long a turn that is about to start waits for its chat's reading, before that is called off. */
@@ -94,6 +98,8 @@ export class ProviderHistory {
   #wentOn = new Set<string>()
   /** How many undone restores of a chat its reads know of. */
   #undone = new Map<string, number>()
+  /** The turns that ran here in the chats read last, as far as they were looked for. */
+  #local = new Map<string, LocalHistory>()
   /** Internal sessions are never imported, so one absent copy stays absent. */
   #internalWithoutCopy = new Set<string>()
   /** Settles once each provider's first scan is done, whether it found anything or failed. */
@@ -562,6 +568,7 @@ export class ProviderHistory {
     const entry = this.#byThread.get(threadId)
     if (!entry) return
     this.#byThread.delete(threadId)
+    this.#local.delete(threadId)
     this.#liveReads.delete(threadId)
     this.#ownTurns.delete(threadId)
     const key = `${entry.provider}:${entry.session.id}`
@@ -946,7 +953,7 @@ export class ProviderHistory {
           if (request && this.#liveReads.get(threadId) === request) this.#liveReads.delete(threadId)
         }
         const seq = this.store.lastSeq(threadId)
-        let local = (await this.store.localHistory(threadId)).map(({ event }) => event)
+        let local = await this.#localEvents(threadId)
         const ours = { localTurnIds: startedTurnIds(local) }
         // After a chat's rows were taken over or its session changed, there is nothing to go on
         // from, and the session is read from its beginning again.
@@ -1023,10 +1030,7 @@ export class ProviderHistory {
           break
         }
         // A turn that finished during the read is local too; its echo must still be dropped.
-        if (this.store.lastSeq(threadId) !== seq) {
-          local = []
-          local = (await this.store.localHistory(threadId)).map(({ event }) => event)
-        }
+        if (this.store.lastSeq(threadId) !== seq) local = await this.#localEvents(threadId)
         // A chat that continues another starts as a copy of that chat's saved
         // session. The turns from before it existed are the earlier chat's.
         const estimated = async (id: string): Promise<EstimatedTimes | undefined> =>
@@ -1246,6 +1250,18 @@ export class ProviderHistory {
     })
     this.#reading.set(threadId, reading)
     return reading
+  }
+
+  /**
+   * What a read has to know of the turns that ran here. Every part of a long session asks for
+   * it, and so does the end of every turn, so only the rows since the last time are looked at.
+   */
+  async #localEvents(threadId: string): Promise<DomainEvent[]> {
+    const seen = this.#local.get(threadId) ?? noLocalHistory()
+    this.#local.delete(threadId)
+    if (this.#local.size >= LOCAL_HISTORIES) this.#local.delete(this.#local.keys().next().value!)
+    this.#local.set(threadId, seen)
+    return (await this.store.localHistory(threadId, seen)).map(({ event }) => event)
   }
 
   async close(): Promise<void> {

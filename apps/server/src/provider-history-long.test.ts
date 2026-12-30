@@ -3,12 +3,12 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCodexHistorySource, type CodexHistoryOptions } from '@harness/adapter-codex'
 import type { DomainEvent } from '@harness/contracts'
 import { ProviderHistory } from './provider-history.js'
 import { orderProviderHistory } from './provider-history-order.js'
-import { Store } from './store.js'
+import { noLocalHistory, Store } from './store.js'
 
 // Vite does not know the module, so it is loaded the way Node does.
 const { DatabaseSync } = createRequire(import.meta.url)(
@@ -156,6 +156,36 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
       const [saved] = history.savedSessions('codex')!
       history.adopt('codex', saved!.session, PROJECT)
     },
+  }
+}
+
+/**
+ * Counts how often the stores made from now on look into a row, whose whole text is read and
+ * taken apart for that.
+ */
+function countLooks() {
+  let looks = 0
+  const exec = DatabaseSync.prototype.exec
+  const spy = vi.spyOn(DatabaseSync.prototype, 'exec')
+  cleanUps.push(() => spy.mockRestore())
+  spy.mockImplementation(function (this: InstanceType<typeof DatabaseSync>, sql) {
+    if (sql.includes('journal_mode'))
+      this.function(
+        'json_extract',
+        { deterministic: true, varargs: true },
+        (text: unknown, path: unknown) => {
+          looks += 1
+          let value: unknown = JSON.parse(String(text))
+          for (const name of String(path).split('.').slice(1))
+            value = (value as Record<string, unknown> | undefined)?.[name]
+          return typeof value === 'string' || typeof value === 'number' ? value : null
+        },
+      )
+    return exec.call(this, sql)
+  })
+  return (during: () => Promise<unknown>) => {
+    looks = 0
+    return during().then(() => looks)
   }
 }
 
@@ -343,6 +373,34 @@ describe('a chat whose saved session is too long to be read whole', () => {
     const added = later.flatMap((id) => [`Do ${id}`, `${id} done`])
     expect(await chat.read()).toEqual([...all, ...added])
     expect(chat.begun).toBe(before + 1)
+  })
+
+  it('looks once at each turn that ran here, and for that at no other row', async () => {
+    const during = countLooks()
+    const { first, store, read } = await session()
+    const many = Array.from({ length: 200 }, (_, at) => `T${at}`)
+    await writeFile(first, lines([meta(), ...many.flatMap((id) => turn(id))]))
+    await read()
+    runHere(store, 'mine-1', 'One')
+    const seen = noLocalHistory()
+    const found = async () => {
+      const rows = await store.localHistory(CHAT, seen)
+      expect(rows).toEqual(await store.localHistory(CHAT))
+      return rows.length
+    }
+    expect(await during(() => store.localHistory(CHAT, seen))).toBeLessThan(10)
+    expect(await during(() => store.localHistory(CHAT, seen))).toBe(0)
+    expect(await found()).toBe(3)
+
+    const before = store.lastSeq(CHAT)
+    runHere(store, 'mine-2', 'Two')
+    expect(await during(() => store.localHistory(CHAT, seen))).toBeLessThan(10)
+    expect(await found()).toBe(6)
+    // What a restore takes out is not remembered, and what its Undo brings back is found.
+    const undo = store.saveRestoreUndo(CHAT, before, 'commit')
+    expect(await found()).toBe(3)
+    store.applyRestoreUndo(CHAT, undo)
+    expect(await found()).toBe(6)
   })
 
   it('has every turn of its read-only copy before that one goes', async () => {
