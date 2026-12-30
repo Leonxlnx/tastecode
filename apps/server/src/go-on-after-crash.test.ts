@@ -100,7 +100,7 @@ it('leaves a chat alone that was written to first, or that is held', async () =>
   goOn.overtaken('a')
   await vi.advanceTimersByTimeAsync(16_000)
   expect(went).toEqual(['c'])
-  expect(log).toContain('[after a crash] b stays as it is: its account is at its limit')
+  expect(log).toContain('[after a restart] b stays as it is: its account is at its limit')
   goOn.forget()
   await vi.advanceTimersByTimeAsync(60_000)
   expect(went).toEqual(['c'])
@@ -113,7 +113,7 @@ it('goes on with the next chat when one fails or takes too long, and never tries
   server(['a', 'b', 'c'])
   await vi.advanceTimersByTimeAsync(20_000)
   expect(start.mock.calls).toEqual([['a'], ['b']])
-  expect(log[0]).toBe('[after a crash] a did not go on: no agent')
+  expect(log[0]).toBe('[after a restart] a did not go on: no agent')
   await vi.advanceTimersByTimeAsync(40_000)
   expect(went).toEqual(['c'])
   expect(start).toHaveBeenCalledTimes(3)
@@ -134,7 +134,7 @@ it('keeps the gap between two chats when both waited for the same long read', as
   prepare.mockRejectedValueOnce(new Error('it runs in Grok'))
   await vi.advanceTimersByTimeAsync(10_000)
   expect(went).toEqual(['a', 'd'])
-  expect(log).toContain('[after a crash] c stays as it is: it runs in Grok')
+  expect(log).toContain('[after a restart] c stays as it is: it runs in Grok')
 })
 
 it('starts nothing it cannot count, and gets over a damaged record', async () => {

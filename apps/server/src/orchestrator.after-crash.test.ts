@@ -243,6 +243,33 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     expect(read).toEqual([chat])
   })
 
+  it('go on from the store of an older version that ended in order for an update', async () => {
+    const { server } = app()
+    const old = server(false)
+    const [cut, stopped, rests, works] = [
+      await old.start(),
+      await old.start(),
+      await old.start(),
+      await old.start(),
+    ]
+    for (const chat of [cut, stopped, rests, works])
+      await old.orchestrator.submitTurn(chat, 'Fix the login')
+    await old.orchestrator.interrupt(stopped)
+    for (const chat of [rests, works]) old.sessions.get(chat)!.end()
+    // As that version wrote it: what ran, and nothing of chats that went on by themselves.
+    old.store.setBackgroundWorkSnapshot(JSON.stringify({ [works]: { running: [{ name: 'e2e' }] } }))
+    expect(old.store.goOnSnapshot()).toBeUndefined()
+    await old.end()
+
+    const updated = server(true)
+    await soon(() => expect(updated.sent(works)).toHaveLength(1))
+    await settled()
+    expect(updated.sent(cut)).toEqual([GO_ON_PROMPT])
+    expect(updated.sent(works)).toEqual([lostTasksNotice(['e2e']) + GO_ON_PROMPT])
+    expect([updated.sent(stopped), updated.sent(rests)]).toEqual([[], []])
+    expect(GO_ON_PROMPT).not.toMatch(/crash|unexpected/i)
+  })
+
   it('stay as they are after a quit, and when a later crash finds them so', async () => {
     const { server } = app()
     const first = server(false)

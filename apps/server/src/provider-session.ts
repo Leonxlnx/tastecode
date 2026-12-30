@@ -35,11 +35,12 @@ export function withoutLostTasksNotice(text: string): string {
 }
 
 /**
- * What a chat's agent is told when the chat goes on by itself after a crash. Never change it:
- * saved sessions hold it, and provider history knows the prompt by it.
+ * What a chat's agent is told when the chat goes on by itself after a crash or an update, so
+ * it names neither. Never change it: saved sessions hold it, and provider history knows the prompt
+ * by it.
  */
 export const GO_ON_PROMPT =
-  'The app closed unexpectedly and opened again, which started this turn; the user wrote nothing new. Continue where you left off. When nothing is left to do, say so briefly.'
+  'The app closed and opened again, which started this turn; the user wrote nothing new. Continue where you left off. When nothing is left to do, say so briefly.'
 
 /** The line the chat shows for that turn: nobody typed it. */
 export const WENT_ON_LINE = 'Went on after the app restarted'

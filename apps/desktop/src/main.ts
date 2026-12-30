@@ -1,12 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import {
-  createReadStream,
-  existsSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { createReadStream, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -501,8 +494,8 @@ function showServerFailureNotice(): void {
 const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
 /** After repeated crashes the page starts without the chat it had open. */
 const crashGuard = new CrashGuard(path.join(productDataPath, 'recent-crashes.json'))
-/** Left behind by a run of the app that never quit: the chats it cut off then go on. */
-const runMark = new RunMark(path.join(productDataPath, 'app-running.json'), buildMark())
+/** Left behind by a run of the app that the person did not quit: the chats it cut off go on. */
+const runMark = new RunMark(path.join(productDataPath, 'app-running.json'), app.getVersion())
 let serverMemory: ServerMemory | undefined
 /** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
 const SERVER_MEMORY_SAMPLE_MS = 30_000
@@ -529,17 +522,6 @@ function recordServerExit(exit: ServerExit): void {
     serverExitReport(exit, { build: buildName(), memory: serverMemory, sleep }),
   )
   serverMemory = undefined
-}
-
-/** Tells this build from every other, also from one of the same version. */
-function buildMark(): string {
-  let builtAt = 0
-  try {
-    builtAt = statSync(process.execPath).mtimeMs
-  } catch {
-    // The version alone then.
-  }
-  return `${app.getVersion()} ${Math.round(builtAt)}`
 }
 
 /** Which build ran, as one line of the crash log. */
@@ -2405,7 +2387,9 @@ if (ownsSingleInstance) {
       waitingForServerShutdown = true
       appIsQuitting = true
       // Before the server is asked to end: it may not manage in time and be ended by force.
-      runMark.quit()
+      // Update asks for work to go on in the new build, so that end leaves the mark.
+      if (installingUpdate) runMark.alive()
+      else runMark.quit()
       previewCaptures.cancelAll()
       const supervisor = serverSupervisor
       serverSupervisor = undefined
