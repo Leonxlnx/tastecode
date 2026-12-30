@@ -175,7 +175,15 @@ type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
-function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
+export function Mark({
+  status,
+  id,
+  agent,
+}: {
+  status: ChatStatus | null
+  id: string
+  agent?: string
+}) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
   if (status === 'running')
     return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
