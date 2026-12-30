@@ -16,8 +16,10 @@ pasted into the release body of v0.6.0.
 - The version is 0.6.0 (PR `chore(release): 0.6.0`, chosen by the coordinator).
 - The product is called Syntax since #2836. The text says "TasteCode" only where it names the
   0.5.1 app that updates, the old taskbar name, or the download file names.
-- Only merged pull requests are described. Fixes of things that are new in this release are
-  folded into their feature's line, not listed as fixes: 0.5.1 users never met those bugs.
+- Only merged pull requests are described, but for the work on a tester's feedback of 2026-12-30:
+  it has no numbers yet, and its source reads "tester feedback, 2026-12-30". Fixes of things that
+  are new in this release are folded into their feature's line, not listed as fixes: 0.5.1 users
+  never met those bugs.
 - The second part, "For Leon", is not for the release page: it lists what was not seen working
   in a packaged app, and where each line comes from.
 
@@ -43,9 +45,9 @@ pasted into the release body of v0.6.0.
   chat, also after a restart. A chat can be copied as Markdown from its menu in the sidebar.
   Web links in replies open in the app's Browser, and file names open in Files at their line.
   Agents can draw charts, steps and comparisons in the chat. Answers stream in at an even
-  pace. A turn cut off by closing Syntax can be continued with one click. New chat says when
-  no agent is set up yet, and a chat of an agent this version doesn't offer stays readable and
-  says so.
+  pace. A turn cut off by closing Syntax can be continued with one click. Point at a message to
+  see when it was sent, or at an answer to see when it ended. New chat says when no agent is set
+  up yet, and a chat of an agent this version doesn't offer stays readable and says so.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Voice dictation is in the chat
   box. `/status` shows the chat's account, limits and context, and `/goal` keeps
   a goal in sight. Pick the account a chat runs on right in the chat box, also while its agent
@@ -57,13 +59,14 @@ pasted into the release body of v0.6.0.
 - **Models.** Rest on a model in the picker to see how far it can think, what it costs beside the
   others, its context window and its extra modes. Ultracode is the end of the effort slider, and
   Settings › Appearance has a color for the picker, the slider and Send, or one for each model.
-- **Agents and accounts.** Add, install and update agents from Settings, hide models you don't
-  use, and pick the Fast tier where an agent offers it. Accounts show the names you gave them,
-  and Rename in Settings › Agents changes a name. A failed chat can carry on in another
-  agent, or as another signed-in account of the same agent. Helpers (sub-agents) an agent starts
-  show in its chat and in a Helpers panel (Ctrl Shift H, ⇧⌘H on Mac); they can run on another
-  account of the same agent, with a switch in Settings. An agent can start helpers on any
-  agent you set up, by default on its own. When a turn stops at a usage limit, a card says
+- **Agents and accounts.** Add, install and update agents from Settings: the + there says in half
+  a line what each one is, and the agents that are ready stand first. Hide models you don't use,
+  and pick the Fast tier where an agent offers it. Accounts show the names you gave them, and
+  Rename in Settings › Agents changes a name. A failed chat can carry on in another agent, or as
+  another signed-in account of the same agent. Helpers (sub-agents) an agent starts show in its
+  chat and in a Helpers panel (Ctrl Shift H, ⇧⌘H on Mac); they can run on another account of the
+  same agent, with a switch in Settings. An agent can also hand a part of its work to your other
+  agents, until you switch that off in Settings. When a turn stops at a usage limit, a card says
   which account ran out and when it is back, with Switch account to go on in the same chat, and
   Syntax lets you know when an account runs out. An agent that has sent nothing for a minute is
   marked as quiet. A chat says when it is still starting its agent, and an agent gets the time it
@@ -80,19 +83,22 @@ pasted into the release body of v0.6.0.
 - **Chat info.** The right panel lists what a chat runs on, where it works, how full its context
   is, what is left of your plan, what it used, its tasks and the files it changed.
 - **Settings.** Settings opens as a window over the app, with its pages in a sidebar, and every
-  setting says in a line what it does. Start typing to find one.
-  Each agent has a page with its accounts, models, connections and skills, Claude Code's too.
-  Set up installs an agent and signs you in. Schedules has a few ideas to begin with. Browser
+  setting says in a line what it does. Start typing to find one. General sets what every new chat
+  starts on: model, effort and permissions, each the last you used until you choose one, and
+  whether it works in your folder or in a copy of its own. A notification can come with a sound or
+  without. Each agent has a page with its accounts, models, connections and skills, Claude Code's
+  too. Set up installs an agent and signs you in. Schedules has a few ideas to begin with. Browser
   lists the pages you opened, kept on this computer only. A project keeps the icon you gave it.
   Connections and Skills list the agent's own MCP servers and skills, with sign in, sign out,
-  reconnect, turn off and remove per server. Adding a server for every project at once, New
-  skill and Move to Trash are not there yet. Usage shows what is left of your plans, and what
-  you used over a period you choose, by agent, account and model. Feedback from the app. About
-  can keep a diagnostics log on this computer and open its folder, and opens the folder of the
-  open-source licences. Over the chat box stands a large clock: double-click it to change its
-  letters, size and color, or to have your own words there in dots or between Syntax's braces
-  instead. Or let your agent draw something for it: say what you want, a sleeping pixel cat or
-  the days until New Year, and it shows up there.
+  reconnect, turn off and remove per server. Adding a server for every project at once, New skill
+  and Move to Trash are not there yet. Usage shows what is left of your plans, and what you used
+  over a period you choose, by agent, account and model, in tokens where a model's price isn't
+  known. Feedback from the app. About can keep a diagnostics log on this computer and open its
+  folder, and opens the folder of the open-source licences. Over the chat box stands a large
+  clock: double-click it to change its letters, size and color, or to have words there in dots or
+  between Syntax's braces instead, your own or ones your agent suggests. Or let your agent draw
+  something for it: say what you want, a sleeping pixel cat or the days until New Year, choose the
+  model that draws, and it shows up there.
 - **Skills that come with Syntax.** tasteskill is now 2.6.0 (design-taste-frontend, for
   websites) and cinetic 3.0.0: the cinetic Remotion kit (needs Node 22 and ffmpeg) and the new
   cinetic-studio, for launch films and motion graphics with their music and sound (its tools
@@ -138,7 +144,8 @@ pasted into the release body of v0.6.0.
   instead of trying to connect for ever. A message typed meanwhile stays in the chat box.
 - Codex says why it refused to start instead of only an exit code.
 - When Claude Code or Codex can't start, the chat says which agent, its exit code and the last
-  line the program wrote, if it wrote one, and points to Settings › Agents.
+  line the program wrote, if it wrote one, and points to Settings › Agents. If the agent isn't
+  installed, it says that.
 - When Claude's service refuses a Claude Code request (for example a rate limit or an
   overload), the chat shows it once, as an error in a sentence, instead of as Claude's answer.
 - Grok keeps its full model list when a check runs while Grok is signed out.
@@ -154,6 +161,14 @@ pasted into the release body of v0.6.0.
   default account's.
 - A server shared through a project's `.mcp.json` is no longer labelled as Claude Code's own.
 - A side chat with no model picked starts on the agents' default.
+- One broken connection to a program, or another error nobody expected, no longer ends every
+  running chat at once.
+- A Codex chat that ran for weeks no longer fills the memory until everything stops. Syntax reads
+  very long ones in parts, the newest messages first.
+- Searching a very large history for a common word no longer holds up everything else.
+- Claude's plans go by their new names: Ultra, which was Max 20x, and Max, which was Max 5x.
+- Usage knows what GPT-6.3 Astra and the Gemini 4 models cost, and that GPT-5.6 Sol is back at its
+  full price since December.
 
 ## What changes when you update from 0.5.1
 
@@ -161,6 +176,9 @@ Kept: every project and chat with its full history, your accounts with their nam
 sign-ins, each chat's own model, effort and permission choice, pinned chats, the models you
 hid, the defaults for new chats, unsent text in chat boxes, the code-wrap choice, which
 chats notify you, and the order you dragged projects and chats into in the sidebar.
+
+Different: an agent may now hand a part of its work to your other agents by itself, also if you
+never chose. If you had switched that off, it stays off.
 
 Not there yet: settings for font
 size, code font, accent colour, window background and your display name and picture. Not
@@ -180,6 +198,8 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
 - Rarely, a program an agent started keeps running after Syntax quits.
+- Of a Codex chat with more than about 64 MB of steps, the first import brings the newest messages
+  only.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
 - Grok can't ask first. With Ask first chosen, the chat box says so: Grok runs without asking.
@@ -333,6 +353,17 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   on the tabs' +, rename by a double click or F2 on a project, the context reading with Compact
   now.
 
+- Added on 2026-12-30 from the work on a tester's feedback, which has no pull request numbers
+  yet. Seen: its tests on GitHub's machines and pictures of demo builds. Not seen: any of it in a
+  packaged app. The sound of a notification was not heard on a real Mac or a real Linux desktop,
+  and no notification was shown there; what is known of both comes from Electron's source. The
+  errors the server goes on after were made in tests, and the 5 GB history of the search line was
+  a stand-in. The prices were read from the makers' pages on 2026-12-30; that GPT-5.6 Sol's went
+  up with December is from a reported mail to customers, the page says no date.
+- Left out of the notes on purpose, as they are in the developer edition only: the 19 agents
+  through ACP and "Add your own" in Settings › Agents. Installing one of them and signing in to
+  it through the app's own terminal was not seen in a packaged app, and eight of them (Cline,
+  goose, Junie, Kiro, Muse Code, GitLab Duo, Poolside, Stakpak) were never asked for real.
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
   written from the pull requests' descriptions, not from a QA run: none of them was checked
@@ -452,6 +483,13 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Browser and Terminal tabs; tab keys                                     | #2978, #2988, #2989; #2997                                                                 |
 | Sidebar order by drag; kept on update                                   | #2980, #2991                                                                               |
 | Waiting card's note (known problem removed)                             | #2973 (contracts), #2975                                                                   |
+| Time of a message; ready agents first; what each agent is               | tester feedback, 2026-12-30                                                                |
+| Hand work to your other agents, on by default                           | tester feedback, 2026-12-30; `apps/server/src/store.ts` (`subagentSettings`)               |
+| What every new chat starts on; sound of a notification                  | tester feedback, 2026-12-30; `apps/ui/src/settings/NewChats.tsx`                           |
+| Tokens without a price; prices; Ultra and Max                           | tester feedback, 2026-12-30; `apps/server/src/model-prices.ts`                             |
+| Suggested words; the model that draws                                   | tester feedback, 2026-12-30; `apps/ui/src/features/home`                                   |
+| Errors that no longer end the chats; very long Codex chats; search      | tester feedback, 2026-12-30; `apps/server/src/keep-serving.ts`                             |
+| Known problem of 2026-12-30                                             | tester feedback, 2026-12-30; `packages/adapter-codex/src/history.ts`                       |
 
 ## Wording choices left to you
 
