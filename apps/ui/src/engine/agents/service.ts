@@ -108,6 +108,8 @@ export function createAgentsService(deps: {
   const limits = new Map<string, { source: LimitSource; readAt: number }>()
   /** The accounts spending a limit reset now, by `accountKey`: one at a time each. */
   const resetting = new Set<string>()
+  /** Signed in a moment ago, and not read again yet. */
+  const arriving = new Set<string>()
   /** The accounts whose agent is open at its own limit-reset dialog, by `accountKey`. */
   const resetOpen = new Set<string>()
   /** When each open limit-reset dialog's account last had its limits read, by `accountKey`. */
@@ -153,6 +155,7 @@ export function createAgentsService(deps: {
         activeAccount: (provider) => roster.activeAccount(provider),
         auth,
         signing,
+        arriving,
         terminals: terminals(),
         problems,
         addProblems,
@@ -246,6 +249,7 @@ export function createAgentsService(deps: {
     } catch (error) {
       auth.set(key, { problem: message(error) })
     }
+    arriving.delete(key)
     say()
   }
 
@@ -467,6 +471,7 @@ export function createAgentsService(deps: {
       const said = run.phase === 'failed' ? signInFailureLine(run.lastLine) : undefined
       if (said) fail(key, said, true)
       clearInstall(login)
+      if (run.phase !== 'failed') arriving.add(key)
       void readAuth(source, account)
     }
     // A limit-reset dialog that ended: the person may have spent a reset there.
@@ -793,6 +798,7 @@ export function createAgentsService(deps: {
     }
     if (!event.success && event.error && (!state?.loginId || !signing.has(key)))
       fail(key, event.error, true)
+    if (event.success) arriving.add(key)
     void readAuth(source, account)
     void readLimits(source, account, 'refresh')
   })
