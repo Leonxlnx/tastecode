@@ -1,13 +1,13 @@
 /**
- * Background tasks, shared: the Tasks tool lists them, and the panel's launcher and + menu
- * count the ones running. In the app they are the work agents left running after a turn (a
- * local server, a watcher), as TasteCode's server reports it (`tasks.list`), and the commands
- * the open chat's turn runs for a while already (taskSteps.ts). Stop asks the agent to end one
- * it left running. How a task ended the server says, with its exit code and last lines, where
- * the agent told; what it prints meanwhile is read, once a second, from the step of its chat,
- * where that is here. Of an end nobody spoke of the list says only that. What ended is kept
- * (`yolren.tasks`), so the list still says tomorrow what ran today. Only the designer's demo (a plain browser with no
- * server) shows the examples, two of which keep printing for as long as anything is watching.
+ * Background tasks, shared: the Tasks tool lists them, and the panel's launcher and + menu count
+ * the ones running. In the app they are the work agents left running after a turn (a local
+ * server, a watcher), as TasteCode's server reports it (`tasks.list`), and the commands the open
+ * chat's turn runs for a while already (taskSteps.ts). Stop asks the agent to end one it left
+ * running. How a task ended the server says, with its exit code and last lines, where the agent
+ * told; what it prints meanwhile is read, once a second, from the step of its chat, where that is
+ * here. Of an end nobody spoke of the list says only that. What ended is kept (`yolren.tasks`),
+ * so the list still says tomorrow what ran today. Only the designer's demo (a plain browser with
+ * no server) shows the examples, two of which keep printing for as long as anything is watching.
  */
 import { useSyncExternalStore } from 'react'
 import type { BackgroundTaskRow, ChatItem, EndedTaskRow } from '@yolren/contracts'

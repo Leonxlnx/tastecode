@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { expect, it } from 'vitest'
 import type { ChatHelper } from '@yolren/contracts'
 import { endOf } from './asked'
