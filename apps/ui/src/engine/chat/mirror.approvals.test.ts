@@ -573,4 +573,19 @@ describe('a question the app was closed over', () => {
     const log = [turnStarted(), ended[0]!, asks[0]!, answered, ...restart.slice(2)]
     expect(states(replayAll(log))).toEqual(['done'])
   })
+
+  it('says nothing of an answered step in a log from before answers had their time', () => {
+    const answered: DomainEvent = { type: 'approval.resolved', id: 'c1' }
+    const after = itemCompleted({ ...command, id: 'c2', command: 'node lint.mjs' })
+    // The turn went on after the answer, so there was one.
+    const went = [turnStarted(), ended[0]!, asks[0]!, answered, after, ...restart.slice(2)]
+    expect(states(replayAll(went))).toEqual(['failed', 'done'])
+    // Nothing came after it, but the step itself did something.
+    const failed = itemCompleted({ ...command, status: 'failed', exitCode: 1, text: '3 failed' })
+    const last = [turnStarted(), failed, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(last))).not.toContain('denied')
+    const cut = itemCompleted({ ...command, status: 'failed', text: 'Building' })
+    const output = [turnStarted(), cut, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(output))).not.toContain('denied')
+  })
 })
