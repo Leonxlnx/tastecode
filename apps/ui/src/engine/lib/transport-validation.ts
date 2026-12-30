@@ -1,10 +1,12 @@
 import {
   BackgroundTaskSchema,
+  EndedBackgroundTaskSchema,
   PreviewCaptureRequestSchema,
   ThemeSchema,
   channels,
   methods,
   type BackgroundTask,
+  type EndedBackgroundTask,
   type ChannelName,
   type DataOf,
   type DomainEvent,
@@ -51,11 +53,21 @@ export function parseChannelData<C extends ChannelName>(channel: C, value: unkno
  * past its bound, say) is left out alone: refusing the whole list for it would show no task
  * of any chat, or keep an ended one as running.
  */
-function parseBackgroundTasks(value: unknown): { tasks: BackgroundTask[] } | undefined {
+function parseBackgroundTasks(
+  value: unknown,
+): { tasks: BackgroundTask[]; ended?: EndedBackgroundTask[] } | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const rows = (value as Record<string, unknown>)['tasks']
+  const { tasks: rows, ended } = value as Record<string, unknown>
   if (!Array.isArray(rows)) return undefined
   return {
+    ...(Array.isArray(ended)
+      ? {
+          ended: ended.flatMap((row: unknown) => {
+            const parsed = EndedBackgroundTaskSchema.safeParse(row)
+            return parsed.success ? [parsed.data] : []
+          }),
+        }
+      : {}),
     tasks: rows.flatMap((row: unknown) => {
       const parsed = BackgroundTaskSchema.safeParse(row)
       return parsed.success ? [parsed.data] : []

@@ -4,11 +4,14 @@
  * by its chat, and a Stop for one (`backgroundTasks.stop`). Nothing here looks at a
  * provider: the server lists whatever any agent reports.
  */
-import type { BackgroundTaskRow, TasksClientMessage } from '@yolren/contracts'
+import type { BackgroundTaskRow, EndedTaskRow, TasksClientMessage } from '@yolren/contracts'
+import { plainOutput } from '../chat/ansi'
+import { failureOf } from '../chat/failure'
 import type { ResultOf } from '../core/dev'
 import type { Connection, Emit, ProjectsStore } from '../core/types'
 
 type ServerTask = ResultOf<'backgroundTasks.list'>['tasks'][number]
+type ServerEnd = NonNullable<ResultOf<'backgroundTasks.list'>['ended']>[number]
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
@@ -33,18 +36,36 @@ export function createTasksService(deps: {
       startedAt: task.startedAt,
     }))
 
-  const tell = () => {
+  const endRow = ({ threadId, id, endedAt, how, exitCode, output }: ServerEnd): EndedTaskRow => {
+    const printed = output && plainOutput(output)
+    const why = how === 'failed' ? failureOf('command', printed) : undefined
+    return {
+      threadId: chats.uiOf(threadId),
+      id,
+      endedAt,
+      ...(how ? { how } : {}),
+      ...(exitCode === undefined ? {} : { code: exitCode }),
+      ...(why ? { why } : {}),
+      ...(printed ? { output: printed } : {}),
+    }
+  }
+
+  const tell = (ended: readonly ServerEnd[] = []) => {
     if (!watching) return
     const list = rows()
     const key = JSON.stringify(list)
-    if (key === told) return
+    if (key === told && !ended.length) return
     told = key
-    emit({ type: 'tasks.list', tasks: list })
+    emit({
+      type: 'tasks.list',
+      tasks: list,
+      ...(ended.length ? { ended: ended.map(endRow) } : {}),
+    })
   }
 
   connection.on('backgroundTasks.changed', (pushed) => {
     tasks = pushed.tasks
-    tell()
+    tell(pushed.ended)
   })
   // A chat renamed, or one the list hadn't named yet.
   projects.subscribe(() => {
@@ -52,12 +73,13 @@ export function createTasksService(deps: {
   })
 
   async function read(): Promise<void> {
+    let ended: ServerEnd[] | undefined
     try {
-      tasks = (await connection.request('backgroundTasks.list', {})).tasks
+      ;({ tasks, ended } = await connection.request('backgroundTasks.list', {}))
     } catch {
       // An older server has none to list; on a lost connection the ones known still stand.
     }
-    tell()
+    tell(ended)
   }
 
   // What ended or began while the connection was down was pushed to nobody, and a server

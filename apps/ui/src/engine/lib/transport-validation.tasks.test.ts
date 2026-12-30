@@ -27,6 +27,20 @@ describe('a background task list with one row the contract refuses', () => {
     })
   })
 
+  it('keeps the ends it can read, and has none of a server that tells none', () => {
+    const end = { ...good, endedAt: 9, how: 'failed', exitCode: 1, output: 'boom' }
+    const ended = [end, { ...end, how: 'maybe' }, { ...end, output: 'x'.repeat(2001) }, good]
+    expect(parseChannelData('backgroundTasks.changed', { tasks: [], ended })).toEqual({
+      tasks: [],
+      ended: [end],
+    })
+    expect(parseMethodResult('backgroundTasks.list', { tasks: [], ended })).toEqual({
+      tasks: [],
+      ended: [end],
+    })
+    expect(parseMethodResult('backgroundTasks.list', { tasks: [] })).toEqual({ tasks: [] })
+  })
+
   it('still refuses what is no list at all', () => {
     expect(() => parseChannelData('backgroundTasks.changed', { tasks: 'none' })).toThrow()
     expect(() => parseMethodResult('backgroundTasks.list', null)).toThrow()

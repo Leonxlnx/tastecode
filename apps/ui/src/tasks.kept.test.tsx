@@ -52,18 +52,19 @@ it('still says after a restart what ran, and what ended while the app was closed
 
   const first = await start()
   first.tell({ type: 'tasks.list', tasks: [build, dev, watch] })
-  first.tell({ type: 'tasks.list', tasks: [dev, watch] })
+  const ended = { threadId: 'th1', id: 'b1', endedAt: Date.now(), how: 'failed' as const, code: 1 }
+  first.tell({ type: 'tasks.list', tasks: [dev, watch], ended: [ended] })
   window.dispatchEvent(new Event('pagehide'))
   first.end()
 
   const second = await start()
   // Whether the others still run, only the server's list says.
-  expect(second.now()).toEqual([{ command: 'pnpm build', status: 'done' }])
+  expect(second.now()).toEqual([{ command: 'pnpm build', status: 'failed' }])
   second.tell({ type: 'tasks.list', tasks: [watch] })
   expect(second.now()).toEqual(
     expect.arrayContaining([
-      { command: 'pnpm build', status: 'done' },
-      { command: 'pnpm dev', status: 'stopped', unseen: true },
+      { command: 'pnpm build', status: 'failed' },
+      { command: 'pnpm dev', status: 'ended', unseen: true },
       { command: 'pnpm watch', status: 'running' },
     ]),
   )
@@ -73,12 +74,31 @@ it('still says after a restart what ran, and what ended while the app was closed
   // Cleared is cleared; what cannot be read is as if nothing was kept.
   const third = await start()
   third.tell({ type: 'tasks.list', tasks: [] })
-  expect(third.now()).toEqual([{ command: 'pnpm watch', status: 'stopped', unseen: true }])
+  expect(third.now()).toEqual([{ command: 'pnpm watch', status: 'ended', unseen: true }])
   third.end()
   localStorage.setItem('yolren.tasks', '{"at":1,"tasks":[null,{"id":3}]}')
   const fourth = await start()
   expect(fourth.now()).toEqual([])
   fourth.end()
+})
+
+it('hears from the server how one ended while only the window was away', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  const row = { threadId: 'th1', chat: 'Small game', startedAt: Date.now() - 60_000 }
+  const first = await start()
+  first.tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b1', description: 'pnpm build' }] })
+  window.dispatchEvent(new Event('pagehide'))
+  first.end()
+  const second = await start()
+  second.tell({
+    type: 'tasks.list',
+    tasks: [],
+    ended: [{ threadId: 'th1', id: 'b1', endedAt: Date.now(), how: 'done' }],
+  })
+  expect(second.now()).toEqual([{ command: 'pnpm build', status: 'done' }])
+  act(() => second.tasks.clearFinished())
+  second.end()
 })
 
 it('goes on with a command of a turn when only the window was away', async () => {
@@ -111,7 +131,7 @@ it('goes on with a command of a turn when only the window was away', async () =>
   chat.now = {}
   const third = await start()
   third.tell({ type: 'tasks.list', tasks: [] })
-  expect(third.now()).toEqual([{ command: 'pnpm test', status: 'stopped', unseen: true }])
+  expect(third.now()).toEqual([{ command: 'pnpm test', status: 'ended', unseen: true }])
   chat.now = { summary, data: { loaded: true, items: [{ ...step, state: 'running' }] } }
   act(() => third.tasks.look())
   expect(third.now()).toEqual(runs)

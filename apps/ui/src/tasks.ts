@@ -3,20 +3,23 @@
  * count the ones running. In the app they are the work agents left running after a turn (a
  * local server, a watcher), as TasteCode's server reports it (`tasks.list`), and the commands
  * the open chat's turn runs for a while already (taskSteps.ts). Stop asks the agent to end one
- * it left running. The server reports no output or exit code: those are read, once a second,
- * from the step of its chat, where that is here. What ended is kept (`yolren.tasks`), so the
- * list still says tomorrow what ran today. Only the designer's demo (a plain browser with no
+ * it left running. How a task ended the server says, with its exit code and last lines, where
+ * the agent told; what it prints meanwhile is read, once a second, from the step of its chat,
+ * where that is here. Of an end nobody spoke of the list says only that. What ended is kept
+ * (`yolren.tasks`), so the list still says tomorrow what ran today. Only the designer's demo (a plain browser with no
  * server) shows the examples, two of which keep printing for as long as anything is watching.
  */
 import { useSyncExternalStore } from 'react'
-import type { BackgroundTaskRow, ChatItem } from '@yolren/contracts'
+import type { BackgroundTaskRow, ChatItem, EndedTaskRow } from '@yolren/contracts'
 import { chatNow, currentChat, openChat, readAhead } from './chat/store'
 import { host } from './host'
 import { commandOf, cutOff, lastLines, runningCommands, stepOf, type Step } from './taskSteps'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-export type Status = 'running' | 'done' | 'failed' | 'stopped'
+/** `ended`: it is over, and nobody said how it went. Never shown as one that went well. */
+export type Status = 'running' | 'done' | 'failed' | 'stopped' | 'ended'
+const STATUSES: readonly Status[] = ['running', 'done', 'failed', 'stopped', 'ended']
 
 export type Task = {
   id: string
@@ -146,7 +149,7 @@ function readKept(): Kept {
         task &&
         typeof task.id === 'string' &&
         typeof task.command === 'string' &&
-        ['running', 'done', 'failed', 'stopped'].includes(task.status) &&
+        STATUSES.includes(task.status) &&
         task.started > 0
           ? [{ ...task, from: String(task.from ?? ''), output: [] }]
           : [],
@@ -219,17 +222,47 @@ const atWork = (chat: string | undefined) => {
   return state === 'running' || state === 'waiting'
 }
 
-/** The server's list now: new ones join running, gone ones end (stopped when Stop ended them). */
-export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now()) {
+/** An ended task by all that is known of its end: what was said before and no longer is, goes. */
+function endedBy(task: Task, end: EndedTaskRow): Task {
+  const { stopping, problem: _problem, unseen: _unseen, code, why, ...rest } = task
+  const output = lastLines(end.output)
+  const next = {
+    ...rest,
+    ended: Math.max(end.endedAt, task.started),
+    ...(output.length ? { output } : {}),
+  }
+  if (end.how)
+    return {
+      ...next,
+      status: end.how,
+      ...(end.code === undefined ? {} : { code: end.code }),
+      ...(end.why ? { why: end.why } : {}),
+    }
+  if (stopping || task.status === 'stopped') return { ...next, status: 'stopped' }
+  // Its own step said how, for a task that is one.
+  if (!running(task) && task.step !== undefined && task.step === task.live?.taskId)
+    return { ...next, status: task.status, ...(code ? { code } : {}), ...(why ? { why } : {}) }
+  return { ...next, status: 'ended', ...(end.code === undefined ? {} : { code: end.code }) }
+}
+
+/** The server's list now: new ones join running, gone ones end, as `ended` says they did. */
+export function heardTasks(
+  live: readonly BackgroundTaskRow[],
+  now = Date.now(),
+  ended: readonly EndedTaskRow[] = [],
+) {
   const byKey = new Map(live.map((row) => [keyOf(row.threadId, row.id), row]))
+  const ends = new Map(ended.map((row) => [keyOf(row.threadId, row.id), row]))
   // The first list: what ran as the app closed and isn't on it ended meanwhile.
   const before = left.flatMap((task): Task[] => {
     if (byKey.has(task.id)) return [task]
     // Of a command of a turn the list says nothing. Where its chat is still at work only the
     // window was away, or this is a second one: its step says whether it runs (`look`).
     if (!task.live && now - kept.at < AWAY_MS && atWork(task.chat)) return []
-    const ended = Math.max(kept.at, task.started)
-    return [{ ...task, status: 'stopped', ended, unseen: true }]
+    // Ended while only the window was away, the server still says how, below.
+    if (ends.has(task.id)) return [task]
+    const at = Math.max(kept.at, task.started)
+    return [{ ...task, status: 'ended', ended: at, unseen: true }]
   })
   left = []
   const known = [...before.filter((task) => !tasks.some((one) => one.id === task.id)), ...tasks]
@@ -252,9 +285,12 @@ export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now())
       }
     }
     // A command of the turn itself is not on the list: its step says when it ended (`look`).
-    if (!running(task) || !task.live) return task
-    const { stopping, problem: _problem, ...ended } = task
-    return { ...ended, status: stopping ? 'stopped' : 'done', ended: now }
+    if (!task.live) return task
+    const end = ends.get(task.id)
+    // By the same name one may have ended before this one started.
+    if (end && end.endedAt >= task.started) return endedBy(task, end)
+    if (!running(task)) return task
+    return endedBy(task, { threadId: task.live.threadId, id: task.live.taskId, endedAt: now })
   })
   const added = [...byKey].map(([id, row]): Task => ({
     id,
@@ -311,7 +347,7 @@ function told(task: Task, now: number): Task {
     const busy = atWork(task.chat)
     if (busy) seenAt.set(task.id, now)
     const last = seenAt.get(task.id) ?? task.started
-    return busy || now - last < GRACE_MS ? task : { ...task, status: 'done', ended: last }
+    return busy || now - last < GRACE_MS ? task : { ...task, status: 'ended', ended: last }
   }
   const own = step.id === (task.live?.taskId ?? task.step)
   let next = task
@@ -334,11 +370,12 @@ function told(task: Task, now: number): Task {
     const busy = atWork(task.chat)
     if (busy || !seenAt.has(task.id)) seenAt.set(task.id, now)
     const last = seenAt.get(task.id)!
-    return busy || now - last < GRACE_MS || !open ? next : { ...next, status: 'done', ended: last }
+    return busy || now - last < GRACE_MS || !open ? next : { ...next, status: 'ended', ended: last }
   }
   const over = step.state === 'done' || step.state === 'failed' || step.state === 'denied'
-  // The server's list has the last word on what an agent left running.
-  if (!over || (open && task.live)) return next
+  // The server's list has the last word on what an agent left running, and `ended while the app
+  // was closed` is all there is to say of one a restart cut off.
+  if (!over || (open && task.live) || task.unseen) return next
   const cut = cutOff(data!.items, step)
   if (task.status !== 'stopped' && step.state === 'failed' && !cut) {
     if (task.status !== 'failed') put({ status: 'failed' })
@@ -348,6 +385,8 @@ function told(task: Task, now: number): Task {
   } else if (open) {
     put({ status: cut || step.state === 'denied' ? 'stopped' : 'done' })
   }
+  // The step of a task left running can also read as done because its turn ended: whether the
+  // task went well, only the server says.
   if (open) put({ ended: step.ms === undefined ? now : task.started + step.ms })
   return next
 }
@@ -391,10 +430,11 @@ export function look(now = Date.now()) {
   if (now - keptAt > 60_000 && tasks.some(running)) keep()
 }
 
-/** An ended task's row was opened: what it printed is read from its chat, if that is there. */
+/** An ended task's row was opened: what it printed, and its place there, are read from its chat,
+    if that is there. */
 export function wantOutput(id: string) {
   const task = tasks.find((one) => one.id === id)
-  if (!task?.chat || host.demo || task.output.length) return
+  if (!task?.chat || host.demo || (task.output.length && task.step)) return
   const { data, summary } = chatNow(task.chat)
   if (!summary) return
   set(tasks.map((one) => (one.id === id ? { ...one, reading: true } : one)))
@@ -407,7 +447,7 @@ function watchLive() {
   if (host.demo || watching) return
   watching = true
   host.on((message) => {
-    if (message.type === 'tasks.list') heardTasks(message.tasks)
+    if (message.type === 'tasks.list') heardTasks(message.tasks, Date.now(), message.ended)
     else if (message.type === 'tasks.stopFailed')
       change(keyOf(message.threadId, message.taskId), {
         stopping: false,
@@ -439,7 +479,12 @@ function set(next: Task[]) {
   // Kept when something starts or ends, not with each line that is printed.
   const changed =
     next.length !== tasks.length ||
-    next.some((task, at) => task.id !== tasks[at]!.id || task.status !== tasks[at]!.status)
+    next.some(
+      (task, at) =>
+        task.id !== tasks[at]!.id ||
+        task.status !== tasks[at]!.status ||
+        (!running(task) && (task.code !== tasks[at]!.code || task.why !== tasks[at]!.why)),
+    )
   tasks = next
   if (changed) keep()
   for (const listener of listeners) listener()
