@@ -484,7 +484,8 @@ export function ChangesPane({ active, open }: PaneProps) {
             <div className="f-hunk-notes" role="status">
               <div className="f-hunk-note">
                 <span className="f-hunk-note__text">
-                  Marked {cleared.was.length} {cleared.was.length === 1 ? 'file' : 'files'} as seen
+                  Marked {cleared.was.length.toLocaleString('en-US')}{' '}
+                  {cleared.was.length === 1 ? 'file' : 'files'} as seen
                 </span>
                 <button
                   type="button"
@@ -616,7 +617,7 @@ export function ChangesPane({ active, open }: PaneProps) {
             ))}
             {!more && files.length > FIRST_ROWS && (
               <button className="yl-more" onClick={() => setMore(true)}>
-                Show {files.length - FIRST_ROWS} more
+                Show {(files.length - FIRST_ROWS).toLocaleString('en-US')} more
               </button>
             )}
             <LeftComments files={listed} />

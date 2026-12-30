@@ -245,6 +245,15 @@ describe('A diff without lines', () => {
   })
 })
 
+it('groups the digits of a large rest, as it does in its count', async () => {
+  const file = (_: unknown, i: number) =>
+    ({ file: `photo-${i}.png`, status: 'untracked', added: 1, removed: 0 }) as const
+  answers.changes = { ...STARTED, files: Array.from({ length: 1500 }, file) }
+  await draw()
+  expect(text()).toContain('1,500 files')
+  expect(button('Show 1,100 more')).toBeDefined()
+})
+
 it('says that the rest is too long, also where few lines came', async () => {
   // A bundled file is one line: what is cut off are its characters, not its lines.
   answers.changes = STARTED

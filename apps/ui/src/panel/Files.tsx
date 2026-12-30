@@ -1187,7 +1187,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
             style={{ '--depth': depth } as CSSProperties}
             onClick={() => setMore((open) => [...open, dir])}
           >
-            Show {listing.entries.length - all.length} more
+            Show {(listing.entries.length - all.length).toLocaleString('en-US')} more
           </button>
         )}
       </>
@@ -1286,7 +1286,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
                     onClick={() => setOnlyChanged((on) => !on)}
                   >
                     Changed
-                    <span>{changes.files.size}</span>
+                    <span>{changes.files.size.toLocaleString('en-US')}</span>
                   </button>
                 )}
               </FilterField>
