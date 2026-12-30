@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -52,9 +53,14 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
   const start = (more = options) => {
     const source = createCodexHistorySource({ codexHome: home, longSessionBytes: 0, ...more })
     const readOn = source.readOn!.bind(source)
-    source.readOn = (session, asked) => {
+    source.readOn = async (session, asked) => {
       if (!asked?.since) begun += 1
-      return readOn(session, asked)
+      parts += 1
+      if (parts === endless) await once(asked!.signal!, 'abort')
+      const read = readOn(session, asked)
+      atPart(parts)
+      if ((await read).until === undefined) await atEnd()
+      return read
     }
     const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
       isBusy: () => busy(),
@@ -67,6 +73,12 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
   let busy = () => false
   /** How often the session was read from its beginning. */
   let begun = 0
+  let parts = 0
+  let atPart: (part: number) => void = () => undefined
+  /** While the last part is read. */
+  let atEnd: () => unknown = () => undefined
+  /** The part that takes so long that nobody sees its end. */
+  let endless = 0
   let history = start()
   const file = (hour: number) => path.join(folder, `rollout-2026-12-01T${hour}-00-00-long.jsonl`)
   const shown = (id = CHAT) =>
@@ -98,10 +110,37 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
     },
     restart: (more = options) => (history = start(more)),
     interrupted,
+    get history() {
+      return history
+    },
+    set busy(value: boolean) {
+      busy = () => value
+    },
+    set atEnd(does: () => unknown) {
+      atEnd = does
+    },
+    set endless(part: number) {
+      endless = part
+    },
     /** The same, and then the app ends. */
     async cutShort(looks: number) {
       await interrupted(looks)
       history = start()
+    },
+    /** The app closes while it reads this part. Resolves how many it had begun by the end. */
+    async closed(during: number) {
+      await history.refresh()
+      const loading = new Promise<unknown>((resolve) => {
+        atPart = (part) => {
+          if (part === during) resolve(history.close())
+        }
+      })
+      // Refused, so that nothing begins behind it while the app closes.
+      await Promise.all([expect(history.load(CHAT)).rejects.toThrow('aborted'), loading])
+      atPart = () => undefined
+      const begunParts = parts
+      history = start()
+      return begunParts
     },
     /** What another build does with the database in between. */
     async elsewhere(change: (db: InstanceType<typeof DatabaseSync>) => void) {
@@ -210,6 +249,50 @@ describe('a chat whose saved session is too long to be read whole', () => {
     expect(await read()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
   })
 
+  it('keeps no message waiting, and is read to its end after that turn', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
+    await writeFile(
+      chat.first,
+      lines([meta(), ...many.flatMap((id) => turn(id, { answer: `${id} done ${BIG}` }))]),
+    )
+    await chat.history.refresh()
+    chat.endless = 3
+    const opened = chat.history.load(CHAT)
+    // The message is sent, and what was read so far is there.
+    expect(await chat.history.loadForTurn(CHAT)).toBe(true)
+    expect(await opened).toBe(true)
+    const before = chat.shown()
+    expect(before.length).toBeGreaterThan(2)
+    expect(before.length).toBeLessThan(60)
+    // Its turn runs.
+    chat.busy = true
+    expect(await chat.history.pollLive()).toEqual([])
+    await chat.history.load(CHAT)
+    expect(chat.shown()).toEqual(before)
+    // And ends.
+    chat.busy = false
+    await chat.history.pollLive()
+    await chat.history.load(CHAT)
+    expect(chat.shown()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
+    expect(await chat.history.pollLive()).toEqual([CHAT])
+    expect(chat.begun).toBe(1)
+  })
+
+  it('is left at once when the app closes, and goes on from there', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
+    await writeFile(
+      chat.first,
+      lines([meta(), ...many.flatMap((id) => turn(id, { answer: `${id} done ${BIG}` }))]),
+    )
+    const parts = await chat.closed(3)
+    expect(parts).toBe(3)
+    expect(chat.shown().length).toBeGreaterThan(0)
+    expect(await chat.read()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
+    expect(chat.begun).toBe(1)
+  })
+
   it('goes on in the same way when all of a chat is read again', async () => {
     const chat = await session({ heldCharacters: 60_000 })
     const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
@@ -237,6 +320,29 @@ describe('a chat whose saved session is too long to be read whole', () => {
       lines([event({ type: 'thread_rolled_back', num_turns: 29 }), ...turn('V')]),
     )
     expect(await chat.read()).toEqual([...all.slice(0, 2), 'Do V', 'V done'])
+  })
+
+  it('goes on from its end when the session grew during the last part', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 12 }, (_, at) => `U${at}`)
+    const longTurn = (id: string) => turn(id, { answer: `${id} done ${BIG}` })
+    await writeFile(chat.first, lines([meta(), ...many.flatMap(longTurn)]))
+    const all = await chat.read()
+    // The app ended while the first part of a first import was merged.
+    await chat.elsewhere((db) =>
+      db.exec('UPDATE provider_history SET loaded_revision = NULL, read_mark = NULL'),
+    )
+    const before = chat.begun
+    const later = ['V0', 'V1', 'V2']
+    chat.atEnd = async () => {
+      const id = later.shift()
+      if (!id) return
+      await appendFile(chat.first, lines(longTurn(id)))
+      await chat.history.refresh()
+    }
+    const added = later.flatMap((id) => [`Do ${id}`, `${id} done`])
+    expect(await chat.read()).toEqual([...all, ...added])
+    expect(chat.begun).toBe(before + 1)
   })
 
   it('has every turn of its read-only copy before that one goes', async () => {

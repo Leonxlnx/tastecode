@@ -9,7 +9,12 @@ import type {
   ProviderHistorySession,
   ProviderHistorySource,
 } from '@harness/contracts'
-import { codexHistoryParser, type Opening, type TurnPlace } from './history-transcript.js'
+import {
+  codexHistoryParser,
+  recordWeight,
+  type Opening,
+  type TurnPlace,
+} from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import {
   allowedFile,
@@ -58,16 +63,15 @@ const READER = 3
  * How many characters of a session one read holds. Codex was seen to work in one session for
  * weeks: its rollout had 12 GB, of which 730 MB were steps the chat shows, and held at once
  * they took more memory than the server's process has. The next read goes on where one ends.
+ * Four times as many made the server's peak 1.0 GB instead of 0.6, and nothing faster.
  */
-const HELD_CHARACTERS = 64_000_000
+const HELD_CHARACTERS = 16_000_000
 /** A read is over twice of that before it leaves out the turn it is in, which then comes alone. */
 const TURN_AMONG_OTHERS = 2
 /** A turn alone may hold this many times as much, and lets its oldest work go above that. */
-const TURN_ALONE = 4
+const TURN_ALONE = 16
 /** Sessions of up to this size are read whole each time, which also finds every late change. */
 const LONG_SESSION_BYTES = 64 * 1024 * 1024
-/** Records of this size are measured without the pictures and files that were taken out. */
-const LARGE_RECORD_BYTES = 64 * 1024
 /** As much of a turn's first record as tells it from every other one: its time is in there. */
 const SEAM_BYTES = 200
 
@@ -250,6 +254,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     localTurnIds: ReadonlySet<string> | undefined,
     limited: boolean,
     since?: string,
+    signal?: AbortSignal,
   ): Promise<ProviderHistoryRead> {
     if (!known.has(session.id)) await source.list()
     // Locators from callers never grant access to arbitrary local files.
@@ -309,7 +314,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         (index, record, length, bytes) => {
           parser.add(index, record, {
             bytes,
-            weight: length < LARGE_RECORD_BYTES ? length : charactersOf(record),
+            weight: recordWeight(record, length),
           })
           const opening = parser.openings().at(-1)
           if (!long || !opening) return
@@ -329,9 +334,11 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         {
           ...(end ? { end } : {}),
           ...(place ? { from: place } : {}),
+          signal,
           ...(long ? { trim: (record, bytes) => trim(record, bytes) } : {}),
         },
       )
+      signal?.throwIfAborted()
       weight += parser.weight()
       if (stop) break
     }
@@ -353,6 +360,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         for (const event of turn) events.push(event)
         if (performance.now() < until) continue
         await nextTurn()
+        signal?.throwIfAborted()
         until = performance.now() + SLICE_MS
       }
     }
@@ -361,7 +369,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
 
     const missing = reads.map(({ parser }) => parser.missing())
     if (missing.some(({ reachesBack }) => reachesBack))
-      return readTurns(session, localTurnIds, true)
+      return readTurns(session, localTurnIds, true, undefined, signal)
     /** The rollout and the place in it at which the next read begins, the newest one first. */
     const places = stop
       ? [{ read: reads.length - 1, opening: stop }]
@@ -406,6 +414,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     }
   }
 
+  let disposed = new AbortController()
   const source: ProviderHistorySource = {
     list() {
       listing ??= list().finally(() => {
@@ -417,18 +426,28 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       return (await readTurns(session, options?.localTurnIds, false)).events
     },
     readOn(session, options) {
-      return readTurns(session, options?.localTurnIds, true, options?.since)
+      const { localTurnIds, since } = options ?? {}
+      const signal = options?.signal
+        ? AbortSignal.any([options.signal, disposed.signal])
+        : disposed.signal
+      return readTurns(session, localTurnIds, true, since, signal)
     },
     // Each sub-agent runs in a Codex thread of its own, whose id its snapshot carries;
     // the parent's session is not needed to find its rollout.
     live() {
       return liveCodexSessions(home, known.values(), liveCache)
     },
-    readSubagentTranscript(_session, item) {
+    async readSubagentTranscript(_session, item, leftOut) {
       const id = item.subagent?.transcriptId ?? item.subagent?.id
-      return id ? readCodexSubagentTranscript(home, id) : Promise.resolve([])
+      if (!id) return []
+      const read = await readCodexSubagentTranscript(home, id, options.heldCharacters)
+      if (read.leftOut) leftOut?.(read.leftOut)
+      return read.items
     },
     dispose() {
+      // A scan of gigabytes would hold up whoever waits for the end of this read.
+      disposed.abort()
+      disposed = new AbortController()
       known.clear()
       parts.clear()
       liveCache.clear()
@@ -498,15 +517,6 @@ async function seamAt(file: string, bytes: number): Promise<string | undefined> 
   } finally {
     await handle.close()
   }
-}
-
-/** About how much a decoded record holds. */
-function charactersOf(value: unknown): number {
-  if (typeof value === 'string') return value.length
-  if (value === null || typeof value !== 'object') return 8
-  let total = 16
-  for (const nested of Object.values(value)) total += charactersOf(nested)
-  return total
 }
 
 type SessionPart = { saved: SavedFile; session: ProviderHistorySession }

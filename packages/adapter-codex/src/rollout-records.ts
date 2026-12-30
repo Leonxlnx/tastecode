@@ -42,12 +42,23 @@ const TURN_ENDS = new Set(['task_complete', 'turn_aborted', 'task_failed'])
  * response items of turns already in the local log, are skipped by their
  * prefix without being decoded. Nothing from `end` on is read, and nothing before `from`.
  * `trim` takes the place of the one that counts the changed files of the whole scan together.
+ * An aborted `signal` ends the scan like the end of the file.
  */
 export async function readTranscriptRecords(
   file: string,
   localTurnIds: ReadonlySet<string> | undefined,
   visit: Visit,
-  { end, from, trim }: { end?: RolloutEnd | undefined; from?: TurnPlace; trim?: Trim } = {},
+  {
+    end,
+    from,
+    trim,
+    signal,
+  }: {
+    end?: RolloutEnd | undefined
+    from?: TurnPlace
+    trim?: Trim
+    signal?: AbortSignal | undefined
+  } = {},
 ): Promise<void> {
   if (end?.bytes === 0) return
   try {
@@ -64,6 +75,7 @@ export async function readTranscriptRecords(
         start: from?.bytes ?? 0,
         from,
         trim,
+        signal,
         ...(end?.bytes === undefined ? {} : { end: end.bytes - 1 }),
       },
     )
@@ -78,6 +90,7 @@ type ScanRange = {
   observe?: (chunk: Buffer) => void
   from?: TurnPlace | undefined
   trim?: Trim | undefined
+  signal?: AbortSignal | undefined
 }
 
 /** Read a snapshot ending at an inclusive byte offset, starting at a complete record boundary. */
@@ -185,6 +198,7 @@ async function* rolloutLines(
   })
   try {
     for await (const chunk of input) {
+      if (range?.signal?.aborted) return
       if (!Buffer.isBuffer(chunk)) continue
       range?.observe?.(chunk)
       let start = 0

@@ -39,6 +39,8 @@ export type KnownTurn = {
 export type TurnPlace = {
   index: number
   bytes: number
+  /** What the turn that begins here was called in the end: its first record may not name it. */
+  name?: string
   /** How many turns had been opened before it. */
   opened: number
   lifecycle: boolean
@@ -74,6 +76,20 @@ type SavedTurn = {
   changesCut?: true
   shown?: true
 }
+/** Records of this size are measured without the pictures and files that were taken out. */
+const LARGE_RECORD_BYTES = 64 * 1024
+/** About how many characters a record holds that was `length` long in its file. */
+export function recordWeight(record: RecordValue, length: number): number {
+  return length < LARGE_RECORD_BYTES ? length : charactersOf(record)
+}
+function charactersOf(value: unknown): number {
+  if (typeof value === 'string') return value.length
+  if (value === null || typeof value !== 'object') return 8
+  let total = 16
+  for (const nested of Object.values(value)) total += charactersOf(nested)
+  return total
+}
+
 /** The start of a turn, with what is needed to read on there later. */
 export type Opening = {
   turn: SavedTurn
@@ -152,7 +168,7 @@ export function codexHistoryParser(
   let openings: Opening[] = []
   let reachesBack = false
   /** Names no turn has any more: those of turns taken back, and what a turn was called first. */
-  const gone = new Set<string>()
+  const gone = new Set<string>(from?.name === undefined ? [] : [from.name])
   const withdrawn = new Set<string>(from?.withdrawn)
   const unnamed = (saved: SavedTurn) => saved.id.startsWith(`${turnPrefix}:turn:`)
   const nativeTurns = new Map(
@@ -347,12 +363,22 @@ export function codexHistoryParser(
 
   /** What was known where a turn began: what came after it is read again from there. */
   function placeOf(
-    { turn: _, createdAt: _at, before, ...opening }: Opening,
+    { turn: { id: name }, createdAt: _at, before, ...opening }: Opening,
     last: boolean,
   ): TurnPlace {
     let calls = last ? KNOWN_CALLS : Infinity
     let room = KNOWN_CHANGES
-    const kept = last ? before.slice(-KNOWN_TURNS) : before
+    // What comes after the opening is read again from here: a turn it is about stays known.
+    const late = ({ entries, ends }: SavedTurn) =>
+      (entries.at(-1)?.index ?? -1) > opening.index || (ends.at(-1)?.index ?? -1) > opening.index
+    const present = new Set(turns)
+    const takenBack = before.findIndex((saved) => !present.has(saved))
+    const first = Math.min(
+      before.length - KNOWN_TURNS,
+      takenBack === -1 ? before.length : takenBack,
+    )
+    const kept = last ? before.filter((saved, at) => at >= first || late(saved)) : before
+    const named = new Set(kept)
     const known = kept.toReversed().map((saved): KnownTurn => {
       // The record that opens a turn can end the one before it.
       const ended = saved.ends.findLast(({ index }) => index <= opening.index)?.value
@@ -375,11 +401,12 @@ export function codexHistoryParser(
     })
     return {
       ...opening,
+      name,
       known: known.toReversed(),
       older:
         (from?.older ?? '') +
         before
-          .slice(0, before.length - kept.length)
+          .filter((saved) => !named.has(saved))
           .map(({ id }) => told(id))
           .join(''),
       inner: [...innerTurns].slice(last ? -KNOWN_TURNS : 0),
@@ -407,6 +434,23 @@ export function codexHistoryParser(
     },
     /** About how many characters are held. */
     weight: () => held,
+    /**
+     * Lets the oldest work of all turns go until at most `most` characters are held, and
+     * prompts only where that is not enough. Returns how many items less that shows.
+     */
+    keepNewest(most: number): number {
+      let less = 0
+      const itemsOf = (saved: SavedTurn) => turnItems(saved, session.workspacePath).length
+      for (const stays of [framesTurn, () => false])
+        for (const saved of turns) {
+          if (held <= most) return less
+          if (saved.entries.length === 0) continue
+          const before = itemsOf(saved)
+          cutTurn(saved, held - most, stays)
+          less += before - itemsOf(saved)
+        }
+      return less
+    },
     /** What `events`, once they were taken, do not say themselves. */
     missing: () => {
       const earlier = turns.filter(({ before }) => before)

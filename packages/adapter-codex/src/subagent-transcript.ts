@@ -4,7 +4,7 @@ import { open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Item } from '@harness/contracts'
-import { codexHistoryParser } from './history-transcript.js'
+import { codexHistoryParser, recordWeight } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import { RolloutMiss } from './rollout-miss.js'
 import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
@@ -48,6 +48,8 @@ type ChildRead = {
   identity: string
   revision: string
   items: Item[]
+  /** How many older items were let go. */
+  leftOut?: number
   checkpoint?: ChildParse
   skipCheckpoint?: boolean
 }
@@ -57,6 +59,11 @@ const MAX_CHILD_GRAPH_BYTES = 8 * 1024 * 1024
 // Beyond about five skipped bytes per decoded byte, scanning beats validating the prefix.
 const MIN_DECODED_FRACTION = 1 / 6
 const PARSED_LIMIT = 8
+/**
+ * The most characters of a sub-agent's own work a read holds. Its session can grow to gigabytes
+ * like any other, and the detail shows only the newest few hundred items.
+ */
+const HELD_CHARACTERS = 16_000_000
 /** "Message Type: NEW_TASK\nTask name: …\nSender: /root\nPayload:\n<the message>" */
 const PAYLOAD_MARKER = 'Payload:\n'
 
@@ -65,33 +72,39 @@ const PAYLOAD_MARKER = 'Payload:\n'
  * keeps for the sub-agent's own thread in `home`: the task its parent sent,
  * its work and its answer. A spawned sub-agent's rollout opens with a copy of
  * its parent's history up to the spawn, which is left out. Empty when Codex
- * keeps no rollout for it there.
+ * keeps no rollout for it there. `leftOut`: how many older items a long one has.
  */
-export async function readCodexSubagentTranscript(home: string, threadId: string): Promise<Item[]> {
+export async function readCodexSubagentTranscript(
+  home: string,
+  threadId: string,
+  held = HELD_CHARACTERS,
+): Promise<{ items: Item[]; leftOut?: number | undefined }> {
+  const none = { items: [] }
   // The id names a file, so only the shape Codex gives its threads is looked up.
-  if (!THREAD_ID.test(threadId)) return []
+  if (!THREAD_ID.test(threadId)) return none
   const file = await rolloutFile(home, threadId)
-  if (!file) return []
+  if (!file) return none
   const before = await fileStamp(file)
-  if (!before) return []
+  if (!before) return none
   const key = `${home}\0${threadId}`
   const known = parsed.get(key)
   const { identity, revision, size } = before
   const same = known?.file === file && known.identity === identity ? known : undefined
-  if (same?.size === size && same.revision === revision) return [...same.items]
+  if (same?.size === size && same.revision === revision)
+    return { items: [...same.items], leftOut: same.leftOut }
   // The range ends at the original size. A later append belongs to the next poll,
   // which verifies this prefix before it reuses the parser.
   const previousHeader = same?.checkpoint?.header
   let stamp = before
-  let read = await readTranscript(file, threadId, size, same)
+  let read = await readTranscript(file, threadId, size, held, same)
   let after = await fileStamp(file)
-  if (!after) return []
+  if (!after) return none
   if (after.identity !== identity) {
     stamp = after
-    read = await readTranscript(file, threadId, stamp.size)
+    read = await readTranscript(file, threadId, stamp.size, held)
     after = await fileStamp(file)
-    if (!after) return []
-    if (after.identity !== stamp.identity) return read.items
+    if (!after) return none
+    if (after.identity !== stamp.identity) return read
   }
   // A cold read obtains the header separately. If a writer raced it, the hash may
   // cover a different header from the one used to select the child's records.
@@ -105,7 +118,7 @@ export async function readCodexSubagentTranscript(home: string, threadId: string
   parsed.delete(key)
   if (parsed.size >= PARSED_LIMIT) parsed.delete(parsed.keys().next().value!)
   parsed.set(key, { file, ...stamp, ...read })
-  return [...read.items]
+  return { items: [...read.items], leftOut: read.leftOut }
 }
 
 async function fileStamp(file: string) {
@@ -154,8 +167,9 @@ async function readTranscript(
   file: string,
   threadId: string,
   size: number,
+  held: number,
   same?: ChildRead,
-): Promise<Pick<ChildRead, 'items' | 'checkpoint' | 'skipCheckpoint'>> {
+): Promise<Pick<ChildRead, 'items' | 'leftOut' | 'checkpoint' | 'skipCheckpoint'>> {
   // A checkpoint is mutable. Take it before the first await so overlapping polls cannot share it.
   const previous = same && size > same.size ? same.checkpoint : undefined
   if (same) delete same.checkpoint
@@ -193,7 +207,7 @@ async function readTranscript(
   let retainedBytes = resume?.retainedBytes ?? 0
   let decodedBytes = resume?.decodedBytes ?? 0
   let index: number | undefined
-  const added: Array<{ index: number; record: JsonObject }> = []
+  let leftOut = 0
   try {
     index = await scanTranscriptRecords(
       file,
@@ -207,7 +221,9 @@ async function readTranscript(
         if (own) {
           retainedBytes += length
           if (retainedBytes > MAX_CHILD_GRAPH_BYTES) hash = undefined
-          added.push({ index, record: own })
+          parser.add(index, own, { weight: recordWeight(own, length) })
+          // Down to half, or every further record would go through all of them again.
+          if (parser.weight() > held) leftOut += parser.keepNewest(held / 2)
         }
       },
       {
@@ -223,8 +239,9 @@ async function readTranscript(
   } catch {
     // Match whole-read behavior for a file removed partway through the scan.
   }
-  for (const row of added) parser.add(row.index, row.record)
   const items = parser.items().map(withoutInlineData)
+  // Its parser misses what was let go, so the next read cannot go on with it.
+  if (leftOut > 0) return { items, leftOut, skipCheckpoint: true }
   if (index === undefined || consumed !== size) return { items }
   if (retainedBytes > MAX_CHILD_GRAPH_BYTES || decodedBytes < size * MIN_DECODED_FRACTION) {
     return { items, skipCheckpoint: true }

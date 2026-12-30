@@ -74,6 +74,16 @@ afterEach(async () => {
 })
 
 describe('native subagent transcripts', () => {
+  it('passes on how much of a very long one was left out', async () => {
+    vi.mocked(source.readSubagentTranscript!).mockImplementationOnce(async (_, __, leftOut) => {
+      leftOut?.(7)
+      return items
+    })
+    const leftOut = vi.fn()
+    await expect(history.readSubagentTranscript('parent', call.id, leftOut)).resolves.toEqual(items)
+    expect(leftOut).toHaveBeenCalledExactlyOnceWith(7)
+  })
+
   it('reads the adapter capability for a running parent before any scan without importing history', async () => {
     await expect(history.readSubagentTranscript('parent', call.id)).resolves.toEqual(items)
     expect(source.readSubagentTranscript).toHaveBeenCalledWith(

@@ -1695,6 +1695,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     const response = await this.#requestThreadStart(rpc, 'thread/fork', {
       ...this.#newThreadParams(workspacePath, options, mcpServers),
       threadId,
+      // As for a resume. The generated types leave it out; the binary of 0.166 and 0.180 names it
+      // among the fields of ThreadForkParams.
+      excludeTurns: true,
     })
     if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
     return this.#adoptNewThread(response, workspacePath, options)

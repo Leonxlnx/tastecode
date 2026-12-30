@@ -185,6 +185,33 @@ describe('a very long Codex session', () => {
     expect(next.events).toEqual(only(await source.read(await list()), 'new'))
   })
 
+  it('names a turn that an edited chat left before the record that named it', async () => {
+    const { file, source, list, add } = await saved([
+      say('Old words'),
+      event({ type: 'agent_message', message: 'Old answer' }),
+    ])
+    const end_byte_offset = (await readFile(file)).length
+    await add(run('review', 'look'))
+    const first = await source.readOn!(await list())
+    expect(steps(only(first.events, 'review'))).toHaveLength(3)
+
+    await writeFile(
+      file.replace('T10-00-00-long', 'T10-30-00-long_edited'),
+      lines([
+        record('session_meta', {
+          id: 'long',
+          cwd: '/project',
+          timestamp: clock,
+          history_base: { thread_id: 'long', end_byte_offset },
+        }),
+        ...turn('other', 1),
+      ]),
+    )
+    const next = await source.readOn!(await list(), { since: first.mark! })
+    expect(next).toMatchObject({ later: true, gone: ['review'] })
+    expect(next.events).toEqual(await source.read(await list()))
+  })
+
   it('keeps a review that no record starts', async () => {
     const saves = await readFile(
       new URL('./fixtures/review-rollout-codex-0.166.jsonl', import.meta.url),
@@ -222,11 +249,23 @@ describe('a very long Codex session', () => {
     const late = await source.readOn!(await list(), { since: next.mark! })
     expect(late.later).toBeUndefined()
     expect(late.events).toEqual(await source.read(await list()))
+    // Only once: the record stands behind the mark, and is met again by the reads after it.
+    await add(run('unheard', 'more'))
+    const after = await source.readOn!(await list(), { since: late.mark! })
+    expect(after).toMatchObject({ later: true, known: ['t3'] })
+    expect(after.mark!.length).toBeLessThan(100_000)
 
-    await add([event({ type: 'thread_rolled_back', num_turns: 380 }), ...turn('new', 1)])
-    const back = await source.readOn!(await list(), { since: late.mark! })
+    await add([event({ type: 'thread_rolled_back', num_turns: 380 })])
+    const back = await source.readOn!(await list(), { since: after.mark! })
     expect(back.later).toBeUndefined()
     expect(back.events).toEqual(await source.read(await list()))
+    await add([event({ type: 'agent_message', message: 'All taken back' })])
+    const again = await source.readOn!(await list(), { since: back.mark! })
+    expect(again.later).toBe(true)
+    await add([...turn('new', 1)])
+    const last = await source.readOn!(await list(), { since: again.mark! })
+    expect(last.later).toBe(true)
+    expect(only(last.events, 'new')).toEqual(only(await source.read(await list()), 'new'))
   })
 
   it('is read from its beginning when the file is another one now', async () => {
@@ -242,6 +281,19 @@ describe('a very long Codex session', () => {
     const next = await source.readOn!(await list(), { since: mark! })
     expect(next.later).toBeUndefined()
     expect(next.events).toEqual(await source.read(await list()))
+  })
+
+  it('stops being read when that is called off, or the app closes', async () => {
+    const { source, list } = await saved([...turn('one', 200), end('one')])
+    const session = await list()
+    const ended = new AbortController()
+    const read = source.readOn!(session, { signal: ended.signal })
+    ended.abort()
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+    const closing = source.readOn!(session)
+    source.dispose!()
+    await expect(closing).rejects.toMatchObject({ name: 'AbortError' })
+    expect((await source.readOn!(session)).events).toEqual(await source.read(session))
   })
 
   it('is read in parts of whole turns, one after the other', async () => {
@@ -293,7 +345,7 @@ describe('a very long Codex session', () => {
 
   it('keeps the prompt and the newest steps of a turn that no part can hold', async () => {
     const output = 'x'.repeat(10_000)
-    const { source, list } = await saved([...turn('night', 60, output)], { heldCharacters: 50_000 })
+    const { source, list } = await saved([...turn('night', 60, output)], { heldCharacters: 12_500 })
     const whole = await source.read(await list())
     const read = await source.readOn!(await list())
     expect(read).toMatchObject({ cut: ['night'], mark: expect.any(String) })
@@ -323,7 +375,7 @@ describe('a very long Codex session', () => {
         }),
         ...Array.from({ length: 60 }, (_, at) => run('review', `r${at}`, 'x'.repeat(1_000))).flat(),
       ],
-      { heldCharacters: 10_000 },
+      { heldCharacters: 2_500 },
     )
     const read = await source.readOn!(await list())
     expect(read.cut).toEqual(['review'])
