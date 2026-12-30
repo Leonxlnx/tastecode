@@ -7,9 +7,10 @@
 import type { ChatEnding } from '@yolren/contracts'
 import type { DomainEvent } from '../core/dev'
 
-/** How the server's line begins that says results of sub-agents started a turn (WAKE_PREFIX in
+/** How the server's lines begin that say what started a turn nobody asked for: results of
+    sub-agents, or the app's restart after a crash (WAKE_PREFIX and WENT_ON_PREFIX in
     apps/server/src/orchestrator.ts). */
-const RESULTS = 'subagents-done-'
+const BY_ITSELF = ['subagents-done-', 'went-on-']
 
 /** The most characters of the sentence; a notification shows about two lines. */
 const SENTENCE_MAX = 140
@@ -93,10 +94,10 @@ export function createEndings(): Endings {
         case 'item.started':
         case 'item.completed': {
           const { item } = event
-          // A turn that sub-agents' results started answers what you asked before it.
+          // A turn that sub-agents' results or a restart started answers what you asked before it.
           if (
             (item.type === 'message' && item.role === 'user') ||
-            (item.type === 'notice' && item.id.startsWith(RESULTS))
+            (item.type === 'notice' && BY_ITSELF.some((start) => item.id.startsWith(start)))
           ) {
             asked.set(threadId, item.turnId)
             return

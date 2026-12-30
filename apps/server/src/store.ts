@@ -147,6 +147,7 @@ const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const BACKGROUND_WORK_SETTING = 'background-work'
+const GO_ON_SETTING = 'go-on-after-crash'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
  * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
@@ -392,6 +393,10 @@ const RESTART_INTERRUPTION_MESSAGES = new Set(
 const SEARCH_INDEX_VERSION = 'session_search_v2'
 const USAGE_INDEX_VERSION = 'usage_events_v1'
 const INBOX_INDEX_VERSION = 'inbox_events_v2'
+/** The rows of a chat after one of them, without those that a later read or a restore hid. */
+const SHOWN_ROWS = `SELECT e.seq, e.payload FROM events e
+  LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+  WHERE e.thread_id = ? AND e.seq > ? AND (p.active IS NULL OR p.active = 1)`
 const USER_SUBMISSION_INDEX_VERSION = 'user_submission_items_v1'
 const TURN_DIFF_INDEX_VERSION = 'turn_diff_events_v1'
 // v3 retains running sub-agents after their launcher completed, including old logs.
@@ -571,6 +576,7 @@ CREATE TABLE IF NOT EXISTS provider_history (
   thread_id TEXT NOT NULL UNIQUE,
   metadata TEXT NOT NULL,
   loaded_revision TEXT,
+  read_mark TEXT,
   PRIMARY KEY (provider, session_id)
 );
 
@@ -843,6 +849,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS queued_turn_submission_id
  * this is for every existing one.
  */
 const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }> = [
+  // Where the last read of a long saved session ended, for the next one to go on from.
+  { table: 'provider_history', column: 'read_mark', definition: 'TEXT' },
   { table: 'queue_wakeups', column: 'device_id', definition: 'TEXT' },
   // Who spent a usage report, as when it was reported: a chat can move to another provider
   // or account later. Rows indexed before these columns, or rebuilt, read the chat's own.
@@ -1296,6 +1304,8 @@ export class Store {
   #searchSnapshots = new Map<string, SearchSnapshot>()
   /** Fresh searches may share ranked IDs only while the searchable event index is unchanged. */
   #searchRevision = 0
+  /** The chats that waited for an answer when the last process ended (recoverInterruptedThreads). */
+  readonly #askedWhenCut = new Set<string>()
   /** Keeps the streamed-event path from querying SQLite just to skip search indexing. */
   #ephemeralThreads = new Set<string>()
   /** Sub-agent runs: what each chat started, and where its result stands. */
@@ -1797,11 +1807,7 @@ export class Store {
     )
     this.#hasImportedChat = this.#db.prepare(`SELECT 1 FROM threads WHERE id = ? AND
       (restored_at IS NOT NULL OR EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id))`)
-    this.#threadHistory = this.#db.prepare(
-      `SELECT e.seq, e.payload FROM events e
-       LEFT JOIN provider_history_events p ON p.event_seq = e.seq
-       WHERE e.thread_id = ? AND e.seq > ? AND (p.active IS NULL OR p.active = 1) ORDER BY e.seq`,
-    )
+    this.#threadHistory = this.#db.prepare(`${SHOWN_ROWS} ORDER BY e.seq`)
     this.#threadInboxEvents = this.#db.prepare(
       `SELECT thread_id, payload FROM inbox_events ORDER BY event_seq`,
     )
@@ -2716,6 +2722,15 @@ export class Store {
     )
   }
 
+  /** Where the last read of the chat's saved session ended, if its source reads on. */
+  providerHistoryMark(threadId: string): string | undefined {
+    const row = sqliteRow<{ read_mark: string | null }>(
+      this.#db.prepare('SELECT read_mark FROM provider_history WHERE thread_id = ?'),
+      threadId,
+    )
+    return row?.read_mark ?? undefined
+  }
+
   /** Whether turns of the chat's saved session were read into it. */
   hasImportedHistory(threadId: string): boolean {
     return (
@@ -2746,6 +2761,8 @@ export class Store {
         metadata = excluded.metadata,
         loaded_revision = CASE WHEN provider_history.thread_id = excluded.thread_id
           THEN provider_history.loaded_revision ELSE NULL END,
+        read_mark = CASE WHEN provider_history.thread_id = excluded.thread_id
+          THEN provider_history.read_mark ELSE NULL END,
         thread_id = excluded.thread_id`,
       )
       .run(provider, session.id, threadId, JSON.stringify(session))
@@ -3033,7 +3050,9 @@ export class Store {
           )
           .run(threadId, JSON.stringify(from === 'other provider' ? [] : [...keys]))
       this.#db
-        .prepare("UPDATE provider_history SET loaded_revision = '' WHERE thread_id = ?")
+        .prepare(
+          "UPDATE provider_history SET loaded_revision = '', read_mark = NULL WHERE thread_id = ?",
+        )
         .run(threadId)
     })
     return true
@@ -3085,7 +3104,10 @@ export class Store {
    * told the end its reader gave it; `reopened` turns out to run elsewhere, and they were.
    * Stops when `proceed` says no, and when the chat was restored between two of them: the
    * entries hold turns the restore dropped. The revision is only noted at the end, so the next
-   * read of the chat merges the rest.
+   * read of the chat merges the rest; `mark`, where that one goes on, is noted with it.
+   *
+   * `part`: the entries are only the session's newest turns. What the chat has of the turns
+   * before them stays, and so does every row of a turn in `cut`, whose oldest steps are missing.
    */
   async mergeProviderHistoryInSlices(
     threadId: string,
@@ -3094,6 +3116,8 @@ export class Store {
     options: {
       openTurn?: string | undefined
       reopened?: string | undefined
+      part?: { cut: ReadonlySet<string> } | undefined
+      mark?: string | undefined
       proceed: () => boolean
     },
   ): Promise<{ changed: boolean; finished: boolean }> {
@@ -3101,7 +3125,8 @@ export class Store {
       await this.returnHiddenImportsOf(threadId)
       if (!options.proceed()) return { changed: false, finished: false }
     }
-    const merge = { changed: false, openTurn: options.openTurn, reopened: options.reopened }
+    const { openTurn, reopened, part, mark } = options
+    const merge = { changed: false, openTurn, reopened, part, mark }
     const steps = this.#mergeSteps(threadId, revision, entries, merge)
     const restores = this.#restores.get(threadId)
     return this.#checkpoints.during(async (written) => {
@@ -3140,7 +3165,13 @@ export class Store {
     threadId: string,
     revision: string,
     entries: readonly ProviderHistoryEntry[],
-    merge: { changed: boolean; openTurn?: string | undefined; reopened?: string | undefined },
+    merge: {
+      changed: boolean
+      openTurn?: string | undefined
+      reopened?: string | undefined
+      part?: { cut: ReadonlySet<string> } | undefined
+      mark?: string | undefined
+    },
   ): Generator<void, void> {
     // The chat's current entries by key, oldest first. Their payloads stay on disk
     // and are compared one at a time: reading every row of the chat at once took
@@ -3206,8 +3237,12 @@ export class Store {
       rewrote(end)
     }
 
-    yield* this.#followNewNames(threadId, current, entries)
     const kept = new Set(entries.map(({ key }) => key))
+    if (merge.part) {
+      for (const key of yield* this.#outsidePart(current, entries, kept, merge.part.cut))
+        current.delete(key)
+    }
+    yield* this.#followNewNames(threadId, current, entries)
     const gone = [...current].flatMap(([key, seqs]) => (kept.has(key) ? [] : seqs))
     for (const key of current.keys()) if (!kept.has(key)) current.delete(key)
     for (let index = 0; index < gone.length; index += 100) {
@@ -3334,9 +3369,48 @@ export class Store {
       }
     }
     this.#db
-      .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
-      .run(revision, threadId)
+      .prepare('UPDATE provider_history SET loaded_revision = ?, read_mark = ? WHERE thread_id = ?')
+      .run(revision, merge.mark ?? null, threadId)
     if (merge.changed) this.#rebuildLastSaid(threadId)
+  }
+
+  /**
+   * The chat's entries that a read of only the newest turns says nothing about, by their keys:
+   * those of turns before its first whole one, and of turns whose oldest steps it misses. The
+   * end or change of an earlier turn can stand anywhere in the log, so its turn tells.
+   */
+  *#outsidePart(
+    current: ReadonlyMap<string, number[]>,
+    entries: readonly ProviderHistoryEntry[],
+    kept: ReadonlySet<string>,
+    cut: ReadonlySet<string>,
+  ): Generator<void, string[]> {
+    const startOf = (turn: string) => current.get(`start:${turn}`)?.[0]
+    let first = Infinity
+    for (const { event } of entries)
+      if (event.type === 'turn.started' && !cut.has(event.turn.id))
+        first = Math.min(first, startOf(event.turn.id) ?? Infinity)
+    const turnOf = this.#db.prepare(
+      `SELECT COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),
+         json_extract(payload, '$.turnId')) AS turn FROM events WHERE seq = ? AND json_valid(payload)`,
+    )
+    const outside: string[] = []
+    for (const [key, seqs] of current) {
+      yield
+      if (kept.has(key)) continue
+      const seq = seqs.at(-1)!
+      // A usage report names no turn; its key has the one it stood in.
+      const reported = /^usage:(.*):\d+$/.exec(key)?.[1]
+      const turn =
+        seq < first
+          ? undefined
+          : reported !== undefined
+            ? `import:${reported}`
+            : sqliteRow<{ turn: string | null }>(turnOf, seq)?.turn
+      const began = turn ? startOf(turn) : undefined
+      if (!turn || cut.has(turn) || (began !== undefined && began < first)) outside.push(key)
+    }
+    return outside
   }
 
   /**
@@ -4323,6 +4397,15 @@ export class Store {
 
   setBackgroundWorkSnapshot(value: string): void {
     this.#writeAppSetting.run(BACKGROUND_WORK_SETTING, value)
+  }
+
+  /** The chats that go on by themselves after a crash, as `GoOnAfterCrash` serialized them. */
+  goOnSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, GO_ON_SETTING)?.value
+  }
+
+  setGoOnSnapshot(value: string): void {
+    this.#writeAppSetting.run(GO_ON_SETTING, value)
   }
 
   savedPrompts(): string | undefined {
@@ -5473,6 +5556,7 @@ export class Store {
         // An open turn ended when the old process last wrote to its chat (its last output),
         // not at this restart, which can come much later.
         const endedAt = state.openTurns.size > 0 ? this.#lastEventAt(threadId) : undefined
+        if (state.approvals.size > 0 || state.userInputs.size > 0) this.#askedWhenCut.add(threadId)
         for (const event of interruptedLifecycleEvents(state, at, { endedAt })) {
           this.#appendEvent(threadId, event, at)
         }
@@ -5508,6 +5592,11 @@ export class Store {
       this.#searchRevision += 1
       throw error
     }
+  }
+
+  /** Whether the chat waited for the person's answer when the last process ended. */
+  askedWhenCut(threadId: string): boolean {
+    return this.#askedWhenCut.has(threadId)
   }
 
   /**
@@ -5791,6 +5880,84 @@ export class Store {
       entries.push({ seq: Number(row.seq), event })
     }
     return entries
+  }
+
+  /** The events of one turn, without those of the rest of a chat that can be very long. */
+  turnHistory(threadId: string, turnId: string): Array<{ seq: number; event: DomainEvent }> {
+    const entries: Array<{ seq: number; event: DomainEvent }> = []
+    if (this.#deleting(threadId)) return entries
+    const began = this.historyKeyFirstSeqs(threadId, [`t:${turnId}`]).get(`t:${turnId}`)
+    const rows = this.#db.prepare(
+      `${SHOWN_ROWS} AND json_valid(e.payload)
+         AND ? IN (json_extract(e.payload, '$.item.turnId'), json_extract(e.payload, '$.turnId'),
+           json_extract(e.payload, '$.turn.id'))
+       ORDER BY e.seq`,
+    )
+    for (const row of sqliteRows<HistoryRow>(rows, threadId, (began ?? 1) - 1, turnId)) {
+      const event = parseDomainEvent(row.payload, `turn of thread ${threadId}`)
+      if (event) entries.push({ seq: Number(row.seq), event })
+    }
+    return entries
+  }
+
+  /** The chat's history from where its newest turn began; all of it when no turn did. */
+  newestTurnHistory(threadId: string): Array<{ seq: number; event: DomainEvent }> {
+    const row = sqliteRow<{ seq: SqliteInteger }>(
+      this.#db.prepare(
+        `${SHOWN_ROWS} AND json_valid(e.payload)
+           AND json_extract(e.payload, '$.type') = 'turn.started' ORDER BY e.seq DESC LIMIT 1`,
+      ),
+      threadId,
+      0,
+    )
+    return this.history(threadId, row ? Number(row.seq) - 1 : 0)
+  }
+
+  /**
+   * After which row the chat's newest rows are no more than `bytes`, from a turn's start on;
+   * `afterSeq` when all rows after that one are. A saved session of another app was seen to
+   * bring 730 MB into one chat, and all of it in memory at once ended the server.
+   */
+  historyWithin(threadId: string, afterSeq: number, bytes: number): number {
+    if (this.#deleting(threadId)) return afterSeq
+    const sizes = this.#db.prepare(
+      `SELECT e.seq, octet_length(e.payload) AS size FROM events e
+       LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+       WHERE e.thread_id = ? AND e.seq > ? AND (p.active IS NULL OR p.active = 1)
+       ORDER BY e.seq DESC`,
+    )
+    let left = bytes
+    let after = afterSeq
+    for (const row of sizes.iterate(threadId, afterSeq) as Iterable<{
+      seq: SqliteInteger
+      size: SqliteInteger
+    }>) {
+      left -= Number(row.size)
+      if (left >= 0) continue
+      after = Number(row.seq)
+      break
+    }
+    if (after === afterSeq) return afterSeq
+    const turn = sqliteRow<{ seq: SqliteInteger }>(
+      this.#db.prepare(
+        `${SHOWN_ROWS} AND json_valid(e.payload)
+           AND json_extract(e.payload, '$.type') = 'turn.started' ORDER BY e.seq LIMIT 1`,
+      ),
+      threadId,
+      after,
+    )
+    return turn ? Number(turn.seq) - 1 : after
+  }
+
+  /** Whether a row of the chat passes a test, looked at one after the other. */
+  someEvent(threadId: string, test: (event: DomainEvent) => boolean): boolean {
+    if (this.#deleting(threadId)) return false
+    const rows = this.#db.prepare(`${SHOWN_ROWS} ORDER BY e.seq`)
+    for (const row of rows.iterate(threadId, 0) as Iterable<HistoryRow>) {
+      const event = parseDomainEvent(row.payload, `history for thread ${threadId}`)
+      if (event && test(event)) return true
+    }
+    return false
   }
 
   // ---- history index -------------------------------------------------------
@@ -6369,6 +6536,20 @@ export class Store {
       else projections.set(row.thread_id, projection)
     }
     return projections
+  }
+
+  /** The same for one chat, whose history was rewritten. */
+  inboxProjection(threadId: string): InboxProjection | undefined {
+    if (this.#deleting(threadId)) return undefined
+    const projection = emptyInboxProjection()
+    const rows = this.#db.prepare(
+      'SELECT payload FROM inbox_events WHERE thread_id = ? ORDER BY event_seq',
+    )
+    for (const row of sqliteRows<PayloadRow>(rows, threadId)) {
+      const event = parseDomainEvent(row.payload, `inbox projection for thread ${threadId}`)
+      if (event) applyInboxProjectionEvent(projection, event)
+    }
+    return isEmptyInboxProjection(projection) ? undefined : projection
   }
 
   /** The final provider-owned patch shown for one turn. */
