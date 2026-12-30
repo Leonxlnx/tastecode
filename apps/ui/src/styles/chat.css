@@ -546,11 +546,13 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
-.yl-plan__task[data-state='running'] {
+/* The one the agent is on: the only one in full ink. */
+.yl-plan__task[aria-current] {
   color: var(--nd-text);
+  font-weight: 500;
 }
 
-.yl-plan__task[data-state='running'] .yl-plan__mark,
+.yl-plan__task[aria-current] .yl-plan__mark,
 .yl-plan__task[data-state='done'] .yl-plan__mark {
   color: var(--nd-text);
 }

@@ -40,8 +40,6 @@ import {
   ChangesIcon,
   RunningIcon,
   SearchIcon,
-  TaskDoneIcon,
-  TaskOpenIcon,
   WaitingIcon,
   WarningIcon,
   HistoryIcon,
@@ -61,6 +59,7 @@ import { GoesOn } from './GoesOn'
 import { canStop } from './background-words'
 import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
+import { TaskList, taskAt } from './TaskList'
 import { warmCode } from './highlight'
 import { useLast } from './last'
 import { followEnd, PUT, type Follower } from './follow'
@@ -417,24 +416,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
-          <ol className="yl-plan__list" ref={list}>
-            {tasks.map((task, i) => (
-              <li key={i} className="yl-plan__task" data-state={task.state}>
-                <span className="yl-plan__mark">
-                  <span key={task.state} className="yl-plan__pop">
-                    {task.state === 'done' ? (
-                      <TaskDoneIcon />
-                    ) : task.state === 'running' ? (
-                      <RunningIcon kind="chase" />
-                    ) : (
-                      <TaskOpenIcon />
-                    )}
-                  </span>
-                </span>
-                <span className="yl-plan__text">{task.text}</span>
-              </li>
-            ))}
-          </ol>
+          <TaskList tasks={tasks} shown={open} />
         </div>
       </div>
     </section>
