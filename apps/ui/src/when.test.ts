@@ -94,6 +94,13 @@ it('says the same in a sentence', () => {
   expect(ago(at(2026, 12, 12), now)).toBe('on Dec 12')
 })
 
+it('has no words for a time that was left out, and takes no page down with it', () => {
+  const now = at(2026, 12, 30, 14, 20)
+  for (const words of [age, ageInDay, ago, dayAndTime, dayHead, dateWords])
+    expect(words(NaN, now)).toBe('')
+  expect(clockWords(NaN)).toBe('')
+})
+
 it('says a day and its time, both ways', () => {
   const now = at(2026, 12, 30, 14, 20)
   const said = (time: number) => dayAndTime(time, now)
