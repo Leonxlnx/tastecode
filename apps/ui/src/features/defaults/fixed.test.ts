@@ -15,7 +15,11 @@ const { chosenModel, fixedNow, onFixed, setFixed, startChoices, startOn, startSe
 const { loadChoices, saveChoices } = await import('../../chat/outgoing')
 const { rememberChatModel } = await import('../../models')
 
-const agent = (id: string, models: Partial<NonNullable<Agent['models']>[number]>[], over = {}): Agent =>
+const agent = (
+  id: string,
+  models: Partial<NonNullable<Agent['models']>[number]>[],
+  over = {},
+): Agent =>
   ({
     id,
     name: id,
