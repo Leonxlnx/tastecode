@@ -376,8 +376,10 @@ async function read(
   options: Omit<CodexHistoryOptions, 'codexHome'>,
   local: readonly DomainEvent[],
   isBusy = () => false,
+  again = false,
 ) {
   const failures: string[] = []
+  let free = false
   const source = createCodexHistorySource({ codexHome: home, ...options })
   const readOn = source.readOn!.bind(source)
   source.readOn = async (session, asked) => {
@@ -392,13 +394,18 @@ async function read(
     return part
   }
   const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
-    isBusy,
+    isBusy: () => !free && isBusy(),
     changed: () => undefined,
     log: (message) => failures.push(message),
   })
   await history.refresh()
   for (const event of local) store.append(CHAT, event)
   if (store.thread(CHAT)) await history.load(CHAT)
+  // Then the turn that began here is over, and the same app reads on.
+  if (again) {
+    free = true
+    await history.load(CHAT)
+  }
   await history.close()
   expect(failures).toEqual([])
 }
@@ -444,9 +451,10 @@ async function play(seed: number) {
     if (pick(4) === 0) {
       // The app ends, or a turn begins here, while the session is read.
       let checks = 3 + pick(40)
-      await read(store, home, options, local, () => (checks -= 1) < 0)
+      const again = pick(2) === 0
+      await read(store, home, options, local, () => (checks -= 1) < 0, again)
       if (checks < 0) met.cutShort += 1
-      await read(store, home, options, [])
+      if (!again) await read(store, home, options, [])
     } else await read(store, home, options, local)
 
     const once = newChat()

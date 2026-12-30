@@ -74,6 +74,11 @@ export class ProviderHistory {
   #byThread = new Map<string, Imported>()
   #refreshing: Promise<boolean> | undefined
   #reading = new Map<string, Promise<boolean>>()
+  /**
+   * Readings from a session's beginning, between two parts, by their chats. A turn that starts
+   * in the chat ends one; the next goes on from there, or a busy chat never got to its end.
+   */
+  #begun = new Map<string, { reading: Reading; session: string; loadedRevision: string }>()
   /** Internal sessions are never imported, so one absent copy stays absent. */
   #internalWithoutCopy = new Set<string>()
   /** Settles once each provider's first scan is done, whether it found anything or failed. */
@@ -844,12 +849,19 @@ export class ProviderHistory {
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
     const started = performance.now()
+    const begun = this.#begun.get(threadId)
+    // Not when the chat was removed and taken in anew, or runs on another session now.
+    const goesOn =
+      begun?.session === entry.session.id &&
+      begun.loadedRevision === (entry.loadedRevision ?? '') &&
+      this.store.hasImportedHistory(threadId)
+    if (!goesOn) this.#begun.delete(threadId)
     const reading = (async () => {
       let changed = false
       // Turns a move by an older build hid come back as the chat's own: before anything is
       // compared with the chat, and before a read changes the rows they are told apart by.
       await this.store.returnHiddenImportsOf(threadId)
-      let reading: Reading | undefined
+      let reading = goesOn ? begun?.reading : undefined
       while (entry && (reading || this.#needsRead(entry))) {
         const current: Imported = entry
         const request = this.#liveReads.get(threadId)
@@ -950,7 +962,10 @@ export class ProviderHistory {
           withKeptPictures(rows, this.hooks.attachmentsDir, (message) =>
             this.hooks.log(`[history] ${message}`),
           )
-        if (!read?.later) reading = undefined
+        if (!read?.later) {
+          reading = undefined
+          this.#begun.delete(threadId)
+        }
         const { until } = read ?? {}
         const own = source.history.readOn !== undefined
         const prompts: MatchedPrompts = {
@@ -1058,18 +1073,22 @@ export class ProviderHistory {
         }
         if (!proceed()) return changed
         // Which session the chat's rows are from shows in its prompts.
-        whole?.said.push(...entries.filter(({ event }) => tellsSession(event)))
+        const said = whole ? entries.filter(({ event }) => tellsSession(event)) : []
         if (
           current.loadedRevision === null &&
           until === undefined &&
           (whole || !read?.later) &&
-          (await this.store.keepEarlierImports(threadId, whole?.said ?? entries, {
-            words: shownWords,
-            ...(whole
-              ? { merged: new Set([...whole.kept, ...entries.map(({ key }) => key)]) }
-              : {}),
-            proceed,
-          }))
+          (await this.store.keepEarlierImports(
+            threadId,
+            whole ? [...whole.said, ...said] : entries,
+            {
+              words: shownWords,
+              ...(whole
+                ? { merged: new Set([...whole.kept, ...entries.map(({ key }) => key)]) }
+                : {}),
+              proceed,
+            },
+          ))
         )
           current.loadedRevision = ''
         if (!proceed()) return changed
@@ -1090,11 +1109,19 @@ export class ProviderHistory {
           if (!whole) current.loadedRevision = revision
           for (const { key } of entries) whole?.kept.add(key)
           for (const turn of part?.cut ?? []) whole?.cut.add(turn)
+          whole?.said.push(...said)
           reading = { mark: read.mark, prompts, ...(whole ? { whole } : {}) }
+          if (whole)
+            this.#begun.set(threadId, {
+              reading,
+              session: current.session.id,
+              loadedRevision: current.loadedRevision ?? '',
+            })
           entry = this.#byThread.get(threadId)
           continue
         }
         reading = undefined
+        this.#begun.delete(threadId)
         markLoaded()
         if (duplicate) {
           // Only remove a read-only mirror after its real outside turns have been

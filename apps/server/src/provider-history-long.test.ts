@@ -51,6 +51,11 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
   store.addProject(PROJECT)
   const start = (more = options) => {
     const source = createCodexHistorySource({ codexHome: home, longSessionBytes: 0, ...more })
+    const readOn = source.readOn!.bind(source)
+    source.readOn = (session, asked) => {
+      if (!asked?.since) begun += 1
+      return readOn(session, asked)
+    }
     const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
       isBusy: () => busy(),
       changed: () => undefined,
@@ -60,12 +65,22 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
     return history
   }
   let busy = () => false
+  /** How often the session was read from its beginning. */
+  let begun = 0
   let history = start()
   const file = (hour: number) => path.join(folder, `rollout-2026-12-01T${hour}-00-00-long.jsonl`)
   const shown = (id = CHAT) =>
     orderProviderHistory(store.history(id)).flatMap(({ event }) =>
       event.type === 'item.completed' ? [(event.item.text ?? '').replace(/ x+$/, '')] : [],
     )
+  /** A turn begins here after so many looks at whether the chat is busy, and ends. */
+  const interrupted = async (looks: number) => {
+    busy = () => (looks -= 1) < 0
+    await history.refresh()
+    await history.load(CHAT)
+    busy = () => false
+    return looks < 0
+  }
   return {
     first: file(10),
     second: file(12),
@@ -73,18 +88,19 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
       return store
     },
     shown,
+    get begun() {
+      return begun
+    },
     async read(id = CHAT) {
       await history.refresh()
       await history.load(id)
       return shown(id)
     },
     restart: (more = options) => (history = start(more)),
-    /** The app ends after so many looks at whether the chat is busy. */
+    interrupted,
+    /** The same, and then the app ends. */
     async cutShort(looks: number) {
-      busy = () => (looks -= 1) < 0
-      await history.refresh()
-      await history.load(CHAT)
-      busy = () => false
+      await interrupted(looks)
       history = start()
     },
     /** What another build does with the database in between. */
@@ -192,6 +208,35 @@ describe('a chat whose saved session is too long to be read whole', () => {
     expect(before.length).toBeGreaterThan(4)
     expect(before.length).toBeLessThan(60)
     expect(await read()).toEqual(many.flatMap((id) => [`Do ${id}`, `${id} done`]))
+  })
+
+  it('goes on in the same way when all of a chat is read again', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
+    const longTurn = (id: string) => turn(id, { answer: `${id} done ${BIG}` })
+    await writeFile(chat.first, lines([meta(), ...many.flatMap(longTurn)]))
+    const all = await chat.read()
+    await chat.elsewhere((db) =>
+      db.exec("UPDATE provider_history SET loaded_revision = 'of the older build'"),
+    )
+    const before = chat.begun
+    // Turns start here again and again, each after a part or two.
+    let times = 0
+    while (await chat.interrupted(12)) times += 1
+    expect(times).toBeGreaterThan(1)
+    expect(chat.begun).toBe(before + 1)
+    expect(chat.shown()).toEqual(all)
+
+    // What the session took back meanwhile is not kept by the parts from before.
+    await chat.elsewhere((db) =>
+      db.exec("UPDATE provider_history SET loaded_revision = 'of the older build'"),
+    )
+    expect(await chat.interrupted(12)).toBe(true)
+    await appendFile(
+      chat.first,
+      lines([event({ type: 'thread_rolled_back', num_turns: 29 }), ...turn('V')]),
+    )
+    expect(await chat.read()).toEqual([...all.slice(0, 2), 'Do V', 'V done'])
   })
 
   it('has every turn of its read-only copy before that one goes', async () => {
