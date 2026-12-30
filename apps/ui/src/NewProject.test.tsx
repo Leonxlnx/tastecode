@@ -106,6 +106,8 @@ describe('New project', () => {
     expect(go.textContent).toContain('Done')
     // It is made: there is nothing left to cancel.
     expect(page.querySelector('.yl-np__cancel')).toBeNull()
+    // Nor does a switch still say that git was set up.
+    expect(page.querySelector('[role=switch]')?.closest('[inert]')).not.toBeNull()
     await settle()
     expect(closeNewProject).not.toHaveBeenCalled()
     await act(async () => go.click())

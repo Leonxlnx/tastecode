@@ -231,6 +231,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   // Its address, name and place are what is being made, or what was.
   const set = busy || !!note
+  const asksGit = kind === 'empty' && !note
   const where = parent ? `‎${shortPath(parent)}${SEP}${finalName || 'project-name'}‎` : '…'
 
   return createPortal(
@@ -362,11 +363,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             )}
           </div>
 
-          <div
-            className="yl-acc"
-            data-open={kind === 'empty' || undefined}
-            inert={kind !== 'empty'}
-          >
+          {/* It goes as the note comes: that is about git, and a switch still on would say otherwise. */}
+          <div className="yl-acc" data-open={asksGit || undefined} inert={!asksGit}>
             <div className="yl-acc__inner">
               <button
                 type="button"
