@@ -100,7 +100,7 @@ it('says how old a chat is in a letter or two in every view: a day’s name woul
     cleanup()
     return row
   }
-  for (const organize of ['date', 'list', 'project']) {
+  for (const organize of ['date', 'list', 'project'] as const) {
     saveView({ organize, sort: 'updated', collapsed: [], more: [] })
     expect(words()).toBe('a1d')
   }
