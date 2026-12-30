@@ -82,7 +82,7 @@ export function HelpersPane({ active }: PaneProps) {
   const [opened, setOpened] = useState<{ chat: string; item: string } | null>(null)
   // What was opened, closed or shown whole by hand; the rest goes by its place (`isOpen`).
   const [hand, setHand] = useState<ReadonlyMap<string, boolean>>(new Map())
-  const asks = useAsks(current, helpers)
+  const asks = useAsks(current, helpers, active)
   const working = useMemo(() => atWork(helpers ?? []), [helpers])
   const groups = useMemo(
     () =>
@@ -106,8 +106,10 @@ export function HelpersPane({ active }: PaneProps) {
     if (current) setOpened({ chat: current, item })
   }
   const by = (key: string, on: boolean) => setHand((was) => new Map(was).set(key, on))
-  const isOpen = (group: AskGroup, at: number) => hand.get(group.id) ?? at === 0
-  const wholeKey = (group: AskGroup) => `all ${group.id}`
+  // Those of messages that aren't loaded have no id of their own: the chat's tells them apart.
+  const openKey = (group: AskGroup) => `${current} ${group.id}`
+  const wholeKey = (group: AskGroup) => `all ${openKey(group)}`
+  const isOpen = (group: AskGroup, at: number) => hand.get(openKey(group)) ?? at === 0
   const rowsIn = (group: AskGroup) =>
     hand.get(wholeKey(group)) || group.helpers.length <= FIRST + 2
       ? group.helpers
@@ -179,17 +181,20 @@ export function HelpersPane({ active }: PaneProps) {
           {groups.length > 0 && (
             <div className="yl-pane__body f-subagents-list">
               {groups.map((group, at) => (
-                <section key={group.id} className="f-subagents-ask" aria-label={group.text}>
+                <section key={group.id} className="f-subagents-ask" aria-label={askOf(group)}>
                   <GroupHead
                     group={group}
                     now={now}
                     open={isOpen(group, at)}
-                    onFlip={(on) => by(group.id, on)}
+                    onFlip={(on) => by(openKey(group), on)}
                   />
-                  {isOpen(group, at) &&
-                    rowsIn(group).map((helper) => (
-                      <EndedRow key={helper.item} chat={current} helper={helper} onOpen={open} />
-                    ))}
+                  {isOpen(group, at) && (
+                    <div className="f-subagents-ask" role="list" aria-label="Finished">
+                      {rowsIn(group).map((helper) => (
+                        <EndedRow key={helper.item} chat={current} helper={helper} onOpen={open} />
+                      ))}
+                    </div>
+                  )}
                   {isOpen(group, at) && rowsIn(group).length < group.helpers.length && (
                     <button
                       className="yl-textbtn f-subagents-more"
@@ -207,6 +212,8 @@ export function HelpersPane({ active }: PaneProps) {
     </>
   )
 }
+
+const askOf = (group: AskGroup) => group.text || 'Earlier messages'
 
 /** One of your messages over the helpers it started: when, its first words, how many ended and
     how many of those failed. */
@@ -226,14 +233,14 @@ function GroupHead({
       <button
         className="f-subagents-fold yl-hov"
         aria-expanded={open}
-        title={group.text}
+        title={askOf(group)}
         onClick={() => onFlip(!open)}
       >
         <span className="f-subagents-mark">
           <ChevronIcon className="f-subagents-chev" size={14} />
         </span>
         <span className="f-subagents-at">{whenAsked(group.at, now)}</span>
-        <span className="f-subagents-asked">{group.text || 'Earlier messages'}</span>
+        <span className="f-subagents-asked">{askOf(group)}</span>
         {group.failed > 0 && <span className="f-subagents-count">{group.failed} failed</span>}
         <span className="f-subagents-count">{group.helpers.length}</span>
       </button>

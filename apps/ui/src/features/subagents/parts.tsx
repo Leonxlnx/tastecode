@@ -82,9 +82,8 @@ const firstLine = (text: string | undefined) =>
     .find(Boolean)
 
 /** What one at work does at this moment: how it says so itself ("Reading rows.ts"), else by the
-    tool it is on. Before its first step it is only just starting. */
-export const doingNow = (helper: ChatHelper) =>
-  firstLine(helper.report) ?? helper.now ?? (helper.tools ? 'Working' : 'Starting')
+    tool it is on. One that says neither (it may think or write for minutes) is at work. */
+export const doingNow = (helper: ChatHelper) => firstLine(helper.report) ?? helper.now ?? 'Working'
 
 /** Its name, or what to call one that has none. */
 export const nameOf = (helper: ChatHelper) => helper.name || 'Subagent'

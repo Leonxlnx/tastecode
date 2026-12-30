@@ -40,12 +40,12 @@ export type AskGroup = {
 
 export const endOf = (helper: ChatHelper) => helper.at + (helper.ms ?? 0)
 
+/** As much of a message as a row or its hint can show: a pasted log is one line of thousands. */
+const LONGEST = 240
+
 /** The first line of a message with words in it. */
 const firstLine = (item: Said) =>
-  wordsOf(item)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find(Boolean) ?? 'Message'
+  /\S[^\r\n]*/.exec(wordsOf(item))?.[0].slice(0, LONGEST) ?? 'Message'
 
 /** Helpers that ended, by the message they were started for: the newest message first. */
 export function groupsOf(ended: readonly ChatHelper[], { said, of }: Asks): AskGroup[] {
@@ -74,10 +74,12 @@ export function groupsOf(ended: readonly ChatHelper[], { said, of }: Asks): AskG
 }
 
 /** Reads a chat again only once it has more or fewer rows: streamed words change none of this.
-    The helpers are an argument so that a change of them reads it again too. */
-function byRows(chat: string | null, _helpers: unknown) {
+    The helpers are an argument so that a change of them reads it again too. A list that isn't up
+    keeps what it read. */
+function byRows(chat: string | null, _helpers: unknown, active: boolean) {
   let kept = chatData(chat)
   return () => {
+    if (!active) return kept
     const now = chatData(chat)
     if (now.items.length !== kept.items.length || now.items[0] !== kept.items[0]) kept = now
     return kept
@@ -85,8 +87,12 @@ function byRows(chat: string | null, _helpers: unknown) {
 }
 
 /** A chat's `Asks`, for its helpers as they are now. */
-export function useAsks(chat: string | null, helpers: readonly ChatHelper[] | null): Asks {
-  const read = useMemo(() => byRows(chat, helpers), [chat, helpers])
+export function useAsks(
+  chat: string | null,
+  helpers: readonly ChatHelper[] | null,
+  active: boolean,
+): Asks {
+  const read = useMemo(() => byRows(chat, helpers, active), [chat, helpers, active])
   const { items } = useChat(chat, read, false)
   return useMemo(() => asksOf(items), [items])
 }

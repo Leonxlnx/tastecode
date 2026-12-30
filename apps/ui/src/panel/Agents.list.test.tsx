@@ -101,6 +101,19 @@ describe('the subagents of a chat', () => {
     expect(names()).toEqual(['Task asks', 'Task new', 'Task old', 'Task later', 'Task done'])
   })
 
+  it('calls one that tells no step yet at work, however long it has been', async () => {
+    await draw([helper('a', 1, { state: 'running', ms: undefined })])
+    expect(host.querySelector('.f-subagents-doing')!.textContent).toBe('Working')
+  })
+
+  it('has the ended ones as a list, under no more of a message than a row can hold', async () => {
+    const list = [helper('a', 1), helper('b', 2)]
+    await draw(list, [said('m1', 0, `\n  ${'x'.repeat(50_000)}`), ...list.map(row)])
+    const rows = [...host.querySelectorAll('[role="listitem"]')]
+    expect(rows.map((el) => el.parentElement!.getAttribute('role'))).toEqual(['list', 'list'])
+    expect(heads()[0]!.title).toHaveLength(240)
+  })
+
   it('has the ended ones under the message that started them, only the newest open', async () => {
     const list = [
       helper('a', 1),
