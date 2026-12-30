@@ -15,7 +15,7 @@ import { shortLimit } from './engine/agents/limit-words'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { CameraIcon, GitHubIcon, PhotoIcon, TrashIcon } from './icons'
 import { keptStats, NAME_MAX, readStats, saveMe, useMe, faceOf } from './me'
-import { WORDS } from './locale'
+import { plainYear, WORDS } from './locale'
 import { reducedMotion } from './pages/motion'
 import { PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
@@ -126,7 +126,7 @@ function yearOf(days: ProfileDay[], today: string): Year {
     const step = steps.findIndex((most) => cell.count <= most)
     cell.level = cell.count <= 0 ? 0 : step < 0 ? 4 : step + 1
     cell.turns = `${cell.count === 0 ? 'No' : NUMBER.format(cell.count)} turn${cell.count === 1 ? '' : 's'}`
-    cell.day = DAY_LONG.format(cell.at)
+    cell.day = plainYear(DAY_LONG.format(cell.at))
     cell.label = `${cell.turns} on ${cell.day}`
     if (cell.future) continue
     run = cell.count > 0 ? run + 1 : 0

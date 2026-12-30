@@ -40,8 +40,9 @@ describe('the usage page’s words', () => {
   it('names days and weeks, with the year only when it isn’t the reference year', () => {
     expect(dayText('2026-10-03', 2026)).toBe('Oct 3')
     expect(dayText('2026-10-03', 2026, true)).toBe('Sat, Oct 3')
-    expect(dayText('2025-10-03', 2026)).toBe('Oct 3, 2025')
+    expect(dayText('2025-10-03', 2026)).toBe('Oct 3 2025')
     expect(rangeText('2026-10-06', '2026-10-12', 2026)).toBe('Oct 6 – 12')
+    expect(rangeText('2025-10-06', '2025-10-12', 2026)).toBe('Oct 6 – 12 2025')
     expect(rangeText('2026-09-29', '2026-10-05', 2026)).toBe('Sep 29 – Oct 5')
   })
 

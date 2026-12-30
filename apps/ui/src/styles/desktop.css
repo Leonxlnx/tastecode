@@ -8459,9 +8459,15 @@ textarea.yl-np__input {
   line-height: 0;
 }
 
+/* A marked day has a line around it: it gets its room here, or the days at the edge lose theirs. */
 .yl-heat__scroll {
+  --room: 3px;
+
   flex: 1;
   min-width: 0;
+  margin: 0 calc(-1 * var(--room)) calc(-1 * var(--room));
+  padding: 0 var(--room) var(--room);
+  scroll-padding-inline: var(--room);
   overflow-x: auto;
   overflow-y: hidden;
   direction: rtl;

@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
 import type { Agent, ProfileStats } from '@yolren/contracts'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WORDS } from './locale'
 import { PRODUCT_NAME } from './product'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -96,8 +100,8 @@ async function page() {
 
 const texts = (selector: string) =>
   [...host.querySelectorAll(selector)].map((one) => one.textContent?.trim() ?? '')
-const COMPACT = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
-const MONTH_YEAR = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
+const COMPACT = new Intl.NumberFormat(WORDS, { notation: 'compact', maximumFractionDigits: 1 })
+const MONTH_YEAR = new Intl.DateTimeFormat(WORDS, { month: 'long', year: 'numeric' })
 
 describe('the profile page', () => {
   it("shows the server's totals and only those", async () => {
@@ -126,6 +130,34 @@ describe('the profile page', () => {
       `On ${PRODUCT_NAME} since ${MONTH_YEAR.format(STATS.first!)}`,
     )
     expect((host.querySelector('.yl-prof__name') as HTMLInputElement).value).toBe('Ada')
+  })
+
+  it('says a day of the calendar with one comma', async () => {
+    await page()
+    const days = [...host.querySelectorAll('.yl-heat__cell[aria-label]')].map((cell) =>
+      cell.getAttribute('aria-label'),
+    )
+    expect(days.length).toBeGreaterThan(360)
+    for (const day of days)
+      expect(day).toMatch(/turns? on [A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2} \d{4}$/)
+  })
+
+  // happy-dom lays nothing out: the strip scrolls, so what a marked day draws around itself is cut
+  // at its edges unless the strip keeps room for it.
+  it('keeps room around the calendar for the line of a marked day', () => {
+    const css = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), 'styles/desktop.css'),
+      'utf8',
+    )
+    const rule = css.match(/\n\.yl-heat__scroll \{([^}]*)\}/)?.[1] ?? ''
+    const line = Math.max(
+      ...[...css.matchAll(/\.yl-heat__cell[^{]*\{\s*box-shadow:([^;]*);/g)].flatMap(([, shadow]) =>
+        [...shadow!.matchAll(/0 0 0 ([\d.]+)px/g)].map(([, wide]) => Number(wide)),
+      ),
+    )
+    expect(line).toBeGreaterThan(0)
+    expect(Number(rule.match(/--room:\s*([\d.]+)px/)?.[1])).toBeGreaterThanOrEqual(line)
+    expect(rule).toMatch(/padding:\s*0 var\(--room\) var\(--room\)/)
   })
 
   it("names the model from the agent's own list and counts the account's use", async () => {
