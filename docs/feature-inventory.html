@@ -711,7 +711,7 @@
                   resumes the session in a new one; a turn that ends on an API error (such as 400,
                   429 or 529) shows that error as the chat's error, live as after a restart, instead
                   of as Claude's reply, as a sentence rather than the API's JSON (the raw text goes
-                  to the log), and a sub-agent that failed on one reports it as its reason; the
+                  to the log), and a subagent that failed on one reports it as its reason; the
                   notice about missing MCP servers names only those missing and says whether they
                   could not connect or did not answer in time; a prompt sent while Claude reports on
                   finished background work keeps its own turn; when a request is refused, Claude
@@ -800,9 +800,14 @@
                   started, for instance) are listed in the right panel's Background tasks tool, what
                   runs now on top (in the order told under New on 30 December 2026), with Stop,
                   which asks Claude Code to stop that task (backgroundTasks.list, .changed and
-                  .stop; subagents stay in the Subagents panel); The list is read again after a
-                  reconnect and after Stop, and a row says that its task is stopping or why it could
-                  not be stopped</span
+                  .stop; subagents stay in the Subagents panel). The first two also say how a task
+                  ended: failed, stopped or done, its exit code and its last output (2,000
+                  characters at most), joined from what the agent says and the list by
+                  <code>task-ends.ts</code>. The server keeps the last 50 ends across a restart and
+                  removes them with their chat. Codex and agents over ACP tell the same; other
+                  agents report no background tasks. The list is read again after a reconnect and
+                  after Stop, and a row says that its task is stopping or why it could not be
+                  stopped</span
                 ></span
               ></label
             >
@@ -931,7 +936,7 @@
                   >approval replies remain visible until OpenCode confirms them; failed auto and
                   manual replies cannot strand an inert permission card; automatic Full access
                   approvals apply once, while persistent grants require an explicit user choice; a
-                  sub-agent's permission requests and questions appear in the chat that started it
+                  subagent's permission requests and questions appear in the chat that started it
                   and are answered in the session that asked; on 2.x they stay open after the turn
                   has ended, and an answer that does not arrive is asked for again; under
                   Auto-approve only reads and edits of the project's files pass without a question;
@@ -1089,7 +1094,7 @@
                   desktop PATH, the same binary detection and the version check found, and fall back
                   to ~/.grok/bin; under Auto-approve a Grok session runs over ACP and an edit of
                   files inside the project goes through without a question, while edits outside it
-                  or in a git directory, deletes, moves and commands still ask, and a Grok helper
+                  or in a git directory, deletes, moves and commands still ask, and a Grok subagent
                   can ask too (#2813); a skill picked with $ goes to Grok as the skill command it
                   runs (#2814); Ask first is offered, since a session over ACP can ask; a chat
                   resumed from print mode or from Grok's own window is opened over ACP too, and in
@@ -1930,7 +1935,7 @@
                   >one more entry in a chat's sidebar menu, for a chat whose messages are open in
                   the window: the title, agent, model and folder, then what you and the agent wrote,
                   its questions with your answers, notes, and per turn its commands, changed files
-                  with line counts, helpers and the rest counted; a long chat's earlier turns are
+                  with line counts, subagents and the rest counted; a long chat's earlier turns are
                   read first; thinking and tool output stay out; a ```visual the chat draws is
                   copied as a Markdown table (compare, table) or a list of its values, never as its
                   JSON (<code>chat/copy-markdown.ts</code>, <code>chat/visualSpec.ts</code>); the
@@ -2522,9 +2527,9 @@
                   choice; tables get the same header row (table label plus Copy, Download and
                   Fullscreen ghost actions) in a rounded card with inner lines, wide tables scroll
                   inside the card, and the copy and download menus use the app font; in the new
-                  interface the language stands at the left of a block's header and Copy is always
-                  there, Wrap and Download come under the pointer or the keys, and a block of one
-                  line has no header</span
+                  interface a wide table fades at the side where there is more, the language stands
+                  at the left of a block's header and Copy is always there, Wrap and Download come
+                  under the pointer or the keys, and a block of one line has no header</span
                 ></span
               ></label
             >
@@ -2757,10 +2762,11 @@
                   reduced motion), and live tool labels keep their shimmer; the working line stands
                   in the chat right under the message being answered, not over the chat box any more
                   (#3286), and names the step that started last and still runs (&quot;Editing
-                  index.html&quot;, &quot;Running npm test&quot;) and clears it when that step ends,
-                  and between steps says Writing while the agent's words arrive and Thinking
-                  otherwise (#3178), and no longer calls silence a fault (the Quiet sign is gone
-                  since 2026-12-30): only a command past the time limit its agent gave it, which has
+                  index.html&quot;, &quot;Running npm test&quot;, without the folder a command goes
+                  to first, which the step's row keeps) and clears it when that step ends, and
+                  between steps says Writing while the agent's words arrive and Thinking otherwise
+                  (#3178), and no longer calls silence a fault (the Quiet sign is gone since
+                  2026-12-30): only a command past the time limit its agent gave it, which has
                   printed nothing for a minute, reads Past its time limit, with a Stop beside it
                   that ends the turn, and a computer without a network reads No internet connection
                   in the place of Thinking, not with an API connection; its words are never cut:
@@ -2951,7 +2957,7 @@
                   connection drops or the server restarts goes on by itself and reaches the agent
                   once (#3403), and without a connection it waits in the chat, can be changed or
                   removed, and Stop holds it; after five minutes without a connection it is back in
-                  its box with why (#3410); Stop also ends the helpers that go on after a turn
+                  its box with why (#3410); Stop also ends the subagents that go on after a turn
                   (Claude Code, Codex, Grok; seen with the real Claude Code), and leaves commands in
                   the background running; Stop ends the start of a new chat too (#3410); one that
                   really failed comes back to its box with its words and attachments</span
@@ -3294,7 +3300,7 @@
               ><input type="checkbox" /><span
                 >A mode change during a turn applies at once: waiting requests the new mode would
                 not have asked about are allowed (Claude Code and Codex on Full access, ACP by the
-                app's own rule, the sub-agent start question on any mode but Ask first) with a quiet
+                app's own rule, the subagent start question on any mode but Ask first) with a quiet
                 line naming the mode that answered ("Allowed by Full access"); plan turns, questions
                 to the person and stricter modes answer nothing
                 <span
@@ -3342,7 +3348,7 @@
                   one status instead of rebuilding its tree (5 git runs instead of 11 before the
                   agent gets the turn), and a turn's two checkpoint refs are written in one git run.
                   A restore puts back only the files the chat changed since that checkpoint (what
-                  its agent and the sub-agents it started reported writing: file changes and turn
+                  its agent and the subagents it started reported writing: file changes and turn
                   diffs); files other chats, the user, editors or generators changed stay as they
                   are, the confirmation lists only the chat's files (with none, it says "None of
                   this chat’s files changed since."). Undo steps through consecutive restores in
@@ -4041,8 +4047,8 @@
                   the branch named in its report (gone too when it changed nothing); subagents start
                   their own up to three levels deep, with the subagent tools alone (Side chats and
                   ephemeral chats get none); a subagent's events stay out of the chat's stream; a
-                  sub-agent follows the chat's access level while it works; in a turn that only
-                  plans it only plans, and an engine without a plan mode is refused</span
+                  subagent follows the chat's access level while it works; in a turn that only plans
+                  it only plans, and an engine without a plan mode is refused</span
                 ></span
               ></label
             >
@@ -4118,14 +4124,15 @@
                   >Those at work stand on top, one that needs you first, then the newest, each with
                   what it does now, its steps, its model and its time; many of them scroll in a part
                   of their own. Under them those that ended, by the message of yours they were
-                  started for, with how many failed; only the newest message is open, ten rows and
-                  Show N more. Pointing at a row shows Stop and Show in the chat, which opens the
-                  turn and goes to that very row; Stop all stands in the head. Claude Code's and
-                  Codex's own subagents can be stopped too (thread.stopSubagent, capability
-                  subagentStop); one that doesn't end within 20 s says so and can be stopped again.
-                  Claude Code's workflows are listed with their steps; rows on transcript pages not
-                  loaded yet come from thread.subagents; a hidden tab neither subscribes nor asks,
-                  and streamed text never rescans the list</span
+                  started for, with how many failed; one that was given more work after a pause says
+                  when it really ended; only the newest message is open, ten rows and Show N more.
+                  Pointing at a row shows Stop and Show in the chat, which opens the turn and goes
+                  to that very row; Stop all stands in the head. Claude Code's and Codex's own
+                  subagents can be stopped too (thread.stopSubagent, capability subagentStop); one
+                  that doesn't end within 20 s says so and can be stopped again. Claude Code's
+                  workflows are listed with their steps; rows on transcript pages not loaded yet
+                  come from thread.subagents; a hidden tab neither subscribes nor asks, and streamed
+                  text never rescans the list</span
                 ></span
               ></label
             >
@@ -4142,18 +4149,18 @@
                 <span class="d"
                   >a row opens its detail in the tab: one TasteCode started shows its own chat
                   read-only and live, with its approvals and questions answerable and a Stop button;
-                  native Claude Code helpers (<a
+                  native Claude Code subagents (<a
                     href="https://github.com/Leonxlnx/tastecode/pull/2079"
                     >#2079</a
-                  >) and Codex sub-agents (<a href="https://github.com/Leonxlnx/tastecode/pull/2094"
+                  >) and Codex subagents (<a href="https://github.com/Leonxlnx/tastecode/pull/2094"
                     >#2094</a
-                  >, read from the sub-agent's own rollout without the parent's copied history) show
+                  >, read from the subagent's own rollout without the parent's copied history) show
                   their saved delegated prompt, tools and full answer through an optional adapter
                   capability. Only the open detail refreshes while running, every five seconds while
                   the window is visible and once more when it finishes; screenshots show as
                   "[Screenshot 1280×800]" (Codex: "[Screenshot]") and a long one shows its newest
                   400 steps with "N earlier steps are not shown."; unsupported engines keep the
-                  task, current tool and report snapshot, and a finished Claude helper without a
+                  task, current tool and report snapshot, and a finished Claude subagent without a
                   saved file adds "This subagent's conversation was not saved." One that ended opens
                   on its result and says when it began and ended. The back arrow returns to the
                   list</span
@@ -4189,7 +4196,7 @@
                 >Finished subagents start their chat again
                 <span
                   class="ui ui-yes"
-                  title="The chat shows a line (2 sub-agents finished) and the agent's new turn; no setting."
+                  title="The chat shows a line (2 subagents finished) and the agent's new turn; no setting."
                   >new UI</span
                 >
                 <span class="d"
@@ -4206,7 +4213,7 @@
             <label
               ><input type="checkbox" /><span
                 >Agents send subagents follow-ups (message_agent)
-                <span class="ui ui-na" title="An agent tool; the helper's conversation shows it."
+                <span class="ui ui-na" title="An agent tool; the subagent's conversation shows it."
                   >server or adapter</span
                 >
                 <span class="d"
@@ -4929,7 +4936,7 @@
                   Changes with Keep or Undo per hunk, line comments, Commit and Ship, Files, the
                   Terminal and Browser tabs with the element note and Critique, computer use when
                   on, the four modes (theirs to choose), Side chats, Waiting, schedules, skills, MCP
-                  servers and sub-agents; it tells the agent to name them when they help and not to
+                  servers and subagents; it tells the agent to name them when they help and not to
                   describe the app unasked; side work nobody writes to leaves it out</span
                 ></span
               ></label
@@ -4941,7 +4948,7 @@
                 >Every provider is told the visual format
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
-                  >chats, Side chats and resumed chats (not sub-agents) start with one short note on
+                  >chats, Side chats and resumed chats (not subagents) start with one short note on
                   the ```visual fence the chat draws: one JSON object, one example, the shape of
                   every kind in a line (all 39, not only the eleven core ones), when to draw one (a
                   result with a shape: several checks, options compared, figures, a before and
@@ -6835,37 +6842,37 @@
                   ending the runtime itself, as when the chat stops with its project; Grok's print
                   session, Cursor and Pi report no disconnect, so for them only the latter; a
                   session replaced in a race while attaching is not covered); TasteCode's own
-                  sub-agents and side chats cannot use it, and nothing in a chat can while its
-                  provider reports one of its own sub-agents running (Claude Code's Agent/Task
-                  calls; several agents from one call, nested or unreported ones are not covered and
-                  act under the chat's permission); no action runs until the desktop confirms its
-                  pill; the screen's content comes back as data, not instructions; consent and
-                  visibility, not a sandbox; Settings › Agents has the switch (shown only where the
-                  server can do it; its line says what on or off means as it stands, and the hint
-                  says that each turn asks unless the chat chose Always and names the stop key), and
-                  a chat whose agent uses the computer says so over its box, with Stop; in the
-                  desktop app a small pill at the top of the main display says so over every app (it
-                  takes no clicks and is left out of screenshots; a test on the Windows CI runner
-                  puts a stand-in pill with the same window flags over a test window and checks that
-                  the agent's screenshot shows what lies under it and that a click and typed text
-                  reach the box under it), shown on the server's own word, not the window page's (in
-                  the agent's screenshots the app's own windows are each covered whole with a plain
-                  box saying Syntax (hidden from the agent), also where another window lies in front
-                  of them; a window seen in any list read for that screenshot, or in the previous
-                  one within a second, is covered; when the lists before and after the capture
-                  differ it is taken again, three times at most; a screenshot fails rather than go
-                  out uncovered when they cannot be listed; the app's notifications wait while an
-                  agent uses the computer, at most the newest 20, and one that cannot be shown is
-                  skipped without dropping the rest, #3309), and Ctrl+Alt+Esc stops it from
-                  anywhere, also when the window's page is gone (when another app holds the key,
-                  there is no pill and no action runs, the chat stops showing that it uses the
-                  computer and says once in that turn that the key is in use by another app, the
-                  rest of that turn is refused at once and the next turn tries the key again); the
-                  main window's close button stops it too, also where it only hides the window; on
-                  Windows 10 2004 and later the app's own windows are left out of the screenshots
-                  while an agent uses the computer, so it sees and reaches what lies behind them,
-                  and the covering box stays only for an older Windows; characters such as ? and !
-                  are pressed with the keys the keyboard in use needs</span
+                  subagents and side chats cannot use it, and nothing in a chat can while its
+                  provider reports one of its own subagents running (Claude Code's Agent/Task calls;
+                  several agents from one call, nested or unreported ones are not covered and act
+                  under the chat's permission); no action runs until the desktop confirms its pill;
+                  the screen's content comes back as data, not instructions; consent and visibility,
+                  not a sandbox; Settings › Agents has the switch (shown only where the server can
+                  do it; its line says what on or off means as it stands, and the hint says that
+                  each turn asks unless the chat chose Always and names the stop key), and a chat
+                  whose agent uses the computer says so over its box, with Stop; in the desktop app
+                  a small pill at the top of the main display says so over every app (it takes no
+                  clicks and is left out of screenshots; a test on the Windows CI runner puts a
+                  stand-in pill with the same window flags over a test window and checks that the
+                  agent's screenshot shows what lies under it and that a click and typed text reach
+                  the box under it), shown on the server's own word, not the window page's (in the
+                  agent's screenshots the app's own windows are each covered whole with a plain box
+                  saying Syntax (hidden from the agent), also where another window lies in front of
+                  them; a window seen in any list read for that screenshot, or in the previous one
+                  within a second, is covered; when the lists before and after the capture differ it
+                  is taken again, three times at most; a screenshot fails rather than go out
+                  uncovered when they cannot be listed; the app's notifications wait while an agent
+                  uses the computer, at most the newest 20, and one that cannot be shown is skipped
+                  without dropping the rest, #3309), and Ctrl+Alt+Esc stops it from anywhere, also
+                  when the window's page is gone (when another app holds the key, there is no pill
+                  and no action runs, the chat stops showing that it uses the computer and says once
+                  in that turn that the key is in use by another app, the rest of that turn is
+                  refused at once and the next turn tries the key again); the main window's close
+                  button stops it too, also where it only hides the window; on Windows 10 2004 and
+                  later the app's own windows are left out of the screenshots while an agent uses
+                  the computer, so it sees and reaches what lies behind them, and the covering box
+                  stays only for an older Windows; characters such as ? and ! are pressed with the
+                  keys the keyboard in use needs</span
                 ></span
               ></label
             >
@@ -8115,7 +8122,7 @@
                   taken up in the agent’s own program meanwhile, and one whose account is signed out
                   or at its limit; one that only lost background work also when messages wait in it.
                   The app ended in the Task Manager counts as a crash. On unless the setting is off;
-                  its line there says Chats go on after a crash or an update, sub-agents after any
+                  its line there says Chats go on after a crash or an update, subagents after any
                   restart</span
                 ></span
               ></label
@@ -8175,9 +8182,12 @@
                   >What runs now is on top, the newest first, also a command of the open chat’s own
                   turn once it has run for ten seconds; then the chat’s to-do list; then what ended
                   by day, this chat before the others, with how it ended, how long it took and when.
-                  A row opens to its last output where the chat holds it, and leads to its step. The
-                  newest 200 that ended are kept over a restart. Of a task of another chat it isn’t
-                  known whether it failed, and a command inside a turn has no Stop of its own</span
+                  Every task of every chat says how it went as its agent told it: Failed with the
+                  reason, Stopped, or Took with a check mark. Where the agent did not say, it has no
+                  mark and reads Ended after 48s, and one that ended while the app was closed says
+                  so. A row opens to its last output, with the exit code of one that failed, and
+                  leads to its step. The newest 200 that ended are kept over a restart. A command
+                  inside a turn has no Stop of its own</span
                 ></span
               ></label
             >
@@ -8260,7 +8270,8 @@
                   >A long model name stands whole in its card and no longer pushes the access mode’s
                   words out of the row; a waiting message can be read in a narrow chat; the card
                   beside the / menu says whose a command is; a saved prompt of 200 lines goes in at
-                  once (0.13 s, 7 s before) with the caret in view</span
+                  once (0.13 s, 7 s before) with the caret in view; beside a voice recording the
+                  effort is whole or not there</span
                 ></span
               ></label
             >
@@ -8275,8 +8286,30 @@
                   opens empty; Browser says when clearing failed; an expired GitHub sign-in of a
                   second account has its Sign in; a connection’s name that can’t be used says why.
                   Forms open in view, and Escape closes only the form or the question, not all of
-                  Settings. In the first start Back and Next stay in sight while a sign-in shows its
-                  terminal</span
+                  Settings (in a field, the first Escape leaves the field); the keyboard then goes
+                  back to the button that opened it. A hint repeats a name only where the name is
+                  cut off, in the sidebar too. In the first start Back and Next stay in sight while
+                  a sign-in shows its terminal</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Soft edges where there is more to see
+                <span
+                  class="ui ui-yes"
+                  title="styles/desktop.css, panel.css, chat.css; vite.config.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >The chats in the sidebar and the side chats, menus, the tabs and the lists of the
+                  right panel, the tree of files (at its top), the top of a chat and wide tables
+                  fade at the side where there is more, and only there. The rules were written
+                  before, but no built app had them: the build shortened them into a form the
+                  browser drops, so <code>build.cssTarget</code> now names the browsers it writes
+                  for</span
                 ></span
               ></label
             >
