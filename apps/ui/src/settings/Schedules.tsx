@@ -327,7 +327,7 @@ function ScheduleRow({
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
   const { progress, steps } = schedule
-  /** Its one time is over: nothing more comes, and there is nothing to pause. */
+  /** Its one time has come: nothing more does, and there is nothing to pause. */
   const over = !schedule.paused && schedule.next === undefined && schedule.when.kind === 'once'
   const state =
     progress?.state === 'asking'
@@ -338,11 +338,13 @@ function ScheduleRow({
           ? 'Paused'
           : schedule.next !== undefined
             ? `Next ${runTime(schedule.next)}`
-            : schedule.when.kind === 'webhook'
-              ? 'Started by a program'
-              : schedule.last?.outcome === 'skipped'
-                ? 'Didn’t run'
-                : 'Done'
+            : progress
+              ? 'Running'
+              : schedule.when.kind === 'webhook'
+                ? 'Started by a program'
+                : schedule.last?.outcome === 'skipped'
+                  ? 'Didn’t run'
+                  : 'Done'
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -356,7 +358,7 @@ function ScheduleRow({
         >
           <span
             className="yl-set__icon yl-set__status"
-            data-status={schedule.paused || over ? undefined : 'connected'}
+            data-status={schedule.paused || (over && !progress) ? undefined : 'connected'}
           >
             <span className="yl-set__dot" />
           </span>

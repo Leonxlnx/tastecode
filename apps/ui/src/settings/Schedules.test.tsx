@@ -428,6 +428,24 @@ describe('Settings › Schedules', () => {
     expect(words.filter((one) => one === 'Pause')).toHaveLength(1)
   })
 
+  it('never says Done of a run that is still going on', async () => {
+    const running = { step: 2, of: 3, state: 'running', chat: 'c1' } as const
+    const last = { outcome: 'started', due: 1, at: 1, chat: 'c1' } as const
+    const once = { kind: 'once', date: '2026-12-20', time: '10:00' } as const
+    const { next: _, ...rest } = schedule({ last, progress: running })
+    fake.schedules = state([
+      { ...rest, id: 'a', when: once },
+      { ...rest, id: 'b', when: { kind: 'webhook' } },
+      // Of one that comes again, when that is stays the news.
+      schedule({ id: 'c', last, progress: running }),
+    ])
+    await draw()
+    const states = [...el.querySelectorAll('.yl-set__state')].map((one) => one.textContent)
+    expect(states.slice(0, 2)).toEqual(['Running', 'Running'])
+    expect(states[2]).toMatch(/^Next /)
+    expect(el.querySelectorAll('[data-status=connected]')).toHaveLength(3)
+  })
+
   it('shows a webhook’s address only when asked, and takes no time for one', async () => {
     const hooked = schedule({ when: { kind: 'webhook' } })
     delete hooked.next
