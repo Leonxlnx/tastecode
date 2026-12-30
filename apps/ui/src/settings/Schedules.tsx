@@ -57,6 +57,7 @@ import { ChevronIcon } from '../pages/NavIcons'
 import { folderName, PERMISSIONS } from '../places'
 import { Field, PageTop, Toggle } from '../Settings'
 import { allProjects, useWorkspace } from '../workspace'
+import { whenCut } from './cut'
 import { useEscapeCloses } from './escape'
 import { Arrows, GoSign, Pick, SettingRow, Sign, useInSight, Words } from './parts'
 import { ClockIcon } from './RowIcons'
@@ -353,7 +354,7 @@ function ScheduleRow({
           >
             <span className="yl-set__dot" />
           </span>
-          <span className="yl-set__name" title={schedule.name}>
+          <span className="yl-set__name" {...whenCut(schedule.name)}>
             {schedule.name}
           </span>
           <span className="yl-set__state">{state}</span>

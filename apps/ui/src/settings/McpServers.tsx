@@ -36,6 +36,7 @@ import { Field, PageTop } from '../Settings'
 import { Nothing } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
+import { whenCut } from './cut'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
@@ -150,7 +151,7 @@ function ServerRow({
               <span className="yl-set__dot" />
             )}
           </span>
-          <span className="yl-set__name" title={server.name}>
+          <span className="yl-set__name" {...whenCut(server.name)}>
             {server.name}
           </span>
           {server.detail && <span className="yl-set__plan">{server.detail}</span>}

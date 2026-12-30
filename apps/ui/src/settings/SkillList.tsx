@@ -32,6 +32,7 @@ import { Field, Heading, PageTop } from '../Settings'
 import { Nothing, Sign } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
+import { whenCut } from './cut'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
@@ -83,7 +84,7 @@ function SkillRow({
             <ToolIcon />
           </Sign>
           <span className="yl-set__words">
-            <span className="yl-set__name" title={skill.name}>
+            <span className="yl-set__name" {...whenCut(skill.name)}>
               {skill.name}
             </span>
             {skill.description && <span className="yl-set__about">{skill.description}</span>}

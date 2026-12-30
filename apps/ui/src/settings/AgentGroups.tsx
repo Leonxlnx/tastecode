@@ -35,6 +35,7 @@ import {
 } from '../features/agentset/store'
 import { ApiConnections } from './ApiConnection'
 import { ComputerUse } from './ComputerUse'
+import { whenCut } from './cut'
 import { Sign } from './parts'
 import '../styles/features/agentset.css'
 
@@ -62,7 +63,7 @@ function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string
           <span className="yl-set__label">
             {agentName} · {found.name}
           </span>
-          <span className="yl-set__about" title={about}>
+          <span className="yl-set__about" {...whenCut(about)}>
             {about}
           </span>
         </span>

@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import type { SettingsSection } from '../Settings'
 import { ChevronIcon } from '../pages/NavIcons'
+import { whenCut } from './cut'
 import { PageIcon } from './PageIcons'
 
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {
@@ -199,7 +200,7 @@ export function Pick<T extends string>({
         ref={button}
         type="button"
         className="yl-set__btn yl-set__pick"
-        title={chosen}
+        {...whenCut(chosen)}
         aria-label={`${label}: ${chosen}`}
         aria-haspopup="dialog"
         aria-expanded={!!menu}
