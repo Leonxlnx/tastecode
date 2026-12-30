@@ -5372,7 +5372,7 @@ html[data-render='soft'] .yl-thread__scroll {
   transition: opacity 140ms ease;
 }
 
-.yl-queue__row:is(:hover, :focus-within) .yl-queue__one {
+.yl-queue__row:is(:hover, :has(:focus-visible)) .yl-queue__one {
   opacity: 1;
 }
 
@@ -5403,15 +5403,20 @@ html[data-render='soft'] .yl-thread__scroll {
     color var(--dur-hover) ease;
 }
 
-.yl-queue__row:is(:hover, :focus-within) .yl-queue__acts .yl-act {
+.yl-queue__row:is(:hover, :has(:focus-visible)) .yl-queue__acts .yl-act {
   opacity: 1;
 }
 
 /* Until they show they take no room: the words of a waiting message have the whole row (in a
    narrow chat the unseen controls left room for two words). */
-.yl-queue__row:not(:hover, :focus-within) > :is(.yl-queue__one, .yl-queue__acts) {
+.yl-queue__row:not(:hover, :has(:focus-visible)) > :is(.yl-queue__one, .yl-queue__acts) {
   position: absolute;
   right: 6px;
+}
+
+/* Gone at once: fading out they would lie over the words, which have the row back already. */
+.yl-queue__row:not(:hover, :has(:focus-visible)) :is(.yl-queue__one, .yl-queue__acts .yl-act) {
+  transition: none;
 }
 
 /* The rail at the column's right edge: one mark per message you sent, the one at the view's top
