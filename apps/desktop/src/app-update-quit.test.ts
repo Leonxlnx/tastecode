@@ -472,7 +472,7 @@ describe('the last step of a quit', () => {
 describe('Update in the main process', () => {
   /** Main's handler for Update and what it does with the updater's states after it. */
   function updating(platform: NodeJS.Platform, installable = true) {
-    let press!: (event: { sender: unknown }) => boolean
+    let press!: (event: { sender: unknown }) => Promise<boolean>
     let report!: (state: { status: string; error?: string }) => void
     const context = {
       ipcMain: { handle: (_channel: string, listener: typeof press) => (press = listener) },
@@ -510,34 +510,65 @@ describe('Update in the main process', () => {
     return { context, press: () => press({ sender: {} }), report }
   }
 
-  it('quits first on Windows, where the installer comes last', () => {
+  it('quits first on Windows, where the installer comes last', async () => {
     const { context, press } = updating('win32')
-    expect(press()).toBe(true)
+    expect(await press()).toBe(true)
     expect(context.app.quit).toHaveBeenCalledOnce()
     expect(context.appUpdater.install).not.toHaveBeenCalled()
     // Pressed again while it quits, it changes nothing.
-    expect(press()).toBe(true)
+    expect(await press()).toBe(true)
     expect(context.app.quit).toHaveBeenCalledOnce()
   })
 
-  it('hands the update over first on macOS, which quits the app itself', () => {
+  it('hands the update over first on macOS, which quits the app itself', async () => {
     const { context, press } = updating('darwin')
-    expect(press()).toBe(true)
+    expect(await press()).toBe(true)
     expect(context.appUpdater.install).toHaveBeenCalledOnce()
     expect(context.app.quit).not.toHaveBeenCalled()
   })
 
-  it('stays open for an update that cannot be installed', () => {
+  it('has the window that says so before macOS closes all and waits until none is left', async () => {
+    const { context, press } = updating('darwin')
+    let loaded!: () => void
+    const show = vi.fn(() => expect(context.appUpdater.install).not.toHaveBeenCalled())
+    Object.assign(context, {
+      updateProgressWindow: undefined,
+      pendingUpdateWindowState: null,
+      productIconPath: 'icon.png',
+      console,
+      loadUpdateWindowModule: () =>
+        new Promise((resolve) => {
+          loaded = () => resolve({ createUpdateProgressWindow: () => ({ show }) })
+        }),
+    })
+    const from = main.indexOf('function showUpdateWindow(')
+    // Without its types the slice runs as JavaScript.
+    vm.runInNewContext(
+      main
+        .slice(from, main.indexOf('\nfunction hideUpdateWindow', from))
+        .replace(/^.*\{/, 'function showUpdateWindow(state) {'),
+      context,
+    )
+    const pressed = press()
+    await flush()
+    expect(context.appUpdater.install).not.toHaveBeenCalled()
+    loaded()
+    expect(await pressed).toBe(true)
+    expect(show).toHaveBeenCalledOnce()
+    expect(context.appUpdater.install).toHaveBeenCalledOnce()
+  })
+
+  it('stays open for an update that cannot be installed', async () => {
     const { context, press } = updating('win32', false)
-    expect(press()).toBe(false)
+    expect(await press()).toBe(false)
     expect(context.installingUpdate).toBe(false)
     expect(context.showUpdateWindow).not.toHaveBeenCalled()
     expect(context.app.quit).not.toHaveBeenCalled()
   })
 
-  it('brings the window back when the install fails after it was accepted', () => {
+  it('brings the window back when the install fails after it was accepted', async () => {
     const { context, press, report } = updating('darwin')
-    press()
+    await press()
     report({ status: 'error', error: 'read-only volume' })
     expect(context.installingUpdate).toBe(false)
     expect(context.hideUpdateWindow).toHaveBeenCalledOnce()
@@ -545,13 +576,13 @@ describe('Update in the main process', () => {
     // The window says why now, so the next start has nothing to add.
     expect(context.installAttempt.clear).toHaveBeenCalledOnce()
     // Retry and Update work as before.
-    expect(press()).toBe(true)
+    expect(await press()).toBe(true)
     expect(context.appUpdater.install).toHaveBeenCalledTimes(2)
   })
 
-  it('starts the app again when the installer fails at the end of the quit', () => {
+  it('starts the app again when the installer fails at the end of the quit', async () => {
     const { context, press, report } = updating('win32')
-    press()
+    await press()
     context.appIsQuitting = true
     report({ status: 'error', error: 'spawn EACCES' })
     expect(context.relaunch).toHaveBeenCalledOnce()

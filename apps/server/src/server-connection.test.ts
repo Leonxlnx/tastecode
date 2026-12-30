@@ -40,6 +40,8 @@ afterEach(async () => {
   state.historyClosed = Promise.resolve()
   state.historySources.length = 0
   state.historyLoads.length = 0
+  state.historyTurnLoads.length = 0
+  state.restoreContext.clear()
   state.subagentTranscript.mockReset().mockResolvedValue([])
   state.invalidated.length = 0
   state.failGrokHistory = false
@@ -1892,6 +1894,29 @@ describe('chat history during the first provider scan', () => {
         expect(viewer.messages).toContainEqual(expect.objectContaining({ id: 'claude-chat' })),
       )
       expect(state.historyLoads).toEqual(['codex-chat', 'claude-chat'])
+    } finally {
+      viewer.client.terminate()
+    }
+  })
+
+  it('keeps the message after a restore, or after its Undo, waiting for no whole session', async () => {
+    // Undone, all of the session is read again: minutes for a long one. The agent gets a note.
+    state.threads.set('restored', { projectPath: '/work', provider: 'codex' })
+    state.restoreContext.add('restored')
+    const { port } = await listen()
+    const viewer = await connect(port)
+    try {
+      viewer.client.send(
+        JSON.stringify({
+          id: 'turn',
+          method: 'thread.sendTurn',
+          params: { threadId: 'restored', text: 'hi' },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(viewer.messages).toContainEqual(expect.objectContaining({ id: 'turn' })),
+      )
+      expect(state.historyTurnLoads).toEqual(['restored'])
     } finally {
       viewer.client.terminate()
     }

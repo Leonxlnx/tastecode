@@ -20,6 +20,10 @@ export const state = {
   historyClosed: Promise.resolve(),
   historySources: [] as string[][],
   historyLoads: [] as string[],
+  /** The loads that a message waited for no longer than a moment. */
+  historyTurnLoads: [] as string[],
+  /** Chats whose restore, or its Undo, the agent has not been told of. */
+  restoreContext: new Set<string>(),
   subagentTranscript: vi.fn(async (_threadId: string, _itemId: string) => [] as unknown[]) as Mock<
     (threadId: string, itemId: string) => Promise<unknown[]>
   >,
@@ -214,8 +218,8 @@ vi.mock('./store.js', () => ({
     threadNeedsContinueContext() {
       return false
     }
-    threadNeedsRestoreContext() {
-      return false
+    threadNeedsRestoreContext(threadId: string) {
+      return state.restoreContext.has(threadId)
     }
     unindexedHistories() {
       state.startWorkDone += 1
@@ -625,6 +629,7 @@ vi.mock('./provider-history.js', () => ({
       return state.historyChanged.has(threadId)
     }
     loadForTurn(threadId: string) {
+      state.historyTurnLoads.push(threadId)
       return this.load(threadId)
     }
     readSubagentTranscript(threadId: string, itemId: string) {

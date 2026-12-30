@@ -300,6 +300,34 @@ describe('reading a saved session again', () => {
     )
   })
 
+  it('leaves a chat alone whose ended commands only have another time limit now', () => {
+    const store = newStore()
+    const read = (timeoutMs?: number, answer = 'ok') => {
+      const steps = [step('ask', 'turn', 'Test it', 'user'), step('test', 'turn', answer)]
+      const ran = steps[1]!
+      if (timeoutMs && ran.type === 'item.completed') ran.item.timeoutMs = timeoutMs
+      const revision = `${timeoutMs}${answer}`
+      return store.mergeProviderHistory(
+        THREAD,
+        revision,
+        entriesOf([{ id: 'turn', at: 1, steps, ended: true }]),
+      )
+    }
+    read(120_000)
+    store.append(THREAD, {
+      type: 'turn.started',
+      turn: { id: 'own', threadId: THREAD, status: 'running', createdAt: 2 },
+    })
+    store.append(THREAD, { type: 'turn.completed', turnId: 'own', status: 'completed' })
+    const last = store.lastSeq(THREAD)
+    // This reader no longer assumes a limit nobody named.
+    expect(read()).toBe(false)
+    expect(store.lastSeq(THREAD)).toBe(last)
+    expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'completed' })
+    // What it printed still counts.
+    expect(read(undefined, '1 failed')).toBe(true)
+  })
+
   it('counts the tokens a report says now, not those it said before', () => {
     const store = newStore()
     const turn = (tokens: number): Turn => ({

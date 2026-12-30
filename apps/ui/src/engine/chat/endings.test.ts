@@ -6,11 +6,10 @@ const started = (id: string): DomainEvent => ({
   type: 'turn.started',
   turn: { id, threadId: 'th', status: 'running', createdAt: 1 },
 })
-const completed = (turnId: string): DomainEvent => ({
-  type: 'turn.completed',
-  turnId,
-  status: 'completed',
-})
+const completed = (
+  turnId: string,
+  status: 'completed' | 'failed' | 'interrupted' = 'completed',
+): DomainEvent => ({ type: 'turn.completed', turnId, status })
 const item = (turnId: string, over: Partial<Item>): DomainEvent => ({
   type: 'item.completed',
   item: {
@@ -66,6 +65,12 @@ describe('how a turn ended', () => {
     })
     const edit = item('t2', { type: 'file_change', path: 'a.ts' })
     expect(after(...own, edit, completed('t2'))?.minor).toBeUndefined()
+  })
+
+  it('says that it was stopped or failed', () => {
+    const events = [started('t1'), you('t1'), agent('t1', 'On it.')]
+    for (const status of ['failed', 'interrupted'] as const)
+      expect(after(...events, completed('t1', status))).toEqual({ said: 'On it.', cut: true })
   })
 
   it('counts a message as yours whichever of it and the turn comes first', () => {

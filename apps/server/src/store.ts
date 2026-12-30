@@ -150,6 +150,8 @@ const BACKGROUND_WORK_SETTING = 'background-work'
 const TASK_ENDS_SETTING = 'background-task-ends'
 const GO_ON_SETTING = 'go-on-after-crash'
 const HELD_QUEUES_SETTING = 'held-queues'
+/** When the last server that ended in order began to. */
+const CLOSED_AT_SETTING = 'closed-at'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
  * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
@@ -1354,6 +1356,7 @@ export class Store {
   #dropPassedRestoreUndo: StatementSync
   #moveRestoreUndo: StatementSync
   #closed = false
+  #closingNoted = false
   /**
    * The turn and item pairs of each thread's recently indexed deltas, oldest
    * first. A run of deltas names the same keys, so the history index is
@@ -2124,8 +2127,20 @@ export class Store {
     })
   }
 
+  /** The server ends in order from now on, which may take too long to get to `close`. */
+  noteClosing(): void {
+    if (this.#closingNoted) return
+    this.#closingNoted = true
+    try {
+      this.#writeAppSetting.run(CLOSED_AT_SETTING, String(Date.now()))
+    } catch {
+      // A turn it cuts off ends with its last event then.
+    }
+  }
+
   close(): void {
     this.#closed = true
+    this.noteClosing()
     this.#threadRunFlags.started.clear()
     this.#threadRunFlags.fallbackTitled.clear()
     this.#searchSnapshots.clear()
@@ -3281,6 +3296,17 @@ export class Store {
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
     const samePayload = this.#db.prepare('SELECT 1 FROM events WHERE seq = ? AND payload = ?')
+    const sameButLimit = this.#db.prepare(
+      `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
+         AND json_remove(payload, '$.item.timeoutMs') = json_remove(?, '$.item.timeoutMs')`,
+    )
+    /** The time limit of a command that ended says nothing any more: a reader that came to know
+        another one does not write every command of every chat anew. */
+    const unchanged = (seq: number, event: DomainEvent, payload: string) =>
+      samePayload.get(seq, payload) !== undefined ||
+      (event.type === 'item.completed' &&
+        event.item.type === 'command' &&
+        sameButLimit.get(seq, payload) !== undefined)
     const storedNames = this.#db.prepare(
       `SELECT json_extract(payload, '$.item.id') AS item,
          COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),
@@ -3410,7 +3436,7 @@ export class Store {
       const seqs = current.get(key)
       const seq = seqs?.at(-1)
       const growing = grew !== undefined && grew === turn
-      if (seq !== undefined && !growing && samePayload.get(seq, payload)) continue
+      if (seq !== undefined && !growing && unchanged(seq, event, payload)) continue
 
       const at =
         event.type === 'item.completed' || event.type === 'item.started'
@@ -5713,11 +5739,18 @@ export class Store {
       const at = Date.now()
       // Read before anything below writes to those chats.
       const goesOn = this.#subagentsThatGoOn(at)
+      const closed = sqliteRow<StringValueRow>(this.#readAppSetting, CLOSED_AT_SETTING)
+      const closedAt = Math.min(at, Number(closed?.value ?? 0) || 0)
       for (const [threadId, state] of this.#interruptedThreadStates(rows)) {
-        // An open turn ended when the old process last wrote to its chat (its last output),
-        // not at this restart, which can come much later.
-        const endedAt = state.openTurns.size > 0 ? this.#lastEventAt(threadId) : undefined
-        if (state.approvals.size > 0 || state.userInputs.size > 0) this.#askedWhenCut.add(threadId)
+        const asked = state.approvals.size > 0 || state.userInputs.size > 0
+        // An open turn ended with the old process, not at this restart, which can come much later.
+        // What it wrote last to its chat can be much earlier: a long command prints nothing. That
+        // is all there is when it waited for the user, or when the process noted no end.
+        const endedAt =
+          state.openTurns.size > 0
+            ? Math.max(this.#lastEventAt(threadId) ?? 0, asked ? 0 : closedAt) || undefined
+            : undefined
+        if (asked) this.#askedWhenCut.add(threadId)
         for (const event of interruptedLifecycleEvents(state, at, { endedAt })) {
           this.#appendEvent(threadId, event, at)
         }

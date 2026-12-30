@@ -278,6 +278,34 @@ it('deletes chats in bounded batches to the end state of one transaction', async
   expect(after.left_provider_sessions).toHaveLength(2)
 })
 
+it('takes what a restore put aside of a deleted chat off the disk', async () => {
+  const { location } = prepare(10)
+  const store = new Store(location)
+  const aside = (id: string) =>
+    count(
+      location,
+      `SELECT count(*) AS n FROM restore_undo_events WHERE payload LIKE '%answer ${id} %'`,
+    )
+  const restore = async (id: string) => {
+    await store.indexHistory(id)
+    return store.saveRestoreUndo(id, store.history(id)[6]!.seq, 'commit')
+  }
+  const kept = store.history('keep').length
+  await restore('gone')
+  const undo = await restore('keep')
+  expect(aside('gone')).toBeGreaterThan(0)
+  const others = aside('keep')
+  expect(others).toBeGreaterThan(0)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  await store.finishThreadDeletes()
+  expect(aside('gone')).toBe(0)
+  // The other chat's restore can still be undone.
+  expect(aside('keep')).toBe(others)
+  store.applyRestoreUndo('keep', undo)
+  expect(store.history('keep')).toHaveLength(kept)
+  store.close()
+})
+
 it('hides a deleted chat from every reader from the first transaction on', async () => {
   const { root, seeded, location } = prepare()
   const reference = path.join(root, 'reference.db')

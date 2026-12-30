@@ -586,6 +586,8 @@ export type ChatEnding = {
   /** The agent began it by itself (a wake-up, background work that ended) and changed no file:
       nothing worth calling anyone for. */
   minor?: true
+  /** It was stopped, or failed. */
+  cut?: true
 }
 
 export type ChatSummary = {
