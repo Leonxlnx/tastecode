@@ -117,31 +117,40 @@ export function OwnAgentPage({
     <div className="yl-set__sheet">
       <SettingRow
         icon={<ProviderLogo src={logoFor(agent)} />}
-        label="Started with"
+        label={asking ? `Remove ${own.name}?` : 'Started with'}
         detail={
-          <code className="f-agentset-own" title={own.command}>
-            {own.command}
-          </code>
+          asking ? (
+            'Chats on it can’t go on'
+          ) : (
+            <code className="f-agentset-own" title={own.command}>
+              {own.command}
+            </code>
+          )
         }
       >
-        {!asking && (
-          <button className="yl-set__btn" onClick={() => setAsking(true)}>
-            Remove
-          </button>
+        {asking ? (
+          <Acts at="asks">
+            <button className="yl-set__btn" disabled={busy} onClick={() => setAsking(false)}>
+              Cancel
+            </button>
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {busy && <RunningIcon kind="chase" />}
+              Remove
+            </button>
+          </Acts>
+        ) : (
+          <Acts at="acts">
+            <button className="yl-set__btn" onClick={() => setAsking(true)}>
+              Remove
+            </button>
+          </Acts>
         )}
       </SettingRow>
-      {asking && (
-        <Acts at="asks">
-          <span>Remove {own.name}? Chats on it can’t go on.</span>
-          <button className="yl-set__btn" disabled={busy} onClick={() => setAsking(false)}>
-            Cancel
-          </button>
-          <button className="yl-set__btn" data-ink="" disabled={busy} onClick={() => void remove()}>
-            {busy && <RunningIcon kind="chase" />}
-            Remove
-          </button>
-        </Acts>
-      )}
       <Fold>
         {error && (
           <p className="yl-set__note yl-set__note--error" role="alert">
