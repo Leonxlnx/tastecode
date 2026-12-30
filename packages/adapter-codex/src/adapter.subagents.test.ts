@@ -264,6 +264,16 @@ describe('Codex subagents', () => {
       )
     })
 
+    it('ends one subagent alone, and leaves one that has ended as it is', async () => {
+      const { adapter, rpc, replay } = await parentTurn()
+      replay([childStarted])
+      await adapter.stopSubagent(CHILD)
+      expect(interrupts(rpc)).toEqual([child])
+      replay([childEnded])
+      await adapter.stopSubagent(CHILD)
+      expect(interrupts(rpc)).toHaveLength(1)
+    })
+
     it('says why a subagent at rest could not be stopped, unless it had just ended', async () => {
       const { adapter, rpc, replay } = await parentTurn()
       replay([childStarted, parentEnded])

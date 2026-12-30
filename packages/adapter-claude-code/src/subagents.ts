@@ -190,6 +190,12 @@ export class ClaudeSubagents {
     }
   }
 
+  /** The task a subagent that still runs works as, by which Claude can end it alone. */
+  runningTask(id: string): string | undefined {
+    const run = this.#runs.get(id)
+    return run?.subagent.state === 'running' ? run.taskId : undefined
+  }
+
   hasRunning(): boolean {
     for (const run of this.#runs.values()) if (run.subagent.state === 'running') return true
     return false

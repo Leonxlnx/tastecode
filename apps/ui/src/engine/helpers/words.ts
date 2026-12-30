@@ -7,3 +7,6 @@
     (ui/workspace/NativeSubagentTranscript.tsx), with his apostrophe. */
 export const omitted = (count: number) =>
   `${count.toLocaleString()} earlier ${count === 1 ? 'step isn’t' : 'steps aren’t'} shown.`
+
+/** Stop on one helper that did nothing, under its row. The server's words follow. */
+export const helperNotStopped = (why: string) => `Not stopped: ${why}`
