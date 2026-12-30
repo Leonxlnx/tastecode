@@ -32,19 +32,16 @@ import {
   setReplyFirst,
   useSetup,
 } from '../features/agentset/store'
+import { ago } from '../when'
 import { ApiConnections } from './ApiConnection'
 import { ComputerUse } from './ComputerUse'
 import { whenCut } from './cut'
 import { Sign } from './parts'
 import '../styles/features/agentset.css'
 
-/** When a folder was last used, as "used 3 days ago" (in the interface's own words, not the
-    system's language). */
-function usedAgo(at: number | undefined, now: number) {
-  if (at === undefined) return ''
-  const ago = Math.max(0, Math.floor((now - at) / 86_400_000))
-  return ` · used ${ago === 0 ? 'today' : ago === 1 ? 'yesterday' : `${ago} days ago`}`
-}
+/** When a folder was last used. */
+const usedAgo = (at: number | undefined, now: number) =>
+  at === undefined ? '' : ` · used ${ago(at, now)}`
 
 function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string }) {
   const [busy, setBusy] = useState(false)

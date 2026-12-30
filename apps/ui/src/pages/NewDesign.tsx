@@ -72,6 +72,7 @@ import { MessageIndexHost } from '../chat/MessageIndex'
 import { INDEX_KEYS, openIndex, useJumpAsk } from '../chat/navigator'
 import { shellBridge } from '../shell'
 import { shownLook, toggleLook } from '../theme'
+import { isGoing, latestChats, listed } from '../chats'
 import { NO_FOLDER } from '../places'
 import {
   allProjects,
@@ -84,7 +85,7 @@ import {
 } from '../workspace'
 import { early, loadAhead } from './ahead'
 import { NewChatIcon } from './NewChatIcon'
-import { ChatList } from '../ChatList'
+import { ChatList, Mark } from '../ChatList'
 import { ModuleNav } from '../ModuleNav'
 import {
   chatOf,
@@ -1305,19 +1306,24 @@ export function NewDesign() {
       })),
     ]
     return [
-      ...chats
-        .toSorted((a, b) => b.updated - a.updated)
-        .map((one) => ({
+      ...latestChats(chats).map((one) => {
+        // With the sign it has in the sidebar, and the words a side chat has for it.
+        const row = listed(one)
+        const now = row.status === 'waiting' ? 'needs you' : isGoing(row) ? 'working' : ''
+        return {
           id: `chat:${one.id}`,
           group: 'Chats' as const,
           label: one.title || 'New chat',
-          detail: placeName(one.cwd),
-          icon: <ChatIcon />,
+          detail: [placeName(one.cwd), now].filter(Boolean).join(' · '),
+          icon: now ? <Mark status={row.status} id={one.id} agent={one.agent} /> : <ChatIcon />,
+          // Put away: found by its name, not among the latest.
+          ...(one.archived || one.snoozed !== undefined ? { quiet: true } : {}),
           run: () => {
             go(`chat:${one.id}`)
             focusShown(shownChatBox)
           },
-        })),
+        }
+      }),
       ...[NO_FOLDER, ...allProjects(workspace.opened)]
         .filter((project, at, all) => all.findIndex((one) => one.id === project.id) === at)
         .map((project) => ({

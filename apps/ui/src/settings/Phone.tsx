@@ -18,10 +18,10 @@ import { Gliding } from '../Gliding'
 import { useEffect, useMemo, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
+import { ago } from '../when'
 import {
   cancelPairing,
   lastSeen,
-  pairedOn,
   pairPhone,
   removePhone,
   setPhoneAccess,
@@ -351,7 +351,7 @@ function PhoneRow({
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
-            <p className="yl-set__note">Paired {pairedOn(device.pairedAt)}</p>
+            <p className="yl-set__note">Paired {ago(device.pairedAt, now)}</p>
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {editing && !removing ? (
               <Acts at="again">

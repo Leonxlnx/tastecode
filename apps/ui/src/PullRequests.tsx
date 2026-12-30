@@ -16,6 +16,7 @@ import { needsFix, tellNeeds, wantsReview } from './features/commit/needs'
 import { useReadAgain } from './features/commit/status'
 import { startSetup } from './features/defaults/fixed'
 import { checkOutPr } from './features/git/prs'
+import { createStill } from './features/sidebar/still'
 import { Flipping } from './Flipping'
 import { GitHubSignIn } from './GitHubSignIn'
 import {
@@ -36,7 +37,7 @@ import {
   SearchIcon,
   SkippedIcon,
 } from './icons'
-import { WORDS } from './locale'
+import { age, ago } from './when'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { PrActions } from './pr/Actions'
@@ -91,7 +92,9 @@ function loadView(): View {
 type Group = { key: string; name?: string; prs: PullRequest[] }
 
 function grouped(prs: PullRequest[], organize: Organize): Group[] {
-  const latest = [...prs].sort((a, b) => b.updated - a.updated)
+  const latest = [...prs].sort(
+    (a, b) => b.updated - a.updated || b.number - a.number || a.repo.localeCompare(b.repo),
+  )
   if (organize === 'all') return [{ key: 'all', prs: latest }]
   if (organize === 'repo') {
     const repos = [...new Set(latest.map((pr) => pr.repo))]
@@ -126,33 +129,17 @@ function grouped(prs: PullRequest[], organize: Organize): Group[] {
   ].filter((group) => group.prs.length)
 }
 
+/** The rows as they stood when the pointer came to them (features/sidebar/still): the list is read
+    again by itself, and one that moved would be opened instead of the one pressed. */
+const still = createStill<PullRequest[]>()
+const useHeldRows = still.useHeld
+
 const STALE_MS = 60_000
 const UNREAD = 'Pull requests couldn’t be read'
 const FIRST_FILES = 8
 const FIRST_CHECKS = 6
 /** The last list GitHub gave, whose it is, and the folders it was matched with. */
 let cache: { answer: Answer; at: number; account: number; folders: string } | null = null
-
-function ago(at: number, now: number) {
-  const minutes = Math.max(0, Math.round((now - at) / 60_000))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.round(hours / 24)
-  if (days < 7) return `${days}d`
-  return new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
-}
-
-function agoWords(at: number, now: number) {
-  const short = ago(at, now)
-  if (short === 'now') return 'just now'
-  const unit = short.at(-1)
-  const n = Number(short.slice(0, -1))
-  if (!Number.isFinite(n)) return `on ${short}`
-  const word = unit === 'm' ? 'minute' : unit === 'h' ? 'hour' : 'day'
-  return `${n} ${word}${n === 1 ? '' : 's'} ago`
-}
 
 function took(ms: number) {
   const seconds = Math.round(ms / 1000)
@@ -268,7 +255,7 @@ function Row({
         {!pr.mine && pr.author && <Avatar who={pr.author} src={pr.avatar} size={16} />}
       </span>
       <ChecksMark checks={open ? pr.checks : pr.checks === 'failing' ? 'failing' : ''} />
-      <span className="yl-pr__time">{ago(pr.updated, now)}</span>
+      <span className="yl-pr__time">{age(pr.updated, now)}</span>
     </button>
   )
 }
@@ -788,10 +775,10 @@ function Detail({
                 {detail.comments > 0 && (
                   <span className="yl-arrive">{plural(detail.comments, 'comment')}</span>
                 )}
-                <span className="yl-arrive">Opened {agoWords(detail.created, now)}</span>
+                <span className="yl-arrive">Opened {ago(detail.created, now)}</span>
               </>
             ) : (
-              <span>Updated {agoWords(pr.updated, now)}</span>
+              <span>Updated {ago(pr.updated, now)}</span>
             )}
             {detail?.labels.map((label) => (
               <span key={label} className="yl-prd__label yl-arrive">
@@ -995,6 +982,8 @@ export function PullRequests({
     setReads((n) => n + 1)
     if (next.state === 'ok') {
       const list = { ...next, prs: withKnown(next.prs) }
+      // Only rows that are there can keep their places: the first list is shown as it comes.
+      if (prsNow.current.length) still.hold(() => prsNow.current)
       cache = { answer: list, at: Date.now(), account, folders: where }
       setAnswer(list)
       setTrouble(null)
@@ -1029,6 +1018,7 @@ export function PullRequests({
   // As the page comes to the front, and when another account or project does.
   useEffect(() => {
     if (cache?.account !== account) {
+      still.leave()
       forget()
       setAnswer(null)
     }
@@ -1084,6 +1074,11 @@ export function PullRequests({
   const prs = (answer?.prs ?? []).filter(allowed)
   /** Left out by the person's own settings: an empty list says so. */
   const hidden = (answer?.prs ?? []).filter((pr) => isOpen(pr) && !allowed(pr)).length
+  const prsNow = useRef(prs)
+  useEffect(() => {
+    prsNow.current = prs
+  })
+  const held = useHeldRows()
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   const found = (pr: PullRequest) => {
     const all = `${pr.title} ${pr.repo} #${pr.number} ${pr.branch} ${pr.author}`.toLowerCase()
@@ -1093,7 +1088,7 @@ export function PullRequests({
   useEffect(() => {
     if (answer?.state === 'ok') tellNeeds(prs)
   }, [answer, prs])
-  const groups = grouped(prs.filter(found), view.organize)
+  const groups = grouped((held ?? prs).filter(found), view.organize)
   const unfolded = (group: Group) => searching || !group.name || !view.folded.includes(group.key)
   const reachable = groups.flatMap((group) => (unfolded(group) ? group.prs : []))
   const everything = groups.flatMap((group) => group.prs)
@@ -1308,7 +1303,12 @@ export function PullRequests({
               className="yl-prs__list"
               ref={list}
               onKeyDown={arrows}
-              onPointerMove={() => byKeys && setByKeys(false)}
+              onPointerMove={() => {
+                still.stir()
+                if (byKeys) setByKeys(false)
+              }}
+              onPointerLeave={still.leave}
+              onWheel={still.stir}
             >
               <div className="yl-edge" aria-hidden />
               <Flipping

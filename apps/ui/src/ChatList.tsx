@@ -25,7 +25,6 @@ import { sameSource } from './engine/core/sources'
 import { useDiscard } from './chat/Discard'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import {
-  ago,
   FIRST,
   foldChats,
   isPutAway,
@@ -35,16 +34,18 @@ import {
   marked,
   organize,
   pinsOf,
+  placesNow,
   projectGroupOf,
   projectsOf,
+  rowAge,
   runningLook,
   saveChats,
   saveView,
-  timeOf,
   type Chat,
   type ChatStatus,
   type Hold,
   type Organize,
+  type Places,
   type Sort,
   type View,
 } from './chats'
@@ -102,6 +103,7 @@ import {
 import { restOff, restOn } from './features/sidebar/rest'
 import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
 import { backLong, backShort, snoozeTimes } from './features/sidebar/snooze'
+import { createStill } from './features/sidebar/still'
 import {
   archiveChat,
   pinChat,
@@ -114,6 +116,7 @@ import {
   useWishes,
 } from './features/sidebar/store'
 import { copyText } from './clipboard'
+import { age, ageInDay } from './when'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -140,6 +143,8 @@ const SAID: Record<ChatStatus, string> = {
 /** The example chats are the designer's demo's (a plain browser with no host and no server):
     never next to real ones. */
 const EXAMPLES = host.demo
+
+const { stir, leave, keep, hold: holdPlaces, beforeMove, useHeld } = createStill<Places>()
 
 const STEP = 30
 const DRAG_FROM = 4
@@ -184,7 +189,15 @@ function bringIntoView(area: HTMLElement, row: HTMLElement, atOnce: boolean) {
   if (glide) area.scrollBy({ top: glide, behavior: 'smooth' })
 }
 
-function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
+export function Mark({
+  status,
+  id,
+  agent,
+}: {
+  status: ChatStatus | null
+  id: string
+  agent?: string
+}) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
   if (status === 'running')
     return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
@@ -276,6 +289,8 @@ export function ChatList({
   const [order, setOrderState] = useState(loadChatOrder)
   const [now, setNow] = useState(() => Date.now())
   const [hold, setHold] = useState<Hold | null>(null)
+  // The places the rows keep while the pointer is at them (features/sidebar/still).
+  const held = useHeld()
   const [menu, setMenu] = useState<'organize' | 'chat' | 'project' | 'carry' | null>(null)
   const [menuChat, setMenuChat] = useState<string | null>(null)
   // The projects its chat can be carried on in, as they were when that was asked for.
@@ -327,8 +342,9 @@ export function ChatList({
     view,
     now,
     hold,
-    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort),
+    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held),
     order,
+    held,
   )
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
   const dragged = drag ? chats.find((chat) => chat.id === drag.id) : undefined
@@ -512,6 +528,14 @@ export function ChatList({
     moving()
     setHold(null)
   }, [selected])
+
+  useEffect(() => beforeChatsChange(() => holdPlaces(() => placesNow(chats))))
+  useEffect(() => beforeMove(() => moving()))
+  const busy = menu !== null || renaming !== null || drag !== null || lifted !== null
+  useEffect(() => {
+    keep(busy)
+    return () => keep(false)
+  }, [busy])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
@@ -1325,10 +1349,10 @@ export function ChatList({
     main.scrollIntoView({ block: 'nearest' })
   }, [aim])
 
-  const row = (chat: Chat, pinAt?: number): ReactNode => {
+  const row = (chat: Chat, pinAt?: number, words = age): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
-    const meta = ago(timeOf(chat, view.sort), now)
+    const meta = rowAge(chat, view.sort, now, words)
     const menuOpen = menu === 'chat' && menuChat === chat.id
     const isRenaming = renaming === chat.id
     return (
@@ -1457,8 +1481,9 @@ export function ChatList({
     selected && `chat:${selected}`,
   ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
-    const { rows, hidden } = foldChats(all, first, selected)
+    const { rows, hidden } = foldChats(all, first, selected, view.sort === 'updated', held)
     const more = view.more.includes(key)
+    const words = key.startsWith('date:') ? ageInDay : age
     return (
       <>
         {rows.map((entry) =>
@@ -1481,14 +1506,14 @@ export function ChatList({
                       scroller={scroller}
                       keep={madeAlways}
                     >
-                      {(chat) => row(chat)}
+                      {(chat) => row(chat, undefined, words)}
                     </WindowedRows>
                   )}
                 </FoldedRows>
               </div>
             </div>
           ) : (
-            row(entry)
+            row(entry, undefined, words)
           ),
         )}
         {hidden > 0 && (
@@ -1511,7 +1536,16 @@ export function ChatList({
   const snoozedShown = snoozedOpen || snoozed.some((chat) => chat.id === selected)
 
   return (
-    <nav ref={scroller} className="yl-chats" aria-label="Chats">
+    <nav
+      ref={scroller}
+      className="yl-chats"
+      aria-label="Chats"
+      onPointerMove={stir}
+      onPointerDown={stir}
+      onPointerLeave={leave}
+      onWheel={stir}
+      onKeyDownCapture={stir}
+    >
       <div
         ref={list}
         className="yl-chats__list"

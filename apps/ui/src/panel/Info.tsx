@@ -29,7 +29,7 @@ import { TaskList } from '../chat/TaskList'
 import { ExternalIcon, FailedIcon, RunningIcon, WaitingIcon } from '../icons'
 import { effortName, modelById } from '../models'
 import { SwapText } from '../pages/SwapText'
-import { CLOCK, WORDS } from '../locale'
+import { dayAndTime } from '../when'
 import { PERMISSIONS } from '../places'
 import { ProviderLogo } from '../ProviderLogo'
 import type { PaneProps } from '../RightPanel'
@@ -42,18 +42,6 @@ import '../styles/features/info.css'
 /** As many of the changed files as show by themselves (chat/items.tsx, a turn's own card). */
 const FIRST_FILES = 10
 
-/** "today at 14:05", "yesterday at 09:30", else "Dec 18 at 14:05". */
-function when(at: number, now: number): string {
-  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0)
-  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000)
-  const day =
-    days === 0
-      ? 'today'
-      : days === 1
-        ? 'yesterday'
-        : new Date(at).toLocaleDateString(WORDS, { month: 'short', day: 'numeric' })
-  return `${day} at ${new Date(at).toLocaleTimeString(WORDS, CLOCK)}`
-}
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
 
 /** A part of the page: what it is about, then its rows. */
@@ -90,7 +78,9 @@ function State({
 }) {
   if (chat.state === 'idle')
     return (
-      <span>{chat.updated ? `Last active ${when(chat.updated, now)}` : 'Nothing running'}</span>
+      <span>
+        {chat.updated ? `Last active ${dayAndTime(chat.updated, now)}` : 'Nothing running'}
+      </span>
     )
   if (chat.state === 'running')
     return (
@@ -291,7 +281,7 @@ export function InfoPane({ open }: PaneProps) {
         </Fold>
 
         <Part title="Used">
-          <Row name="Started">{capital(when(chat.created, now))}</Row>
+          <Row name="Started">{capital(dayAndTime(chat.created, now))}</Row>
           <Row name="Turns">{info.turns}</Row>
           <Row name="Worked">{info.worked ? took(info.worked) : '—'}</Row>
           <Row name="Tokens in">{tokens.in}</Row>

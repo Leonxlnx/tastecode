@@ -16,6 +16,7 @@ import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limi
 import { sameSource } from './engine/core/sources'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { CloseIcon } from './pages/NavIcons'
+import { ago } from './when'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -172,7 +173,6 @@ export function StatusBand({
 
 export function GoalCard({ goal, onClear }: { goal: Goal; onClear: () => void }) {
   const now = useNow()
-  const mins = Math.round((now - goal.at) / 60_000)
   return (
     <div className="yl-over" role="note" aria-label="Goal">
       <div className="yl-over__card">
@@ -184,10 +184,7 @@ export function GoalCard({ goal, onClear }: { goal: Goal; onClear: () => void })
         <p className="yl-over__goal">{goal.text}</p>
       </div>
       <div className="yl-over__tray">
-        <span>
-          Set{' '}
-          {mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)}h ago`}
-        </span>
+        <span>Set {ago(goal.at, now)}</span>
         <span>The agent was told once</span>
       </div>
     </div>

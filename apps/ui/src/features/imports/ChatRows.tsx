@@ -12,8 +12,8 @@ import { SearchIcon } from '../../icons'
 import { CheckIcon, ChevronIcon } from '../../pages/NavIcons'
 import { reducedMotion } from '../../pages/motion'
 import { ProviderLogo } from '../../ProviderLogo'
+import { age } from '../../when'
 import {
-  dayOf,
   firstBelow,
   LINE_HEIGHT,
   offsetsOf,
@@ -269,7 +269,7 @@ export function ChatRows({
               ? `${row.chosen} of ${row.shown}`
               : plural(row.shown, 'chat')}
           </span>
-          <span className="yl-ip__day">{dayOf(row.project.updatedAt, now)}</span>
+          <span className="yl-ip__day">{age(row.project.updatedAt, now)}</span>
         </button>
         <button
           className="yl-ip__fold yl-hov"
@@ -299,7 +299,7 @@ export function ChatRows({
         <span className="yl-ip__name yl-ip__name--chat">{row.chat.title || 'Untitled chat'}</span>
         <span className="yl-ip__day">
           {row.chat.pinned && 'Pinned · '}
-          {dayOf(row.chat.updatedAt, now)}
+          {age(row.chat.updatedAt, now)}
         </span>
       </button>
     </div>

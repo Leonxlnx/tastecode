@@ -168,6 +168,38 @@ describe('Settings › Schedules', () => {
     expect(fake.reads).toBe(1)
   })
 
+  it('puts the next one first, and moves no row while the pointer is at them', async () => {
+    const names = () => [...el.querySelectorAll('.yl-set__name')].map((one) => one.textContent)
+    const [soon, late] = [
+      schedule({ id: 'soon', name: 'Soon', next: 100 }),
+      schedule({ id: 'late', name: 'Late', next: 200 }),
+    ]
+    const point = (type: string) =>
+      act(async () => {
+        el.querySelector('.yl-set__card')!.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, relatedTarget: document.body }),
+        )
+      })
+    fake.schedules = state([late, soon])
+    await draw()
+    expect(names()).toEqual(['Soon', 'Late'])
+    await point('pointermove')
+    fake.schedules = state([late, { ...soon, paused: true }])
+    await draw()
+    expect(names()).toEqual(['Soon', 'Late'])
+    await point('pointerout')
+    expect(names()).toEqual(['Late', 'Soon'])
+  })
+
+  it('has a full dot only for those that run again', async () => {
+    const once = { kind: 'once', date: '2026-12-22', time: '09:00' } as const
+    const { next: _none, ...done } = schedule({ id: 'done', name: 'Done one', when: once })
+    fake.schedules = state([schedule(), done, schedule({ id: 'p', name: 'Paused', paused: true })])
+    await draw()
+    const dots = [...el.querySelectorAll('.yl-set__status')]
+    expect(dots.map((one) => one.getAttribute('data-status'))).toEqual(['connected', null, null])
+  })
+
   it('names a listed model by its name and its agent', async () => {
     await draw()
     expect(text()).toContain('GPT-5.5 · Codex')

@@ -1,7 +1,6 @@
 import type { UsageSlot } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import {
-  ago,
   axisTicks,
   dayText,
   formatTokens,
@@ -84,12 +83,7 @@ describe('the usage page’s words', () => {
     expect(axisTicks(weeks, 7)).toEqual([{ index: 1, label: 'Dec' }])
   })
 
-  it('says how long ago, and lists names as a sentence does', () => {
-    const now = 1_800_000_000_000
-    expect(ago(now - 20_000, now)).toBe('just now')
-    expect(ago(now - 5 * 60_000, now)).toBe('5 min ago')
-    expect(ago(now - 3 * 3_600_000, now)).toBe('3 h ago')
-    expect(ago(now - 2 * 86_400_000, now)).toBe('2 days ago')
+  it('lists names as a sentence does', () => {
     expect(listText(['Codex'])).toBe('Codex')
     expect(listText(['Claude Code', 'Codex', 'Grok'])).toBe('Claude Code, Codex and Grok')
   })
