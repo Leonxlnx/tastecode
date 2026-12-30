@@ -34,9 +34,11 @@
   translate: 0 0;
 }
 
-/* Over the chat, not over the edge between it and the panel. */
+/* Over the chat, not over the edge between it and the panel. The panel's column is said to those
+   that ask for it only (desktop.css, --yl-panel-col). */
 .nd[data-panel='open']:not([data-wide], [data-cramped]) > .f-sidebar-float {
-  right: var(--yl-panel-w);
+  --yl-panel-col: inherit;
+  right: var(--yl-panel-col);
 }
 
 .f-sidebar-float__inner {
