@@ -865,7 +865,7 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [lingering])
   const plan = (working && fresh) || lingering
-  const offline = useOffline(info?.setup.agent)
+  const offline = useOffline(info?.setup.agent, data.loaded ? data.items : null)
   const between = nowWord(data.items, thoughts)
   const word = offline && between !== 'Writing' ? NO_INTERNET : between
 

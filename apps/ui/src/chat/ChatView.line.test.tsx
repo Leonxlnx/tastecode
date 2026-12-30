@@ -402,17 +402,23 @@ describe('where the working line stands', () => {
       await draw()
       await net(false)
       expect(doing()).toContain('No internet connection')
-      // What runs on this computer goes on, and so does an answer that arrives.
+      // What runs on this computer goes on.
       await event({ info: { doing: 'Running npm test' } })
       await act(async () => void (await new Promise((done) => setTimeout(done, 30))))
       expect(doing()).toBe('Running npm test')
-      await event({ info: { doing: '' } }, { item: said('x1', 'All of it', true) })
+      await event({ info: { doing: '' } })
       await act(async () => void (await new Promise((done) => setTimeout(done, 1000))))
-      expect(doing()).not.toContain('No internet connection')
-      await event({ item: said('x1', 'All of it.') })
       expect(doing()).toContain('No internet connection')
       await net(true)
       expect(doing()).not.toContain('No internet connection')
+      // Its model answers all the same: it is on this computer, or the computer is wrong.
+      await net(false)
+      expect(doing()).toContain('No internet connection')
+      await event({ item: said('x1', 'All of it', true) })
+      expect(doing()).toContain('Writing')
+      await event({ item: said('x1', 'All of it.') })
+      expect(doing()).toContain('Thinking')
+      await net(true)
       // The model of an API connection may be on this very computer.
       await history([asked('u1', 'Check it')], setup('api:local') as Partial<ChatInfo>)
       await net(false)
