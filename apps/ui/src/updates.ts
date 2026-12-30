@@ -353,9 +353,11 @@ export function createUpdates(deps: {
     },
 
     /** The answer to Update, or Install now while waiting: installs at once. Chats that don't go
-        on after it are stopped first. */
+        on after it are stopped first. Where that was not said yet, nothing is done, and it is
+        `confirming` or `waiting` again, for the control to ask. */
     async updateNow(): Promise<void> {
-      if (install.phase !== 'confirming' && install.phase !== 'waiting') return
+      const { phase: before } = install
+      if (before !== 'confirming' && before !== 'waiting') return
       clearTimer()
       if (install.goOn !== undefined) {
         // It was said some time ago that they go on: "Continue after a restart" can be off since.
@@ -363,7 +365,11 @@ export function createUpdates(deps: {
         const running = Math.max((await serverInTime()) ?? 0, live)
         // Install later came first.
         if (phase() !== 'checking') return
-        if (!chatsGoOn && running > 0) publish({ phase: 'confirming', ...chats(running) })
+        if (!chatsGoOn && running > 0) {
+          // Asked again (the control does), and what waited for the chats' end goes on waiting.
+          publish({ phase: before, ...chats(running) })
+          if (before === 'waiting' && live === 0) scheduleSettle()
+        }
         // Not one Stop: the new version leaves a stopped chat stopped.
         else await installNow()
         return

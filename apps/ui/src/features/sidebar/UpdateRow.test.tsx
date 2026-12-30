@@ -188,6 +188,32 @@ describe('the update row at the sidebar foot', () => {
     expect(fake.stopped).toBe(0)
   })
 
+  it('asks again when Update now would stop chats after all, and goes on waiting', async () => {
+    // The menu's mark moves to the choice that is on, which this DOM can't draw.
+    Element.prototype.animate ??= (() => ({
+      cancel() {},
+      finished: Promise.resolve(),
+    })) as unknown as typeof Element.prototype.animate
+    fake.goOn = true
+    fake.running = 1
+    await push(READY)
+    act(() => updates.reportRunningChats(1))
+    await act(async () => row()!.click())
+    await settle()
+    act(() => updates.installWhenChatsFinish())
+    // "Continue after a restart" was switched off since the menu said that they go on.
+    fake.goOn = false
+    const now = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"], [role="option"]')]
+      .filter((one) => one.textContent?.includes('Update now'))
+      .at(-1)!
+    await act(async () => now.click())
+    await settle()
+    expect(fake.installUpdate).not.toHaveBeenCalled()
+    expect(row()!.getAttribute('aria-expanded')).toBe('true')
+    expect(menuText()).toContain('Stop 1 chat and update')
+    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Waits for 1 chat')
+  })
+
   it('says why it failed, and retries', async () => {
     await push({
       status: 'error',
