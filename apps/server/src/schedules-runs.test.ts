@@ -16,6 +16,7 @@ function makeHarness(initialTime = Date.UTC(2026, 5, 1, 8, 59, 0)) {
   let saved: string | undefined
   let nextThread = 1
   const busyThreads = new Set<string>()
+  const startByThemselves = new Set<string>()
   const openThreads = new Set<string>()
   const started: Array<{ threadId: string; schedule: Schedule; title: string }> = []
   const continued: Array<{ threadId: string; prompt: string }> = []
@@ -37,6 +38,7 @@ function makeHarness(initialTime = Date.UTC(2026, 5, 1, 8, 59, 0)) {
     projectMissing: () => undefined,
     atLimit: () => false,
     busy: (threadId) => busyThreads.has(threadId),
+    startsByItself: (threadId) => startByThemselves.has(threadId),
     chatOpen: (threadId) => openThreads.has(threadId),
     start: async (schedule, title) => {
       const threadId = `thread-${nextThread++}`
@@ -73,6 +75,7 @@ function makeHarness(initialTime = Date.UTC(2026, 5, 1, 8, 59, 0)) {
     book,
     host,
     busyThreads,
+    startByThemselves,
     openThreads,
     started,
     continued,
@@ -279,6 +282,35 @@ describe('the run of a schedule without steps', () => {
     const again = await h.book.runNow(id)
     expect(last()).toMatchObject({ threadId: again })
     expect(last()).not.toHaveProperty('over')
+  })
+
+  it('is not over while a command it left will start its agent again', async () => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+    const chat = await h.book.runNow(id)
+    const last = () => h.book.list()[0]!.lastRun
+    h.busyThreads.delete(chat)
+    h.startByThemselves.add(chat)
+    h.book.chatEnded(chat, { status: 'completed' })
+    // The command ended: its agent works again, and may ask for Allow.
+    h.startByThemselves.delete(chat)
+    h.busyThreads.add(chat)
+    await h.book.check()
+    expect(last()).toMatchObject({ outcome: 'started', threadId: chat })
+    expect(last()).not.toHaveProperty('over')
+    h.busyThreads.delete(chat)
+    h.book.chatEnded(chat, { status: 'completed' })
+    expect(last()).toHaveProperty('over', true)
+  })
+
+  it('does not keep the next run back for a server it left running', async () => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: ALONE })
+    const chat = await h.book.runNow(id)
+    h.busyThreads.delete(chat)
+    h.startByThemselves.add(chat)
+    h.book.chatEnded(chat, { status: 'completed' })
+    await expect(h.book.runNow(id)).resolves.not.toBe(chat)
   })
 
   it('is over with the last step of one that has some', async () => {

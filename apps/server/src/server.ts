@@ -999,6 +999,7 @@ export function startServer(
         return false
       }
     },
+    startsByItself: (threadId) => orchestrator.startsByItself(threadId),
     chatOpen: (threadId) => {
       const thread = store.thread(threadId)
       return thread !== undefined && thread.closedAt === undefined

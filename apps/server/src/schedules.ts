@@ -242,6 +242,8 @@ export interface ScheduleHost {
   atLimit(setup: ScheduleSetup): boolean
   /** The chat still has a turn going (or waiting to go). */
   busy(threadId: string): boolean
+  /** The chat is at rest, but its agent will start a turn of its own there. */
+  startsByItself?(threadId: string): boolean
   /** Whether the chat still exists and is open (neither closed nor deleted). */
   chatOpen?(threadId: string): boolean
   /** Start a new chat for the run and send its prompt; resolves with the chat's id. */
@@ -910,7 +912,13 @@ export class ScheduleBook {
     this.#reapGoneChats()
     for (const [id, { run, schedule }] of this.#entries) {
       const alone = run ? undefined : underWay(schedule)
-      if (alone !== undefined && this.#ended.has(alone) && !this.#host.busy(alone)) {
+      // Not before the last turn its agent starts by itself: that may ask the person for something.
+      if (
+        alone !== undefined &&
+        this.#ended.has(alone) &&
+        !this.#host.busy(alone) &&
+        !this.#host.startsByItself?.(alone)
+      ) {
         this.#ended.delete(alone)
         this.#setRun(id, undefined)
       }

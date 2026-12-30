@@ -7859,6 +7859,11 @@ export class Orchestrator {
     )
   }
 
+  /** Whether a chat at rest works again without the person, such as when its command ends. */
+  startsByItself(threadId: string): boolean {
+    return this.#reportsBackgroundWork(threadId)
+  }
+
   /**
    * Whether the chat has native background agents still running or awaiting their follow-up turn
    * (excluding long-lived background shell commands, dev servers, and monitors).
