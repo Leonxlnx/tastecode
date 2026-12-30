@@ -1002,6 +1002,7 @@ export function PullRequests({
   // As the page comes to the front, and when another account or project does.
   useEffect(() => {
     if (cache?.account !== account) {
+      still.leave()
       forget()
       setAnswer(null)
     }

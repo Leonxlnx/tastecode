@@ -927,3 +927,40 @@ describe('another account', () => {
     expect(under('Yours')).toEqual(['Change 2'])
   })
 })
+
+describe('the list, read again by itself', () => {
+  const point = (type: string) =>
+    act(async () => {
+      $('.yl-prs__list')!.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, relatedTarget: document.body }),
+      )
+    })
+  const twoOfYours = async () => {
+    fakePr({ number: 1 })
+    const other = fakePr({ number: 2 })
+    await draw()
+    expect(under('Yours')).toEqual(['Change 1', 'Change 2'])
+    return other
+  }
+  const again = async (pr: FakePr) => {
+    pr.updated = Date.now() + 2 * MINUTE
+    await settle(2 * MINUTE)
+    await point('pointermove')
+    await focusWindow()
+  }
+
+  it('keeps its rows in place under the pointer, until that has left', async () => {
+    await again(await twoOfYours())
+    expect(under('Yours')).toEqual(['Change 1', 'Change 2'])
+    await point('pointerout')
+    expect(under('Yours')).toEqual(['Change 2', 'Change 1'])
+  })
+
+  it('never keeps another account’s rows', async () => {
+    fakePr({ number: 3, author: 'you-at-work' })
+    await again(await twoOfYours())
+    await act(async () => void (await switchGitHub('you-at-work')))
+    await settle(1)
+    expect(under('Yours')).toEqual(['Change 3'])
+  })
+})
