@@ -150,6 +150,7 @@ const busy = (chat: ChatSummary | null) => chat?.state === 'running' || chat?.st
 
 export function SideChatPane({
   active,
+  chosen = true,
   close,
   windowed: windowedIn,
 }: PaneProps & {
@@ -283,11 +284,17 @@ export function SideChatPane({
     window.close()
   }
 
+  // The typing goes to it where the person brought it up, or turns to its history and back. Where it
+  // came along with the tab it stands beside, that tab's own box has the typing: what was typed
+  // after Ctrl+Tab would else be asked here.
+  const wasHistory = useRef(history)
   useEffect(() => {
-    if (!active) return
+    const turned = wasHistory.current !== history
+    wasHistory.current = history
+    if (!active || (!chosen && !turned)) return
     if (history) search.current?.focus({ preventScroll: true })
     else field.current?.focus({ preventScroll: true })
-  }, [active, history])
+  }, [active, chosen, history])
 
   const last = data.items.at(-1)
   const follower = useRef<Follower | null>(null)

@@ -288,3 +288,37 @@ it('says that a side chat is being read, why it could not be, and that it is emp
   await tell({ type: 'chat.history', chat: 's1', items: [], info: { setup: {}, tasks: [] } })
   expect(said()).toBe('No messages in this chat')
 })
+
+describe('the typing', () => {
+  const shown = (props: { active: boolean; chosen?: boolean }) =>
+    act(async () => root.render(<SideChatPane {...props} close={() => {}} />))
+  let box: HTMLTextAreaElement
+  beforeEach(async () => {
+    // The box of the chat it stands beside.
+    box = document.createElement('textarea')
+    document.body.append(box)
+    await tell(roster(true, true))
+  })
+  afterEach(() => box.remove())
+
+  it('stays in the chat’s own box where the side chat came along with its tab', async () => {
+    await shown({ active: false, chosen: false })
+    box.focus()
+    await shown({ active: true, chosen: false })
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('goes to the side chat the person brought up, and to its history and back', async () => {
+    await shown({ active: false })
+    box.focus()
+    await shown({ active: true })
+    expect(document.activeElement).toBe(field())
+    await shown({ active: true, chosen: false })
+    box.focus()
+    const press = (label: string) =>
+      act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
+    await press('History')
+    await press('Back to the chat')
+    expect(document.activeElement).toBe(field())
+  })
+})
