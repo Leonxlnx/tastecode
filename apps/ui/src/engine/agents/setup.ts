@@ -227,8 +227,12 @@ export function createSetupService(deps: {
   let connections: readonly ServerConnection[] | null = null
   let found: readonly DetectedAccountHome[] = []
   let harnesses: readonly Harness[] = []
-  /** Installs and updates started here, by agent. */
-  const runs = new Map<string, { kind: AgentRun['kind']; key: string }>()
+  /** Installs and updates started here, by agent. The install store knows a run from its terminal
+      on; `before` is how one without a terminal stands: asked for, or refused and why. */
+  const runs = new Map<
+    string,
+    { kind: AgentRun['kind']; key: string; before?: Pick<AgentRun, 'phase' | 'line'> }
+  >()
   /** The last `agents.state` the agents service sent, to send again when hidden models
       change. */
   let lastState: Extract<HostMessage, { type: 'agents.state' }> | undefined
@@ -293,6 +297,7 @@ export function createSetupService(deps: {
     for (const [agent, run] of runs) {
       const shown = runOf(agent, run.kind, run.key)
       if (shown) listed.push(shown)
+      else if (run.before) listed.push({ agent, kind: run.kind, ...run.before })
     }
     return {
       known,
@@ -422,7 +427,7 @@ export function createSetupService(deps: {
     for (const [agent, run] of runs) {
       const state = installState(run.key)
       if (!state) {
-        runs.delete(agent)
+        if (!run.before) runs.delete(agent)
         continue
       }
       if (state.phase !== 'succeeded') continue
@@ -462,16 +467,20 @@ export function createSetupService(deps: {
     if (!ref || ref.connectionId) return
     const target = { provider: ref.provider, ...(ref.agent ? { agent: ref.agent } : {}) }
     const key = kind === 'install' ? installKey(target) : updateKey(ref.provider)
-    if (installState(key)?.phase === 'running') return
+    if (installState(key)?.phase === 'running' || runs.get(agent)?.before?.phase === 'running')
+      return
     clearInstall(key)
     ended.delete(key)
-    runs.set(agent, { kind, key })
+    runs.set(agent, { kind, key, before: { phase: 'running' } })
     say()
     try {
       if (kind === 'install') await beginInstall(connection.transport, target)
       else await beginUpdate(connection.transport, ref.provider)
-    } catch {
-      // The store holds why (a failed start ends the run as failed).
+      if (runs.get(agent)?.key === key) runs.set(agent, { kind, key })
+    } catch (error) {
+      // No terminal was opened, so the store knows of no run: said here, or the press did nothing.
+      if (runs.get(agent)?.key === key)
+        runs.set(agent, { kind, key, before: { phase: 'failed', line: message(error) } })
     }
     follow()
   }
@@ -479,7 +488,8 @@ export function createSetupService(deps: {
   async function stop(agent: string, forget: boolean) {
     const run = runs.get(agent)
     if (!run) return
-    if (installState(run.key)?.phase === 'running')
+    // One still on its way to its terminal is stopped as soon as that opens.
+    if ((installState(run.key) ?? run.before)?.phase === 'running')
       await cancelInstall(connection.transport, run.key).catch(() => undefined)
     if (forget) {
       clearInstall(run.key)

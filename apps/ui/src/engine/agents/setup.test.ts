@@ -32,6 +32,8 @@ type Extra = {
   third?: string
   /** The person's own agents, as the server keeps them. */
   own: { id: string; displayName: string; provider: string; command: string; args: string[] }[]
+  /** Why no install starts; absent: they do. */
+  refuses?: string
   /** Why an agent of their own doesn't answer; absent: it does. */
   silent?: string
 }
@@ -118,6 +120,7 @@ function start(change: Partial<Extra> = {}) {
         }
       case 'providers.install':
       case 'providers.update':
+        if (extra.refuses) throw new Error(extra.refuses)
         terminals += 1
         return { terminalId: `t${terminals}` }
       case 'terminal.status':
@@ -364,6 +367,28 @@ describe('agents setup', () => {
       { agent: 'acp:copilot', kind: 'install', phase: 'failed', line: 'npm ERR! EACCES' },
     ])
     setup.handle({ type: 'agents.stopRun', agent: 'acp:copilot', forget: true })
+    await settle()
+    expect(last().runs).toEqual([])
+  })
+
+  it('says so when an install could not even start, and starts it on the next press', async () => {
+    const { setup, extra, last } = start({ refuses: 'No terminal could be opened' })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    setup.handle({ type: 'agents.install', agent: 'cursor' })
+    await settle()
+    expect(last().runs).toEqual([
+      { agent: 'cursor', kind: 'install', phase: 'failed', line: 'No terminal could be opened' },
+    ])
+    // Another read of the agents doesn't take it away.
+    setup.refresh()
+    await settle()
+    expect(last().runs).toHaveLength(1)
+    delete extra.refuses
+    setup.handle({ type: 'agents.install', agent: 'cursor' })
+    await settle()
+    expect(last().runs).toEqual([{ agent: 'cursor', kind: 'install', phase: 'running' }])
+    setup.handle({ type: 'agents.stopRun', agent: 'cursor', forget: true })
     await settle()
     expect(last().runs).toEqual([])
   })
