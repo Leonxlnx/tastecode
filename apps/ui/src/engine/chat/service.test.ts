@@ -3569,6 +3569,37 @@ describe('what else the window asks', () => {
     ])
   })
 
+  it('lists what one of a provider’s agents announces once a chat of it is there', async () => {
+    let sessions = [session({ id: 'th-1', title: 'First', lastActiveAt: 300 })]
+    const { service, of, asked, transport } = engine({
+      'projects.list': () => ({ projects: [{ ...PROJECTS[0]!, sessions }] }),
+      'commands.list': () => ({
+        commands: [{ name: 'compact', description: 'Compact', source: 'builtin' }],
+        loading: false,
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.commands', cwd: 'E:/work/app', agent: 'acp:kiro' })
+    await wait()
+    expect(asked('commands.list')).toEqual([])
+    expect(of('chat.commands').at(-1)).toMatchObject({ agent: 'acp:kiro', commands: [] })
+
+    sessions = [
+      ...sessions,
+      session({ id: 'th-k', title: 'K', provider: 'acp', agent: 'kiro', lastActiveAt: 400 }),
+    ]
+    transport.emit('projects.changed', {})
+    await wait(200)
+    transport.emit('commands.changed', { provider: 'acp', projectPath: 'E:/work/app' })
+    await wait()
+    const ask = { provider: 'acp', projectPath: 'E:/work/app', threadId: 'th-k' }
+    expect(asked('commands.list')).toEqual([ask, ask])
+    expect(of('chat.commands').at(-1)).toMatchObject({
+      agent: 'acp:kiro',
+      commands: [{ name: 'compact', description: 'Compact' }],
+    })
+  })
+
   it('refuses a fork by taking the listed copy out again', () => {
     const { service, of } = engine()
     service.handle({ type: 'chat.fork', chat: 'th-1', to: 'copy', after: 'turn:t1' })

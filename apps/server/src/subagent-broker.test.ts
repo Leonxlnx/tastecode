@@ -1319,6 +1319,30 @@ describe("sub-agents on a provider's agents", () => {
     ).resolves.toMatchObject({ agent: 'gemini' })
   })
 
+  it.each([
+    { provider: 'acp/kimi' },
+    { provider: 'kimi' },
+    { agent: 'acp/kimi' },
+    { agent: 'kimi' },
+    { provider: 'acp', agent: 'acp/kimi' },
+    { provider: 'acp/kimi', agent: 'acp/kimi' },
+  ])('takes an agent by the one name the list gives it: %j', async (asked) => {
+    const f = withAgents()
+    await expect(f.broker.start(caller, { ...asked, task: 'x' })).resolves.toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+    await settle()
+    expect(f.created).toMatchObject([{ provider: 'acp', agent: 'kimi' }])
+  })
+
+  it('takes no agent of another provider than the one named with it', async () => {
+    const f = withAgents()
+    await expect(
+      f.broker.start(caller, { provider: 'codex', agent: 'kimi', task: 'x' }),
+    ).rejects.toThrow('"codex/kimi" is not available for sub-agents.')
+  })
+
   it('names the agents it knows when asked for one it does not', async () => {
     const f = withAgents()
     await expect(

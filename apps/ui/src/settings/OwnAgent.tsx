@@ -22,14 +22,22 @@ export function OwnAgentForm({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const form = useRef<HTMLFormElement>(null)
+  /** Ends the wait for an agent that may take minutes to answer, or never does. */
+  const waiting = useRef<AbortController>(null)
   useInSight(form)
-  useEscapeCloses(!busy, onClose)
+  const leave = () => {
+    waiting.current?.abort()
+    onClose()
+  }
+  useEscapeCloses(true, leave)
   const ready = name.trim() !== '' && command.trim() !== '' && !busy
   const add = async () => {
     if (!ready) return
     setBusy(true)
     setError('')
-    const failed = await addOwnAgent(name.trim(), command.trim())
+    const { signal } = (waiting.current = new AbortController())
+    const failed = await addOwnAgent(name.trim(), command.trim(), signal)
+    if (signal.aborted) return
     setBusy(false)
     if (failed === undefined) onClose()
     else setError(failed || 'It couldn’t be added.')
@@ -66,7 +74,7 @@ export function OwnAgentForm({ onClose }: { onClose: () => void }) {
                 ? 'Starting it to see if it answers'
                 : 'Any agent that speaks the Agent Client Protocol'}
             </span>
-            <button type="button" className="yl-set__btn" disabled={busy} onClick={onClose}>
+            <button type="button" className="yl-set__btn" onClick={leave}>
               Cancel
             </button>
             <button

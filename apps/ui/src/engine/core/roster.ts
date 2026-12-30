@@ -412,7 +412,11 @@ export function createRosterStore(connection: Connection): Roster {
     refreshAccounts: () => readAccounts().then(notify),
     refreshModels: async (id) => {
       const entry = byId.get(id)
-      if (entry && lists(entry)) await readModels(entry)
+      if (!entry || !lists(entry)) return
+      // A list read while it was signed out is empty; until the next one is here, that says
+      // nothing about the models it has.
+      if (entry.source.models.length === 0) update(id, entry.generation, { modelsState: 'loading' })
+      await readModels(entry)
     },
   }
 }

@@ -1802,6 +1802,12 @@
   padding: 0 18px;
 }
 
+.f-acc-first > .f-acc-first__acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
 .f-acc-more-button {
   display: grid;
   flex: none;

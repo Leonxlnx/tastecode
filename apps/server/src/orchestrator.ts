@@ -1047,6 +1047,10 @@ export class Orchestrator {
       said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
+  /** The commands an agent last listed in a project, by `provider:agent@project`. */
+  #agentCommands = new Map<string, CommandInventory['commands']>()
+  /** What the last sign-in check of an agent said, by `provider:agent`. */
+  #agentsSignedIn = new Map<string, boolean>()
   /**
    * The turn that carried a chat's handover, until it ends. An engine that
    * runs a process per turn accepts the prompt before it reads it, so a turn
@@ -2301,6 +2305,10 @@ export class Orchestrator {
     const chat = own?.thread ?? (threadId === undefined ? undefined : this.#store.thread(threadId))
     const accountId = chat?.provider === provider ? chat.accountId : undefined
     const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    // A provider's agents (ACP agents, custom harnesses) have commands of their own.
+    const agentOf = (id: string) => this.#store.thread(id)?.agent
+    const agent =
+      threadId !== undefined && chat?.provider === provider ? agentOf(threadId) : undefined
     const active: [string, AttachedThreadRuntime] | undefined =
       threadId !== undefined &&
       own?.session.listCommands &&
@@ -2310,19 +2318,29 @@ export class Orchestrator {
         : this.#findProjectRuntime(
             provider,
             projectPath,
-            ({ session }) => session.listCommands !== undefined,
+            ({ session, thread }) =>
+              session.listCommands !== undefined && agentOf(thread.id) === agent,
             accountId,
           )
+    // Only a running agent says which it has; between two messages it rests, and they stay.
+    const kept = agent ? `${provider}:${agent}@${projectPath}` : undefined
     const readActive = active
-      ? () =>
-          this.#withThreadRuntimeOperation(active[0], () =>
+      ? async () => {
+          const commands = await this.#withThreadRuntimeOperation(active[0], () =>
             active[1].session.listCommands!(active[1].thread.id),
           )
+          if (kept) this.#agentCommands.set(kept, commands)
+          return commands
+        }
       : undefined
     if (control.listCommands) this.watchProvider(provider, projectPath, ['commands'], accountId)
     const inventory: CommandInventory = control.listCommands
       ? await control.listCommands(projectPath, readActive)
-      : { commands: readActive ? await readActive() : [], loading: false }
+      : {
+          commands:
+            (await readActive?.()) ?? (kept ? this.#agentCommands.get(kept) : undefined) ?? [],
+          loading: false,
+        }
     return control.capabilities.defaultSkillsPlugin
       ? this.#withBundledCommands(inventory)
       : inventory
@@ -3113,7 +3131,7 @@ export class Orchestrator {
         scope.modelLists.invalidate(provider)
         this.#signInChanged(provider, scope.accountId)
       }
-    }
+    } else this.#agentsSignedIn.set(`${provider}:${agent}`, account.signedIn)
     return account
   }
 
@@ -4943,14 +4961,19 @@ export class Orchestrator {
     const roster = this.#store.providerRoster()
     const hidden = new Set(this.#store.hiddenModels())
     const choices: AgentModelChoice[] = []
-    const add = (provider: ProviderId, agent: string | undefined, listed: readonly Model[]) => {
+    const add = (
+      provider: ProviderId,
+      agent: string | undefined,
+      listed: readonly Model[],
+      runsUnnamed = false,
+    ) => {
       const key = agent === undefined ? provider : `${provider}:${agent}`
       const models = listed.filter(
         (model) =>
           !hidden.has(`${key}:${model.id}`) &&
           !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
       )
-      if (models.length === 0) return
+      if (models.length === 0 && !(runsUnnamed && listed.length === 0)) return
       choices.push({
         provider,
         ...(agent !== undefined ? { agent } : {}),
@@ -4975,7 +4998,11 @@ export class Orchestrator {
           harness !== undefined
             ? harness.provider === provider
             : roster === null || roster.includes(`${provider}:${agent}`)
-        if (offered) add(provider, agent, models)
+        // One that names no models runs what it is set up to run, as the model picker has it.
+        // An agent that is signed out names none either: only one known to be signed in counts.
+        const runsUnnamed =
+          harness !== undefined || this.#agentsSignedIn.get(`${provider}:${agent}`) === true
+        if (offered) add(provider, agent, models, runsUnnamed)
       }
     }
     return choices
@@ -10994,7 +11021,7 @@ export class Orchestrator {
     })
     let freshSessionId: string | undefined
     // The provider has no saved conversation for this chat's session. With no turn ever
-    // completed there is nothing to carry; otherwise (another account's folder, a moved file)
+    // begun there is nothing to carry; otherwise (another account's folder, a moved file)
     // the conversation goes to the new session as a handover, and the transcript says so.
     let missingSession: { carried: boolean } | undefined
     const startFresh = () =>
@@ -11012,7 +11039,7 @@ export class Orchestrator {
             ...sessionStart,
           }).catch((error: unknown) => {
             if (!isProviderSessionMissing(error)) throw error
-            missingSession = { carried: !this.#store.threadHasCompletedTurn(threadId) }
+            missingSession = { carried: !this.#store.threadHasEndedTurn(threadId) }
             this.#onLog(
               `[resume] ${errorMessage(error)}; continuing in a new ${stored.provider} session${missingSession.carried ? '' : ' with the conversation so far'}`,
             )

@@ -35,7 +35,15 @@ import { Acts } from './Acts'
 import { useEscapeCloses } from './escape'
 import { AgentRunRows, InstallAct } from './InstallCard'
 import { Sign } from './parts'
-import { isExternalKeyProblem, isRawProblem, needsSignIn, plainProblem } from './problem'
+import {
+  CHECK_FAILED,
+  checkFailed,
+  isExternalKeyProblem,
+  isRawProblem,
+  needsSignIn,
+  plainProblem,
+  whyItFailed,
+} from './problem'
 import { SigningIn } from './SigningIn'
 
 /** Loaded only while a limit reset's dialog is open: it brings the terminal. */
@@ -89,6 +97,27 @@ const opens = (agent: Agent, account: AgentAccount) =>
 /** An agent nobody is signed in to: the one thing to do, and nothing else. */
 function SignInFirst({ agent, account }: { agent: Agent; account: AgentAccount }) {
   const { problem } = account
+  if (problem && checkFailed(account))
+    return (
+      <div className="f-set__empty f-acc-first">
+        <Sign>
+          <ProviderLogo src={logoFor(agent)} />
+        </Sign>
+        <b>{CHECK_FAILED}</b>
+        <span title={problem}>{whyItFailed(agent.name, problem)}</span>
+        <span className="f-acc-first__acts">
+          <button className="yl-set__btn" onClick={refreshAgents}>
+            Look again
+          </button>
+          {/* Some say no more than this while nobody is signed in. */}
+          {agent.login && (
+            <button className="yl-set__btn" onClick={() => signIn(agent.id, account.id)}>
+              Sign in
+            </button>
+          )}
+        </span>
+      </div>
+    )
   return (
     <div className="f-set__empty f-acc-first">
       <Sign>
@@ -98,8 +127,10 @@ function SignInFirst({ agent, account }: { agent: Agent; account: AgentAccount }
       {agent.login ? (
         <>
           <span title={problem && isRawProblem(problem) ? problem : undefined}>
-            {problem ? `${plainProblem(problem).replace(/\.$/, '')}. ` : ''}Your browser opens. Sign
-            in there and come back.
+            {problem ? `${plainProblem(problem).replace(/\.$/, '')}. ` : ''}
+            {agent.login === 'browser' || agent.loginOpensPage
+              ? 'Your browser opens. Sign in there and come back.'
+              : `Follow what ${agent.name} asks, here or in your browser.`}
           </span>
           <button className="yl-set__btn" data-ink="" onClick={() => signIn(agent.id, account.id)}>
             Sign in

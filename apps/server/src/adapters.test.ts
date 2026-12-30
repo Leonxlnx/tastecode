@@ -527,10 +527,10 @@ describe('resumable provider setup', () => {
             ? await runtime.resume!('existing-thread', 'C:\\repo', options)
             : await runtime.start('C:\\repo', options)
           const adapter = turnAdapters.at(-1)!
-          const { model, approval, instructions } = options
+          const { model, effort, approval, instructions } = options
           const expected =
             provider === 'acp'
-              ? { model, approval, instructions }
+              ? { model, effort, approval, instructions }
               : populated
                 ? {
                     approval,
@@ -600,7 +600,7 @@ describe('resumable provider setup', () => {
     ['codex', 'session', undefined, undefined],
     ['opencode', 'initialize', 'start its server', 'start its server'],
     ['opencode', 'session', 'create a session', 'resume its session'],
-    ['acp', 'session', 'complete the ACP session handshake', 'resume the ACP session'],
+    ['acp', 'session', 'start a session', 'open its saved session'],
   ] as const)(
     'disposes %s on %s failure and keeps phase errors',
     async (provider, stage, startPhase, resumePhase) => {
@@ -862,6 +862,15 @@ describe('one-shot provider turn options', () => {
     expect(turnAdapters[0]?.launchOptions?.spawn).toEqual(expect.any(Function))
   })
 
+  it('starts and resumes a library agent with the chosen effort', async () => {
+    const runtime = providerRuntime('acp', () => {})
+    const chosen = { agent: 'gemini', model: 'deep', effort: 'low' }
+    await runtime.start('/repo', chosen)
+    expect(turnAdapters.at(-1)!.startOptions).toMatchObject({ model: 'deep', effort: 'low' })
+    await runtime.resume!('acp-gemini-session', '/repo', chosen)
+    expect(turnAdapters.at(-1)!.startOptions).toMatchObject({ model: 'deep', effort: 'low' })
+  })
+
   it('says for a custom source too that its saved session is gone', async () => {
     const runtime = providerRuntime(
       'grok',
@@ -876,7 +885,7 @@ describe('one-shot provider turn options', () => {
       agent: 'my-grok',
     }).catch((cause: unknown) => cause)
     expect(isProviderSessionMissing(error)).toBe(true)
-    expect(String(error)).toContain('My Grok could not resume an ACP session: no such session')
+    expect(String(error)).toContain('My Grok could not open its saved session: no such session')
   })
 
   it('starts Grok through ACP when the project has enabled MCP servers', async () => {

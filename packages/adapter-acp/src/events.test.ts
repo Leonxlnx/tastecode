@@ -133,6 +133,42 @@ describe('Streamer', () => {
     expect(event.item.command).toBe('rm -rf build')
   })
 
+  it('says that a picture or a file came instead of leaving it out', () => {
+    const streamer = new Streamer('turn-1')
+    const said = (content: Record<string, string>) => {
+      const [event] = streamer.translate({ sessionUpdate: 'agent_message_chunk', content })
+      return event?.type === 'item.delta' ? event.textDelta.trim() : undefined
+    }
+    streamer.translate({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Here it is.' },
+    })
+    expect(said({ type: 'image', data: 'AAAA', mimeType: 'image/png' })).toBe(
+      '(A picture came here, which can’t be shown yet.)',
+    )
+    expect(said({ type: 'resource_link', name: 'report.pdf', uri: 'file:///tmp/report.pdf' })).toBe(
+      '[report.pdf](file:///tmp/report.pdf)',
+    )
+    // Only a plain address becomes a link.
+    expect(said({ type: 'resource_link', name: 'x', uri: 'javascript:alert(1)' })).toBe(
+      '(A file came here, which can’t be shown yet.)',
+    )
+    expect(
+      streamer.translate({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'shot',
+        title: 'screenshot',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'image', data: 'AAAA' } }],
+      }),
+    ).toContainEqual({
+      type: 'item.completed',
+      item: expect.objectContaining({
+        text: 'screenshot\n(A picture came here, which can’t be shown yet.)',
+      }),
+    })
+  })
+
   it('starts a new paragraph after a tool call', () => {
     const streamer = new Streamer('t1')
 

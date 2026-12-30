@@ -140,6 +140,7 @@ class FakeAcpRpc implements AcpRpc {
   requestPermission(
     kind: ToolKind,
     toolCall: { [key: string]: JsonRpcValue } = {},
+    { always = true } = {},
   ): Promise<JsonRpcValue> {
     return new Promise((resolve) => {
       this.#onServerRequest(
@@ -149,7 +150,7 @@ class FakeAcpRpc implements AcpRpc {
           toolCall: { toolCallId: 'tc-1', title: 'do something', kind, ...toolCall },
           options: [
             { optionId: 'allow', kind: 'allow_once', name: 'Allow' },
-            { optionId: 'always', kind: 'allow_always', name: 'Always' },
+            ...(always ? [{ optionId: 'always', kind: 'allow_always', name: 'Always' }] : []),
             { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
           ],
         },
@@ -212,6 +213,38 @@ describe('ACP approval lifecycle', () => {
     await adapter.dispose()
   })
 
+  it('keeps “Always this session” itself where the agent has no such answer', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    const ask = (command: string, id: string) =>
+      activeRpc().requestPermission(
+        'execute',
+        { toolCallId: id, title: command, rawInput: { command } },
+        { always: false },
+      )
+    const allowed = { outcome: { outcome: 'selected', optionId: 'allow' } }
+    const asked = () => events.filter(({ type }) => type === 'approval.requested').length
+
+    const first = ask('npm test', 'one')
+    adapter.respondToApproval('one', 'approve-session')
+    await expect(first).resolves.toEqual(allowed)
+    await expect(ask('npm test', 'two')).resolves.toEqual(allowed)
+    expect(asked()).toBe(1)
+
+    // Another command is another question, and one allowed once is asked again.
+    const other = ask('npm test -- --force', 'three')
+    expect(asked()).toBe(2)
+    adapter.respondToApproval('three', 'approve')
+    await other
+    void ask('npm test -- --force', 'four')
+    expect(asked()).toBe(3)
+
+    // A more careful level starts over.
+    void adapter.setApproval('ask')
+    void ask('npm test', 'five')
+    expect(asked()).toBe(4)
+    await adapter.dispose()
+  })
+
   it('says the agent is not signed in when only the prompt is refused for a login', async () => {
     // kimi-code 0.29.1 accepts session/new on one sign-in check and refuses
     // the prompt with auth_required when its model provider has no login.
@@ -226,6 +259,41 @@ describe('ACP approval lifecycle', () => {
     expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'failed' })
     await adapter.dispose()
   })
+
+  it('says that an agent gave no reason instead of a bare protocol word', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    activeRpc().rejectPrompt(new JsonRpcError(-32603, 'Internal error'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toContainEqual({
+      type: 'thread.error',
+      threadId: 'acp-grok-sess-1',
+      message: 'The agent reported “Internal error” and gave no reason.',
+    })
+    await adapter.dispose()
+  })
+
+  it.each([
+    ['max_tokens', 'Grok reached the length an answer can have'],
+    ['max_turn_requests', 'Grok reached the steps it can take for one message'],
+  ])(
+    'keeps an answer that ended at a limit (%s) and says so under it',
+    async (stopReason, says) => {
+      const { adapter, events, turnId } = await startedAdapter('ask')
+      activeRpc().resolvePrompt({ stopReason })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(events.filter(({ type }) => type === 'thread.error')).toEqual([])
+      expect(events).toContainEqual({
+        type: 'item.completed',
+        item: expect.objectContaining({
+          turnId,
+          type: 'notice',
+          text: `${says} and stopped here. Send a message to go on.`,
+        }),
+      })
+      expect(events.at(-1)).toMatchObject({ type: 'turn.completed', turnId, status: 'completed' })
+      await adapter.dispose()
+    },
+  )
 
   it('keeps the words of other refused prompts, including other agent errors', async () => {
     const { adapter, events } = await startedAdapter('ask')
@@ -401,6 +469,27 @@ describe('ACP approval lifecycle', () => {
     expect(events.filter((event) => event.type === 'approval.resolved')).toHaveLength(1)
     expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'interrupted' })
   })
+
+  it.each(['ask', 'full'] as const)(
+    'refuses a question that crosses the Stop on its way here (%s)',
+    async (approval) => {
+      const { adapter, events } = await startedAdapter(approval)
+      await adapter.interrupt()
+
+      // Sent before the agent read the Stop: unanswered it would wait on it for good.
+      await expect(activeRpc().requestPermission('execute')).resolves.toEqual({
+        outcome: { outcome: 'cancelled' },
+      })
+      expect(events.some((event) => event.type === 'approval.requested')).toBe(false)
+
+      activeRpc().resolvePrompt({ stopReason: 'cancelled' })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await adapter.sendTurn('acp-grok-sess-1', 'again')
+      const next = activeRpc().requestPermission('execute')
+      if (approval === 'ask') adapter.respondToApproval('tc-1', 'approve')
+      await expect(next).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
+    },
+  )
 
   it('settles text, tool and approval exactly once when the prompt request rejects', async () => {
     const { events, turnId } = await startedAdapter('ask')
@@ -763,6 +852,19 @@ describe('an ACP agent that does not answer while a chat starts', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('a saved chat of an agent that cannot load sessions', () => {
+  it('counts as gone, so the chat goes on in a new session', async () => {
+    const current = adapter()
+    const remote = activeRpc()
+    remote.loadSession = false
+    await expect(current.resumeThread('acp-grok-sess-1', 'C:\\repo')).rejects.toMatchObject({
+      message: 'Grok cannot open a saved session again',
+      code: 'provider_session_missing',
+    })
+    expect(remote.disposed).toBe(true)
   })
 })
 

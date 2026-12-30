@@ -202,10 +202,26 @@ export function agentsOf(input: AgentsInput): Agent[] {
     const setup = detail.setup
     const usable = source.models.filter((model) => !model.deprecated)
     const own = (usable.length ? usable : source.models).map(modelOf)
+    const accounts = ids.map((id) =>
+      accountOf(
+        input,
+        source,
+        detail,
+        id,
+        listed.find((account) => account.id === id),
+      ),
+    )
     // A custom harness that lists no models still runs whatever it's set up to (as in the
-    // classic client); an agent or provider without models has nothing to pick.
+    // classic client), and so does an agent that is signed in: signed out it lists none either,
+    // and there it's the sign-in that is missing. A provider without models has nothing to pick.
+    const unnamed =
+      detail.kind === 'harness'
+        ? source.modelsState !== 'loading'
+        : detail.kind === 'agent' &&
+          source.modelsState === 'ready' &&
+          accounts.some((account) => account.signedIn === true)
     const models =
-      own.length === 0 && detail.kind === 'harness' && source.modelsState !== 'loading'
+      own.length === 0 && unnamed
         ? [{ id: '', ...PROVIDER_DEFAULT, default: true, efforts: [] }]
         : own
     out.push({
@@ -215,15 +231,7 @@ export function agentsOf(input: AgentsInput): Agent[] {
       ...(source.version ? { version: source.version } : {}),
       active: ids.includes(active) ? active : DEFAULT_ACCOUNT,
       chosen: ids.includes(active) ? active : DEFAULT_ACCOUNT,
-      accounts: ids.map((id) =>
-        accountOf(
-          input,
-          source,
-          detail,
-          id,
-          listed.find((account) => account.id === id),
-        ),
-      ),
+      accounts,
       logo: detail.mark,
       models,
       modelsState: source.modelsState,
@@ -247,6 +255,8 @@ export function agentsOf(input: AgentsInput): Agent[] {
           }
         : {}),
       ...(setup ? { login: setup.login === 'app' ? ('browser' as const) : ('cli' as const) } : {}),
+      // Whichever way it opens (by itself, or its link through the app).
+      ...(setup?.loginOpensBrowser !== undefined ? { loginOpensPage: true } : {}),
       ...(detail.problem ? { problem: detail.problem } : {}),
       ...(multiple && input.addProblems?.has(provider)
         ? { addProblem: input.addProblems.get(provider)! }

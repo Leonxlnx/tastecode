@@ -1,0 +1,144 @@
+import { spawn } from 'node:child_process'
+import type { Item } from '@harness/contracts'
+import type { LiveProcessInfo } from '@harness/proc/kill'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AcpAdapter } from './adapter.js'
+import { LeftRunningCommands } from './left-running.js'
+
+describe('commands an agent leaves running', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1_000_000 })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const row = (pid: number, ppid: number, startedAtMs: number, comm = 'node'): LiveProcessInfo => ({
+    pid,
+    ppid,
+    startedAt: String(startedAtMs),
+    startedAtMs,
+    comm,
+  })
+  const command = (id: string, text: string, status: Item['status']): Item => ({
+    id,
+    turnId: 't1',
+    type: 'command',
+    status,
+    command: text,
+    createdAt: Date.now(),
+  })
+  const setUp = () => {
+    let live: LiveProcessInfo[] = []
+    const ended: string[] = []
+    const killed: number[] = []
+    const left = new LeftRunningCommands({
+      pid: () => 10,
+      changed: (ids) => ended.push(...ids),
+      list: async () => live,
+      alive: (pid) => live.some((one) => one.pid === pid),
+      end: (pid) => void killed.push(pid),
+    })
+    return { left, ended, killed, now: (rows: LiveProcessInfo[]) => (live = rows) }
+  }
+  /** A turn whose only command starts now and is over a second later. */
+  const turn = async (left: LeftRunningCommands, id = 'c1', text = 'npm run dev') => {
+    left.note(command(id, text, 'started'))
+    vi.setSystemTime(Date.now() + 1000)
+    left.note(command(id, text, 'completed'))
+    vi.setSystemTime(Date.now() + 20_000)
+    left.turnEnded()
+    await vi.advanceTimersByTimeAsync(3000)
+  }
+
+  it('tells them by the command they were started with, until they end', async () => {
+    const { left, ended, now } = setUp()
+    now([
+      row(10, 1, 900_000),
+      row(11, 10, 900_100, 'mcp-server'),
+      row(12, 10, 1_000_200),
+      row(13, 12, 1_000_900),
+      // Started by the agent itself long after its command, and by somebody else during it.
+      row(14, 10, 1_015_000, 'language-server'),
+      row(15, 1, 1_000_300),
+    ])
+    await turn(left)
+    expect(left.rows()).toEqual([{ id: 'c1', description: 'npm run dev' }])
+    now([row(10, 1, 900_000), row(13, 12, 1_000_900)])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(left.rows()).toHaveLength(1)
+    now([row(10, 1, 900_000)])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(left.rows()).toEqual([])
+    expect(ended).toEqual(['c1'])
+  })
+
+  it('has none for a command that is over, or that only left a console host behind', async () => {
+    const { left, now } = setUp()
+    now([row(10, 1, 900_000), row(12, 10, 1_000_200, 'conhost.exe')])
+    await turn(left)
+    expect(left.rows()).toEqual([])
+  })
+
+  it('stops one with what it has started since, never a process that took its number', async () => {
+    const { left, ended, killed, now } = setUp()
+    now([row(12, 10, 1_000_200), row(13, 10, 1_000_300)])
+    await turn(left)
+    now([row(12, 10, 1_000_200), row(20, 12, 1_050_000), row(13, 1, 2_000_000)])
+    await left.stop('c1')
+    expect(killed).toEqual([12, 20])
+    expect(ended).toEqual(['c1'])
+  })
+
+  it('forgets them with the agent’s process', async () => {
+    const { left, now } = setUp()
+    now([row(12, 10, 1_000_200)])
+    left.note(command('c1', 'npm run dev', 'started'))
+    left.turnEnded()
+    left.clear()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(left.rows()).toEqual([])
+  })
+})
+
+/** Starts a server when asked and says at once that the command is done. */
+const AGENT = `
+  const { spawn } = require('node:child_process')
+  const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n')
+  const tool = (update) => send({ method: 'session/update', params: { sessionId: 's1', update } })
+  require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+    const { id, method } = JSON.parse(line)
+    if (method === 'initialize') return send({ id, result: { protocolVersion: 1 } })
+    if (method === 'session/new') return send({ id, result: { sessionId: 's1' } })
+    if (method !== 'session/prompt') return send({ id, result: {} })
+    const call = { toolCallId: 'c1', kind: 'execute', title: 'serve', rawInput: { command: 'serve' } }
+    tool({ sessionUpdate: 'tool_call', status: 'in_progress', ...call })
+    spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true })
+    setTimeout(() => {
+      tool({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' })
+      send({ id, result: { stopReason: 'end_turn' } })
+    }, 300)
+  })`
+
+it('keeps the chat at work for a server its agent started, until it is stopped', async () => {
+  const adapter = new AcpAdapter('mine', {
+    name: 'Mine',
+    command: process.execPath,
+    args: [],
+    spawn: () => spawn(process.execPath, ['-e', AGENT], { windowsHide: true }),
+  })
+  try {
+    const thread = await adapter.startThread(process.cwd())
+    const seen = new Promise<void>((resolve) => {
+      adapter.onBackgroundWorkChanged(() => adapter.hasBackgroundWork() && resolve())
+    })
+    await adapter.sendTurn(thread.id, 'Serve it')
+    await seen
+    const [task] = adapter.backgroundTasks()
+    expect(task?.description).toBe('serve')
+    await adapter.stopBackgroundTask(task!.id)
+    expect(adapter.hasBackgroundWork()).toBe(false)
+  } finally {
+    await adapter.dispose()
+  }
+}, 60_000)

@@ -167,6 +167,8 @@ export type AgentsSetupClientMessage =
   /** Adds an agent of your own by its command, once it has answered as an agent does. Answered by
       `agents.done` with `id`. */
   | { type: 'agents.addOwn'; id: string; name: string; command: string }
+  /** Gives the adding with that `id` up: an agent that answers after all is not kept. */
+  | { type: 'agents.leaveOwn'; id: string }
   | { type: 'agents.dropOwn'; id: string; agent: AgentId }
   /** Names an account (answered by `agents.done`). */
   | { type: 'agents.rename'; id: string; agent: AgentId; account: string; name: string }

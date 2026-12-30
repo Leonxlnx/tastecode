@@ -2,7 +2,13 @@ import type { DomainEvent, Item, PlanStep } from '@harness/contracts'
 import { commandOf, effectiveToolKind } from './approvals.js'
 import { GrokCompactions, type GrokCompaction } from './compactions.js'
 import { changedRegions, type ChangedRegion } from './line-diff.js'
-import type { SessionUpdate, ToolCallContent, ToolCallFields, ToolKind } from './protocol.js'
+import type {
+  ContentBlock,
+  SessionUpdate,
+  ToolCallContent,
+  ToolCallFields,
+  ToolKind,
+} from './protocol.js'
 import { pathsOfToolCall } from './workspace-paths.js'
 
 type DiffPart = Extract<ToolCallContent, { type: 'diff' }>
@@ -432,16 +438,33 @@ function record(value: unknown): Record<string, unknown> {
 
 function textOf(content: SessionUpdate['content']): string {
   if (!content || Array.isArray(content)) return ''
-  return content.text ?? ''
+  if (content.text !== undefined) return content.text
+  const shown = attachedOf(content)
+  return shown && `\n\n${shown}\n\n`
 }
 
 /** Text a tool produced, so a command's output is visible under the command. */
 function outputOf(content: SessionUpdate['content']): string {
   if (!Array.isArray(content)) return ''
   return content
-    .map((part) => (part.type === 'content' ? (part.content?.text ?? '') : ''))
+    .map((part) =>
+      part.type === 'content' && part.content
+        ? (part.content.text ?? `\n${attachedOf(part.content)}\n`)
+        : '',
+    )
     .join('')
     .trim()
+}
+
+/** What stands for a piece that is no text: its address, or that it can't be shown. */
+function attachedOf({ type, uri, name }: ContentBlock): string {
+  const what = { image: 'picture', audio: 'recording', resource_link: 'file' }[type ?? '']
+  if (!what) return ''
+  const address = uri && /^(?:https?|file):\/\/[^\s()<>]+$/i.test(uri) ? uri : undefined
+  const label = name?.replace(/[[\]\r\n]/g, ' ').trim()
+  return address
+    ? `[${label || `The ${what}`}](${address})`
+    : `(A ${what} came here, which can’t be shown yet.)`
 }
 
 /** The file and the edits a call names, as this frame has them, else as earlier ones did. */

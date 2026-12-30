@@ -386,6 +386,20 @@ describe('S104: Grok _x.ai/exit_plan_mode and stuck plan mode recovery', () => {
     expect(events).toContainEqual({ type: 'approval.resolved', id: 'call_63_0' })
   })
 
+  it('answers a plan or a question that crosses the Stop on its way here', async () => {
+    const { adapter, fake, events, thread } = await startGrok('full')
+    await adapter.sendTurn(thread.id, 'Plan and build it')
+    await adapter.interrupt()
+    await expect(fake.exitPlan('call_late', 'Late plan')).resolves.toEqual({
+      outcome: 'revise',
+      feedback: null,
+    })
+    await expect(
+      fake.askQuestions('q_late', [{ question: 'Which one?', options: [{ label: 'A' }] }]),
+    ).resolves.toEqual({ outcome: 'cancelled' })
+    expect(events.some((event) => event.type === 'user_input.requested')).toBe(false)
+  })
+
   it('answers revise on deny, abandoned on abort, and auto-approves on full access or mode upgrade', async () => {
     const { adapter, fake, events, thread } = await startGrok('full')
     await adapter.sendTurn(thread.id, 'Build it')
