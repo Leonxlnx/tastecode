@@ -26,6 +26,7 @@ import type {
 } from '@yolren/contracts'
 import { agentsNow, useAgents, useNow } from '../agents'
 import { newSetup, runs } from '../chat/outgoing'
+import { useSummary } from '../chat/store'
 import { copyText } from '../clipboard'
 import {
   askWebhook,
@@ -351,6 +352,10 @@ function ScheduleRow({
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
   const { progress, steps } = schedule
+  /** One without steps has no `progress`: the chat it started last says whether that is at work. */
+  const { last } = schedule
+  const chat = useSummary(last?.outcome === 'started' ? last.chat : null)?.state
+  const works = chat === 'running' || chat === 'waiting'
   /** Its one time has come: nothing more does, and there is nothing to pause. */
   const over = !schedule.paused && schedule.next === undefined && schedule.when.kind === 'once'
   const state =
@@ -362,13 +367,15 @@ function ScheduleRow({
           ? 'Paused'
           : schedule.next !== undefined
             ? `Next ${dayAndTime(schedule.next, now)}`
-            : progress
-              ? 'Running'
-              : schedule.when.kind === 'webhook'
-                ? 'Started by a program'
-                : schedule.last?.outcome === 'skipped'
-                  ? 'Didn’t run'
-                  : 'Done'
+            : chat === 'waiting'
+              ? 'Needs you'
+              : progress || works
+                ? 'Running'
+                : schedule.when.kind === 'webhook'
+                  ? 'Started by a program'
+                  : last?.outcome === 'skipped'
+                    ? 'Didn’t run'
+                    : 'Done'
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -382,7 +389,7 @@ function ScheduleRow({
         >
           <span
             className="yl-set__icon yl-set__status"
-            data-status={schedule.paused || (over && !progress) ? undefined : 'connected'}
+            data-status={schedule.paused || (over && !progress && !works) ? undefined : 'connected'}
           >
             <span className="yl-set__dot" />
           </span>
@@ -605,6 +612,7 @@ function ScheduleForm({
   // it was refused. Through: the engine has spoken since it was sent, and is no longer saving.
   const [phase, setPhase] = useState<'idle' | 'sent' | 'refused'>('idle')
   const sentWith = useRef<SchedulesState | null>(null)
+  const [sent, setSent] = useState('')
   useEffect(() => {
     if (phase !== 'sent' || stamp === sentWith.current || saving) return
     if (failed) setPhase('refused')
@@ -638,6 +646,8 @@ function ScheduleForm({
     ? modelName(picked.agent, picked.model)
     : entry.name || 'Choose a model'
 
+  /** What stands in the form: an answer is of what was sent, and leaves once that is changed. */
+  const filled = JSON.stringify([name, prompt, cwd, when, model, mode, steps])
   const submit = () => {
     // newSetup puts the default agent in place of one that can't run now; a schedule must
     // never be moved to another agent behind the person's back, so such a model is sent as
@@ -669,6 +679,7 @@ function ScheduleForm({
       ...(mode === 'full' ? { confirmFull: true } : {}),
     })
     sentWith.current = stamp
+    setSent(filled)
     setPhase('sent')
   }
 
@@ -831,7 +842,7 @@ function ScheduleForm({
       <Fold>
         {/* Only what came of this form's own save: the engine keeps the reason of the last one, also
             of a form that has been closed. */}
-        {failed && phase === 'refused' && (
+        {failed && phase === 'refused' && sent === filled && (
           <p className="yl-set__note yl-set__note--error" role="alert">
             {failed}
           </p>

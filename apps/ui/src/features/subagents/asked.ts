@@ -20,7 +20,8 @@ export function asksOf(items: readonly ChatItem[]): Asks {
     if (item.kind === 'user' && !item.queued) said.push(item)
     else if (item.kind === 'tool' && item.helper) {
       const last = said.at(-1)
-      if (last) of.set(item.id, last)
+      // Not the row's id: that can be the script's that started it, or its question's.
+      if (last) of.set(item.helper.item, last)
     }
   }
   return { said, of }
@@ -39,6 +40,9 @@ export type AskGroup = {
 }
 
 export const endOf = (helper: ChatHelper) => helper.ended ?? helper.at + (helper.ms ?? 0)
+/** Else `endOf` is only when it began: nobody said how long one worked that its app's end cut off. */
+export const endKnown = (helper: ChatHelper) =>
+  helper.ended !== undefined || helper.ms !== undefined
 
 /** As much of a message as a row or its hint can show: a pasted log is one line of thousands. */
 const LONGEST = 240

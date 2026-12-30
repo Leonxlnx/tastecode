@@ -8,11 +8,11 @@ import {
   placesNow,
   projectsOf,
   rowAge,
+  rowTime,
   type Chat,
   type ChatStatus,
   type View,
 } from './chats'
-import { ageInDay, clockWords } from './when'
 
 const M = 60_000
 const H = 60 * M
@@ -77,12 +77,13 @@ describe('what goes on now', () => {
   it('says now, or since when it waits', () => {
     expect(rowAge(long, 'updated', NOW)).toBe('now')
     expect(rowAge(asks, 'updated', NOW)).toBe('4m')
-    expect(rowAge(chats[0]!, 'updated', NOW)).toBe('Sun')
     expect(rowAge(long, 'created', NOW)).toBe('11h')
-    // The Timeline has its days as headings.
-    const late = chat('late', 20 * H)
-    expect(rowAge(late, 'updated', NOW)).toBe('Yesterday')
-    expect(rowAge(late, 'updated', NOW, ageInDay)).toBe(clockWords(late.updated))
+    // A day's name or a date would take its room from the chat's name.
+    expect(rowAge(chat('late', 30 * H), 'updated', NOW)).toBe('1d')
+    expect(rowAge(chat('last', 400 * 24 * H), 'updated', NOW)).toBe('1y')
+    // Its hint says the day: none while it works.
+    expect(rowTime(long, 'updated')).toBeUndefined()
+    expect(rowTime(chats[0]!, 'updated')).toBe(chats[0]!.updated)
   })
 
   it('moves nothing in a list by creation', () => {

@@ -255,12 +255,14 @@
   opacity: 0;
 }
 
-.f-subagents-item:is(:hover, :focus-within) > .f-subagents-tools {
+/* The time gives its place to the buttons, and is still read out with the row. Not for the focus a
+   click leaves behind: the time would stay away once the pointer has gone. */
+.f-subagents-item:is(:hover, :has(:focus-visible)) > .f-subagents-tools {
   opacity: 1;
 }
 
-.f-subagents-item:is(:hover, :focus-within) .f-subagents-when {
-  visibility: hidden;
+.f-subagents-item:is(:hover, :has(:focus-visible)) .f-subagents-when {
+  opacity: 0;
 }
 
 .f-subagents-tool {

@@ -3,6 +3,7 @@ import type { SQLOutputValue } from 'node:sqlite'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { ProviderHistorySession } from '@harness/contracts'
 import { splitAttachedFilePaths } from '@harness/proc/attached-files'
+import { plainPath } from './compressed-rollout.js'
 import { object } from './history-values.js'
 
 /** `internal` is known only when the index records each thread's source. */
@@ -248,8 +249,10 @@ function entry(row: Row, sources: boolean): IndexedSession | null {
  * How the index and the rollouts found on disk name one rollout file. Windows compares
  * paths without case, and Codex can record a drive or folder in another case than the
  * one the files are listed under (`e:\\…` for `E:\\…`); the indexed title would be lost.
+ * It names a packed rollout like the plain one it was.
  */
-export function rolloutKey(file: string, platform: NodeJS.Platform = process.platform): string {
+export function rolloutKey(name: string, platform: NodeJS.Platform = process.platform): string {
+  const file = plainPath(name)
   return platform === 'win32' ? path.win32.resolve(file).toLowerCase() : path.resolve(file)
 }
 

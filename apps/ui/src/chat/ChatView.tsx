@@ -121,6 +121,8 @@ import {
   lineOver,
   sightOf,
   stepsOfTurn,
+  TURN_TOP,
+  turnKey,
   type ChatRowOf,
   type EarlierRow,
   type Row,
@@ -311,7 +313,10 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
   const late = now >= from
   useEffect(() => {
     if (late) return
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, from - Date.now()) + 20)
+    // A limit can be weeks away ("no limit", to some): longer than a timer can wait, it would go off
+    // at once, and again and again.
+    const wait = Math.min(Math.max(0, from - Date.now()) + 20, LONGEST_WAIT)
+    const timer = window.setTimeout(() => setNow(Date.now()), wait)
     return () => clearTimeout(timer)
     // `now`: looked at too early (the computer's clock was set back), it looks again.
   }, [late, from, now])
@@ -333,6 +338,9 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
     </span>
   )
 }
+
+/** The most a browser's timer can wait (ms). */
+const LONGEST_WAIT = 2 ** 31 - 1
 
 const TASKS_KEY = 'yolren.chat.tasks'
 const MAC = navigator.userAgent.includes('Mac')
@@ -754,7 +762,7 @@ export function ChatView({
   )
   const column = useRef<HTMLDivElement>(null)
   const newest = starts.at(-1) ?? 0
-  const sight = useSight(id, sightOf(every, newest), data.loaded, column)
+  const { sight, moved } = useSight(id, sightOf(every, newest), data.loaded, column)
   const rows = foldEarlier(every, newest, sight)
   // What of the turn under way has folded for the reader, kept as it ends: its work folds up
   // from there (WorkView).
@@ -778,7 +786,7 @@ export function ChatView({
   const [lineFor, setLineFor] = useState<string | null>(null)
   // What the agent is doing now, in the column right under the message it answers, or under its
   // reply to that once it set to work (rows.ts): the page is never empty while it works. A turn
-  // that began with no message of yours (carried on) has it at the column's end.
+  // that began with no message of yours (it went on by itself) has it over its rows.
   // Between the turn's state ending and its last item arriving the line stays (at most a moment):
   // it gives its place to the turn's own line in the same frame, so the answer does not jump.
   const nowAfter =
@@ -942,7 +950,7 @@ export function ChatView({
   const rested = rest !== null
   // A long chat's turns are drawn near where you are only (window.ts); after the follower,
   // so a chat opening is already at its end when the window looks where you are.
-  const keyOf = (turn: number) => rowKey(rows[starts[turn]!]!)
+  const keyOf = (turn: number) => turnKey(rows, starts[turn]!)
   const span = useTurnWindow({
     count: starts.length,
     keyOf,
@@ -1050,8 +1058,10 @@ export function ChatView({
     if (said || !hit.turn) return said
     const { rows: all, starts: firsts } = nav.current
     const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
-    const first = all[(end ? firsts[end.turn] : working ? firsts.at(-1) : undefined) ?? -1]
-    return first ? col.querySelector(`[data-turn="${CSS.escape(rowKey(first))}"]`) : null
+    const first = end ? firsts[end.turn] : working ? firsts.at(-1) : undefined
+    return first === undefined
+      ? null
+      : col.querySelector(`[data-turn="${CSS.escape(turnKey(all, first))}"]`)
   }
   // Whether that message may still come: Find's rows are only just asked for, or those of its
   // turn come in some with each frame (LongRows).
@@ -1091,7 +1101,7 @@ export function ChatView({
     const line = lineOf(box, col)
     // The turn at the view's top: the last drawn one that starts at or above it.
     const turns = new Map<string, number>()
-    firsts.forEach((at, turn) => turns.set(rowKey(all[at]!), turn))
+    firsts.forEach((at, turn) => turns.set(turnKey(all, at), turn))
     let topTurn = -1
     let firstDrawn = -1
     for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]')) {
@@ -1148,7 +1158,7 @@ export function ChatView({
         if (!box || !col) return
         follower.current?.hold()
         const open = (fold: string) => folds.set(fold, true)
-        bringStep({ box, column: col, step: item, place, open, line: () => lineOf(box, col) })
+        bringStep({ box, column: col, place, open, line: () => lineOf(box, col) })
       })
     if (!nav.current.more) return
     pending.current = { item, steps: 0, at: Date.now() }
@@ -1353,7 +1363,7 @@ export function ChatView({
           sawWorking === id &&
           (row.kind === 'work'
             ? row.end.id === lastTurn
-            : row.kind === 'earlier' && row.turn === starts.length - 1)
+            : row.kind === 'earlier' && row.turn === starts.length - 1 && moved)
         }
         under={
           row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
@@ -1383,7 +1393,10 @@ export function ChatView({
     const folded = own.some((row) => row.kind === 'work')
     return (
       <div key={key} data-turn={key} style={{ display: 'contents' }}>
-        {own.flatMap((row) => drawRow(row, folded))}
+        {[
+          nowAfter === TURN_TOP && turn === starts.length - 1 ? nowLine : null,
+          ...own.flatMap((row) => drawRow(row, folded)),
+        ]}
       </div>
     )
   }

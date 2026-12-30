@@ -798,6 +798,9 @@ export default function CodeEditor({
           flash,
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
+          // A text that can't be typed in takes no focus by itself, and with that none of its keys:
+          // Ctrl F searched the chat beside it.
+          readOnly ? EditorView.contentAttributes.of({ tabindex: '0' }) : [],
           syntaxHighlighting(colours),
           look,
           language.of([]),

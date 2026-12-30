@@ -208,6 +208,21 @@ describe('with the sidebar closed', () => {
     expect(nd.querySelector('.f-sidebar-float')).toBeNull()
   })
 
+  it('has the page make room for it while it is there: it lay over the first message', async () => {
+    const tall = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(46)
+    const room = () => nd.style.getPropertyValue('--yl-said-h')
+    engine.state = 'gone'
+    await closed(true)
+    expect(room()).toBe('46px')
+    await closed(false)
+    expect(room()).toBe('')
+    await closed(true)
+    engine.state = 'open'
+    await closed(true)
+    expect(room()).toBe('')
+    tall.mockRestore()
+  })
+
   it('goes on with the same line as the sidebar closes: it neither waits nor starts over', async () => {
     await closed(false)
     await act(async () => vi.advanceTimersByTime(1500))

@@ -304,6 +304,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   inherits: false;
 }
 
+/* The room the line about the server takes at the page's top (features/sidebar, ConnectionLine). */
+@property --yl-said-h {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 @property --yl-wide-gap {
   syntax: '*';
   inherits: false;
@@ -339,6 +346,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-panel-fit: inherit;
   --yl-panel-col: inherit;
   --yl-mtabs-left: inherit;
+  --yl-said-h: inherit;
   --yl-wide-gap: inherit;
   --yl-tabs-left: inherit;
 }
@@ -831,31 +839,32 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-/* An account and its plan: a long name gives way, the plan is said whole. */
+/* The menu is as wide as an agent's name with its plan and limit needs. What is long for other
+   reasons (your own name, a row's limits) takes the width that is there. */
+.yl-who {
+  width: max-content;
+  max-width: 288px;
+}
+
+.yl-who :is(.yl-dd__me, .yl-acc__inner) {
+  contain: inline-size;
+}
+
+/* An account and its plan, both whole. Past the widest menu both give way, the longer one first. */
 .yl-dd__who {
-  display: flex;
+  display: grid;
+  grid-auto-columns: minmax(0, max-content);
+  grid-auto-flow: column;
   align-items: baseline;
 }
 
-.yl-dd__who > * {
-  flex: none;
-}
-
-.yl-dd__who > .yl-dd__who-name {
-  flex: 0 1 auto;
-  min-width: 0;
+.yl-dd__who > :is(.yl-dd__who-name, .yl-dd__plan) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .yl-dd__who > .yl-dd__inuse {
   align-self: center;
-}
-
-.yl-dd__who > .yl-dd__plan {
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .yl-dd__plan {
@@ -1644,7 +1653,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     calc(var(--yl-on-x) * 1px + var(--yl-mtabs-left) - 16px),
     calc(24px * var(--th-round, 1))
   );
-  transition: --yl-on-x 320ms var(--nd-glide);
+  transition:
+    --yl-on-x 320ms var(--nd-glide),
+    --yl-said-h 280ms var(--yl-pop);
 }
 
 .nd > .nd-main[data-instant] {
@@ -1652,8 +1663,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .nd-main > .yl-page {
+  --yl-said-h: inherit;
   position: absolute;
-  inset: 0;
+  inset: var(--yl-said-h) 0 0;
 }
 
 .nd-main > .yl-page:not([data-on]) {

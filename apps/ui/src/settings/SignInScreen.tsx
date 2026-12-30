@@ -15,6 +15,7 @@ import { sizeSignIn, typeSignIn } from '../agents'
 import { windowsPty } from '../host'
 import { followLook, terminalLook } from '../Terminal'
 import { copiesByKey, terminalMenu } from '../terminalCopy'
+import { countWidths } from '../terminalWidths'
 import '../styles/features/agentset.css'
 
 /** Opens a page in your browser (the desktop shell sends a window.open there). */
@@ -55,13 +56,14 @@ export default function SignInScreen({
       cursorStyle: 'bar',
       cursorWidth: 2,
       scrollback: 1000,
-      allowProposedApi: false,
+      allowProposedApi: true,
       windowsPty: windowsPty() ?? {},
     })
     made.attachCustomKeyEventHandler((e) => !copiesByKey(made, e))
     const stopMenu = terminalMenu(made, container)
     const fit = new FitAddon()
     made.loadAddon(fit)
+    countWidths(made)
     made.open(container)
     const size = () => {
       if (container.clientWidth <= 0) return

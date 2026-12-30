@@ -9,6 +9,7 @@
  * examples; the app has none (the user's ask).
  */
 import type { ComponentType } from 'react'
+import { keepStorageNow } from './engine/lib/keep-storage'
 import {
   KeyIcon,
   LaptopIcon,
@@ -55,7 +56,7 @@ export function saveOpened(projects: Project[]) {
     localStorage.setItem(OPENED_KEY, JSON.stringify(projects))
     // The browser writes its storage to the disk when it likes; a project's icon was gone when the
     // app ended before that.
-    ;(globalThis as { harness?: { keepStorage?: () => void } }).harness?.keepStorage?.()
+    keepStorageNow()
   } catch {}
 }
 

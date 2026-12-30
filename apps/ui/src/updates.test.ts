@@ -219,7 +219,7 @@ describe('installing', () => {
     await updates.updateNow()
     expect(gate.stopRunningChats).not.toHaveBeenCalled()
     expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
-    expect(seen).toEqual(['checking', 'confirming', 'installing'])
+    expect(seen).toEqual(['checking', 'confirming', 'checking', 'installing'])
   })
 
   it('stops none either on Install now while it waits for them', async () => {
@@ -229,6 +229,22 @@ describe('installing', () => {
     expect(updates.install()).toEqual({ phase: 'waiting', running: 2, goOn: 2 })
     await updates.updateNow()
     expect(gate.stopRunningChats).not.toHaveBeenCalled()
+    expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again when the chats it said go on no longer do', async () => {
+    const options = { goOn: true, server: 2 }
+    const { updates, bridge, gate } = setup(options)
+    updates.reportRunningChats(2)
+    await updates.requestInstall()
+    updates.installWhenChatsFinish()
+    // "Continue after a restart" was switched off while it waited.
+    options.goOn = false
+    await updates.updateNow()
+    expect(bridge.installUpdate).not.toHaveBeenCalled()
+    expect(updates.install()).toEqual({ phase: 'confirming', running: 2 })
+    await updates.updateNow()
+    expect(gate.stopRunningChats).toHaveBeenCalledTimes(1)
     expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
   })
 

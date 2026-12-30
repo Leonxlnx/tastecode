@@ -30,6 +30,7 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | `@opencode-ai/sdk` | OpenCode adapter client | MIT | [source](https://github.com/anomalyco/opencode) |
 | `@tabler/icons-react` | Interface icons | MIT | [source](https://github.com/tabler/tabler-icons) |
 | `@xterm/addon-fit` | Terminal sizing | MIT | [source](https://github.com/xtermjs/xterm.js) |
+| `@xterm/addon-unicode11` | Width of emoji in the terminal | MIT | [source](https://github.com/xtermjs/xterm.js) |
 | `@xterm/addon-webgl` | Terminal WebGL renderer | MIT | [source](https://github.com/xtermjs/xterm.js) |
 | `@xterm/xterm` | Terminal UI | MIT | [source](https://github.com/xtermjs/xterm.js) |
 | `electron` | Desktop runtime | MIT | [source](https://github.com/electron/electron) |

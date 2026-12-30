@@ -87,6 +87,7 @@ import {
   type ReorderResult,
 } from './outbox'
 import { fenced } from './fenced'
+import { keepStorageNow } from '../lib/keep-storage'
 import { patience } from '../lib/patience'
 import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
@@ -2980,6 +2981,8 @@ export function createChatService(deps: {
       row.summary = { ...row.summary, state, updated: Date.now() }
       failedStarts.keep({ ...row, setup, why: said })
       returnDraft(chat, id, parts, said, true, FAILED_START)
+      // It has just left the outbox, and stands nowhere else.
+      keepStorageNow()
       return tellList()
     }
     const kind = row?.summary.kind

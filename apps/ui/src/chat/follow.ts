@@ -82,6 +82,9 @@ const REWRAP_MS = 2000
     browser's: laid out wider for a moment (the shell measures where the panel and the sidebar go),
     the column ends sooner, and the view is pulled up to that and left there. */
 const MOVING_MS = 400
+/** For this long after the reader's hand was on the chat (a wheel, a key, a pointer let go of), a
+    scroll is theirs: a smooth one goes on for a while after it. */
+const HAND_MS = 1000
 
 const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 /** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
@@ -111,7 +114,7 @@ export type Follower = {
 export function followEnd(
   box: HTMLElement,
   inner: HTMLElement,
-  onFar?: (far: number) => void,
+  tell?: (far: number) => void,
 ): Follower {
   let stuck = true
   let frame = 0
@@ -149,7 +152,13 @@ export function followEnd(
   let spotAt: number | null = null
   let spotUntil = 0
   let moving = 0
+  // Until when a scroll is the reader's (HAND_MS); a pointer that is down (the scroll bar, a finger)
+  // has the view until it is let go.
+  let hand = 0
   const end = () => box.scrollHeight - box.clientHeight
+  // An answer faster than the glide is hundreds of pixels ahead of it: followed, the end is not far,
+  // and nobody needs the way back to it (Latest). Sent there, it is until it's there.
+  const onFar = tell && ((far: number) => tell(stuck && !sent ? 0 : far))
   const place = (top: number) => {
     at = top
     put = Math.round(top)
@@ -294,6 +303,14 @@ export function followEnd(
   /** The reader has it in hand: what scrolls now is theirs. */
   const onTouch = () => {
     moving = 0
+    hand = performance.now() + HAND_MS
+  }
+  const onDown = () => {
+    moving = 0
+    hand = Infinity
+  }
+  const onUp = () => {
+    if (hand === Infinity) hand = performance.now() + HAND_MS
   }
   const onWheel = (e: WheelEvent) => {
     onTouch()
@@ -343,6 +360,15 @@ export function followEnd(
     if (stuck && performance.now() < moving) {
       place(end())
       return onFar?.(0)
+    }
+    // On its way to the end, and the reader's hand is not on it: something above what is in sight
+    // went or came (the running line as its turn ends, earlier turns), and the chat moved its view
+    // by as much to leave the words where they are (KeepPlace.tsx). The way to the end goes on from
+    // there: read as the reader scrolling away, the rest of a fast answer stayed under the chat box.
+    if (frame && stuck && performance.now() >= hand) {
+      at = box.scrollTop
+      put = Math.round(at)
+      return onFar?.(end() - at)
     }
     if (frame) {
       cancelAnimationFrame(frame)
@@ -394,6 +420,8 @@ export function followEnd(
     // At the end of a wider column since, and it goes on there: that is its place now.
     else if (spot && stuck) forget()
     else if (spot && !placeStands(spot)) look()
+    // Opened at the end, it has not scrolled since: what stands at its top is its place now.
+    else if (!spot && held && !stuck && performance.now() >= moving) look()
     if (held) {
       cancelAnimationFrame(settling)
       // Only once it stands still for a frame: following a fold that still closes, the view
@@ -456,7 +484,9 @@ export function followEnd(
   box.addEventListener('scroll', onScroll, { passive: true })
   box.addEventListener('wheel', onWheel, { passive: true })
   box.addEventListener('keydown', onKey)
-  box.addEventListener('pointerdown', onTouch, { passive: true })
+  box.addEventListener('focusin', onTouch)
+  box.addEventListener('pointerdown', onDown, { passive: true })
+  window.addEventListener('pointerup', onUp, { passive: true, capture: true })
   window.addEventListener('resize', onMoving)
   place(end())
   return {
@@ -488,7 +518,9 @@ export function followEnd(
       box.removeEventListener('scroll', onScroll)
       box.removeEventListener('wheel', onWheel)
       box.removeEventListener('keydown', onKey)
-      box.removeEventListener('pointerdown', onTouch)
+      box.removeEventListener('focusin', onTouch)
+      box.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('pointerup', onUp, { capture: true })
       window.removeEventListener('resize', onMoving)
       clearTimeout(unmoved)
       cancelAnimationFrame(frame)

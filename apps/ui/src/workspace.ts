@@ -156,11 +156,14 @@ export const projectOf = (workspace: Workspace) => {
 }
 
 /**
- * The project Settings › Skills and Settings › Connections read: the one picked, else (No
- * folder picked) the first project the sidebar lists. Clicking a project in the sidebar
- * only folds it, so asking for a pick there left those pages empty. None without a project.
+ * The project Settings › Skills and Settings › Connections read: the one of the chat in front
+ * (`cwd`), else the one picked for a new chat, else (No folder picked) the first project the
+ * sidebar lists. Clicking a project in the sidebar only folds it, so asking for a pick there left
+ * those pages empty. None without a project.
  */
-export const settingsProjectOf = (workspace: Workspace): Project | null => {
+export const settingsProjectOf = (workspace: Workspace, cwd?: string): Project | null => {
+  const front = allProjects(workspace.opened).find((one) => one.opened && one.id === cwd)
+  if (front) return front
   const project = projectOf(workspace)
   if (project.opened) return project
   return allProjects(workspace.opened).find((one) => one.opened) ?? null

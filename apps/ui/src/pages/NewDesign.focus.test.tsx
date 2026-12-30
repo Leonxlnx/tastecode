@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, type Ref } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -96,8 +96,8 @@ vi.mock('../RightPanel', async (original) => {
   }
   return {
     ...(await original<typeof import('../RightPanel')>()),
-    RightPanel: ({ pane }: { pane: string | null }) => (
-      <div className="yl-panel">
+    RightPanel: ({ pane, ref }: { pane: string | null; ref: Ref<HTMLDivElement> }) => (
+      <div className="yl-panel" ref={ref}>
         <div className="yl-pane" data-on="">
           {pane?.startsWith('browser') && <Address />}
         </div>
@@ -239,13 +239,13 @@ describe('the Browser opened beside a chat', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  const openBrowser = () =>
+  const panelKey = (held: { shiftKey: true } | { altKey: true }) =>
     act(async () => {
       document.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: 'B',
           code: 'KeyB',
-          shiftKey: true,
+          ...held,
           ctrlKey: !MAC,
           metaKey: MAC,
           bubbles: true,
@@ -253,6 +253,7 @@ describe('the Browser opened beside a chat', () => {
         }),
       )
     })
+  const openBrowser = () => panelKey({ shiftKey: true })
   const address = () => document.querySelector('.yl-panel .yl-address__field')
 
   it('takes an address at once, also from the message box', async () => {
@@ -267,6 +268,26 @@ describe('the Browser opened beside a chat', () => {
     await settle()
     expect(address()).toBeTruthy()
     expect(document.activeElement).toBe(address())
+  })
+
+  it('gives the typing back to the chat as the panel is closed by its key', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    await openBrowser()
+    await settle()
+    await settle()
+    expect(document.activeElement).toBe(address())
+    await panelKey({ altKey: true })
+    await settle()
+    expect(focused()).toBe('chat-box')
+
+    // Closed from elsewhere, it stays there.
+    await panelKey({ altKey: true })
+    document.getElementById('nav-new')!.focus()
+    await panelKey({ altKey: true })
+    await settle()
+    expect(focused()).toBe('nav-new')
   })
 
   it('leaves the focus where the person went meanwhile', async () => {

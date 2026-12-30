@@ -23,6 +23,9 @@ vi.mock('./chat/store', () => ({
   readAhead: () => {},
 }))
 
+// They look when they are told to: a window that was ended here would go on looking.
+vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+
 /** The list as a window that has just started has it. */
 async function start() {
   vi.resetModules()
@@ -136,4 +139,70 @@ it('goes on with a command of a turn when only the window was away', async () =>
   act(() => third.tasks.look())
   expect(third.now()).toEqual(runs)
   third.end()
+})
+
+it('says what became of a command that a restart cut off while its chat goes on', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  const now = Date.now()
+  const left = { chat: 'th1', command: 'pnpm test', from: 'Small game', started: now - 600_000 }
+  const step = { id: 's1', kind: 'tool', tool: 'run', title: 'Run', at: left.started }
+  const cut = [
+    { ...step, state: 'done', detail: 'pnpm test' },
+    { id: 't1', kind: 'turn', state: 'stopped', ms: 1, files: [], cut: true },
+    { id: 't2', kind: 'turn', state: 'done', ms: 1, files: [] },
+    { id: 'said', kind: 'text', text: 'Going on' },
+  ]
+  const summary = { state: 'running', title: 'Small game' }
+  const away = [{ command: 'pnpm test', status: 'ended', unseen: true }]
+  for (const later of ['open', 'at rest']) {
+    const tasks = [{ ...left, id: 'th1/s1', step: 's1', status: 'running' }]
+    localStorage.setItem('yolren.tasks', JSON.stringify({ at: now - 40_000, tasks }))
+    // Its chat is at work again before the list came, and not read yet.
+    chat.open = null
+    chat.now = { summary }
+    const window = await start()
+    window.tell({ type: 'tasks.list', tasks: [] })
+    act(() => window.tasks.look())
+    expect(window.now()).toEqual([])
+    chat.now =
+      later === 'open'
+        ? { summary, data: { loaded: true, items: cut } }
+        : { summary: { ...summary, state: 'idle' } }
+    act(() => window.tasks.look())
+    expect(window.now()).toEqual(away)
+    window.end()
+  }
+})
+
+it('lists what ran while nothing showed the list', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  vi.resetModules()
+  listeners.clear()
+  const every = vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+  every.mockClear()
+  const item = { id: 's1', kind: 'tool', tool: 'run', title: 'Run', detail: 'pnpm test' }
+  const at = Date.now() - 16_000
+  const said = (state: string, more = {}) => ({
+    summary: { state: 'running', title: 'Small game' },
+    data: { loaded: true, items: [{ ...item, at, state, ...more }] },
+  })
+  chat.open = 'th1'
+  chat.now = said('running')
+  const tasks = await import('./tasks')
+  tasks.startTasks()
+  const look = every.mock.calls[0]![0] as () => void
+  look()
+  chat.now = said('done', { ms: 16_000 })
+  look()
+  // Only now is the panel opened.
+  let now: ReturnType<typeof tasks.useTasks> = []
+  function Probe() {
+    now = tasks.useTasks()
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  act(() => root.render(<Probe />))
+  expect(now).toMatchObject([{ command: 'pnpm test', status: 'done' }])
+  act(() => root.unmount())
 })

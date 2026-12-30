@@ -16,6 +16,7 @@ import { useSyncExternalStore } from 'react'
 import { agentsNow } from '../../agents'
 import { loadChoices, newSetup } from '../../chat/outgoing'
 import { sameSource } from '../../engine/core/sources'
+import { keepStorageNow } from '../../engine/lib/keep-storage'
 import { sameModel } from '../../listed-as'
 import { lastChatModel, modelKey, parseModelKey, startModel, usable } from '../../models'
 import type { WorkspaceId } from '../../places'
@@ -86,7 +87,7 @@ export function setFixed(change: { [K in keyof Fixed]: Fixed[K] | undefined }) {
   try {
     localStorage.setItem(KEY, JSON.stringify(next))
     // As the opened projects are (places.ts): the browser writes to the disk when it likes.
-    ;(globalThis as { harness?: { keepStorage?: () => void } }).harness?.keepStorage?.()
+    keepStorageNow()
   } catch {}
   tell()
 }

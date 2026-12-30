@@ -31,6 +31,7 @@ import {
 import { recentFirst, rests } from './rest'
 import { railFits, roomIn } from './room'
 import { ChatView } from '../chat/ChatView'
+import { keepViews } from '../chat/follow'
 import {
   askFind,
   leaveChatsAhead,
@@ -954,6 +955,9 @@ export function NewDesign() {
       stop()
       delete card.dataset['glides']
     }
+    // For the measures above the chat was laid out as wide as it ends up. Wider, it ends sooner, and
+    // the browser pulled a view at its end up by as much.
+    keepViews()
   }, [pages.on, panel.open, panel.wide, inBrowser, panel.width])
 
   const setPanelOpen = (open: boolean, change: Partial<TabPanel> = {}) => {
@@ -961,6 +965,10 @@ export function NewDesign() {
     const root = shell.current
     const column = panelColumn.current
     if (!root || !column) return
+    // Closed by its key with the typing in it: that goes on in the page's own box, or the next
+    // words went nowhere.
+    if (!open && column.contains(document.activeElement))
+      focusShown(shownField, () => mayMoveFocus(document, column))
     panelSliding.current?.()
     // As wide as for what it opens with, which is measured here before React has written it.
     if (open) {

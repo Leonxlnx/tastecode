@@ -3,6 +3,7 @@ import type { ChatSummary } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { clockWords } from './when'
 
 vi.mock('./host', async (original) => {
   const real = await original<typeof import('./host')>()
@@ -114,7 +115,7 @@ it('says where a project’s chats are when none of them is listed in it', async
   expect(words('/mixed')).toBe('No other chats')
 })
 
-it('hints the whole of a name that is cut off, and the project where the list doesn’t say it', async () => {
+it('hints the whole of a name that is cut off, its day and hour, and the project where the list doesn’t say it', async () => {
   const hint = (at: HTMLElement, cut: boolean) => {
     at.style.overflowX = 'hidden'
     Object.defineProperty(at, 'scrollWidth', { configurable: true, value: cut ? 300 : 100 })
@@ -125,16 +126,20 @@ it('hints the whole of a name that is cut off, and the project where the list do
     return at.getAttribute('title')
   }
   const title = () => host.querySelector<HTMLElement>('.yl-crow__title')!
-  await show([chat('/work/website')])
+  const now = Date.now()
+  const late = { updated: now - 24 * 3_600_000 }
+  const day = `Yesterday at ${clockWords(late.updated)}`
+  await show([chat('/work/website', late)])
   const name = host.querySelector<HTMLElement>('.yl-cproj__name')!
   expect(hint(name, true)).toBe('website')
   expect(hint(name, false)).toBeNull()
-  expect(hint(title(), true)).toBe('Fix the login')
-  expect(hint(title(), false)).toBeNull()
+  expect(hint(title(), true)).toBe(`Fix the login\n${day}`)
+  expect(hint(title(), false)).toBe(day)
+  expect(host.querySelector('.yl-crow__meta')?.textContent).toBe('1d')
 
   await act(async () => root.unmount())
   root = createRoot(host)
-  await show([chat('/work/website')], { organize: 'list' })
-  expect(hint(title(), true)).toBe('Fix the login\nwebsite')
-  expect(hint(title(), false)).toBe('website')
+  await show([chat('/work/website', late)], { organize: 'list' })
+  expect(hint(title(), true)).toBe(`Fix the login\nwebsite\n${day}`)
+  expect(hint(title(), false)).toBe(`website\n${day}`)
 })

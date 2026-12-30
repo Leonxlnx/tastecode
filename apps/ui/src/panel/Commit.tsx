@@ -774,7 +774,8 @@ export function CommitBox({
                   ) : (
                     COMMIT_WORDS.draft
                   )}
-                  <Tip label={COMMIT_WORDS.draftHint} above />
+                  {/* It would lie over the message that has just come, under a resting pointer. */}
+                  {!message.trim() && <Tip label={COMMIT_WORDS.draftHint} above />}
                 </button>
                 <span className="yl-side__gap" />
                 {head && (
