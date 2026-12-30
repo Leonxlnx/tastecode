@@ -507,6 +507,8 @@ describe('the Background tasks tool in the app', () => {
     expect(says('cut')).toBe('Stopped after 48s')
     expect(says('open')).toBe('Ended after 48s')
     expect(['good', 'bad', 'cut', 'open'].map(marks)).toEqual([1, 1, 1, 0])
+    // Pointed at, a row's first mark goes and the arrow comes (panel.css): it is never the first.
+    expect(rowOf('open').querySelector('.yl-task__mark > .yl-row__chevron:first-child')).toBeNull()
     // Its last lines are there without its chat.
     act(() => rowOf('bad').querySelector<HTMLElement>('.yl-task__main')!.click())
     expect(rowOf('bad').querySelector('.yl-task__out')!.textContent).toContain('FAIL a.test.ts')

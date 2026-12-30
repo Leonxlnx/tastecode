@@ -173,8 +173,9 @@ function Mark({ task }: { task: Task }) {
   if (task.status === 'running') return <RunningIcon {...runningLook(`task:${task.id}`)} />
   if (task.status === 'failed') return <FailedIcon />
   if (task.status === 'stopped') return <StopIcon size={14} />
-  // Nobody said how it went, so the row has no mark either.
-  if (task.status === 'ended') return null
+  // Nobody said how it went, so the row has no mark either: only its place, which the arrow
+  // takes under the pointer.
+  if (task.status === 'ended') return <span />
   return <CheckIcon size={14} />
 }
 
