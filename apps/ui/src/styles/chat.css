@@ -1844,6 +1844,23 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0 6px 6px;
 }
 
+/* All that is asked for and why, under the first letter of the card's row. */
+.yl-tl[data-card] .yl-tl__full,
+.yl-tl[data-card] .yl-tl__why {
+  margin: 0 10px 8px 34px;
+  color: var(--nd-text);
+}
+
+.yl-tl__why {
+  max-height: 300px;
+  margin: 2px 8px 8px 32px;
+  overflow: auto;
+  font: 400 13px / 19px var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .yl-q__card {
   padding: 6px;
 }

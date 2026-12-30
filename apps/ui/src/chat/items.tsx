@@ -423,6 +423,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     short !== whole ||
     ((!asking || pathy) && short !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
+  // The card of a command that asks says it once, all of it, under the row: its start stood in
+  // the row as well, three lines of the same.
+  const inRow = asking && showWhole && item.tool === 'run' ? undefined : short
+  // What a step that asks says beside it is why the agent wants it, not something it printed.
+  const why = asking ? item.output : undefined
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
@@ -453,9 +458,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </span>
           <span className="yl-tl__words">
             <span className="yl-tl__title">{verb}</span>
-            {short && (
+            {inRow && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
-                {short}
+                {inRow}
               </span>
             )}
           </span>
@@ -493,9 +498,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.hunks && item.hunks.length > 0 && (
               <Patch hunks={item.hunks} file={item.file?.path ?? item.detail ?? ''} />
             )}
-            {lines ? (
+            {why ? (
+              <p className="yl-tl__why">
+                {why}
+                {item.cut && <span className="yl-tl__cut"> … and more</span>}
+              </p>
+            ) : lines ? (
               <ReadOut lines={lines} cut={Boolean(item.cut)} />
-            ) : item.tool === 'run' && item.output && !asking ? (
+            ) : item.tool === 'run' && item.output ? (
               <RunOut output={item.output} cut={Boolean(item.cut)} />
             ) : (
               item.output && (

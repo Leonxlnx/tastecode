@@ -77,6 +77,31 @@ describe('what an ask wants to be allowed', () => {
     expect(host.querySelectorAll('.yl-tl__full')).toHaveLength(1)
   })
 
+  it('says a command once on its card, and why the agent wants it in plain words', () => {
+    const why = 'These folders are older than a month.\nNobody uses them.'
+    act(() => root.render(<Steps chat="c1" items={[{ ...run('asking'), output: why }]} live />))
+    expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')).toBeNull()
+    expect(host.querySelector('.yl-tl .yl-tl__title')?.textContent).toBe('Run')
+    expect(host.querySelector('.yl-tl__why')?.textContent).toBe(why)
+    expect(host.querySelector('.yl-tl__out')).toBeNull()
+    // Answered, the row says it again, and what it prints is an output.
+    act(() => root.render(<Steps chat="c1" items={[{ ...run('done'), output: 'ok' }]} live />))
+    expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')?.textContent).toContain(
+      'cd build',
+    )
+    act(() => host.querySelector<HTMLButtonElement>('.yl-tl .yl-tl__row')!.click())
+    expect(host.querySelector('.yl-tl__why')).toBeNull()
+    expect(host.querySelector('.yl-tl__out')?.textContent).toContain('ok')
+  })
+
+  it('keeps a short command in its row', () => {
+    const short: Tool = { ...run('asking'), detail: 'pnpm test' }
+    delete short.full
+    act(() => root.render(<Steps chat="c1" items={[short]} live />))
+    expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')?.textContent).toBe('pnpm test')
+    expect(host.querySelector('.yl-tl__full')).toBeNull()
+  })
+
   it('keeps every line inside the row once it ran', () => {
     act(() => root.render(<Steps chat="c1" items={[run('done')]} live />))
     const row = host.querySelector<HTMLButtonElement>('.yl-tl .yl-tl__row')!
