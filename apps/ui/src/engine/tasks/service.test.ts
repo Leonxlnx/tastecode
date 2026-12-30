@@ -5,7 +5,7 @@ import { createTasksService } from './service'
 
 const task = { threadId: 'th1', id: 'b1', description: 'python -m http.server 8765', startedAt: 5 }
 
-function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>) {
+function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>, made?: string) {
   const told: HostMessage[] = []
   const server = { listed, down: false }
   const resyncs = new Set<() => void>()
@@ -40,6 +40,11 @@ function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>) {
       onResync: (listener: () => void) => resyncs.add(listener),
     } as unknown as Pick<Connection, 'request' | 'on' | 'onResync'>,
     projects,
+    // `made`: the window started the chat itself, and knows it by the id it gave it then.
+    chats: {
+      uiOf: (thread) => (made && thread === 'th1' ? made : thread),
+      threadOf: (ui) => (ui === (made ?? 'th1') ? 'th1' : undefined),
+    },
     emit: (message) => told.push(message),
   })
   const push = (data: { tasks: (typeof task)[] }) =>
@@ -110,6 +115,20 @@ describe('background tasks for the Tasks tool', () => {
     service.handle({ type: 'tasks.stop', threadId: 'th1', taskId: 'b1' })
     await flush()
     expect(told.at(-1)).toEqual({ type: 'tasks.list', tasks: [] })
+  })
+
+  it('names the chat a window made by the id that window has for it', async () => {
+    const no = () => Promise.reject(new Error('No.'))
+    const { told, asked, service } = tasks([task], no, 'new-1')
+    service.handle({ type: 'tasks.watch' })
+    await flush()
+    expect(told).toEqual([
+      { type: 'tasks.list', tasks: [{ ...task, threadId: 'new-1', chat: 'Small game' }] },
+    ])
+    service.handle({ type: 'tasks.stop', threadId: 'new-1', taskId: 'b1' })
+    await flush()
+    expect(asked.at(-1)!.params).toEqual({ threadId: 'th1', taskId: 'b1' })
+    expect(told.at(-1)).toMatchObject({ type: 'tasks.stopFailed', threadId: 'new-1' })
   })
 
   it('asks the server to stop one, and says so when it cannot', async () => {

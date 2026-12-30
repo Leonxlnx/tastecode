@@ -5,6 +5,7 @@
  */
 
 export type BackgroundTaskRow = {
+  /** The chat's id, as the window knows it. */
   threadId: string
   /** The agent's own id for the task. */
   id: string

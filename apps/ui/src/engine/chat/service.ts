@@ -419,6 +419,8 @@ export function createChatService(deps: {
   handle(message: ChatClientMessage): void
   /** The server's id for a chat the window names, once the server has it. */
   threadOf(ui: string): string | undefined
+  /** The id the window knows a chat of the server's by: its own for one it made. */
+  uiOf(thread: string): string
   /** Told when a chat the window started gets the server's id. */
   onThread(listener: (ui: string, thread: string) => void): () => void
   /** What the server starts a chat with for a window's setup, as `thread.start` gets it
@@ -4244,6 +4246,7 @@ export function createChatService(deps: {
   return {
     handle,
     threadOf,
+    uiOf: local.uiId,
     runSetup,
     onThread(listener) {
       started.add(listener)

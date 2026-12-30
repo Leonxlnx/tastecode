@@ -15,16 +15,18 @@ const message = (cause: unknown) => (cause instanceof Error ? cause.message : St
 export function createTasksService(deps: {
   connection: Pick<Connection, 'request' | 'on' | 'onResync'>
   projects: Pick<ProjectsStore, 'session' | 'subscribe'>
+  /** A chat the window made has another id here than on the server, for good. */
+  chats: { uiOf(thread: string): string; threadOf(ui: string): string | undefined }
   emit: Emit
 }) {
-  const { connection, projects, emit } = deps
+  const { connection, projects, chats, emit } = deps
   let watching = false
   let tasks: ServerTask[] = []
   let told = ''
 
   const rows = (): BackgroundTaskRow[] =>
     tasks.map((task) => ({
-      threadId: task.threadId,
+      threadId: chats.uiOf(task.threadId),
       id: task.id,
       description: task.description,
       chat: projects.session(task.threadId)?.session.title || 'A chat',
@@ -75,7 +77,8 @@ export function createTasksService(deps: {
         return
       }
       const { threadId, taskId } = ask
-      connection.request('backgroundTasks.stop', { threadId, taskId }).then(
+      const thread = chats.threadOf(threadId) ?? threadId
+      connection.request('backgroundTasks.stop', { threadId: thread, taskId }).then(
         // The list says whether it ended: a task the server no longer knew is off it.
         () => void read(),
         (cause: unknown) =>

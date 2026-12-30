@@ -308,7 +308,7 @@ export function startEngine(
   const themes = createThemesService({ connection, emit })
   const fleet = createFleetService({ connection, emit })
   const imports = createImportsService({ connection, emit })
-  const tasks = createTasksService({ connection, projects, emit })
+  const tasks = createTasksService({ connection, projects, chats: chat, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   const freshness = createFreshness({ roster, setup })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
