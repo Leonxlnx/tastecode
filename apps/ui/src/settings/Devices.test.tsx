@@ -297,7 +297,7 @@ describe('Settings › Devices: linked devices', () => {
     expect(text()).toContain('macOS')
     expect(text()).toContain('Check in site · up to 10 min · asks there first')
     expect(text()).toContain('Offline · It refused the connection.')
-    expect(text()).toContain('Seen 10 min ago')
+    expect(text()).toContain('Seen 10m ago')
     await press('Tower')
     expect(text()).not.toContain('Offline ·')
     expect(text()).toContain('[workflows][jobs]')

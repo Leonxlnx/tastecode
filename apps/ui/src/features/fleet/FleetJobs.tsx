@@ -26,7 +26,8 @@ import {
   WarningIcon,
 } from '../../icons'
 import { ChevronIcon, CloseIcon } from '../../pages/NavIcons'
-import { ago, Clock } from '../subagents/parts'
+import { ago } from '../../when'
+import { Clock } from '../subagents/parts'
 import { fleetAsks } from '../waiting/items'
 import { fleetAction, useFleet } from './store'
 import '../../styles/chat.css'
@@ -105,7 +106,7 @@ export function runsOf(jobs: readonly FleetJob[]): FleetRun[] {
         at: Math.max(...own.map((job) => job.createdAt)),
       }
     })
-    .toSorted((a, b) => b.at - a.at)
+    .toSorted((a, b) => b.at - a.at || a.key.localeCompare(b.key))
 }
 
 /** The steps a run started itself, without those a retry took along. */
@@ -542,7 +543,7 @@ function StepBody({ job, state }: { job: FleetJob; state: FleetState }) {
               last.startedAt === undefined
                 ? ''
                 : took(Math.max(0, last.updatedAt - last.startedAt)),
-              ago(Date.now() - last.updatedAt),
+              ago(last.updatedAt, Date.now()),
             ]
               .filter(Boolean)
               .join(' · ')}
