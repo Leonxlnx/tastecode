@@ -43,6 +43,7 @@ describe('commands an agent leaves running', () => {
   }
   /** A turn whose only command starts now and is over a second later. */
   const turn = async (left: LeftRunningCommands, id = 'c1', text = 'npm run dev') => {
+    left.turnStarted()
     left.note(command(id, text, 'started'))
     vi.setSystemTime(Date.now() + 1000)
     left.note(command(id, text, 'completed'))
@@ -78,6 +79,22 @@ describe('commands an agent leaves running', () => {
     now([row(10, 1, 900_000), row(12, 10, 1_000_200, 'conhost.exe')])
     await turn(left)
     expect(left.rows()).toEqual([])
+  })
+
+  // A `.cmd` shim starts the agent itself, and a quick first turn runs its command right after.
+  it('never takes the agent’s own program for one, however soon its first command came', async () => {
+    const { left, now } = setUp()
+    now([row(10, 1, 999_300), row(11, 10, 999_350)])
+    await turn(left)
+    expect(left.rows()).toEqual([])
+  })
+
+  it('finds one where its start is told without the parts of a second', async () => {
+    vi.setSystemTime(1_000_700)
+    const { left, now } = setUp()
+    now([row(10, 1, 998_000), row(11, 10, 998_000), row(12, 10, 1_000_000)])
+    await turn(left)
+    expect(left.rows()).toHaveLength(1)
   })
 
   it('stops one with what it has started since, never a process that took its number', async () => {

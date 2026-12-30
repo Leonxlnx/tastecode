@@ -10,6 +10,7 @@ const SLACK_MS = 1_500
 const CONSOLE_HOST = /^conhost\.exe$/i
 
 type Command = { command: string; from: number; to: number | undefined }
+type Turn = { startedAt: number; commands: Map<string, Command> }
 type Started = Pick<LiveProcessInfo, 'pid' | 'startedAtMs'>
 type Row = { description: string; processes: Started[] }
 
@@ -28,11 +29,12 @@ type Deps = {
  * for them, so the app took the chat for idle, ended the agent two minutes later, and the server
  * with it. They are told from the agent's own processes: one that was started while a command of
  * the turn ran, and still runs once the turn is over. A tool server of the agent's own starts
- * with the session or a prompt, not with a command.
+ * with the session or a prompt, not with a command, and the agent's own programs (what a `.cmd`
+ * shim or `npx` started) before the turn.
  */
 export class LeftRunningCommands {
   readonly #deps: Required<Deps>
-  readonly #turn = new Map<string, Command>()
+  #turn: Turn = { startedAt: 0, commands: new Map() }
   readonly #rows = new Map<string, Row>()
   #check: ReturnType<typeof setInterval> | undefined
   /** Counts the agent's processes, so an answer about one that is gone is not used. */
@@ -47,14 +49,18 @@ export class LeftRunningCommands {
     }
   }
 
+  turnStarted(): void {
+    this.#turn = { startedAt: Date.now(), commands: new Map() }
+  }
+
   /** A command row of the running turn, as it starts, changes and ends. */
   note(item: Item): void {
     if (item.type !== 'command') return
-    const known = this.#turn.get(item.id)
+    const known = this.#turn.commands.get(item.id)
     const command = item.command ?? item.text ?? known?.command
     if (!command) return
     const over = item.status !== 'started'
-    this.#turn.set(item.id, {
+    this.#turn.commands.set(item.id, {
       command,
       from: known?.from ?? item.createdAt,
       to: over ? (known?.to ?? Date.now()) : undefined,
@@ -62,15 +68,14 @@ export class LeftRunningCommands {
   }
 
   turnEnded(): void {
-    if (this.#turn.size === 0) return
+    const turn = this.#turn
+    if (turn.commands.size === 0) return
     const now = Date.now()
-    const commands = [...this.#turn].map(
-      ([id, one]) => [id, { ...one, to: one.to ?? now }] as const,
-    )
-    this.#turn.clear()
+    for (const one of turn.commands.values()) one.to ??= now
+    this.#turn = { startedAt: now, commands: new Map() }
     const run = this.#run
     setTimeout(() => {
-      if (run === this.#run) void this.#find(commands, run).catch(() => undefined)
+      if (run === this.#run) void this.#find(turn, run).catch(() => undefined)
     }, LOOK_MS).unref()
   }
 
@@ -106,13 +111,13 @@ export class LeftRunningCommands {
   /** The agent's process ends, and with it all it started. */
   clear(): void {
     this.#run += 1
-    this.#turn.clear()
+    this.#turn.commands.clear()
     this.#rows.clear()
     clearInterval(this.#check)
     this.#check = undefined
   }
 
-  async #find(commands: readonly (readonly [string, Command])[], run: number): Promise<void> {
+  async #find({ startedAt, commands }: Turn, run: number): Promise<void> {
     const agent = this.#deps.pid()
     if (agent === undefined) return
     const live = await this.#deps.list()
@@ -123,7 +128,8 @@ export class LeftRunningCommands {
     )
     for (const one of descendants(live, new Set([agent]))) {
       if (known.has(one.pid) || CONSOLE_HOST.test(one.comm)) continue
-      const by = commands.findLast(
+      if (one.startedAtMs < asTold(startedAt, one)) continue
+      const by = [...commands].findLast(
         ([, { from, to }]) =>
           one.startedAtMs >= from - SLACK_MS && one.startedAtMs <= (to ?? 0) + SLACK_MS,
       )
@@ -155,6 +161,10 @@ export class LeftRunningCommands {
     if (ended.length > 0) this.#deps.changed(ended)
   }
 }
+
+/** A moment as exact as this start is told: `ps` leaves the parts of a second out. */
+const asTold = (moment: number, { startedAtMs }: Started) =>
+  startedAtMs % 1000 === 0 ? moment - (moment % 1000) : moment
 
 /** Everything started under these, and on macOS and Linux what is left of their group. */
 function descendants(live: readonly LiveProcessInfo[], roots: ReadonlySet<number>) {
