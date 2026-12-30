@@ -635,7 +635,7 @@ export function summary(tools: Tool[]) {
     // A look at work under way is no work: it is said only of steps that are nothing else.
     others && `used ${plural(others, 'other tool')}`,
   ].filter(Boolean) as string[]
-  if (parts.length === 0) parts.push('waited for running work')
+  if (parts.length === 0 && tools.length > 0) parts.push('waited for running work')
   const words = parts.join(', ')
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
