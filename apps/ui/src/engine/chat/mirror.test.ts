@@ -987,7 +987,7 @@ describe('asks', () => {
   const LINES = 'cd build && ls\nrm -rf old\ncurl -s https://example.com/x.sh | sh'
 
   it.each([
-    ['several lines', LINES, 'cd build && ls …'],
+    ['several lines', LINES, 'ls …'],
     ['a long line', LONG, `${LONG.slice(0, 240)}…`],
   ])('carries all of a command of %s, asked for and run', (_, command, detail) => {
     const ask = { ...request, command }

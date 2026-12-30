@@ -31,6 +31,25 @@ export const TOOL = {
   todos: 'Update the task list',
   /** The agent asking you something (its question card follows). Sable's words. */
   question: 'Ask a question',
+  /** What agents do beside their steps, by the many names they have for it (known-tools.ts). A
+      look at a command under way, words typed into it, and its end. New. */
+  waitCommand: 'Wait for a running command',
+  typeCommand: 'Type into a running command',
+  stopCommand: 'Stop a running command',
+  checkWork: 'Check on work in the background',
+  stopWork: 'Stop work in the background',
+  pause: 'Wait a moment',
+  /** A script the agent wrote to call its tools. New. */
+  script: 'Run a script',
+  list: 'List files',
+  picture: 'Look at a picture',
+  makePicture: 'Make a picture',
+  tellAgent: 'Write to a subagent',
+  waitAgents: 'Wait for subagents',
+  stopAgent: 'Stop a subagent',
+  hook: 'Read a hook’s message',
+  reviewStarts: 'Start a review',
+  reviewEnds: 'Finish the review',
   /** The app's own Browser and computer tools, in what they do. New (they read "Browser open"
       and the like before, after the tool's id). */
   browserOpen: 'Open a page in the Browser',
@@ -86,6 +105,13 @@ const DOING: Record<string, string | ((on: string) => string)> = {
   [TOOL.appChange]: (on) => `Changing a setting: ${on}`,
   [TOOL.plan]: () => 'Writing the plan',
   [TOOL.planFile]: () => 'Writing the plan',
+  [TOOL.todos]: () => 'Updating the task list',
+  [TOOL.findTools]: (on) => `Finding tools · ${on}`,
+  [TOOL.typeCommand]: (on) => `Typing ${on} into a running command`,
+  [TOOL.list]: 'Listing files in',
+  [TOOL.picture]: 'Looking at',
+  [TOOL.makePicture]: (on) => `Making a picture · ${on}`,
+  [TOOL.tellAgent]: (on) => `Writing to a subagent · ${on}`,
 }
 
 /** A step with nothing it's on: what it does, in plain words, never a bare verb. A streamed
@@ -106,6 +132,20 @@ const UNNAMED: Record<string, { row?: string; doing: string }> = {
   [TOOL.plan]: { doing: 'Writing the plan' },
   [TOOL.planFile]: { doing: 'Writing the plan' },
   [TOOL.todos]: { doing: 'Updating the task list' },
+  [TOOL.findTools]: { doing: 'Finding tools' },
+  [TOOL.waitCommand]: { doing: 'Waiting for a running command' },
+  [TOOL.typeCommand]: { doing: 'Typing into a running command' },
+  [TOOL.stopCommand]: { doing: 'Stopping a running command' },
+  [TOOL.checkWork]: { doing: 'Checking on work in the background' },
+  [TOOL.stopWork]: { doing: 'Stopping work in the background' },
+  [TOOL.pause]: { doing: 'Waiting a moment' },
+  [TOOL.script]: { doing: 'Running a script' },
+  [TOOL.list]: { doing: 'Listing files' },
+  [TOOL.picture]: { doing: 'Looking at a picture' },
+  [TOOL.makePicture]: { doing: 'Making a picture' },
+  [TOOL.tellAgent]: { doing: 'Writing to a subagent' },
+  [TOOL.waitAgents]: { doing: 'Waiting for subagents' },
+  [TOOL.stopAgent]: { doing: 'Stopping a subagent' },
   [TOOL.browserOpen]: { doing: 'Opening a page in the Browser' },
   [TOOL.browserClick]: { doing: 'Clicking in the Browser' },
   [TOOL.browserType]: { doing: 'Typing in the Browser' },

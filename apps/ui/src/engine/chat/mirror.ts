@@ -59,6 +59,7 @@ import {
   samePath,
   sentWords,
   shown,
+  startedBy,
   toolRow,
   toolRows,
   userParts,
@@ -68,6 +69,7 @@ import {
   type TurnRow,
   type UserRow,
 } from './items'
+import { isPoll, sawNothing } from './known-tools'
 import { servedPage } from './served'
 import { keptThought, THOUGHT_MAX, THOUGHT_MS, thoughtAbout } from './thoughts'
 import {
@@ -161,6 +163,8 @@ type Dev = {
   counted?: boolean
   /** The page a command serves, as its output said it. */
   page?: string | undefined
+  /** It has no row any more: it says nothing that the rows beside it don't say. */
+  inside?: boolean
   /** For a line that is drawn once it is over: the last row there was when it began, and which
       of such lines it was. */
   after?: string | undefined
@@ -919,8 +923,36 @@ export class ChatMirror {
     this.tellDoing()
   }
 
+  /** The last script the agent ran its tools from, while none of what it started has come. */
+  private script?:
+    { item: string; row: string; turn: string; starts: ReadonlySet<Item['type']> } | undefined
+
+  /** Takes the rows out that would only say again what a step now told of says: the script that
+      started it, and the last look at work under way when this is the next one. */
+  private inPlaceOf(item: Item, now: ToolRow): void {
+    const gone = (step: string, row: string) => {
+      const dev = this.devs.get(step)
+      if (dev) dev.inside = true
+      this.doing.ended(row)
+      if (this.drop(row) && !this.quiet) this.resetOwed = true
+    }
+    const { script } = this
+    const poll = isPoll(now)
+    if (script && script.item !== item.id && !poll) {
+      if (script.turn === item.turnId && script.starts.has(item.type)) gone(script.item, script.row)
+      this.script = undefined
+    }
+    const starts = startedBy(item)
+    if (starts) this.script = { item: item.id, row: now.id, turn: item.turnId, starts }
+    const last = poll ? this.items.at(-1) : undefined
+    if (last?.kind !== 'tool' || last.id === now.id || last.state !== 'done') return
+    if (last.title === now.title && isPoll(last) && sawNothing(last.output))
+      gone(this.steps.get(last.id) ?? last.id, last.id)
+  }
+
   /** A command, a change, a tool call. */
   private did(item: Item, was: Dev | undefined): void {
+    if (was?.inside) return
     const row = was?.row ?? this.rowOfAsk(item) ?? item.id
     // A tool's event without text keeps what streamed (its output so far).
     const { shortened } = was?.item ?? {}
@@ -930,8 +962,14 @@ export class ChatMirror {
         : item
     // It began when it was first heard of, whatever an update of it says. Only a helper that
     // had to wait for its start began later, and the server's row of it says when.
-    const kept =
-      was && !yetToStart(was.item.subagent) ? { ...said, createdAt: was.item.createdAt } : said
+    const kept = {
+      ...said,
+      ...(was && !yetToStart(was.item.subagent) ? { createdAt: was.item.createdAt } : {}),
+      // Nor does an end that no longer names the command take it from the row.
+      ...(item.type === 'command' && !item.command && was?.item.command
+        ? { command: was.item.command }
+        : {}),
+    }
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
     if (was?.page) dev.page = was.page
@@ -962,6 +1000,7 @@ export class ChatMirror {
       if (files.length > 0 && this.turn) this.turn.files = mergeFiles(this.turn.files, files)
     }
     const primary = this.asking(madeRows[0]!)
+    this.inPlaceOf(kept, primary)
     this.put(primary)
     for (const extra of madeRows.slice(1))
       this.put(primary.state === 'denied' ? { ...extra, state: 'denied' } : extra)
@@ -1054,7 +1093,7 @@ export class ChatMirror {
     if (request.kind === 'command' && own?.type === 'command') {
       const command = request.command?.trim()
       if (!command || command === own.command?.trim()) return {}
-      return { ...commandWords(command), full: command }
+      return { ...commandWords(command, this.cwd), full: command }
     }
     if (request.kind === 'file_change') return this.wantsFiles(request, own)
     const call = askedCall(request)
@@ -1503,7 +1542,7 @@ export class ChatMirror {
             ? TOOL.edit
             : EXTRA_ACCESS,
       ...(request.kind === 'command'
-        ? commandWords(request.command)
+        ? commandWords(request.command, this.cwd)
         : {
             ...(detail ? { detail } : {}),
             // All that a request for more access asks for, and its reason when that was cut.
