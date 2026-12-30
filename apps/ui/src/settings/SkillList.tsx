@@ -178,7 +178,9 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
         {busy && state.picker ? 'Installing…' : 'Install from a folder…'}
       </button>
       {state.picker ? (
-        error && <p className="yl-set__note yl-set__note--error f-mcp-tray-error">{error}</p>
+        <Fold>
+          {error && <p className="yl-set__note yl-set__note--error f-mcp-tray-error">{error}</p>}
+        </Fold>
       ) : (
         <div className="yl-acc" data-open={typing || undefined} inert={!typing}>
           <div className="yl-acc__inner">
@@ -323,11 +325,13 @@ export function SkillList({
             rows(first)
           )}
         </div>
-        {made && (
-          <div className="yl-set__made" key={made}>
-            <span>{made}</span>
-          </div>
-        )}
+        <Fold>
+          {made && (
+            <div className="yl-set__made" key={made}>
+              <span>{made}</span>
+            </div>
+          )}
+        </Fold>
         {current?.known && current.can.install && (
           <Install key={`install:${state.agent}`} state={current} onDone={setMade} />
         )}

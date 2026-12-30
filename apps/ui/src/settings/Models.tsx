@@ -8,6 +8,7 @@
 import type { Agent } from '@yolren/contracts'
 import { logoFor, refreshAgents, useAgents } from '../agents'
 import { modelKey } from '../models'
+import { RunningIcon } from '../icons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Heading, PageTop, Toggle } from '../Settings'
 import { canSetUp, hideModels } from '../features/agentset/store'
@@ -95,9 +96,26 @@ export function ModelsOf({ agent }: { agent: Agent }) {
   if (!canSetUp()) return null
   if ((agent.models?.length ?? 0) > 0) return <AgentModels agent={agent} alone />
   if (agent.modelsState === 'failed') return <FailedModels agent={agent} />
+  // Signed in, it is still asked for them, or has none: signing in is not what is missing.
+  if (agent.modelsState === 'loading')
+    return (
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <p className="yl-set__loading">
+            <RunningIcon kind="chase" />
+            Asking {agent.name}…
+          </p>
+        </div>
+      </div>
+    )
+  const signedIn = agent.accounts.some((one) => one.signedIn)
   return (
     <div className="yl-set__sheet">
-      <Nothing of="models" title="No models yet" about={`Sign in to ${agent.name} to see them.`} />
+      <Nothing
+        of="models"
+        title="No models yet"
+        about={signedIn ? `${agent.name} lists none.` : `Sign in to ${agent.name} to see them.`}
+      />
     </div>
   )
 }
