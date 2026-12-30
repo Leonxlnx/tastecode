@@ -2823,6 +2823,15 @@ export const methods = {
       omitted: z.number().int().positive().optional(),
     }),
   },
+  /**
+   * Ends one sub-agent the chat's engine runs itself (`capabilities.subagentStop`), named by
+   * the row that started it; the chat's own turn goes on. One that has ended is left as it is.
+   * A sub-agent TasteCode started has a chat of its own, which `thread.interrupt` stops.
+   */
+  'thread.stopSubagent': {
+    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    result: z.object({}),
+  },
   /** What a chat works towards, or null when it is on its own. */
   'thread.until': {
     params: z.object({ threadId: z.string().min(1) }),

@@ -577,6 +577,8 @@ export const CapabilitiesSchema = z.object({
   subagents: z.enum(['summary', 'progress']).optional(),
   /** Can read a native sub-agent's saved conversation without starting a session. */
   subagentTranscript: z.boolean().optional(),
+  /** Can end one of its own sub-agents while its chat goes on (`thread.stopSubagent`). */
+  subagentStop: z.boolean().optional(),
   /**
    * The engine runs signed in as any of several accounts, each with its own
    * config folder, so a user can add accounts beyond the default one.
