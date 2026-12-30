@@ -891,6 +891,10 @@
   }
 }
 
+.f-shot[data-off] > img {
+  opacity: 0.4;
+}
+
 .f-shot[data-gone] {
   width: 0;
   margin-right: -6px;
@@ -899,6 +903,7 @@
 }
 
 .f-wish__note {
+  min-width: 0;
   margin: 0 0 0 4px;
   overflow: hidden;
   color: var(--nd-text-2);
@@ -925,7 +930,63 @@
 .f-wish__acts {
   display: flex;
   gap: 2px;
+}
+
+/* Who is asked: where the chat box has its model, and as quiet as what stands beside it. */
+.f-who {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 6px;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 52px;
+  height: 28px;
   margin-left: auto;
+  padding: 0 6px 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 450 13px / 1 var(--font-ui);
+  white-space: nowrap;
+  transition:
+    color var(--dur-hover) ease,
+    background-color var(--dur-hover) ease;
+}
+
+.f-who:is(:hover, [aria-expanded='true']) {
+  background: var(--yl-soft);
+  color: var(--nd-text);
+}
+
+.f-who:focus-visible,
+:is(.f-idea, .f-act, .f-wish__add):focus-visible {
+  outline: 1.5px solid var(--f-accent);
+  outline-offset: -1.5px;
+}
+
+.f-who > :is(.yl-logo, .nd-chevron) {
+  flex: none;
+}
+
+.f-who > .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+/* Too long for the row, it ends in the dots and not the row in the round button. */
+.f-who > span:not(.yl-logo) {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 18px;
+  text-overflow: ellipsis;
+}
+
+.f-who > .nd-chevron {
+  transition: rotate 220ms var(--nd-glide);
+}
+
+.f-who[aria-expanded='true'] > .nd-chevron {
+  rotate: 180deg;
 }
 
 .f-idea,
@@ -975,10 +1036,16 @@
   font: 400 15px / 22px var(--font-ui);
 }
 
-.f-drawing__says > span:last-child {
+.f-drawing__says > span:not(.yl-run) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.f-drawing__says > .f-drawing__by {
+  flex: none;
+  max-width: 50%;
+  margin-left: -4px;
 }
 
 .f-drawing__says b {

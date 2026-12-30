@@ -1,10 +1,11 @@
 /**
  * Has your agent draw what stands over New chat's box: the wish goes to it in a quiet chat, on the
- * model you used last, and the drawing is taken from its answer (drawing.ts). The chats are looked
- * at from here and not from the page, so a drawing also comes while you work on something else, or
- * after a restart.
+ * model chosen there (who.ts), and the drawing is taken from its answer (drawing.ts). The chats are
+ * looked at from here and not from the page, so a drawing also comes while you work on something
+ * else, or after a restart.
  */
-import { deleteChat, stopChat } from '../../chat/store'
+import { chatNow, deleteChat, stopChat } from '../../chat/store'
+import { sameSource } from '../../engine/core/sources'
 import { askAgain, askFor, askToChange, askToChangeThis, drawingIn } from './drawing'
 import {
   addDrawing,
@@ -17,6 +18,7 @@ import {
 import { face, setFace } from './face'
 import type { Picture } from './pictures'
 import { ask, EVERY_MS, heardIn } from './quiet'
+import { agentIn, whoIsAsked, whoOf } from './who'
 import { hasBlockedWord } from './words-clean'
 
 /** An agent hears this often what is wrong with its drawing. */
@@ -41,12 +43,13 @@ export const wishOf = (text: string) =>
 export function draw(wish: string, pictures: readonly Picture[] = []): string {
   if (!mayAsk(wish)) return ''
   const { face: was, drawing } = face()
-  const chat = ask(null, askFor(wish, new Date(), pictures.length), pictures)
+  const by = whoOf(whoIsAsked())
+  const chat = ask(by, null, askFor(wish, new Date(), pictures.length), pictures)
   const id = crypto.randomUUID()
   const before = { face: was, drawing }
   wentWith.set(id, pictures)
   const over = addDrawing({
-    ...{ id, wish, svg: '', chat, state: 'drawing', before },
+    ...{ id, wish, svg: '', chat, by, state: 'drawing', before },
     ...(pictures.length ? { pictures: pictures.length } : {}),
   })
   if (over) {
@@ -58,13 +61,19 @@ export function draw(wish: string, pictures: readonly Picture[] = []): string {
   return id
 }
 
-/** Has one changed, by the agent that made it. */
+/**
+ * Has one changed: in the chat it was made in as long as the same agent is asked. Another one gets
+ * the drawing in hand, in a chat of its own.
+ */
 export function redraw(one: Drawing, change: string, pictures: readonly Picture[] = []) {
   if (!mayAsk(change)) return
-  ask(one.chat, askToChange(change, pictures.length), pictures)
   wentWith.set(one.id, pictures)
+  const by = whoOf(whoIsAsked())
+  const [asked, made] = [agentIn(by), agentIn(one.by) ?? chatNow(one.chat).summary?.agent]
+  if (asked && made && !sameSource(asked, made)) return tryAgain({ ...one, change })
+  ask(by, one.chat, askToChange(change, pictures.length), pictures)
   changeDrawing(one.id, {
-    ...{ state: 'drawing', change, tries: 0, problem: undefined },
+    ...{ state: 'drawing', change, by, tries: 0, problem: undefined },
     pictures: pictures.length || undefined,
   })
   watch()
@@ -75,7 +84,9 @@ export function tryAgain(one: Drawing) {
   deleteChat(one.chat)
   const pictures = picturesOf(one)
   const many = pictures.length
+  const by = whoOf(whoIsAsked())
   const chat = ask(
+    by,
     null,
     one.svg && one.change
       ? askToChangeThis(one.svg, one.wish, one.change, new Date(), many)
@@ -84,6 +95,8 @@ export function tryAgain(one: Drawing) {
   )
   changeDrawing(one.id, {
     chat,
+    by,
+    change: one.change,
     pictures: many || undefined,
     state: 'drawing',
     tries: 0,
@@ -137,7 +150,8 @@ function look(one: Drawing) {
   const tries = (one.tries ?? 0) + 1
   changeDrawing(one.id, { tries })
   if (tries > MOST_TRIES) return failed(one, 'What it drew can’t be shown.')
-  ask(one.chat, askAgain(taken.problem!))
+  // By whoever drew it, also where another one was chosen since.
+  ask(one.by ?? whoOf(whoIsAsked()), one.chat, askAgain(taken.problem!))
 }
 
 let timer = 0

@@ -5,17 +5,18 @@
 import type { ChatSetup } from '@yolren/contracts'
 import { newSetup, runnableMode } from '../../chat/outgoing'
 import { answerAsk, chatNow, openChat, sendMessage } from '../../chat/store'
-import { agentOf, lastChatModel, modelById, modelKey } from '../../models'
+import { modelById, modelKey } from '../../models'
 import { takeAll } from '../answers/drafts'
 import { keepDraft } from '../drafts/kept'
 import type { Picture } from './pictures'
+import type { Who } from './who'
 
 /** How often a chat is looked at while something is awaited from it. */
 export const EVERY_MS = 800
 
 /** With a little thought, and with nothing it may do: what is wanted is in its answer. */
-function setup(): ChatSetup {
-  const own = newSetup(lastChatModel())
+function setupOn(who: Who | undefined): ChatSetup {
+  const own = newSetup(who?.model)
   const efforts = own.agent ? modelById(modelKey(own.agent, own.model)).efforts : []
   return {
     agent: own.agent,
@@ -26,15 +27,17 @@ function setup(): ChatSetup {
   }
 }
 
-/** Whether what is asked can look at a picture; as long as it hasn't said it can't, it can. */
-export const seesPictures = () => agentOf(newSetup(lastChatModel()).agent)?.can?.images !== false
-
-/** Asks in a chat, or in a new one. */
-export const ask = (chat: string | null, text: string, pictures: readonly Picture[] = []) => {
+/** Asks one of your models, in a chat or in a new one. */
+export const ask = (
+  who: Who | undefined,
+  chat: string | null,
+  text: string,
+  pictures: readonly Picture[] = [],
+) => {
   const parts = [{ text }, ...pictures.map((one) => one.part)]
   return chat
-    ? sendMessage(chat, parts, setup())
-    : sendMessage(null, parts, setup(), '', undefined, 'inline')
+    ? sendMessage(chat, parts, setupOn(who))
+    : sendMessage(null, parts, setupOn(who), '', undefined, 'inline')
 }
 
 /** `turn` names what was read, so the same answer isn't read twice. */
