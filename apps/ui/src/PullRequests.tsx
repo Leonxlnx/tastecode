@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { PullRequest, PullRequestCheck, PullRequestDetail } from '@yolren/contracts'
 import { Markdown } from './chat/Markdown'
 import { openLink, sendMessage } from './chat/store'
-import { newSetup } from './chat/outgoing'
 import {
   listPullRequests,
   pullRequestDetail,
@@ -15,6 +14,7 @@ import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import { useAskedPullRequest, type AskedPullRequest } from './features/commit/ask'
 import { needsFix, tellNeeds, wantsReview } from './features/commit/needs'
 import { useReadAgain } from './features/commit/status'
+import { startSetup } from './features/defaults/fixed'
 import { checkOutPr } from './features/git/prs'
 import { Flipping } from './Flipping'
 import { GitHubSignIn } from './GitHubSignIn'
@@ -37,7 +37,6 @@ import {
   SkippedIcon,
 } from './icons'
 import { WORDS } from './locale'
-import { lastChatModel } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { PrActions } from './pr/Actions'
@@ -1151,12 +1150,7 @@ export function PullRequests({
         : about === 'review'
           ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
           : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
-    const id = sendMessage(
-      null,
-      [{ text, passedOn: true }],
-      newSetup(lastChatModel()),
-      pr.folder ?? '',
-    )
+    const id = sendMessage(null, [{ text, passedOn: true }], startSetup(), pr.folder ?? '')
     onChat(id)
   }
 

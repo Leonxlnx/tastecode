@@ -32,7 +32,7 @@ function newerFirst(a: number[], b: number[]): number {
 }
 
 /** The model by its id, else the same one under another id: never another version of it. */
-function sameModel<T extends Listed>(models: readonly T[], id: string): T | undefined {
+export function sameModel<T extends Listed>(models: readonly T[], id: string): T | undefined {
   const wanted = wordsOf(id)
   return (
     models.find((model) => model.id === id) ??

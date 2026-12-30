@@ -40,9 +40,29 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Close button on tabs', words: 'close tab x cross left right side' },
     {
       label: 'Notify me when a chat stops',
-      words: 'tell me notifications alerts sound finished needs you off never',
+      words: 'tell me notifications alerts finished needs you off never',
+    },
+    {
+      label: 'Play a sound',
+      words: 'notification sounds alert audio chime mute silent quiet',
+      behind: 'Notify me when a chat stops',
     },
     { label: 'Try a notification', words: 'send a test' },
+    { label: 'Model', words: 'new chats default start last used provider' },
+    {
+      label: 'Effort',
+      words: 'new chats default reasoning thinking level start last used',
+      behind: 'Model',
+    },
+    {
+      label: 'Permissions',
+      words: 'new chats default mode access ask first auto approve full start last used',
+    },
+    {
+      label: 'Where they run',
+      words: 'new chats default place local worktree machine folder branch copy',
+      behind: 'Model',
+    },
     { label: 'Show thinking', words: 'thoughts reasoning steps' },
     { label: 'Voice messages', words: 'microphone audio record speak talk listen' },
     { label: 'Bullet lists as you type', words: 'markdown formatting dashes' },

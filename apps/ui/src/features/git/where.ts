@@ -72,6 +72,20 @@ export type Repo = {
   clean?: true
 }
 
+/** Whether any folder was found to be a repository since the window opened. */
+let found = false
+export const foundGit = () => found
+
+/** Looks through folders for a repository, one after another, up to the first. */
+export async function findGit(paths: readonly string[]): Promise<boolean> {
+  for (const path of found ? [] : paths) {
+    const git = await readGit(path)
+    if (git.branch !== null || git.branches.length > 0) found = true
+    if (found) break
+  }
+  return found
+}
+
 /**
  * Reads a folder's git state through the host, again whenever `fresh` changes (a menu
  * opening, a switch done). Null until the first answer, and with no folder.
@@ -99,9 +113,11 @@ export function useRepo(path: string | null, fresh: number): Repo | null {
         )
         return
       }
+      const repo = changes.repo || git.branch !== null || git.branches.length > 0
+      if (repo) found = true
       setRead({
         path,
-        repo: changes.repo || git.branch !== null || git.branches.length > 0,
+        repo,
         branch: git.branch ?? changes.branch,
         changed: {
           files: changes.files.length,
