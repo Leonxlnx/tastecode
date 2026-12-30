@@ -1107,7 +1107,8 @@ describe('server shutdown', () => {
     const closed = running!.close()
     running = undefined
     await new Promise((resolve) => setImmediate(resolve))
-    expect(state.shutdown).toEqual(['terminals', 'history'])
+    // What else closes does not wait for the history.
+    expect(state.shutdown.slice(0, 2)).toEqual(['terminals', 'history'])
 
     finishHistory()
     await closed

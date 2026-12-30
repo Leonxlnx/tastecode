@@ -207,6 +207,15 @@ vi.mock('./store.js', () => ({
     hasImportedHistory(threadId: string) {
       return state.importedHistory.has(threadId)
     }
+    threadNeedsHandover() {
+      return false
+    }
+    threadNeedsContinueContext() {
+      return false
+    }
+    threadNeedsRestoreContext() {
+      return false
+    }
     unindexedHistories() {
       state.startWorkDone += 1
       return []
@@ -610,6 +619,9 @@ vi.mock('./provider-history.js', () => ({
     async load(threadId: string) {
       state.historyLoads.push(threadId)
       return state.historyChanged.has(threadId)
+    }
+    loadForTurn(threadId: string) {
+      return this.load(threadId)
     }
     readSubagentTranscript(threadId: string, itemId: string) {
       return state.subagentTranscript(threadId, itemId)
