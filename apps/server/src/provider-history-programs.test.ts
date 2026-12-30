@@ -268,6 +268,23 @@ describe('one that an older build made a chat', () => {
     await staysAs(['packed', 'person'], last)
   })
 
+  it('hides nothing that a person began before it, here and in that older build', async () => {
+    save('run', { hour: 5 })
+    await older().refresh()
+    await app().refresh()
+    expect(chats()).toEqual([])
+    // Written while the app was closed. A session left out by an import says that everything
+    // older in its project was left out too; this one was not.
+    save('person', { source: 'cli', hour: 1 })
+    await restart()
+    await app().refresh()
+    expect(chats()).toEqual(['person'])
+    save('another', { source: 'cli', hour: 2 })
+    await restart()
+    await older().refresh()
+    expect(chats()).toEqual(['another', 'person', 'run'])
+  })
+
   it('leaves it also when only its age set it aside', async () => {
     save('aged')
     await older().refresh()
@@ -447,7 +464,10 @@ describe('one that a person chose in an import', () => {
     const build = older()
     await build.refresh()
     const [saved] = build.savedSessions('codex')!
+    // An import dates some chats by their last message, which is before the end of the session.
+    store.setThreadLastActive(chat('run'), START)
     expect(build.adopt('codex', saved!.session, project).created).toBe(false)
+    expect(store.thread(chat('run'))?.lastActiveAt).toBe(START)
     await restart()
     await app().refresh()
     expect(chats()).toEqual(['run'])

@@ -520,7 +520,7 @@ export class ProviderHistory {
     const entry = this.#byThread.get(threadId)
     if (!entry || entry.session.chosen) return
     entry.session = { ...entry.session, chosen: true }
-    this.store.saveProviderHistory(entry.provider, threadId, entry.session)
+    this.store.noteProviderSession(threadId, entry.session)
   }
 
   /**

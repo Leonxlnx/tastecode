@@ -2873,6 +2873,13 @@ export class Store {
       this.setThreadLastActive(threadId, session.updatedAt)
   }
 
+  /** Notes something of a chat's session that is no news of it: the chat keeps its date. */
+  noteProviderSession(threadId: string, session: ProviderHistorySession): void {
+    this.#db
+      .prepare('UPDATE provider_history SET metadata = ? WHERE thread_id = ?')
+      .run(JSON.stringify(session), threadId)
+  }
+
   setThreadLastActive(id: string, at: number): void {
     this.#db.prepare('UPDATE threads SET last_active_at = ? WHERE id = ?').run(at, id)
     this.#updateCachedThread(id, (thread) => ({ ...thread, lastActiveAt: at }))
