@@ -136,6 +136,9 @@ function dataHttpStatus(data: JsonRpcValue | undefined): number | undefined {
 /** ACP's `auth_required` error, or an older agent that only says so in words. */
 export function isAuthRequired(cause: unknown): boolean {
   if (cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED) return true
+  // An agent that ended while it started answered nothing. Its last words, which `explainExit`
+  // added, can name an "author" or a folder called "auth", and are shown as they are.
+  if (cause instanceof Error && 'startExitCode' in cause) return false
   return /auth/i.test(cause instanceof Error ? cause.message : String(cause))
 }
 

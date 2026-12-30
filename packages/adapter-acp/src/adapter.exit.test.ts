@@ -46,6 +46,13 @@ describe('an agent that ends by itself', () => {
     })
   })
 
+  it('is broken and not signed out when those words hold the letters "auth"', async () => {
+    const script = agentEndingAt('session/new', "Cannot find module '@mine/author-tools'\n")
+    const why = "Mine exited (code 101): Cannot find module '@mine/author-tools'"
+    await expect(adapterFor(script).startThread(process.cwd())).rejects.toThrow(why)
+    await expect(adapterFor(script).probeSession()).rejects.toThrow(why)
+  })
+
   it('says why in the chat when it ends in the middle of a turn', async () => {
     const adapter = adapterFor(agentEndingAt('session/prompt', 'out of memory\n'))
     const events: DomainEvent[] = []
