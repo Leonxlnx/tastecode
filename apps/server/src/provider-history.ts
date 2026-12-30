@@ -144,7 +144,8 @@ export class ProviderHistory {
     },
   ) {
     for (const entry of store.providerHistories()) this.#remember(entry)
-    for (const { provider } of sources) {
+    for (const { provider, history } of sources) {
+      if (history.timesEstimated) store.noteEstimatedTimes(provider)
       let settle!: () => void
       const done = new Promise<void>((resolve) => (settle = resolve))
       this.#scanned.set(provider, { done, settle })

@@ -274,6 +274,48 @@ describe('going back in a long chat', () => {
     })
   })
 
+  it('leaves alone what turns from before the message did elsewhere', async () => {
+    const store = new Store(':memory:')
+    try {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      const session = { id: 'long', workspacePath: root, title: 'Long', updatedAt: 1 }
+      store.linkProviderHistory('codex', 'long', { ...session, createdAt: 1, revision: '1' })
+      const turn = (id: string, createdAt: number): DomainEvent[] => [
+        { type: 'turn.started', turn: { id, threadId: 'long', status: 'running', createdAt } },
+        item('item.completed', `${id}-ran`, id, { command: `run ${id}`, createdAt }),
+        item('item.completed', `${id}-agent`, id, {
+          type: 'tool_call',
+          subagent: { id: 'helper', state: 'completed' },
+          createdAt,
+        }),
+        { type: 'turn.completed', turnId: id, status: 'completed' },
+      ]
+      const seq = store.lastSeq('long')
+      for (const event of turn('own', 50_000)) store.append('long', event)
+      // Read in long after the chat's own turn, one from before it and one from after.
+      const saved = [...turn('old', 10_000), ...turn('new', 90_000)]
+      store.mergeProviderHistory('long', 'r1', importedEvents(saved, 'long', []))
+      await store.indexHistory('long')
+
+      const ran: string[] = []
+      await store.readWrites('long', seq, (event) => {
+        if (event.type !== 'diff.updated') ran.push(event.item.id)
+      })
+      expect(ran).toEqual(['own-ran', 'import:new-ran'])
+      const { itemIds, turnIds } = store.subagentRunsAfter('long', seq)
+      expect([...itemIds]).toEqual(['own-agent', 'import:new-agent'])
+      expect([...turnIds]).toEqual(['own', 'import:new'])
+      store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+      const left = store.history('long').map(({ event }) => event)
+      expect(left).toEqual(
+        importedEvents(turn('old', 10_000), 'long', []).map(({ event }) => event),
+      )
+    } finally {
+      store.close()
+    }
+  })
+
   it('takes back more sub-agents than a call takes arguments', async () => {
     const store = new Store(':memory:')
     try {
