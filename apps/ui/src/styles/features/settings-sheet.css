@@ -1189,7 +1189,8 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
-.f-set__body .yl-set__sheet > :is(.yl-set__note, .yl-room > .yl-acc__inner > .yl-set__note) {
+/* A line in a card, by itself or in a room it comes and goes in (Fold.tsx), stands in from the edge. */
+.f-set__body :is(.yl-set__sheet, .yl-set__sheet > .yl-room > .yl-acc__inner) > .yl-set__note {
   padding: 4px var(--f-set-pad) 10px;
 }
 
@@ -1198,7 +1199,9 @@
 }
 
 /* Why a row's own button didn't work starts where that row's words do. */
-.f-set__body .yl-set__sheet > :is(.f-dev-issue, .yl-room > .yl-acc__inner > .f-dev-issue) {
+.f-set__body
+  :is(.yl-set__sheet, .yl-set__sheet > .yl-room > .yl-acc__inner)
+  > :is(.f-dev-issue, .f-agentset-found__error) {
   padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
 }
 
@@ -1634,10 +1637,6 @@
 }
 
 /* An agent's accounts, and its models, stand under its name. */
-
-.f-set-agent > :is(.yl-set__note, .yl-room > .yl-acc__inner > .yl-set__note) {
-  padding: 0 var(--f-set-pad) 12px calc(var(--f-set-pad) + var(--f-set-lead));
-}
 
 .f-agentset-command {
   overflow: hidden;

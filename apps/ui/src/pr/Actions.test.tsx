@@ -135,3 +135,31 @@ describe('Merge when ready', () => {
     expect(github.acts).toEqual([{ type: 'auto-merge', head: HEAD }])
   })
 })
+
+// The button that asks goes as it asks, and the keyboard went with it: Escape left the question up,
+// or, from one of its buttons, the whole page.
+describe('the question before a merge', () => {
+  const ask = async () => {
+    await draw({})
+    button('Merge')!.focus()
+    await act(async () => button('Merge')!.click())
+  }
+  const question = () => place.querySelector<HTMLElement>('.f-git-pr-ask')!
+
+  it('takes the keyboard, and gives it back to Merge on Cancel', async () => {
+    await ask()
+    expect(document.activeElement).toBe(button('Cancel'))
+    await act(async () => button('Cancel')!.click())
+    expect(document.activeElement).toBe(place.querySelector('.f-git-pr-go'))
+    expect(github.acts).toEqual([])
+  })
+
+  it('is what Escape closes, and nothing further out', async () => {
+    await ask()
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => question().querySelector('button')!.dispatchEvent(escape))
+    expect(escape.defaultPrevented).toBe(true)
+    expect(place.querySelector('.f-git-pr-go')).not.toBeNull()
+    expect(document.activeElement).toBe(place.querySelector('.f-git-pr-go'))
+  })
+})

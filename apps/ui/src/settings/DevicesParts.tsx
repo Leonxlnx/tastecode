@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from 'react'
 import type { FleetAction, FleetAnswer, FleetState } from '@harness/contracts'
 import { fleetAction } from '../features/fleet/store'
+import { Fold } from '../Fold'
 import { Arrows } from './parts'
 
 export type FleetPeer = FleetState['peers'][number]
@@ -33,15 +34,18 @@ export function useFleetDo() {
 
 /** Why something didn't happen. `alone`: in a card, lined up with its rows. */
 export function Issue({ text, alone }: { text: string | undefined; alone?: boolean }) {
-  if (!text) return null
   return (
-    <p
-      className="yl-set__note yl-set__note--error f-dev-issue"
-      data-alone={alone || undefined}
-      role="alert"
-    >
-      {text}
-    </p>
+    <Fold>
+      {text && (
+        <p
+          className="yl-set__note yl-set__note--error f-dev-issue"
+          data-alone={alone || undefined}
+          role="alert"
+        >
+          {text}
+        </p>
+      )}
+    </Fold>
   )
 }
 

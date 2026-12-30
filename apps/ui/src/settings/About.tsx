@@ -26,6 +26,8 @@ import { helpRows } from '../help'
 import { openFeedback, useCanSendFeedback } from '../features/feedback/feedback'
 import logo from '../assets/logo.png'
 import { NewsIcon } from './RowIcons'
+import { Acts } from './Acts'
+import { useEscapeCloses } from './escape'
 import { GoRow, PageTop, SettingRow } from './parts'
 import { ChatIcon, CheckDiscIcon, FileIcon, GitHubIcon, WarningIcon } from '../icons'
 import { SwapText } from '../pages/SwapText'
@@ -135,6 +137,9 @@ export function About() {
   const asking = ready && install.phase === 'confirming'
   const waiting = ready && install.phase === 'waiting'
   const stopping = ready && install.phase === 'stopping'
+  // As every question in Settings: Escape is its Not now, and its Keep waiting.
+  useEscapeCloses(asking, () => updates.cancelInstall())
+  useEscapeCloses(waiting && confirmStop, () => setConfirmStop(false))
   const restarting = ready && (install.phase === 'checking' || install.phase === 'installing')
   const running = 'running' in install ? install.running : 0
   const one = running === 1
@@ -271,7 +276,7 @@ export function About() {
           <div className="yl-acc__inner">
             <div className="yl-set__detail">
               {asking ? (
-                <div className="yl-set__ask">
+                <Acts at="asks">
                   <span>{one ? 'Restarting stops it.' : 'Restarting stops them.'}</span>
                   <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
                     Not now
@@ -286,9 +291,9 @@ export function About() {
                   >
                     {`Stop ${chatCount(running)} and update`}
                   </button>
-                </div>
+                </Acts>
               ) : confirmStop ? (
-                <div className="yl-set__ask">
+                <Acts at="again">
                   <span>{`Stop ${chatCount(running)} now? Queued messages stay.`}</span>
                   <button className="yl-set__btn" onClick={() => setConfirmStop(false)}>
                     Keep waiting
@@ -303,9 +308,9 @@ export function About() {
                   >
                     {`Stop ${chatCount(running)} and install`}
                   </button>
-                </div>
+                </Acts>
               ) : (
-                <div className="yl-set__ask">
+                <Acts at="acts">
                   <span>
                     {one
                       ? 'It installs by itself once the chat ends.'
@@ -317,7 +322,7 @@ export function About() {
                   <button className="yl-set__btn" data-ink="" onClick={() => setConfirmStop(true)}>
                     Install now
                   </button>
-                </div>
+                </Acts>
               )}
             </div>
           </div>

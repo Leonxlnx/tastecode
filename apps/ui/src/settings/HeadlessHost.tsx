@@ -10,9 +10,11 @@
 import { useRef, useState } from 'react'
 import type { FleetHost, FleetState, FleetTarget } from '@harness/contracts'
 import { PROMPT_LENGTH } from '../features/fleet/WorkflowPlan'
+import { Fold, FoldEach } from '../Fold'
 import { AgentsIcon, PlusIcon, RunningIcon, TaskDoneIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Heading } from '../Settings'
+import { Acts } from './Acts'
 import { Issue, KIND_NAME, useFleetDo, type FleetPeer } from './DevicesParts'
 import { useEscapeCloses } from './escape'
 import { HeadlessForm } from './HeadlessForm'
@@ -69,12 +71,12 @@ export function HeadlessHost({
         data-headless={peer.id}
       >
         <div className="yl-set__card">
-          {targets.length === 0 ? (
-            <p className="yl-set__loading">Nothing to run there yet.</p>
-          ) : (
-            targets.map((target) => (
+          <Fold>
+            {targets.length === 0 && <p className="yl-set__loading">Nothing to run there yet.</p>}
+          </Fold>
+          <FoldEach items={targets} keyOf={(target) => target.id}>
+            {(target) => (
               <HeadlessRow
-                key={target.id}
                 peer={peer}
                 target={target}
                 used={fleet.workflows.some((workflow) =>
@@ -83,8 +85,8 @@ export function HeadlessHost({
                   ),
                 )}
               />
-            ))
-          )}
+            )}
+          </FoldEach>
         </div>
         <button
           className="yl-set__add"
@@ -98,11 +100,7 @@ export function HeadlessHost({
           New check or agent
           {why && <span className="yl-set__end">{why}</span>}
         </button>
-        <div className="yl-acc" data-open={open || undefined} inert={!open}>
-          <div className="yl-acc__inner">
-            {open && <HeadlessForm peer={peer} host={host} onDone={close} />}
-          </div>
-        </div>
+        <Fold>{open && <HeadlessForm peer={peer} host={host} onDone={close} />}</Fold>
       </div>
     </>
   )
@@ -228,15 +226,17 @@ function HeadlessRow({
                 </button>
               </form>
             )}
-            {started && (
-              <p className="yl-set__note" role="status">
-                Started on {peer.name}. Its output, Stop and any patch are in the list of runs at
-                the end of this page.
-              </p>
-            )}
+            <Fold>
+              {started && (
+                <p className="yl-set__note" role="status">
+                  Started on {peer.name}. Its output, Stop and any patch are in the list of runs at
+                  the end of this page.
+                </p>
+              )}
+            </Fold>
             <Issue text={error} />
             {asking || busy === 'unconfigure' ? (
-              <div className="yl-set__ask f-dev-acts">
+              <Acts at="asks" className="f-dev-acts">
                 <span>
                   Remove {name} from {peer.name}?
                   {used && ' A saved workflow uses it, and won’t run until that step is changed.'}
@@ -267,13 +267,13 @@ function HeadlessRow({
                   {busy === 'unconfigure' && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask f-dev-acts">
+              <Acts at="acts" className="f-dev-acts">
                 <button className="yl-set__btn" disabled={off} onClick={() => setAsking(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>

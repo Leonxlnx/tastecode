@@ -275,15 +275,17 @@ export function Choose<T extends string>({
   )
 }
 
-/** A form that unfolds near the page's end is brought into sight, its button clear of the blur. */
-export function useInSight(form: RefObject<HTMLElement | null>) {
+/** A form that unfolds near the page's end is brought into sight, its button clear of the blur.
+    `open`: for one that is there all the time, whether it is unfolded. */
+export function useInSight(form: RefObject<HTMLElement | null>, open = true) {
   useEffect(() => {
+    if (!open) return
     const timer = setTimeout(
       () => form.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
       240,
     )
     return () => clearTimeout(timer)
-  }, [form])
+  }, [form, open])
 }
 
 /** Words that run on (a prompt), in a form: a field like the others, longer with every line. */

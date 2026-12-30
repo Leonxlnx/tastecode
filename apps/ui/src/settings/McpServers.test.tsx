@@ -174,3 +174,40 @@ describe('Settings › Connections: an agent without MCP', () => {
     expect(page.textContent).toContain('Nothing connected yet')
   })
 })
+
+describe('Settings › Connections: adding one', () => {
+  const type = (label: string, words: string) =>
+    act(() => {
+      const input = [...page.querySelectorAll('label')]
+        .find((one) => one.textContent?.startsWith(label))!
+        .querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, words)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const open = () => {
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    act(() => page.querySelector<HTMLElement>('.yl-set__add')!.click())
+  }
+
+  it('says why a name can’t be used, not only a gray Add', () => {
+    open()
+    type('Name', 'My tools')
+    type('Address or command', 'https://mcp.example.com/mcp')
+    const add = page.querySelector<HTMLButtonElement>('form [type="submit"]')!
+    expect(add.disabled).toBe(true)
+    expect(page.querySelector('[role="alert"]')!.textContent).toContain('can’t have spaces')
+    type('Name', 'my-tools')
+    expect(add.disabled).toBe(false)
+  })
+
+  it('brings its form into view: it opens at the end of a long list', () => {
+    vi.useFakeTimers()
+    const seen = vi.fn()
+    HTMLElement.prototype.scrollIntoView = seen
+    open()
+    act(() => vi.advanceTimersByTime(300))
+    expect(seen).toHaveBeenCalledOnce()
+    vi.useRealTimers()
+  })
+})

@@ -161,7 +161,11 @@ function Account({
     if (value === null) return
     const next = value.trim()
     if (next === (account.label ?? '')) return
-    void renameAccount(agent.id, account.id, next).then((error) => setRenameError(error ?? ''))
+    void renameAccount(agent.id, account.id, next).then((error) => {
+      setRenameError(error ?? '')
+      // It is said under the row, which may be closed.
+      if (error) setOpen(true)
+    })
   }
   const externalKeyProblem = isExternalKeyProblem(account.problem)
   const signedOut = needsSignIn(account)

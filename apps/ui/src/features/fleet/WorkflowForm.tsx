@@ -1,11 +1,12 @@
 /** The builder: a name, the project whose files are sent, the steps, and whether it also runs
     by itself every day. Saving pins each target at the version shown here. */
 import type { FleetState, FleetWorkflow } from '@harness/contracts'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { RunningIcon } from '../../icons'
 import { Fold } from '../../Fold'
 import { Field, Toggle } from '../../Settings'
 import { SelectField } from '../../settings/DevicesParts'
+import { useInSight } from '../../settings/parts'
 import { projectOf, useWorkspace } from '../../workspace'
 import { fleetAction } from './store'
 import {
@@ -72,8 +73,11 @@ export function WorkflowForm({
     }
   }
 
+  const form = useRef<HTMLFormElement>(null)
+  useInSight(form)
   return (
     <form
+      ref={form}
       className="yl-set__form"
       aria-label={editing ? `Change ${editing.name}` : 'New workflow'}
       onSubmit={(e) => {
@@ -119,11 +123,13 @@ export function WorkflowForm({
       {editing?.webhook && (
         <p className="yl-set__note">Saving changes will turn off this workflow’s webhook.</p>
       )}
-      {failed && (
-        <p className="yl-set__note yl-set__note--error" role="alert">
-          {failed}
-        </p>
-      )}
+      <Fold>
+        {failed && (
+          <p className="yl-set__note yl-set__note--error" role="alert">
+            {failed}
+          </p>
+        )}
+      </Fold>
       <div className="yl-set__form-row yl-set__form-row--foot">
         <span className="yl-set__about">{problem}</span>
         <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>

@@ -18,7 +18,7 @@
  * card. Shown only with the engine, and only once the server has answered.
  */
 import { Fold } from '../Fold'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PrAction, PrMergeMethod, PrState, PullRequest } from '@yolren/contracts'
 import { ChoiceMenu, type Action, type Choice } from '../ChoiceMenu'
 import { actOnPr, METHOD_WORDS, readPr } from '../features/git/prs'
@@ -142,6 +142,21 @@ export function PrActions({
   const [menu, setMenu] = useState<{ which: 'method' | 'more'; fromKeys: boolean } | null>(null)
   const chip = useRef<HTMLButtonElement>(null)
   const more = useRef<HTMLButtonElement>(null)
+  // The question takes the place of the button that asks it: the keyboard goes there with it, and
+  // back to that button when nothing is merged.
+  const question = useRef<HTMLDivElement>(null)
+  const asker = useRef<HTMLButtonElement>(null)
+  const goBack = useRef(false)
+  const asked = ask !== null
+  useLayoutEffect(() => {
+    if (asked) question.current?.querySelector('button')?.focus({ preventScroll: true })
+    else if (goBack.current) asker.current?.focus({ preventScroll: true })
+    goBack.current = false
+  }, [asked])
+  const dontMerge = () => {
+    goBack.current = true
+    setAsk(null)
+  }
 
   useEffect(() => {
     if (!real()) return
@@ -352,6 +367,7 @@ export function PrActions({
               {line.act?.kind === 'merge' ? (
                 !ask && (
                   <button
+                    ref={asker}
                     className="yl-np__btn f-git-pr-go"
                     data-ink=""
                     disabled={busy}
@@ -376,13 +392,24 @@ export function PrActions({
             </div>
             <div className="yl-acc" data-open={ask ? '' : undefined} inert={!ask}>
               <div className="yl-acc__inner">
-                <div className="f-git-pr-ask" role="group" aria-label="Merge">
+                <div
+                  ref={question}
+                  className="f-git-pr-ask"
+                  role="group"
+                  aria-label="Merge"
+                  onKeyDown={(e) => {
+                    // Only out of the question: the page's own Escape goes back to the list.
+                    if (e.key !== 'Escape') return
+                    e.preventDefault()
+                    if (!busy) dontMerge()
+                  }}
+                >
                   <p className="yl-cm__confirm-text">
                     Merge #{pr.number} into {state.base}? {METHOD_WORDS[chosen].detail}.
                     {state.deletesBranch ? ` ${state.branch} is deleted after.` : ''}
                   </p>
                   <div className="yl-cm__confirm-actions">
-                    <button className="yl-cm__btn" disabled={busy} onClick={() => setAsk(null)}>
+                    <button className="yl-cm__btn" disabled={busy} onClick={dontMerge}>
                       Cancel
                     </button>
                     <button

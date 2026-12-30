@@ -9,7 +9,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { GitHubAccount, GitHubStatus } from '@yolren/contracts'
 import { Avatar } from '../Avatar'
-import { setGitHubPrefs, switchGitHub, useGitHubAccount, useGitHubPrefs } from '../connect'
+import {
+  setGitHubPrefs,
+  startGitHubSignIn,
+  switchGitHub,
+  useGitHubAccount,
+  useGitHubPrefs,
+  useGitHubSignIn,
+} from '../connect'
 import { Fold, FoldEach } from '../Fold'
 import { GitHubSignIn } from '../GitHubSignIn'
 import { GitHubIcon, RefreshIcon, RunningIcon } from '../icons'
@@ -52,6 +59,8 @@ function AccountRow({
   onUse: (login: string) => void
 }) {
   const here = switching === one.login
+  const signIn = useGitHubSignIn()?.step
+  const signingIn = signIn === 'starting' || signIn === 'code'
   return (
     <div className="yl-set__account">
       <div className="yl-set__line" data-big="">
@@ -87,6 +96,17 @@ function AccountRow({
             onClick={() => onUse(one.login)}
           >
             Use
+          </button>
+        )}
+        {/* With none signed in, the row under the accounts says it. */}
+        {!one.ok && status.state !== 'signed-out' && (
+          <button
+            className="yl-set__btn"
+            aria-label={`Sign in to ${one.login} again`}
+            disabled={switching !== null || signingIn}
+            onClick={startGitHubSignIn}
+          >
+            Sign in
           </button>
         )}
       </div>
