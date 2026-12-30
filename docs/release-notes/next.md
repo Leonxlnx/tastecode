@@ -178,7 +178,7 @@ hid, the defaults for new chats, unsent text in chat boxes, the code-wrap choice
 chats notify you, and the order you dragged projects and chats into in the sidebar.
 
 Different: an agent may now hand a part of its work to your other agents by itself, also if you
-never chose. If you had switched that off, it stays off.
+never chose. If you had switched that off, it stays off, and in Ask first it still asks each time.
 
 Not there yet: settings for font
 size, code font, accent colour, window background and your display name and picture. Not
