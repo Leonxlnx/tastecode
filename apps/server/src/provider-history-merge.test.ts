@@ -210,6 +210,96 @@ describe('reading a saved session again', () => {
     },
   )
 
+  it.each(Array.from({ length: 12 }, (_, seed) => seed))(
+    'keeps the turns before the part that was read, and follows that part (seed %i)',
+    async (seed) => {
+      const random = mulberry32(100 + seed)
+      const pick = (count: number) => Math.floor(random() * count)
+      let made = 0
+      const newTurn = (at: number, ended: boolean): Turn => {
+        const id = `turn-${++made}`
+        return { id, at, steps: [step(`${id}-prompt`, id, `Do ${id}`, 'user')], ended }
+      }
+      const turns = [1, 2, 3].map((at) => newTurn(at * 1000, true))
+      const store = newStore()
+      const window = new Window(store)
+      // The oldest turn was found last, so its rows come after those of the others.
+      store.mergeProviderHistory(THREAD, 'newer', entriesOf(turns.slice(1)))
+      store.mergeProviderHistory(THREAD, 'first', entriesOf(turns))
+      await window.read()
+      for (let revision = 0; revision < 40; revision += 1) {
+        // The next read goes on from one of the newest turns, and nothing before it changes.
+        const from = Math.max(0, turns.length - 1 - pick(2))
+        const named = new Set(turns.slice(from).map(({ id }) => `import:${id}`))
+        for (let changes = pick(4); changes >= 0; changes -= 1) {
+          const last = turns.at(-1)!
+          const any = turns[from + pick(turns.length - from)]!
+          switch (pick(8)) {
+            case 0:
+              last.ended = true
+              turns.push(newTurn(last.at + 1000, false))
+              break
+            case 1:
+              last.ended = !last.ended
+              break
+            case 2:
+              any.diff = `change ${++made}`
+              break
+            case 3:
+              if (any.steps.length > 2) any.steps.splice(1 + pick(any.steps.length - 1), 1)
+              break
+            case 4:
+              // Also the one it goes on from, and then every turn it has is a new one.
+              turns.pop()
+              if (turns.length <= from) turns.push(newTurn((from + 1) * 1000 + revision, false))
+              break
+            case 5:
+              any.steps.push(usage(1 + pick(50), random() < 0.5))
+              break
+            default:
+              any.steps.push(step(`step-${++made}`, any.id, `output ${made}`))
+          }
+        }
+        for (const { id } of turns.slice(from)) named.add(`import:${id}`)
+        const merged = await store.mergeProviderHistoryInSlices(
+          THREAD,
+          `r${revision}`,
+          entriesOf(turns.slice(from)),
+          { part: { turns: named, cut: new Set() }, proceed: () => true },
+        )
+        expect(merged.finished).toBe(true)
+        await window.read()
+
+        const once = newStore()
+        once.mergeProviderHistory(THREAD, 'once', entriesOf(turns))
+        const expected = show((await page(once)).events)
+        expect(show((await page(store)).events)).toEqual(expected)
+        expect(window.shown).toEqual(expected)
+        stores.pop()!.close()
+      }
+      expect(store.mergeProviderHistory(THREAD, 'whole', entriesOf(turns))).toBe(false)
+    },
+  )
+
+  it('keeps the oldest steps of a turn when a read holds only its newest ones', async () => {
+    const store = newStore()
+    const steps = Array.from({ length: 6 }, (_, at) => step(`step-${at}`, 'long', `output ${at}`))
+    const turn = (shown: DomainEvent[]): Turn => ({
+      id: 'long',
+      at: 1000,
+      steps: shown,
+      ended: false,
+    })
+    store.mergeProviderHistory(THREAD, 'whole', entriesOf([turn(steps.slice(0, 5))]))
+    await store.mergeProviderHistoryInSlices(THREAD, 'part', entriesOf([turn(steps.slice(3))]), {
+      part: { turns: new Set(), cut: new Set(['import:long']) },
+      proceed: () => true,
+    })
+    expect(show((await page(store)).events).items.map(([, text]) => text)).toEqual(
+      steps.map((_, at) => `output ${at}`),
+    )
+  })
+
   it('counts the tokens a report says now, not those it said before', () => {
     const store = newStore()
     const turn = (tokens: number): Turn => ({

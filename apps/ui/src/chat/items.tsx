@@ -103,6 +103,7 @@ import { WaitRing } from '../features/questions/WaitRing'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
+import { SaidAt } from './SaidAt'
 import { VoiceMessage } from '../features/voice/VoiceMessage'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
 import { useCommits, useRepo } from '../features/git/where'
@@ -1305,6 +1306,7 @@ export function UserMessage({
             </button>
           )}
         </div>
+        {!item.queued && <SaidAt at={item.at} />}
       </div>
       {item.queued && (
         <span className="yl-msg__note">{waits?.note ?? 'Goes when this turn ends'}</span>
@@ -1855,6 +1857,7 @@ export function Turn({
               {more?.(near)}
             </span>
           )}
+          <SaidAt at={item.ended} />
         </p>
       )}
       {checks}

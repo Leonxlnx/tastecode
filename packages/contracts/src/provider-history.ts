@@ -53,6 +53,32 @@ export type ProviderLiveSession = {
   fingerprint: string
 }
 
+/**
+ * What one read of a saved session took from it. Turns are named by the ids `events` give
+ * them. What it says nothing about is as the reads before it left it.
+ */
+export type ProviderHistoryRead = {
+  /** Whole turns as the session has them now, and the new work of those in `cut`. */
+  events: DomainEvent[]
+  /** The session has more before these turns, which earlier reads gave (`since`). */
+  later?: true
+  /** Turns among them that miss earlier items: what earlier reads gave of those stays. */
+  cut?: string[]
+  /** Those of `cut` that an earlier read gave already, so they are no new turns. */
+  known?: string[]
+  /** Turns an earlier read can have given that the session no longer has under that name. */
+  gone?: string[]
+  /** The same for single items of the turns in `cut`. */
+  goneItems?: string[]
+  /**
+   * The session goes on after these turns, with one that began at this time: one read holds
+   * only so much. Read on from `mark` for the rest.
+   */
+  until?: number
+  /** Passed as `since`, the next read goes on from here. Opaque to the server. */
+  mark?: string
+}
+
 export type ProviderHistorySource = {
   /**
    * The provider saves no times for its messages: those of `read()` only give their order.
@@ -73,6 +99,15 @@ export type ProviderHistorySource = {
     session: ProviderHistorySession,
     options?: { localTurnIds?: ReadonlySet<string> },
   ): Promise<DomainEvent[]>
+  /**
+   * The same for a session of any length: saved sessions reach many gigabytes, and one held
+   * whole ends the server. It reads on from `since`, the mark of a read whose events were all
+   * kept. Without one, or where that no longer tells, it begins at the session's beginning.
+   */
+  readOn?(
+    session: ProviderHistorySession,
+    options?: { localTurnIds?: ReadonlySet<string>; since?: string },
+  ): Promise<ProviderHistoryRead>
   /**
    * Read a native sub-agent's conversation without launching a provider. The server
    * supplies its stored parent item, never a client-provided path or transcript id.

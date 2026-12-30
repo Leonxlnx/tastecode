@@ -6,6 +6,7 @@ import path from 'node:path'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 import { isInstalled } from '@harness/proc'
 import { programFile } from '@harness/proc/locate'
+import { withoutOwnVariables } from '@harness/proc/own-environment'
 import { scrub } from './local-diagnostics.js'
 
 export const CRASH_AGENT_IDS = ['claude-code', 'codex', 'grok'] as const
@@ -258,6 +259,7 @@ export async function launchCrashAgent(
   await new Promise<void>((resolve, reject) => {
     const child = spawn(programFile(command, process.env, directory), args, {
       cwd: directory,
+      env: withoutOwnVariables(),
       detached: true,
       stdio: 'ignore',
       windowsHide: false,

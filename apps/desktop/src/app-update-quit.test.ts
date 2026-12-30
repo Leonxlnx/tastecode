@@ -42,6 +42,7 @@ function fixture(
     serverSupervisor,
     luneriHost,
     appIsQuitting: false,
+    runMark: { quit: vi.fn() },
     previewCaptures: { cancelAll: vi.fn() },
     browserPopups: { closeAll: vi.fn() },
     closeSideChat: vi.fn(),
@@ -120,6 +121,19 @@ describe('quit during an app update', () => {
       expect(context.appIsQuitting).toBe(true)
     },
   )
+
+  it('counts as a quit before the server is asked to end, which may have to be forced', async () => {
+    const order: string[] = []
+    const stop = vi.fn(() => {
+      order.push('server stop')
+      return new Promise<void>(() => {})
+    })
+    const { app, runMark } = fixture(() => {}, 'idle', { stop })
+    runMark.quit.mockImplementation(() => order.push('mark gone'))
+    app.quit()
+    await flush()
+    expect(order).toEqual(['mark gone', 'server stop'])
+  })
 
   it('destroys every pop-up window first, on every quit request, before the server stops', async () => {
     let finish!: () => void

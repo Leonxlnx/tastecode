@@ -195,6 +195,16 @@ describe('S070: Find across inline formatting and highlighted code spans', () =>
     expect(count()).toBe('None')
   })
 
+  it('passes over the times that are seen under the pointer alone', async () => {
+    await mountWith(
+      '<div><p>I am done</p><p><span class="yl-said-at"><time>10:12 AM</time></span></p></div>',
+    )
+
+    await type('am')
+    expect(count()).toBe('1/1')
+    expect(currentRange()?.startContainer.textContent).toBe('I am done')
+  })
+
   it('does not match across block boundaries or line breaks', async () => {
     await mountWith('<div><p>first para</p><p>second para</p><p>line one<br>line two</p></div>')
 

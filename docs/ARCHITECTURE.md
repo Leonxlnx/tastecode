@@ -119,6 +119,35 @@ _Rejected:_ a renderer `fetch` to Trecko (widens the CSP and puts the key in the
 Leaving the key in the server's environment (every child process would inherit it). Compiling
 the key into desktop main (main never needs it).
 
+### What the app knows about itself stays with it
+
+**A program the app starts is not told the app's own data folder, port, window or build.** The
+desktop shell gives its server those in `HARNESS_*` variables, and an agent, a terminal or a
+script that inherited them would point a copy of the app, its tests or `pnpm dev` at the user's
+real data. `packages/proc/src/own-environment.ts` names them once. `spawnOwned`, which `spawnCli`,
+git and every adapter go through, leaves them out of a child's environment; terminals and the few
+direct starts of the desktop shell call the same function. The server keeps them in its own
+`process.env`, where some are read late, and so do its worker threads.
+
+- A variable is left out only while it has the value this process has. What is handed over on
+  purpose arrives: `HARNESS_WORKSPACE_PATH`, a token for one program, or an agent's own
+  environment in Settings, which may name another `HARNESS_DATA_DIR`.
+- Who set it does not matter. A `HARNESS_DATA_DIR` chosen for the headless server is that
+  server's folder, and a copy started by one of its agents must not open it either. A value in a
+  shell's profile still counts in a terminal, because that shell reads the profile itself.
+- A part of the app itself says `ownProgram` and gets everything (the background host).
+- Names that merely start alike pass, since other products use `HARNESS_` too. A test fails when
+  the sources read a name that is not in the list.
+- `PWD` goes too: the shell sets it to the data folder for its server, and a child has a folder of
+  its own.
+
+The tests keep to the same rule. `tools/vitest/config.ts`, which every package that can reach the
+app's data uses, drops these variables and points the data and settings folders at a temporary
+folder before Vitest starts a process.
+
+_Rejected:_ deleting them from the server's `process.env` (late readers would silently fall back
+to the usual folder). Dropping everything that starts with `HARNESS_`.
+
 ### Phones connect over an end-to-end encrypted link
 
 **A paired phone is one more client of the same protocol, reached directly over the local
@@ -1878,3 +1907,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-28 | Voice messages: a recording from the chat box goes to a model that hears audio as the recording itself, on by default with a setting.                                                                                                                                                                     |
 | 2026-12-29 | A silent connection is given up only when the server answers on a second one; prompts are sent again by name and done once (`AnswerBook`), and time limits count the time the app really ran.                                                                                                             |
 | 2026-12-29 | Stop ends the turn in the window at once and counts from a prompt's arrival; `thread.prepare` brings a chat's agent back while its next message is written; a chat's account can change during a turn.                                                                                                    |
+| 2026-12-30 | Programs the app starts no longer inherit its own data folder, port and other variables (`own-environment.ts`), and the repository's tests never open the real data folder.                                                                                                                               |

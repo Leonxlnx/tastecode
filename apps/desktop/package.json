@@ -72,6 +72,7 @@
       "package.json",
       "!node_modules/@harness/*/src{,/**/*}",
       "!node_modules/@harness/*/tsconfig*.json",
+      "!node_modules/@harness/*/vitest.config.ts",
       "!node_modules/@harness/*/*.tsbuildinfo",
       "!node_modules/@harness/*/dist/**/*.d.ts",
       "!node_modules/@harness/*/dist/**/*.bench.js",

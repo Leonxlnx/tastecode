@@ -22,7 +22,6 @@ import { logoFor, useAgents } from '../agents'
 import { ChatIcon, ProfileIcon, RunningIcon } from '../icons'
 import { AgainIcon, HandOnIcon } from './RowIcons'
 import { ProviderLogo } from '../ProviderLogo'
-import { PRODUCT_NAME } from '../product'
 import { Heading, Toggle } from '../Settings'
 import {
   adoptAccount,
@@ -160,7 +159,7 @@ function HowTheyWork({
               <Toggle
                 icon={<AgainIcon />}
                 label="Continue after a restart"
-                info={`Work handed to other agents goes on when ${PRODUCT_NAME} opens again`}
+                info="Chats go on after a crash, sub-agents after any restart"
                 on={goOn}
                 onChange={letHelpersGoOn}
               />

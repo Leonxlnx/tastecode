@@ -1193,6 +1193,7 @@ export class ChatMirror {
         kind: 'turn',
         state,
         ms,
+        ...(to !== undefined ? { ended: to } : {}),
         ...(tokens > 0 ? { tokens } : {}),
         files,
         ...(state === 'failed' && why ? { error: why } : {}),
@@ -1220,7 +1221,7 @@ export class ChatMirror {
     const row = this.rowAt(rowId)
     if (row?.kind !== 'turn') return
     const ms = Math.max(0, completedAt - ended.from)
-    this.put({ ...row, ms })
+    this.put({ ...row, ms, ended: completedAt })
     this.tell({ worked: this.info.worked + ms - row.ms })
   }
 
