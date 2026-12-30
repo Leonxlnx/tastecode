@@ -327,12 +327,11 @@ describe('as it was left', () => {
   const beside = (chat: string | null) =>
     act(async () => root.render(<SideChatPane active chat={chat} close={() => {}} />))
   /** The app closes: nothing is taken down, the page is just gone. The next one starts anew. */
-  const restart = () => {
+  const restart = async () => {
     const kept = localStorage.getItem('yolren.sidechat.up')
-    return act(async () => root.unmount()).then(() => {
-      if (kept) localStorage.setItem('yolren.sidechat.up', kept)
-      root = createRoot(host)
-    })
+    await act(async () => root.unmount())
+    if (kept) localStorage.setItem('yolren.sidechat.up', kept)
+    root = createRoot(host)
   }
   const type = (words: string) =>
     act(async () => {
