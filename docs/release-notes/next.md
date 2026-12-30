@@ -36,25 +36,25 @@ pasted into the release body of v0.6.0.
   agents you use, how it should look, when to notify you and which chats to bring along. One press
   installs an agent and goes on to its sign-in. On a Mac it is a small window of Liquid Glass that
   grows into Syntax. Skip it whenever you like; Settings › General replays it.
-- **Chats.** Code in replies is coloured by language, with Wrap and Copy. Pictures an agent
-  names in its reply show in the chat and open in a viewer. A chat shows that it is working
-  from the moment you send, and Stop works from then on, also while you write. A message you send
-  while your computer is busy or the connection drops goes on by itself. Messages waiting for the
-  running turn can be sent now, edited or removed. A chat can be restored to before a message, with
-  Undo; only the files that chat changed are put back. What you typed in a chat box stays with that
-  chat, also after a restart. A chat can be copied as Markdown from its menu in the sidebar.
-  Web links in replies open in the app's Browser, and file names open in Files at their line.
-  Agents can draw charts, steps and comparisons in the chat. Answers stream in at an even pace,
-  and read from the right in Arabic, Hebrew and Persian. A step says the command itself, not the
-  shell that runs it, and every agent's tools read as plain words. An agent may think for as long
-  as it needs: the chat says that something is wrong only when that is known, a command past its
-  time limit, with Stop beside it, or no internet connection. A turn cut off by closing Syntax can
-  be continued with one click. Chats that a crash or an update cut off go on by themselves when
-  Syntax is open again within 12 hours, but not after you quit, and not a chat you stopped. So
-  Update now no longer has to stop your chats: it says how many go on and how many wait for you.
-  Settings › Agents › Continue after a restart turns that off. Point at a message to see when it
-  was sent, or at an answer to see when it ended. New chat says when no agent is set up yet, and a
-  chat of an agent this version doesn't offer stays readable and says so.
+- **Chats.** Code in replies is coloured by language, with Wrap and Copy. Pictures an agent names
+  in its reply show in the chat and open in a viewer. A chat shows that it is working from the
+  moment you send, and Stop works from then on, also while you write. A message you send while
+  your computer is busy or the connection drops goes on by itself. Messages waiting for the
+  running turn can be sent now, edited or removed. A chat can be restored to before a message,
+  with Undo; only the files that chat changed are put back. What you typed in a chat box stays
+  with that chat, also after a restart or a crash. A chat can be copied as Markdown from its menu
+  in the sidebar. Web links in replies open in the app's Browser, and file names open in Files at
+  their line. Agents can draw charts, steps and comparisons in the chat. Answers stream in at an
+  even pace, and read from the right in Arabic, Hebrew and Persian. A step says the command
+  itself, not the shell that runs it, and every agent's tools read as plain words. An agent may
+  think for as long as it needs: the chat says that something is wrong only when that is known, a
+  command past its time limit, with Stop beside it, or no internet connection. A turn cut off by
+  closing Syntax can be continued with one click. Chats that a crash or an update cut off go on by
+  themselves when Syntax is open again within 12 hours, but not after you quit, and not a chat you
+  stopped. So Update now no longer has to stop your chats: it says how many go on and how many
+  wait for you. Settings › Agents › Continue after a restart turns that off. Point at a message to
+  see when it was sent, or at an answer to see when it ended. New chat says when no agent is set
+  up yet, and a chat of an agent this version doesn't offer stays readable and says so.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Voice dictation is in the chat
   box. `/status` shows the chat's account, limits and context, and `/goal` keeps
   a goal in sight. Pick the account a chat runs on right in the chat box, also while its agent
@@ -77,13 +77,13 @@ pasted into the release body of v0.6.0.
   and an agent gets the time it needs to start on a busy computer.
 - **Subagents and background tasks.** The subagents an agent starts show in its chat and in the
   Subagents panel (Ctrl Shift H, ⇧⌘H on Mac): those at work on top, each with what it does now,
-  under them the ones that ended, by the message they were started for. Go to one's place in the
-  chat, or stop one or all where the agent can do that (Claude Code and Codex). They can run on
-  another account of the same agent, with a switch in Settings. The Background tasks panel (Ctrl
-  Shift T, ⇧⌘T on Mac) is ordered by time: what runs now, the chat's to-do list, then what ended
-  by day, also after a restart. A task that failed says so, with the reason where there is one,
-  whichever chat it belongs to; where an agent doesn't say how a task ended, it has no check mark.
-  Open a task to see what it printed last.
+  under them the ones that ended, by the message they were started for. One you stopped says so
+  and isn't called failed. Go to one's place in the chat, or stop one or all where the agent can
+  do that (Claude Code and Codex). They can run on another account of the same agent, with a
+  switch in Settings. The Background tasks panel (Ctrl Shift T, ⇧⌘T on Mac) is ordered by time:
+  what runs now, the chat's to-do list, then what ended by day, also after a restart. A task that
+  failed says so, with the reason where there is one, whichever chat it belongs to; where an agent
+  doesn't say how a task ended, it has no check mark. Open a task to see what it printed last.
 - **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
   in a private checkout, and commit, push and open a pull request from Changes. Changes says
   when Git isn't installed, and offers Start a repository here in a folder without one. A new
@@ -155,8 +155,8 @@ pasted into the release body of v0.6.0.
   a waiting message can be read, and notices show while the sidebar is closed. Settings says what
   went wrong next to where it did, and Escape leaves the form you are in before it closes
   Settings. Lists, menus and wide tables fade out softly where there is more to see. Times read
-  the same in the sidebar, the right panel and the lists. The next schedule stands first, and
-  Search says while it is still looking.
+  the same in every list, and shorter in the sidebar, so that names have room. The next schedule
+  stands first, and Search says while it is still looking.
 
 ## Fixes
 
@@ -190,9 +190,13 @@ pasted into the release body of v0.6.0.
 - A Codex session that ran for weeks, with a file of many gigabytes, no longer fills the memory
   until everything stops. Syntax reads it in parts until all of it is in the chat, and a message
   you send meanwhile doesn't wait for that.
+- Codex sessions that Codex has compressed, which it does with those nobody used for a week, can
+  be brought in, read and continued.
 - Going back to before a message in a very long chat holds up your other chats far less. Moving
   such a chat to another agent, or opening a side chat from it, no longer takes all of it into
   memory: the agent gets the newest part, and what you asked first.
+- On a Mac, agents are found in folders that only your terminal knew, such as those of MacPorts
+  and Nix or one of your own.
 - Agents, terminals and scripts no longer get Syntax's own variables, such as its data folder and
   its port.
 - Searching a very large history for a common word no longer holds up everything else.
@@ -225,7 +229,8 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
-- Rarely, a program an agent started keeps running after Syntax quits.
+- Rarely, a program an agent started keeps running after Syntax quits. When Syntax itself is ended
+  by force on a Mac, its agents and their commands can run on until it starts again.
 - The first time Syntax reads a very long Codex session can take some minutes. Until then its chat
   shows what it had, or its oldest part, and closing Syntax meanwhile can make the reading start
   over.
@@ -271,10 +276,11 @@ SHA-256:
 
 ## Not yet verified
 
-QA ran on unpacked Windows builds (`dist:dir`, the dev edition, which offers every provider)
-with copies of real data. Nothing below was seen working in a release-edition installer
-(`dist:release`), nor after a real update of an installed 0.5.1 through its updater. macOS was
-not tested at all. Drop a line from the notes if it is not seen working before the release.
+QA ran on unpacked Windows builds (`dist:dir`, the dev edition, which offers every provider) with
+copies of real data. Nothing below was seen working in a release-edition installer
+(`dist:release`), nor after a real update of an installed 0.5.1 through its updater. macOS was not
+tested at all in that QA; what was seen on it since stands below under 2026-12-30. Drop a line
+from the notes if it is not seen working before the release.
 
 - Added on 2026-12-14 from what merged into `dev` in the nights to December 13 and 14 (#2866
   to #2880, #2882, #2884 to #2889, #2895, #2896, #2899, #2900, #2878): the Browser's
@@ -385,35 +391,39 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   now.
 
 - Added on 2026-12-30 from the work on a tester's feedback, which has no pull request numbers yet.
-  Seen: its tests and pictures of demo builds. Not seen: any of it in a packaged app. The sound of
-  a notification was not heard on a real Mac or a real Linux desktop, and no notification was
-  shown there; what is known of both comes from Electron's source. The errors the server goes on
-  after were made in tests, and the 5 GB history of the search line was a stand-in. The prices
-  were read from the makers' pages on 2026-12-30; that GPT-5.6 Sol's went up with December is from
-  a reported mail to customers, the page says no date.
-- Chats that go on by themselves (2026-12-30) were seen on Windows only, with a stand-in agent,
-  the built server and a script in the place of the app's shell: the server ended by force, the
-  shell and the server ended at once, a quit, and a server of an older build ended in order for an
-  update. A real crash of the app, a real shutdown or power cut and a real update were not tried,
-  and nothing of it on a Mac. Update now was seen in a demo build. That waiting messages follow
-  the turn that goes on has unit tests only. 0.5.1 leaves no mark that it was updated, so after
-  the update from it the chats it cut off wait with Continue.
-- Very long chats (2026-12-30): the built server read a copy of a real Codex session of 12.3 GB,
-  without Electron and without the window. It took about 4 min 15 s and 2.0 GB of memory at most;
-  the older server ran out of memory on it after 3 minutes. Nothing was missing or doubled.
-  Afterwards the server kept about 1.5 GB until its next start, and the first older page of that
-  chat took 15 to 19 s, once. The parts are smaller since: on made-up sessions that needs less
-  memory, and the real one was not read again. Going back, moving and side chats were measured
-  with made-up chats of up to 700 MB only.
+  Seen: its tests, pictures of demo builds, and packaged test builds with stand-in agents, started
+  as unpacked folders: on Windows, and on GitHub's hosted Macs with macOS 26, Apple silicon and
+  Intel. Not seen when this was written: a real agent, a real sign-in, a signed Mac build, an
+  installer that updates an app in use, a Retina screen, older versions of macOS. No banner of a
+  notification was seen on a Mac (the hosted ones show none), and its sound was not heard on a
+  real Mac or a real Linux desktop. The errors the server goes on after were made in tests, and
+  the 5 GB history of the search line was a stand-in. The prices were read from the makers' pages
+  on 2026-12-30; that GPT-5.6 Sol's went up with December is from a reported mail to customers,
+  the page says no date.
+- Chats that go on by themselves (2026-12-30) were seen in packaged test builds with stand-in
+  agents, on Windows and on hosted Macs: the server ended by force, the whole app ended by force,
+  a quit. On Windows also an older build replaced by a newer one, as folders, not by the
+  installer. A real shutdown, a power cut and a real update were not tried. On a Mac an update
+  could hang at Restarting until a small window was closed; the repair was seen with a stand-in
+  for the updater only. 0.5.1 leaves no mark that it was updated, so after the update from it the
+  chats it cut off wait with Continue.
+- Very long chats (2026-12-30): the built server, without Electron and without the window, read a
+  copy of a very long real Codex chat. Where the chat was in Syntax already, the whole reading
+  took about a minute, and seven before what one part knows was kept for the next; brought in from
+  nothing it took about two. The older server ran out of memory on that chat after 3 minutes. That
+  the message after a restore and its Undo no longer waits for all of it was measured with a
+  made-up chat. Going back, moving and side chats were measured with made-up chats of up to 700 MB
+  only.
 - That programs no longer get Syntax's own variables (2026-12-30) was seen with stand-in programs,
-  not in a running app. A copy of Syntax started without any variables still takes the usual data
-  folder and port.
+  and in the Terminal of a packaged test build on a hosted Mac. A copy of Syntax started without
+  any variables still takes the usual data folder and port.
 - What changed in the chat, the chat box, the sidebar, the right panel and the pages late on
   2026-12-30 was seen in demo builds in a browser on Windows, with made-up chats. No real agent
   was asked: stopping a subagent of Claude Code or Codex, a Claude Code workflow at work, a Codex
   turn that runs its tools from a script and a command past its limit are stand-ins. A real
-  sign-in, a real merge and a real loss of the network were not tried, and macOS was not looked
-  at.
+  sign-in, a real merge and a real loss of the network were not tried. The repairs of the same
+  evening (stopped subagents, steps nobody allowed, a fast answer followed to its end, shorter
+  times in the sidebar) have tests, and the last two were seen in a demo build.
 - How a background task ended (2026-12-30) was seen in tests and demo builds with made-up tasks,
   for Claude Code, Codex and Grok; Cursor reports no background tasks. No end of a command that a
   real Claude Code left running was recorded, and no live message of Grok's with one. If the real
@@ -428,10 +438,15 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   your picture and the text size in chats have their settings now; the name, picture and theme of
   0.5.1 are not read (`apps/ui/src/features/upgrade/classic-settings.ts`). None of the three was
   tried in a running app for these notes.
+- Agents from folders only the terminal knew (2026-12-30) were seen on hosted Macs with stand-ins
+  for Claude Code and Codex, found and started. Compressed Codex sessions were made-up ones,
+  packed the way Codex does it by its source; one of a real Codex was neither read nor continued.
 - Left out of the notes on purpose, as they are in the developer edition only: the 19 agents
-  through ACP and "Add your own" in Settings › Agents. Installing one of them and signing in to
-  it through the app's own terminal was not seen in a packaged app, and eight of them (Cline,
-  goose, Junie, Kiro, Muse Code, GitLab Duo, Poolside, Stakpak) were never asked for real.
+  through ACP and "Add your own" in Settings › Agents. They were walked in a packaged test build
+  on Windows with stand-ins: install, sign in, chat, approve, stop, restart. What that found is
+  repaired since, such as chats that could not go on after a restart, but was not walked again in
+  a packaged build. No real one was started for it, and eight of them (Cline, goose, Junie, Kiro,
+  Muse Code, GitLab Duo, Poolside, Stakpak) were never asked for real.
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
   written from the pull requests' descriptions, not from a QA run: none of them was checked
@@ -566,6 +581,8 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | How a background task ended                                             | tester feedback, 2026-12-30; `apps/server/src/task-ends.ts`                                |
 | Soft edges                                                              | tester feedback, 2026-12-30; `apps/ui/vite.config.ts` (`cssTarget`)                        |
 | Known problems read again; Cursor and Ask first                         | `packages/adapter-cursor/src/capabilities.ts`; `apps/ui/src/panel/Browser.tsx`             |
+| Compressed Codex sessions                                               | tester feedback, 2026-12-30; `packages/adapter-codex/src/compressed-rollout.ts`            |
+| Agents only the terminal knew                                           | tester feedback, 2026-12-30; `packages/proc/src/login-path.ts`                             |
 | Many small things                                                       | tester feedback, 2026-12-30; `apps/ui/src/features/composer`, `settings`, `when.ts`        |
 
 ## Wording choices left to you

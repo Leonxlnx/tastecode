@@ -711,6 +711,15 @@ Restarted runtimes receive both ids and must return the original TasteCode id; t
 used only at that adapter's resume boundary. A provider that never reported one fails with a
 recoverable new-chat instruction rather than passing a synthetic TasteCode id to the provider.
 
+**What an agent behind ACP lacks, the app does for it.** One without `session/load` is told to the
+server as a saved session that is gone, so the chat goes on in a new session that gets the
+conversation, and says so. The protocol has no word for a command left running after a turn: it is
+told from the agent's own processes (`left-running.ts`), is a background task like any other, and
+keeps the runtime from being let go as idle. Where an agent offers no lasting permission, the app
+keeps "Always this session" itself, for exactly that command or file, until the session ends or
+the access level changes. A model is chosen through the session's config option, or with
+`session/set_model` where an agent lists its models the older way.
+
 **Completed resumable runtimes are a hardware-scaled warm LRU.** Each attached adapter can own a
 child process, so keeping every completed thread attached makes idle memory grow without a bound.
 TasteCode keeps one warm idle runtime per 8 GiB of RAM, with a floor of two and a ceiling of six,
@@ -978,6 +987,25 @@ rows, copies supported attachments and recovers messages missing from the turn l
 Background rescans stay cheap: Codex reuses indexed transcript file stats for up to 60 seconds
 while its state index is unchanged, and Grok keeps a parsed session summary until the file's
 size or modification time changes.
+
+**A long Codex session is read in parts, and a part leaves the next one what it knows.** Codex can
+work in one session for weeks; held at once, such a file takes more memory than the server has.
+From 64 MB on it is read from its beginning in parts of whole turns, about 16 million characters
+of steps in each, and a turn too long for its part is read to its end once. A message calls the
+reading off, which goes on after its turn. The merge has to know which rows the chat has already,
+from when they are and which of them are its own. Looked up before every part, that read the whole
+chat from the database each time, 28 GB for a made-up session of 8.6 GB. It is handed on now
+(`ProviderHistoryPart.rows`, `localHistory`), with the count of the rows and the sum of their
+numbers: if those differ, something else changed the chat, and all is looked up again. _Rejected:_
+parts of 64 million characters. They were faster only while every part looked everything up, and
+hold about 350 MB more.
+
+**A session Codex compressed counts as the plain one it was.** Codex packs a rollout nobody wrote
+to for a week into `.jsonl.zst` and unpacks it itself once the thread goes on. Our reader keeps
+its plain name, size and time (`compressed-rollout.ts`), so packing alone has no chat read and no
+usage counted again. The only way to a place in such a file is through all before it: one read in
+parts stays open between them, for a minute, and at most two do. Node takes a cut-off file for a
+whole one, so the frames are followed here and a damaged file is named.
 
 **Checkpoints are git**, captured on turn start and completion. Correct, inspectable with
 tools users already trust, identical across every engine. Non-git directories fall back to a
@@ -1347,8 +1375,8 @@ warm-up sheet it already draws. _Rejected:_ giving the glyph a font of its own (
 different).
 
 **The build names the browsers it writes style sheets for.** Without `build.cssTarget` it joined
-`animation-timeline` into the short form of `animation`, which Chromium drops whole: every soft edge was in the source and in no built app. `styles/built.css.test.ts` looks at the built
-sheet.
+`animation-timeline` into the short form of `animation`, which Chromium drops whole: every soft
+edge was in the source and in no built app. `styles/built.css.test.ts` looks at the built sheet.
 
 **Opening a chat reads tool output once, by jumps.** The end of a tool result's JSON is found by
 jumping from one quote or bracket to the next, not character by character, and a completed file
@@ -1944,3 +1972,5 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-30 | How a background task ended comes from its agent for every chat, and the last 50 ends are kept (`task-ends.ts`).                                                                                                                                                                                          |
 | 2026-12-30 | Chats that a crash or an update cut off go on by themselves, each at most twice an hour (`go-on-after-crash.ts`).                                                                                                                                                                                         |
 | 2026-12-30 | The build names the browsers its style sheets are for (`build.cssTarget`): what follows scrolling was dropped from every built app.                                                                                                                                                                       |
+| 2026-12-30 | A long Codex session read in parts hands on what it knows of the chat's rows, and sessions Codex compressed are read as the plain ones they were (`compressed-rollout.ts`).                                                                                                                               |
+| 2026-12-30 | An agent behind ACP that cannot load a saved session goes on in a new one with the conversation; the commands it leaves running are told from its processes (`left-running.ts`).                                                                                                                          |
