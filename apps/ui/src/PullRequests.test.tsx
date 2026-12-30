@@ -750,8 +750,9 @@ describe('everything that can be done on a pull request’s page', () => {
     await openRow(pr)
     await click(button('More'))
     await click(
-      [...document.querySelectorAll('.yl-dd__tray [role="button"]')].find((one) =>
-        one.textContent?.includes('Close pull request'),
+      // No dots after it: it asks in place.
+      [...document.querySelectorAll('.yl-dd__tray [role="button"]')].find(
+        (one) => one.textContent === 'Close pull request',
       ),
     )
     expect(pr.state).toBe('open')
