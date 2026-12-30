@@ -129,10 +129,10 @@ describe('your agent’s phrases', () => {
     await act(async () =>
       setFace({ words: Array.from({ length: MOST_PHRASES }, (_, i) => `phrase ${i}`) }),
     )
-    expect(host.querySelector('.f-says__add, .f-about')).toBeNull()
+    expect(host.querySelector('.f-says__add, .f-wants')).toBeNull()
     expect($('.f-says__note').textContent).toBe('The list is full. Remove one to add another.')
     await click('.f-say .f-corner')
-    expect($('.f-says__suggest, .f-about')).not.toBeNull()
+    expect($('.f-says__suggest, .f-wants')).not.toBeNull()
     expect($('.f-says__note')).toBeNull()
   })
 })

@@ -67,7 +67,7 @@ function About({
       <form
         ref={form}
         id={SUGGEST_FORM}
-        className="f-say f-about"
+        className="f-say f-wants"
         onSubmit={(e) => {
           e.preventDefault()
           send()

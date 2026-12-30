@@ -775,24 +775,25 @@
 }
 
 /* What the agent's are to be about: "about" is there already, like "I want" over a drawing. */
-.f-about {
-  align-items: center;
+.f-wants {
+  align-items: baseline;
   padding-left: 12px;
   cursor: text;
 }
 
-.f-about > span {
+.f-wants > span {
   color: var(--nd-text);
 }
 
-.f-about > input {
+.f-wants > input {
   min-width: 68px;
   max-width: 220px;
   padding: 0 6px 0 5px;
   text-align: left;
 }
 
-.f-about > .f-who {
+.f-wants > .f-who {
+  align-self: center;
   height: 24px;
   max-width: 170px;
   margin: 0 2px 0 4px;
