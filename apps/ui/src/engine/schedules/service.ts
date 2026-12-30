@@ -91,6 +91,7 @@ export function scheduleView(schedule: Schedule): ScheduledChat {
                   at: last.at,
                   chat: last.threadId,
                   ...(last.manual ? { manual: true } : {}),
+                  ...(last.over ? { over: true as const } : {}),
                 }
               : {
                   outcome: 'skipped' as const,

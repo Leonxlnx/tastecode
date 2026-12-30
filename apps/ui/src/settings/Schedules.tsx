@@ -352,9 +352,10 @@ function ScheduleRow({
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
   const { progress, steps } = schedule
-  /** One without steps has no `progress`: the chat it started last says whether that is at work. */
+  /** One without steps has no `progress`: the chat it started last says whether that is at work,
+      until its run is over and the chat is the person's. */
   const { last } = schedule
-  const chat = useSummary(last?.outcome === 'started' ? last.chat : null)?.state
+  const chat = useSummary(last?.outcome === 'started' && !last.over ? last.chat : null)?.state
   const works = chat === 'running' || chat === 'waiting'
   /** Its one time has come: nothing more does, and there is nothing to pause. */
   const over = !schedule.paused && schedule.next === undefined && schedule.when.kind === 'once'
