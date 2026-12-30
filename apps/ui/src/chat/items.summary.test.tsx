@@ -51,6 +51,14 @@ describe("a group of steps' closed header", () => {
     )
   })
 
+  it('says that you were asked, not that a tool was used', () => {
+    const ask = row({ tool: 'other', title: 'Ask a question' })
+    expect(summary([ask])).toBe('Asked you a question')
+    expect(summary([row({ tool: 'run', title: 'Run', detail: 'ls' }), ask, ask])).toBe(
+      'Ran 1 command, asked you 2 questions',
+    )
+  })
+
   it('says how many of the subagents failed, and calls a workflow a workflow', () => {
     const agent = (over: Partial<Tool> = {}) => row({ tool: 'agent', title: 'Subagent', ...over })
     expect(summary([agent(), agent(), agent({ state: 'failed' })])).toBe(
