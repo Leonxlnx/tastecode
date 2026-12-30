@@ -53,12 +53,14 @@ export function stepOf(items: readonly ChatItem[], task: string, from = 0): Step
 /** Whether a step was cut off as its turn ended, rather than ending by itself. */
 export function cutOff(items: readonly ChatItem[], step: Step): boolean {
   if (step.ms !== undefined || step.exit !== undefined || step.why) return false
+  // The first end after it is its own turn's: others can have come since.
+  let end: Extract<ChatItem, { kind: 'turn' }> | undefined
   for (let at = items.length - 1; at >= 0; at--) {
     const item = items[at]!
-    if (item.id === step.id) return false
-    if (item.kind === 'turn') return item.state === 'stopped' || step.state === 'failed'
+    if (item.id === step.id) break
+    if (item.kind === 'turn') end = item
   }
-  return false
+  return end !== undefined && (end.state === 'stopped' || step.state === 'failed')
 }
 
 function names(output: string, task: string): boolean {
