@@ -460,7 +460,12 @@ export class ProviderHistory {
   }
 
   /** Native child history is read on demand; it never starts or resumes an engine. */
-  async readSubagentTranscript(threadId: string, itemId: string): Promise<Item[]> {
+  /** `leftOut` is told how many older items a very long conversation has. */
+  async readSubagentTranscript(
+    threadId: string,
+    itemId: string,
+    leftOut?: (items: number) => void,
+  ): Promise<Item[]> {
     const thread = this.store.thread(threadId)
     if (!thread) throw new Error('Thread not found')
     const item = this.store.itemSnapshot(threadId, itemId)
@@ -505,6 +510,7 @@ export class ProviderHistory {
             revision: '',
           },
       item,
+      ...(leftOut ? ([leftOut] as const) : []),
     )
   }
 

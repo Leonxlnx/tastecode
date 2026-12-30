@@ -3423,9 +3423,13 @@ export function startServer(
         const p = parseParams(method, params)
         // Reading saved children needs no version probes, import scan or live runtime.
         const history = await (providerHistory ??= loadHistoryService())
-        const items = await history.readSubagentTranscript(p.threadId, p.itemId)
-        const omitted = items.length - SUBAGENT_TRANSCRIPT_ITEMS
-        return omitted > 0 ? { items: items.slice(omitted), omitted } : { items }
+        let omitted = 0
+        const items = await history.readSubagentTranscript(p.threadId, p.itemId, (count) => {
+          omitted = count
+        })
+        const more = Math.max(0, items.length - SUBAGENT_TRANSCRIPT_ITEMS)
+        omitted += more
+        return omitted > 0 ? { items: items.slice(more), omitted } : { items }
       }
 
       case 'thread.undoTurnChanges': {

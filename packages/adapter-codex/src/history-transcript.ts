@@ -421,6 +421,23 @@ export function codexHistoryParser(
     },
     /** About how many characters are held. */
     weight: () => held,
+    /**
+     * Lets the oldest work of all turns go until at most `most` characters are held, and
+     * prompts only where that is not enough. Returns how many items less that shows.
+     */
+    keepNewest(most: number): number {
+      let less = 0
+      const itemsOf = (saved: SavedTurn) => turnItems(saved, session.workspacePath).length
+      for (const stays of [framesTurn, () => false])
+        for (const saved of turns) {
+          if (held <= most) return less
+          if (saved.entries.length === 0) continue
+          const before = itemsOf(saved)
+          cutTurn(saved, held - most, stays)
+          less += before - itemsOf(saved)
+        }
+      return less
+    },
     /** What `events`, once they were taken, do not say themselves. */
     missing: () => {
       const earlier = turns.filter(({ before }) => before)

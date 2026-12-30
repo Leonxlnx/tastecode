@@ -427,9 +427,12 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     live() {
       return liveCodexSessions(home, known.values(), liveCache)
     },
-    readSubagentTranscript(_session, item) {
+    async readSubagentTranscript(_session, item, leftOut) {
       const id = item.subagent?.transcriptId ?? item.subagent?.id
-      return id ? readCodexSubagentTranscript(home, id) : Promise.resolve([])
+      if (!id) return []
+      const read = await readCodexSubagentTranscript(home, id, options.heldCharacters)
+      if (read.leftOut) leftOut?.(read.leftOut)
+      return read.items
     },
     dispose() {
       known.clear()

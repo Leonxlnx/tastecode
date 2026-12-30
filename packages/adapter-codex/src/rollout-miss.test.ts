@@ -24,7 +24,7 @@ it('shares and revalidates misses in the dated trees and state index', async () 
       .join('\n')
     const byIndex = path.join(folder, 'different-name.jsonl')
     await writeFile(byIndex, body)
-    const read = () => readCodexSubagentTranscript(root, child)
+    const read = async () => (await readCodexSubagentTranscript(root, child)).items
     const reads = vi.mocked(readdir)
     reads.mockClear()
     const walks = () =>
