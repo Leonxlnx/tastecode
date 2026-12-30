@@ -1,8 +1,10 @@
 import type { ProviderStatus } from '@harness/contracts'
 
-/** Whether something is there that a window was not told: an agent, or another version of one. For
-    the agents that share an entry its version says their names. */
-const isNews = (told: readonly ProviderStatus[], now: readonly ProviderStatus[]) =>
+/** Whether agents are there now that a window was not told of: one more, or another version of
+    one. For the agents that share an entry its version says their names. Nothing is news before
+    the first listing. */
+export const newAgents = (told: readonly ProviderStatus[], now: readonly ProviderStatus[]) =>
+  told.length > 0 &&
   now.some((one) => {
     const before = told.find((entry) => entry.id === one.id)
     if (!before || before.installed !== one.installed) return true
@@ -27,6 +29,5 @@ export async function agentsOnNewPath(deps: {
   await deps.look()
   deps.forget()
   const now = await deps.look()
-  const told = deps.told()
-  if (told.length > 0 && isNews(told, now)) deps.changed()
+  if (newAgents(deps.told(), now)) deps.changed()
 }

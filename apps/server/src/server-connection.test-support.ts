@@ -36,6 +36,8 @@ export const state = {
   /** The hooks the server gave the history service. */
   historyHooks: undefined as { changed: (threadIds: string[]) => void } | undefined,
   prewarmed: 0,
+  /** What the next listings of the agents find, in order. */
+  listings: [] as object[][],
   /** How often the last of the jobs a start leaves for later ran. */
   startWorkDone: 0,
   recovered: 0,
@@ -522,6 +524,7 @@ vi.mock('./providers.js', () => ({
   prewarmProviders: () => {
     state.prewarmed += 1
   },
+  detectProviders: async () => state.listings.shift() ?? [],
   launchCommandFor: async (provider: string) => `${provider} login`,
   // The launch scan's saved reads are covered in providers.test.ts.
   keepScanIn: () => undefined,

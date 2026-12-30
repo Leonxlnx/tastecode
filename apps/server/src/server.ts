@@ -48,7 +48,7 @@ import {
   selectedProviderShellCommand,
   updateProviderExecutablePath,
 } from './provider-executable-paths.js'
-import { agentsOnNewPath } from './agents-on-new-path.js'
+import { agentsOnNewPath, newAgents } from './agents-on-new-path.js'
 import { AnswerBook } from './answer-book.js'
 import { endLeftOverAgents, leftOverAgentsEnded } from './left-over-agents.js'
 import { stopModelListings } from './runtime-loader.js'
@@ -2419,6 +2419,8 @@ export function startServer(
 
       case 'providers.list': {
         const providers = await (await providerService()).detectProviders()
+        // Another window may still say that one of them is missing: the setup is a window too.
+        if (newAgents(providerStatuses, providers)) push.broadcast('agentSettings.changed', {})
         providerStatuses = providers
         if (phoneLinks.has(socket)) {
           return {
