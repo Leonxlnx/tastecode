@@ -537,11 +537,11 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     await soon(() => expect(third.sent(chat)).toHaveLength(2))
   })
 
-  it('leave a message the agent refused to the person, as before the app closed', async () => {
+  it('go on around a message the agent refused, which stays for the person', async () => {
     const { server } = app()
     const first = server(false)
-    const [chat, solved] = [await first.start(), await first.start()]
-    for (const one of [chat, solved]) {
+    const [chat, solved, rests] = [await first.start(), await first.start(), await first.start()]
+    for (const one of [chat, solved, rests]) {
       const session = first.sessions.get(one)!
       await first.orchestrator.submitTurn(one, 'Fix the login')
       await first.orchestrator.submitTurn(one, 'Delete the old table')
@@ -556,14 +556,29 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     // Here the person took it out, so nothing waits for them any more.
     first.orchestrator.deleteQueuedTurn(solved, first.orchestrator.queue(solved).items[0]!.id)
     await first.orchestrator.submitTurn(solved, 'Then the logout')
+    first.sessions.get(rests)!.end()
     await first.end()
 
     const second = server(true)
-    await soon(() => expect(second.sent(solved)).toEqual([GO_ON_PROMPT]))
-    await soon(() => expect(second.log.join('\n')).toContain('messages wait in it'))
+    for (const one of [chat, solved])
+      await soon(() => expect(second.sent(one)).toEqual([GO_ON_PROMPT]))
+    for (const one of [chat, solved]) second.sessions.get(one)!.end()
+    await soon(() => expect(second.sent(solved)).toEqual([GO_ON_PROMPT, 'Then the logout']))
     await settled()
-    expect(second.sent(chat)).toEqual([])
-    expect(second.orchestrator.queue(chat).items).toMatchObject([{ text: 'Delete the old table' }])
+    const refused = { held: true, items: [{ text: 'Delete the old table' }] }
+    expect(second.sent(chat)).toEqual([GO_ON_PROMPT])
+    expect(second.orchestrator.queue(chat)).toMatchObject(refused)
+    expect(second.sent(rests)).toEqual([])
+    // Another message goes past it here too, and it goes once the person sends it.
+    await second.orchestrator.submitTurn(rests, 'Now the footer')
+    await soon(() => expect(second.sent(rests)).toEqual(['Now the footer']))
+    second.sessions.get(rests)!.end()
+    await settled()
+    expect(second.sent(rests)).toHaveLength(1)
+    expect(second.orchestrator.queue(rests)).toMatchObject(refused)
+    await second.orchestrator.steerQueuedTurn(rests, second.orchestrator.queue(rests).items[0]!.id)
+    expect(second.sent(rests)).toEqual(['Now the footer', 'Delete the old table'])
+    expect([...second.store.refusedPrompts().keys()]).toEqual([chat])
   })
 
   it('leave them where they are when the version before did not note who holds them', async () => {

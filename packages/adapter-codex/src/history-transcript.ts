@@ -464,10 +464,12 @@ export function codexHistoryParser(
           ...[...gone].filter((id) => !turns.some((saved) => saved.id === id)),
           ...turns.flatMap(({ id, before, shown }) => (before || shown ? [] : [id])),
         ],
-        goneItems: earlier.flatMap(({ id, entries, before, items }) => {
+        // Of the turns whose other items the chat keeps, whatever a read has of them.
+        goneItems: turns.flatMap(({ id, entries, before, cut, items }) => {
+          if (!before && !cut) return []
           const finished = new Set(entries.map(({ payload }) => payload.id))
           return [
-            ...(before!.calls ?? []).flatMap(([call, item]) => (finished.has(call) ? [item] : [])),
+            ...(before?.calls ?? []).flatMap(([call, item]) => (finished.has(call) ? [item] : [])),
             // A message is saved up to three times. The last read can have come between them.
             ...entries.flatMap((entry) => {
               const item = itemName(id, entry)
@@ -520,7 +522,7 @@ function* historyEvents(
   ]
   for (const saved of turns) {
     const items = turnItems(saved, session.workspacePath)
-    if (saved.before) saved.items = new Set(items.map(({ item }) => item.id))
+    if (saved.before || saved.cut) saved.items = new Set(items.map(({ item }) => item.id))
     if (items.length === 0 && !(saved.before && saved.shown)) continue
     saved.shown = true
     const status = saved.status ?? unended

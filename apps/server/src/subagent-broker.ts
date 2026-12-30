@@ -1175,6 +1175,7 @@ export class SubagentBroker implements AgentToolsBroker {
     if (this.#disposed || this.#waking.has(parentThreadId) || this.#stopping.has(parentThreadId))
       return
     if (this.#openOf(parentThreadId).some((live) => !this.#needsUser(live.run))) return
+    if (this.#waitsForRestart(parentThreadId)) return
     const wakeMode = this.#host.parentWakeMode?.(parentThreadId)
     if (
       wakeMode === 'hold' ||
@@ -1247,6 +1248,25 @@ export class SubagentBroker implements AgentToolsBroker {
         run.parentThreadId === parentThreadId &&
         !run.check &&
         !FINISHED_SUBAGENT_STATES.has(run.state),
+    )
+  }
+
+  /**
+   * Whether the last process left a sub-agent of the chat running that this one goes on with in a
+   * moment (`continueAfterRestart`): until then only the store knows of it.
+   */
+  #waitsForRestart(parentThreadId: string): boolean {
+    return (
+      this.#leftFromBefore &&
+      this.#runs
+        .unfinished()
+        .some(
+          (run) =>
+            run.parentThreadId === parentThreadId &&
+            run.state === 'running' &&
+            !run.check &&
+            !this.#live.has(run.itemId),
+        )
     )
   }
 

@@ -2355,6 +2355,41 @@ describe('sub-agents the app closed under', () => {
     expect(f.sent).toHaveLength(3)
   })
 
+  it('start their chat only once the last has ended, also when a Stop of one was faster', async () => {
+    const f = fixture()
+    const woken: string[] = []
+    f.host.wakeParent = async (threadId) => {
+      woken.push(threadId)
+      return true
+    }
+    for (const shortId of ['a1', 'a2', 'a3']) {
+      const state = shortId === 'a1' ? 'completed' : 'running'
+      f.store.subagents.add({
+        itemId: `item-${shortId}`,
+        parentThreadId: 'parent',
+        shortId,
+        threadId: `left-${shortId.slice(1)}`,
+        turnId: 'turn-1',
+        provider: 'codex',
+        task: 'Work',
+        state,
+        snapshot: { id: shortId, state },
+        createdAt: 1,
+        ...(state === 'completed' ? { result: 'First result', finishedAt: 5 } : {}),
+      })
+    }
+    void f.broker.stopFor('left-2')
+    await settle()
+    expect(woken).toEqual([])
+    f.broker.continueAfterRestart()
+    await settle()
+    expect(woken).toEqual([])
+    expect(f.sent.map((one) => one.threadId)).toEqual(['left-3'])
+    f.broker.childEvent('left-3', { type: 'turn.completed', turnId: 't', status: 'completed' })
+    await settle()
+    expect(woken).toEqual(['parent'])
+  })
+
   it.each([
     ['their chat', 'parent', ['a1', 'a2', 'a3']],
     ['one of them', 'left-2', ['a2', 'a3']],
