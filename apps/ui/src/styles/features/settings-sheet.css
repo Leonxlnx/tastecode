@@ -20,6 +20,11 @@
   --f-set-line: rgb(var(--yl-fg) / 8%);
   --f-set-seam: rgb(var(--yl-fg) / 5%);
   --f-set-fill: rgb(var(--yl-fg) / 6%);
+  /* What is typed into: its ground, and its edge at rest, under the pointer and with the caret in it. */
+  --f-set-type: rgb(var(--yl-fg) / 3%);
+  --f-set-type-edge: rgb(var(--yl-fg) / 9%);
+  --f-set-type-near: rgb(var(--yl-fg) / 18%);
+  --f-set-type-now: rgb(var(--yl-fg) / 34%);
   --f-set-round: var(--yl-r-panel);
   /* A box's corner within: less its edge (1), its room (4) and what a light stands clear of it (1). */
   --f-set-corner: max(var(--yl-r-control), calc(var(--f-set-round) - 6px));
@@ -1289,7 +1294,7 @@
 }
 
 .f-set__body .yl-set__form :is(.yl-np__field, .yl-set__option, .yl-set__toggle, .yl-set__add) {
-  width: auto;
+  width: calc(100% - var(--f-set-lead) - var(--f-set-pad));
   margin-right: var(--f-set-pad);
   margin-left: var(--f-set-lead);
 
@@ -1302,6 +1307,7 @@
 .f-set__body
   .yl-set__form
   :is(.yl-set__note, .yl-set__ask, .f-dev-line, .f-dev-cmd, .f-dev-warn, .f-dev-issue) {
+  padding-right: calc(2 * var(--f-set-pad));
   padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
 }
 
@@ -1321,7 +1327,7 @@
 
 /* Words are typed into a box, their name before them in it, as in the search. */
 .f-set__body .yl-np__field:has(> :is(textarea, input:not([type='date'], [type='time']))) {
-  align-items: baseline;
+  align-items: flex-start;
   min-height: 40px;
   padding-block: 3px;
   cursor: text;
@@ -1329,29 +1335,54 @@
   &::before {
     inset-block: 3px;
     box-sizing: border-box;
-    border: 1px solid rgb(var(--yl-fg) / 9%);
-    background: rgb(var(--yl-fg) / 3%);
+    border: 1px solid var(--f-set-type-edge);
+    background: var(--f-set-type);
     opacity: 1;
     transition: border-color 160ms ease;
   }
 
   &:hover::before {
-    border-color: rgb(var(--yl-fg) / 16%);
+    border-color: var(--f-set-type-near);
   }
 
   &:focus-within::before {
-    border-color: rgb(var(--yl-fg) / 34%);
+    border-color: var(--f-set-type-now);
   }
 
   > .yl-np__label {
     min-width: 72px;
-    color: var(--nd-text-2);
+    padding-block: 8px;
   }
 
   > .yl-np__input {
     height: auto;
     padding-block: 8px;
     text-align: left;
+  }
+}
+
+/* With room for it what is typed starts in one column, after the longest of the names. */
+@container settings (width >= 520px) {
+  .f-set__body .yl-set__form {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .f-set__body .yl-set__form > *,
+  .f-set__body .yl-set__form > .yl-set__form-row > .yl-np__field,
+  .f-set__body .yl-set__form > .yl-set__form-row > .yl-set__option {
+    grid-column: 1 / -1;
+  }
+
+  .f-set__body .yl-set__form > .yl-set__form-row:not(.yl-set__form-row--foot) {
+    display: contents;
+  }
+
+  .f-set__body
+    :is(.yl-set__form, .yl-set__form > .yl-set__form-row)
+    > .yl-np__field:has(> :is(textarea, input:not([type='date'], [type='time']))) {
+    display: grid;
+    grid-template-columns: subgrid;
   }
 }
 
@@ -1403,21 +1434,31 @@
   pointer-events: none;
 }
 
-/* A day and a time are values like the others: no sign beside them, a press opens the day's own
-   calendar. */
+/* A day and a time have a box as small as they are, at the end where the other values stand. No sign
+   beside them: a press on the day opens its own calendar. */
 .f-set__body .yl-np__input:is([type='date'], [type='time']) {
+  box-sizing: border-box;
   flex: none;
   width: auto;
+  height: 28px;
   margin-left: auto;
-  color: var(--nd-text-2);
+  padding: 0 9px;
+  border: 1px solid var(--f-set-type-edge);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--f-set-type);
   font: 500 13.5px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  transition: border-color 160ms ease;
 }
 
-.f-set__body
-  .yl-np__field:is(:hover, :focus-within)
-  .yl-np__input:is([type='date'], [type='time']) {
-  color: var(--nd-text);
+.f-set__body .yl-np__input:is([type='date'], [type='time']):hover {
+  border-color: var(--f-set-type-near);
+}
+
+.f-set__body .yl-np__input:is([type='date'], [type='time']):focus {
+  border-color: var(--f-set-type-now);
 }
 
 .f-set__body .yl-np__input[type='time']::-webkit-calendar-picker-indicator {

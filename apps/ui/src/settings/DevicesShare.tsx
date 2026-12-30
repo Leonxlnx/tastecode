@@ -336,7 +336,7 @@ export function ShareForm({
           <Field
             label="Program"
             value={form.executable}
-            placeholder="pnpm"
+            placeholder="For example: pnpm"
             mono
             onChange={(executable) => change({ executable })}
           />

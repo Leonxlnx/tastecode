@@ -116,7 +116,7 @@ export function HeadlessForm({
           <Field
             label="Program"
             value={form.executable}
-            placeholder="pnpm"
+            placeholder="For example: pnpm"
             mono
             onChange={(value) => change({ executable: value })}
           />

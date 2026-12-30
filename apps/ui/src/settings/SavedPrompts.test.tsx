@@ -90,6 +90,19 @@ it('opens an empty form while the last one is still closing', () => {
   expect(host.querySelector('input')?.value).toBe('')
 })
 
+it('names both fields where they are typed into, with an example in each', () => {
+  show({})
+  act(() => button('New prompt').click())
+  const fields = [...host.querySelectorAll('form label')].map((label) => [
+    label.querySelector('.yl-np__label')?.textContent,
+    label.querySelector<HTMLInputElement>('input, textarea')?.placeholder,
+  ])
+  expect(fields).toEqual([
+    ['Name', 'For example: Review'],
+    ['Prompt', 'For example: Review the changes and list what needs a fix.'],
+  ])
+})
+
 it('says over the form that it changes a prompt, not that it adds one', () => {
   show({ list: [REVIEW] })
   act(() => button('Edit').click())
