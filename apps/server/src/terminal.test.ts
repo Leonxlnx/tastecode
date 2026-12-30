@@ -8,8 +8,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import type { EventEmitter } from 'node:events'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import type * as NodePty from 'node-pty'
 import type { IPty } from 'node-pty'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { LimitResets, openInFreshFolder } from './limit-reset.js'
@@ -1075,6 +1078,33 @@ describe('TerminalManager', () => {
       else process.env['DISABLE_AUTO_UPDATE'] = previousDisableAutoUpdate
       await manager.closeAll()
       removeTemporaryDirectory(cwd)
+    }
+  }, 15_000)
+
+  it('outlives an error of a real terminal, which costs only that terminal', async () => {
+    type Sockets = IPty & {
+      _socket: EventEmitter
+      _agent?: { inSocket: EventEmitter }
+    }
+    let pty: Sockets | undefined
+    const manager = new TerminalManager(
+      { onOutput: () => {}, onExit: () => {} },
+      {
+        spawnPty: (...args) =>
+          (pty = (createRequire(import.meta.url)('node-pty') as typeof NodePty).spawn(
+            ...args,
+          ) as Sockets),
+      },
+    )
+    try {
+      manager.open('thread-errors', os.tmpdir(), 80, 24)
+      if (process.platform === 'win32')
+        await vi.waitFor(() => expect(pty!._socket.listenerCount('ready_datapipe')).toBe(1))
+      const broken = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })
+      expect(() => pty!._agent?.inSocket.emit('error', broken)).not.toThrow()
+      expect(() => pty!._socket.emit('error', broken)).not.toThrow()
+    } finally {
+      await manager.closeAll().catch(() => undefined)
     }
   }, 15_000)
 
