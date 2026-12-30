@@ -971,6 +971,7 @@ export class ChatMirror {
   /** A command, a change, a tool call. */
   private did(item: Item, was: Dev | undefined): void {
     if (was?.inside) {
+      was.item = { ...was.item, status: item.status }
       // A script that broke after the step that has its row now: no other row says so.
       const now = this.rowAt(was.row)
       const broken =
@@ -2189,6 +2190,10 @@ export class ChatMirror {
     if (!turn) return false
     this.stopAsked()
     const running = new Set([...this.open.values()].flatMap((item) => (item ? [item] : [])))
+    // A script whose row its command took over is none of the open rows, and runs all the same.
+    for (const [item, dev] of this.devs)
+      if (dev.inside && dev.item.turnId === turn.id && dev.item.status === 'started')
+        running.add(item)
     this.endTurn(turn.id, 'interrupted', this.now())
     this.cut = new CutTurn(turn.id, running)
     return true
