@@ -37,6 +37,19 @@ describe("the chat's head in a narrow column", () => {
     expect(rules('.yl-thread__chip > :is(.nd-icon, .nd-hicon)')).toMatch(/margin-block:\s*2px/)
   })
 
+  // Beside a panel the head is 436px wide: the find bar kept its 288 and ran out of the chat, with
+  // its Close half cut and Chat info out of reach.
+  it('has the find bar give way once the title and the chips have', () => {
+    const shrinks = (selector: string) =>
+      Number(/flex-shrink:\s*(\d+)/.exec(rules(selector))?.[1] ?? NaN)
+    expect(rules('.yl-find')).toMatch(/flex:\s*0 1 auto/)
+    expect(rules('.yl-find__in')).toMatch(/\n\s*width:\s*100%/)
+    expect(shrinks('.yl-thread__title')).toBeGreaterThanOrEqual(100)
+    expect(shrinks('.yl-thread__where')).toBeGreaterThanOrEqual(
+      100_000 * shrinks('.yl-thread__title'),
+    )
+  })
+
   // Two of its children have no width, and the head's gap beside each kept 20px from the names.
   it('gives the names the gaps beside what has no width', () => {
     const gap = /gap:\s*(\d+px)/.exec(rules('.yl-thread__head'))?.[1]
