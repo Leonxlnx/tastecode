@@ -35,3 +35,30 @@ it('counts what a restart ended as lost, but not the sub-agents that go on after
     { name: 'Tests', reported: true },
   ])
 })
+
+it('tells the work this start found running from what was lost before it', () => {
+  let saved: string | undefined = JSON.stringify({
+    ran: { running: [{ name: 'Tests' }] },
+    helped: { running: [{ name: 'Review', reported: true }] },
+    older: { lost: [{ name: 'Build' }] },
+  })
+  const start = (goesOn: readonly string[] = []) =>
+    new BackgroundLedger({
+      read: () => saved,
+      write: (value) => (saved = value),
+      exists: () => true,
+      goesOn: () => goesOn,
+      changed: () => {},
+      log: () => {},
+    })
+  const first = start(['Review'])
+  expect(first.endedAtStart()).toEqual(['ran'])
+  expect([first.lostOfAgent('ran'), first.lostOfAgent('older')]).toEqual([true, true])
+  expect(first.lostOfAgent('helped')).toBe(false)
+  // The next start knows it as lost for long, though nothing else was written meanwhile, and
+  // still finds the sub-agent that went on.
+  const second = start()
+  expect(second.endedAtStart()).toEqual([])
+  expect(second.lost('ran')).toEqual({ count: 1, names: ['Tests'] })
+  expect(second.lost('helped')).toEqual({ count: 1, names: ['Review'] })
+})
