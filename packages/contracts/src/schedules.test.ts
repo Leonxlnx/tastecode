@@ -69,6 +69,8 @@ describe('schedule contracts', () => {
         lastRun: { outcome: 'started', dueAt: 1, at: 1, threadId: 't1' },
       }).success,
     ).toBe(true)
+    const over = { outcome: 'started', dueAt: 1, at: 1, threadId: 't1', over: true }
+    expect(ScheduleSchema.parse({ ...schedule, lastRun: over }).lastRun).toEqual(over)
     expect(
       ScheduleSchema.safeParse({ ...schedule, lastRun: { outcome: 'started', dueAt: 1, at: 1 } })
         .success,

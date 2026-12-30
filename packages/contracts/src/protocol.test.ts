@@ -1907,6 +1907,20 @@ describe('protocol envelopes', () => {
     ).toBe(false)
   })
 
+  it('says how a background task ended, as far as that is known', () => {
+    const task = { threadId: 'th1', id: 'b1', description: 'pnpm test', startedAt: 5 }
+    const failed = { ...task, endedAt: 9, how: 'failed', exitCode: 1, output: '2 failed' }
+    const unknown = { ...task, id: 'b2', endedAt: 9 }
+    const list = { tasks: [task], ended: [failed, unknown] }
+    expect(methods['backgroundTasks.list'].result.parse(list)).toEqual(list)
+    expect(channels['backgroundTasks.changed'].parse(list)).toEqual(list)
+    const accepts = (ended: unknown) =>
+      channels['backgroundTasks.changed'].safeParse({ tasks: [], ended: [ended] }).success
+    expect(accepts({ ...failed, how: 'maybe' })).toBe(false)
+    expect(accepts({ ...failed, output: 'x'.repeat(2_001) })).toBe(false)
+    expect(accepts(task)).toBe(false)
+  })
+
   it('validates data for every declared channel', () => {
     expect(
       channels['thread.event'].parse({

@@ -138,6 +138,7 @@ export const phonePolicy = {
   'thread.stopUntil': { kind: 'decision', rule: 'schema' },
   'thread.checkTurn': { kind: 'change', rule: 'schema' },
   'thread.stopCheck': { kind: 'decision', rule: 'schema' },
+  'thread.stopSubagent': { kind: 'decision', rule: 'schema' },
   // Use side conversations in a chat.
   'sideChat.start': { kind: 'change', rule: 'schema' },
   'sideChat.close': { kind: 'change', rule: 'schema' },

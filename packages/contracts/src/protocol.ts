@@ -151,6 +151,26 @@ export const BackgroundTaskSchema = z.object({
 })
 export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>
 
+/** How a background task ended: by itself and well, on an error, or because it was stopped. */
+export const BackgroundTaskOutcomeSchema = z.enum(['done', 'failed', 'stopped'])
+export type BackgroundTaskOutcome = z.infer<typeof BackgroundTaskOutcomeSchema>
+
+/** The most an ended task carries of what it printed, in characters. */
+export const BACKGROUND_TASK_OUTPUT_MAX = 2000
+
+/**
+ * A background task that ended, with what its agent told of the end. `how`, `exitCode` and
+ * `output` are absent where nobody said: the task ended, and a client says no more than that.
+ */
+export const EndedBackgroundTaskSchema = BackgroundTaskSchema.extend({
+  endedAt: z.number(),
+  how: BackgroundTaskOutcomeSchema.optional(),
+  exitCode: z.number().int().optional(),
+  /** The last lines it printed. */
+  output: z.string().max(BACKGROUND_TASK_OUTPUT_MAX).optional(),
+})
+export type EndedBackgroundTask = z.infer<typeof EndedBackgroundTaskSchema>
+
 /** The longest a chat may be told to wait for an answer before its agent goes on. */
 export const QUESTION_WAIT_MAX_MINUTES = 60
 
@@ -2823,6 +2843,15 @@ export const methods = {
       omitted: z.number().int().positive().optional(),
     }),
   },
+  /**
+   * Ends one sub-agent the chat's engine runs itself (`capabilities.subagentStop`), named by
+   * the row that started it; the chat's own turn goes on. One that has ended is left as it is.
+   * A sub-agent TasteCode started has a chat of its own, which `thread.interrupt` stops.
+   */
+  'thread.stopSubagent': {
+    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    result: z.object({}),
+  },
   /** What a chat works towards, or null when it is on its own. */
   'thread.until': {
     params: z.object({ threadId: z.string().min(1) }),
@@ -3313,10 +3342,17 @@ export const methods = {
       z.object({ queued: z.literal(true), queuedTurn: QueuedTurnSchema }),
     ]),
   },
-  /** Every chat's background work that still runs (`BackgroundTaskSchema`), oldest first. */
+  /**
+   * Every chat's background work that still runs (`BackgroundTaskSchema`), oldest first.
+   * `ended`: the last ones that ended, oldest first, also from before the server started.
+   * Absent: an older server, which knows of no end.
+   */
   'backgroundTasks.list': {
     params: z.object({}),
-    result: z.object({ tasks: z.array(BackgroundTaskSchema) }),
+    result: z.object({
+      tasks: z.array(BackgroundTaskSchema),
+      ended: z.array(EndedBackgroundTaskSchema).optional(),
+    }),
   },
   /**
    * Ends one background task of a chat's agent. Fails when the agent cannot stop single
@@ -3940,8 +3976,15 @@ export const channels = {
     threadId: z.string(),
     until: ThreadUntilSchema.nullable(),
   }),
-  /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
-  'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),
+  /**
+   * The background work that still runs changed: the whole list, as `backgroundTasks.list`.
+   * `ended`: only those that ended now, or of whose end more is known now. An agent may tell
+   * how a task went a moment after it is off the list.
+   */
+  'backgroundTasks.changed': z.object({
+    tasks: z.array(BackgroundTaskSchema),
+    ended: z.array(EndedBackgroundTaskSchema).optional(),
+  }),
   /**
    * Chats cannot be saved because the server's disk is full. It keeps what they said and saves
    * it once there is space; sent again at most every few minutes. Older clients ignore it.
