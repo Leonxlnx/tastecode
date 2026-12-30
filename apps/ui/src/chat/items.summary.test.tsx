@@ -43,6 +43,14 @@ describe("a group of steps' closed header", () => {
     ).toBe('Read 1 file, edited 2')
   })
 
+  it('groups the thousands of a long turn', () => {
+    const many = (count: number, tool: Tool['tool']) =>
+      Array.from({ length: count }, (_, n) => row({ tool, title: 'Run', detail: `${n}` }))
+    expect(summary([...many(5354, 'run'), ...many(2677, 'other')])).toBe(
+      'Ran 5,354 commands, used 2,677 other tools',
+    )
+  })
+
   it("counts Claude Code's own plan file as the plan, not as an edit or another tool", () => {
     const tools = [
       row({ tool: 'read', title: 'Read', detail: 'todo.txt' }),

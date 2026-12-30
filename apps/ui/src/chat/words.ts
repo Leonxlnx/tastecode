@@ -16,11 +16,13 @@ export function nowWord(items: ChatItem[], thoughts = false): 'Writing' | 'Think
   return thoughts && last?.kind === 'thinking' && last.text ? 'Working' : 'Thinking'
 }
 
-const grouped = new Intl.NumberFormat('en-US')
+const thousands = new Intl.NumberFormat('en-US')
+
+/** A count as a line of the chat says it: a turn of a night takes thousands of steps ("8,130"). */
+export const grouped = (count: number) => thousands.format(count)
 
 /** How much has been done: "1 step", "12 steps", "8,130 steps". */
-export const stepsSaid = (count: number) =>
-  `${grouped.format(count)} ${count === 1 ? 'step' : 'steps'}`
+export const stepsSaid = (count: number) => `${grouped(count)} ${count === 1 ? 'step' : 'steps'}`
 
 /**
  * The steps the agent waits for now: those that run since it last wrote or thought (one it left
