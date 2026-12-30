@@ -29,6 +29,19 @@ describe('the line over the chat box while a step runs', () => {
     expect(doingAfter([started, step(edit), step(run)])).toBe('Running npm test')
   })
 
+  it('names the command, not the folder it goes to first', () => {
+    const line = (command: string) =>
+      doingAfter([started, step({ id: 'r', type: 'command', command })])
+    const node = 'node -e "setTimeout(() => {}, 9)"'
+    expect(line(`Set-Location 'C:\\work\\another site'; ${node}`)).toBe(`Running ${node}`)
+    expect(line('cd "/srv/another site" && npm test')).toBe('Running npm test')
+    expect(line('cd /srv/site\nnpm test')).toBe('Running npm test')
+    expect(line('cd /srv/site\nnpm test\nnpm run lint')).toBe('Running npm test …')
+    expect(line('npm test\nnpm run lint')).toBe('Running npm test …')
+    // Only going there is all it does.
+    expect(line('cd /srv/site')).toBe('Running cd /srv/site')
+  })
+
   it('goes back to its word when that step ends, not when an earlier one does', () => {
     const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
     const grep = { id: 'b', type: 'tool_call' as const, text: 'Grep\n{"pattern":"peek"}' }

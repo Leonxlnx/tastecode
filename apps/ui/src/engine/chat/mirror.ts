@@ -1059,7 +1059,7 @@ export class ChatMirror {
   private doingNow(shown: ToolRow, limit?: number): void {
     if (shown.state === 'running')
       this.doing.runs(shown.id, {
-        words: doingOf(shown),
+        words: doingOf(shown, this.cwd),
         helper: shown.helper !== undefined,
         ...(shown.tool === 'run' && shown.at !== undefined && limit !== undefined
           ? { began: shown.at, limit }

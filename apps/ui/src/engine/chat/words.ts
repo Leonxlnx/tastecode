@@ -6,6 +6,7 @@
  * used (the file and what it's for is named at each); otherwise the desktop host's
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
+import { shownCommand } from '../../chat/command-words'
 import { shortDetail, verbAndObject } from '../../chat/step-text'
 import { PRODUCT_NAME } from '../../product'
 import type { ApprovalMode } from '../core/dev'
@@ -174,16 +175,20 @@ export const rowTitle = (step: { title: string; detail?: string }): string =>
   step.detail ? step.title : (UNNAMED[step.title]?.row ?? step.title)
 
 /** The line's words for a running step: "Editing index.html", "Running npm test". What
-    follows the verb is exactly what the step's row shows after its own (chat/step-text.ts): a
-    file by its name, a command by its first words cut at a word, a search by its start; the
-    whole of it stays inside the opened row. Any other tool (an MCP server's, another agent's)
+    follows the verb is what the step's row shows after its own (chat/step-text.ts): a file by its
+    name, a command by its first words cut at a word (without the folder it goes to first), a
+    search by its start; the whole of it stays inside the opened row. Any other tool (an MCP server's, another agent's)
     reads as its row does: "List issues · github". */
-export function doingOf(step: {
-  tool: string
-  title: string
-  detail?: string
-  file?: unknown
-}): string {
+export function doingOf(
+  step: {
+    tool: string
+    title: string
+    detail?: string
+    full?: string
+    file?: unknown
+  },
+  cwd = '',
+): string {
   if (!step.detail) {
     // A title that carries its object ("Web search: tide tables") is cut as the row cuts it.
     const { verb, object } = verbAndObject(step.title)
@@ -191,10 +196,20 @@ export function doingOf(step: {
     return `${verb} · ${shortDetail(step.tool, object)}`
   }
   const pathy = step.tool === 'read' || (step.tool === 'edit' && Boolean(step.file))
-  const on = shortDetail(step.tool, step.detail, pathy ? step.detail : undefined)
+  const detail = step.tool === 'run' ? whatRuns(step.detail, step.full, cwd) : step.detail
+  const on = shortDetail(step.tool, detail, pathy ? detail : undefined)
   const verb = DOING[step.title]
   if (typeof verb === 'function') return verb(on)
   return verb ? `${verb} ${on}` : `${step.title} · ${on}`
+}
+
+/** A command without going to another folder first ("cd <folder>; npm test"): the folder took all
+    the room of the line, and what runs was cut off. The step's row still says both. */
+function whatRuns(detail: string, full: string | undefined, cwd: string): string {
+  // The folder can stand on a line of its own, with what runs under it.
+  const [all, more] = full && detail.endsWith(' …') ? [full, ' …'] : [detail, '']
+  const [line = '', ...rest] = shownCommand(all, cwd, true).split('\n')
+  return line.trim() + (rest.length > 0 ? more : '')
 }
 
 /** Several helpers at work at once: how many, not the newest one's name. New. */
