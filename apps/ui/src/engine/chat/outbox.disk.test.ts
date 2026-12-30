@@ -49,6 +49,33 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('never leaves a refused message out of both the outbox and its box on the disk', async () => {
+  const first = app({
+    'thread.history': () => ({ events: [], running: false, lastSeq: 0 }),
+    'thread.sendTurn': () => Promise.reject(new Error('its account is signed out')),
+  })
+  first.watch()
+  await wait()
+  first.send('water the beds', { chat: 'th-old' })
+  await wait(100)
+  expect(first.of('chat.draft')).toHaveLength(1)
+  expect(JSON.parse(localStorage.getItem(OUTBOX_KEY)!)).toEqual([])
+  const soon = disk
+  await wait(2_000)
+  expect(JSON.parse(disk[OUTBOX_KEY]!)).toEqual([])
+
+  disk = soon
+  const second = startAgain({
+    'thread.history': () => ({ events: [], running: false, lastSeq: 0 }),
+    'thread.queue': () => ({ items: [], canSteer: false }),
+  })
+  second.watch()
+  await wait(100)
+  expect(second.of('chat.draft')).toEqual([
+    expect.objectContaining({ chat: 'th-old', parts: [{ text: 'water the beds' }] }),
+  ])
+})
+
 describe('the app ended by force after a message in a new chat', () => {
   const send = async (answers: object) => {
     const first = app(answers)

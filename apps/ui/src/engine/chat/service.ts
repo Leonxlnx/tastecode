@@ -1302,11 +1302,12 @@ export function createChatService(deps: {
     }
   }
 
-  function forgetRestored({ id }: OutboxEntry) {
+  function forgetRestored({ id }: OutboxEntry, handsBack = false) {
     coming.delete(id)
     restoring.delete(id)
     looks.delete(id)
-    outbox.forget(id)
+    if (handsBack) outbox.handBack(id)
+    else outbox.forget(id)
   }
 
   function restoreDraft(entry: OutboxEntry, thread?: string, kind?: ChatSummary['kind']) {
@@ -1318,7 +1319,7 @@ export function createChatService(deps: {
       open.mirror.removeItem(id)
       schedule(open)
     }
-    forgetRestored(entry)
+    forgetRestored(entry, true)
     emit({
       type: 'chat.draft',
       chat,
@@ -1856,8 +1857,11 @@ export function createChatService(deps: {
       // The connection went again before the queue was read: the next read says.
       if (!there && !waiting && connection.state !== 'open') continue
       chat.unsure.delete(id)
-      outbox.forget(id)
-      if (there) continue
+      if (there) {
+        outbox.forget(id)
+        continue
+      }
+      outbox.handBack(id)
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, MAYBE_NOT_SENT)
       chat.returned.add(id)
@@ -2750,7 +2754,7 @@ export function createChatService(deps: {
       if (refusal !== undefined) {
         owed = false
         chat.onTheWay--
-        outbox.forget(id)
+        outbox.handBack(id)
         finishPending()
         if (chat.onTheWay === 0) restsUnlessStarting(chat, threadId)
         if (number >= chat.stopTo && stopping(lives, threadId, false)) tellList()
@@ -2880,7 +2884,7 @@ export function createChatService(deps: {
         if (connection.state === 'open') void recover(chat)
         return
       }
-      outbox.forget(id)
+      outbox.handBack(id)
       // Not sent: what was written goes back to its box, and why is said.
       const said = isIndeterminate(error) && !chat.thread ? MAYBE_NOT_SENT : notSent(why(error))
       if (!chat.thread)
@@ -2950,7 +2954,7 @@ export function createChatService(deps: {
     // One that was not asked for yet is not made (`start`).
     if (chat.starting) endStart(chat, chat.starting)
     for (const { id, data } of items) {
-      outbox.forget(id)
+      outbox.handBack(id)
       const setup = foldSetupChanges(data.setup, chat.later, sourceOf)
       failedStart(chat, id, data.parts, notSent(STOPPED_AT_START), false, setup, 'idle', row)
     }
@@ -3750,7 +3754,7 @@ export function createChatService(deps: {
     if (!chat) return false
     const cancelled = pending.cancel(ui, item)
     if (!cancelled.ok) return false
-    outbox.forget(item)
+    outbox.handBack(item)
     if (cancelled.moveSign) chat.mirror.endMove(cancelled.moveSign)
     chat.mirror.removeItem(item)
     chat.onTheWay = Math.max(0, chat.onTheWay - 1)
