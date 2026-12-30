@@ -269,14 +269,14 @@ export function sightOf(rows: ChatRowOf[], start: number) {
 const earlier = new WeakMap<Row, EarlierRow>()
 
 /** What the line over a turn that nothing opens yet is called, by each item under it. */
-const lineNames = new WeakMap<ChatItem, string>()
+const lineNames = new WeakMap<Step | Other, string>()
 
 /** What the line over a turn's earlier work (`from`, from the row `at`) is called: after the row it
     stands under, for its own first one changes as a long chat's earlier rows come in. A turn the
     agent began by itself has none until all of it is here: its line keeps the name it had with
     the rows that were here first, or the reader's open line would shut with each page. */
 function lineName(rows: ChatRowOf[], start: number, at: number, from: Row[]): string {
-  const under = from.flatMap((row): ChatItem[] => (row.kind === 'steps' ? row.items : [row.item]))
+  const under = from.flatMap<Step | Other>((row) => (row.kind === 'steps' ? row.items : [row.item]))
   const above = opening(rows, start).from - 1
   const had = under.find((item) => lineNames.has(item))
   if (!had && above >= start) return `work:${turnKey(rows, above)}`
