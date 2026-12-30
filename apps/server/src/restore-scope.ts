@@ -56,6 +56,11 @@ export class ChatShell {
     this.#keeps = keeps
   }
 
+  /** Whether earlier commands count for where the next one runs. */
+  get keepsFolder(): boolean {
+    return this.#keeps
+  }
+
   /**
    * The files a finished command names as written, and the folders it removed (with a `/` at the
    * end). Told of failed ones too. `stays`: it does not move the shell, as one that failed or
@@ -175,20 +180,33 @@ function nativePath(value: string): string {
  * nothing. A turn whose changes were undone since (its diff now empty) wrote
  * nothing either. `shell`: the chat's, when it ran commands before these events.
  */
-export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShell()): string[] {
-  const items = new Map<
+export function writtenPaths(events: Iterable<WriteEvent>, shell = new ChatShell()): string[] {
+  const written = new WrittenPaths(shell)
+  for (const event of events) written.add(event)
+  return written.paths()
+}
+
+/** The same, told of one event after the other. */
+export class WrittenPaths {
+  readonly #shell: ChatShell
+  readonly #items = new Map<
     string,
     { turnId: string; failed: boolean; paths: string[]; command?: string }
   >()
-  const diffs = new Map<string, string>()
-  for (const event of events) {
+  readonly #diffs = new Map<string, string>()
+
+  constructor(shell: ChatShell) {
+    this.#shell = shell
+  }
+
+  add(event: WriteEvent): void {
     if (event.type === 'diff.updated') {
-      diffs.set(event.turnId, event.diff)
-      continue
+      this.#diffs.set(event.turnId, event.diff)
+      return
     }
     const { item } = event
     if (item.type === 'command') {
-      const known = items.get(item.id)
+      const known = this.#items.get(item.id)
       const command = item.command ?? known?.command
       const succeeded =
         event.type === 'item.completed' &&
@@ -196,43 +214,46 @@ export function writtenPaths(events: readonly WriteEvent[], shell = new ChatShel
         (item.exitCode === undefined || item.exitCode === 0)
       const written =
         event.type === 'item.completed' && command
-          ? shell.ran(
+          ? this.#shell.ran(
               item.id,
               command,
               item.cwd,
               !succeeded || ranBehind(item.background, item.text),
             )
           : []
-      items.set(item.id, {
+      this.#items.set(item.id, {
         turnId: item.turnId,
         failed: !succeeded,
         paths: succeeded ? written : [],
         ...(command ? { command } : {}),
       })
-      continue
+      return
     }
-    if (item.type !== 'file_change') continue
+    if (item.type !== 'file_change') return
     const paths = [
       // Only a command that removes a folder names it with a `/` at the end.
       ...(item.path ? [item.path.replace(/\/+$/, '')] : []),
       // Codex reports several files in one change: the first as its path, all in its text.
       ...(item.text?.startsWith('diff --git ') ? pathsInPatch(item.text) : []),
     ]
-    const known = items.get(item.id)
-    items.set(item.id, {
+    const known = this.#items.get(item.id)
+    this.#items.set(item.id, {
       turnId: item.turnId,
       failed: item.status === 'failed',
       paths: [...(known?.paths ?? []), ...paths],
     })
   }
-  const undone = new Set([...diffs].filter(([, diff]) => diff === '').map(([turn]) => turn))
-  const out = new Set<string>()
-  for (const item of items.values()) {
-    if (item.failed || undone.has(item.turnId)) continue
-    for (const file of item.paths) out.add(file)
+
+  paths(): string[] {
+    const undone = new Set([...this.#diffs].filter(([, diff]) => diff === '').map(([turn]) => turn))
+    const out = new Set<string>()
+    for (const item of this.#items.values()) {
+      if (item.failed || undone.has(item.turnId)) continue
+      for (const file of item.paths) out.add(file)
+    }
+    for (const diff of this.#diffs.values()) for (const file of pathsInPatch(diff)) out.add(file)
+    return [...out]
   }
-  for (const diff of diffs.values()) for (const file of pathsInPatch(diff)) out.add(file)
-  return [...out]
 }
 
 const CONTROL_FLOW_OR_GUARD = new Set([

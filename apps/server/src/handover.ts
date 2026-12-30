@@ -1,6 +1,6 @@
 import type { DomainEvent, PlanStep } from '@harness/contracts'
 import { CONTINUE_CONTEXT_REQUEST, HANDOVER_CONTEXT_NOTICE } from './provider-session.js'
-import { continuationSnapshotEntries, embeddedJson } from './side-chat.js'
+import { continuationSnapshotEntries, embeddedJson, type UnreadConversation } from './side-chat.js'
 import { sliceCodeUnits } from './slice-code-units.js'
 import type { WorkspaceChanges } from './workspace.js'
 
@@ -66,12 +66,15 @@ export function handoverBudget({
  */
 export function handoverPrompt({
   conversations,
+  unread,
   request,
   budget,
   workspace,
   keepAttachment,
 }: {
   conversations: ReadonlyArray<ReadonlyArray<{ event: DomainEvent }>>
+  /** What those too long to read whole hold besides. */
+  unread?: readonly UnreadConversation[] | undefined
   request: string
   budget: number
   workspace?: WorkspaceChanges | undefined
@@ -105,6 +108,7 @@ export function handoverPrompt({
   const entries = continuationSnapshotEntries(conversations, {
     budget: Math.max(0, budget - factCost),
     stepBudget: Math.floor(budget * STEP_SHARE),
+    unread,
     ...(keepAttachment ? { keepAttachment } : {}),
   })
   // Where the chat moved is no conversation; without one there is nothing to hand over.
