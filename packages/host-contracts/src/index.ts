@@ -829,6 +829,9 @@ export type ChatItem =
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string
+      /** The step's own id, where its row began as another's (the question whether it may run, the
+          script that started it): what the server calls the step by. */
+      step?: string
       /** A helper agent's call: the helper, as it stands. */
       helper?: ChatHelper
       /** An app setting the agent changed (`app_change`): the value Undo puts back. */

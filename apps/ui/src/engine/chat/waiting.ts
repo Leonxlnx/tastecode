@@ -29,7 +29,7 @@
 import type { ChatWaiting } from '@yolren/contracts'
 import type { ApprovalRequest, DomainEvent, Subagent, UserInputRequest } from '../core/dev'
 import type { Kept } from '../core/types'
-import { askedTool, describe, oneLine, shown } from './items'
+import { askedTool, commandWords, describe, oneLine, shown } from './items'
 
 /** Where the chats that had a plan waiting are kept between runs. */
 export const PLANS_KEY = 'yolren.waiting.plans'
@@ -131,7 +131,11 @@ export function createWaiting(deps: {
     }
     const text =
       request.kind === 'command'
-        ? (request.command ?? '')
+        ? // Answered from this line alone it is said as it is run; else in words, and the card
+          // it is answered on has all of it.
+          isWhole(threadId, request)
+          ? (request.command ?? '')
+          : (commandWords(request.command, cwdOf(threadId)).detail ?? '')
         : request.kind === 'file_change'
           ? shown(request.path ?? '', cwdOf(threadId))
           : request.reason || shown(request.path ?? '', cwdOf(threadId))
