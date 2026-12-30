@@ -961,6 +961,10 @@ export function NewDesign() {
     const root = shell.current
     const column = panelColumn.current
     if (!root || !column) return
+    // Closed by its key with the typing in it: that goes on in the page's own box, or the next
+    // words went nowhere.
+    if (!open && column.contains(document.activeElement))
+      focusShown(shownField, () => mayMoveFocus(document, column))
     panelSliding.current?.()
     // As wide as for what it opens with, which is measured here before React has written it.
     if (open) {
