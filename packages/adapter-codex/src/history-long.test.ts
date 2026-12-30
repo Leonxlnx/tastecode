@@ -385,7 +385,7 @@ describe('a very long Codex session', () => {
       ...Array.from({ length: 33 }, (_, at) => change('one', `big${at}`, 990_000)),
       end('one'),
       ...turn('two', 0),
-      change('two', 'small', 70_000),
+      change('two', 'small', 400_000),
       end('two'),
       ...turn('three', 0),
     ])
