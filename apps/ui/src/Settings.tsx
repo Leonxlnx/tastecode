@@ -1,4 +1,5 @@
 import { Fold } from './Fold'
+import { Flipping } from './Flipping'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
@@ -77,6 +78,7 @@ import './styles/features/settings-sheet.css'
 
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
+import { OwnAgentForm, OwnAgentPage } from './settings/OwnAgent'
 import { AgentGroups } from './settings/AgentGroups'
 import { AgentAccounts } from './settings/Accounts'
 import { agentLine } from './settings/agent-line'
@@ -90,7 +92,7 @@ import { Appearance } from './settings/Appearance'
 
 import { keepAgent, keptAgent } from './features/mcp/store'
 import { useOnToSignIn } from './features/agentset/setUp'
-import { canSetUp, useSetup } from './features/agentset/store'
+import { canSetUp, listAgent, useSetup } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost } from './settings/escape'
 import { FoundSettings, SettingsSearch } from './settings/SettingsSearch'
@@ -397,7 +399,15 @@ function AgentRow({
   onSetUp: () => void
 }) {
   const missing = agent.installed === false
-  const { about, state, signsIn } = agentLine(agent, now, useLimitDisplay())
+  const setup = useSetup()
+  const line = agentLine(agent, now, useLimitDisplay())
+  const { state, signsIn } = line
+  const choice = setup.roster.find((one) => one.id === agent.id)
+  const about = missing
+    ? (choice?.about ?? '')
+    : (setup.own?.find((one) => one.id === agent.id)?.command ?? line.about)
+  /** It stands here because it was asked for, and nothing goes on with it: it can go again. */
+  const drops = missing && choice?.asked && !setup.runs.some((run) => run.agent === agent.id)
   const words = (
     <>
       <Sign>
@@ -414,10 +424,20 @@ function AgentRow({
     </>
   )
   return (
-    <div className="f-set-agent" data-signs-in={signsIn || undefined}>
+    <div className="f-set-agent" data-flip={agent.id} data-signs-in={signsIn || undefined}>
       {missing ? (
         <div className="yl-set__option" data-big="">
           {words}
+          {drops && (
+            <button
+              type="button"
+              className="yl-tool f-agentset-drop"
+              aria-label={`Take ${agent.name} off this page`}
+              onClick={() => listAgent(agent.id, false)}
+            >
+              <CloseIcon size={14} />
+            </button>
+          )}
           <InstallAct agent={agent} onStart={onSetUp} />
         </div>
       ) : (
@@ -464,11 +484,23 @@ function Agents({
   onSetUp: (agent: string) => void
 }) {
   const { known, agents } = useAgents()
+  const setup = useSetup()
   const now = useNow()
+  const [adding, setAdding] = useState(false)
   const here = agents.filter((agent) => agent.installed !== false)
-  const more = agents.filter((agent) => agent.installed === false)
+  const missing = agents.filter((agent) => agent.installed === false)
+  /** What isn't installed waits behind the tool at the top (settings/AddAgents.tsx) and stands here
+      only once it was asked for. With nothing installed at all, it is what there is to begin with. */
+  const more =
+    here.length === 0 || !canSetUp()
+      ? missing
+      : missing.filter(
+          (agent) =>
+            setup.runs.some((run) => run.agent === agent.id) ||
+            setup.roster.some((one) => one.id === agent.id && one.asked),
+        )
   const rows = (list: Agent[]) => (
-    <div className="yl-set__sheet f-set__agents">
+    <Flipping of={list.map((agent) => agent.id).join(' ')} className="yl-set__sheet f-set__agents">
       {list.map((agent) => (
         <AgentRow
           key={agent.id}
@@ -478,12 +510,12 @@ function Agents({
           onSetUp={() => onSetUp(agent.id)}
         />
       ))}
-    </div>
+    </Flipping>
   )
   return (
     <>
       <PageTop title="Agents">
-        <AddAgentsTool />
+        <AddAgentsTool onSetUp={onSetUp} onOwn={() => setAdding(true)} />
         <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
           <RefreshIcon />
           <Tip label="Read limits again" end />
@@ -495,10 +527,11 @@ function Agents({
       {known ? here.length > 0 && rows(here) : <Looking />}
       {known && more.length > 0 && (
         <>
-          <Heading title="Not installed" />
+          <Heading title={here.length === 0 ? 'Set one up to begin' : 'Not installed'} />
           {rows(more)}
         </>
       )}
+      <Fold>{adding && <OwnAgentForm onClose={() => setAdding(false)} />}</Fold>
       <AgentGroups />
     </>
   )
@@ -512,8 +545,18 @@ function FreshLimits() {
 }
 
 /** One agent: who it runs as, its models, its connections and its skills, a tab each. */
-function AgentPage({ id, tab }: { id: string; tab: SettingsSection }) {
+function AgentPage({
+  id,
+  tab,
+  onGone,
+}: {
+  id: string
+  tab: SettingsSection
+  /** It was removed here. */
+  onGone: () => void
+}) {
   const { known, agents } = useAgents()
+  const own = useSetup().own?.find((one) => one.id === id)
   const now = useNow()
   const { cwd, name } = useFolder()
   const agent = agents.find((one) => one.id === id)
@@ -531,6 +574,7 @@ function AgentPage({ id, tab }: { id: string; tab: SettingsSection }) {
   if (tab === 'models') return <ModelsOf agent={agent} />
   if (tab === 'connections') return <McpServers cwd={cwd} project={name} only={id} />
   if (tab === 'skills') return <SkillList cwd={cwd} only={id} />
+  if (own) return <OwnAgentPage agent={agent} own={own} onGone={onGone} />
   return (
     <>
       <PageTop title={agent.name}>
@@ -1055,7 +1099,6 @@ export function Settings({
             agents.find((one) => one.installed !== false)?.id ??
             '')))
   const pageAgent = agents.find((one) => one.id === agentPage)
-  const setUp = useOnToSignIn(top === 'agents' && !closing, useSetup().roster)
   /** Where the page was that a page behind one of its rows was opened from. */
   const leftAt = useRef<{ shown: string; top: number } | null>(null)
   const go = (id: SettingsSection, agent: string | null) => {
@@ -1066,6 +1109,10 @@ export function Settings({
     onSection?.(id)
   }
   const pick = (id: SettingsSection) => go(id, null)
+  const setUp = useOnToSignIn(top === 'agents' && !closing, useSetup().roster, (agent) => {
+    // On to its own page, where a sign-in says what to do; not away from another agent's.
+    if (section === 'agents' && agentAt === null) go('agents', agent)
+  })
   const tabs =
     agentPage !== null
       ? AGENT_TABS
@@ -1262,7 +1309,7 @@ export function Settings({
                   <div className="f-set__body yl-set" ref={body} onScroll={markOver}>
                     <div className="yl-set__content" key={shown} data-section={section}>
                       {agentPage !== null ? (
-                        <AgentPage id={agentPage} tab={section} />
+                        <AgentPage id={agentPage} tab={section} onGone={() => pick('agents')} />
                       ) : (
                         <>
                           {section === 'general' && <General onPage={pick} />}

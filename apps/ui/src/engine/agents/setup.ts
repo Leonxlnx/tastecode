@@ -15,6 +15,8 @@
  *   models and adds the service tiers each model declares (a faster tier, say).
  * - API connections and their keys (`connections.*`), offered only where the server answers
  *   `connections.list`.
+ * - Agents of the person's own: any tool that speaks the Agent Client Protocol, kept as a
+ *   custom harness (`harnesses.*`) once it has answered a first question (`harnesses.verify`).
  * - Account folders an agent's tool has used on this computer (`accounts.detect`), made
  *   accounts here with `accounts.create`; an account's name (`accounts.rename`).
  *
@@ -30,9 +32,10 @@ import type {
   AgentUpdate,
   FoundAccount,
   HostMessage,
+  OwnAgent,
 } from '@yolren/contracts'
 import type { ProviderId, ResultOf } from '../core/dev'
-import { agentMark, providerMark } from '../core/dev-agents'
+import { agentMark, providerMark, sourceAbout } from '../core/dev-agents'
 import {
   beginInstall,
   beginUpdate,
@@ -48,12 +51,14 @@ import {
 import type { Roster } from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
 import type { Connection, Emit, RosterStore } from '../core/types'
+import { splitCommand } from '../mcp/service'
 import { connectionOf, upsertOf } from './connections'
 import { blankLabel } from './words'
 
 type ProviderStatus = ResultOf<'providers.list'>['providers'][number]
 type AcpAgent = ResultOf<'acp.agents'>['agents'][number]
 type ServerConnection = ResultOf<'connections.list'>['connections'][number]
+type Harness = ResultOf<'harnesses.list'>['harnesses'][number]
 
 /** A model's key, as the server keeps hidden models and the picker keys them (the classic
     client's `modelChoiceKey`, the same as the window's `modelKey` in models.ts). */
@@ -137,6 +142,27 @@ function foundOf(found: DetectedAccountHome): FoundAccount {
   }
 }
 
+/** Its command as one line to read, as it can be typed again. */
+const lineOf = (harness: Harness) =>
+  [harness.command, ...harness.args]
+    .map((word) => (word === '' || /\s/.test(word) ? `"${word}"` : word))
+    .join(' ')
+
+const ownOf = (harness: Harness): OwnAgent => ({
+  id: sourceId({ provider: harness.provider, agent: harness.id }),
+  name: harness.displayName,
+  command: lineOf(harness),
+})
+
+/** A new agent's id: its name made plain, and a few letters that keep it apart from any other. */
+const ownId = (name: string) =>
+  `${
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'agent'
+  }-${crypto.randomUUID().slice(0, 6)}`
+
 export type SetupService = {
   handle(message: AgentsSetupClientMessage): void
   /** The agents service's emit, with each `agents.state`'s models marked as hidden or not
@@ -165,6 +191,8 @@ const SETUP_TYPES = new Set<string>([
   'agents.hide',
   'agents.connection',
   'agents.dropConnection',
+  'agents.addOwn',
+  'agents.dropOwn',
   'agents.rename',
   'agents.adopt',
 ] satisfies AgentsSetupClientMessage['type'][])
@@ -198,6 +226,7 @@ export function createSetupService(deps: {
   /** null: the server keeps no API connections. */
   let connections: readonly ServerConnection[] | null = null
   let found: readonly DetectedAccountHome[] = []
+  let harnesses: readonly Harness[] = []
   /** Installs and updates started here, by agent. */
   const runs = new Map<string, { kind: AgentRun['kind']; key: string }>()
   /** The last `agents.state` the agents service sent, to send again when hidden models
@@ -215,6 +244,12 @@ export function createSetupService(deps: {
     })
   }
 
+  /** The provider the agents of the library, and the person's own, are run through; none: this
+      build runs none. */
+  const reaches = () => statuses.find((status) => status.id === 'acp')
+
+  const described = (about: string | undefined) => (about ? { about } : {})
+
   function choices(): AgentChoice[] {
     const out: AgentChoice[] = []
     for (const status of statuses.filter(isDirect)) {
@@ -225,20 +260,29 @@ export function createSetupService(deps: {
         added: rosterKeys === null || rosterKeys.includes(status.id),
         installed: status.installed,
         ...(status.setup?.installCommand ? { canInstall: true } : {}),
+        ...(status.setup?.installUrl ? { guide: status.setup.installUrl } : {}),
+        ...described(sourceAbout(status.id)),
       })
     }
-    const acp = statuses.find((status) => status.id === 'acp')
+    const acp = reaches()
     if (acp)
       for (const agent of acpAgents) {
         const id = sourceId({ provider: acp.id, agent: agent.id })
+        const added = rosterKeys?.includes(id) ?? false
         out.push({
           id,
           name: agent.name,
           logo: agentMark(agent.id),
-          added: rosterKeys?.includes(id) ?? false,
+          added,
           installed: agent.installed,
           through: acp.displayName,
           ...(agent.setup.installCommand ? { canInstall: true } : {}),
+          guide: agent.setup.installUrl,
+          ...described(
+            sourceAbout(acp.id, agent.id) ?? (agent.maker ? `By ${agent.maker}` : undefined),
+          ),
+          // None of these is listed from the start.
+          ...(added ? { asked: true as const } : {}),
         })
       }
     return out
@@ -261,11 +305,12 @@ export function createSetupService(deps: {
       ...(replyFirst !== undefined ? { replyFirst } : {}),
       connections: connections === null ? null : connections.map(connectionOf),
       found: found.map(foundOf),
+      ...(reaches() ? { own: harnesses.map(ownOf) } : {}),
     }
   }
 
   async function readStatuses() {
-    const [providers, agents, keys] = await Promise.all([
+    const [providers, agents, keys, own] = await Promise.all([
       connection.request('providers.list', {}).then((result) => result.providers),
       ok(
         connection.request('acp.agents', {}).then((result) => result.agents),
@@ -275,10 +320,15 @@ export function createSetupService(deps: {
         connection.request('providers.roster', {}).then((result) => result.keys),
         rosterKeys,
       ),
+      ok(
+        connection.request('harnesses.list', {}).then((result) => result.harnesses),
+        harnesses,
+      ),
     ])
     statuses = providers
     acpAgents = agents
     rosterKeys = keys
+    harnesses = own
     known = true
     settleRuns()
     say()
@@ -461,6 +511,36 @@ export function createSetupService(deps: {
     }
   }
 
+  /** Adds an agent by its command. One that doesn't answer as an agent does isn't kept: it would
+      stand in every list and fail in its first chat. */
+  async function addOwn(name: string, command: string) {
+    const [program, ...args] = splitCommand(command)
+    const through = reaches()
+    if (!through || !program) throw new Error('Type the command that starts the agent.')
+    const harness: Harness = {
+      id: ownId(name),
+      displayName: name.trim(),
+      provider: through.id as Harness['provider'],
+      command: program,
+      args,
+    }
+    const { verification } = await connection.request('harnesses.verify', { harness })
+    if (verification.status === 'error')
+      throw new Error(
+        verification.checks.find((check) => check.status === 'failed')?.detail ??
+          verification.summary,
+      )
+    await connection.request('harnesses.upsert', harness)
+    await Promise.all([readStatuses(), roster.refresh?.()])
+  }
+
+  async function dropOwn(agent: string) {
+    const harnessId = parseSourceId(agent)?.agent
+    if (!harnessId || !harnesses.some((one) => ownOf(one).id === agent)) return
+    await connection.request('harnesses.remove', { harnessId })
+    await Promise.all([readStatuses(), roster.refresh?.()])
+  }
+
   async function hide(keys: readonly string[], on: boolean) {
     // The server keeps the list it's sent whole: one made before its own was read would show
     // every model hidden before.
@@ -611,6 +691,12 @@ export function createSetupService(deps: {
           await connection.request('connections.remove', { connectionId: incoming.connection })
           await Promise.all([readConnections(), roster.refresh?.()])
         })
+        return
+      case 'agents.addOwn':
+        void done(incoming.id, () => addOwn(incoming.name, incoming.command))
+        return
+      case 'agents.dropOwn':
+        void done(incoming.id, () => dropOwn(incoming.agent))
         return
       case 'agents.rename': {
         const ref = parseSourceId(incoming.agent)

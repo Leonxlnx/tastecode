@@ -43,6 +43,14 @@ describe('what an agent’s row in the list says', () => {
     })
   })
 
+  it('does not check for good an agent that has no sign-in of its own', () => {
+    // One of your own, or a key's: nobody can be asked whether it is signed in.
+    expect(line(agent([account({ signedIn: null })], { login: undefined }))).toEqual({
+      about: 'Ready',
+      signsIn: false,
+    })
+  })
+
   it('offers Sign in, and nothing beside it, where nobody is signed in', () => {
     expect(line(agent([account({ signedIn: false, standing: 'off' })]))).toEqual({
       about: 'No account yet',

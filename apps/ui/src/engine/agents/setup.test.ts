@@ -30,6 +30,10 @@ type Extra = {
   claude?: string[]
   /** The label of a third Codex account; absent: there is none. */
   third?: string
+  /** The person's own agents, as the server keeps them. */
+  own: { id: string; displayName: string; provider: string; command: string; args: string[] }[]
+  /** Why an agent of their own doesn't answer; absent: it does. */
+  silent?: string
 }
 
 /** B's test server, with what setting the agents up asks of it. */
@@ -49,6 +53,7 @@ function start(change: Partial<Extra> = {}) {
     connections: true,
     updates: [],
     exits: 0,
+    own: [],
     ...change,
   }
   base.state.roster = extra.roster
@@ -118,6 +123,24 @@ function start(change: Partial<Extra> = {}) {
       case 'terminal.status':
         return { status: 'running', output: '', outputOffset: 0, exitCode: null }
       case 'terminal.close':
+        return {}
+      case 'harnesses.list':
+        return { harnesses: extra.own }
+      case 'harnesses.verify':
+        return {
+          verification: extra.silent
+            ? {
+                status: 'error',
+                summary: 'It doesn’t work',
+                checks: [{ id: 'handshake', status: 'failed', detail: extra.silent }],
+              }
+            : { status: 'ready', summary: 'It works', checks: [] },
+        }
+      case 'harnesses.upsert':
+        extra.own = [...extra.own, params as Extra['own'][number]]
+        return {}
+      case 'harnesses.remove':
+        extra.own = extra.own.filter((one) => one.id !== p['harnessId'])
         return {}
       case 'connections.list':
         if (!extra.connections) throw new Error('unknown method')
@@ -209,6 +232,64 @@ describe('agents setup', () => {
     })
     expect(roster.find((one) => one.id === 'claude-code')?.canInstall).toBe(true)
     expect(roster.find((one) => one.id === 'codex')?.canInstall).toBeUndefined()
+  })
+
+  it('says what each agent is, and which of them stand there because they were asked for', async () => {
+    const { setup, last } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    const one = (id: string) => last().roster.find((choice) => choice.id === id)
+    expect(one('claude-code')?.about).toBe('Claude models, with your Claude plan')
+    expect(one('acp:copilot')?.about).toBe('Models from many makers, with your Copilot plan')
+    // None of the library is asked for until somebody does; the app's own never are.
+    expect(last().roster.some((choice) => choice.asked)).toBe(false)
+    setup.handle({ type: 'agents.list', agent: 'acp:copilot', on: true })
+    await settle()
+    expect(one('acp:copilot')).toMatchObject({ added: true, asked: true })
+    expect(one('claude-code')?.asked).toBeUndefined()
+  })
+
+  it('keeps an agent of your own once it has answered, and takes it away again', async () => {
+    const { setup, last, asked, heard } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().own).toEqual([])
+    setup.handle({
+      type: 'agents.addOwn',
+      id: 'a',
+      name: 'My agent',
+      command: '"C:/My tools/agent.exe" --acp',
+    })
+    await settle()
+    expect(asked('harnesses.upsert')).toEqual([
+      expect.objectContaining({
+        displayName: 'My agent',
+        provider: 'acp',
+        command: 'C:/My tools/agent.exe',
+        args: ['--acp'],
+      }),
+    ])
+    expect(heard).toContainEqual({ type: 'agents.done', id: 'a', ok: true })
+    const own = last().own![0]!
+    expect(own).toMatchObject({ name: 'My agent', command: '"C:/My tools/agent.exe" --acp' })
+    setup.handle({ type: 'agents.dropOwn', id: 'b', agent: own.id })
+    await settle()
+    expect(last().own).toEqual([])
+  })
+
+  it('keeps no agent of your own that does not answer, and says why', async () => {
+    const { setup, asked, heard } = start({ silent: 'It ended before it answered.' })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    setup.handle({ type: 'agents.addOwn', id: 'a', name: 'Broken', command: 'broken' })
+    await settle()
+    expect(asked('harnesses.upsert')).toEqual([])
+    expect(heard).toContainEqual({
+      type: 'agents.done',
+      id: 'a',
+      ok: false,
+      error: 'It ended before it answered.',
+    })
   })
 
   it('reads the agents’ install states again when asked to read again', async () => {

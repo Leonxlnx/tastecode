@@ -16,6 +16,25 @@
   gap: 6px;
 }
 
+/* One that was asked for and isn't here yet can go again: quiet, before what its row is for. */
+.f-agentset-drop {
+  flex: none;
+  color: var(--nd-text-3);
+}
+
+.f-agentset-drop:hover {
+  color: var(--nd-text);
+}
+
+/* How an agent of your own is started, as it is typed. */
+.f-agentset-own {
+  display: block;
+  overflow: hidden;
+  font: 400 12px / 18px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* An install or update on an agent's own page: a row, its last line as the tool printed it. */
 .f-set__body .f-agentset-run .yl-set__about {
   overflow: hidden;
