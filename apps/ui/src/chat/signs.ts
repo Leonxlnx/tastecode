@@ -26,6 +26,10 @@ const SIGNS: Readonly<Record<string, string>> = {
 /** What stands between the `&` and the `;`, as a regular expression's part. */
 export const SIGN_NAME = String.raw`#\d{2,6}|#x[\da-fA-F]{2,5}|[a-z]{2,6}`
 
+/** Whether a name may still become one of these, as far as it has come. */
+export const signBegun = (name: string): boolean =>
+  /^#(?:\d*|x[\da-fA-F]*)$/.test(name) || Object.keys(SIGNS).some((sign) => sign.startsWith(name))
+
 /** The sign a name or a number stands for, else nothing. */
 export function signOf(name: string): string | undefined {
   if (!name.startsWith('#')) return Object.hasOwn(SIGNS, name) ? SIGNS[name] : undefined

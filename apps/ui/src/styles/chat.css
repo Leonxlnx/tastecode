@@ -1090,7 +1090,7 @@ html[data-render='soft'] .yl-thread__scroll {
 /* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
    after a word, instead of a pill's padding away. */
 .yl-md :not(pre) > code[data-tight] {
-  margin-inline-end: -3px;
+  margin-right: -3px;
 }
 
 /* A key, as code is shown; small letters above and below leave the line as high as it was. */
@@ -1116,6 +1116,15 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-md [dir='rtl'] :is(.yl-md__code, .yl-md__math, .yl-glide, .yl-math) {
   direction: ltr;
+}
+
+/* What follows such code stands on its left, except in words within it that read from the left. */
+.yl-md [dir='rtl'] code[data-tight] {
+  margin: 0 0 0 -3px;
+}
+
+.yl-md [dir='rtl'] [dir='ltr'] code[data-tight] {
+  margin: 0 -3px 0 0;
 }
 
 /* A step in another script stays by its number. */

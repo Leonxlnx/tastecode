@@ -54,7 +54,21 @@ describe('a copied table', () => {
     expect(plainCell('`**kwargs**` of `__init__`')).toBe('**kwargs** of __init__')
     expect(plainCell('2 * 3 * 4')).toBe('2 * 3 * 4')
     expect(plainCell('snake_case_name')).toBe('snake_case_name')
-    expect(plainCell('**[~~old~~](x) __new__**')).toBe('old new')
+    expect(plainCell('**[~~old~~](x) __brand new__**')).toBe('old brand new')
+  })
+
+  it('keeps the stars and lines of patterns and names, as the answer shows them', () => {
+    for (const cell of [
+      '*.ts, *.tsx',
+      'src/**/*.ts, **/*.css',
+      '__init__.py, __main__',
+      '2*3*4',
+      'f(**a), g(**b)',
+    ])
+      expect(plainCell(cell)).toBe(cell)
+    expect(plainCell('a <kbd> alone, <kbd>K</kbd> not; <https://a.example>')).toBe(
+      'a <kbd> alone, K not; https://a.example',
+    )
   })
 })
 
