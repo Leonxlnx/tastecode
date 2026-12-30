@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { noteLoginPath } from './desktop-path.js'
+import { desktopPath, noteLoginPath } from './desktop-path.js'
 import { killTree, spawnOwned } from './kill.js'
 
 /**
@@ -80,8 +80,9 @@ export function expireLoginPath(): void {
 }
 
 /**
- * Asks the login shell for its PATH, unless nothing changed since it last answered. Says whether
- * that added a folder. Never throws; a shell that does not answer changes nothing.
+ * Asks the login shell for its PATH, unless nothing changed since it last answered, and adds what
+ * is new to the PATH of this process. Says whether that was a folder. Never throws; a shell that
+ * does not answer changes nothing.
  */
 export function refreshLoginPath(
   options: {
@@ -101,10 +102,13 @@ export function refreshLoginPath(
     (output) => {
       const answer = answerIn(output)
       if (!answer) return false
-      return noteLoginPath(
+      const added = noteLoginPath(
         // `.` or a relative folder would mean another place for every program that is started.
         answer.split(path.posix.delimiter).filter((entry) => path.posix.isAbsolute(entry)),
       )
+      // Some programs start with this process's environment as it is.
+      if (added) env['PATH'] = desktopPath(undefined, { ...options, env })
+      return added
     },
     () => false,
   )

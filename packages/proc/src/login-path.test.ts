@@ -48,6 +48,13 @@ describe('refreshLoginPath', () => {
     expect(inherited).toContain('/Users/someone/tools')
   })
 
+  it('puts them on the PATH of this process too, for what starts with it as it is', async () => {
+    const env = { SHELL: '/bin/zsh', HOME: '/Users/someone', PATH: DOCK }
+    const run = shell('/Users/someone/tools:/usr/bin')
+    await refreshLoginPath({ platform: 'darwin', env, home: env.HOME, run })
+    expect(env.PATH.split(':')).toContain('/Users/someone/tools')
+  })
+
   it('asks once, and again after a file the shell starts with changed', async () => {
     const home = folder()
     writeFileSync(path.join(home, '.zprofile'), '')
