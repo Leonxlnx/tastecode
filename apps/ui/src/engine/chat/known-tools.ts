@@ -28,7 +28,16 @@ const first = (fields: Fields, ...names: string[]): string => {
   }
   return ''
 }
-const FILE = ['file_path', 'filePath', 'target_file', 'absolute_path', 'path', 'filename', 'file']
+const FILE = [
+  'file_path',
+  'filePath',
+  'target_file',
+  'absolute_path',
+  'notebook_path',
+  'path',
+  'filename',
+  'file',
+]
 const FOLDER = ['target_directory', 'dir_path', 'directory', 'folder', 'path', 'dir', 'uri']
 const LOOK_FOR = ['pattern', 'query', 'regex', 'glob_pattern', 'search', 'q']
 
@@ -103,7 +112,7 @@ const READERS: [names: string, words: Reader][] = [
   ],
   // The change itself is a row with its lines; this is one that has none of them to show.
   [
-    'search_replace str_replace str_replace_editor edit_file replace_in_file multi_edit',
+    'search_replace str_replace str_replace_editor edit_file replace_in_file multi_edit notebook_edit',
     (fields, say) => ({ tool: 'edit', title: TOOL.edit, detail: say.file(first(fields, ...FILE)) }),
   ],
   [
@@ -220,15 +229,15 @@ export function knownTool(name: string, fields: Fields, say: Say): Words | undef
 }
 
 /** A name with what it is on in it ("Read src/a.ts", "Listed src", "Web search: tide tables"): how
-    some agents write their step. The tool, and the field it stands for. */
+    some agents write their step. The tool, and the field it stands for. Only where it says so
+    without a doubt: "List issues" and "Search the docs" name a tool, no folder and no words. */
 const LABELS: [RegExp, tool: string, field: string][] = [
-  [
-    /^(?:read|reading|view|viewing|viewed)(?: file)?:? (\S+|.*(?:[\\/]|\.\w{1,6}$).*)$/i,
-    'read',
-    'path',
-  ],
-  [/^(?:list|listed|listing)(?: files)?(?: in)?:? (\S+|.*[\\/].*)$/i, 'list', 'path'],
-  [/^(?:search|searched|searching)(?: for)?:? "?(.+?)"?$/i, 'grep', 'pattern'],
+  [/^(?:read|reading)(?: file)?:? (\S+|.*(?:[\\/]|\.\w{1,6}$).*)$/i, 'read', 'path'],
+  [/^view(?:ed|ing)?(?: file)?:? (.*(?:[\\/]|\.\w{1,6}$).*)$/i, 'read', 'path'],
+  [/^(?:listed(?: files)?|list(?:ing)? files)(?: in)?:? (\S+|.*[\\/].*)$/i, 'list', 'path'],
+  [/^list(?:ing)?(?: in)?:? (.*[\\/].*)$/i, 'list', 'path'],
+  [/^search(?:ed|ing)?(?: for)?:? "([^"]+)"$/i, 'grep', 'pattern'],
+  [/^searched:? (?!for |the |")(.+)$/i, 'grep', 'pattern'],
   [/^(?:fetch|fetched|fetching):? (https?:\/\/\S+)$/i, 'fetch', 'url'],
   [/^(?:edit|editing|edited):? (\S*[\\/.]\S+)$/i, 'edit_file', 'path'],
   [/^(?:write|writing|wrote):? (\S*[\\/.]\S+)$/i, 'write_file', 'path'],

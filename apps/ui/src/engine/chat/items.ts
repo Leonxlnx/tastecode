@@ -322,16 +322,22 @@ function isId(value: string): boolean {
   )
 }
 
-/** The one thing a call of an unknown tool is about, in words: no id, no data in its place. */
-function about(args: Record<string, unknown> | unknown[] | undefined): string {
+/** Fields that name no thing a person reads, or one that nobody should. */
+const NOT_ABOUT =
+  /(?:^|_)ids?$|(?<=[a-z])Ids?$|^id$|[Tt]oken|[Cc]ursor|[Ss]ecret|[Pp]assw(?:or)?d|(?:api|API)_?[Kk]ey|[Cc]redential/
+
+/** The one thing a call of an unknown tool is about, in words: no id, no data in its place, and
+    the project's files by their place in it. */
+function about(args: Record<string, unknown> | unknown[] | undefined, cwd: string): string {
   if (!args) return ''
   const said = (value: unknown) =>
     typeof value === 'string' && value.trim() && !isId(value) && !/^\s*[[{<]/.test(value)
-  if (Array.isArray(args)) return toolArgumentSnippet(args.filter(said)) ?? ''
-  const fields = Object.entries(args).filter(
-    ([name, value]) => said(value) && !/(?:^|_)ids?$|Ids?$|token|cursor|secret/.test(name),
-  )
-  return toolArgumentSnippet(Object.fromEntries(fields)) ?? ''
+  const kept = Array.isArray(args)
+    ? args.filter(said)
+    : Object.fromEntries(
+        Object.entries(args).filter(([name, value]) => said(value) && !NOT_ABOUT.test(name)),
+      )
+  return withoutProject(toolArgumentSnippet(kept) ?? '', cwd)
 }
 
 /** What a step gave, to read: of a long text its start. */
@@ -479,16 +485,19 @@ export function describe(
     if (words) return words
     return { tool, title: plain(own) || own, detail: PRODUCT_NAME }
   }
+  // A call without a name is told by what stands in its place: an id, or its data.
+  if (!server && (isId(name) || /^\s*[[{"]/.test(name)))
+    return { tool: 'other', title: TOOL.some, ...some(about(args, cwd)) }
   // Words already, which the agent chose for its step ("Reading src/App.tsx"): as they are.
   if (!server && /\s/.test(name))
-    return { tool, title: capital(labelWords(name, cwd)), ...some(about(args)) }
+    return { tool, title: capital(labelWords(name, cwd)), ...some(about(args, cwd)) }
   // `server.tool` or `server__tool`, as some agents name an MCP server's.
   const parts = server ? undefined : /^([\w-]+?)(?:\.|__)([\w-]+)$/.exec(name)
   const [, from = server, last = name] = parts ?? []
   return {
     tool,
     title: plain(last) || name.trim() || TOOL.some,
-    ...some(serverName(from) || (server ? '' : about(args))),
+    ...some(serverName(from) || (server ? '' : about(args, cwd))),
   }
 }
 

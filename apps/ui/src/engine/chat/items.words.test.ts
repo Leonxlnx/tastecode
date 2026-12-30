@@ -134,6 +134,21 @@ describe('the tools agents name in their own ways', () => {
     // Unknown ones: their name, and no id or data after it.
     ['Fetch URL list', call('fetch_url_list', { request_id: 'req_011CNha8iCJc', ids: '[1,2]' })],
     ['Do things two words', call('doThings', { id: 'x1', note: 'two words' })],
+    ['Do things src/a.ts', call('doThings', { path: 'C:/work/hello/src/a.ts' })],
+    [
+      'Do things',
+      call('doThings', { password: 'hunter2', accessToken: 'abc', apiKey: 'sk-ab-cd' }),
+    ],
+    ['Edit a.ipynb', call('NotebookEdit', { notebook_path: 'C:\\work\\hello\\a.ipynb' })],
+    // No name at all: its id or its data stands where that would be.
+    ['Use a tool', { text: '01a14ad8-8b75-7fe0-a37c-339fe7cab3dc' }],
+    ['Use a tool', { text: '{"a":1}' }],
+    // Names of tools, that only look like a step with what it is on.
+    ['List issues', { text: 'List issues' }],
+    ['Search issues', { text: 'Search issues' }],
+    ['View logs', { text: 'View logs' }],
+    ['Search for "foo" in src', { text: 'Search for "foo" in src' }],
+    ['List files src', { text: 'List files in src' }],
   ]
   for (const [said, item] of table) it(said, () => expect(says(item)).toBe(said))
 
