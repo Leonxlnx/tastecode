@@ -237,6 +237,11 @@ type NoticeRow = Extract<ChatItem, { kind: 'notice' }>
 /** What one item says of a line that several tell together. */
 type WaitPart = { item: string; text: string }
 
+/** A line the server stores in its first words for good, as people read it now
+    (SUBAGENTS_FINISHED_LINE in apps/server/src/provider-session.ts). */
+const inWordsOfNow = (text: string) =>
+  text === 'Sub-agents finished' ? 'Subagents finished' : text
+
 /** Which of the lines a long turn can have many of the words are. */
 function kindOf(text: string): Pick<NoticeRow, 'of'> {
   const of = saysNotCompacted(text) ? 'failed' : waitKind(text)
@@ -672,7 +677,7 @@ export class ChatMirror {
         if (waits && item.text) this.doing.waits(item.id, item.text)
         else this.doing.ended(item.id)
         this.tellDoing()
-        if (item.status === 'completed' && item.text) this.lineOf(item, item.text)
+        if (item.status === 'completed' && item.text) this.lineOf(item, inWordsOfNow(item.text))
         else if (item.status !== 'started') this.unsay(item.id, row)
         return
       }

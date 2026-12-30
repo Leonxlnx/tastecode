@@ -3237,7 +3237,8 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     const items = importedEvents(turn('native', woken, 'Done'), 'external:claude-code:native', [])
       .map(({ event }) => event)
       .flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
-    expect(items[0]).toMatchObject({ type: 'notice', text: 'Subagents finished' })
+    // To the letter: an earlier version writes a line worded otherwise anew.
+    expect(items[0]).toMatchObject({ type: 'notice', text: 'Sub-agents finished' })
     expect(items.some((item) => item.role === 'user')).toBe(false)
     expect(shown('local-thread', turn('native', woken, 'Done'), typed(words))).toEqual([])
   })

@@ -1171,6 +1171,9 @@ describe('asks', () => {
       kind: 'notice',
       text: 'Started without Figma.',
     })
+    // One that is stored in words of before.
+    const woken = run([started(), end({ id: 'n1', type: 'notice', text: 'Sub-agents finished' })])
+    expect(woken.history().items.at(-1)).toMatchObject({ text: 'Subagents finished' })
     // A notice with neither a kind nor words draws nothing.
     const bare = run([started(), end({ id: 'n2', type: 'notice' })])
     expect(bare.history().items.some((one) => one.kind === 'notice')).toBe(false)
