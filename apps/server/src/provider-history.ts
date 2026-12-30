@@ -968,6 +968,7 @@ export class ProviderHistory {
             ? undefined
             : this.store.providerHistoryProgress(threadId)
         const since = reading?.mark ?? progress?.mark
+        let unreadable: string | undefined
         const read = await (
           source.history.readOn
             ? source.history.readOn(current.session, {
@@ -980,12 +981,14 @@ export class ProviderHistory {
                 .then((events): ProviderHistoryRead => ({ events }))
         ).catch((error: unknown) => {
           if (callOff.signal.aborted) return undefined
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'INCOMPLETE_PROVIDER_HISTORY'
-          )
-            return undefined
+          if (error instanceof Error && 'code' in error) {
+            if (error.code === 'INCOMPLETE_PROVIDER_HISTORY') return undefined
+            // Trying again would not help, so the person is told what is wrong with it.
+            if (error.code === 'UNREADABLE_PROVIDER_HISTORY') {
+              unreadable = error.message
+              return undefined
+            }
+          }
           throw error
         })
         const events = read?.events
@@ -1023,7 +1026,7 @@ export class ProviderHistory {
         if (!events?.length) {
           if (duplicateId === threadId) {
             if (current.loadedRevision === null)
-              throw new Error('Saved provider chat is unavailable; try again')
+              throw new Error(unreadable ?? 'Saved provider chat is unavailable; try again')
             // An imported chat whose file moved or was deleted still shows what was read
             // from it before. The revision stays unread, so the next open tries again.
             return changed
