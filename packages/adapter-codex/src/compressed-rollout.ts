@@ -21,6 +21,8 @@ export const isRollout = (file: string): boolean => file.endsWith(PLAIN_ROLLOUT)
 export const plainPath = (file: string): string =>
   isPacked(file) ? file.slice(0, -PACKED.length) : file
 
+export const packedPath = (file: string): string => plainPath(file) + PACKED
+
 /** Leaves out every packed file whose plain one lies beside it: Codex goes by the plain one. */
 export function withoutTwins<Entry>(entries: Entry[], fileOf: (entry: Entry) => string): Entry[] {
   const files = new Set(entries.map(fileOf))
