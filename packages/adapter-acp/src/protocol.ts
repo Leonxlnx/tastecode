@@ -28,6 +28,8 @@ export const ContentBlockSchema = z.object({
   data: z.string().optional(),
   mimeType: nullish(z.string()),
   uri: nullish(z.string()),
+  /** Of a `resource_link`. */
+  name: nullish(z.string()),
 })
 
 export const InitializeResultSchema = z.object({
