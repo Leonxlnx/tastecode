@@ -153,6 +153,18 @@ const PAGE_MAX = 100
 /** How long a chat being opened is read back for something to read before it's shown. */
 const READ_BACK_MS = 6000
 const TITLE_MAX = 64
+/** A chat's first name, until it gets its own: whole words of the message's start. */
+export function firstWords(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  if (line.length <= TITLE_MAX) return line
+  // One more, so a word that ends at the limit is whole.
+  const space = line.slice(0, TITLE_MAX + 1).lastIndexOf(' ')
+  // An address or a path as long as that has no words to cut at.
+  return line
+    .slice(0, space > TITLE_MAX / 2 ? space : TITLE_MAX)
+    .replace(/[\s,;:\uD800-\uDBFF]+$/, '')
+}
+
 /** What the server turned down about a chat, said in the sidebar's foot (`engine.notice`). */
 export const NOT_PINNED = 'Couldn’t pin that chat.'
 export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
@@ -2003,12 +2015,8 @@ export function createChatService(deps: {
     parts.filter((part) => !('file' in part && part.file.path === CREATIFY_PATH)).map(shownPart)
 
   const titleOf = (parts: ChatPart[]) =>
-    parts
-      .map((part) => ('text' in part ? part.text : ''))
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, TITLE_MAX) || titleWithout(parts)
+    firstWords(parts.map((part) => ('text' in part ? part.text : '')).join(' ')) ||
+    titleWithout(parts)
 
   /** The most of a picture the server takes: 25 MB, as base64 (protocol, attachments.saveImage). */
   const IMAGE_MOST = 34_952_536
