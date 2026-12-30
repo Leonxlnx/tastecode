@@ -5162,7 +5162,11 @@ html[data-away] .yl-working {
 
 .yl-slash__name {
   flex: none;
+  max-width: 100%;
+  overflow: hidden;
   font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .yl-slash__hint {
@@ -5257,6 +5261,7 @@ html[data-away] .yl-working {
   overflow: hidden;
   color: var(--nd-text-2);
   font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
   text-wrap: pretty;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 6;

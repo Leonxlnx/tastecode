@@ -35,6 +35,11 @@ const theirs: ChatCommand[] = [
     own: true,
   },
   {
+    name: 'check',
+    description: 'Check the changes',
+    hint: 'low|medium|high|xhigh|max|ultra [--fix]',
+  },
+  {
     name: 'aim',
     description: 'Work until it is met',
     hint: '<what it is done with, in a sentence> | pause now | clear',
@@ -92,6 +97,14 @@ it('breaks what a command takes between its choices, never inside a name', async
 it('breaks a sentence between its words, not inside one of them', async () => {
   const sentence = '[what to look at first, and what to leave out]'
   expect((await card('review')).hint).toBe(sentence)
+  expect((await card('check')).hint?.split('\u200b')).toEqual([
+    'low|',
+    'medium|',
+    'high|',
+    'xhigh|',
+    'max|',
+    'ultra [--fix]',
+  ])
   expect((await card('aim')).hint).toBe(
     '<what it is done with, in a sentence>\u00a0| pause\u00a0now\u00a0| clear',
   )

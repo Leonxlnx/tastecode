@@ -71,8 +71,8 @@ const CHOICE_LINE = 24
 /** What a command takes, to be broken between its choices and not inside one ("Opus 5.5"). A
     sentence, as other agents and your own commands have it, breaks between its words. */
 const unbroken = (hint: string) => {
-  const choices = hint.split(' | ')
-  if (choices.length < 2) return hint
+  const choices = hint.replace(/\|(?=\S)/g, '|\u200b').split(' | ')
+  if (choices.length < 2) return choices[0]
   return choices
     .map((one) => (one.length > CHOICE_LINE ? one : one.replaceAll(' ', '\u00a0')))
     .join('\u00a0| ')
