@@ -20,6 +20,7 @@ import {
   wholeChat,
 } from './chat/store'
 import { chatMarkdown } from './chat/copy-markdown'
+import { grouped } from './chat/words'
 import { useAgents } from './agents'
 import { sameSource } from './engine/core/sources'
 import { useDiscard } from './chat/Discard'
@@ -274,7 +275,7 @@ function Count({ n }: { n: number }) {
   }
   return (
     <span className="yl-cgroup__count">
-      <SwapText text={String(n)} dir={dir} />
+      <SwapText text={grouped(n)} dir={dir} />
     </span>
   )
 }
@@ -1632,7 +1633,8 @@ export function ChatList({
               <ChevronIcon size={12} className="yl-chats__chevron" />
             </button>
           </h2>
-          {chats.length === 0 && known && (
+          {/* An empty project says so itself. */}
+          {chats.length === 0 && known && sections.length === 0 && (
             <div className="yl-chats__empty yl-chats__empty--none">No chats yet</div>
           )}
           {sections.map((section) => {

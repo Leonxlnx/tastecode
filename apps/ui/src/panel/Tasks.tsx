@@ -21,6 +21,7 @@ import { endedGroups, runningFirst } from './taskOrder'
 import { Todos } from './Todos'
 import {
   clearFinished,
+  isStep,
   oneLine,
   shownLine,
   stopTask,
@@ -33,6 +34,8 @@ import { clockWords } from '../when'
 import '../styles/features/tasks.css'
 
 const NONE: ReadonlySet<string> = new Set()
+/** How long after the rows moved a press may still be meant for what stood there before. */
+const SETTLED_MS = 800
 /** A line longer than this has its paths by their ends. */
 const LONG = 64
 /** What a task runs, in one bounded line: the hint and the opened row carry all of it. */
@@ -56,6 +59,7 @@ export function TasksPane({ active, chat }: PaneProps) {
   const [now, setNow] = useState(() => Date.now())
   const body = useRef<HTMLDivElement>(null)
   const place = useRef<{ row: string; top: number }[]>([])
+  const moved = useRef(-Infinity)
 
   // The clocks run by themselves (Clock): this is for the days only.
   useEffect(() => {
@@ -91,6 +95,7 @@ export function TasksPane({ active, chat }: PaneProps) {
     }
   }
   const settle = () => {
+    moved.current = performance.now()
     const box = body.current
     if (!box) return
     for (const was of place.current) {
@@ -127,43 +132,54 @@ export function TasksPane({ active, chat }: PaneProps) {
         onLeave={leave}
         onSettle={settle}
       >
-        {running.length > 0 && (
-          <h3 key="now" className="yl-tasks__head" data-flip="head now">
-            Running now <span className="yl-tasks__note">{running.length}</span>
-          </h3>
-        )}
-        {running.map(row)}
-        {todo.length > 0 && (
-          <Todos
-            key={`todo ${here}`}
-            tasks={todo}
-            busy={summary?.state === 'running' || summary?.state === 'waiting'}
-          />
-        )}
-        {groups.flatMap((group, at) => [
-          <div key={group.key} className="yl-tasks__head" data-flip={`head ${group.key}`}>
-            <h3 className="yl-tasks__name">
-              {group.whose ?? group.day}{' '}
-              {group.whose && <span className="yl-tasks__note">{group.day}</span>}
+        {/* One list of them all: a row that ends is the same row, and keeps the keyboard's focus. */}
+        {[
+          running.length > 0 && (
+            <h3 key="now" className="yl-tasks__head" data-flip="head now">
+              Running now <span className="yl-tasks__note">{running.length}</span>
             </h3>
-            {at === 0 && (
-              <button className="yl-textbtn yl-tasks__clear" onClick={clearFinished}>
-                Clear finished
-              </button>
-            )}
-          </div>,
-          ...group.tasks.map(row),
-          group.more > 0 && (
-            <button
-              key={`more ${group.key}`}
-              className="yl-textbtn yl-tasks__more"
-              data-flip={`more ${group.key}`}
-              onClick={() => setWhole(new Set(whole).add(group.key))}
-            >
-              Show {group.more} more
-            </button>
           ),
-        ])}
+          ...running.map(row),
+          todo.length > 0 && (
+            <Todos
+              key={`todo ${here}`}
+              tasks={todo}
+              busy={summary?.state === 'running' || summary?.state === 'waiting'}
+            />
+          ),
+          ...groups.flatMap((group, at) => [
+            <div key={group.key} className="yl-tasks__head" data-flip={`head ${group.key}`}>
+              <h3 className="yl-tasks__name">
+                {group.whose ?? group.day}{' '}
+                {group.whose && <span className="yl-tasks__note">{group.day}</span>}
+              </h3>
+              {at === 0 && (
+                <button
+                  className="yl-textbtn yl-tasks__clear"
+                  onClick={(e) => {
+                    // As a stopped task moves down, this comes to stand where its Stop was: a
+                    // second press there is not meant for it, and it can't be taken back.
+                    if (e.detail === 0 || performance.now() - moved.current > SETTLED_MS)
+                      clearFinished()
+                  }}
+                >
+                  Clear finished
+                </button>
+              )}
+            </div>,
+            ...group.tasks.map(row),
+            group.more > 0 && (
+              <button
+                key={`more ${group.key}`}
+                className="yl-textbtn yl-tasks__more"
+                data-flip={`more ${group.key}`}
+                onClick={() => setWhole(new Set(whole).add(group.key))}
+              >
+                Show {group.more} more
+              </button>
+            ),
+          ]),
+        ]}
       </Flipping>
     </div>
   )
@@ -301,8 +317,6 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
   const listed = useSummary(task.chat ?? null) !== null
   const all = scriptOf(task.runs ?? task.command)
   const last = task.output.at(-1)
-  // Its step is the task itself, not just the one that left it running.
-  const prints = task.step !== undefined && task.step === (task.live?.taskId ?? task.step)
 
   useLayoutEffect(() => {
     const el = out.current
@@ -328,7 +342,9 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
       ) : (
         !task.reading && (
           <p className="yl-task__none">
-            {task.status === 'running' && prints ? 'No output yet.' : 'Its output isn’t kept here.'}
+            {task.status === 'running' && isStep(task)
+              ? 'No output yet.'
+              : 'Its output isn’t kept here.'}
           </p>
         )
       )}

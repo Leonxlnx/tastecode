@@ -507,6 +507,22 @@ describe('where the working line stands', () => {
     }
   })
 
+  it('waits quietly for a time limit weeks away', async () => {
+    const waits = vi.spyOn(window, 'setTimeout')
+    try {
+      await history([asked('u1', 'Check it'), step('t1', { tool: 'run', state: 'running' })], {
+        doing: 'Running npm test',
+        overdue: Date.now() + 2 ** 31 + 60_000,
+      })
+      await draw()
+      const longest = Math.max(...waits.mock.calls.map(([, ms]) => ms ?? 0))
+      // A longer one goes off at once.
+      expect(longest).toBe(2 ** 31 - 1)
+    } finally {
+      waits.mockRestore()
+    }
+  })
+
   it('ends its words in an ellipsis when that note leaves less room for them', async () => {
     vi.useFakeTimers({ now: 1_000_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     // happy-dom lays nothing out: beside the note only two words stay on the line that is shown.

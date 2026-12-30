@@ -1951,7 +1951,7 @@ function Viewer({
           </>
         )}
       </div>
-      <div className="yl-view__body" data-editor={editable || undefined}>
+      <div className="yl-view__body" data-editor={text || undefined}>
         {!view ? (
           <Skeleton rows={10} />
         ) : text ? (

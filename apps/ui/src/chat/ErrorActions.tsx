@@ -13,11 +13,11 @@ import type { ChatInfo, ChatItem, ChatSummary } from '@yolren/contracts'
 import { logoFor, nameOf, useAgents } from '../agents'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { ForkIcon } from '../icons'
-import { usable } from '../models'
+import { carryEffort, modelById, modelKey, usable } from '../models'
 import { ProviderLogo } from '../ProviderLogo'
 import { sameSource } from '../engine/core/sources'
 import { tierFor } from '../features/agentset/fast'
-import { runnableMode } from './outgoing'
+import { pickerModel, runnableMode } from './outgoing'
 import { roomElsewhere } from './accountRoom'
 import { asSent, type Said } from './again'
 import { CONTINUE } from './resume'
@@ -111,13 +111,21 @@ export function ContinueRow({
     const model = provider?.models.find((one) => one.default) ?? provider?.models[0]
     if (!chat || !said || !provider || !model) return
     const { cwd, where } = targetPlace(chat)
+    // Its effort goes along as it does when another model is picked in the chat box.
+    const { setup } = info ?? {}
+    const from =
+      setup && (pickerModel(setup.agent, setup.model) ?? modelKey(setup.agent, setup.model))
+    const effort =
+      from && setup?.effort
+        ? carryEffort(setup.effort, modelById(from), model, chat.id)
+        : (model.effort ?? '')
     const made = sendMessage(
       null,
       await asSent(chat.id, [said]),
       {
         agent: provider.id,
         model: model.model,
-        effort: model.effort ?? '',
+        effort,
         mode: runnableMode(provider.id, info?.setup.mode ?? 'ask'),
         ...tierFor(model.id),
       },

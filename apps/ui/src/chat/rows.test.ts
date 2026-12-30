@@ -653,6 +653,18 @@ describe('the earlier work of a turn that goes on', () => {
     expect(lineAfter(next, 0)).toBe('x0')
   })
 
+  it('folds as well where the turn went on by itself, with no message over it', () => {
+    const note = { id: 'n1', kind: 'notice', text: 'Went on' } as unknown as ChatItem
+    const on = [note, tool('t1'), text('x1', 'The rows'), tool('t2'), text('x2', 'The headers')]
+    const before = [user('u1'), text('x0', 'On it'), turn('e1')]
+    const { rows, starts } = chatRowsOf([...before, ...on, tool('t3'), text('x3', 'The footer')])
+    const start = starts.at(-1)!
+    const shown = foldEarlier(rows, start, sightOf(rows, start)).slice(start)
+    expect(shown.map(name)).toEqual(['n1', 'earlier[steps:1,x1,steps:1]', 'x2', 'steps:1', 'x3'])
+    // Its line stands on top, under what says that it went on.
+    expect(lineAfter(rows, start)).toBe('n1')
+  })
+
   it('leaves in sight what does not fold, and what still runs', () => {
     const runs = { ...tool('t2'), state: 'running' } as ChatItem
     const list = [

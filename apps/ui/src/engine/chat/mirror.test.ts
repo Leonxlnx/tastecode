@@ -888,6 +888,25 @@ describe('tools', () => {
     expect(turn).toMatchObject({ state: 'stopped' })
   })
 
+  it('adds no failed script under a turn that was stopped, when its end comes late', () => {
+    const chat = mirror()
+    const text = 'exec\n\nawait tools.exec_command({cmd: "npm test"})'
+    const command = { id: 'c', type: 'command' as const, command: 'npm test' }
+    const events = [
+      started(),
+      begin({ id: 's', type: 'tool_call', text }),
+      begin(command),
+      end({ ...command, text: 'ok' }),
+    ]
+    events.forEach((event, at) => chat.apply(event, at + 1))
+    chat.cutTurn()
+    const before = chat.history().items.map(({ id }) => id)
+    const broken = `${text}\n\nScript failed\nError: no`
+    chat.apply(end({ id: 's', type: 'tool_call', status: 'failed', text: broken }), 5)
+    chat.apply(completed('t1', 'interrupted'), 6)
+    expect(chat.history().items.map(({ id }) => id)).toEqual(before)
+  })
+
   it("keeps Failed for it read back from the log, when the server marked the user's Stop", () => {
     // After a restart nothing of this window's Stop is left: only the log's own mark.
     const replayed = run([

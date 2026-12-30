@@ -1,6 +1,7 @@
 import type { ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import { chatRowsOf } from '../../chat/rows'
+import { PRODUCT_NAME } from '../../product'
 import type { DomainEvent, Item } from '../core/dev'
 import {
   approvalRequested,
@@ -529,5 +530,47 @@ describe('S077: multi-file file_change expands to one row per file', () => {
       chat.whole(chat.shortened('turn:t1', 'd.ts')[0]!.row, whole)
       expect(rowsOf(chat)).toEqual(each)
     })
+  })
+})
+
+describe('a question the app was closed over', () => {
+  const command = { id: 'c1', type: 'command' as const, command: 'node build.mjs' }
+  const change = fileChange('fc-1')
+  const asks = [
+    cmdAsk('c1', command.command),
+    approvalRequested({ id: 'q1', kind: 'file_change', path: change.path!, createdAt: 1002 }),
+  ]
+  // What the server writes at its next start (store.ts, recoverInterruptedThreads).
+  const restart: DomainEvent[] = [
+    { type: 'approval.resolved', id: 'c1' },
+    { type: 'approval.resolved', id: 'q1' },
+    turnCompleted('t1', 'interrupted'),
+    {
+      type: 'thread.error',
+      threadId: 'th-1',
+      message: `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`,
+    },
+  ]
+  const ended = [
+    itemCompleted({ ...command, status: 'failed' }),
+    itemCompleted({ ...change, status: 'failed' }),
+  ]
+  const states = (chat: ChatMirror) =>
+    chat.history().items.flatMap((item) => (item.kind === 'tool' ? [item.state] : []))
+
+  it('leaves steps that were not allowed, not steps that look done', () => {
+    // As it is told, and as the server sends the log: each step where it began, as it ended.
+    const begun = [itemStarted(command), itemStarted(change)]
+    const told = [turnStarted(), ...begun, ...asks, ...ended, ...restart]
+    expect(states(replayAll(told))).toEqual(['denied', 'denied'])
+    expect(states(applyAll(told))).toEqual(['denied', 'denied'])
+    const folded = [turnStarted(), ...ended, ...asks, ...restart]
+    expect(states(replayAll(folded))).toEqual(['denied', 'denied'])
+  })
+
+  it('says nothing of a step that was allowed before', () => {
+    const answered: DomainEvent = { type: 'approval.resolved', id: 'c1', resolvedAt: 1003 }
+    const log = [turnStarted(), ended[0]!, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(log))).toEqual(['done'])
   })
 })

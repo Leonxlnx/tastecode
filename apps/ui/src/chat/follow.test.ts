@@ -727,6 +727,26 @@ describe('a chat laid out for another width', () => {
     follower.stop()
   })
 
+  it('keeps the message at the top where something was opened at the end', () => {
+    const { box, inner, size, rows, top } = wrapped(700)
+    const follower = followEnd(box, inner)
+    follower.hold()
+    // A turn's work opens under the line that was pressed: the view does not move for it.
+    const began = box.scrollTop
+    rows.at(-1)!.texts[1]!.dataset['words'] = '60000'
+    layout()
+    expect(box.scrollTop).toBe(began)
+    const was = top()
+    for (const width of [420, 1000, 700]) {
+      size.width = width
+      layout()
+      box.dispatchEvent(new Event('scroll'))
+      expect(top(), `${width} px`).toMatchObject({ item: was.item, text: was.text })
+      expect(top().above, `${width} px`).toBeCloseTo(was.above, 1)
+    }
+    follower.stop()
+  })
+
   it('goes where it is sent right after, not back', () => {
     const { box, inner, size, scroll } = wrapped(700)
     const follower = followEnd(box, inner)

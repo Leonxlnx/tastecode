@@ -105,7 +105,7 @@ import { useQuestionWait, WaitLeft } from '../features/questions/WaitLeft'
 import { WaitRing } from '../features/questions/WaitRing'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { isPoll } from '../engine/chat/known-tools'
-import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
+import { ALLOW_TURN, rowTitle, TOOL, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 import { SaidAt } from './SaidAt'
 import { VoiceMessage } from '../features/voice/VoiceMessage'
@@ -388,11 +388,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       ? 'Failed'
       : item.state === 'denied'
         ? 'Not allowed'
-        : item.state === 'done' &&
-            item.tool === 'run' &&
-            isCheck(scriptOf(item.full ?? item.detail ?? ''))
-          ? 'Passed'
-          : null
+        : item.helper?.state === 'stopped'
+          ? 'Stopped'
+          : item.state === 'done' &&
+              item.tool === 'run' &&
+              isCheck(scriptOf(item.full ?? item.detail ?? ''))
+            ? 'Passed'
+            : null
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
   // open it (features/links); a plain click still folds the row.
   const named = inFolder(
@@ -620,7 +622,10 @@ const hintOf = (whole: string) =>
   whole.length > HINT_MOST ? `${whole.slice(0, HINT_MOST).trimEnd()}…` : whole
 
 /** `among`: others of the same run are still at work, so these are said as those that ended. */
-export function summary(tools: Tool[], among = false) {
+export function summary(all: Tool[], among = false) {
+  // One that was not allowed did nothing: it is no command that ran and no file that was edited.
+  const tools = all.filter((tool) => tool.state !== 'denied')
+  const refused = all.length - tools.length
   // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
   const made = (tool: Tool) => tool.file?.created === true
   const plan = (tool: Tool) => tool.name === 'plan_file'
@@ -628,8 +633,9 @@ export function summary(tools: Tool[], among = false) {
     tools.filter((tool) => tool.tool === kind && !made(tool) && !plan(tool)).length
   const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
   const others = tools.filter(
-    (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool),
+    (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool) && tool.title !== TOOL.question,
   ).length
+  const asked = tools.filter((tool) => tool.tool === 'other' && tool.title === TOOL.question).length
   // A file edited in five steps is one edited file.
   const edited = new Set(
     tools
@@ -665,8 +671,10 @@ export function summary(tools: Tool[], among = false) {
     began(lone, 'subagent'),
     began(flows, 'workflow'),
     tools.some(plan) && 'wrote the plan',
+    asked && `asked you ${asked === 1 ? 'a question' : plural(asked, 'question')}`,
     // A look at work under way is no work: it is said only of steps that are nothing else.
     others && `used ${plural(others, 'other tool')}`,
+    refused && `${plural(refused, 'step')} not allowed`,
   ].filter(Boolean) as string[]
   if (parts.length === 0 && tools.length > 0) parts.push('waited for running work')
   const words = parts.join(', ')

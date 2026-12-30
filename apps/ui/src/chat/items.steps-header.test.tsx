@@ -43,6 +43,24 @@ const header = (items: Tool[], live: boolean) => {
   return sum?.closest('[data-open]') ? sum.textContent : undefined
 }
 
+it('calls a subagent stopped that you or the app’s end stopped, and counts it as no failure', () => {
+  const agent = (state: 'done' | 'failed' | 'stopped') =>
+    row({
+      tool: 'agent',
+      title: 'Subagent',
+      detail: state,
+      // As the engine makes the row (engine/chat/items.ts).
+      state: state === 'failed' ? 'failed' : 'done',
+      helper: { item: state, state, at: 1 },
+    })
+  const items = [agent('done'), agent('failed'), agent('stopped'), agent('stopped')]
+  expect(header(items, false)).toBe('Started 4 subagents (1 failed)')
+  const notes = [...host.querySelectorAll('.yl-tl')].map(
+    (one) => one.querySelector('.yl-tl__note')?.textContent,
+  )
+  expect(notes).toEqual([undefined, 'Failed', 'Stopped', 'Stopped'])
+})
+
 describe("a group of steps' header counts only steps that have ended", () => {
   it('never counts a command that still waits for approval (E5)', () => {
     const asking = row({ tool: 'run', title: 'Run', detail: 'npm test', state: 'asking' })

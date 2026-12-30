@@ -313,7 +313,10 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
   const late = now >= from
   useEffect(() => {
     if (late) return
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, from - Date.now()) + 20)
+    // A limit can be weeks away ("no limit", to some): longer than a timer can wait, it would go off
+    // at once, and again and again.
+    const wait = Math.min(Math.max(0, from - Date.now()) + 20, LONGEST_WAIT)
+    const timer = window.setTimeout(() => setNow(Date.now()), wait)
     return () => clearTimeout(timer)
     // `now`: looked at too early (the computer's clock was set back), it looks again.
   }, [late, from, now])
@@ -335,6 +338,9 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
     </span>
   )
 }
+
+/** The most a browser's timer can wait (ms). */
+const LONGEST_WAIT = 2 ** 31 - 1
 
 const TASKS_KEY = 'yolren.chat.tasks'
 const MAC = navigator.userAgent.includes('Mac')
@@ -1152,7 +1158,7 @@ export function ChatView({
         if (!box || !col) return
         follower.current?.hold()
         const open = (fold: string) => folds.set(fold, true)
-        bringStep({ box, column: col, step: item, place, open, line: () => lineOf(box, col) })
+        bringStep({ box, column: col, place, open, line: () => lineOf(box, col) })
       })
     if (!nav.current.more) return
     pending.current = { item, steps: 0, at: Date.now() }
