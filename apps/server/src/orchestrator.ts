@@ -999,6 +999,11 @@ export class Orchestrator {
    * those a restart left waiting, once an access mode change has attached the chat's agent.
    */
   #heldQueues = new Set<string>()
+  /**
+   * The same from before this server started. Every queue waits for the user after a restart; this
+   * tells the ones that did already, which a chat going on by itself must not let go.
+   */
+  #heldBefore = new Set<string>()
   /** Never retry a refused prompt just because another message arrived. */
   #refusedPrompts = new Map<string, Set<string>>()
   #resumingThreads = new Map<string, Promise<void>>()
@@ -4614,6 +4619,9 @@ export class Orchestrator {
    * answer: what they asked stands above their card.
    */
   noteStart({ crashed, cut }: { crashed: boolean; cut: readonly string[] }): void {
+    // A version that did not note it leaves them all in doubt: they wait.
+    this.#heldBefore = new Set(this.#store.heldQueues() ?? this.#store.queuedThreadIds())
+    this.#saveHeldQueues()
     if (!crashed) return this.#afterCrash.started(undefined)
     const chats = new Set([...cut, ...this.#background.endedAtStart()])
     this.#afterCrash.started(
@@ -4646,6 +4654,8 @@ export class Orchestrator {
     const status = this.inboxStatus(threadId)
     if (status === 'approval' || status === 'input') return 'it waits for an answer'
     if (this.#heldQueues.has(threadId)) return 'messages wait in it'
+    if (this.#heldBefore.has(threadId) && this.#hasQueuedTurns(threadId))
+      return 'messages wait in it'
     if (
       this.isTurnRunning(threadId) ||
       this.#drainingQueues.has(threadId) ||
@@ -6644,6 +6654,7 @@ export class Orchestrator {
     if (draining) draining.stoppedBy ??= by
     if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
     this.#heldQueues.add(threadId)
+    this.#saveHeldQueues()
     if (by === 'a plan limit') {
       const thread = this.#store.thread(threadId)
       if (thread) {
@@ -6660,12 +6671,27 @@ export class Orchestrator {
     this.#pushQueue(threadId)
   }
 
+  /** Which queues wait for the user, for the next server. The chat itself never waits for this. */
+  #saveHeldQueues(): void {
+    try {
+      this.#store.setHeldQueues(
+        [...new Set([...this.#heldBefore, ...this.#heldQueues])].filter((threadId) =>
+          this.#hasQueuedTurns(threadId),
+        ),
+      )
+    } catch (error) {
+      this.#onLog(`the queues that wait could not be noted: ${errorMessage(error)}`)
+    }
+  }
+
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
   #releaseHeldQueue(threadId: string, by: string): void {
     this.#cancelContinue(threadId)
     delete this.#drainingQueues.get(threadId)?.stoppedBy
-    if (!this.#heldQueues.has(threadId)) return
-    this.#heldQueues.delete(threadId)
+    const heldBefore = this.#heldBefore.delete(threadId)
+    const held = this.#heldQueues.delete(threadId)
+    if (held || heldBefore) this.#saveHeldQueues()
+    if (!held) return
     this.#logQueue(
       threadId,
       `released ${this.#queueEntries(threadId).length} held prompt(s) by ${by}`,

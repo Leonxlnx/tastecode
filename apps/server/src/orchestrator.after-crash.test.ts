@@ -507,6 +507,51 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     expect(second.orchestrator.queue(chat)).toMatchObject({ held: true })
   })
 
+  it('leave them where a Stop put them before the app closed, until the person sends', async () => {
+    const { server } = app()
+    const first = server(false)
+    const chat = await first.start()
+    await first.orchestrator.submitTurn(chat, 'Fix the login')
+    await first.orchestrator.submitTurn(chat, 'Then the logout')
+    await first.orchestrator.interrupt(chat)
+    first.sessions.get(chat)!.end('interrupted')
+    // Its agent begins a turn of its own, as when a task it left running ends.
+    const own = { id: 'own', threadId: chat, status: 'running', createdAt: Date.now() } as const
+    first.sessions.get(chat)!.emit({ type: 'turn.started', turn: own })
+    await first.end()
+
+    const second = server(true)
+    await soon(() => expect(second.log.join('\n')).toContain('messages wait in it'))
+    await settled()
+    expect(second.sent(chat)).toEqual([])
+    expect(second.orchestrator.queue(chat).items).toHaveLength(1)
+    // They send again, which lets what waits go behind it.
+    await second.orchestrator.submitTurn(chat, 'Go on')
+    await soon(() => expect(second.sent(chat)).toHaveLength(1))
+    await second.end()
+
+    const third = server(true)
+    await soon(() => expect(third.sent(chat)).toEqual([GO_ON_PROMPT]))
+    third.sessions.get(chat)!.end()
+    await soon(() => expect(third.sent(chat)).toHaveLength(2))
+  })
+
+  it('leave them where they are when the version before did not note who holds them', async () => {
+    const { server } = app()
+    const old = server(false)
+    const chat = await old.start()
+    await old.orchestrator.submitTurn(chat, 'Fix the login')
+    await old.orchestrator.submitTurn(chat, 'Then the logout')
+    vi.spyOn(Store.prototype, 'heldQueues').mockReturnValueOnce(undefined)
+    cleanups.push(() => vi.restoreAllMocks())
+    await old.end()
+    const updated = server(true)
+    await soon(() => expect(updated.log.join('\n')).toContain('messages wait in it'))
+    await settled()
+    expect(updated.sent(chat)).toEqual([])
+    expect(updated.store.heldQueues()).toEqual([chat])
+  })
+
   it('wait where the person has to say something first, or put the chat away', async () => {
     const { server } = app()
     const first = server(false)
