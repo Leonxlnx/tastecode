@@ -168,9 +168,6 @@ type Drag = {
 /** A project held to be put somewhere else: its header's box and how far it has moved. */
 type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 
-const shownRow = (row: HTMLElement) =>
-  row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
-
 /** Scrolls the list until a row out of sight stands in its middle: over a screen's height it
     glides, and what is further away than that it jumps first (a list of hundreds would rush by). */
 function bringIntoView(area: HTMLElement, row: HTMLElement, atOnce: boolean) {
@@ -183,6 +180,9 @@ function bringIntoView(area: HTMLElement, row: HTMLElement, atOnce: boolean) {
   area.scrollTop += by - glide
   if (glide) area.scrollBy({ top: glide, behavior: 'smooth' })
 }
+
+const shownRow = (row: HTMLElement) =>
+  row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
 function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
