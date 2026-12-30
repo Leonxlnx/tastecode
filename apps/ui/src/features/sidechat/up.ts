@@ -17,15 +17,33 @@ const { read, write } = perChat<Up>(
   20,
 )
 
-/** Beside a tab without a chat (New chat, a page). */
-const keyOf = (beside: string | null) => beside ?? ''
+/**
+ * A chat can have several side chats: each is known by its tab in the panel (`place`: the
+ * window's tab, whose id is new after a restart, and the panel's). Beside a tab without a chat
+ * (New chat, a page) there is only the latter.
+ */
+export const upKey = (beside: string | null, place = '') =>
+  `${beside ?? ''} ${place.slice(place.indexOf(' ') + 1)}`
 
-export const sideUp = (beside: string | null): Up | undefined => read()[keyOf(beside)]
+/** The pane that each is kept for. Two New chats have the same key: the second neither starts with
+    what is up in the first, nor writes over it. */
+const holders = new Map<string, object>()
 
-export function keepSideUp(beside: string | null, thread: string | null, draft: string) {
+export const sideUp = (key: string): Up | undefined => (holders.has(key) ? undefined : read()[key])
+
+export function keepSideUp(key: string, pane: object, thread: string | null, draft: string) {
+  if ((holders.get(key) ?? pane) !== pane) return
+  holders.set(key, pane)
   const kept = read()
-  if (thread || draft) kept[keyOf(beside)] = { thread, draft, at: Date.now() }
-  else if (kept[keyOf(beside)]) delete kept[keyOf(beside)]
+  if (thread || draft) kept[key] = { thread, draft, at: Date.now() }
+  else if (kept[key]) delete kept[key]
   else return
   write(kept)
+}
+
+/** Its tab was closed, or stands beside another chat now. */
+export function dropSideUp(key: string, pane: object) {
+  if (holders.get(key) !== pane) return
+  keepSideUp(key, pane, null, '')
+  holders.delete(key)
 }

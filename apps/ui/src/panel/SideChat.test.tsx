@@ -362,6 +362,45 @@ describe('as it was left', () => {
     expect(field().value).toBe('and why')
   })
 
+  it('leaves a second side chat to itself, beside the same chat and in another New chat', async () => {
+    const other = document.createElement('div')
+    document.body.append(other)
+    let second = createRoot(other)
+    const first = (chat: string | null) =>
+      act(async () =>
+        root.render(<SideChatPane active chat={chat} place="t1 chat" close={() => {}} />),
+      )
+    const add = (chat: string | null, place: string) =>
+      act(async () =>
+        second.render(<SideChatPane active chat={chat} place={place} close={() => {}} />),
+      )
+    const words = () => other.querySelector<HTMLTextAreaElement>('.yl-side__field')!.value
+    try {
+      await first('c1')
+      await type('for the first')
+      await add('c1', 't1 chat:2')
+      expect(words()).toBe('')
+      await act(async () => second.unmount())
+      second = createRoot(other)
+      // Closing the second leaves the first one's words where they are kept.
+      await restart()
+      await first('c1')
+      expect(field().value).toBe('for the first')
+      // A tab without a chat has nothing to be told apart by.
+      await first(null)
+      await add(null, 't2 chat')
+      expect(words()).toBe('')
+      await act(async () => second.unmount())
+      second = createRoot(other)
+      await restart()
+      await first(null)
+      expect(field().value).toBe('for the first')
+    } finally {
+      await act(async () => second.unmount())
+      other.remove()
+    }
+  })
+
   it('starts fresh beside another chat, and once its tab was closed', async () => {
     await beside('c1')
     await type('for the first')

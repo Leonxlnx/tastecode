@@ -63,7 +63,7 @@ import {
 import { NO_AGENT } from '../engine/agents/words'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { deleteLater, openedAgain, undoDelete, useGoing } from '../features/sidechat/later'
-import { keepSideUp, sideUp } from '../features/sidechat/up'
+import { dropSideUp, keepSideUp, sideUp, upKey } from '../features/sidechat/up'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import { Fold } from '../Fold'
 import { useLinger } from '../linger'
@@ -154,6 +154,7 @@ export function SideChatPane({
   chat: chatBeside,
   chosen = true,
   close,
+  place,
   windowed: windowedIn,
 }: PaneProps & {
   windowed?: boolean
@@ -165,9 +166,10 @@ export function SideChatPane({
   // The chat it stands beside: it isn't told while another tab is in front.
   const [beside, setBeside] = useState(chatBeside ?? null)
   if (chatBeside !== undefined && chatBeside !== beside) setBeside(chatBeside)
+  const upAs = upKey(beside, place)
   // Out of the panel, or what was up here as the app closed.
   const [handed] = useState(() =>
-    windowed ? readHandoff(localStorage.getItem(OUT)) : (sideUp(beside) ?? null),
+    windowed ? readHandoff(localStorage.getItem(OUT)) : (sideUp(upAs) ?? null),
   )
   const [current, setCurrent] = useState<string | null>(handed?.thread ?? null)
   const [opened, setOpened] = useState<{ id: string; count: number } | null>(null)
@@ -215,13 +217,14 @@ export function SideChatPane({
     if (current) openChat(current)
   }, [current])
 
+  const [pane] = useState(() => ({}))
   useEffect(() => {
     if (windowed) return
-    return () => keepSideUp(beside, null, '')
-  }, [windowed, beside])
+    return () => dropSideUp(upAs, pane)
+  }, [windowed, upAs, pane])
   useEffect(() => {
-    if (!windowed) keepSideUp(beside, current, text)
-  }, [windowed, beside, current, text])
+    if (!windowed) keepSideUp(upAs, pane, current, text)
+  }, [windowed, upAs, pane, current, text])
 
   // A question that wasn't sent comes back to the box, after what was typed there since: this
   // chat's, and that of a new one that didn't start, which leaves nothing else behind.
