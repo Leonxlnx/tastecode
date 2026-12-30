@@ -8,9 +8,11 @@
 import type { FleetState, FleetWorkflow } from '@harness/contracts'
 import { useCallback, useState } from 'react'
 import { copyText } from '../../clipboard'
+import { Fold, FoldEach } from '../../Fold'
 import { PlusIcon, RunningIcon } from '../../icons'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { Heading } from '../../Settings'
+import { Acts } from '../../settings/Acts'
 import { useEscapeCloses } from '../../settings/escape'
 import '../../styles/features/fleet-workflows.css'
 import { fleetAction, useFleet } from './store'
@@ -40,24 +42,26 @@ function Workflows({ state }: { state: FleetState }) {
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {state.workflows.length === 0 ? (
-            <p className="yl-set__loading">
-              {none
-                ? 'Your devices offer nothing to run yet. Share a check or an agent on one of them.'
-                : 'No workflow yet.'}
-            </p>
-          ) : (
-            state.workflows.map((workflow) => (
+          <Fold>
+            {state.workflows.length === 0 && (
+              <p className="yl-set__loading">
+                {none
+                  ? 'Your devices offer nothing to run yet. Share a check or an agent on one of them.'
+                  : 'No workflow yet.'}
+              </p>
+            )}
+          </Fold>
+          <FoldEach items={state.workflows} keyOf={(workflow) => workflow.id}>
+            {(workflow) => (
               <WorkflowRow
-                key={workflow.id}
                 state={state}
                 workflow={workflow}
                 onEdit={() => {
                   setForm(workflow)
                 }}
               />
-            ))
-          )}
+            )}
+          </FoldEach>
         </div>
         <button
           className="yl-set__add"
@@ -72,18 +76,16 @@ function Workflows({ state }: { state: FleetState }) {
           </span>
           New workflow
         </button>
-        <div className="yl-acc" data-open={open || undefined} inert={!open}>
-          <div className="yl-acc__inner">
-            {open && (
-              <WorkflowForm
-                key={form === 'new' ? 'new' : form.id}
-                state={state}
-                editing={form === 'new' ? null : form}
-                onDone={closeForm}
-              />
-            )}
-          </div>
-        </div>
+        <Fold>
+          {open && (
+            <WorkflowForm
+              key={form === 'new' ? 'new' : form.id}
+              state={state}
+              editing={form === 'new' ? null : form}
+              onDone={closeForm}
+            />
+          )}
+        </Fold>
       </div>
     </>
   )
@@ -180,14 +182,16 @@ function WorkflowRow({
                 {project && ' Edit it to go on.'}
               </p>
             )}
-            {started && <p className="yl-set__note">Started.</p>}
-            {failed && (
-              <p className="yl-set__note yl-set__note--error" role="alert">
-                {failed}
-              </p>
-            )}
+            <Fold>{started && <p className="yl-set__note">Started.</p>}</Fold>
+            <Fold>
+              {failed && (
+                <p className="yl-set__note yl-set__note--error" role="alert">
+                  {failed}
+                </p>
+              )}
+            </Fold>
             {doing === 'remove' ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>Remove {workflow.name}?</span>
                 <button className="yl-set__btn" disabled={busy} onClick={() => setDoing(null)}>
                   Cancel
@@ -196,9 +200,9 @@ function WorkflowRow({
                   {busy && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask f-flow-wrap">
+              <Acts at="acts" className="f-flow-wrap">
                 <button
                   className="yl-set__btn"
                   aria-expanded={doing === 'run'}
@@ -223,7 +227,7 @@ function WorkflowRow({
                 <button className="yl-set__btn" onClick={() => setDoing('remove')}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
             {open && hooks && !doing && (
               <div>

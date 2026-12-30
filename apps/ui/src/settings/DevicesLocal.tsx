@@ -5,10 +5,12 @@
  */
 import { useState } from 'react'
 import type { FleetShare, FleetState } from '@harness/contracts'
+import { Fold, FoldEach } from '../Fold'
 import { AgentsIcon, PlusIcon, RunningIcon, TaskDoneIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName } from '../places'
 import { Heading } from '../Settings'
+import { Acts } from './Acts'
 import { Issue, KIND_NAME, LOCAL, useFleetDo } from './DevicesParts'
 import { RecipeLine, ShareForm } from './DevicesShare'
 import { useEscapeCloses } from './escape'
@@ -26,12 +28,12 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {actions.length === 0 ? (
-            <p className="yl-set__loading">Nothing to run here yet.</p>
-          ) : (
-            actions.map((action) => (
+          <Fold>
+            {actions.length === 0 && <p className="yl-set__loading">Nothing to run here yet.</p>}
+          </Fold>
+          <FoldEach items={actions} keyOf={(action) => action.id}>
+            {(action) => (
               <LocalRow
-                key={action.id}
                 action={action}
                 project={fleet.projects.find((one) => one.path === action.projectPath)?.name}
                 used={fleet.workflows.some((workflow) =>
@@ -40,8 +42,8 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
                   ),
                 )}
               />
-            ))
-          )}
+            )}
+          </FoldEach>
         </div>
         <button className="yl-set__add" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
@@ -49,11 +51,7 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
           </span>
           Add a check or an agent
         </button>
-        <div className="yl-acc" data-open={open || undefined} inert={!open}>
-          <div className="yl-acc__inner">
-            {open && <ShareForm fleet={fleet} peerId={LOCAL} onDone={close} />}
-          </div>
-        </div>
+        <Fold>{open && <ShareForm fleet={fleet} peerId={LOCAL} onDone={close} />}</Fold>
       </div>
     </>
   )
@@ -112,7 +110,7 @@ function LocalRow({
             </p>
             <Issue text={error} />
             {asking || busy ? (
-              <div className="yl-set__ask">
+              <Acts at="asks">
                 <span>
                   Remove {name}?
                   {used && ' A saved workflow uses it, and won’t run until that step is changed.'}
@@ -133,13 +131,13 @@ function LocalRow({
                   {busy && <RunningIcon kind="chase" />}
                   Remove
                 </button>
-              </div>
+              </Acts>
             ) : (
-              <div className="yl-set__ask">
+              <Acts at="acts">
                 <button className="yl-set__btn" onClick={() => setAsking(true)}>
                   Remove
                 </button>
-              </div>
+              </Acts>
             )}
           </div>
         </div>

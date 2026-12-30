@@ -141,6 +141,8 @@ const type = (label: string, value: string, within = el) =>
       new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }),
     )
   })
+/** Until what closed has folded away (Fold.tsx), and a form is brought into view. */
+const folded = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 280)))
 
 beforeEach(() => {
   Object.assign(fake, {
@@ -190,6 +192,7 @@ describe('Settings › Devices: hosting', () => {
 
   it('takes no port that can’t be one, and nothing with no network', async () => {
     await draw(fleet())
+    await press('Host on this device')
     for (const port of ['0', '65536', '4a', '']) {
       await type('Port', port)
       expect(button('Start hosting').disabled, port).toBe(true)
@@ -323,11 +326,32 @@ describe('Settings › Devices: linked devices', () => {
       { op: 'pair', code: 'abc' },
       { op: 'pair', code: 'abc' },
     ])
-    expect(field('Code from').value).toBe('')
+    await folded()
+    expect(() => field('Code from')).toThrow()
+  })
+
+  it('starts without the code and the reason of the last time', async () => {
+    await draw(fleet())
     await press('Link to a device')
     await type('Code from', 'left behind')
+    fake.refuse = 'This invite has expired.'
+    await act(async () => el.querySelector<HTMLElement>('form [type="submit"]')!.click())
+    expect(text()).toContain('This invite has expired.')
+    await act(async () => void closeInnermost())
+    await folded()
     await press('Link to a device')
     expect(field('Code from').value).toBe('')
+    expect(text()).not.toContain('This invite has expired.')
+  })
+
+  it('keeps the keyboard in the row while it asks', async () => {
+    await draw(hosting())
+    await press('Laptop')
+    button('Forget').focus()
+    await press('Forget')
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    await press('Cancel')
+    expect(document.activeElement?.textContent).toBe('Forget')
   })
 
   it('checks again from the heading, also before the first answer', async () => {
@@ -375,7 +399,19 @@ describe('Settings › Devices: sharing', () => {
         },
       },
     ])
+    await folded()
     expect(el.querySelector('form[aria-label="Share a check or an agent"]')).toBeNull()
+  })
+
+  it('brings the form into view, which is asked for from a row further up', async () => {
+    const seen = vi.fn()
+    HTMLElement.prototype.scrollIntoView = seen
+    await draw(hosting())
+    await press('Share with it')
+    await folded()
+    expect(
+      seen.mock.instances.map((one) => (one as HTMLElement).getAttribute('aria-label')),
+    ).toContain('Share a check or an agent')
   })
 
   it('never guesses the device or the project when there are more', async () => {
@@ -532,6 +568,7 @@ describe('Settings › Devices: on this device alone', () => {
         },
       },
     ])
+    await folded()
     expect(form()).toBeNull()
   })
 
