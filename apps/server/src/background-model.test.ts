@@ -593,6 +593,30 @@ describe('background output shaping', () => {
     ).toBe('Explain the quadratic formula, Euler identity, and integer')
   })
 
+  // What a small model really answered.
+  it.each([
+    'Task request is embedded in the message and is not a title. The request is to run a command',
+    'Title task: a title for a session that starts two background agents',
+    "I'm ready to name the chat once you share the message",
+    'The message asks for a list of numbers',
+  ])('takes no answer about the task for a name: %s', (answer) => {
+    expect(cleanGeneratedTitle(answer, 'Run exactly this command')).toBe('Run exactly this command')
+  })
+
+  it.each([
+    ['Title for the landing page', 'Title for the landing page'],
+    ['Session list loads twice', 'Session list loads twice'],
+    ['Request retries in the upload client', 'Request retries in the upload client'],
+    ['User message bubbles too wide', 'User message bubbles too wide'],
+    ['Chat is slow after long answers', 'Chat is slow after long answers'],
+    [
+      'Running a shell command requested by the user as part of a longer test',
+      'Running a shell command requested by the user as part',
+    ],
+  ])('keeps a name about such things, and leaves none hanging: %s', (answer, title) => {
+    expect(cleanGeneratedTitle(answer, 'Fallback')).toBe(title)
+  })
+
   it('renders a bounded structured diff for commit-message drafting', () => {
     const prompt = commitMessagePrompt({
       threadId: 'workspace',
