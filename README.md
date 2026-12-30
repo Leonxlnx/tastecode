@@ -1,3 +1,5 @@
+<a href="https://github.com/sponsors/Leonxlnx"><img align="right" src=".github/sponsor.svg" alt="Sponsor Leon Lin on GitHub" /></a>
+
 <img src="apps/desktop/assets/tastecode-icon.png" alt="Syntax" width="96" />
 
 # Syntax
