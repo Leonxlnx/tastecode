@@ -511,6 +511,40 @@ export class ProviderHistory {
     this.#remember({ provider, threadId, session, loadedRevision: null })
   }
 
+  /**
+   * Until when an import looked through the sessions of a project, as far as what it left there
+   * says: the ones it held back, and its copies of another app's chats, which stand for the
+   * sessions those ran on. One from before that and unknown was not listed then: older builds
+   * did not see what Codex had compressed. It was not chosen, or the chat has it as a copy.
+   */
+  #importLookedUntil(provider: ProviderId, folders: ProjectFolders): (project: string) => number {
+    let held: Map<string, number> | undefined
+    const until = new Map<string, number>()
+    const heldBack = () => {
+      const found = new Map<string, number>()
+      for (const entry of this.#entries.values()) {
+        const { session } = entry
+        if (entry.provider !== provider || session.internal || entry.loadedRevision !== null)
+          continue
+        if (this.store.thread(entry.threadId)) continue
+        const project = folders.project(session.workspacePath)
+        if (project !== undefined)
+          found.set(project, Math.max(found.get(project) ?? 0, session.updatedAt))
+      }
+      return found
+    }
+    return (project) => {
+      let at = until.get(project)
+      if (at === undefined) {
+        at = (held ??= heldBack()).get(project) ?? 0
+        for (const { id } of this.store.threads(project))
+          if (id.startsWith('imported:')) at = Math.max(at, this.store.importedUntil(id) ?? 0)
+        until.set(project, at)
+      }
+      return at
+    }
+  }
+
   /** Native child history is read on demand; it never starts or resumes an engine. */
   /** `leftOut` is told how many older items a very long conversation has. */
   async readSubagentTranscript(
@@ -745,6 +779,7 @@ export class ProviderHistory {
           )
           this.store.batchLifecycleUpdates(() => {
             const folders = new ProjectFolders(this.store)
+            const lookedUntil = this.#importLookedUntil(provider, folders)
             for (const session of sessions) {
               if (session.internal || !session.id || left.has(session.id)) continue
               if (!path.isAbsolute(session.workspacePath) || !Number.isFinite(session.createdAt))
@@ -807,6 +842,10 @@ export class ProviderHistory {
                   session: internal,
                   loadedRevision: null,
                 })
+                continue
+              }
+              if (!existing && session.createdAt <= lookedUntil(projectPath)) {
+                this.holdBack(provider, session)
                 continue
               }
               const threadId = existing?.id ?? `external:${provider}:${session.id}`
