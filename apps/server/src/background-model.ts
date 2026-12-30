@@ -414,10 +414,10 @@ period. Do not answer the message, and say nothing about the message itself or a
 
 /**
  * An answer about the task instead of a name: "Task request is embedded in the message ...". Only
- * what models answered: many a chat is about a message or a request, or starts with "I can't".
+ * what models answer: many a chat is about a message or a request, or starts with "I can't".
  */
 const NO_NAME =
-  /^(?:(?:the|this|your)\s+(?:(?:task|user)\s+)?|(?:task|user)\s+)(?:request|message)\s+(?:is\s+embedded|asks\s+(?:for|to))\b|^title\s+task\s*:|^I(?:(?:['’]m|\s+am)\s+ready|\s+can\s+help|['’]ll)\b|^<\/?message>/i
+  /^(?:(?:the|this|your)\s+(?:(?:task|user)\s+)?|(?:task|user)\s+)(?:request|message)\s+(?:is\s+embedded|asks)\b|^title\s+task\s*:|^I(?:(?:['’]m|\s+am)\s+(?:ready|sorry)|\s+(?:can|can['’]t|cannot)\s+help|\s+need\s+more\s+(?:context|details|information)|['’]ll)\b|^<\/?message>/i
 /** What a title cut in the middle of a sentence is left hanging on. */
 const DANGLING = /\s+(?:a|an|the|of|to|in|on|at|for|by|as|with|from|and|or|that)$/i
 

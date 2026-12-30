@@ -593,7 +593,7 @@ describe('background output shaping', () => {
     ).toBe('Explain the quadratic formula, Euler identity, and integer')
   })
 
-  // What a small model really answered.
+  // What a small model really answered, and what is close to it.
   it.each([
     'Task request is embedded in the message and is not a title. The request is to run a command',
     'Title task: a title for a session that starts two background agents',
@@ -603,6 +603,11 @@ describe('background output shaping', () => {
     'I can help you name this chat',
     "I'll name the chat after the message",
     '<message>',
+    'The message asks what this function returns',
+    'The user message asks why the build fails',
+    "I'm sorry, but I can't help with that",
+    "I can't help with that",
+    'I need more context to name this chat',
   ])('takes no answer about the task for a name: %s', (answer) => {
     expect(cleanGeneratedTitle(answer, 'Run exactly this command')).toBe('Run exactly this command')
   })
