@@ -455,9 +455,9 @@ function PeerRow({
                   ? 'Nothing set up'
                   : 'Nothing shared'}
           </span>
-          {/* A word stays whole beside a long name; a reason gives way to it. */}
+          {/* A word stays whole beside a long name; a reason gives way to it, but its Offline. */}
           <span
-            className="yl-set__state"
+            className="yl-set__state f-dev-state"
             data-whole={peer.online || !peer.error || open || undefined}
             title={state}
           >

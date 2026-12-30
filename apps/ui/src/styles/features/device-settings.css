@@ -16,6 +16,11 @@
   flex: none;
 }
 
+/* A reason gives way to a long name (desktop.css), down to nothing: "Offline" before it went too. */
+.f-set__body .yl-set__state.f-dev-state {
+  min-width: 64px;
+}
+
 /* Where others reach this device, under its name and lined up with it. */
 .f-dev-reach {
   display: flex;
