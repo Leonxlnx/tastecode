@@ -1597,7 +1597,8 @@
   flex: none;
   width: 5px;
   height: 5px;
-  margin: 0 8px 0 auto;
+  /* The letter's middle: 14px wide, 4px from the end. */
+  margin: 0 6.5px 0 auto;
   border-radius: 50%;
   background: var(--nd-text-3);
 }
@@ -4994,6 +4995,13 @@ section + section > .yl-filter__group {
   font: 400 12.5px / 16px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Three sizes of letters in a row stand on one line: each centred by itself, the name was a pixel
+   lower. As tall as the row, so they stay in its middle. */
+.yl-filter__list .yl-tree__row > :is(.yl-tree__name, .yl-filter__dir, .yl-th__counts) {
+  align-self: baseline;
+  line-height: 28px;
 }
 
 .yl-filter__none {
