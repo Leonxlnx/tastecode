@@ -236,16 +236,7 @@ class Session {
       case 3:
         return call('update_plan', 'ok')
       case 4:
-        return this.finished(turn, 'FileChange', {
-          id,
-          status: 'completed',
-          changes: {
-            [path.join(PROJECT, `f${this.pick(3)}.txt`)]: {
-              type: 'update',
-              unified_diff: `@@ -1 +1 @@\n-a${id}\n+b${id}\n`,
-            },
-          },
-        })
+        return this.changed(turn, id)
       case 5:
         return void this.event('agent_reasoning', { text: `thinks ${this.pick(3)}` }, turn)
       case 6:
@@ -258,6 +249,18 @@ class Session {
       default:
         return said(['Fertig 🎉', 'Same', `a${id}`][this.pick(3)]!)
     }
+  }
+  changed(turn: SavedTurn, id: string) {
+    this.finished(turn, 'FileChange', {
+      id,
+      status: 'completed',
+      changes: {
+        [path.join(PROJECT, `f${this.pick(3)}.txt`)]: {
+          type: 'update',
+          unified_diff: `@@ -1 +1 @@\n-a${id}\n+b${id}\n`,
+        },
+      },
+    })
   }
   command(turn: SavedTurn, id: string, output: string) {
     this.finished(turn, 'CommandExecution', {
@@ -317,6 +320,7 @@ class Session {
       const id = turn.open.splice(this.pick(turn.open.length), 1)[0]
       if (id) this.command(turn, id, 'done late')
       else if (!turn.ended) this.end(turn)
+      else if (this.pick(3) === 0) this.changed(turn, `s${++this.made}`)
       else
         this.finished(turn, 'SubAgentActivity', {
           id: `s${++this.made}`,

@@ -31,6 +31,9 @@ export type KnownTurn = {
   shown?: true
   /** Its calls without a finished step, and the items that show them: the step replaces those. */
   calls?: Array<[call: string, item: string]>
+  /** Its file changes by their steps: a later one alone does not tell what the turn changed. */
+  changes?: Array<[step: string, patch: string]>
+  changesCut?: true
 }
 /** Where a turn begins in its rollout, and what the parser knew by then: enough to read on there. */
 export type TurnPlace = {
@@ -85,6 +88,8 @@ export type Opening = {
 /** How many turns, and calls of theirs, a place names when nothing more is to be read soon. */
 const KNOWN_TURNS = 256
 const KNOWN_CALLS = 1_000
+/** How many characters of changes a place holds, the newest turns' first. */
+const KNOWN_CHANGES = 256_000
 /** Characters of an id's hash: a chat can have thousands of turns, and every read saves them. */
 const TOLD_BY = 6
 const told = (id: string) => createHash('sha256').update(id).digest('base64').slice(0, TOLD_BY)
@@ -137,6 +142,7 @@ export function codexHistoryParser(
     ...(known.answered ? { answered: { index: -1 } } : {}),
     ...(known.prompted ? { prompted: { index: -1 } } : {}),
     ...(known.shown ? { shown: true } : {}),
+    ...(known.changesCut ? { changesCut: true } : {}),
     before: known,
   }))
   let held = 0
@@ -345,12 +351,17 @@ export function codexHistoryParser(
     last: boolean,
   ): TurnPlace {
     let calls = last ? KNOWN_CALLS : Infinity
+    let room = KNOWN_CHANGES
     const kept = last ? before.slice(-KNOWN_TURNS) : before
     const known = kept.toReversed().map((saved): KnownTurn => {
       // The record that opens a turn can end the one before it.
       const ended = saved.ends.findLast(({ index }) => index <= opening.index)?.value
       const open = calls > 0 ? openCalls(saved).slice(-calls) : []
       calls -= open.length
+      const changes = saved.changesCut ? [] : changesOf(saved, session.workspacePath, opening.index)
+      const size = changes.reduce((total, [step, patch]) => total + step.length + patch.length, 0)
+      const fits = !saved.changesCut && size <= room
+      if (fits) room -= size
       return {
         id: saved.id,
         createdAt: saved.createdAt,
@@ -359,6 +370,7 @@ export function codexHistoryParser(
         ...(saved.prompted && saved.prompted.index < opening.index ? { prompted: true } : {}),
         ...(saved.shown ? { shown: true } : {}),
         ...(open.length > 0 ? { calls: open } : {}),
+        ...(!fits ? { changesCut: true } : changes.length > 0 ? { changes } : {}),
       }
     })
     return {
@@ -466,14 +478,19 @@ function* historyEvents(
       createdAt: saved.createdAt,
     }
     const events: DomainEvent[] = [{ type: 'turn.started', turn: mapped }]
-    const diffs: string[] = []
+    const changes = new Map(saved.before?.changes)
+    const earlier = changes.size
+    let changed = false
     for (const { item, diff } of items) {
       events.push({ type: 'item.completed', item })
-      if (diff) diffs.push(diff)
+      if (diff) changes.set(item.id, diff)
+      if (diff) changed = true
     }
     // What a turn changed in all is told by all of its changes.
-    const patch = saved.changesCut || saved.before ? undefined : turnDiff(diffs)
-    if (patch) events.push({ type: 'diff.updated', turnId: saved.id, diff: patch })
+    const patch = saved.changesCut || !changed ? undefined : turnDiff([...changes.values()])
+    // A late change can take back what the chat already shows.
+    if (patch || (patch === '' && earlier > 0))
+      events.push({ type: 'diff.updated', turnId: saved.id, diff: patch })
     events.push({
       type: 'turn.completed',
       turnId: saved.id,
@@ -502,6 +519,20 @@ function framesTurn(entry: Entry): boolean {
 
 function isFileChange({ kind, payload }: Entry): boolean {
   return kind === 'rich' && String(payload.type).toLowerCase() === 'filechange'
+}
+
+/** The turn's file changes up to the record at `end`, by their steps. */
+function changesOf(
+  saved: SavedTurn,
+  root: string,
+  end: number,
+): Array<[step: string, patch: string]> {
+  const changes = new Map(saved.before?.changes)
+  const entries = saved.entries.filter((entry) => entry.index < end && isFileChange(entry))
+  if (entries.length > 0)
+    for (const { item, diff } of turnItems({ ...saved, entries }, root))
+      if (diff) changes.set(item.id, diff)
+  return [...changes]
 }
 
 /** The turn's calls that no finished step stands for, by the names of the items that show them. */

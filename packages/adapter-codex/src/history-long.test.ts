@@ -331,6 +331,43 @@ describe('a very long Codex session', () => {
     expect(JSON.stringify(await source.read(await list()))).not.toContain('You are the reviewer')
   })
 
+  it('tells all that a turn changed when one more change of it comes late', async () => {
+    const change = (turn_id: string, id: string, from: string, to: string) =>
+      event({
+        type: 'item_completed',
+        turn_id,
+        item: {
+          type: 'FileChange',
+          id,
+          status: 'completed',
+          changes: {
+            '/project/a.txt': { type: 'update', unified_diff: `@@ -1 +1 @@\n-${from}\n+${to}\n` },
+          },
+        },
+      })
+    const { source, list, add } = await saved([
+      ...turn('one', 1),
+      change('one', 'first', 'a', 'b'),
+      end('one'),
+      ...turn('two', 1),
+      end('two'),
+      ...turn('three', 1),
+    ])
+    const { mark } = await source.readOn!(await list())
+    await add([change('one', 'late', 'b', 'c'), change('two', 'only', 'c', 'd')])
+    const next = await source.readOn!(await list(), { since: mark! })
+    const whole = await source.read(await list())
+    const diffs = (events: DomainEvent[]) => events.filter(({ type }) => type === 'diff.updated')
+    expect(next).toMatchObject({ later: true, cut: ['one', 'two'] })
+    expect(diffs(next.events)).toEqual(diffs(whole))
+    expect(diffs(next.events)).toHaveLength(2)
+
+    // A change that takes back the others leaves nothing changed.
+    await add([change('one', 'back', 'c', 'a')])
+    const last = await source.readOn!(await list(), { since: next.mark! })
+    expect(diffs(last.events)).toContainEqual({ type: 'diff.updated', turnId: 'one', diff: '' })
+  })
+
   it('keeps the same changed files of a turn wherever a read began', async () => {
     const change = (turn_id: string, id: string, size: number) =>
       event({
