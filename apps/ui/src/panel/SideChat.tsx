@@ -63,6 +63,7 @@ import {
 import { NO_AGENT } from '../engine/agents/words'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { deleteLater, openedAgain, undoDelete, useGoing } from '../features/sidechat/later'
+import { keepSideUp, sideUp } from '../features/sidechat/up'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import { Fold } from '../Fold'
 import { useLinger } from '../linger'
@@ -150,6 +151,7 @@ const busy = (chat: ChatSummary | null) => chat?.state === 'running' || chat?.st
 
 export function SideChatPane({
   active,
+  chat: chatBeside,
   chosen = true,
   close,
   windowed: windowedIn,
@@ -160,7 +162,13 @@ export function SideChatPane({
   const all = useSideChats()
   const going = useGoing()
   const threads = all.filter((one) => one.id !== going?.id)
-  const [handed] = useState(() => (windowed ? readHandoff(localStorage.getItem(OUT)) : null))
+  // The chat it stands beside: it isn't told while another tab is in front.
+  const [beside, setBeside] = useState(chatBeside ?? null)
+  if (chatBeside !== undefined && chatBeside !== beside) setBeside(chatBeside)
+  // Out of the panel, or what was up here as the app closed.
+  const [handed] = useState(() =>
+    windowed ? readHandoff(localStorage.getItem(OUT)) : (sideUp(beside) ?? null),
+  )
   const [current, setCurrent] = useState<string | null>(handed?.thread ?? null)
   const [opened, setOpened] = useState<{ id: string; count: number } | null>(null)
   const [history, setHistory] = useState(false)
@@ -186,8 +194,10 @@ export function SideChatPane({
   const summary = useSummary(current)
   const data = useChat(current)
   const chat = current && summary ? summary : null
-  // The greeting: once a chat is up it fades where it was.
-  const start = useLinger(chat ? NONE : ['start'], String, START_GONE_MS)[0]
+  // The greeting: once a chat is up it fades where it was. Not for the moment until the chats are
+  // known, when one is to come up.
+  const coming = !!current && !known
+  const start = useLinger(chat || coming ? NONE : ['start'], String, START_GONE_MS)[0]
   const working = busy(chat)
   const { rows } = rowsOf(data.items, working)
   // The agents' models arrive from the agents service: read again when they change.
@@ -204,6 +214,14 @@ export function SideChatPane({
   useEffect(() => {
     if (current) openChat(current)
   }, [current])
+
+  useEffect(() => {
+    if (windowed) return
+    return () => keepSideUp(beside, null, '')
+  }, [windowed, beside])
+  useEffect(() => {
+    if (!windowed) keepSideUp(beside, current, text)
+  }, [windowed, beside, current, text])
 
   // A question that wasn't sent comes back to the box, after what was typed there since: this
   // chat's, and that of a new one that didn't start, which leaves nothing else behind.

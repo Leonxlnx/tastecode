@@ -322,3 +322,61 @@ describe('the typing', () => {
     expect(document.activeElement).toBe(field())
   })
 })
+
+describe('as it was left', () => {
+  const beside = (chat: string | null) =>
+    act(async () => root.render(<SideChatPane active chat={chat} close={() => {}} />))
+  /** The app closes: nothing is taken down, the page is just gone. The next one starts anew. */
+  const restart = () => {
+    const kept = localStorage.getItem('yolren.sidechat.up')
+    return act(async () => root.unmount()).then(() => {
+      if (kept) localStorage.setItem('yolren.sidechat.up', kept)
+      root = createRoot(host)
+    })
+  }
+  const type = (words: string) =>
+    act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      set.call(field(), words)
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  beforeEach(async () => {
+    await tell(roster(true, true))
+    await tell({ type: 'chat.list', chats: [listed('s1', 'Aside'), listed('s2', 'Another')] })
+  })
+
+  it('has its chat and what was typed there after a restart', async () => {
+    await beside('c1')
+    await act(async () =>
+      [...host.querySelectorAll<HTMLElement>('.yl-hist__title')]
+        .find((row) => row.textContent === 'Aside')!
+        .closest('button')!
+        .click(),
+    )
+    await type('and why')
+    // Another tab comes to the front: it is told no chat then.
+    await act(async () => root.render(<SideChatPane active={false} close={() => {}} />))
+    await restart()
+    await beside('c1')
+    expect(host.querySelector('.yl-side__title')?.textContent).toBe('Aside')
+    expect(host.querySelector('.yl-side__start')).toBeNull()
+    expect(field().value).toBe('and why')
+  })
+
+  it('starts fresh beside another chat, and once its tab was closed', async () => {
+    await beside('c1')
+    await type('for the first')
+    await restart()
+    await beside('c2')
+    expect(field().value).toBe('')
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await beside('c1')
+    expect(field().value).toBe('for the first')
+    // Closed by the person: nothing of it comes back.
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await beside('c1')
+    expect(field().value).toBe('')
+  })
+})
