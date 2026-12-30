@@ -6,7 +6,8 @@
 import type { Agent } from '@yolren/contracts'
 import { accountOf, nameOf, planName } from '../agents'
 import type { LimitDisplay } from '../features/usage/limitDisplay'
-import { needsSignIn, standingText } from './Accounts'
+import { standingText } from './Accounts'
+import { needsSignIn } from './problem'
 
 export type AgentLine = {
   /** Under its name; empty where there is nothing to add. */

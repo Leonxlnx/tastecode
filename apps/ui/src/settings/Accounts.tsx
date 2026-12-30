@@ -34,20 +34,13 @@ import { Acts } from './Acts'
 import { useEscapeCloses } from './escape'
 import { AgentRunRows, InstallAct } from './InstallCard'
 import { Sign } from './parts'
-import { isExternalKeyProblem, isRawProblem, isSignInProblem, plainProblem } from './problem'
+import { isExternalKeyProblem, isRawProblem, needsSignIn, plainProblem } from './problem'
 import { SigningIn } from './SigningIn'
 
 /** Loaded only while a limit reset's dialog is open: it brings the terminal. */
 const SignInScreen = lazy(() => import('./SignInScreen'))
 /** The terminal's place while it loads, as high as it will be (its 12 lines). */
 const SCREEN_ROOM = <div className="f-agentset-signin" style={{ minHeight: 242 }} />
-
-/** Whether signing in is what it takes to use it. */
-export const needsSignIn = (account: AgentAccount) =>
-  !isExternalKeyProblem(account.problem) &&
-  (!account.signedIn || isSignInProblem(account.problem)) &&
-  // Its sign-in is still being looked at: nothing to do yet.
-  !(account.signedIn === null && !account.problem)
 
 /** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
     point of the line; the name gives way instead), so it is said short, as the sidebar's
