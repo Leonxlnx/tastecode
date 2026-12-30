@@ -39,16 +39,10 @@ export function TaskList({
     const place = () => {
       const row = box.children[at]
       if (!(row instanceof HTMLElement)) return
-      const rows = [...box.children] as HTMLElement[]
-      const topOf = (one: HTMLElement) => one.offsetTop - rows[0]!.offsetTop
-      const top = topOf(row)
+      const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
       const room = box.clientHeight - row.offsetHeight
       if (top < box.scrollTop || top > box.scrollTop + room) bring = true
-      if (!bring) return
-      // From the start of a row: none is cut through at the top.
-      const from = top - Math.max(0, room / 2)
-      const start = rows.findLast((one) => topOf(one) <= from)
-      box.scrollTop = start ? topOf(start) : 0
+      if (bring) box.scrollTop = top - Math.max(0, room / 2)
     }
     place()
     const sizes = new ResizeObserver(place)

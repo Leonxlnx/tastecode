@@ -30,31 +30,3 @@ it('marks that task alone', async () => {
   ])
   await act(async () => root.unmount())
 })
-
-it('brings that task into the middle of a long list, from the start of a row', async () => {
-  const sizes = {
-    offsetTop(this: HTMLElement) {
-      return this.tagName === 'LI' ? 8 + [...this.parentElement!.children].indexOf(this) * 24 : 0
-    },
-    offsetHeight: () => 24,
-    clientHeight: () => 110,
-  }
-  const was = Object.keys(sizes).map(
-    (name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const,
-  )
-  for (const [name, get] of Object.entries(sizes))
-    Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get })
-  const host = document.body.appendChild(document.createElement('div'))
-  const root = createRoot(host)
-  try {
-    await act(async () => root.render(<TaskList tasks={list('ddddddddddoooooo')} />))
-    // The eleventh stands 240 down; half of the room over it is 43: the row at 192 comes first.
-    expect(host.querySelector('ol')!.scrollTop).toBe(192)
-  } finally {
-    await act(async () => root.unmount())
-    host.remove()
-    for (const [name, before] of was)
-      if (before) Object.defineProperty(HTMLElement.prototype, name, before)
-      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]
-  }
-})
