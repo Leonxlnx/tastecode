@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
@@ -15,12 +16,14 @@ import {
   type Capabilities,
   type DomainEvent,
   type Item,
+  type Model,
   type ProviderId,
 } from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions, TurnOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
+import type { CodexControlAdapter } from './provider-controls.js'
 import { Store } from './store.js'
 import type { UntilCheck } from './until.js'
 import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
@@ -74,6 +77,26 @@ class FakeSession implements AgentSession {
   }
   on(_event: 'event' | 'log', listener: (value: never) => void): void {
     this.#listeners.push(listener as (event: DomainEvent) => void)
+  }
+}
+
+const MODELS: Model[] = [
+  {
+    id: 'gpt-5.5',
+    displayName: 'GPT-5.5',
+    isDefault: true,
+    reasoningEfforts: ['low', 'high'],
+    serviceTiers: [],
+  },
+]
+
+/** Codex lists its models from a process of its own; no test may start a real one. */
+class CodexControl extends EventEmitter {
+  async start() {}
+  async dispose() {}
+  onUsageChanged() {}
+  async listModels() {
+    return [...MODELS]
   }
 }
 
@@ -136,17 +159,7 @@ function harness({
         session,
       }
     },
-    async listModels() {
-      return [
-        {
-          id: 'gpt-5.5',
-          displayName: 'GPT-5.5',
-          isDefault: true,
-          reasoningEfforts: ['low', 'high'],
-          serviceTiers: [],
-        },
-      ]
-    },
+    listModels: async () => [...MODELS],
   })
   const orchestrator = new Orchestrator(store, {
     onChatRow,
@@ -165,6 +178,7 @@ function harness({
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
     readCredential: (reference) => `secret:${reference}`,
     runtimeFor,
+    createCodex: () => new CodexControl() as unknown as CodexControlAdapter,
     providerServices: {
       'claude-code': {
         projectInventory: {
@@ -914,8 +928,17 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
 })
 
 describe('independent chats started by an agent', () => {
-  async function chat(approval: ApprovalMode, text = 'Start a new chat with Claude Code.') {
-    const h = harness({ otherProviders: false })
+  async function chat(
+    approval: ApprovalMode,
+    text = 'Start a new chat with Claude Code.',
+    claudeOpened = () => {},
+  ) {
+    const h = harness({
+      otherProviders: false,
+      opened: (_session, provider) => {
+        if (provider === 'claude-code') claudeOpened()
+      },
+    })
     await h.orchestrator.listModels('claude-code')
     await h.orchestrator.listModels('codex')
     const parent = await h.orchestrator.startThread('codex', h.directory, { approval })
@@ -985,6 +1008,22 @@ describe('independent chats started by an agent', () => {
     expect(h.sessions[1]!.disposed).toBe(false)
     expect(h.store.thread('thread-2')?.closedAt).toBeUndefined()
     expect(h.sessions).toHaveLength(2)
+  })
+
+  it('says in plain words that the chosen agent is not installed, and leaves no chat', async () => {
+    const h = await chat('full', 'Start a new chat with Claude Code.', () => {
+      throw Object.assign(new Error('spawn /usr/bin/claude ENOENT'), {
+        code: 'ENOENT',
+        syscall: 'spawn /usr/bin/claude',
+      })
+    })
+    await expect(h.start()).resolves.toEqual({
+      error:
+        "Could not start a chat with Claude Code: Claude Code isn't installed on this computer, or can't be found. Check it in Settings › Agents.",
+    })
+    expect(h.store.sidebarThreads().map((t) => t.id)).toEqual([h.parent.id])
+    // The chat that asked goes on, and can start one that is there.
+    await expect(h.start({ provider: 'codex' })).resolves.toMatchObject({ status: 'started' })
   })
 
   it('waits for the user in Ask first and starts the chosen chat once approved', async () => {
