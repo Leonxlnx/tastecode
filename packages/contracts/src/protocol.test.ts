@@ -3116,6 +3116,27 @@ describe('subagents.settings', () => {
   })
 })
 
+describe("the user's own browser", () => {
+  it('says which ways are on and what one still needs', () => {
+    const status = {
+      ways: [
+        { id: 'chrome', on: true, state: 'needs', needs: 'permission' },
+        { id: 'browse', on: false, state: 'off' },
+      ],
+    }
+    expect(methods['ownBrowser.status'].result.parse(status)).toEqual(status)
+    expect(channels['ownBrowser.changed'].parse(status)).toEqual(status)
+    expect(methods['ownBrowser.status'].result.safeParse({}).success).toBe(false)
+  })
+
+  it('connects or disconnects only one way, and only by an explicit answer', () => {
+    const set = methods['ownBrowser.set'].params
+    expect(set.parse({ id: 'chrome', on: true })).toEqual({ id: 'chrome', on: true })
+    expect(set.safeParse({ id: 'chrome' }).success).toBe(false)
+    expect(set.safeParse({ on: true }).success).toBe(false)
+  })
+})
+
 describe('computer use', () => {
   const status = { available: true, enabled: false, controlling: [] }
 
