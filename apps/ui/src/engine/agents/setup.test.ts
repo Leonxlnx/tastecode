@@ -292,6 +292,18 @@ describe('agents setup', () => {
     expect(last().own).toEqual([])
   })
 
+  it('keeps no agent of your own that was given up while it was asked', async () => {
+    const { setup, asked, heard } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    setup.handle({ type: 'agents.addOwn', id: 'a', name: 'Slow', command: 'slow' })
+    setup.handle({ type: 'agents.leaveOwn', id: 'a' })
+    await settle()
+    expect(asked('harnesses.verify')).toHaveLength(1)
+    expect(asked('harnesses.upsert')).toEqual([])
+    expect(heard).toContainEqual({ type: 'agents.done', id: 'a', ok: true })
+  })
+
   it('keeps no agent of your own that does not answer, and says why', async () => {
     const { setup, asked, heard } = start({ silent: 'It ended before it answered.' })
     setup.handle({ type: 'agents.setup.watch' })

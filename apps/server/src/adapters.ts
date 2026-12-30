@@ -493,7 +493,7 @@ async function probeCustomHarnessProtocol(
       try {
         const result = await customHarnessDeadline(
           harness,
-          'complete the ACP handshake',
+          'answer as an agent',
           adapter.verifyCompatibility(workspacePath),
         )
         const agent = [result.agentName, result.agentVersion].filter(Boolean).join(' ')

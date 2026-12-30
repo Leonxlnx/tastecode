@@ -99,8 +99,11 @@ export const saveConnection = (
 export const dropConnection = (connection: string) =>
   ask((id) => ({ type: 'agents.dropConnection', id, connection }))
 /** An agent of your own, by the command that starts it: kept once it has answered. */
-export const addOwnAgent = (name: string, command: string) =>
-  ask((id) => ({ type: 'agents.addOwn', id, name, command }))
+export const addOwnAgent = (name: string, command: string, left?: AbortSignal) =>
+  ask((id) => {
+    left?.addEventListener('abort', () => host.send({ type: 'agents.leaveOwn', id }))
+    return { type: 'agents.addOwn', id, name, command }
+  })
 export const dropOwnAgent = (agent: AgentId) => ask((id) => ({ type: 'agents.dropOwn', id, agent }))
 export const renameAccount = (agent: AgentId, account: string, name: string) =>
   ask((id) => ({ type: 'agents.rename', id, agent, account, name }))

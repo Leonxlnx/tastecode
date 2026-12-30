@@ -15,7 +15,7 @@ vi.mock('./AgentGroups', () => ({ AgentGroups: () => null }))
 
 const state = vi.hoisted(() => ({ agents: [] as Agent[], setup: {} as AgentsSetup }))
 const done = vi.hoisted(() => [] as string[])
-const own = vi.hoisted(() => ({ error: undefined as string | undefined }))
+const own = vi.hoisted(() => ({ error: undefined as string | undefined, silent: false }))
 vi.mock('../agents', async (original) => ({
   ...(await original<object>()),
   useAgents: () => ({ known: true, complete: true, agents: state.agents }),
@@ -30,8 +30,10 @@ vi.mock('../features/agentset/store', () => ({
   installAgent: (agent: string) => done.push(`install ${agent}`),
   updateAgent: () => {},
   stopRun: () => {},
-  addOwnAgent: (name: string, command: string) => {
+  addOwnAgent: (name: string, command: string, left: AbortSignal) => {
     done.push(`own ${name}: ${command}`)
+    left.addEventListener('abort', () => done.push(`left ${name}`))
+    if (own.silent) return new Promise(() => {})
     return Promise.resolve(own.error)
   },
   dropOwnAgent: (agent: string) => {
@@ -214,6 +216,22 @@ describe('Settings › Agents: one of your own', () => {
     expect(page.querySelector('form [role="alert"]')?.textContent).toBe(own.error)
     own.error = undefined
     await act(async () => add().click())
+    expect(page.querySelector('.yl-acc[data-open] form, .yl-room[data-open] form')).toBeNull()
+  })
+
+  it('can be left while the agent is asked, which may take minutes', async () => {
+    own.silent = true
+    openForm()
+    type('Name', 'Silent')
+    type('Command', 'silent')
+    await act(async () => page.querySelector<HTMLButtonElement>('form [type="submit"]')!.click())
+    const cancel = [...page.querySelectorAll<HTMLButtonElement>('form button')].find(
+      (one) => one.textContent === 'Cancel',
+    )!
+    expect(cancel.disabled).toBe(false)
+    await act(async () => cancel.click())
+    own.silent = false
+    expect(done).toEqual(['own Silent: silent', 'left Silent'])
     expect(page.querySelector('.yl-acc[data-open] form, .yl-room[data-open] form')).toBeNull()
   })
 

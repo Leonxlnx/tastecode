@@ -192,6 +192,7 @@ const SETUP_TYPES = new Set<string>([
   'agents.connection',
   'agents.dropConnection',
   'agents.addOwn',
+  'agents.leaveOwn',
   'agents.dropOwn',
   'agents.rename',
   'agents.adopt',
@@ -521,9 +522,12 @@ export function createSetupService(deps: {
     }
   }
 
+  /** Adds that were given up while the agent was asked. */
+  const leftOwn = new Set<string>()
+
   /** Adds an agent by its command. One that doesn't answer as an agent does isn't kept: it would
       stand in every list and fail in its first chat. */
-  async function addOwn(name: string, command: string) {
+  async function addOwn(id: string, name: string, command: string) {
     const [program, ...args] = splitCommand(command)
     const through = reaches()
     if (!through || !program) throw new Error('Type the command that starts the agent.')
@@ -534,7 +538,9 @@ export function createSetupService(deps: {
       command: program,
       args,
     }
+    leftOwn.delete(id)
     const { verification } = await connection.request('harnesses.verify', { harness })
+    if (leftOwn.delete(id)) return
     if (verification.status === 'error')
       throw new Error(
         verification.checks.find((check) => check.status === 'failed')?.detail ??
@@ -703,7 +709,10 @@ export function createSetupService(deps: {
         })
         return
       case 'agents.addOwn':
-        void done(incoming.id, () => addOwn(incoming.name, incoming.command))
+        void done(incoming.id, () => addOwn(incoming.id, incoming.name, incoming.command))
+        return
+      case 'agents.leaveOwn':
+        leftOwn.add(incoming.id)
         return
       case 'agents.dropOwn':
         void done(incoming.id, () => dropOwn(incoming.agent))
