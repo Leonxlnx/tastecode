@@ -5,7 +5,8 @@ import { WORD_CHANGED } from '../../pages/SwapText'
  * The chat box keeps its buttons on one row at every width. Where they do not all fit, they give
  * way in one order: what an effort says beyond its mode ("Ultracode · Extra high" to "Ultracode"),
  * the account's name, the access mode's name and with it the gaps, the arrows, then the model's
- * name (cut with a fade), and last the effort's word. Names are of any length, so no fixed width
+ * name (cut with a fade), and last the effort's word. Only a model's name longer than most is cut
+ * before all of them: from there on it takes what the others leave. Names are of any length, so no fixed width
  * can say when: the row's words are measured, and only when a word changes. What gives way at
  * which width is then the stylesheet's (desktop.css, the box's width against these), in the same
  * layout as the resize: nothing is measured while a panel is dragged, and no width stands between
@@ -43,6 +44,8 @@ const ARROW = 17
 /** The row's gap while all of it is there, and the one a group's buttons always have. */
 const GAP = 8
 const LEAST_GAP = 2
+/** As much of a model's name as any other word gives way for: a gateway's can be a sentence. */
+const NAME_MOST = 220
 
 const wide = (el: Element | null | undefined) => el?.getBoundingClientRect().width ?? 0
 const px = (value: string) => parseFloat(value) || 0
@@ -124,7 +127,11 @@ export function measureRow(row: HTMLElement): (RowFit & { short: number; model: 
     rest += short
     tail = whole - short
   }
-  return { ...fitOf({ rest, mode, account, tail, model }), short, model }
+  return {
+    ...fitOf({ rest, mode, account, tail, model: Math.min(model, NAME_MOST) }),
+    short,
+    model,
+  }
 }
 
 /** Keeps the row's measures on it, for the stylesheet: set again when a word or a button changes. */
