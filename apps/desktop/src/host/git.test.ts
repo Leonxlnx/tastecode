@@ -12,6 +12,7 @@ import {
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { runGit, gitFile } = vi.hoisted(() => ({
@@ -330,24 +331,27 @@ describe('a repository that arrives with its own config', () => {
     expect(entries).toHaveLength(704)
   }, 60_000)
 
-  it('knows the ignored ones beside a link to a folder', async () => {
-    const folder = path.join(repo, 'linked')
-    mkdirSync(path.join(folder, 'releases'), { recursive: true })
-    mkdirSync(path.join(folder, 'node_modules'))
-    writeFileSync(path.join(folder, '.gitignore'), '*.log\nnode_modules/\nlatest\n')
-    for (const name of ['a.log', 'z.log']) writeFileSync(path.join(folder, name), '')
-    // Windows lets anybody make a junction, but not a link.
-    for (const name of ['current', 'latest'])
-      symlinkSync(path.join(folder, 'releases'), path.join(folder, name), 'junction')
-    const { entries } = await listFolder(folder, repo)
-    expect(entries.filter((one) => one.ignored).map((one) => one.name)).toEqual([
-      'latest',
-      'node_modules',
-      'a.log',
-      'z.log',
-    ])
-    expect(entries).toContainEqual({ name: 'current', dir: true, ignored: false })
-  }, 60_000)
+  it.skipIf(!canCreateSymlinks())(
+    'knows the ignored ones beside a link to a folder',
+    async () => {
+      const folder = path.join(repo, 'linked')
+      mkdirSync(path.join(folder, 'releases'), { recursive: true })
+      mkdirSync(path.join(folder, 'node_modules'))
+      writeFileSync(path.join(folder, '.gitignore'), '*.log\nnode_modules/\nlatest\n')
+      for (const name of ['a.log', 'z.log']) writeFileSync(path.join(folder, name), '')
+      for (const name of ['current', 'latest'])
+        symlinkSync(path.join(folder, 'releases'), path.join(folder, name), 'dir')
+      const { entries } = await listFolder(folder, repo)
+      expect(entries.filter((one) => one.ignored).map((one) => one.name)).toEqual([
+        'latest',
+        'node_modules',
+        'a.log',
+        'z.log',
+      ])
+      expect(entries).toContainEqual({ name: 'current', dir: true, ignored: false })
+    },
+    60_000,
+  )
 
   it('leaves out a submodule the repository says to ignore, which no commit takes', async () => {
     const library = path.join(root, 'library')
