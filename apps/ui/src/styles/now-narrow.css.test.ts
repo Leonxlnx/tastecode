@@ -50,6 +50,16 @@ describe('the working line in a narrow chat', () => {
     )
   })
 
+  it('keeps the word for what happens beside a command past its time limit', () => {
+    expect(css).toMatch(
+      /@container yl-now \(width < 300px\) \{\s*\.yl-now__late > button \{\s*display:\s*none;/,
+    )
+    // After the rule of the note itself.
+    expect(css.indexOf('@container yl-now (width < 300px)')).toBeGreaterThan(
+      css.indexOf('\n.yl-now__late {'),
+    )
+  })
+
   it("drops a step's words whole, one line high, the seconds kept beside them", () => {
     const words = /\.yl-now__words \{([^}]*)\}/.exec(css)?.[1] ?? ''
     expect(words).toMatch(/display:\s*flex;/)

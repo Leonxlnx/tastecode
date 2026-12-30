@@ -439,14 +439,23 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
-/* What is wrong with what runs, in the line's own quiet ink, and the way out right after it. */
+/* What is wrong with what runs, in the line's own quiet ink, and the way out right after it (off
+   the words by enough for the focus ring of the button). */
 .yl-now__late {
   display: inline-flex;
   flex: none;
   align-items: center;
+  gap: 4px;
   margin-left: 8px;
   white-space: nowrap;
   animation: yl-fade 200ms ease-out backwards;
+}
+
+/* In the narrowest chats what is happening was cut to "Runn": the chat box has a Stop, too. */
+@container yl-now (width < 300px) {
+  .yl-now__late > button {
+    display: none;
+  }
 }
 
 /* What goes on after the turn (GoesOn.tsx): the same line, pressed to see it in the panel. */
