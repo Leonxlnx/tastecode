@@ -63,12 +63,11 @@ const READER = 3
  * How many characters of a session one read holds. Codex was seen to work in one session for
  * weeks: its rollout had 12 GB, of which 730 MB were steps the chat shows, and held at once
  * they took more memory than the server's process has. The next read goes on where one ends.
- * Four times as many made the server's peak 1.0 GB instead of 0.6, and nothing faster.
+ * Four times as many made the server's peak 350 MB higher for that session.
+ * The turn that goes over it is read to its end: left out, it would be read from disk twice.
  */
 const HELD_CHARACTERS = 16_000_000
-/** A read is over twice of that before it leaves out the turn it is in, which then comes alone. */
-const TURN_AMONG_OTHERS = 2
-/** A turn alone may hold this many times as much, and lets its oldest work go above that. */
+/** One turn may hold this many times as much, and lets its oldest work go above that. */
 const TURN_ALONE = 16
 /** Sessions of up to this size are read whole each time, which also finds every late change. */
 const LONG_SESSION_BYTES = 64 * 1024 * 1024
@@ -317,17 +316,13 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
             weight: recordWeight(record, length),
           })
           const opening = parser.openings().at(-1)
-          if (!long || !opening) return
-          const starts = opening !== newest
-          if (starts) {
-            newest = opening
-            opened += 1
-            // Counted by turn: what one keeps does not depend on where the read began.
-            trim = recordTrimmer()
-          }
-          const most = starts ? heldCharacters : heldCharacters * TURN_AMONG_OTHERS
-          const alone = first && opened === 1
-          if (alone || weight + parser.weight() <= most || !parser.holds(opening)) return
+          if (!long || !opening || opening === newest) return
+          newest = opening
+          opened += 1
+          // Counted by turn: what one keeps does not depend on where the read began.
+          trim = recordTrimmer()
+          const only = first && opened === 1
+          if (only || weight + parser.weight() <= heldCharacters) return
           stop = opening
           return false
         },

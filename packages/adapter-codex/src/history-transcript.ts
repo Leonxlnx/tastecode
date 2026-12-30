@@ -472,7 +472,6 @@ export function codexHistoryParser(
     },
     /** The newest turn's start, also when it was taken back since, and the one before it. */
     openings: (): readonly Opening[] => openings,
-    holds: ({ turn }: Opening) => turns.includes(turn),
     /** Leaves out the newest turn: it is read from its start later. */
     leaveOut({ turn }: Opening): void {
       if (turns.at(-1) === turn) turns.pop()
