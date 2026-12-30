@@ -690,7 +690,7 @@ export function Steps({
   const newest = rows.findIndex(({ at }) => at >= count - FOLDING)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
   return (
-    <div className="yl-steps">
+    <div className="yl-steps" data-run={items[0]!.id}>
       <StepFold open={folds}>
         <button
           className="yl-tl__row yl-hov yl-steps__sum"

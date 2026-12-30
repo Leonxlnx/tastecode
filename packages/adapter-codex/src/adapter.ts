@@ -2129,6 +2129,18 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     )
   }
 
+  /** Ends one subagent's turn while the chat's goes on; one that already ended is no error. */
+  async stopSubagent(id: string): Promise<void> {
+    const running = () => this.#subagents.runningTurns().find((turn) => turn.threadId === id)
+    const turn = running()
+    if (!turn) return
+    const rpc = await this.#readyRpc()
+    await rpc.request('turn/interrupt', turn).catch((error: unknown) => {
+      // One refused because it had just ended is stopped all the same.
+      if (running()?.turnId === turn.turnId) throw error
+    })
+  }
+
   async #interruptTurn(threadId: string, turnId: string): Promise<void> {
     const rpc = await this.#readyRpc()
     this.#interruptingTurns.add(turnId)

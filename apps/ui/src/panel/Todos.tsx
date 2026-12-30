@@ -3,11 +3,10 @@
  * marked and in view, the done ones quiet. A list that is all done folds to its line. (Info has
  * the list among the chat's facts, the chat over its box.)
  */
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { ChatTask } from '@yolren/contracts'
-import { RunningIcon, TaskDoneIcon, TaskOpenIcon } from '../icons'
+import { TaskList } from '../chat/TaskList'
 import { ChevronIcon } from '../pages/NavIcons'
-import { reducedMotion } from '../pages/motion'
 
 export function Todos({ tasks, busy }: { tasks: ChatTask[]; busy: boolean }) {
   const done = tasks.filter((task) => task.state === 'done').length
@@ -15,20 +14,6 @@ export function Todos({ tasks, busy }: { tasks: ChatTask[]; busy: boolean }) {
   /** What the person chose; until then a list that has something left is open. */
   const [chosen, setChosen] = useState<boolean | null>(null)
   const open = chosen ?? !over
-  const list = useRef<HTMLOListElement>(null)
-  const seen = useRef(false)
-  const running = tasks.findIndex((task) => task.state === 'running')
-  const at = running < 0 ? tasks.findIndex((task) => task.state !== 'done') : running
-
-  useLayoutEffect(() => {
-    const box = list.current
-    const row = box?.children[at] as HTMLElement | undefined
-    if (!box || !row || !open) return
-    const top = row.offsetTop - box.offsetTop - (box.clientHeight - row.offsetHeight) / 2
-    box.scrollTo?.({ top, behavior: seen.current && !reducedMotion() ? 'smooth' : 'instant' })
-    seen.current = true
-  }, [at, open])
-
   return (
     <section className="yl-todos" aria-label="To do" data-flip="todos">
       <button className="yl-tasks__head" aria-expanded={open} onClick={() => setChosen(!open)}>
@@ -53,27 +38,7 @@ export function Todos({ tasks, busy }: { tasks: ChatTask[]; busy: boolean }) {
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
-          <ol className="yl-todos__list" ref={list}>
-            {tasks.map((task, n) => (
-              <li
-                key={n}
-                className="yl-todos__item"
-                data-state={task.state}
-                aria-current={n === at && busy ? 'step' : undefined}
-              >
-                <span className="yl-todos__mark">
-                  {task.state === 'done' ? (
-                    <TaskDoneIcon />
-                  ) : task.state === 'running' && busy ? (
-                    <RunningIcon kind="chase" />
-                  ) : (
-                    <TaskOpenIcon />
-                  )}
-                </span>
-                <span className="yl-todos__text">{task.text}</span>
-              </li>
-            ))}
-          </ol>
+          <TaskList tasks={tasks} shown={open} busy={busy} />
         </div>
       </div>
     </section>

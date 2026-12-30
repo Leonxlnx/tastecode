@@ -172,8 +172,13 @@
 
 /* ---------- What it did ---------- */
 
+/* A long one scrolls in its place, so the task the agent is on is in it and the files under it
+   stay near. */
 .yl-info .yl-plan__list {
+  max-height: 252px;
   padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .yl-info__file {

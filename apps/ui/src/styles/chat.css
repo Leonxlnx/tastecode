@@ -546,11 +546,13 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
-.yl-plan__task[data-state='running'] {
+/* The one the agent is on: the only one in full ink. */
+.yl-plan__task[aria-current] {
   color: var(--nd-text);
+  font-weight: 500;
 }
 
-.yl-plan__task[data-state='running'] .yl-plan__mark,
+.yl-plan__task[aria-current] .yl-plan__mark,
 .yl-plan__task[data-state='done'] .yl-plan__mark {
   color: var(--nd-text);
 }
@@ -1305,6 +1307,18 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl {
   animation: yl-step-in 220ms ease-out backwards;
+}
+
+/* A step asked for from elsewhere (chat/to-step.ts): marked for a moment where it stands. */
+.yl-tl[data-found] > .yl-tl__paper > .yl-tl__row {
+  animation: yl-step-found 1600ms ease-out;
+}
+
+@keyframes yl-step-found {
+  0%,
+  40% {
+    background-color: var(--yl-menu-hover);
+  }
 }
 
 @keyframes yl-step-in {

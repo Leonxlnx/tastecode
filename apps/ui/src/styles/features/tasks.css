@@ -209,57 +209,19 @@
   rotate: 0deg;
 }
 
-/* A long list shows some rows of it, the one it is at in the middle. */
-.yl-todos__list {
+/* The list itself is the one over the chat box (chat.css, .yl-plan__*), on this list's columns.
+   A long one shows some rows of it, the one it is at in the middle. */
+.yl-todos .yl-plan__list {
   max-height: 238px;
-  margin: 0;
   padding: 2px 0 4px;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  list-style: none;
 }
 
-.yl-todos__item {
-  display: flex;
+.yl-todos .yl-plan__task {
   gap: 10px;
-  align-items: flex-start;
-  padding: 4px 10px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  font: 400 12.5px / 18px var(--font-ui);
-  transition: color 200ms ease;
-}
-
-.yl-todos__item[data-state='done'] {
-  color: var(--nd-text-3);
-}
-
-.yl-todos__item[aria-current] {
-  background: rgb(var(--yl-fg) / 4%);
-  color: var(--nd-text);
-}
-
-.yl-todos__mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 16px;
-  height: 18px;
-  color: var(--yl-faint);
-}
-
-.yl-todos__item[data-state='done'] > .yl-todos__mark {
-  color: var(--nd-text-3);
-}
-
-.yl-todos__item[aria-current] > .yl-todos__mark {
-  color: var(--nd-text);
-}
-
-.yl-todos__text {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  padding: 3px 10px;
+  font-size: 12.5px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3402,6 +3402,12 @@ export function startServer(
         return {}
       }
 
+      case 'thread.stopSubagent': {
+        const p = parseParams(method, params)
+        await orchestrator.stopSubagent(p.threadId, p.itemId)
+        return {}
+      }
+
       case 'thread.subagentTranscript': {
         const p = parseParams(method, params)
         // Reading saved children needs no version probes, import scan or live runtime.
