@@ -16,13 +16,13 @@ import {
   picturesOf,
   redraw,
   removeDrawing,
-  seesPictures,
   stopDrawing,
   takeBack,
   tryAgain,
   wishOf,
 } from './make'
 import { MOST_PICTURES, pictureFrom, whyNot, type Picture } from './pictures'
+import { seesPictures } from './quiet'
 
 export interface Asked {
   text: string

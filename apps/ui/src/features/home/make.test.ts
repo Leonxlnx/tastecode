@@ -65,12 +65,13 @@ const tick = () => vi.advanceTimersByTime(800)
 
 const fresh = async () => {
   vi.resetModules()
-  const [make, drawings, face] = await Promise.all([
+  const [make, quiet, drawings, face] = await Promise.all([
     import('./make'),
+    import('./quiet'),
     import('./drawings'),
     import('./face'),
   ])
-  return { ...make, ...drawings, ...face }
+  return { ...make, ...quiet, ...drawings, ...face }
 }
 
 beforeEach(() => {
