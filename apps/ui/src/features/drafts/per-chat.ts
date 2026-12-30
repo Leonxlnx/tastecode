@@ -7,6 +7,8 @@
  * A chat box's draft is kept this way (kept.ts), and so is anything else a chat holds that
  * you haven't sent yet.
  */
+import { keepStorageSoon } from '../../engine/lib/keep-storage'
+
 export type Stamped = { at: number }
 
 export function perChat<T extends Stamped>(
@@ -37,6 +39,7 @@ export function perChat<T extends Stamped>(
     try {
       if (newest.length === 0) localStorage.removeItem(key)
       else localStorage.setItem(key, JSON.stringify(Object.fromEntries(newest)))
+      keepStorageSoon()
     } catch {
       // Storage full or off: it lives as long as the window does.
     }
