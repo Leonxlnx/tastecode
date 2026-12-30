@@ -1309,6 +1309,18 @@ html[data-render='soft'] .yl-thread__scroll {
   animation: yl-step-in 220ms ease-out backwards;
 }
 
+/* A step asked for from elsewhere (chat/to-step.ts): marked for a moment where it stands. */
+.yl-tl[data-found] > .yl-tl__paper > .yl-tl__row {
+  animation: yl-step-found 1600ms ease-out;
+}
+
+@keyframes yl-step-found {
+  0%,
+  40% {
+    background-color: var(--yl-menu-hover);
+  }
+}
+
 @keyframes yl-step-in {
   from {
     opacity: 0;

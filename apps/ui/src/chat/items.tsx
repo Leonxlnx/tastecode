@@ -433,7 +433,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   const onward = useFocusOnward(asking)
   return (
-    <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
+    <div
+      className="yl-tl"
+      ref={root}
+      data-step={item.id}
+      data-state={item.state}
+      data-card={card || undefined}
+    >
       <div className="yl-tl__paper">
         <button
           className="yl-tl__row yl-hov"
@@ -684,7 +690,7 @@ export function Steps({
   const newest = rows.findIndex(({ at }) => at >= count - FOLDING)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
   return (
-    <div className="yl-steps">
+    <div className="yl-steps" data-run={items[0]!.id}>
       <StepFold open={folds}>
         <button
           className="yl-tl__row yl-hov yl-steps__sum"
