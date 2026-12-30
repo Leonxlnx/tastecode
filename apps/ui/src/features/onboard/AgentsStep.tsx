@@ -140,9 +140,22 @@ function AgentEnd({
 function SignInDetails({ agent, onClose }: { agent: Agent; onClose: () => void }) {
   const account = agent.accounts.find((one) => one.id === agent.active)
   const terminal = account?.signingIn ? account.signInTerminal : undefined
+  const there = !!terminal
+  const box = useRef<HTMLDivElement>(null)
+  // It opens under all the rows, out of sight, and is only its button until its screen is loaded.
+  useEffect(() => {
+    const here = box.current
+    if (!there || !here) return
+    const show = () => here.scrollIntoView({ block: 'nearest' })
+    show()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(show)
+    watch.observe(here)
+    return () => watch.disconnect()
+  }, [there])
   if (!account || !terminal) return null
   return (
-    <div className="f-onboard__terminal">
+    <div ref={box} className="f-onboard__terminal">
       <button className="f-onboard__mini" onClick={onClose}>
         Hide details
       </button>
