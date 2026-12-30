@@ -28,7 +28,7 @@ function app() {
     goOn.begin()
     return goOn
   }
-  return { server, went, log, held, start, prepare }
+  return { server, went, log, held, start, prepare, saved: () => saved }
 }
 
 it('reads the desktop’s mark once and leaves it to no program the server starts', () => {
@@ -91,6 +91,34 @@ it('counts a start before it is made, and tries again what a second crash caught
     goOn.close()
   }
   expect(start).toHaveBeenCalledTimes(2)
+})
+
+it('counts a read before it is made: one that ends the server is not tried for ever', async () => {
+  const { server, start, prepare, log } = app()
+  prepare.mockImplementation(() => new Promise(() => {}))
+  for (let crash = 0; crash < 5; crash += 1) {
+    server(crash === 0 ? ['a'] : [])
+    // The server ends in the middle of the read, without a word.
+    await vi.advanceTimersByTimeAsync(16_000)
+  }
+  expect(prepare).toHaveBeenCalledTimes(2)
+  expect(start).not.toHaveBeenCalled()
+  expect(log.at(-1)).toContain('a stays as it is: it went on by itself too often lately')
+})
+
+it('takes the count back when the chat does not start after its read', async () => {
+  const { server, held, prepare, start, saved } = app()
+  const during: Array<() => void> = []
+  prepare.mockImplementation(async () => during.shift()!())
+  const goOn = server(['a', 'b'])
+  during.push(
+    () => void held.set('a', 'the person was faster'),
+    () => goOn.overtaken('b'),
+  )
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(prepare).toHaveBeenCalledTimes(2)
+  expect(start).not.toHaveBeenCalled()
+  expect(JSON.parse(saved()!)).toEqual({ waiting: [], starts: {} })
 })
 
 it('leaves a chat alone that was written to first, or that is held', async () => {

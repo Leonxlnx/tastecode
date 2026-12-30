@@ -224,6 +224,7 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
   it('go on once their saved history was read, whatever that adds', async () => {
     const { server } = app()
     const first = server(false)
+    const began = Date.now()
     const chat = await first.start()
     await first.orchestrator.submitTurn(chat, 'Fix the login')
     await first.end()
@@ -231,11 +232,11 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     const read: string[] = []
     second.orchestrator.goOnAfterCrash(async (threadId) => {
       read.push(threadId)
-      // The agent's own session kept a turn that this chat's log does not have.
+      // The agent's own session kept an older turn that this chat's log does not have.
       const id = 'import:native-9'
       second.store.append(threadId, {
         type: 'turn.started',
-        turn: { id, threadId, status: 'running', createdAt: Date.now() },
+        turn: { id, threadId, status: 'running', createdAt: began },
       })
       second.store.append(threadId, { type: 'turn.completed', turnId: id, status: 'completed' })
     })
@@ -345,6 +346,113 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     expect(second.sent(late)).toEqual(['Leave the login'])
     expect(second.orchestrator.queue(late).items).toEqual([])
     expect(second.items(late).some((item) => item.type === 'notice')).toBe(false)
+  })
+
+  it('stay as they are once stopped, whenever that Stop arrives', async () => {
+    const { server } = app()
+    const first = server(false)
+    const [before, reading, starting, running] = [
+      await first.start(),
+      await first.start(),
+      await first.start(),
+      await first.start(),
+    ]
+    const chats = [before, reading, starting, running]
+    for (const chat of chats) await first.orchestrator.submitTurn(chat, 'Fix the login')
+    await first.end()
+
+    const second = server(true, { begin: false })
+    // Pressed before the app was back: the window sends it again to this server.
+    await second.orchestrator.interrupt(before)
+    let open!: () => void
+    second.orchestrator.goOnAfterCrash(async (chat) => {
+      if (chat === reading) await second.orchestrator.interrupt(chat)
+      if (chat === starting) second.holdStarts(new Promise((resolve) => (open = resolve)))
+    })
+    await soon(() => expect(second.orchestrator.inboxStatus(starting)).toBe('starting'))
+    const stopped = second.orchestrator.interrupt(starting)
+    open()
+    await stopped
+    await soon(() => expect(second.sent(running)).toHaveLength(1))
+    await second.orchestrator.interrupt(running)
+    await settled()
+    for (const chat of [before, reading, starting]) {
+      expect(second.sent(chat)).toEqual([])
+      expect(second.orchestrator.isStopped(chat)).toBe(true)
+    }
+    expect(second.orchestrator.isTurnRunning(running)).toBe(false)
+    expect(second.store.latestTurnState(running)?.status).toBe('stopped')
+  })
+
+  it('stay as they are once put away or moved, also when that is taken back at once', async () => {
+    const { server } = app()
+    const first = server(false)
+    const chats: Record<string, string> = {}
+    for (const name of ['settled', 'snoozed', 'moved', 'task', 'closed', 'goes']) {
+      chats[name] = await first.start()
+      await first.orchestrator.submitTurn(chats[name], 'Fix the login')
+    }
+    first.sessions.get(chats['task']!)!.runs('pnpm dev')
+    await first.end()
+
+    const second = server(true, { begin: false })
+    const { orchestrator } = second
+    orchestrator.settleThread(chats['settled']!)
+    orchestrator.unsettleThread(chats['settled']!, true)
+    orchestrator.snoozeThread(chats['snoozed']!, Date.now() + 60_000)
+    orchestrator.unsnoozeThread(chats['snoozed']!, true)
+    // Wherever it ends up: the person has it in hand.
+    await orchestrator
+      .switchAccount(
+        chats['moved']!,
+        { provider: 'grok', accountId: 'other' } as never,
+        'afterTurn',
+      )
+      .catch(() => {})
+    await orchestrator.stopBackgroundTask(chats['task']!, 'task-0')
+    await orchestrator.close(chats['closed']!)
+    orchestrator.goOnAfterCrash(async () => {})
+    await soon(() => expect(second.sent(chats['goes']!)).toHaveLength(1))
+    await settled()
+    expect([...second.sessions.keys()]).toEqual([chats['goes']])
+  })
+
+  it('stay as they are when the person went on in the agent’s own program', async () => {
+    const { server } = app()
+    const first = server(false)
+    const [finished, stopped, older, lost] = [
+      await first.start(),
+      await first.start(),
+      await first.start(),
+      await first.start(),
+    ]
+    const began = Date.now() - 60_000
+    for (const chat of [finished, stopped, older, lost])
+      await first.orchestrator.submitTurn(chat, 'Fix the login')
+    // The person stopped this one here, and its server went down with a task of it.
+    first.sessions.get(lost)!.runs('pnpm dev')
+    first.sessions.get(lost)!.end('interrupted')
+    await first.end()
+
+    const second = server(true, { begin: false })
+    second.orchestrator.goOnAfterCrash(async (threadId) => {
+      const id = 'import:native-9'
+      const createdAt = threadId === older || threadId === lost ? began : Date.now()
+      second.store.append(threadId, {
+        type: 'turn.started',
+        turn: { id, threadId, status: 'running', createdAt },
+      })
+      second.store.append(threadId, {
+        type: 'turn.completed',
+        turnId: id,
+        status: threadId === stopped ? 'interrupted' : 'completed',
+      })
+    })
+    // One that is only found late says nothing.
+    await soon(() => expect(second.sent(older)).toEqual([GO_ON_PROMPT]))
+    await settled()
+    for (const chat of [finished, stopped, lost]) expect(second.sent(chat)).toEqual([])
+    expect(second.log.join('\n')).toContain('it went on in the agent’s own program')
   })
 
   it('wait where the person has to say something first, or put the chat away', async () => {

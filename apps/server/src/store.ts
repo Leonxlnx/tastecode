@@ -8034,33 +8034,48 @@ export class Store {
    * How the chat's latest turn stands, from its stored transcript (so it survives restarts):
    * whether it only planned, and how it ended. Undefined when the chat has no turns yet.
    */
-  latestTurnState(threadId: string):
+  latestTurnState(
+    threadId: string,
+    { own = false }: { own?: boolean } = {},
+  ):
     | {
         turnId: string
         plan: boolean
         status: 'running' | 'completed' | 'failed' | 'stopped' | 'restart_interrupted'
+        /** When it ended; now while it runs. */
+        endedAt: number
+        /** With `own`: when the newest turn after it in the agent's own saved session began. */
+        importedAt?: number
       }
     | undefined {
     if (this.#deleting(threadId)) return undefined
     const stmt = this.#db.prepare(
-      `SELECT e.payload FROM events e
+      `SELECT e.payload, e.at FROM events e
        LEFT JOIN provider_history_events p ON p.event_seq = e.seq
        WHERE e.thread_id = ? AND (p.active IS NULL OR p.active = 1)
        ORDER BY e.seq DESC`,
     )
+    let importedAt: number | undefined
+    let endedAt = Date.now()
     let endedTurnId: string | undefined
     let endedStatus: 'completed' | 'failed' | 'stopped' | undefined
     let sawRestartNotice = false
     let sawNonRestartError = false
-    for (const row of stmt.iterate(threadId) as Iterable<{ payload: string }>) {
+    for (const row of stmt.iterate(threadId) as Iterable<{ payload: string; at: number }>) {
       const event = parseDomainEvent(row.payload, `latest turn state for thread ${threadId}`)
       if (!event) continue
+      if (own && event.type === 'turn.completed' && event.turnId.startsWith('import:')) continue
+      if (own && event.type === 'turn.started' && event.turn.id.startsWith('import:')) {
+        importedAt = Math.max(importedAt ?? 0, event.turn.createdAt)
+        continue
+      }
       if (event.type === 'thread.error') {
         if (RESTART_INTERRUPTION_MESSAGES.has(event.message)) sawRestartNotice = true
         else if (endedStatus === undefined) sawNonRestartError = true
       } else if (event.type === 'turn.completed' && endedStatus === undefined) {
         endedTurnId = event.turnId
         endedStatus = event.status === 'interrupted' ? 'stopped' : event.status
+        endedAt = event.completedAt ?? row.at
       } else if (event.type === 'turn.started') {
         const plan = event.turn.plan !== undefined
         const status =
@@ -8073,7 +8088,13 @@ export class Store {
               : sawRestartNotice
                 ? 'restart_interrupted'
                 : 'running'
-        return { turnId: event.turn.id, plan, status }
+        return {
+          turnId: event.turn.id,
+          plan,
+          status,
+          endedAt,
+          ...(importedAt === undefined ? {} : { importedAt }),
+        }
       }
     }
     return undefined

@@ -68,7 +68,8 @@ const SavedSchema = z.object({
  * After the server ended by itself or for an update, the chats it cut off, or whose background
  * work it took along, go on without the person. One after the other, after a short wait, and each at most
  * `GO_ON_LIMITS.most` times an hour: a chat that brings the server down itself would otherwise do
- * it for ever. That count is saved before a chat starts, so it holds however the start ends.
+ * it for ever. That count is saved before anything is done for a chat, reading its history
+ * included, so it holds however that ends.
  */
 export class GoOnAfterCrash {
   readonly #deps: GoOnDeps
@@ -112,7 +113,7 @@ export class GoOnAfterCrash {
     void this.#run()
   }
 
-  /** Something else was sent to the chat meanwhile: it is not touched any more. */
+  /** The person sent something to the chat, stopped it or put it away: it is not touched any more. */
   overtaken(threadId: string): void {
     if (this.#waiting.delete(threadId)) this.#save()
   }
@@ -138,14 +139,12 @@ export class GoOnAfterCrash {
       const holds =
         this.#lately(threadId).length >= this.#limits.most
           ? 'it went on by itself too often lately'
-          : (this.#deps.holds(threadId) ??
-            (await this.#prepare(threadId)) ??
-            this.#deps.holds(threadId))
+          : (this.#deps.holds(threadId) ?? (await this.#ready(threadId)))
       if (this.#closed) return
-      // Written to while its history was read.
+      // Written to or stopped while its history was read.
       if (!this.#waiting.has(threadId)) continue
-      if (holds !== undefined || !this.#count(threadId)) {
-        this.#say(threadId, `stays as it is: ${holds ?? 'its start could not be saved'}`)
+      if (holds !== undefined) {
+        this.#say(threadId, `stays as it is: ${holds}`)
         this.overtaken(threadId)
         continue
       }
@@ -153,6 +152,23 @@ export class GoOnAfterCrash {
       await Promise.race([started, this.#pause(this.#limits.startMs)])
       await this.#pause(this.#limits.gapMs)
     }
+  }
+
+  /**
+   * Counts the chat's start and gets it ready; why it must stay, or undefined. Counted first: a
+   * history that ends the server as it is read would be read again after every crash. One that
+   * does not start after all has not used it up.
+   */
+  async #ready(threadId: string): Promise<string | undefined> {
+    const at = this.#count(threadId)
+    if (at === undefined) return 'its start could not be saved'
+    const holds = (await this.#prepare(threadId)) ?? this.#deps.holds(threadId)
+    if (!this.#closed && (holds !== undefined || !this.#waiting.has(threadId))) {
+      const starts = this.#lately(threadId).filter((one) => one !== at)
+      this.#starts.set(threadId, starts)
+      this.#save()
+    }
+    return holds
   }
 
   /** Why the chat could not be prepared; undefined when it is. */
@@ -188,10 +204,11 @@ export class GoOnAfterCrash {
     )
   }
 
-  /** Notes that the chat starts. False when that cannot be saved: it would not count then. */
-  #count(threadId: string): boolean {
-    this.#starts.set(threadId, [...this.#lately(threadId), this.#now()])
-    return this.#save()
+  /** Notes that the chat starts, and when. Undefined when that cannot be saved: it would not count. */
+  #count(threadId: string): number | undefined {
+    const at = this.#now()
+    this.#starts.set(threadId, [...this.#lately(threadId), at])
+    return this.#save() ? at : undefined
   }
 
   #save(): boolean {

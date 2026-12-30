@@ -3476,6 +3476,12 @@ export class Orchestrator {
    * notice in the transcript marks the move.
    */
   async changeProvider(threadId: string, target: MoveTarget): Promise<Thread> {
+    this.#staysAfterCrash(threadId)
+    return this.#changeProvider(threadId, target)
+  }
+
+  /** The move itself, also one the chat makes by itself (`#goToPicked`). */
+  async #changeProvider(threadId: string, target: MoveTarget): Promise<Thread> {
     const stored = this.#store.thread(threadId)
     if (!stored || !sameAgent(stored, target) || this.#accountMoves.has(threadId))
       return this.#moveThread(threadId, target)
@@ -3520,6 +3526,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const stored = this.#store.thread(threadId)
     if (!stored || stored.closedAt !== undefined) throw new Error(`no such thread: ${threadId}`)
+    this.#staysAfterCrash(threadId)
     if (!sameAgent(stored, target))
       throw new Error('Wait for the current turn to finish, or stop it, before the chat moves.')
     const accountId = accountForNewThread(
@@ -3537,7 +3544,7 @@ export class Orchestrator {
       this.#pickAccount(threadId, undefined)
       const generations = [this.#panicGeneration, this.#disposeGeneration]
       try {
-        await this.changeProvider(threadId, target)
+        await this.#changeProvider(threadId, target)
         return false
       } catch (error) {
         // Its agent began to work by itself meanwhile: the chat moves after that turn.
@@ -3643,7 +3650,7 @@ export class Orchestrator {
     const { provider, agent } = stored
     const generations = [this.#panicGeneration, this.#disposeGeneration]
     try {
-      await this.changeProvider(threadId, {
+      await this.#changeProvider(threadId, {
         provider,
         agent,
         accountId,
@@ -4651,10 +4658,12 @@ export class Orchestrator {
       return 'it works already'
     // A turn nobody asked for would end the Undo, and with it the messages taken back.
     if (this.#store.hasRestoreUndo(threadId)) return 'its last restore can still be undone'
-    const latest = this.#store.latestTurnState(threadId)
-    // A turn read from the agent's own saved session, as at this start, tells nothing of ours.
-    const ours = latest && !latest.turnId.startsWith('import:')
-    if (ours && latest.status !== 'restart_interrupted') {
+    // A turn read from the agent's own saved session, as at this start, tells nothing of ours,
+    // but that the person went on in the agent's own program when it began after ours ended.
+    const latest = this.#store.latestTurnState(threadId, { own: true })
+    if (latest?.importedAt !== undefined && latest.importedAt >= latest.endedAt)
+      return 'it went on in the agent’s own program'
+    if (latest && latest.status !== 'restart_interrupted') {
       if (!this.#background.lostOfAgent(threadId)) return 'nothing is left to go on with'
       // As with sub-agents that finish: not after a Stop or a failure, or beside a plan.
       if (latest.status !== 'completed' || latest.plan)
@@ -4668,6 +4677,16 @@ export class Orchestrator {
   }
 
   /**
+   * The person took the chat over, stopped it or put it away: it does not go on by itself any
+   * more. A start under way is refused before its prompt reaches the agent.
+   */
+  #staysAfterCrash(threadId: string): void {
+    this.#afterCrash.overtaken(threadId)
+    const goingOn = this.#goingOn.get(threadId)
+    if (goingOn) this.#takenBack.add(goingOn)
+  }
+
+  /**
    * What Continue on the chat's card does, without the person: a turn on the chat's own settings
    * whose prompt says what was lost. Anything sent to the chat before that turn runs takes its
    * place (`#takenBack`).
@@ -4676,7 +4695,7 @@ export class Orchestrator {
     const id = `${WENT_ON_PREFIX}${crypto.randomUUID()}`
     const { approval: _approval, ...options } = this.#store.threadSettings(threadId)
     // A turn that only planned goes on planning.
-    const latest = this.#store.latestTurnState(threadId)
+    const latest = this.#store.latestTurnState(threadId, { own: true })
     const plan = latest?.status === 'restart_interrupted' && latest.plan
     this.#goingOn.set(threadId, id)
     try {
@@ -5927,9 +5946,7 @@ export class Orchestrator {
     if (this.#preparedThread === threadId) this.#preparedThread = undefined
     if (!clientSubmissionId?.startsWith(WENT_ON_PREFIX)) {
       // Whoever sent it was faster than the chat that was to go on by itself.
-      this.#afterCrash.overtaken(threadId)
-      const goingOn = this.#goingOn.get(threadId)
-      if (goingOn) this.#takenBack.add(goingOn)
+      this.#staysAfterCrash(threadId)
     }
     return this.trackSubmission(threadId, async () => {
       const generation = this.#disposeGeneration
@@ -7734,6 +7751,7 @@ export class Orchestrator {
 
   /** Ends one background task of a chat's agent; one that already ended is no error. */
   async stopBackgroundTask(threadId: string, taskId: string): Promise<void> {
+    this.#staysAfterCrash(threadId)
     if (!this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId)) {
       // Asked for from a list that is out of date: every window hears the current one.
       this.#onBackgroundTasks(this.backgroundTasks())
@@ -8113,6 +8131,8 @@ export class Orchestrator {
   }
 
   #notifyLifecycle(threadId: string, lifecycle: ThreadLifecycle): ThreadLifecycle {
+    // Not even when that is taken back at once.
+    if (lifecycle.state !== 'active') this.#staysAfterCrash(threadId)
     this.#onLifecycle(threadId, lifecycle)
     this.#onLifecycleScheduleChanged()
     return lifecycle
@@ -9594,6 +9614,8 @@ export class Orchestrator {
   }
 
   async interrupt(threadId: string, by: StopCause = 'client'): Promise<void> {
+    // Also one that was pressed before the app was back and reaches this server only now.
+    this.#staysAfterCrash(threadId)
     // Every Stop of the chat ends its computer use, "Always" included.
     this.#computerUse.stopped(threadId)
     this.#appAsks.withdrawAll(threadId)
@@ -10029,6 +10051,7 @@ export class Orchestrator {
       await this.closeSideThread(threadId)
       return
     }
+    this.#staysAfterCrash(threadId)
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId)
     this.#flushDeltas(threadId)
