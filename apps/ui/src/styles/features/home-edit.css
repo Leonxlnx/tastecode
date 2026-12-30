@@ -213,7 +213,7 @@
   justify-content: center;
   max-width: 100%;
   font:
-    var(--f-face-weight) min(27px, 21cqw) / 1.1 'Mona Sans Variable',
+    var(--f-face-weight) min(27px, 21cqw) / 1.4 'Mona Sans Variable',
     var(--font-ui);
   font-stretch: var(--f-face-width);
   letter-spacing: -0.02em;
@@ -234,6 +234,9 @@
 
 .f-look__pic:not([data-pic]),
 .f-look__pic[data-pic='braces'] > span {
+  /* Only what is in its box is painted, and a "j" is wider than its place. */
+  margin-inline: -0.12em;
+  padding-inline: 0.12em;
   background: linear-gradient(90deg, var(--f-home-ink), var(--f-home-ink-to));
   background-clip: text;
   -webkit-text-fill-color: transparent;

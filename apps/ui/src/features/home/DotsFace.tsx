@@ -11,7 +11,9 @@ import { edited, lettersOn, type DrawnLetters } from './letters'
 
 /** From one dot to the next. */
 const PITCH = 0.052
-const ROWS = 24
+/** Room for an "Å" over the line the letters stand on, and for a "Ç" under it. */
+const ROWS = 27
+const ROWS_UNDER = 6.72
 const TALL = ROWS * PITCH
 /** Room beside the widest phrase, for dots on their way. */
 const SIDE = 0.8
@@ -38,7 +40,7 @@ function dotsOf(text: string, letters: DrawnLetters): Dots {
   Object.assign(sheet.canvas, { width: w, height: h })
   lettersOn(sheet, px, letters)
   sheet.textAlign = 'center'
-  sheet.setTransform(by, 0, 0, 1, w / 2, h * 0.72)
+  sheet.setTransform(by, 0, 0, 1, w / 2, (ROWS - ROWS_UNDER) * FINE)
   sheet.fillText(text, 0, 0)
   const { data } = sheet.getImageData(0, 0, w, h)
   const dots: number[] = []
