@@ -18,9 +18,10 @@ import {
   signOut,
   when,
 } from '../agents'
-import { isElapsed } from '../engine/agents/limits'
+import { shortLimit } from '../engine/agents/limit-words'
+import { isElapsed, planLimits } from '../engine/agents/limits'
 import { renameAccount, useSetup } from '../features/agentset/store'
-import { LimitBar } from '../features/usage/LimitBar'
+import { LimitBars } from '../features/usage/LimitBar'
 import { showLimit, useLimitDisplay, type LimitDisplay } from '../features/usage/limitDisplay'
 import { Fold } from '../Fold'
 import { KeyIcon, PencilIcon, PlusIcon, RunningIcon, TrashIcon } from '../icons'
@@ -65,7 +66,7 @@ export function standingText(
       whole: true,
     }
   }
-  const shared = (account.limits ?? []).filter((limit) => limit.kind !== 'model')
+  const shared = planLimits(account.limits ?? [])
   const current = shared.filter((limit) => !isElapsed(limit, now))
   const limit = current.reduce<AgentLimit | undefined>(
     (most, one) => (!most || one.percent > most.percent ? one : most),
@@ -76,7 +77,7 @@ export function standingText(
     return { text: 'Signed in' }
   }
   const { text, high } = showLimit(limit, display)
-  return { text, of: limit.label, high }
+  return { text, of: shortLimit(limit.label), high }
 }
 
 /** Whether its row has anything to open: its limits, or a word about them or about what is wrong. */
@@ -202,7 +203,8 @@ function Account({
 
   const who = [
     account.label && account.email,
-    account.plan && planName(account.plan),
+    // One without a name or an address goes by its plan: that is said once.
+    (account.label || account.email) && planName(account.plan),
     account.org,
   ].filter(Boolean)
   // Alone, its limits are right under it: the row says only what they don't.
@@ -377,9 +379,7 @@ function Account({
           <div className="f-acc-more">
             {account.limits.length > 0 && (
               <div className="f-acc-limits">
-                {account.limits.map((limit) => (
-                  <LimitBar key={limit.id} name={name} limit={limit} display={display} now={now} />
-                ))}
+                <LimitBars name={name} limits={account.limits} display={display} now={now} />
               </div>
             )}
             {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (

@@ -18,6 +18,7 @@ it('leaves the names and labels of rows room for the tails of their letters', ()
     '.yl-crow__title',
     '.yl-cproj__name',
     '.yl-dd__label',
+    '.yl-dd__who > *',
     '.yl-dd__me .yl-dd__name',
     '.yl-pal__label',
   ])

@@ -13,3 +13,7 @@ export const CLOCK: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
   ...(hourCycle && { hourCycle }),
 }
+
+/** "Tue, Dec 29 2026": American English puts a second comma before a year at the end, which only
+    cuts a date in a line of its own into pieces. */
+export const plainYear = (date: string) => date.replace(/, (\d{4})$/, ' $1')

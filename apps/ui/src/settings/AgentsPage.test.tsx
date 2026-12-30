@@ -138,11 +138,9 @@ describe('Settings › Agents: what each account offers', () => {
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))
     act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
     // A narrow window hides the second part (styles/desktop.css), never the share.
-    expect(page.querySelector('.yl-set__state-text')?.textContent).toBe('61% used · Weekly limit')
-    expect(page.querySelector('.yl-set__state-of')?.textContent).toBe(' · Weekly limit')
-    expect(page.querySelector('.yl-set__state')?.getAttribute('title')).toBe(
-      '61% used · Weekly limit',
-    )
+    expect(page.querySelector('.yl-set__state-text')?.textContent).toBe('61% used · Weekly')
+    expect(page.querySelector('.yl-set__state-of')?.textContent).toBe(' · Weekly')
+    expect(page.querySelector('.yl-set__state')?.getAttribute('title')).toBe('61% used · Weekly')
   })
 
   it('says a failed check in a sentence, keeping the raw failure on hover and in the detail', () => {

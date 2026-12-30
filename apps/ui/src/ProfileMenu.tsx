@@ -53,7 +53,7 @@ import { useShortcutCloses } from './menuKeys'
 import { toneOf } from './logo-tones'
 import { profilePick, profileRows } from './features/entries'
 import { useCanSendFeedback } from './features/feedback/feedback'
-import { LimitBar } from './features/usage/LimitBar'
+import { LimitBars } from './features/usage/LimitBar'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -385,8 +385,8 @@ export function ProfileMenu({
                 <span className="yl-dd__icon">
                   <Logo src={logoFor(agent)} />
                 </span>
-                <span className="yl-dd__label">
-                  {name}
+                <span className="yl-dd__label yl-dd__who">
+                  <span className="yl-dd__who-name">{name}</span>
                   {account.id === agent.active &&
                     usage.filter((one) => one.agent === agent).length > 1 && (
                       <span className="yl-dd__inuse" aria-label="In use" />
@@ -409,15 +409,7 @@ export function ProfileMenu({
               below(
                 key,
                 <div className="yl-usage">
-                  {account.limits.map((limit) => (
-                    <LimitBar
-                      key={limit.id}
-                      name={name}
-                      limit={limit}
-                      display={display}
-                      now={now}
-                    />
-                  ))}
+                  <LimitBars name={name} limits={account.limits} display={display} now={now} />
                   {account.limits.length === 0 && (
                     <div className="yl-limit__resets">
                       {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}

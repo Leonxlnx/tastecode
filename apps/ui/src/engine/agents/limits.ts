@@ -8,6 +8,7 @@
  */
 import type { Agent, AgentAccount, AgentLimit, AgentStanding } from '@yolren/contracts'
 import type { ResultOf } from '../core/dev'
+import { limitGroups } from './limit-words'
 
 export type ProviderLimit = ResultOf<'usage.summary'>['limits'][number] & {
   /** Declared by the provider adapter: true for shared plan windows that hold/spend the
@@ -93,6 +94,11 @@ export function limitsOf(rows: readonly ProviderLimit[]): AgentLimit[] {
   })
   return out
 }
+
+/** The limits an account's one figure is taken from: those every model shares, or all of them where the
+    plan is split by family (each family is then as much the plan as the other). */
+export const planLimits = (limits: readonly AgentLimit[]): readonly AgentLimit[] =>
+  limitGroups(limits).length > 1 ? limits : limits.filter((limit) => limit.kind !== 'model')
 
 /** Whether a limit window's reset time has already passed, making its stored percent stale. */
 export function isElapsed(limit: Pick<AgentLimit, 'resetsAt'>, now: number): boolean {

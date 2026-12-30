@@ -10,6 +10,7 @@
  * features/usage/usage.ts. Styles: styles/features/usage.css.
  */
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -17,8 +18,16 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react'
-import type { Agent, AgentAccount, UsageAgent, UsageHistory, UsagePeriod } from '@yolren/contracts'
+import type {
+  Agent,
+  AgentAccount,
+  UsageAgent,
+  UsageFigures,
+  UsageHistory,
+  UsagePeriod,
+} from '@yolren/contracts'
 import { logoFor, nameOf, planName, useAgents, useNow } from '../agents'
+import { limitGroups } from '../engine/agents/limit-words'
 import { sameSource } from '../engine/core/sources'
 import antigravityLogo from '../assets/providers/antigravity-mono.png'
 import claudeLogo from '../assets/providers/claude-mono.png'
@@ -46,7 +55,6 @@ import {
   PERIODS,
   plural,
   rangeText,
-  sayFigure,
 } from '../features/usage/format'
 import { fitResets } from '../features/usage/fitResets'
 import { LimitRing } from '../features/usage/LimitRing'
@@ -57,6 +65,13 @@ import {
   type ChartPart,
   type Figure,
 } from '../features/usage/UsageChart'
+import {
+  hasNoPrice,
+  nothingPriced,
+  onlyTokens,
+  sayUse,
+  unpricedTokens,
+} from '../features/usage/unpriced'
 import {
   rebuildUsage,
   refreshUsage,
@@ -226,7 +241,12 @@ function PlanLimits({ now }: { now: number }) {
       .map((account) => ({ agent, account })),
   )
   if (plans.length === 0) return null
-  const most = Math.max(...plans.map(({ account }) => account.limits.length))
+  // A plan split by family has the families' names in a column before their rings.
+  const most = Math.max(
+    ...plans.flatMap(({ account }) =>
+      limitGroups(account.limits).map((group) => group.limits.length + (group.family ? 1 : 0)),
+    ),
+  )
   const columns: CSSProperties & Record<'--limits', number> = {
     '--limits': Math.min(most, LIMITS_BESIDE),
   }
@@ -311,8 +331,20 @@ function Plan({
         )}
       </span>
       <div className="f-usage-rings">
-        {account.limits.map((limit) => (
-          <LimitRing key={limit.id} name={name} limit={limit} display={display} now={now} />
+        {limitGroups(account.limits).map(({ family, limits }) => (
+          <Fragment key={family}>
+            {family && <span className="f-usage-family">{family}</span>}
+            {limits.map(({ limit, word }) => (
+              <LimitRing
+                key={limit.id}
+                name={name}
+                limit={limit}
+                word={word}
+                display={display}
+                now={now}
+              />
+            ))}
+          </Fragment>
         ))}
       </div>
     </div>
@@ -339,8 +371,10 @@ function History({
     tokens: agent.tokens,
     value: agent.value,
     slots: agent.slots,
+    unpriced: unpricedTokens(agent) > 0,
   }))
   const axis = axisOf(history, now)
+  const priceless = nothingPriced(history)
 
   return (
     <div className="f-usage" data-waiting={waiting || undefined}>
@@ -351,11 +385,13 @@ function History({
               <OneBar when={axis.slots[read]!} parts={parts} slot={read} figure={figure} />
             ) : (
               <>
-                <b>{sayFigure(figure, history[figure])}</b>
+                <b>{sayUse(figure, history, priceless)}</b>
                 <span className="f-usage-totals">
-                  {figure === 'value'
-                    ? `${formatTokens(history.tokens)} tokens`
-                    : `${formatValue(history.value)} at API prices`}
+                  {priceless
+                    ? 'No price known'
+                    : figure === 'value'
+                      ? `${formatTokens(history.tokens)} tokens`
+                      : `${formatValue(history.value)} at API prices`}
                   {' · '}
                   {plural(history.sessions, 'chat', 'chats')} on{' '}
                   {plural(history.activeDays, 'day', 'days')}
@@ -375,7 +411,7 @@ function History({
         </div>
         <UsageChart
           parts={parts}
-          figure={figure}
+          figure={priceless ? 'tokens' : figure}
           axis={axis}
           unit={history.span === 7 ? 'week' : 'day'}
           read={read}
@@ -389,7 +425,7 @@ function History({
           key={`${agent.id}:${history.period}`}
           agent={agent}
           figure={figure}
-          whole={history[figure]}
+          whole={history}
         />
       ))}
       <Accounts history={history} figure={figure} />
@@ -413,15 +449,19 @@ function OneBar({
     const own = part.slots[slot]
     return !!own && own.tokens + own.value > 0
   })
-  const amount = inIt.reduce((sum, part) => sum + part.slots[slot]![figure], 0)
+  const all = {
+    tokens: inIt.reduce((sum, part) => sum + part.slots[slot]!.tokens, 0),
+    value: inIt.reduce((sum, part) => sum + part.slots[slot]!.value, 0),
+  }
+  const unpriced = inIt.some((part) => part.unpriced)
   return (
     <>
-      <b>{amount > 0 || inIt.length === 0 ? sayFigure(figure, amount) : 'No price'}</b>
+      <b>{sayUse(figure, all, unpriced)}</b>
       <span className="f-usage-totals" role="status">
         {[
           when,
           ...(inIt.length > 1
-            ? inIt.map((part) => `${part.name} ${sayFigure(figure, part.slots[slot]![figure])}`)
+            ? inIt.map((part) => `${part.name} ${sayUse(figure, part.slots[slot]!, part.unpriced)}`)
             : []),
         ].join(' · ')}
       </span>
@@ -429,7 +469,22 @@ function OneBar({
   )
 }
 
-const shareOf = (part: number, whole: number) => (whole > 0 ? part / whole : 0)
+/** A part of everything, as its bar and in words. Without a price it is a part of the tokens; beside
+    others that have one its bar is quiet, as it measures something else. */
+function shareOf(
+  part: UsageFigures,
+  whole: UsageHistory,
+  figure: Figure,
+  unpriced: boolean,
+): { share: number; amount: string; quiet: boolean } {
+  const inTokens = figure === 'tokens' || unpriced
+  const of = inTokens ? whole.tokens : whole.value
+  return {
+    share: of > 0 ? (inTokens ? part.tokens : part.value) / of : 0,
+    amount: sayUse(figure, part, unpriced),
+    quiet: figure === 'value' && unpriced && whole.value > 0,
+  }
+}
 
 /** A part of the whole: who, how much of it as a bar, and the amount. */
 function Share({
@@ -446,15 +501,21 @@ function Share({
   id?: string
   share: number
   amount: ReactNode
+  /** Its bar is measured in tokens beside others in dollars. */
   quiet?: boolean
 }) {
   return (
     <div className="f-set__row f-usage-share" role="row" data-marked={mark ? '' : undefined}>
-      <span role="cell" className="f-usage-table__name" title={id}>
+      <span role="cell" className="f-usage-table__name" title={id ?? name}>
         {mark && <ProviderLogo src={mark} />}
         {name}
       </span>
-      <span role="cell" className="f-usage-share__bar" aria-label={`${Math.round(share * 100)}%`}>
+      <span
+        role="cell"
+        className="f-usage-share__bar"
+        aria-label={`${Math.round(share * 100)}%${quiet ? ' of the tokens' : ''}`}
+        data-quiet={quiet || undefined}
+      >
         <i style={{ width: `${share > 0 ? Math.max(1.5, share * 100) : 0}%` }} />
       </span>
       <span role="cell" className="f-usage-share__amount" data-quiet={quiet || undefined}>
@@ -464,49 +525,63 @@ function Share({
   )
 }
 
+/** An agent's tokens without a price are said beside its cost from this part of its tokens on. */
+const WORTH_SAYING = 0.05
+
 /** What one agent used, and under it each of its models with its share of everything: the first few,
     then the rest. */
-function AgentUse({ agent, figure, whole }: { agent: UsageAgent; figure: Figure; whole: number }) {
+function AgentUse({
+  agent,
+  figure,
+  whole,
+}: {
+  agent: UsageAgent
+  figure: Figure
+  whole: UsageHistory
+}) {
   const [all, setAll] = useState(false)
   const { agents } = useAgents()
   // The histories know a model by its id: here it goes by the name the model menu gives it.
   const listed = agents.find((one) => sameSource(one.id, agent.id))?.models ?? []
   const names = usedNames(listed, agent.models)
   const models = agent.models
-    .map((model, at) => ({ model, name: names[at] ?? model.name }))
-    .sort((a, b) => b.model[figure] - a.model[figure] || b.model.tokens - a.model.tokens)
+    .map((model, at) => ({
+      model,
+      name: names[at] ?? model.name,
+      ...shareOf(model, whole, figure, hasNoPrice(model)),
+    }))
+    .sort((a, b) => b.share - a.share || b.model.tokens - a.model.tokens)
+  const unpriced = unpricedTokens(agent)
+  const beside =
+    figure === 'value' && agent.value > 0 && unpriced >= agent.tokens * WORTH_SAYING
+      ? ` · ${formatTokens(unpriced)} tokens without a price`
+      : ''
   // One more is no longer than the row that would say so.
   const first = models.length <= MODELS_SHOWN + 1 ? models.length : MODELS_SHOWN
   const rest = models.length - first
-  const row = ({ model, name }: (typeof models)[number]) => {
-    const unpriced = figure === 'value' && model.pricing === 'unpriced'
-    return (
-      <Share
-        key={model.name}
-        name={name}
-        id={model.name}
-        share={shareOf(model[figure], whole)}
-        quiet={unpriced}
-        amount={
-          unpriced
-            ? 'No price'
-            : figure === 'tokens'
-              ? formatTokens(model.tokens)
-              : `${model.pricing === 'family' ? '≈ ' : ''}${formatValue(model.value)}`
-        }
-      />
-    )
-  }
+  const row = ({ model, name, share, amount, quiet }: (typeof models)[number]) => (
+    <Share
+      key={model.name}
+      name={name}
+      id={model.name}
+      share={share}
+      quiet={quiet}
+      amount={`${figure === 'value' && model.pricing === 'family' ? '≈ ' : ''}${amount}`}
+    />
+  )
   return (
     <div className="yl-set__sheet f-usage-agent" role="table" aria-label={agent.name}>
       <div className="f-set__row" data-big="" role="row">
         <Sign>{LOGO[agent.id] && <ProviderLogo src={LOGO[agent.id]!} />}</Sign>
         <span className="yl-set__words" role="cell">
           <span className="yl-set__label">{agent.name}</span>
-          <span className="yl-set__about">{plural(agent.sessions, 'chat', 'chats')}</span>
+          <span className="yl-set__about">
+            {plural(agent.sessions, 'chat', 'chats')}
+            {beside}
+          </span>
         </span>
         <span className="f-usage-agent__amount" role="cell">
-          {sayFigure(figure, agent[figure])}
+          {sayUse(figure, agent, unpriced > 0)}
         </span>
       </div>
       {models.slice(0, first).map(row)}
@@ -544,8 +619,7 @@ function Accounts({ history, figure }: { history: UsageHistory; figure: Figure }
             key={`${agent.id}:${account.id}`}
             mark={LOGO[agent.id]}
             name={name}
-            share={shareOf(account[figure], history[figure])}
-            amount={figure === 'value' ? formatValue(account.value) : formatTokens(account.tokens)}
+            {...shareOf(account, history, figure, onlyTokens(account, unpricedTokens(agent) > 0))}
           />
         ))}
       </div>
@@ -556,10 +630,14 @@ function Accounts({ history, figure }: { history: UsageHistory; figure: Figure }
 // ── what the figures mean ──
 
 function Meaning({ history }: { history: UsageHistory }) {
-  const partial = history.priced !== undefined && history.priced < 0.95
+  // With no price at all there is no cost on the page to explain.
+  const priceless = nothingPriced(history)
+  const partial = !priceless && history.priced !== undefined && history.priced < 0.95
   const sibling = history.agents.some((agent) => agent.models.some((m) => m.pricing === 'family'))
   const words = [
-    ...(history.tokens > 0 ? ['Cost is at API prices, not what your plan bills.'] : []),
+    ...(history.tokens > 0 && !priceless
+      ? ['Cost is at API prices, not what your plan bills.']
+      : []),
     ...(partial
       ? [
           `Prices are known for ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the real total is higher.`,

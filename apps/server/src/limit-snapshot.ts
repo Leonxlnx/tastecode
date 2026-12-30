@@ -5,6 +5,7 @@ import {
   type ProviderId,
   type ProviderLimitSource,
 } from '@harness/contracts'
+import { currentPlanName } from './plan-names.js'
 
 type ReadyLimitSource = Extract<ProviderLimitSource, { status: 'ready' }>
 
@@ -92,6 +93,7 @@ export function parseLimitIdentities(
     const parsed = SavedIdentitySchema.safeParse(entry)
     if (!parsed.success) continue
     const { provider, ...identity } = parsed.data
+    if (identity.plan !== undefined) identity.plan = currentPlanName(provider, identity.plan)
     saved.set(provider, identity)
   }
   return saved

@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ScheduleDraft, ScheduledChat, SchedulesState, ScheduleWhen } from '@yolren/contracts'
 import { host } from '../../host'
-import { CLOCK, WORDS } from '../../locale'
+import { CLOCK, plainYear, WORDS } from '../../locale'
 import { askSettings } from '../../settingsAsk'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
@@ -79,19 +79,21 @@ const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const WEEK = [1, 2, 3, 4, 5, 6, 0] as const
 export const dayName = (day: number) => DAY_NAMES[day] ?? ''
 
-/** "2026-12-18" as "Fri, Dec 18, 2026"; what isn't a date stays as it is. */
+/** "2026-12-18" as "Fri, Dec 18 2026"; what isn't a date stays as it is. */
 function dateText(date: string): string {
   const day = new Date(`${date}T12:00:00`)
   if (!DATE_PATTERN.test(date) || Number.isNaN(day.getTime())) return date
-  return day.toLocaleDateString(WORDS, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  })
+  return plainYear(
+    day.toLocaleDateString(WORDS, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }),
+  )
 }
 
-/** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, on Fri, Dec 18, 2026 at 09:00". */
+/** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, on Fri, Dec 18 2026 at 09:00". */
 export function whenText(when: ScheduleWhen): string {
   if (when.kind === 'webhook') return 'When a program starts it'
   if (when.kind === 'daily') return `Every day at ${when.time}`

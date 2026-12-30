@@ -13,11 +13,25 @@ function isCut(line: Element) {
  */
 export function fitResets(list: HTMLElement) {
   const names = [...list.querySelectorAll('.f-usage-plan__agent > span, .yl-set__about')]
+  delete list.dataset.tight
   list.dataset.short = ''
+  fitLimits(list)
   const widths = names.map((name) => name.getBoundingClientRect().width)
   delete list.dataset.short
   const tight =
     [...list.querySelectorAll('.f-ring__words > span + span')].some(isCut) ||
     names.some((name, at) => isCut(name) && name.getBoundingClientRect().width < widths[at]! - 0.02)
   if (tight) list.dataset.short = ''
+}
+
+/** An agent or a plan with a very long name takes the room of the limits' own: there it is held
+    short (`data-tight`), where that lets a limit be read. */
+function fitLimits(list: HTMLElement) {
+  const cut = () =>
+    [...list.querySelectorAll('.f-ring__words > span:first-child, .f-usage-family')].filter(isCut)
+      .length
+  const before = cut()
+  if (before === 0) return
+  list.dataset.tight = ''
+  if (cut() >= before) delete list.dataset.tight
 }

@@ -159,8 +159,15 @@
   padding-top: 3px;
 }
 
-.yl-info__limits > .yl-limit + .yl-limit {
+.yl-info__limits > .yl-limit + .yl-limit,
+.yl-info__limits > .yl-limit__family + .yl-limit,
+.yl-info__limits > .yl-limit + .yl-limit__family {
   margin-top: 0;
+}
+
+.yl-info__limits > .yl-limit__family {
+  grid-column: 1 / -1;
+  margin-bottom: -8px;
 }
 
 /* ---------- What it did ---------- */

@@ -12,7 +12,7 @@ import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { useTint, wornBy } from '../features/agentset/tint'
 import { useRepo } from '../features/git/where'
 import { inFolder, openFileLink } from '../features/links/open'
-import { LimitBar } from '../features/usage/LimitBar'
+import { LimitBars } from '../features/usage/LimitBar'
 import { useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
@@ -285,15 +285,12 @@ export function InfoPane({ open }: PaneProps) {
           {agent && account && account.limits.length > 0 && (
             <Part title="Your plan">
               <div className="yl-info__limits">
-                {account.limits.map((limit) => (
-                  <LimitBar
-                    key={limit.label}
-                    name={nameOf(agent, account)}
-                    limit={limit}
-                    display={display}
-                    now={now}
-                  />
-                ))}
+                <LimitBars
+                  name={nameOf(agent, account)}
+                  limits={account.limits}
+                  display={display}
+                  now={now}
+                />
               </div>
             </Part>
           )}
