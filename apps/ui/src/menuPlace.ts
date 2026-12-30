@@ -1,6 +1,6 @@
 /* Where a menu sheet (ChoiceMenu) sits against the window. `placeSheet` picks the place as the
    sheet opens; `keepInside` keeps that place while the sheet grows afterwards (a tray row that
-   unfolds, such as "Delete chat…" and its confirm), moving it only as far as the window's edge
+   unfolds, such as "Delete chat" and its confirm), moving it only as far as the window's edge
    needs. */
 
 export const GAP = 6

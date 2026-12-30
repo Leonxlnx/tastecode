@@ -137,7 +137,7 @@ describe('the update row at the sidebar foot', () => {
     expect(fake.installUpdate).not.toHaveBeenCalled()
     expect(row()!.getAttribute('aria-expanded')).toBe('true')
     expect(menuText()).toContain('Update when they finish')
-    expect(menuText()).toContain('Stop 2 chats and update…')
+    expect(menuText()).toContain('Stop 2 chats and update')
     act(() => updates.installWhenChatsFinish())
     expect(row()!.dataset.state).toBe('waiting')
     expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Waits for 2 chats')

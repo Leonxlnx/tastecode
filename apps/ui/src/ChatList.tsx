@@ -1800,7 +1800,7 @@ export function ChatList({
                   : []),
                 {
                   id: 'delete',
-                  label: 'Delete chat…',
+                  label: 'Delete chat',
                   icon: <TrashIcon />,
                   confirm: discard.confirm ?? {
                     detail: `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,
