@@ -168,6 +168,29 @@ describe('Settings › Schedules', () => {
     expect(fake.reads).toBe(1)
   })
 
+  it('puts the next one first, and moves no row while the pointer is at them', async () => {
+    const names = () => [...el.querySelectorAll('.yl-set__name')].map((one) => one.textContent)
+    const [soon, late] = [
+      schedule({ id: 'soon', name: 'Soon', next: 100 }),
+      schedule({ id: 'late', name: 'Late', next: 200 }),
+    ]
+    const point = (type: string) =>
+      act(async () => {
+        el.querySelector('.yl-set__card')!.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, relatedTarget: document.body }),
+        )
+      })
+    fake.schedules = state([late, soon])
+    await draw()
+    expect(names()).toEqual(['Soon', 'Late'])
+    await point('pointermove')
+    fake.schedules = state([late, { ...soon, paused: true }])
+    await draw()
+    expect(names()).toEqual(['Soon', 'Late'])
+    await point('pointerout')
+    expect(names()).toEqual(['Late', 'Soon'])
+  })
+
   it('names a listed model by its name and its agent', async () => {
     await draw()
     expect(text()).toContain('GPT-5.5 · Codex')

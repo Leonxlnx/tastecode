@@ -95,7 +95,7 @@ function dateText(date: string): string {
 }
 
 /** "09:00" as this person's computer has the time, like every other time in the app. */
-function hourText(time: string): string {
+export function hourText(time: string): string {
   const [hours = 0, minutes = 0] = time.split(':').map(Number)
   return TIME_PATTERN.test(time) ? clockWords(new Date(2026, 0, 1, hours, minutes).getTime()) : time
 }

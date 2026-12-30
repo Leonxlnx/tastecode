@@ -33,6 +33,7 @@ import {
   DATE_PATTERN,
   dayName,
   endRun,
+  hourText,
   inOrder,
   lastText,
   nameOf,
@@ -56,6 +57,7 @@ import { modelById, modelKey, defaultModel, parseModelKey } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName, PERMISSIONS } from '../places'
 import { Field, PageTop, Toggle } from '../Settings'
+import { createStill } from '../features/sidebar/still'
 import { dayAndTime } from '../when'
 import { allProjects, useWorkspace } from '../workspace'
 import { whenCut } from './cut'
@@ -109,14 +111,14 @@ type Start = {
 const STARTS: Start[] = [
   {
     title: 'Morning check',
-    about: 'Weekdays at 09:00. What changed and what needs you',
+    about: `Weekdays at ${hourText('09:00')}. What changed and what needs you`,
     prompt: 'Look at new issues, pull requests and failed checks, and tell me what needs me today.',
     repeat: 'work',
     time: '09:00',
   },
   {
     title: 'Fresh packages',
-    about: 'Mondays at 10:00. Updates them, then runs the tests',
+    about: `Mondays at ${hourText('10:00')}. Updates them, then runs the tests`,
     prompt: 'Update the packages, run the tests and fix what breaks.',
     repeat: 'some',
     days: [1],
@@ -124,7 +126,7 @@ const STARTS: Start[] = [
   },
   {
     title: 'Week in short',
-    about: 'Fridays at 16:00. What got done, in plain words',
+    about: `Fridays at ${hourText('16:00')}. What got done, in plain words`,
     prompt: 'Sum up what changed in this project this week, in plain words.',
     repeat: 'some',
     days: [5],
@@ -132,8 +134,19 @@ const STARTS: Start[] = [
   },
 ]
 
+/** The rows' places while someone is at them: one that is paused or run would go to its new place
+    from under the pointer, and the next press would meet another one. */
+const still = createStill<string[]>()
+const useHeldOrder = still.useHeld
+/** One made meanwhile comes last, next to the form it was made in. */
+const heldAt = (held: string[], one: ScheduledChat) => {
+  const at = held.indexOf(one.id)
+  return at < 0 ? held.length : at
+}
+
 export function Schedules() {
   const schedules = useSchedules()
+  const held = useHeldOrder()
   const only = useSchedulesProject()
   const { opened } = useWorkspace()
   const [chosen, setEditing] = useState<ScheduledChat | null>(null)
@@ -196,7 +209,12 @@ export function Schedules() {
   const onlyName = only
     ? (allProjects(opened).find((one) => one.id === only)?.name ?? only)
     : undefined
-  const shown = inOrder(only ? schedules.list.filter((one) => one.cwd === only) : schedules.list)
+  const sorted = inOrder(only ? schedules.list.filter((one) => one.cwd === only) : schedules.list)
+  const shown = held ? sorted.toSorted((a, b) => heldAt(held, a) - heldAt(held, b)) : sorted
+  const atRows = () => {
+    still.stir()
+    still.hold(() => shown.map((one) => one.id))
+  }
   return (
     <>
       <PageTop title="Schedules" />
@@ -209,7 +227,12 @@ export function Schedules() {
         </div>
       )}
       <div className="yl-set__sheet">
-        <div className="yl-set__card">
+        <div
+          className="yl-set__card"
+          onPointerMove={atRows}
+          onPointerLeave={still.leave}
+          onKeyDownCapture={atRows}
+        >
           <FoldEach items={shown} keyOf={(schedule) => schedule.id}>
             {(schedule) => (
               <ScheduleRow
