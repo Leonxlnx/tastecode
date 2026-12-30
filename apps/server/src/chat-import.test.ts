@@ -972,6 +972,29 @@ describe('full T3 Code import', () => {
       expect(ids().toSorted()).toEqual(['external:codex:later', 'imported:t3-code:thread'])
     })
 
+    it('do not stand beside it either in a project with the date of its app', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      const dir = t3Database(t3, [
+        { id: 'thread', folder: site, title: 'Named in T3', native: 'native-1' },
+      ])
+      const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+      db.exec(`
+        ALTER TABLE projection_projects ADD created_at TEXT;
+        UPDATE projection_projects SET created_at = '2026-08-03';
+      `)
+      db.close()
+      const seen = dated('left', site, '01T20:00', '01T21:00')
+      const { service: importer, run } = await service({ t3, sessions: [seen] })
+      await importer.scan()
+      await run('t3-code')
+      expect(store.project(site)?.createdAt).toBe(Date.parse('2026-08-03'))
+      await history.close()
+
+      await service({ t3, sessions: [seen, dated('native-1', site, '01T10:00', '02T10:00')] })
+      expect(store.threads(site).map(({ id }) => id)).toEqual(['imported:t3-code:thread'])
+    })
+
     it('are new where they went on since, as one forked in the terminal does', async () => {
       const site = folder('site')
       const t3 = path.join(root, 't3')

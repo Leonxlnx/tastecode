@@ -538,9 +538,13 @@ export class ProviderHistory {
     const until = new Map<string, number>()
     return ({ createdAt, updatedAt }: ProviderHistorySession, project: string): boolean => {
       const newest = (held ??= heldBack()).get(project) ?? 0
-      // Sessions are held back as an import adds their project.
-      if (createdAt <= newest)
-        return updatedAt <= Math.max(newest, this.store.project(project)?.createdAt ?? 0)
+      // Sessions are held back as an import adds their project. The date of one from another app
+      // is that app's, so a session it does not cover can still be the one a copy stands for.
+      if (
+        createdAt <= newest &&
+        updatedAt <= Math.max(newest, this.store.project(project)?.createdAt ?? 0)
+      )
+        return true
       let imported = copies.get(project)
       if (!imported) {
         imported = this.store.threads(project).filter(({ id }) => id.startsWith('imported:'))
