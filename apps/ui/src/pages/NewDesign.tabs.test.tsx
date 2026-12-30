@@ -412,6 +412,32 @@ describe('closing the tab in front with its key', () => {
   })
 })
 
+describe('the key that reopens a closed tab', () => {
+  it('brings the tab closed last back in front, and Search offers it while there is one', async () => {
+    const offered = () =>
+      palette.open!.itemsOf().find((one) => one.label === 'Reopen closed tab') !== undefined
+    await start()
+    await press('k')
+    expect(offered()).toBe(false)
+    await fromPalette('Fix the login loop')
+    await press('t')
+    await press('1')
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+    await press('k')
+    expect(offered()).toBe(true)
+    await press('t', { altKey: true })
+    expect(labels()).toEqual(['Fix the login loop', 'New chat'])
+    expect(onLabel()).toBe('Fix the login loop')
+    await press('t', { altKey: true })
+    expect(labels()).toHaveLength(2)
+    // AltGr and T is a letter in some languages.
+    await press('w')
+    if (!MAC) await press('ŧ', { code: 'KeyT', altKey: true })
+    if (!MAC) expect(labels()).toEqual(['New chat'])
+  })
+})
+
 describe('the close key with the panel’s Browser up', () => {
   const panelBrowser = () => host.querySelector('.yl-panel .stub-browser')
   const open = async () => {
