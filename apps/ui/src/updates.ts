@@ -224,6 +224,13 @@ export function createUpdates(deps: {
     }
   }
 
+  /** The same, for a press that waits for it: one that says nothing holds it no longer. */
+  const serverInTime = (asked = serverRunning()) =>
+    Promise.race([
+      asked,
+      new Promise<undefined>((resolve) => later(() => resolve(undefined), ASK_SERVER_MS)),
+    ])
+
   async function installNow(): Promise<void> {
     clearTimer()
     recheck = INSTALL_SETTLE_MS
@@ -325,14 +332,7 @@ export function createUpdates(deps: {
         return
       }
       publish({ phase: 'checking' })
-      const asked = serverRunning()
-      const server =
-        live > 0
-          ? await Promise.race([
-              asked,
-              new Promise<undefined>((resolve) => later(() => resolve(undefined), ASK_SERVER_MS)),
-            ])
-          : await asked
+      const server = live > 0 ? await serverInTime() : await serverRunning()
       // Install later or a second press may have moved on meanwhile.
       if (phase() !== 'checking') return
       // A turn the sidebar saw start while the server answered counts too.
@@ -358,8 +358,14 @@ export function createUpdates(deps: {
       if (install.phase !== 'confirming' && install.phase !== 'waiting') return
       clearTimer()
       if (install.goOn !== undefined) {
+        // It was said some time ago that they go on: "Continue after a restart" can be off since.
+        publish({ phase: 'checking' })
+        const running = Math.max((await serverInTime()) ?? 0, live)
+        // Install later came first.
+        if (phase() !== 'checking') return
+        if (!chatsGoOn && running > 0) publish({ phase: 'confirming', ...chats(running) })
         // Not one Stop: the new version leaves a stopped chat stopped.
-        await installNow()
+        else await installNow()
         return
       }
       publish({ phase: 'stopping', running: install.running })
