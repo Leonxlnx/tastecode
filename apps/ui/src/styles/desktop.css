@@ -4747,22 +4747,6 @@ html[data-away] .yl-working {
   font-variant-numeric: tabular-nums;
 }
 
-.yl-set__install {
-  margin: 0;
-  padding: 0 12px 10px 39px;
-  color: var(--nd-text-2);
-  font: 400 13px / 18px var(--font-ui);
-  user-select: text;
-}
-
-.yl-set__install code {
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: rgb(var(--yl-fg) / 5%);
-  color: var(--nd-text);
-  font: 400 12px / 16px var(--font-mono, ui-monospace, monospace);
-}
-
 .yl-set__line {
   container: settings-line / inline-size;
   display: flex;
