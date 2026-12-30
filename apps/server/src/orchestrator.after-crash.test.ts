@@ -537,6 +537,35 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     await soon(() => expect(third.sent(chat)).toHaveLength(2))
   })
 
+  it('leave a message the agent refused to the person, as before the app closed', async () => {
+    const { server } = app()
+    const first = server(false)
+    const [chat, solved] = [await first.start(), await first.start()]
+    for (const one of [chat, solved]) {
+      const session = first.sessions.get(one)!
+      await first.orchestrator.submitTurn(one, 'Fix the login')
+      await first.orchestrator.submitTurn(one, 'Delete the old table')
+      session.sendError = new Error('no connection')
+      session.end()
+      await soon(() => expect(first.orchestrator.queue(one)).toMatchObject({ held: true }))
+      session.sendError = undefined
+      // Something else first; the app closes in the middle of it.
+      await first.orchestrator.submitTurn(one, 'Look at the docs')
+      await soon(() => expect(session.sent).toEqual(['Fix the login', 'Look at the docs']))
+    }
+    // Here the person took it out, so nothing waits for them any more.
+    first.orchestrator.deleteQueuedTurn(solved, first.orchestrator.queue(solved).items[0]!.id)
+    await first.orchestrator.submitTurn(solved, 'Then the logout')
+    await first.end()
+
+    const second = server(true)
+    await soon(() => expect(second.sent(solved)).toEqual([GO_ON_PROMPT]))
+    await soon(() => expect(second.log.join('\n')).toContain('messages wait in it'))
+    await settled()
+    expect(second.sent(chat)).toEqual([])
+    expect(second.orchestrator.queue(chat).items).toMatchObject([{ text: 'Delete the old table' }])
+  })
+
   it('leave them where they are when the version before did not note who holds them', async () => {
     const { server } = app()
     const old = server(false)
