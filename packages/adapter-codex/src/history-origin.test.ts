@@ -13,9 +13,16 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-type Rollout = { id: string; source?: unknown; name?: string; packed?: boolean }
+/** `row`: whether the index has a row for this file, or one with the path of a home since moved. */
+type Rollout = {
+  id: string
+  source?: unknown
+  name?: string
+  packed?: boolean
+  row?: 'none' | 'moved'
+}
 
-/** A Codex home with one rollout for each entry, with a state index over all of them or without. */
+/** A Codex home with one rollout for each entry, with a state index over them or without. */
 async function home(rollouts: Rollout[], indexed: false | 'sources' | 'no sources' = false) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'codex-origin-'))
   roots.push(root)
@@ -36,10 +43,12 @@ async function home(rollouts: Rollout[], indexed: false | 'sources' | 'no source
     db.exec(
       `CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, ${column}created_at INTEGER, updated_at INTEGER)`,
     )
-    rollouts.forEach(({ id, source }, index) => {
+    rollouts.forEach(({ id, source, row }, index) => {
+      if (row === 'none') return
       // Codex writes a plain source as it is, and one with more to it as JSON.
       const label = typeof source === 'string' ? source : source ? JSON.stringify(source) : null
-      const values = [id, files[index]!, '/project', id, ...(column ? [label] : []), 1, 2]
+      const file = row ? files[index]!.replace(root, `${root}-before`) : files[index]!
+      const values = [id, file, '/project', id, ...(column ? [label] : []), 1, 2]
       db.prepare(`INSERT INTO threads VALUES (${values.map(() => '?').join(', ')})`).run(...values)
     })
     db.close()
@@ -119,6 +128,47 @@ describe('whose a Codex session is', () => {
     const sessions = await list()
     expect(sessions.get('run')?.startedByProgram).toBe(true)
     expect(sessions.get('taken-up')?.startedByProgram).toBeUndefined()
+  })
+
+  it.each([undefined, 'moved'] as const)(
+    'asks each rollout itself when the index has one row for them all (row: %s)',
+    async (row) => {
+      const later = (id: string) => `rollout-2026-12-01T11-00-00-${id}_later`
+      const { list } = await home(
+        [
+          { id: 'taken-up', source: 'cli', row: 'none' },
+          { id: 'taken-up', source: 'exec', name: later('taken-up'), row },
+          { id: 'run', source: 'exec', row: 'none' },
+          { id: 'run', source: 'exec', name: later('run'), row },
+          { id: 'helper', source: { subagent: 'review' }, row: 'none' },
+          { id: 'helper', source: { subagent: 'review' }, name: later('helper'), row },
+        ],
+        'sources',
+      )
+      const sessions = await list()
+      expect(sessions.get('taken-up')?.startedByProgram).toBeUndefined()
+      expect(sessions.get('taken-up')?.internal).toBeUndefined()
+      expect(sessions.get('run')?.startedByProgram).toBe(true)
+      expect(sessions.get('helper')?.internal).toBe(true)
+    },
+  )
+
+  it('knows them in a Codex home that was moved', async () => {
+    const { list } = await home(
+      [
+        { id: 'run', source: 'exec', row: 'moved' },
+        { id: 'terminal', source: 'cli', row: 'moved' },
+        { id: 'old', row: 'moved' },
+        { id: 'helper', source: { subagent: 'review' }, row: 'moved' },
+      ],
+      'sources',
+    )
+    const sessions = await list()
+    const those = (field: 'internal' | 'startedByProgram') =>
+      [...sessions.values()].flatMap((one) => (one[field] ? [one.id] : []))
+    expect(sessions.size).toBe(4)
+    expect(those('startedByProgram')).toEqual(['run'])
+    expect(those('internal')).toEqual(['helper'])
   })
 
   it('follows a source that Codex changes in its index', async () => {

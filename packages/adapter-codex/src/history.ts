@@ -735,7 +735,8 @@ function describeSession(
     named && (!indexed?.name || named.updatedAt > session.updatedAt)
       ? named.title
       : (indexed?.name ?? session.title)
-  const origin = indexed?.origin ?? header
+  // A row found by the session's id can be about another rollout of it than this one.
+  const origin = header ?? indexed?.origin
   return {
     ...session,
     ...(origin?.internal ? { internal: true } : {}),
