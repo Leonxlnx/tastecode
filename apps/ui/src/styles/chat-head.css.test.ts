@@ -59,3 +59,11 @@ describe("the chat's head in a narrow column", () => {
     )
   })
 })
+
+it("has a changed file's name stand under the words of its card's title", () => {
+  const head = rules('.yl-files__head')
+  const edge = Number(/padding:\s*0 (\d+)px/.exec(head)?.[1])
+  const gap = Number(/gap:\s*(\d+)px/.exec(head)?.[1])
+  // The title's icon is 14px wide (items.tsx).
+  expect(rules('.yl-files__row')).toMatch(new RegExp(`padding:\\s*0 10px 0 ${edge + 14 + gap}px`))
+})
