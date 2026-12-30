@@ -49,7 +49,15 @@ const SOURCES = [
   source('codex', false),
   {
     ...source('claude-code', true),
-    models: [{ id: 'sonnet', displayName: 'Sonnet 5.6', isDefault: true, reasoningEfforts: [] }],
+    models: [
+      {
+        id: 'sonnet',
+        displayName: 'Sonnet 5.6',
+        isDefault: true,
+        reasoningEfforts: [],
+        serviceTiers: [],
+      },
+    ],
   },
 ]
 
