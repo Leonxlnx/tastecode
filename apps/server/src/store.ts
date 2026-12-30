@@ -1359,6 +1359,8 @@ export class Store {
   #moveRestoreUndo: StatementSync
   #closed = false
   #closingNoted = false
+  /** What the last server's end cut off is settled, so this store's own end can take its place. */
+  #recovered = false
   /**
    * The turn and item pairs of each thread's recently indexed deltas, oldest
    * first. A run of deltas names the same keys, so the history index is
@@ -2129,9 +2131,12 @@ export class Store {
     })
   }
 
-  /** The server ends in order from now on, which may take too long to get to `close`. */
+  /**
+   * The server ends in order from now on, which may take too long to get to `close`. Not told of
+   * a store that never recovered, as a history command's: that is not when the app closed.
+   */
   noteClosing(): void {
-    if (this.#closingNoted) return
+    if (this.#closingNoted || !this.#recovered) return
     this.#closingNoted = true
     try {
       this.#writeAppSetting.run(CLOSED_AT_SETTING, String(Date.now()))
@@ -5939,6 +5944,7 @@ export class Store {
         )
       }
       this.#db.exec('COMMIT')
+      this.#recovered = true
       return recovered
     } catch (error) {
       // The append/touch calls above also wrote to in-memory caches and the
