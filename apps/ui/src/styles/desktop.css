@@ -3330,10 +3330,21 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-mpi__title {
   min-width: 0;
+  /* What swaps here never lies over the list beside the card. */
+  overflow-x: clip;
 }
 
 .yl-mpi__name {
   font: 500 14px / 17px var(--font-ui);
+}
+
+.yl-mpi__whole {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 .yl-mpi__provider {
@@ -5231,10 +5242,6 @@ html[data-away] .yl-working {
   margin: 0;
   font: 500 14px / 18px var(--font-ui);
   overflow-wrap: anywhere;
-}
-
-.yl-slash__about-name .yl-slash__about-hint {
-  white-space: nowrap;
 }
 
 .yl-slash__about-hint {

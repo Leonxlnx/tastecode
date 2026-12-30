@@ -50,6 +50,9 @@ const SHIFT = { duration: 340, easing: EASE }
 const ARRIVE = { duration: 220, easing: 'ease-out' }
 const LEAVE = { duration: 200, easing: 'ease-in', fill: 'forwards' } as const
 const CARD_W = 244
+/** Letters of a name that surely stand on one line of the card. A longer one, which the list cuts,
+    is there whole, on as many lines as it takes: what swaps letter by letter can't wrap. */
+const NAME_LINE = 22
 const CARD_GAP = 8
 const CARD_DELAY = 120
 const CARD_GRACE = 120
@@ -1123,7 +1126,11 @@ export function ModelPicker({
                   <CardLogo provider={info.provider} />
                   <div className="yl-mpi__title">
                     <div className="yl-mpi__name">
-                      <SwapText text={info.name} dir={card.dir} />
+                      {info.name.length > NAME_LINE ? (
+                        <span className="yl-mpi__whole">{info.name}</span>
+                      ) : (
+                        <SwapText text={info.name} dir={card.dir} />
+                      )}
                     </div>
                     <div className="yl-mpi__provider">
                       <SwapText text={info.provider.name} dir={card.dir} />
