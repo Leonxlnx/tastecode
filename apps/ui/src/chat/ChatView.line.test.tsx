@@ -459,6 +459,38 @@ describe('where the working line stands', () => {
     }
   })
 
+  it('ends its words in an ellipsis when that note leaves less room for them', async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    // happy-dom lays nothing out: beside the note only two words stay on the line that is shown.
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const words = this.closest('.yl-now__words')
+        if (!words?.closest('.yl-now')?.querySelector('.yl-now__late')) return 0
+        return [...words.children].indexOf(this) >= 2 ? 18 : 0
+      },
+    })
+    try {
+      const words = () => page.querySelector('.yl-now__words')!
+      const run = step('t1', { tool: 'run', state: 'running', at: 1_000_000, output: 'one' })
+      await history([asked('u1', 'Check it'), run], {
+        doing: 'Running npm test --all',
+        overdue: 1_010_000,
+      })
+      await draw()
+      expect(words().textContent).toBe('Running npm test --all')
+      await act(async () => void vi.advanceTimersByTime(90_000))
+      await act(async () => {})
+      expect(page.querySelector('.yl-now__late')).not.toBeNull()
+      expect(words().textContent).toBe('Running npm')
+      expect(words().lastElementChild!.hasAttribute('data-cut')).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      if (was) Object.defineProperty(HTMLElement.prototype, 'offsetTop', was)
+    }
+  })
+
   // What a row shows of these stays as long as it was, or the same.
   it.each([
     ['rewrites its line', '', (n: number) => `\rDownloading ${1000 + n} of 9999`],

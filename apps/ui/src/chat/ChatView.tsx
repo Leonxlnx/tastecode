@@ -215,7 +215,8 @@ function Clock({ since }: { since: number }) {
  * lines and never cut inside a word, its seconds right after the last word. A word that does
  * not fit wraps onto a line that is never shown (CSS); the words on the first line are counted
  * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
- * it by its text) and when the line's width changes, never per streamed piece.
+ * it by its text), when the line's width changes and when something comes in beside them or goes
+ * ("Past its time limit"), never per streamed piece.
  */
 const DoingWords = memo(function DoingWords({ text }: { text: string }) {
   const words = text.split(' ')
@@ -232,17 +233,26 @@ const DoingWords = memo(function DoingWords({ text }: { text: string }) {
   useEffect(() => {
     const line = box.current?.closest('.yl-now')
     if (!line || typeof ResizeObserver === 'undefined') return
+    // From all the words again: there may be room for more of them now.
+    const again = () => {
+      setFit(words.length)
+      setPass((n) => n + 1)
+    }
     let width = -1
     const sizes = new ResizeObserver(([entry]) => {
       const now = Math.round(entry?.contentRect.width ?? 0)
       if (now === width) return
       width = now
-      // From all the words again: a wider line may hold more of them.
-      setFit(words.length)
-      setPass((n) => n + 1)
+      again()
     })
     sizes.observe(line)
-    return () => sizes.disconnect()
+    // The line's own parts only: the seconds and these words change further in.
+    const beside = new MutationObserver(again)
+    beside.observe(line, { childList: true })
+    return () => {
+      sizes.disconnect()
+      beside.disconnect()
+    }
   }, [words.length])
   return (
     <span className="yl-now__words" ref={box}>
