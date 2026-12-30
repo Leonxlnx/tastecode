@@ -73,7 +73,8 @@ import {
   WaitingIcon,
 } from './icons'
 import { reducedMotion } from './pages/motion'
-import { allProjects, setProjectLook, useWorkspace } from './workspace'
+import { isCut, whenCut } from './settings/cut'
+import { allProjects, placeName, setProjectLook, useWorkspace } from './workspace'
 import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
@@ -193,12 +194,36 @@ function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; ag
   return null
 }
 
+/** What a folded project's row shows for its chats: one that waits for you, one that failed and
+    you haven't seen yet, one that works, one with something new. */
 function loudest(chats: Chat[]): ChatStatus | null {
-  const has = (...states: ChatStatus[]) => chats.some((chat) => states.includes(chat.status))
-  if (has('waiting', 'failed')) return 'waiting'
+  const has = (status: ChatStatus) => chats.some((chat) => chat.status === status)
+  if (has('waiting')) return 'waiting'
+  if (chats.some((chat) => chat.status === 'failed' && chat.unread !== false)) return 'failed'
   if (has('running')) return 'running'
   if (has('ready')) return 'ready'
   return null
+}
+
+/** A chat's hint: the whole of a name that is cut off, and its project where the list doesn't say
+    it (two chats called "Fix the login" looked the same). */
+const chatHint = (title: string, place: string | null) => ({
+  onPointerEnter: ({ currentTarget: at }: ReactPointerEvent<HTMLElement>) => {
+    const words = [isCut(at) ? title : null, place].filter(Boolean).join('\n')
+    if (words) at.title = words
+    else at.removeAttribute('title')
+  },
+})
+
+/** What a project with no chat of its own to list says: `chats` are those that are its, all of them
+    pinned, archived or snoozed, so listed elsewhere. */
+function emptyWords(chats: Chat[]): string {
+  if (!chats.length) return 'No chats yet'
+  const its = chats.length === 1 ? 'Its chat is' : 'Its chats are'
+  if (chats.every((one) => one.archived)) return `${its} archived`
+  if (chats.every((one) => !one.archived && one.snoozed !== undefined)) return `${its} snoozed`
+  if (!chats.some(isPutAway)) return `${its} pinned`
+  return 'No other chats'
 }
 
 function Count({ n }: { n: number }) {
@@ -1339,7 +1364,15 @@ export function ChatList({
             <Mark status={chat.status} id={chat.id} agent={chat.agent} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
-          <span className="yl-crow__title" title={chat.title}>
+          <span
+            className="yl-crow__title"
+            {...chatHint(
+              chat.title,
+              isPinned || isPutAway(chat) || view.organize !== 'project'
+                ? placeName(chat.project)
+                : null,
+            )}
+          >
             <span className="yl-crow__text">{chat.title}</span>
           </span>
           <span className="yl-crow__end">
@@ -1592,7 +1625,7 @@ export function ChatList({
                         // the chat box's note in its chats (no new look on the row).
                         {...(placeOf(section.project.id)?.gone
                           ? { title: `${section.project.path} is gone (moved or deleted)` }
-                          : {})}
+                          : whenCut(section.project.name))}
                       >
                         {section.project.name}
                       </span>
@@ -1603,6 +1636,7 @@ export function ChatList({
                             id={section.key}
                             agent={section.chats.find((one) => one.status === 'running')?.agent}
                           />
+                          <span className="yl-sr">{SAID[quiet]}</span>
                         </span>
                       )}
                       <span className="yl-cproj__room" aria-hidden />
@@ -1651,7 +1685,11 @@ export function ChatList({
                           section.chats.length ? (
                             rowsOf(section.key, section.chats, FIRST.project)
                           ) : (
-                            <div className="yl-chats__empty">No chats yet</div>
+                            <div className="yl-chats__empty">
+                              {emptyWords(
+                                chats.filter((one) => one.project === section.project.id),
+                              )}
+                            </div>
                           )
                         }
                       </FoldedRows>
