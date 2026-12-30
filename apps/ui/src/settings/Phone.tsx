@@ -18,6 +18,7 @@ import { Gliding } from '../Gliding'
 import { useEffect, useMemo, useState } from 'react'
 import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
+import { ago } from '../when'
 import {
   cancelPairing,
   lastSeen,

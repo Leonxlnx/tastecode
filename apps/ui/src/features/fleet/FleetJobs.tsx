@@ -106,7 +106,7 @@ export function runsOf(jobs: readonly FleetJob[]): FleetRun[] {
         at: Math.max(...own.map((job) => job.createdAt)),
       }
     })
-    .toSorted((a, b) => b.at - a.at || a.key.localeCompare(b.key))
+    .toSorted((a, b) => b.at - a.at)
 }
 
 /** The steps a run started itself, without those a retry took along. */
