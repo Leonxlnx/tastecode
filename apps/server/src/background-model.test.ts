@@ -605,6 +605,7 @@ describe('background output shaping', () => {
     '<message>',
     'The message asks what this function returns',
     'The user message asks why the build fails',
+    'The message contains only a greeting',
     "I'm sorry, but I can't help with that",
     "I can't help with that",
     'I need more context to name this chat',
