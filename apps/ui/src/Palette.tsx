@@ -72,7 +72,11 @@ export function Palette({
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
-  const items = [...itemsOf(), ...usePhoneActions()]
+  // In the places they had when it opened: a chat that ends its turn meanwhile would push the row
+  // that is about to be picked aside. One that came since is last.
+  const [stood] = useState(() => new Map(itemsOf().map((item, at) => [item.id, at])))
+  const placeOf = (item: PaletteItem) => stood.get(item.id) ?? stood.size
+  const items = [...itemsOf().toSorted((a, b) => placeOf(a) - placeOf(b)), ...usePhoneActions()]
   const [messages, setMessages] = useState<{ query: string; items: PaletteItem[] }>({
     query: '',
     items: [],

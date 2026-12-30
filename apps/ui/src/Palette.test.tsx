@@ -75,3 +75,21 @@ it('has the latest chats without those put away, which it still finds by name', 
   })
   expect(shown()).toHaveLength(2)
 })
+
+it('leaves the rows where they are while it is open, whatever ends or begins meanwhile', () => {
+  const item = (label: string) => ({
+    id: label,
+    group: 'Chats' as const,
+    label,
+    icon: null,
+    run: () => {},
+  })
+  const render = (...labels: string[]) =>
+    act(() =>
+      root.render(<Palette itemsOf={() => labels.map(item)} closing={false} onClose={onClose} />),
+    )
+  const shown = () => [...host.querySelectorAll('.yl-pal__label')].map((one) => one.textContent)
+  render('One', 'Two', 'Three')
+  render('New', 'Three', 'One', 'Two')
+  expect(shown()).toEqual(['One', 'Two', 'Three', 'New'])
+})
